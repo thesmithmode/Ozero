@@ -126,7 +126,7 @@ internal object InstalledLinuxVpnHandoverSmoke {
         override suspend fun connect(): DesktopEngineStartOutcome {
             val result = runtime.connectWithOutcome(
                 engine(), profile.sourceJson, profile.upstreamHosts,
-                bypassLan = false, consentHandover = true, ipv6Enabled = false, dnsServerAddress = DNS,
+                bypassLan = false, consentHandover = false, ipv6Enabled = false, dnsServerAddress = DNS,
             ).get(100, TimeUnit.SECONDS).toPolicyOutcome(emptyList(), "Policy cleanup failed")
             if (result == DesktopEngineStartOutcome.Started) session = checkNotNull(runtime.currentPolicySession)
             return result

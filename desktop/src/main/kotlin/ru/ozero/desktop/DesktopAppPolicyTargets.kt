@@ -19,6 +19,7 @@ import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
+import ru.ozero.desktop.vpn.routing.LinuxRouteHandoverIdentity
 import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
 
 /** Null address is Android's native auto-selection, not missing configuration. */
@@ -122,6 +123,7 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
     consentHandover: Boolean = false,
     warpSlot: ru.ozero.desktop.settings.DesktopWarpProfileSlot? = selectedWarpProfile,
     nativePolicyGroupId: String? = null,
+    handoverIdentity: LinuxRouteHandoverIdentity? = null,
 ): List<PolicyTunTargetFactory> {
     val configured = configuredProxyEngineIds(warpSlot)
     val needed = DesktopPolicyEnginePlan.additionalTargetIds(
@@ -130,7 +132,11 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
         configured = configured,
     ).toSet()
     val factories = buildList {
-        addAll(configuredLinuxNativeFactories(needed, ipv6Enabled, consentHandover, warpSlot, nativePolicyGroupId))
+        addAll(
+            configuredLinuxNativeFactories(
+                needed, ipv6Enabled, consentHandover, warpSlot, nativePolicyGroupId, handoverIdentity,
+            ),
+        )
         // Resolve the same subscription wrappers as the primary target before any native runtime
         // is allocated. Never substitute the unwrapped profile for a missing configured hop.
         val selected = if ("singbox" in needed || "byedpi-singbox" in needed) {
@@ -223,6 +229,7 @@ internal fun DesktopAppState.connectPolicyProxyEngine(
     consentHandover: Boolean = false,
     ipv6Enabled: Boolean = false,
     dnsServerAddress: String = policyDnsServerAddress,
+    handoverIdentity: LinuxRouteHandoverIdentity? = null,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val resources = listOfNotNull(engine as? AutoCloseable)
     if (!routingEditor.valid) return rejectInvalidRouting(resources)
@@ -244,6 +251,7 @@ internal fun DesktopAppState.connectPolicyProxyEngine(
             setOf(routingEngineId),
             ipv6Enabled,
             consentHandover = consentHandover,
+            handoverIdentity = handoverIdentity,
         )
     } catch (failure: Throwable) {
         val closed = closeUnusedResources(resources)
@@ -264,6 +272,7 @@ internal fun DesktopAppState.connectPolicyProxyEngine(
         consentHandover,
         ipv6Enabled,
         dnsServerAddress,
+        handoverIdentity,
     ).thenApply { result ->
         result.toPolicyOutcome(resources, "Не удалось закрыть неиспользованный runtime движка.")
     }
@@ -277,6 +286,7 @@ internal fun DesktopAppState.connectProxyEngine(
     consentHandover: Boolean = false,
     ipv6Enabled: Boolean = false,
     dnsServerAddress: String = policyDnsServerAddress,
+    handoverIdentity: LinuxRouteHandoverIdentity? = null,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val engine = try {
         DesktopProxyEngineFactory.create(engineId)
@@ -294,6 +304,7 @@ internal fun DesktopAppState.connectProxyEngine(
         consentHandover,
         desktopIpv6EnabledForEngine(ipv6Enabled, engineId),
         dnsServerAddress,
+        handoverIdentity,
     )
 }
 
@@ -305,6 +316,7 @@ internal fun DesktopAppState.startPolicyTargets(
     dnsServerAddress: String = policyDnsServerAddress,
     cancellation: DesktopEngineSwitch.Cancellation? = null,
     cleanupComplete: () -> Boolean = { true },
+    handoverIdentity: LinuxRouteHandoverIdentity? = null,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     if (!routingEditor.valid) return rejectInvalidRouting(targets, cleanupComplete)
     val activeEngineId = targets.firstOrNull()?.engineId.orEmpty()
@@ -330,6 +342,7 @@ internal fun DesktopAppState.startPolicyTargets(
             targetFactories = additional,
             activeEngineId = activeEngineId,
             consentHandover = consentHandover,
+            handoverIdentity = handoverIdentity,
             ipv6Enabled = ipv6Enabled,
             dnsServerAddress = dnsServerAddress,
         )

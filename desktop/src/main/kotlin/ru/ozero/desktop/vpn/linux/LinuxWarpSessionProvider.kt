@@ -93,6 +93,17 @@ internal class LinuxWarpSessionProvider(
             .put("bypassRoutes", jsonArray(plan.bypassRoutes))
             .put("egressOnly", plan.egressOnly)
             .put("consentHandover", plan.consentHandover)
+            .also { request ->
+                plan.handoverIdentity?.let { identity ->
+                    request.put(
+                        "handoverIdentity",
+                        org.json.JSONObject()
+                            .put("interfaceName", identity.interfaceName)
+                            .put("interfaceIndex", identity.interfaceIndex)
+                            .put("manager", identity.manager),
+                    )
+                }
+            }
             .put("dnsServers", jsonArray(dnsServers))
             .put("profile", configIni)
             .also { request -> plan.policyGroupId?.let { request.put("policyGroupId", it) } }

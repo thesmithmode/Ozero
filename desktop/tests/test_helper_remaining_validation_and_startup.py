@@ -42,6 +42,14 @@ def route_plan(**overrides):
 
 class HelperRemainingValidationTest(unittest.TestCase):
     helper = helper
+    def test_new_handover_consent_requires_identity_but_legacy_journal_restores(self):
+        consented = route_plan(consentHandover=True)
+        with self.assertRaisesRegex(self.helper.HelperError, "confirmed interface owner"):
+            self.helper.validate_routes_request(consented)
+        restored = self.helper.validate_routes_request(consented, restoring=True)
+        self.assertTrue(restored["consentHandover"])
+        self.assertNotIn("handoverIdentity", restored)
+
     def test_route_request_accepts_external_dns_and_owned_bridge_tables(self):
         normalized = self.helper.validate_routes_request(route_plan(
             interfaceName=self.helper.POLICY_TUN_INTERFACE,
@@ -49,6 +57,7 @@ class HelperRemainingValidationTest(unittest.TestCase):
             dnsServers=["2001:4860:4860::8888", "9.9.9.9"],
             bridgeRouteTables=[self.helper.BRIDGE_TABLE_INDEX_BASE],
             consentHandover=True,
+            handoverIdentity={"interfaceName": "tun0", "interfaceIndex": 7, "manager": "systemd-wg-quick"},
         ))
         self.assertEqual(["2001:4860:4860::8888", "9.9.9.9"], normalized["dnsServers"])
         self.assertEqual([self.helper.BRIDGE_TABLE_INDEX_BASE], normalized["bridgeRouteTables"])

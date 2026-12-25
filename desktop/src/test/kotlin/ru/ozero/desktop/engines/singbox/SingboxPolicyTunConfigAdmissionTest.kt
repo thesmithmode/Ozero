@@ -11,6 +11,7 @@ import org.junit.jupiter.api.parallel.ResourceLock
 import org.junit.jupiter.api.parallel.Resources
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
+import ru.ozero.desktop.vpn.routing.LinuxRouteHandoverIdentity
 import ru.ozero.desktop.vpn.routing.DesktopRoutingRule
 import ru.ozero.desktop.vpn.core.SocksCredentials
 import ru.ozero.shared.routingui.RoutingConfig
@@ -207,10 +208,14 @@ class SingboxPolicyTunConfigAdmissionTest {
                 assertEquals("An upstream bypass route conflicts with the policy TUN FakeIP range.", failure.message)
             }
             val routes = listOf("198.20.0.1/32", "fc00:4000::1/128")
-            val plan = SingboxPolicyTunRunner.policyRoutePlan(config, routes, linux, consentHandover = true)
+            val identity = LinuxRouteHandoverIdentity("tun0", 7, "systemd-wg-quick").takeIf { linux }
+            val plan = SingboxPolicyTunRunner.policyRoutePlan(
+                config, routes, linux, consentHandover = true, handoverIdentity = identity,
+            )
             assertEquals(routes, plan.bypassRoutes)
             assertTrue(plan.externalTunnel)
             assertTrue(plan.consentHandover)
+            assertEquals(identity, plan.handoverIdentity)
         }
         val dnsRoute = listOf("${config.dnsServerAddress}/32")
         for (linux in listOf(false, true)) {

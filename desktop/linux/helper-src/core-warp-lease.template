@@ -326,6 +326,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
             interface_name,
             allow_managed_vpn_handover=request.get("consentHandover", False),
             on_handoff=record_handoff,
+            expected_handover_identity=request.get("handoverIdentity"),
             early_capture=True,
         )
 

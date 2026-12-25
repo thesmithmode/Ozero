@@ -391,6 +391,9 @@ def warp_request(egress_only=False, consent_handover=False):
         },
         "dnsServers": ["1.1.1.1"],
         "consentHandover": consent_handover,
+        **({"handoverIdentity": {
+            "interfaceName": "tun0", "interfaceIndex": 7, "manager": "systemd-wg-quick",
+        }} if consent_handover else {}),
         "profile": "[Interface]\nPrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\n",
     }
 

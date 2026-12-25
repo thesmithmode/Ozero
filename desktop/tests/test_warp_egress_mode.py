@@ -44,6 +44,9 @@ class WarpEgressModeTest(unittest.TestCase):
 
         self.assertFalse(self.helper.validate_warp_request(request)["consentHandover"])
         request["consentHandover"] = True
+        request["handoverIdentity"] = {
+            "interfaceName": "wg0", "interfaceIndex": 4, "manager": "systemd-wg-quick",
+        }
         self.assertTrue(self.helper.validate_warp_request(request)["consentHandover"])
         request["consentHandover"] = 1
         with self.assertRaisesRegex(self.helper.HelperError, "runtime identity is unsupported"):

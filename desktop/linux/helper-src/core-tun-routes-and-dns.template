@@ -269,6 +269,7 @@ def start_routes(lease_id, uid, plan, cancel_event=None, startup_guard_id=None):
         auxiliary_rules, _ = prepare_classifier_auxiliary_cleanup(tunnel_state)
         capture_required = validate_route_network_state(
             plan["interfaceName"], allow_managed_vpn_handover=plan["consentHandover"], on_handoff=record_handoff,
+            expected_handover_identity=plan.get("handoverIdentity"),
             early_capture=allow_early_capture,
             **({"reject_foreign_lookups": True} if not allow_early_capture else {}),
             **({"owned_warp_relay": relay_state} if relay_state is not None else {}),

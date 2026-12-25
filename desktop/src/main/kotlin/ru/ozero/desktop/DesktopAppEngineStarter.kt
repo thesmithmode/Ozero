@@ -26,6 +26,7 @@ import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.nativeStartupFailureOutcome
+import ru.ozero.desktop.vpn.routing.LinuxRouteHandoverIdentity
 import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroupAction
@@ -198,6 +199,7 @@ private fun DesktopAppState.startPreparedPolicyTarget(
     consentHandover: Boolean,
     ipv6Enabled: Boolean,
     cleanupComplete: () -> Boolean = { true },
+    handoverIdentity: LinuxRouteHandoverIdentity? = null,
 ): CompletableFuture<DesktopEngineStartOutcome> = startPolicyTargets(
     targets = listOf(target),
     bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
@@ -205,6 +207,7 @@ private fun DesktopAppState.startPreparedPolicyTarget(
     ipv6Enabled = ipv6Enabled,
     cancellation = cancellation,
     cleanupComplete = cleanupComplete,
+    handoverIdentity = handoverIdentity,
 )
 
 internal fun DesktopAppState.desktopPolicyEngineIdForAttempt(engineId: String): String? =
@@ -226,7 +229,15 @@ internal fun DesktopAppState.startIdleDesktopEngineAttempt(
     consentHandover: Boolean,
     warpProfileForAttempt: DesktopWarpProfileSlot?,
     cancellation: DesktopEngineSwitch.Cancellation?,
+    handoverRoute: DesktopVpnRouteOwner? = null,
 ): CompletableFuture<DesktopEngineStartOutcome> {
+    val handoverIdentity = handoverRoute?.let { route ->
+        route.handoverManager?.let { manager ->
+            route.interfaceIndex?.let { index ->
+                LinuxRouteHandoverIdentity(route.interfaceName, index, manager)
+            }
+        }
+    }
     val routingFailure = desktopRoutingSetupFailure(engineId)
     if (routingFailure != null) return failedBeforeStart(routingFailure)
     val policyEngineId = desktopPolicyEngineIdForAttempt(engineId)
@@ -236,14 +247,17 @@ internal fun DesktopAppState.startIdleDesktopEngineAttempt(
             consentHandover,
             cancellation,
             activeEngineId = policyEngineId,
+            handoverIdentity = handoverIdentity,
         )
     }
     if (isLinuxNativePolicyEngine(engineId) &&
         requiredPolicyEngineIds(engineId.lowercase()).count { it in LINUX_NATIVE_POLICY_ENGINES } > 1
     ) {
-        return startLinuxNativePolicy(engineId, consentHandover, warpProfileForAttempt, cancellation)
+        return startLinuxNativePolicy(
+            engineId, consentHandover, warpProfileForAttempt, cancellation, handoverIdentity,
+        )
     }
-    return startSingleDesktopEngine(engineId, consentHandover, warpProfileForAttempt, cancellation)
+    return startSingleDesktopEngine(engineId, consentHandover, warpProfileForAttempt, cancellation, handoverRoute)
 }
 
 private fun DesktopAppState.startSingleDesktopEngine(
@@ -251,9 +265,10 @@ private fun DesktopAppState.startSingleDesktopEngine(
     consentHandover: Boolean,
     warpProfileForAttempt: DesktopWarpProfileSlot?,
     cancellation: DesktopEngineSwitch.Cancellation?,
+    handoverRoute: DesktopVpnRouteOwner?,
 ): CompletableFuture<DesktopEngineStartOutcome> = when (engineId) {
     DesktopEngineOption.URNETWORK.name -> startUrnetworkEngine(consentHandover, cancellation)
-    DesktopEngineOption.WARP.name -> startWarpEngine(consentHandover, warpProfileForAttempt, cancellation)
+    DesktopEngineOption.WARP.name -> startWarpEngine(consentHandover, warpProfileForAttempt, cancellation, handoverRoute)
     DesktopEngineOption.TGWSS.name -> {
         val slot = warpProfileForAttempt ?: selectedWarpProfile
         if (!DesktopEngineReadiness().isSupported(engineId)) {
@@ -270,7 +285,7 @@ private fun DesktopAppState.startSingleDesktopEngine(
             userPreferences.desktopProxyChainEnabled
         ) {
             resolveConfiguredSingbox().fold(
-                onSuccess = { startConfiguredByeDpiChain(it, consentHandover) },
+                onSuccess = { startConfiguredByeDpiChain(it, consentHandover, handoverRoute) },
                 onFailure = { failedBeforeStart(it.message ?: SINGBOX_SETUP) },
             )
         } else if (usesLinuxStandaloneByeDpiPolicy()) {
@@ -289,7 +304,7 @@ private fun DesktopAppState.startSingleDesktopEngine(
             )
         }
     }
-    DesktopEngineOption.SINGBOX.name -> startConfiguredSingbox(consentHandover)
+    DesktopEngineOption.SINGBOX.name -> startConfiguredSingbox(consentHandover, handoverRoute)
     DesktopEngineOption.FPTN.name -> startFptnEngine(consentHandover, cancellation)
     DesktopEngineOption.OPERA.name -> {
         val opera = operaPolicyInput()
@@ -300,6 +315,7 @@ private fun DesktopAppState.startSingleDesktopEngine(
             userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
             consentHandover,
             userPreferences.ipv6Enabled,
+            handoverIdentity = handoverRoute?.let(::desktopLinuxHandoverIdentity),
         )
     }
     DesktopEngineOption.MASQUE.name -> {
@@ -320,10 +336,11 @@ private fun DesktopAppState.startSingleDesktopEngine(
                 userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
                 consentHandover,
                 userPreferences.ipv6Enabled,
+            handoverIdentity = handoverRoute?.let(::desktopLinuxHandoverIdentity),
             )
         }
     }
-    DesktopEngineOption.GFVPN.name -> startGfVpnEngine(consentHandover, cancellation)
+    DesktopEngineOption.GFVPN.name -> startGfVpnEngine(consentHandover, cancellation, handoverRoute)
     else -> failedBeforeStart("Для этого движка на ПК ещё не подключён runtime.")
 }
 
@@ -419,6 +436,7 @@ private fun DesktopAppState.startWarpEngine(
     consentHandover: Boolean,
     warpProfileForAttempt: DesktopWarpProfileSlot?,
     cancellation: DesktopEngineSwitch.Cancellation?,
+    handoverRoute: DesktopVpnRouteOwner?,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val slot = warpProfileForAttempt
     return if (slot == null) {
@@ -429,6 +447,7 @@ private fun DesktopAppState.startWarpEngine(
             slot.name,
             consentHandover = consentHandover,
             ipv6Enabled = userPreferences.ipv6Enabled,
+            handoverIdentity = handoverRoute?.let(::desktopLinuxHandoverIdentity),
         ).thenComposeAsync({ result ->
             when (result) {
                 DesktopWarpConnection.StartupAttemptResult.Active -> {
@@ -454,6 +473,7 @@ private fun DesktopAppState.startWarpEngine(
                         )
                         startPreparedPolicyTarget(
                             cancellation, policyTarget, consentHandover, userPreferences.ipv6Enabled,
+                            handoverIdentity = handoverRoute?.let(::desktopLinuxHandoverIdentity),
                         )
                     }
                 }
@@ -558,6 +578,7 @@ private fun DesktopAppState.startMarkedByeDpiPolicy(
 private fun DesktopAppState.startConfiguredByeDpiChain(
     selected: SingboxDesktopProfile,
     consentHandover: Boolean,
+    handoverRoute: DesktopVpnRouteOwner? = null,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val config = runCatching { byeDpiSettings.runtimeConfig() }.getOrElse {
         return failedBeforeStart(BYEDPI_CONFIG)
@@ -568,6 +589,7 @@ private fun DesktopAppState.startConfiguredByeDpiChain(
             setOf("byedpi-singbox"),
             userPreferences.ipv6Enabled,
             consentHandover = consentHandover,
+            handoverIdentity = handoverRoute?.let(::desktopLinuxHandoverIdentity),
         )
     }.getOrElse {
         return failedBeforeStart(it.message ?: "Правила требуют недоступный target.")
@@ -581,6 +603,7 @@ private fun DesktopAppState.startConfiguredByeDpiChain(
         consentHandover,
         userPreferences.ipv6Enabled,
         policyDnsServerAddress,
+        handoverRoute?.let(::desktopLinuxHandoverIdentity),
     )
 }
 
@@ -613,11 +636,14 @@ internal fun DesktopAppState.resolveConfiguredSingbox(
 
 private fun DesktopAppState.startConfiguredSingbox(
     consentHandover: Boolean,
+    handoverRoute: DesktopVpnRouteOwner?,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val composed = resolveConfiguredSingbox().getOrElse {
         return failedBeforeStart(it.message ?: SINGBOX_SETUP)
     }
-    if (userPreferences.desktopProxyChainEnabled) return startConfiguredByeDpiChain(composed, consentHandover)
+    if (userPreferences.desktopProxyChainEnabled) {
+        return startConfiguredByeDpiChain(composed, consentHandover, handoverRoute)
+    }
     val runtime = runCatching { BundledSingboxRuntime.extract() }.getOrElse {
         return failedBeforeStart(it.message ?: "Не удалось подготовить sing-box runtime.")
     }
@@ -640,7 +666,14 @@ private fun DesktopAppState.startConfiguredSingbox(
         "singbox",
         consentHandover,
         userPreferences.ipv6Enabled,
+        handoverIdentity = handoverRoute?.let(::desktopLinuxHandoverIdentity),
     )
+}
+
+internal fun desktopLinuxHandoverIdentity(route: DesktopVpnRouteOwner): LinuxRouteHandoverIdentity? {
+    val manager = route.handoverManager ?: return null
+    val index = route.interfaceIndex ?: return null
+    return LinuxRouteHandoverIdentity(route.interfaceName, index, manager)
 }
 
 internal val DesktopAppState.activeEngineId get() = when {

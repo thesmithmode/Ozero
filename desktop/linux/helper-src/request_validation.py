@@ -56,7 +56,7 @@ def validate_routes_request(value, allow_egress_only=False, *, restoring=False):
     }
     optional_fields = {
         "externalTunnel", "dnsServers", "bypassLan", "egressOnly", "bridgeRouteTables", "consentHandover",
-        "policyFakeIpV6",
+        "policyFakeIpV6", "handoverIdentity",
     }
     if (
         not isinstance(value, dict)
@@ -120,6 +120,26 @@ def validate_routes_request(value, allow_egress_only=False, *, restoring=False):
     consent_handover = value.get("consentHandover", False)
     if type(consent_handover) is not bool:
         raise HelperError("Route plan VPN handover consent is invalid")
+    handover_identity = value.get("handoverIdentity")
+    if consent_handover != (handover_identity is not None) and not restoring:
+        raise HelperError("VPN handover consent requires one confirmed interface owner")
+    if handover_identity is not None:
+        if not isinstance(handover_identity, dict) or set(handover_identity) != {
+            "interfaceName", "interfaceIndex", "manager",
+        }:
+            raise HelperError("Confirmed VPN handover identity is invalid")
+        if (
+            not isinstance(handover_identity["interfaceName"], str)
+            or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", handover_identity["interfaceName"]) is None
+            or handover_identity["interfaceName"] == "lo"
+            or type(handover_identity["interfaceIndex"]) is not int
+            or handover_identity["interfaceIndex"] <= 0
+            or not isinstance(handover_identity["manager"], str)
+            or handover_identity["manager"] not in {
+                "network-manager", "systemd-openvpn", "systemd-wg-quick", "systemd-awg-quick",
+            }
+        ):
+            raise HelperError("Confirmed VPN handover identity is invalid")
     if egress_only and not allow_egress_only:
         raise HelperError("Egress-only route plans are not allowed for this operation")
 
@@ -210,6 +230,7 @@ def validate_routes_request(value, allow_egress_only=False, *, restoring=False):
         "externalTunnel": external_tunnel,
         "egressOnly": egress_only,
         "consentHandover": consent_handover,
+        **({"handoverIdentity": handover_identity} if handover_identity is not None else {}),
         "dnsServers": dns_servers,
         "bridgeRouteTables": bridge_tables,
         **({"policyFakeIpV6": True} if "policyFakeIpV6" in value else {}),

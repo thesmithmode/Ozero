@@ -14,6 +14,7 @@ import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.routing.LinuxRouteHandoverIdentity
 
 /** The Linux TGWSS session must own a full policy TUN and its scoped WARP fallback. */
 internal fun DesktopAppState.startLinuxTelegramWssPolicy(
@@ -21,6 +22,7 @@ internal fun DesktopAppState.startLinuxTelegramWssPolicy(
     consentHandover: Boolean,
     cancellation: DesktopEngineSwitch.Cancellation?,
     activeEngineId: String = "tgwss",
+    handoverIdentity: LinuxRouteHandoverIdentity? = null,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val ipv6 = userPreferences.ipv6Enabled
     val factories = try {
@@ -35,6 +37,7 @@ internal fun DesktopAppState.startLinuxTelegramWssPolicy(
             targetFactories = factories,
             activeEngineId = activeEngineId,
             consentHandover = consentHandover,
+            handoverIdentity = handoverIdentity,
             ipv6Enabled = ipv6,
             dnsServerAddress = policyDnsServerAddress,
         )

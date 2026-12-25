@@ -17,6 +17,7 @@ import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 import ru.ozero.desktop.vpn.routing.DesktopRuleSetPreparation
 import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
+import ru.ozero.desktop.vpn.routing.LinuxRouteHandoverIdentity
 import ru.ozero.desktop.vpn.routing.RoutingRuleSetFiles
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.vpn.core.DesktopInternetVerifier
@@ -304,6 +305,7 @@ internal class DesktopPolicyRuntime(
         consentHandover: Boolean = false,
         ipv6Enabled: Boolean = true,
         dnsServerAddress: String = SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS,
+        handoverIdentity: LinuxRouteHandoverIdentity? = null,
     ): CompletableFuture<DesktopProxyConnection.StartOutcome> {
         val primaryOwner = UnstartedPolicyProxyOwner(engine as? AutoCloseable)
         val proxy = PolicyTunTargetFactory(routingEngineId, primaryOwner) {
@@ -318,6 +320,7 @@ internal class DesktopPolicyRuntime(
             consentHandover = consentHandover,
             ipv6Enabled = ipv6Enabled,
             dnsServerAddress = dnsServerAddress,
+            handoverIdentity = handoverIdentity,
         )
     }
 
@@ -329,6 +332,7 @@ internal class DesktopPolicyRuntime(
         consentHandover: Boolean = false,
         ipv6Enabled: Boolean = true,
         dnsServerAddress: String = SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS,
+        handoverIdentity: LinuxRouteHandoverIdentity? = null,
     ): CompletableFuture<DesktopProxyConnection.StartOutcome> {
         val outcome = CompletableFuture<DesktopProxyConnection.StartOutcome>()
         val reservedEngineId = activeEngineId
@@ -361,7 +365,7 @@ internal class DesktopPolicyRuntime(
         }
         executeTargetStartup(
             targets, targetFactories, bypassLan, reservedEngineId, consentHandover,
-            ipv6Enabled, dnsServerAddress, outcome,
+            ipv6Enabled, dnsServerAddress, handoverIdentity, outcome,
         )
         // A coroutine cancelling its await must not complete the operation tracked for shutdown.
         return outcome.copy()
@@ -375,6 +379,7 @@ internal class DesktopPolicyRuntime(
         consentHandover: Boolean,
         ipv6Enabled: Boolean,
         dnsServerAddress: String,
+        handoverIdentity: LinuxRouteHandoverIdentity?,
         outcome: CompletableFuture<DesktopProxyConnection.StartOutcome>,
     ) {
         executor.execute {
@@ -410,7 +415,9 @@ internal class DesktopPolicyRuntime(
                     probeHosts = PROBE_HOSTS,
                 )
                 targetOwnershipTransferred = true
-                val result = startedRunner.start(config, liveTargets, bypassLan, consentHandover, ipv6Enabled)
+                val result = startedRunner.start(
+                    config, liveTargets, bypassLan, consentHandover, ipv6Enabled, handoverIdentity,
+                )
                 checkRoutingUnchanged(policyStore, result, routing)
                 synchronized(lock) {
                     if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")

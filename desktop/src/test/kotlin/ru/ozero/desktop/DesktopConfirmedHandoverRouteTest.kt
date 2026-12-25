@@ -30,6 +30,9 @@ internal class DesktopConfirmedHandoverRouteTest {
         assertNull(desktopConfirmedHandoverRoute(confirmed, setOf(confirmed.copy(interfaceIndex = 8))))
         assertEquals(confirmed, desktopConfirmedHandoverRoute(confirmed, setOf(confirmed, replacement)))
         assertNull(desktopObservedHandoverRoute("tun0", setOf(confirmed, confirmed.copy(interfaceIndex = 8))))
+        val granted = confirmed.copy(handoverManager = "systemd-wg-quick")
+        assertEquals(granted, desktopConfirmedHandoverRoute(granted, setOf(confirmed)))
+        assertNull(desktopConfirmedHandoverRoute(granted, setOf(confirmed.copy(interfaceIndex = 9))))
     }
 
     @Test

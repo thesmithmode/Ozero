@@ -30,6 +30,7 @@ import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopRouteConflictPrompt
 import ru.ozero.desktop.vpn.core.KaringRestoreResult
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
+import ru.ozero.desktop.vpn.core.desktopIdentityBoundHandoverSupported
 import ru.ozero.desktop.vpn.core.cancelKaringHandover
 import ru.ozero.desktop.vpn.core.desktopRouteConflictPrompt
 import ru.ozero.desktop.vpn.core.finishKaringHandover
@@ -109,8 +110,9 @@ internal fun desktopObservedHandoverRoute(
 internal fun desktopConfirmedHandoverRoute(
     original: DesktopVpnRouteOwner,
     observed: Set<DesktopVpnRouteOwner>?,
-): DesktopVpnRouteOwner? =
-    desktopObservedHandoverRoute(original.interfaceName, observed)?.takeIf { it == original }
+): DesktopVpnRouteOwner? = desktopObservedHandoverRoute(original.interfaceName, observed)
+    ?.takeIf { it == original.copy(handoverManager = null) }
+    ?.copy(handoverManager = original.handoverManager)
 
 internal fun desktopObservedHandoverPrompt(
     engineId: String,
@@ -302,9 +304,18 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                                 confirmedRoute?.interfaceIndex != null ||
                                 (observed?.size == 1 && observed.single().interfaceIndex != null)
                             )
-                    // The helper accepts a single-use grant, without an interface selector.
+                    // Linux helper consent is bound to the observed interface identity and manager.
                     // Never pass it an ambiguous owner or reuse a grant consumed by Karing.
-                    var helperConsent = effectiveConsent && (!systemVpn || observed?.size == 1)
+                    val linuxHandoverIdentity = confirmedRoute?.takeIf {
+                        it.handoverManager in setOf(
+                            "network-manager", "systemd-openvpn", "systemd-wg-quick", "systemd-awg-quick",
+                        ) && observed?.size == 1
+                    }
+                    val identityCapablePath = desktopIdentityBoundHandoverSupported(engineId)
+                    val linuxRouteHandover = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
+                    var helperConsent = effectiveConsent &&
+                        (!systemVpn || !linuxRouteHandover ||
+                            (linuxHandoverIdentity != null && identityCapablePath))
                     if (effectiveConsent) {
                         karingStartupSetupFailure(engineId)?.let {
                             return@connect DesktopEngineStartOutcome.Failed(true, it)
@@ -316,7 +327,7 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                         systemVpn = systemVpn,
                         engineId = engineId,
                         handover = karingHandover,
-                        expectedRoute = confirmedRoute
+                        expectedRoute = confirmedRoute?.copy(handoverManager = null)
                             ?: observed?.singleOrNull().takeIf { registrationRequired && effectiveConsent },
                         onHandoverReleased = {
                             helperConsent = false
@@ -339,7 +350,9 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                             cancelledWithoutStart = true
                             null
                         } else {
-                            startIdleDesktopEngineAttempt(engineId, helperConsent, currentWarpProfile, cancellation)
+                            startIdleDesktopEngineAttempt(
+                                engineId, helperConsent, currentWarpProfile, cancellation, linuxHandoverIdentity,
+                            )
                         }
                         if (start != null && cancellation.isCancelled) cancelDesktopEngineOwner(engineId)
                         start?.await() ?: DesktopEngineStartOutcome.Cancelled
@@ -530,7 +543,11 @@ internal fun DesktopAppState.retryDesktopHandover(
     prompt: DesktopRouteConflictPrompt,
 ): CompletableFuture<DesktopEngineStartOutcome> =
     prompt.observedRoute?.takeIf { prompt.canAutomaticallyHandover }
-        ?.let { startRegisteredDesktopAttempt(prompt.engineId, true, it, false) { } }
+        ?.let {
+            startRegisteredDesktopAttempt(
+                prompt.engineId, true, it.copy(handoverManager = prompt.handoverManager.wireValue), false,
+            ) { }
+        }
         ?: CompletableFuture.completedFuture(DesktopEngineStartOutcome.Failed(true, HANDOVER_ROUTE_CHANGED))
 
 /** The user has disabled the conflicting VPN themselves; never request helper handover consent. */

@@ -22,6 +22,13 @@ AWG_JOURNAL = {"unit": AWG_UNIT, "device": "awg0"}
 
 
 class SystemdVpnHandoverTest(unittest.TestCase):
+    def test_prompt_identity_rejects_replaced_manager_or_link_index(self):
+        identity = {"interfaceName": "tun0", "interfaceIndex": 42, "manager": "systemd-openvpn"}
+        with mock.patch.object(helper, "query_ip_json", return_value=[{"ifindex": 43}]):
+            self.assertFalse(helper.handover_identity_is_current(identity, "tun0", "systemd-openvpn"))
+        with mock.patch.object(helper, "query_ip_json", return_value=[{"ifindex": 42}]):
+            self.assertFalse(helper.handover_identity_is_current(identity, "tun0", "network-manager"))
+
     def setUp(self):
         selected = mock.patch.object(helper, "selected_full_tunnel_devices", return_value=set())
         selected.start()
@@ -100,6 +107,7 @@ class SystemdVpnHandoverTest(unittest.TestCase):
         with (
             mock.patch.object(helper, "vpn_unit_properties", return_value={"ActiveState": "inactive"}),
             mock.patch.object(helper, "openvpn_unit_for_device", return_value=(JOURNAL, OWNER)),
+            mock.patch.object(helper, "handover_identity_is_current", return_value=True),
             mock.patch.object(helper.os.path, "exists", return_value=False),
             mock.patch.object(helper, "run_systemctl") as command,
             mock.patch.object(helper, "write_state"),
@@ -122,6 +130,7 @@ class SystemdVpnHandoverTest(unittest.TestCase):
             mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None),
             mock.patch.object(helper, "active_network_manager_vpns", return_value=[]),
             mock.patch.object(helper, "openvpn_unit_for_device", return_value=(JOURNAL, OWNER)),
+            mock.patch.object(helper, "handover_identity_is_current", return_value=True),
             mock.patch.object(
                 helper, "disconnect_openvpn_unit",
                 side_effect=lambda connection, owner: events.append(("stop", connection, owner)),
@@ -131,6 +140,9 @@ class SystemdVpnHandoverTest(unittest.TestCase):
                 "ozero-sbox",
                 allow_managed_vpn_handover=True,
                 on_handoff=lambda entry: events.append(("journal", entry)),
+                expected_handover_identity={
+                    "interfaceName": "tun0", "interfaceIndex": 42, "manager": "systemd-openvpn",
+                },
             )
 
         self.assertEqual([("journal", JOURNAL), ("stop", JOURNAL, OWNER)], events)
@@ -157,6 +169,9 @@ class SystemdVpnHandoverTest(unittest.TestCase):
                 "ozero-sbox",
                 allow_managed_vpn_handover=True,
                 on_handoff=lambda entry: events.append(("journal", entry)),
+                expected_handover_identity={
+                    "interfaceName": "tun0", "interfaceIndex": 42, "manager": "systemd-openvpn",
+                },
             )
 
         self.assertEqual([("journal", JOURNAL), ("stop", JOURNAL, OWNER)], events)
@@ -177,6 +192,7 @@ class SystemdVpnHandoverTest(unittest.TestCase):
             mock.patch.object(helper.subprocess, "run", return_value=result),
             mock.patch.object(helper, "network_manager_service_active", return_value=False),
             mock.patch.object(helper, "wgquick_unit_for_device", return_value=WG_JOURNAL),
+            mock.patch.object(helper, "handover_identity_is_current", return_value=True),
         ):
             self.assertEqual(
                 ("systemd-wg-quick", WG_JOURNAL, None, "confirmed"),
@@ -187,6 +203,7 @@ class SystemdVpnHandoverTest(unittest.TestCase):
             mock.patch.object(helper.subprocess, "run", return_value=result),
             mock.patch.object(helper, "network_manager_service_active", return_value=False),
             mock.patch.object(helper, "awgquick_unit_for_device", return_value=AWG_JOURNAL),
+            mock.patch.object(helper, "handover_identity_is_current", return_value=True),
         ):
             self.assertEqual(
                 ("systemd-awg-quick", AWG_JOURNAL, None, "confirmed"),
@@ -213,6 +230,9 @@ class SystemdVpnHandoverTest(unittest.TestCase):
                 "ozero-sbox",
                 allow_managed_vpn_handover=True,
                 on_handoff=lambda entry: events.append(("journal", entry)),
+                expected_handover_identity={
+                    "interfaceName": "wg0", "interfaceIndex": 43, "manager": "systemd-wg-quick",
+                },
             )
 
         self.assertEqual([("journal", WG_JOURNAL), ("stop", WG_JOURNAL)], events)
@@ -237,6 +257,9 @@ class SystemdVpnHandoverTest(unittest.TestCase):
                 "ozero-sbox",
                 allow_managed_vpn_handover=True,
                 on_handoff=lambda entry: events.append(("journal", entry)),
+                expected_handover_identity={
+                    "interfaceName": "awg0", "interfaceIndex": 44, "manager": "systemd-awg-quick",
+                },
             )
 
         self.assertEqual([("journal", AWG_JOURNAL), ("stop", AWG_JOURNAL)], events)

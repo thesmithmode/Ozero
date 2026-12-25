@@ -138,6 +138,24 @@ def recognize_vpn_handover(device, owner):
     return None, None, None, "unsupported"
 
 
+def handover_identity_is_current(identity, device, manager):
+    if not isinstance(identity, dict):
+        return False
+    if identity.get("interfaceName") != device or identity.get("manager") != manager:
+        return False
+    expected_index = identity.get("interfaceIndex")
+    if type(expected_index) is not int or expected_index <= 0:
+        return False
+    try:
+        links = query_ip_json(["-d", "link", "show", "dev", device])
+    except HelperError:
+        return False
+    return (
+        isinstance(links, list) and len(links) == 1 and isinstance(links[0], dict) and
+        type(links[0].get("ifindex")) is int and links[0]["ifindex"] == expected_index
+    )
+
+
 def describe_tunnel_route(table, route):
     if not isinstance(route, dict):
         return None

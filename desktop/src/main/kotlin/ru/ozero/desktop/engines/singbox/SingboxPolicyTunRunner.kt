@@ -21,6 +21,7 @@ import ru.ozero.desktop.vpn.routing.LinuxRouteConfigurator
 import ru.ozero.desktop.vpn.routing.LinuxStartupGuardLease
 import ru.ozero.desktop.vpn.routing.RoutingHostname
 import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.desktop.vpn.routing.LinuxRouteHandoverIdentity
 import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.UpstreamBypassResolver
@@ -126,7 +127,8 @@ internal class SingboxPolicyTunRunner(
         bypassLan: Boolean = false,
         consentHandover: Boolean = false,
         ipv6Enabled: Boolean = true,
-    ): State = start(configJson, listOf(target), bypassLan, consentHandover, ipv6Enabled)
+        handoverIdentity: LinuxRouteHandoverIdentity? = null,
+    ): State = start(configJson, listOf(target), bypassLan, consentHandover, ipv6Enabled, handoverIdentity)
 
     /** Builds the routing config for the supplied targets, then delegates to the lifecycle entrypoint. */
     fun start(
@@ -149,6 +151,7 @@ internal class SingboxPolicyTunRunner(
         bypassLan: Boolean = false,
         consentHandover: Boolean = false,
         ipv6Enabled: Boolean = true,
+        handoverIdentity: LinuxRouteHandoverIdentity? = null,
     ): State = lock.withLock {
         check(!closed) { "The sing-box policy TUN runner is closed." }
         when (val state = currentState) {
@@ -157,7 +160,7 @@ internal class SingboxPolicyTunRunner(
             State.Stopped -> Unit
         }
         require(targets.isNotEmpty()) { "At least one live desktop engine target is required." }
-        startLocked(configJson, targets, bypassLan, consentHandover, ipv6Enabled)
+        startLocked(configJson, targets, bypassLan, consentHandover, ipv6Enabled, handoverIdentity)
     }
 
     private fun startLocked(
@@ -166,6 +169,7 @@ internal class SingboxPolicyTunRunner(
         bypassLan: Boolean,
         consentHandover: Boolean,
         ipv6Enabled: Boolean,
+        handoverIdentity: LinuxRouteHandoverIdentity?,
     ): State {
         effectiveIpv6Enabled = null
         classifierFailure = false
@@ -194,7 +198,9 @@ internal class SingboxPolicyTunRunner(
                 process = process,
                 targets = this.targets,
                 routeLease = leaseSlot,
-                routeFactory = routeFactory,
+                routeFactory = PolicyTunRouteLeaseFactory { plan, consent ->
+                    routeFactory.activate(plan, consent, handoverIdentity)
+                },
                 interfaceProbe = interfaceProbe,
                 windowsPolicyHev = windowsPolicyHev,
                 startupTimeoutMillis = startupTimeoutMillis,
@@ -489,6 +495,7 @@ internal class SingboxPolicyTunRunner(
             hosts: List<String>,
             linux: Boolean,
             consentHandover: Boolean,
+            handoverIdentity: LinuxRouteHandoverIdentity? = null,
         ): RoutePlan {
             hosts.forEach { route ->
                 val address = RouteInputs.network(route).address
@@ -536,6 +543,7 @@ internal class SingboxPolicyTunRunner(
                 bridgeRouteTables = if (linux) config.bridgeRouteTables else emptyList(),
                 warpTelegramRoutes = if (linux) emptyList() else config.warpTelegramRoutes,
                 consentHandover = consentHandover,
+                handoverIdentity = handoverIdentity,
             )
         }
 
@@ -574,8 +582,19 @@ internal class SingboxPolicyTunRunner(
                 }
                 val windowsPolicyHev = if (windows) WindowsPolicyHevBridge() else null
                 val policyProcess = processFactory(linux, runtime)
-                val routeFactory = PolicyTunRouteLeaseFactory { config, consentHandover ->
-                    activatePolicyRoute(config, consentHandover, linux, startupGuard, windowsPolicyHev, policyProcess)
+                val routeFactory = object : PolicyTunRouteLeaseFactory {
+                    override fun activate(config: SingboxPolicyTunConfig, consentHandover: Boolean): AutoCloseable =
+                        activatePolicyRoute(
+                            config, consentHandover, linux, startupGuard, windowsPolicyHev, policyProcess, null,
+                        )
+
+                    override fun activate(
+                        config: SingboxPolicyTunConfig,
+                        consentHandover: Boolean,
+                        identity: LinuxRouteHandoverIdentity?,
+                    ): AutoCloseable = activatePolicyRoute(
+                        config, consentHandover, linux, startupGuard, windowsPolicyHev, policyProcess, identity,
+                    )
                 }
                 return SingboxPolicyTunRunner(
                     process = policyProcess,
@@ -598,6 +617,7 @@ internal class SingboxPolicyTunRunner(
             startupGuard: LinuxStartupGuardLease?,
             windowsPolicyHev: WindowsPolicyTunBridge?,
             process: PolicyTunProcess,
+            handoverIdentity: LinuxRouteHandoverIdentity?,
         ): ResolvedPolicyTunRouteLease {
             val hosts = when {
                 linux &&
@@ -606,7 +626,7 @@ internal class SingboxPolicyTunRunner(
                 startupGuard != null -> resolveStartupGuardedUpstreams(config.upstreamHosts, config.upstreamIpv6Enabled)
                 else -> UpstreamBypassResolver().resolve(config.upstreamHosts, config.upstreamIpv6Enabled)
             }
-            val plan = policyRoutePlan(config, hosts, linux, consentHandover)
+            val plan = policyRoutePlan(config, hosts, linux, consentHandover, handoverIdentity)
             val lease = when {
                 startupGuard != null -> LinuxRouteConfigurator().activateGuarded(plan, startupGuard)
                 linux -> LinuxRouteConfigurator().activate(plan)
@@ -766,6 +786,12 @@ internal fun interface PolicyTunDeviceLeaseFactory {
 
 internal fun interface PolicyTunRouteLeaseFactory {
     fun activate(config: SingboxPolicyTunConfig, consentHandover: Boolean): AutoCloseable
+
+    fun activate(
+        config: SingboxPolicyTunConfig,
+        consentHandover: Boolean,
+        identity: LinuxRouteHandoverIdentity?,
+    ): AutoCloseable = activate(config, consentHandover)
 }
 
 internal class ResolvedPolicyTunRouteLease(

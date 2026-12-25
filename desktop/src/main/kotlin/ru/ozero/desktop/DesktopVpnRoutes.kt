@@ -22,6 +22,8 @@ internal data class DesktopVpnRouteOwner(
     val interfaceName: String,
     val displayName: String,
     val interfaceIndex: Int? = null,
+    /** Set only by an explicit handover prompt retry; snapshots never populate this field. */
+    val handoverManager: String? = null,
 )
 
 private fun desktopLinuxRouteCommand(arguments: List<String>): String = BoundedProcessOutput.run(

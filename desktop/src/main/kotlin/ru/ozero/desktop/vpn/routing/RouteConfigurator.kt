@@ -28,6 +28,8 @@ data class RoutePlan(
     val warpTelegramRoutes: List<WarpTelegramRoute> = emptyList(),
     /** Explicit user consent to temporarily hand over an identified managed VPN on Linux. */
     val consentHandover: Boolean = false,
+    /** One prompt-bound Linux owner; helper handover fails closed without this identity. */
+    val handoverIdentity: LinuxRouteHandoverIdentity? = null,
     /** Explicit group of Linux-only native egress leases for one policy connection. */
     val policyGroupId: String? = null,
 ) {
@@ -152,6 +154,24 @@ data class RoutePlan(
         const val SINGBOX_TUN_MTU = 1280
         const val MIN_MTU = 576
         const val MAX_MTU = 9000
+    }
+}
+
+data class LinuxRouteHandoverIdentity(
+    val interfaceName: String,
+    val interfaceIndex: Int,
+    val manager: String,
+) {
+    init {
+        require(interfaceName.matches(Regex("[A-Za-z0-9_.-]{1,15}")))
+        require(interfaceIndex > 0)
+        require(manager in SUPPORTED_MANAGERS)
+    }
+
+    companion object {
+        val SUPPORTED_MANAGERS = setOf(
+            "network-manager", "systemd-openvpn", "systemd-wg-quick", "systemd-awg-quick",
+        )
     }
 }
 

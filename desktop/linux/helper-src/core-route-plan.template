@@ -34,6 +34,7 @@ def validate_route_network_state(
     before_tunnel=False,
     early_capture=False,
     reject_foreign_lookups=False,
+    expected_handover_identity=None,
     _handover_consumed=False,
 ):
     if before_tunnel and (interface_name is not None or allow_managed_vpn_handover or
@@ -62,6 +63,17 @@ def validate_route_network_state(
             f"{device}` and disable that VPN using the app or service that created it; "
             "Ozero left routes unchanged."
         )
+        identity_matches = allow_managed_vpn_handover and handover_identity_is_current(
+            expected_handover_identity, device, handover_manager,
+        )
+        if allow_managed_vpn_handover and not identity_matches:
+            raise RouteConflictError(
+                "The confirmed VPN owner changed before handover",
+                safe_message + " The confirmed interface owner changed; Ozero left this VPN unchanged.",
+                interface_name=device,
+                owner_name=owner_name,
+                handover_manager=handover_manager,
+            )
         if allow_managed_vpn_handover and _handover_consumed:
             raise RouteConflictError(
                 "A second VPN handover requires separate confirmation",
@@ -177,6 +189,7 @@ def validate_route_network_state(
             before_tunnel=before_tunnel,
             early_capture=early_capture,
             reject_foreign_lookups=reject_foreign_lookups,
+            expected_handover_identity=expected_handover_identity,
             _handover_consumed=True,
         )
 
@@ -218,16 +231,15 @@ def validate_route_network_state(
             if priority < TUNNEL_PRIORITY and not is_standard_local_rule(rule, priority):
                 if owned_warp_relay is not None and owned_tgwss_mark_rule(rule, family, owned_warp_relay):
                     continue
+                if tailscale_fwmark_rule(rule):
+                    # Tailscale's verified mark rules select the process-owned main/default
+                    # tables. Those tables are checked independently for foreign tunnel routes.
+                    continue
                 conflict = describe_conflicting_tunnel(rule, family)
                 if conflict is not None:
                     table, device, owner = conflict
                     if report_conflict(table, device, owner):
                         return recheck_after_handover()
-                if tailscale_fwmark_rule(rule):
-                    # Tailscale's scoped mark is never assigned to Ozero
-                    # sockets. This exception also applies to LAN-bypass
-                    # admission, where other foreign lookups remain rejected.
-                    continue
                 if tailscale_mesh_lookup(rule, family):
                     # This rule's table is safe at this snapshot, but it may
                     # acquire an exit route later. Keep an early local guard

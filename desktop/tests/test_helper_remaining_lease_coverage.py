@@ -35,6 +35,10 @@ def plan(**overrides):
         "mtu": 1500,
     }
     value.update(overrides)
+    if value.get("consentHandover") is True and "handoverIdentity" not in value:
+        value["handoverIdentity"] = {
+            "interfaceName": "tun0", "interfaceIndex": 7, "manager": "systemd-wg-quick",
+        }
     return value
 
 
@@ -210,6 +214,9 @@ class HelperWarpLeaseCoverageTest(unittest.TestCase):
             "plan": {"mtu": 1380, "addresses": ["10.0.0.1/32"], "egressOnly": egress_only},
             "dnsServers": ["9.9.9.9"],
             "consentHandover": True,
+            "handoverIdentity": {
+                "interfaceName": "tun0", "interfaceIndex": 7, "manager": "systemd-wg-quick",
+            },
         }
 
     def start_with_mocks(self, request, cancel_event=None, wait_ready=True, cleanup_failure=None,
@@ -272,7 +279,9 @@ class HelperWarpLeaseCoverageTest(unittest.TestCase):
                 configure.assert_called_once_with("ozero0", self.request(egress_only)["profile"], process, None)
                 self.assertEqual(3, run_ip.call_count)
                 validate.assert_called_once_with("ozero0", allow_managed_vpn_handover=True, on_handoff=mock.ANY,
-                                                 early_capture=True)
+                                                 early_capture=True,
+                                                 expected_handover_identity={"interfaceName": "tun0",
+                                                     "interfaceIndex": 7, "manager": "systemd-wg-quick"})
                 routes.assert_called_once()
                 self.assertEqual(not egress_only, dns.called)
                 self.assertEqual([4] if egress_only else None, write.call_args.args[0].get("egressFamilies"))

@@ -12,7 +12,7 @@ def validate_warp_request(value):
         "dnsServers",
         "profile",
     }
-    optional_fields = {"egressOnly", "consentHandover", "policyGroupId"}
+    optional_fields = {"egressOnly", "consentHandover", "policyGroupId", "handoverIdentity"}
     if not isinstance(value, dict) or not fields.issubset(value) or not set(value).issubset(fields | optional_fields):
         raise HelperError("WARP request schema is invalid")
     egress_only = value.get("egressOnly", False)
@@ -40,6 +40,7 @@ def validate_warp_request(value):
         "bypassRoutes": value["bypassRoutes"],
         "egressOnly": egress_only,
         "consentHandover": consent_handover,
+        **({"handoverIdentity": value["handoverIdentity"]} if "handoverIdentity" in value else {}),
     }
     plan = validate_routes_request(route_value, allow_egress_only=True)
     raw_dns = require_list(value["dnsServers"], 1, 8, "WARP DNS server list is invalid")
@@ -74,6 +75,7 @@ def validate_warp_request(value):
         "egressOnly": egress_only,
         **({"egressFamilies": egress_families} if egress_only else {}),
         "consentHandover": plan["consentHandover"],
+        **({"handoverIdentity": plan["handoverIdentity"]} if "handoverIdentity" in plan else {}),
         **({"policyGroupId": group_id} if group_id is not None else {}),
     }
 

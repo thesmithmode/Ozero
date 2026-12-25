@@ -793,7 +793,7 @@ def validate_routes_request(value, allow_egress_only=False, *, restoring=False):
     }
     optional_fields = {
         "externalTunnel", "dnsServers", "bypassLan", "egressOnly", "bridgeRouteTables", "consentHandover",
-        "policyFakeIpV6",
+        "policyFakeIpV6", "handoverIdentity",
     }
     if (
         not isinstance(value, dict)
@@ -857,6 +857,26 @@ def validate_routes_request(value, allow_egress_only=False, *, restoring=False):
     consent_handover = value.get("consentHandover", False)
     if type(consent_handover) is not bool:
         raise HelperError("Route plan VPN handover consent is invalid")
+    handover_identity = value.get("handoverIdentity")
+    if consent_handover != (handover_identity is not None) and not restoring:
+        raise HelperError("VPN handover consent requires one confirmed interface owner")
+    if handover_identity is not None:
+        if not isinstance(handover_identity, dict) or set(handover_identity) != {
+            "interfaceName", "interfaceIndex", "manager",
+        }:
+            raise HelperError("Confirmed VPN handover identity is invalid")
+        if (
+            not isinstance(handover_identity["interfaceName"], str)
+            or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", handover_identity["interfaceName"]) is None
+            or handover_identity["interfaceName"] == "lo"
+            or type(handover_identity["interfaceIndex"]) is not int
+            or handover_identity["interfaceIndex"] <= 0
+            or not isinstance(handover_identity["manager"], str)
+            or handover_identity["manager"] not in {
+                "network-manager", "systemd-openvpn", "systemd-wg-quick", "systemd-awg-quick",
+            }
+        ):
+            raise HelperError("Confirmed VPN handover identity is invalid")
     if egress_only and not allow_egress_only:
         raise HelperError("Egress-only route plans are not allowed for this operation")
 
@@ -947,6 +967,7 @@ def validate_routes_request(value, allow_egress_only=False, *, restoring=False):
         "externalTunnel": external_tunnel,
         "egressOnly": egress_only,
         "consentHandover": consent_handover,
+        **({"handoverIdentity": handover_identity} if handover_identity is not None else {}),
         "dnsServers": dns_servers,
         "bridgeRouteTables": bridge_tables,
         **({"policyFakeIpV6": True} if "policyFakeIpV6" in value else {}),
@@ -1350,7 +1371,7 @@ def validate_warp_request(value):
         "dnsServers",
         "profile",
     }
-    optional_fields = {"egressOnly", "consentHandover", "policyGroupId"}
+    optional_fields = {"egressOnly", "consentHandover", "policyGroupId", "handoverIdentity"}
     if not isinstance(value, dict) or not fields.issubset(value) or not set(value).issubset(fields | optional_fields):
         raise HelperError("WARP request schema is invalid")
     egress_only = value.get("egressOnly", False)
@@ -1378,6 +1399,7 @@ def validate_warp_request(value):
         "bypassRoutes": value["bypassRoutes"],
         "egressOnly": egress_only,
         "consentHandover": consent_handover,
+        **({"handoverIdentity": value["handoverIdentity"]} if "handoverIdentity" in value else {}),
     }
     plan = validate_routes_request(route_value, allow_egress_only=True)
     raw_dns = require_list(value["dnsServers"], 1, 8, "WARP DNS server list is invalid")
@@ -1412,6 +1434,7 @@ def validate_warp_request(value):
         "egressOnly": egress_only,
         **({"egressFamilies": egress_families} if egress_only else {}),
         "consentHandover": plan["consentHandover"],
+        **({"handoverIdentity": plan["handoverIdentity"]} if "handoverIdentity" in plan else {}),
         **({"policyGroupId": group_id} if group_id is not None else {}),
     }
 
@@ -3337,6 +3360,24 @@ def recognize_vpn_handover(device, owner):
     return None, None, None, "unsupported"
 
 
+def handover_identity_is_current(identity, device, manager):
+    if not isinstance(identity, dict):
+        return False
+    if identity.get("interfaceName") != device or identity.get("manager") != manager:
+        return False
+    expected_index = identity.get("interfaceIndex")
+    if type(expected_index) is not int or expected_index <= 0:
+        return False
+    try:
+        links = query_ip_json(["-d", "link", "show", "dev", device])
+    except HelperError:
+        return False
+    return (
+        isinstance(links, list) and len(links) == 1 and isinstance(links[0], dict) and
+        type(links[0].get("ifindex")) is int and links[0]["ifindex"] == expected_index
+    )
+
+
 def describe_tunnel_route(table, route):
     if not isinstance(route, dict):
         return None
@@ -4749,6 +4790,7 @@ def validate_route_network_state(
     before_tunnel=False,
     early_capture=False,
     reject_foreign_lookups=False,
+    expected_handover_identity=None,
     _handover_consumed=False,
 ):
     if before_tunnel and (interface_name is not None or allow_managed_vpn_handover or
@@ -4777,6 +4819,17 @@ def validate_route_network_state(
             f"{device}` and disable that VPN using the app or service that created it; "
             "Ozero left routes unchanged."
         )
+        identity_matches = allow_managed_vpn_handover and handover_identity_is_current(
+            expected_handover_identity, device, handover_manager,
+        )
+        if allow_managed_vpn_handover and not identity_matches:
+            raise RouteConflictError(
+                "The confirmed VPN owner changed before handover",
+                safe_message + " The confirmed interface owner changed; Ozero left this VPN unchanged.",
+                interface_name=device,
+                owner_name=owner_name,
+                handover_manager=handover_manager,
+            )
         if allow_managed_vpn_handover and _handover_consumed:
             raise RouteConflictError(
                 "A second VPN handover requires separate confirmation",
@@ -4892,6 +4945,7 @@ def validate_route_network_state(
             before_tunnel=before_tunnel,
             early_capture=early_capture,
             reject_foreign_lookups=reject_foreign_lookups,
+            expected_handover_identity=expected_handover_identity,
             _handover_consumed=True,
         )
 
@@ -4933,16 +4987,15 @@ def validate_route_network_state(
             if priority < TUNNEL_PRIORITY and not is_standard_local_rule(rule, priority):
                 if owned_warp_relay is not None and owned_tgwss_mark_rule(rule, family, owned_warp_relay):
                     continue
+                if tailscale_fwmark_rule(rule):
+                    # Tailscale's verified mark rules select the process-owned main/default
+                    # tables. Those tables are checked independently for foreign tunnel routes.
+                    continue
                 conflict = describe_conflicting_tunnel(rule, family)
                 if conflict is not None:
                     table, device, owner = conflict
                     if report_conflict(table, device, owner):
                         return recheck_after_handover()
-                if tailscale_fwmark_rule(rule):
-                    # Tailscale's scoped mark is never assigned to Ozero
-                    # sockets. This exception also applies to LAN-bypass
-                    # admission, where other foreign lookups remain rejected.
-                    continue
                 if tailscale_mesh_lookup(rule, family):
                     # This rule's table is safe at this snapshot, but it may
                     # acquire an exit route later. Keep an early local guard
@@ -7128,6 +7181,7 @@ def start_routes(lease_id, uid, plan, cancel_event=None, startup_guard_id=None):
         auxiliary_rules, _ = prepare_classifier_auxiliary_cleanup(tunnel_state)
         capture_required = validate_route_network_state(
             plan["interfaceName"], allow_managed_vpn_handover=plan["consentHandover"], on_handoff=record_handoff,
+            expected_handover_identity=plan.get("handoverIdentity"),
             early_capture=allow_early_capture,
             **({"reject_foreign_lookups": True} if not allow_early_capture else {}),
             **({"owned_warp_relay": relay_state} if relay_state is not None else {}),
@@ -8465,6 +8519,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
             interface_name,
             allow_managed_vpn_handover=request.get("consentHandover", False),
             on_handoff=record_handoff,
+            expected_handover_identity=request.get("handoverIdentity"),
             early_capture=True,
         )
 

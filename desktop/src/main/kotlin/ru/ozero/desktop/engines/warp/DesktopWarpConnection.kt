@@ -11,6 +11,7 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlan
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.desktop.vpn.routing.LinuxRouteHandoverIdentity
 import ru.ozero.desktop.vpn.routing.WindowsRouteSafety
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 import ru.ozero.desktop.vpn.windows.WindowsWarpTelegramSocketConnector
@@ -222,10 +223,12 @@ class DesktopWarpConnection internal constructor(
         consentHandover: Boolean = false,
         ipv6Enabled: Boolean = true,
         policyGroupId: String? = null,
+        handoverIdentity: LinuxRouteHandoverIdentity? = null,
     ): CompletableFuture<StartupAttemptResult> =
         connectInternal(
             profile, profileName, bypassLan = false, egressOnly = true,
             consentHandover = consentHandover, ipv6Enabled = ipv6Enabled, policyGroupId = policyGroupId,
+            handoverIdentity = handoverIdentity,
         )
 
     fun egressTarget(): DesktopWarpEgressTarget? = activeEgressTarget
@@ -356,6 +359,7 @@ class DesktopWarpConnection internal constructor(
         consentHandover: Boolean = false,
         ipv6Enabled: Boolean = true,
         policyGroupId: String? = null,
+        handoverIdentity: LinuxRouteHandoverIdentity? = null,
     ): CompletableFuture<StartupAttemptResult> {
         synchronized(lock) {
             val cleanFailureCanRetry = canRetryFailure()
@@ -382,6 +386,7 @@ class DesktopWarpConnection internal constructor(
                 try {
                     val startupOutcome = startOutcome(
                         profile, bypassLan, egressOnly, consentHandover, ipv6Enabled, policyGroupId,
+                        handoverIdentity,
                     )
                     val shouldCancelPublication = synchronized(lock) {
                         val currentAttempt = ownsConnect(sessionGeneration) &&
@@ -458,6 +463,7 @@ class DesktopWarpConnection internal constructor(
         consentHandover: Boolean,
         ipv6Enabled: Boolean,
         policyGroupId: String?,
+        handoverIdentity: LinuxRouteHandoverIdentity?,
     ): StartupOutcome = if (egressOnly) {
         egressStartupOutcomeProvider?.invoke(profile, consentHandover)
             ?: startPlatformSession(
@@ -467,6 +473,7 @@ class DesktopWarpConnection internal constructor(
                 consentHandover = consentHandover,
                 ipv6Enabled = ipv6Enabled,
                 policyGroupId = policyGroupId,
+                handoverIdentity = handoverIdentity,
             )
     } else {
         val outcome = startupOutcomeProvider?.invoke(profile, bypassLan)
@@ -620,6 +627,7 @@ class DesktopWarpConnection internal constructor(
         consentHandover: Boolean = false,
         ipv6Enabled: Boolean = true,
         policyGroupId: String? = null,
+        handoverIdentity: LinuxRouteHandoverIdentity? = null,
     ): StartupOutcome {
         var linuxProvider: LinuxWarpSessionStarting? = null
         return try {
@@ -640,6 +648,7 @@ class DesktopWarpConnection internal constructor(
                     routePlan = resolved.routePlan.copy(
                         consentHandover = consentHandover,
                         policyGroupId = policyGroupId,
+                        handoverIdentity = handoverIdentity,
                     ),
                     dnsServers = resolved.config.dnsServers,
                 )

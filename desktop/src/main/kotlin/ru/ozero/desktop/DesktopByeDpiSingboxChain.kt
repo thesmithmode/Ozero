@@ -8,6 +8,7 @@ import ru.ozero.desktop.engines.singbox.PolicyTunTargetFactory
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.routing.LinuxRouteHandoverIdentity
 
 internal fun startByeDpiSingboxChainWithOutcome(
     profile: SingboxDesktopProfile,
@@ -18,6 +19,7 @@ internal fun startByeDpiSingboxChainWithOutcome(
     consentHandover: Boolean = false,
     ipv6Enabled: Boolean = false,
     dnsServerAddress: String = "1.1.1.1",
+    handoverIdentity: LinuxRouteHandoverIdentity? = null,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     // Preserve the concrete platform refusal and perform no native allocation
     // before the policy accepts ownership.
@@ -43,6 +45,7 @@ internal fun startByeDpiSingboxChainWithOutcome(
         consentHandover = consentHandover,
         ipv6Enabled = ipv6Enabled,
         dnsServerAddress = dnsServerAddress,
+        handoverIdentity = handoverIdentity,
     ).thenApply { result ->
         result.toPolicyOutcome(emptyList(), "Не удалось закрыть неиспользованную цепочку движков.")
     }

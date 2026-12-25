@@ -26,8 +26,16 @@ internal data class DesktopRouteConflictPrompt(
 ) {
     val canAutomaticallyHandover: Boolean get() =
         handoverManager != DesktopVpnHandoverManager.MANUAL &&
+            desktopIdentityBoundHandoverSupported(engineId) &&
             observedRoute?.let { it.interfaceName == interfaceName && it.interfaceIndex != null } == true &&
             (observedRouteCount <= 1 || handoverManager == DesktopVpnHandoverManager.KARING)
+}
+
+internal fun desktopIdentityBoundHandoverSupported(engineId: String): Boolean = when {
+    System.getProperty("os.name").startsWith("Windows", ignoreCase = true) -> true
+    System.getProperty("os.name").startsWith("Linux", ignoreCase = true) ->
+        engineId.uppercase() in setOf("SINGBOX", "GFVPN", "WARP", "TGWSS", "OPERA", "MASQUE")
+    else -> false
 }
 
 internal fun desktopRouteConflictPrompt(

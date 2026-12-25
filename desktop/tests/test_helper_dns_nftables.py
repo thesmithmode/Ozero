@@ -478,6 +478,10 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
             ip("link", "set", "ozero-sbox", "mtu", "1280")
             ip("address", "add", "192.168.42.2/24", "dev", "lan0")
             ip("route", "add", "default", "via", "192.168.42.1")
+            # A marked Tailscale rule may look up the main table that already
+            # contains this session's own helper TUN; the unmarked main check
+            # must still validate the exact current interface independently.
+            ip("route", "add", "default", "dev", "ozero-sbox", "metric", "100")
             ip("route", "add", "192.168.43.0/24", "via", "192.168.42.1", "dev", "lan0")
             ip("rule", "add", "pref", "5000", "lookup", "main", "suppress_prefixlength", "0")
             ip("tuntap", "add", "dev", "tailscale0", "mode", "tun")

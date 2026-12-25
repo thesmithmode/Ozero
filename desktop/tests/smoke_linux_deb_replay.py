@@ -461,8 +461,8 @@ def managed_foreign_state(namespace):
     )
 
 
-def managed_route_plan(*, consent):
-    return {
+def managed_route_plan(*, consent, namespace):
+    plan = {
         "version": 1,
         "mode": "routes",
         "interfaceName": "ozero-fptn",
@@ -475,6 +475,16 @@ def managed_route_plan(*, consent):
         "dnsServers": ["192.0.2.53"],
         "consentHandover": consent,
     }
+    if consent:
+        links = json.loads(managed_ip(namespace, "-j", "link", "show", "dev", MANAGED_INTERFACE))
+        if len(links) != 1 or type(links[0].get("ifindex")) is not int:
+            raise RuntimeError("Managed VPN fixture interface identity is unavailable")
+        plan["handoverIdentity"] = {
+            "interfaceName": MANAGED_INTERFACE,
+            "interfaceIndex": links[0]["ifindex"],
+            "manager": "network-manager",
+        }
+    return plan
 
 
 def assert_handover_declined(response):
@@ -741,7 +751,7 @@ class Replay:
             generic_vpn = fixture_dir / "generic-vpn"
             generic_vpn.touch()
             generic_id = str(uuid.uuid4())
-            generic = broker.request("start", generic_id, managed_route_plan(consent=True))
+            generic = broker.request("start", generic_id, managed_route_plan(consent=True, namespace=namespace))
             assert_handover_declined(generic)
             assert_managed_state_absent(generic_id)
             if managed_foreign_state(namespace) != (True, True) or dns_state.exists():
@@ -767,7 +777,7 @@ class Replay:
                 raise RuntimeError("The managed VPN fixture was not fully installed")
 
             route_id = str(uuid.uuid4())
-            declined = broker.request("start", route_id, managed_route_plan(consent=False))
+            declined = broker.request("start", route_id, managed_route_plan(consent=False, namespace=namespace))
             assert_handover_declined(declined)
             if managed_foreign_state(namespace) != (True, True):
                 raise RuntimeError("Declined managed VPN handover changed its interface, route, or policy rule")
@@ -780,7 +790,7 @@ class Replay:
                 raise RuntimeError("Declined managed VPN handover disconnected the active connection")
 
             fail_domain.touch()
-            failed = broker.request("start", route_id, managed_route_plan(consent=True))
+            failed = broker.request("start", route_id, managed_route_plan(consent=True, namespace=namespace))
             assert_dns_handover_failure(failed)
             assert_managed_network_state(namespace, clean=True)
             assert_managed_state_absent(route_id)
@@ -796,7 +806,7 @@ class Replay:
             assert_dns_rollback_calls(helper_smoke.read_dns_calls(resolver_calls))
 
             fail_domain.unlink()
-            started = broker.request("start", route_id, managed_route_plan(consent=True))
+            started = broker.request("start", route_id, managed_route_plan(consent=True, namespace=namespace))
             if started.get("ok") is not True:
                 raise RuntimeError("Clean retry did not connect after managed handover DNS rollback")
             active_ids.append(route_id)

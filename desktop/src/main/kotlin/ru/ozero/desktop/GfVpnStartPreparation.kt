@@ -9,6 +9,7 @@ import ru.ozero.desktop.settings.DesktopGfVpnStartFailure
 import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshResult
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.routing.LinuxRouteHandoverIdentity
 
 /** The cancellation lock serializes the final check with registration of the policy start. */
 internal fun <T> prepareGfVpnStart(
@@ -35,6 +36,7 @@ internal fun <T> prepareGfVpnStart(
 internal fun DesktopAppState.startGfVpnEngine(
     consentHandover: Boolean,
     cancellation: DesktopEngineSwitch.Cancellation? = null,
+    handoverRoute: DesktopVpnRouteOwner? = null,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     desktopRoutingSetupFailure(DesktopEngineOption.GFVPN.name)?.let { return failedBeforeStart(it) }
     val settings = gfVpnSettings
@@ -64,6 +66,7 @@ internal fun DesktopAppState.startGfVpnEngine(
                         GFVPN_ENGINE_ID,
                         consentHandover,
                         ipv6Enabled,
+                        handoverIdentity = handoverRoute?.let(::desktopLinuxHandoverIdentity),
                     )
                 },
                 onFailure = { failedBeforeStart("Не удалось подготовить runtime gfVPN.") },

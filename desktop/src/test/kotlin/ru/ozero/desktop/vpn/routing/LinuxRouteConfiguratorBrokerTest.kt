@@ -107,6 +107,10 @@ class LinuxRouteConfiguratorBrokerTest {
             assertEquals(true, payload.getBoolean("externalTunnel"))
             assertEquals(listOf(RoutePlan.SINGBOX_BRIDGE_TABLE_INDEX_BASE), jsonInts(payload, "bridgeRouteTables"))
             assertEquals(true, payload.getBoolean("consentHandover"))
+            val handoverIdentity = requireNotNull(payload.optJSONObject("handoverIdentity"))
+            assertEquals("tun0", handoverIdentity.getString("interfaceName"))
+            assertEquals(7, handoverIdentity.getInt("interfaceIndex"))
+            assertEquals("systemd-wg-quick", handoverIdentity.getString("manager"))
 
             lease.close()
 
@@ -342,6 +346,7 @@ class LinuxRouteConfiguratorBrokerTest {
         dnsServers = listOf("100.64.0.1", "fd00::53"),
         bridgeRouteTables = listOf(RoutePlan.SINGBOX_BRIDGE_TABLE_INDEX_BASE),
         consentHandover = true,
+        handoverIdentity = LinuxRouteHandoverIdentity("tun0", 7, "systemd-wg-quick"),
     )
 
     private fun requests(process: FakeBrokerProcess): List<JSONObject> =
