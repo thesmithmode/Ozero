@@ -24,6 +24,7 @@ internal object InstalledLinuxFptnPolicySmoke {
     private const val PORT = 4430
     private const val SNI = "example.test"
     private const val DESTINATION = "203.0.113.10"
+
     // Use a different TCP 4-tuple for each installed FPTN session after teardown.
     private val httpPorts = listOf(18080, 18081)
     private const val TUN = "ozero-fptn"
