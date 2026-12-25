@@ -33,6 +33,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
@@ -60,6 +61,9 @@ fun BackupScreen(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val preview by viewModel.preview.collectAsStateWithLifecycle()
+    val receipt by viewModel.receipt.collectAsStateWithLifecycle()
+    val durableBlocked by viewModel.durableBlocked.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
 
@@ -76,17 +80,17 @@ fun BackupScreen(
     ) { uri: Uri? ->
         val cats = pendingExportCategories
         pendingExportCategories = emptySet()
-        if (uri != null && cats.isNotEmpty()) viewModel.export(context, uri, cats)
+        viewModel.completeExportDocument(context, uri, cats)
     }
 
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
-        if (uri != null) viewModel.beginImport(context, uri)
+        viewModel.completeImportDocument(context, uri)
     }
 
     BackupResultEffects(
-        state = state,
+        receipt = receipt,
         snackbar = snackbar,
         exportSuccessMsg = exportSuccessMsg,
         importSuccessMsg = importSuccessMsg,
@@ -137,16 +141,25 @@ fun BackupScreen(
                     Button(
                         onClick = { showExportDialog = true },
                         modifier = Modifier.fillMaxWidth(),
-                        enabled = state == BackupUiState.Idle,
+                        enabled = state == BackupUiState.Idle && !durableBlocked,
                     ) {
                         Text(stringResource(R.string.backup_export_button))
                     }
                 }
 
                 OutlinedButton(
-                    onClick = { importLauncher.launch(arrayOf("*/*")) },
+                    onClick = {
+                        viewModel.requestImportDocument()?.let { id ->
+                            try {
+                                importLauncher.launch(arrayOf("*/*"))
+                            } catch (failure: Exception) {
+                                viewModel.abandonDocumentRequest(id)
+                                throw failure
+                            }
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
-                    enabled = state == BackupUiState.Idle,
+                    enabled = state == BackupUiState.Idle && !durableBlocked,
                 ) {
                     Text(stringResource(R.string.backup_import_button))
                 }
@@ -162,51 +175,56 @@ fun BackupScreen(
             onConfirm = { selected ->
                 showExportDialog = false
                 if (selected.isNotEmpty()) {
-                    pendingExportCategories = selected
-                    exportLauncher.launch(filename)
+                    viewModel.requestExportDocument()?.let { id ->
+                        pendingExportCategories = selected
+                        try {
+                            exportLauncher.launch(filename)
+                        } catch (failure: Exception) {
+                            pendingExportCategories = emptySet()
+                            viewModel.abandonDocumentRequest(id)
+                            throw failure
+                        }
+                    }
                 }
             },
             onDismiss = { showExportDialog = false },
         )
     }
 
-    (state as? BackupUiState.PendingImport)?.let { pending ->
-        CategoryPickerDialog(
-            title = stringResource(R.string.backup_select_import_title),
-            available = pending.availableCategories,
-            initiallySelected = pending.availableCategories,
-            warnSingboxReplacement = true,
-            onConfirm = { selected -> viewModel.confirmImport(selected) },
-            onDismiss = { viewModel.cancelImport() },
-        )
+    preview?.let { pending ->
+        key(pending.id) {
+            CategoryPickerDialog(
+                title = stringResource(R.string.backup_select_import_title),
+                available = pending.categories,
+                initiallySelected = pending.categories,
+                warnSingboxReplacement = true,
+                onConfirm = { selected -> viewModel.confirmPreview(pending.id, selected) },
+                onDismiss = { viewModel.cancelPreview(pending.id) },
+                confirmEnabled = !durableBlocked,
+            )
+        }
     }
 }
 
 @Composable
 private fun BackupResultEffects(
-    state: BackupUiState,
+    receipt: BackupReceipt?,
     snackbar: SnackbarHostState,
     exportSuccessMsg: String,
     importSuccessMsg: String,
     errorPrefix: String,
     viewModel: BackupViewModel,
 ) {
-    LaunchedEffect(state) {
-        when (state) {
-            is BackupUiState.ExportSuccess -> {
-                snackbar.showSnackbar(exportSuccessMsg)
-                viewModel.dismissResult()
-            }
-            is BackupUiState.ImportSuccess -> {
-                snackbar.showSnackbar(importSuccessMsg)
-                viewModel.dismissResult()
-            }
-            is BackupUiState.Error -> {
-                snackbar.showSnackbar("$errorPrefix${state.message}")
-                viewModel.dismissResult()
-            }
-            else -> Unit
+    LaunchedEffect(receipt?.id) {
+        val result = receipt ?: return@LaunchedEffect
+        val message = when (val state = result.state) {
+            is BackupUiState.ExportSuccess -> exportSuccessMsg
+            is BackupUiState.ImportSuccess -> importSuccessMsg
+            is BackupUiState.Error -> "$errorPrefix${state.message}"
+            else -> return@LaunchedEffect
         }
+        snackbar.showSnackbar(message)
+        viewModel.dismissReceipt(result.id)
     }
 }
 
@@ -226,6 +244,7 @@ internal fun CategoryPickerDialog(
     available: Set<BackupCategory>,
     initiallySelected: Set<BackupCategory>,
     warnSingboxReplacement: Boolean = false,
+    confirmEnabled: Boolean = true,
     onConfirm: (Set<BackupCategory>) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -276,7 +295,7 @@ internal fun CategoryPickerDialog(
         confirmButton = {
             TextButton(
                 onClick = { onConfirm(selected.intersect(available)) },
-                enabled = selected.intersect(available).isNotEmpty(),
+                enabled = confirmEnabled && selected.intersect(available).isNotEmpty(),
                 modifier = Modifier.testTag(BackupTestTags.CATEGORY_CONFIRM),
             ) {
                 Text(stringResource(R.string.backup_confirm))

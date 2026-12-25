@@ -40,6 +40,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.mockk.verifyOrder
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -50,6 +51,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.R
+import ru.ozero.app.ui.backup.BackupPreview
+import ru.ozero.app.ui.backup.BackupReceipt
 import ru.ozero.app.ui.backup.BackupScreen
 import ru.ozero.app.ui.backup.BackupTestTags
 import ru.ozero.app.ui.backup.BackupUiState
@@ -94,6 +97,15 @@ class SetupAndSettingsRecoveryTest {
 
     private fun text(id: Int) = rule.onNodeWithText(rule.activity.getString(id))
 
+    private fun backupModel(
+        state: MutableStateFlow<BackupUiState> = MutableStateFlow(BackupUiState.Idle),
+    ): BackupViewModel = mockk {
+        every { uiState } returns state
+        every { preview } returns MutableStateFlow<BackupPreview?>(null)
+        every { receipt } returns MutableStateFlow<BackupReceipt?>(null)
+        every { durableBlocked } returns MutableStateFlow(false)
+    }
+
     private fun render(screen: TopScreen, back: () -> Unit) {
         val main = mockk<MainViewModel>()
         val destination = RootNavigationDestination(
@@ -109,8 +121,7 @@ class SetupAndSettingsRecoveryTest {
     @Test
     @Config(qualifiers = "w420dp-h900dp-mdpi")
     fun largeTypeStacksNavigationWhileKeepingTheCurrentOnboardingPage() {
-        val backup = mockk<BackupViewModel>()
-        every { backup.uiState } returns MutableStateFlow(BackupUiState.Idle)
+        val backup = backupModel()
         register(backup)
         val scale = mutableStateOf(1f)
         val page = mutableIntStateOf(0)
@@ -144,8 +155,7 @@ class SetupAndSettingsRecoveryTest {
 
     @Test
     fun onboardingRestoresSystemLanguageAndFinishesAfterPermissions() {
-        val backup = mockk<BackupViewModel>()
-        every { backup.uiState } returns MutableStateFlow(BackupUiState.Idle)
+        val backup = backupModel()
         register(backup)
         val locale = mutableStateOf<String?>(null)
         val page = mutableIntStateOf(0)
@@ -195,8 +205,7 @@ class SetupAndSettingsRecoveryTest {
     @Config(qualifiers = "w320dp-h720dp-mdpi")
     fun importProgressCanCompleteAfterPagingAwayWithoutTriggeringNavigation() {
         val importState = MutableStateFlow<BackupUiState>(BackupUiState.Idle)
-        val backup = mockk<BackupViewModel>()
-        every { backup.uiState } returns importState
+        val backup = backupModel(importState)
         register(backup)
         val page = mutableIntStateOf(2)
         var next = 0
@@ -236,8 +245,7 @@ class SetupAndSettingsRecoveryTest {
 
     @Test
     fun onboardingRestoresImportOnlyStepBetweenInformationPages() {
-        val backup = mockk<BackupViewModel>()
-        every { backup.uiState } returns MutableStateFlow(BackupUiState.Idle)
+        val backup = backupModel()
         register(backup)
         val page = mutableIntStateOf(1)
         var skips = 0
@@ -274,8 +282,7 @@ class SetupAndSettingsRecoveryTest {
     @Test
     fun standaloneBackupOffersBothActionsAndKeepsBackAvailableDuringImport() {
         val state = MutableStateFlow<BackupUiState>(BackupUiState.Idle)
-        val backup = mockk<BackupViewModel>()
-        every { backup.uiState } returns state
+        val backup = backupModel(state)
         register(backup)
         var backs = 0
         render(TopScreen.Backup) { backs++ }
@@ -340,8 +347,17 @@ class SetupAndSettingsRecoveryTest {
 
     @Test
     fun documentPickerCancellationDiscardsExportSelectionAndImportUsesOnlyTheReturnedUri() {
-        val model = mockk<BackupViewModel>(relaxed = true)
-        every { model.uiState } returns MutableStateFlow(BackupUiState.Idle)
+        val model = backupModel()
+        val output = Uri.parse("content://example.invalid/export")
+        val input = Uri.parse("content://example.invalid/import")
+        val cancelledCategories = BackupCategory.ALL - BackupCategory.GENERAL_SETTINGS
+        val outputCategories = BackupCategory.ALL - BackupCategory.DNS_HOSTS
+        every { model.requestExportDocument() } returnsMany listOf(1L, 3L)
+        every { model.requestImportDocument() } returnsMany listOf(2L, 4L)
+        every { model.completeExportDocument(any(), null, cancelledCategories) } returns Unit
+        every { model.completeImportDocument(any(), null) } returns Unit
+        every { model.completeExportDocument(any(), output, outputCategories) } returns Unit
+        every { model.completeImportDocument(any(), input) } returns Unit
         val requests = mutableListOf<String?>()
         val activity = rule.activity
         var result: Uri? = null
@@ -371,20 +387,34 @@ class SetupAndSettingsRecoveryTest {
         rule.onNodeWithTag(BackupTestTags.CATEGORY_CONFIRM).performClick()
         text(R.string.backup_import_button).performClick()
         rule.waitForIdle()
+        verify(exactly = 1) { model.completeExportDocument(any(), null, cancelledCategories) }
+        verify(exactly = 1) { model.completeImportDocument(any(), null) }
         verify(exactly = 0) { model.export(any(), any(), any()) }
         verify(exactly = 0) { model.beginImport(any(), any()) }
 
-        val output = Uri.parse("content://example.invalid/export")
         rule.runOnIdle { result = output }
         text(R.string.backup_export_button).performClick()
         rule.onNodeWithTag(dns).performClick()
         rule.onNodeWithTag(BackupTestTags.CATEGORY_CONFIRM).performClick()
-        val input = Uri.parse("content://example.invalid/import")
         rule.runOnIdle { result = input }
         text(R.string.backup_import_button).performClick()
         rule.waitForIdle()
-        verify(exactly = 1) { model.export(any(), output, BackupCategory.ALL - BackupCategory.DNS_HOSTS) }
-        verify(exactly = 1) { model.beginImport(any(), input) }
+        verify(exactly = 2) { model.requestExportDocument() }
+        verify(exactly = 2) { model.requestImportDocument() }
+        verify(exactly = 1) { model.completeExportDocument(any(), output, outputCategories) }
+        verify(exactly = 1) { model.completeImportDocument(any(), input) }
+        verify(exactly = 0) { model.export(any(), any(), any()) }
+        verify(exactly = 0) { model.beginImport(any(), any()) }
+        verifyOrder {
+            model.requestExportDocument()
+            model.completeExportDocument(any(), null, cancelledCategories)
+            model.requestImportDocument()
+            model.completeImportDocument(any(), null)
+            model.requestExportDocument()
+            model.completeExportDocument(any(), output, outputCategories)
+            model.requestImportDocument()
+            model.completeImportDocument(any(), input)
+        }
         val actions = listOf(Intent.ACTION_CREATE_DOCUMENT, Intent.ACTION_OPEN_DOCUMENT)
         assertEquals(actions + actions, requests)
     }

@@ -196,20 +196,23 @@ class BackupViewModelTest {
         }
         val vm = BackupViewModel(manager, dispatcher)
         try {
-            vm.beginImport(context, uri)
+            checkNotNull(vm.requestImportDocument())
+            vm.completeImportDocument(context, uri)
             advanceUntilIdle()
             assertIs<BackupUiState.PendingImport>(vm.uiState.value)
-            vm.confirmImport(categories)
+            val previewId = checkNotNull(vm.preview.value).id
+            vm.confirmPreview(previewId, categories)
             runCurrent()
             assertTrue(entered.isCompleted)
-            // Confirm and dismiss callbacks from the same dialog can be delivered
-            // before the next composition removes it.
-            vm.cancelImport()
+            // The stale dialog and picker callbacks retain their old provenance.
+            vm.cancelPreview(previewId)
             vm.dismissResult()
             assertIs<BackupUiState.InProgress>(vm.uiState.value)
-            vm.beginImport(contextWithInput(byteArrayOf(5)), uri)
-            vm.export(contextWithOutput(java.io.ByteArrayOutputStream()), uri, categories)
-            vm.confirmImport(categories)
+            assertEquals(null, vm.requestImportDocument())
+            assertEquals(null, vm.requestExportDocument())
+            vm.completeImportDocument(contextWithInput(byteArrayOf(5)), uri)
+            vm.completeExportDocument(contextWithOutput(java.io.ByteArrayOutputStream()), uri, categories)
+            vm.confirmPreview(previewId, categories)
             runCurrent()
             assertIs<BackupUiState.InProgress>(vm.uiState.value)
             verify(exactly = 1) { AppBackupSerializer.deserializeAuto(any()) }
@@ -219,9 +222,9 @@ class BackupViewModelTest {
             release.complete(Unit)
             advanceUntilIdle()
             assertIs<BackupUiState.ImportSuccess>(vm.uiState.value)
-            vm.cancelImport()
+            vm.cancelPreview(previewId)
             assertIs<BackupUiState.ImportSuccess>(vm.uiState.value)
-            vm.dismissResult()
+            vm.dismissReceipt(checkNotNull(vm.receipt.value).id)
             assertIs<BackupUiState.Idle>(vm.uiState.value)
         } finally {
             release.complete(Unit)
@@ -246,13 +249,16 @@ class BackupViewModelTest {
         every { AppBackupSerializer.serializeEncrypted(data) } returns byteArrayOf(1, 2, 3)
         val vm = BackupViewModel(manager, dispatcher)
         try {
-            vm.export(context, uri, categories)
+            checkNotNull(vm.requestExportDocument())
+            vm.completeExportDocument(context, uri, categories)
             runCurrent()
             assertTrue(entered.isCompleted)
             vm.cancelImport()
             vm.dismissResult()
-            vm.export(context, uri, categories)
-            vm.beginImport(contextWithInput(byteArrayOf(4)), uri)
+            assertEquals(null, vm.requestExportDocument())
+            assertEquals(null, vm.requestImportDocument())
+            vm.completeExportDocument(context, uri, categories)
+            vm.completeImportDocument(contextWithInput(byteArrayOf(4)), uri)
             runCurrent()
             assertIs<BackupUiState.InProgress>(vm.uiState.value)
             coVerify(exactly = 1) { manager.export(categories) }
@@ -263,12 +269,120 @@ class BackupViewModelTest {
             assertEquals(listOf<Byte>(1, 2, 3), output.toByteArray().toList())
             vm.cancelImport()
             assertIs<BackupUiState.ExportSuccess>(vm.uiState.value)
-            vm.dismissResult()
+            vm.dismissReceipt(checkNotNull(vm.receipt.value).id)
             assertIs<BackupUiState.Idle>(vm.uiState.value)
         } finally {
             release.complete(Unit)
             advanceUntilIdle()
         }
+    }
+
+    @Test
+    fun `newer deliberate previews and admitted write receipts have independent ownership`() = runTest(dispatcher) {
+        val first = localeBackup("fr")
+        val second = localeBackup("en")
+        val third = localeBackup("ja")
+        val categories = setOf(BackupCategory.GENERAL_SETTINGS)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        every { AppBackupSerializer.deserializeAuto(any()) } returnsMany listOf(first, second, third)
+        coEvery { manager.import(first, categories) } coAnswers {
+            entered.complete(Unit)
+            release.await()
+            throw java.io.IOException("first restore failed")
+        }
+        val vm = BackupViewModel(manager, dispatcher)
+        val context = { contextWithInput(byteArrayOf(1)) }
+        val uri = backupUri()
+        try {
+            vm.beginImport(context(), uri)
+            advanceUntilIdle()
+            val firstId = checkNotNull(vm.preview.value).id
+            vm.confirmPreview(firstId, categories)
+            runCurrent()
+            assertTrue(entered.isCompleted)
+
+            vm.beginImport(context(), uri)
+            advanceUntilIdle()
+            val secondId = checkNotNull(vm.preview.value).id
+            assertTrue(vm.durableBlocked.value)
+            vm.cancelPreview(firstId)
+            vm.confirmPreview(secondId, categories)
+            runCurrent()
+            assertEquals(secondId, vm.preview.value?.id)
+            coVerify(exactly = 0) { manager.import(second, categories) }
+
+            release.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(BackupUiState.PendingImport(categories), vm.uiState.value)
+            assertEquals(secondId, vm.preview.value?.id)
+            val firstReceipt = checkNotNull(vm.receipt.value)
+            assertIs<BackupUiState.Error>(firstReceipt.state)
+            vm.confirmPreview(secondId, categories)
+            advanceUntilIdle()
+            coVerify(exactly = 1) { manager.import(first, categories) }
+            coVerify(exactly = 1) { manager.import(second, categories) }
+            assertIs<BackupUiState.ImportSuccess>(vm.uiState.value)
+            assertEquals(firstReceipt, vm.receipt.value)
+
+            vm.beginImport(context(), uri)
+            advanceUntilIdle()
+            val thirdId = checkNotNull(vm.preview.value).id
+            assertTrue(vm.durableBlocked.value)
+            vm.confirmPreview(thirdId, categories)
+            runCurrent()
+            assertEquals(thirdId, vm.preview.value?.id)
+            coVerify(exactly = 0) { manager.import(third, categories) }
+
+            vm.dismissReceipt(firstReceipt.id)
+            val secondReceipt = checkNotNull(vm.receipt.value)
+            assertIs<BackupUiState.ImportSuccess>(secondReceipt.state)
+            vm.dismissReceipt(firstReceipt.id)
+            assertEquals(secondReceipt, vm.receipt.value)
+            assertEquals(thirdId, vm.preview.value?.id)
+            vm.confirmPreview(thirdId, categories)
+            advanceUntilIdle()
+            coVerify(exactly = 1) { manager.import(third, categories) }
+            vm.dismissReceipt(secondReceipt.id)
+            assertIs<BackupUiState.ImportSuccess>(vm.uiState.value)
+            val thirdReceipt = checkNotNull(vm.receipt.value)
+            vm.dismissReceipt(thirdReceipt.id)
+            assertEquals(null, vm.receipt.value)
+            assertIs<BackupUiState.Idle>(vm.uiState.value)
+        } finally {
+            release.complete(Unit)
+            advanceUntilIdle()
+        }
+    }
+
+    @Test
+    fun `document result consumes the original request but never replaces a newer preview`() = runTest(dispatcher) {
+        val data = localeBackup("fr")
+        every { AppBackupSerializer.deserializeAuto(any()) } returns data
+        val vm = BackupViewModel(manager, dispatcher)
+        val uri = backupUri()
+        checkNotNull(vm.requestImportDocument())
+        assertEquals(null, vm.requestExportDocument())
+        vm.beginImport(contextWithInput(byteArrayOf(1)), uri)
+        advanceUntilIdle()
+        val previewId = checkNotNull(vm.preview.value).id
+        vm.completeImportDocument(contextWithInput(byteArrayOf(2)), uri)
+        advanceUntilIdle()
+        assertEquals(previewId, vm.preview.value?.id)
+        verify(exactly = 1) { AppBackupSerializer.deserializeAuto(any()) }
+
+        vm.cancelPreview(previewId)
+        checkNotNull(vm.requestExportDocument())
+        // A recreated composition has no ephemeral category authorization.
+        vm.completeExportDocument(contextWithOutput(java.io.ByteArrayOutputStream()), uri, emptySet())
+        advanceUntilIdle()
+        coVerify(exactly = 0) { manager.export(any()) }
+        assertIs<BackupUiState.Idle>(vm.uiState.value)
+        val cancelled = checkNotNull(vm.requestImportDocument())
+        vm.abandonDocumentRequest(cancelled)
+        checkNotNull(vm.requestImportDocument())
+        vm.completeImportDocument(contextWithInput(byteArrayOf(3)), null)
+        assertIs<BackupUiState.Idle>(vm.uiState.value)
     }
 
     @Test
@@ -520,6 +634,16 @@ class BackupViewModelTest {
             return read
         }
     }
+
+    private fun localeBackup(tag: String): AppBackupData = AppBackupData(
+        exportedAt = tag,
+        settings = ru.ozero.corebackup.BackupSettings(
+            null, null, null, null, null, null, null, null, null, null, tag, null,
+        ),
+        urnetwork = ru.ozero.corebackup.BackupUrnetwork(),
+        warpSlots = emptyList(),
+        splitRules = emptyList(),
+    )
 
     private fun sampleBackupData(): AppBackupData = AppBackupData(
         exportedAt = "2026-06-07T00:00:00Z",
