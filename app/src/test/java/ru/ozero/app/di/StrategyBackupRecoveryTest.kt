@@ -42,6 +42,7 @@ class StrategyBackupRecoveryTest {
     private var current = StrategyTestSettings()
     private val settings = object : StrategyTestSettingsStore {
         override fun load() = current
+        override fun loadForBackup() = current
         override fun save(settings: StrategyTestSettings) {
             current = settings
         }
@@ -118,20 +119,23 @@ class StrategyBackupRecoveryTest {
     }
 
     @Test
-    fun damagedStoresFallBackIndependentlyAndUnreadableBackupSnapshotIsRefused() = runTest {
+    fun damagedStoresRefuseExportAndUnreadableBackupSnapshotIsRefused() = runTest {
         val broken = mockk<StrategyTestSettingsStore>(relaxUnitFun = true)
         val domains = mockk<DomainListStore>()
         val saved = mockk<SavedStrategyStore>()
         every { broken.load() } throws IOException("settings")
+        every { broken.loadForBackup() } throws IOException("settings")
         every { broken.prepareBackupWrite(any()) } throws IOException("settings snapshot")
         every { domains.load() } throws IOException("domains")
         every { saved.load() } throws IOException("saved")
         val backup = BackupModule.provideStrategyBackupProvider(broken, domains, saved)
-        val exported = backup.export()
-        assertEquals(1, exported.settings?.requestsPerDomain)
-        assertNull(exported.settings?.customStrategies)
-        assertTrue(exported.domainLists.isEmpty())
-        assertTrue(exported.savedStrategies.isEmpty())
+        val error = assertFailsWith<IOException> { backup.export() }
+        assertEquals("Cannot read local strategy settings for backup", error.message)
+        verify(exactly = 0) { broken.load() }
+        verify(exactly = 0) { domains.load() }
+        verify(exactly = 0) { saved.load() }
+        verify(exactly = 0) { domains.loadForBackup() }
+        verify(exactly = 0) { saved.loadForBackup() }
         assertFailsWith<IOException> {
             backup.import(BackupStrategy(settings = BackupStrategySettings(customStrategies = "-S")))
         }

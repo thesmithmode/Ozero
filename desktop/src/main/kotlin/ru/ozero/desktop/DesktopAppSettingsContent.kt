@@ -16,6 +16,11 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopServices
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.DesktopAutoStartDisableReceipt
+import ru.ozero.desktop.settings.PendingXdgDisableResult
+import ru.ozero.desktop.settings.captureXdgDisableReceipt
+import ru.ozero.desktop.settings.finishPendingXdgDisable
+import ru.ozero.desktop.settings.retirePendingXdgDisable
 import ru.ozero.desktop.settings.enableVerified
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DesktopAboutScreen
@@ -114,27 +119,51 @@ internal fun DesktopAppState.updateAutoStartPreference(enabled: Boolean) {
         } else {
             autoStartManager.isEnabled()
         }
+        val receipt = if (!enabled && registrationChanges) autoStartManager.captureXdgDisableReceipt() else null
         val before = preferencesStore.snapshot()
         try {
-            // A failed preference write must not touch a pre-existing login entry.
-            preferencesStore.save(updated)
-            if (registrationChanges) changeLoginRegistration(enabled, before)
+            // The false preference and pending Linux receipt must be one atomic write.
+            if (receipt == null) {
+                preferencesStore.save(updated)
+            } else {
+                preferencesStore.save(updated, onboardingPending = false, pendingDisable = receipt)
+            }
+            if (registrationChanges) changeLoginRegistration(enabled, before, receipt)
         } finally {
             before?.fill(0)
         }
-    }.onSuccess {
+        // The entry is already removed; a receipt cleanup error must not roll the preference back.
+        receipt?.let { pending ->
+            runCatching { autoStartManager.finishPendingXdgDisable(preferencesStore, pending) }.exceptionOrNull()
+        }
+    }.onSuccess { cleanupFailure ->
         userPreferences = updated
         // Re-enabling the preference schedules the next login, not the previously cancelled one.
         if (!enabled) autoConnectStartupHandled = true
-        autoStartError = null
+        autoStartError = cleanupFailure?.let {
+            "Не удалось завершить отключение автозапуска. Повторная проверка при запуске."
+        }
     }.onFailure { failure ->
         autoStartError = failure.message ?: "Не удалось сохранить настройку запуска при входе."
     }
 }
 
-private fun DesktopAppState.changeLoginRegistration(enabled: Boolean, before: ByteArray?) {
+private fun DesktopAppState.changeLoginRegistration(
+    enabled: Boolean,
+    before: ByteArray?,
+    receipt: DesktopAutoStartDisableReceipt?,
+) {
     try {
-        if (enabled) autoStartManager.enableVerified() else autoStartManager.disable()
+        when {
+            enabled -> autoStartManager.enableVerified()
+            receipt == null -> autoStartManager.disable()
+            else -> {
+                preferencesStore.pendingAutoStartDisable.confirmDurable(receipt)
+                if (autoStartManager.retirePendingXdgDisable(receipt) == PendingXdgDisableResult.CHANGED) {
+                    throw java.io.IOException("Запись автозапуска Ozero изменилась. Она не была удалена.")
+                }
+            }
+        }
     } catch (failure: Exception) {
         try {
             preferencesStore.restoreSnapshot(before)

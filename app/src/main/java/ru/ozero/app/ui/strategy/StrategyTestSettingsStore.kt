@@ -6,6 +6,7 @@ import java.io.IOException
 
 interface StrategyTestSettingsStore {
     fun load(): StrategyTestSettings
+    fun loadForBackup(): StrategyTestSettings = throw IOException("Local strategy settings backup read is unavailable")
     fun save(settings: StrategyTestSettings)
     fun prepareBackupWrite(transform: (StrategyTestSettings) -> StrategyTestSettings): PreparedStrategyBackupWrite =
         throw IOException("Local strategy settings backup snapshot is unavailable")
@@ -34,6 +35,17 @@ class SharedPrefsStrategyTestSettingsStore internal constructor(
         evolutionEliteCount = prefs.getInt(KEY_EVOLUTION_ELITE_COUNT, 5),
         evolutionTargetFitness = prefs.getFloat(KEY_EVOLUTION_TARGET_FITNESS, 0.85f),
     ).normalized()
+
+    @Synchronized
+    override fun loadForBackup(): StrategyTestSettings {
+        // Unlike a restore, export must not repair or replace readable wrong-type values.
+        val before = snapshot()
+        val defaultValues = values(StrategyTestSettings())
+        if (before.any { (key, value) -> value.javaClass != defaultValues.getValue(key).javaClass }) {
+            throw IOException("Cannot decode local strategy settings for backup")
+        }
+        return load()
+    }
 
     @Synchronized
     override fun save(settings: StrategyTestSettings) {

@@ -8,6 +8,7 @@ import java.util.UUID
 
 interface SavedStrategyStore {
     fun load(): List<SavedStrategy>
+    fun loadForBackup(): List<SavedStrategy> = throw IOException("Local saved-strategy backup read is unavailable")
     fun save(strategies: List<SavedStrategy>)
     fun prepareBackupWrite(strategies: List<SavedStrategy>): PreparedStrategyBackupWrite =
         throw IOException("Local saved-strategy backup snapshot is unavailable")
@@ -37,24 +38,33 @@ class FileSavedStrategyStore(
     @Synchronized
     override fun load(): List<SavedStrategy> {
         if (!file.exists()) return emptyList()
-        return runCatching {
-            val array = JSONArray(file.readText())
-            (0 until array.length()).map { i ->
-                val o = array.getJSONObject(i)
-                SavedStrategy(
-                    id = o.getString("id"),
-                    command = o.getString("command"),
-                    name = o.optString("name").takeIf { it.isNotBlank() },
-                    isPinned = o.optBoolean("isPinned", false),
-                    addedAt = o.optLong("addedAt", 0L),
-                    lastVerifiedAtMs = o.optLong("lastVerifiedAtMs", 0L),
-                    bestNetworks = o.optJSONArray("bestNetworks")?.let { arr ->
-                        (0 until arr.length()).map { arr.getString(it) }.toSet()
-                    } ?: emptySet(),
-                )
-            }
-        }.getOrDefault(emptyList())
+        return runCatching { decode(JSONArray(file.readText()), strict = false) }.getOrDefault(emptyList())
     }
+
+    @Synchronized
+    override fun loadForBackup(): List<SavedStrategy> =
+        readStrategyBackupArray(file)?.let { decode(it, strict = true) }.orEmpty()
+
+    private fun decode(array: JSONArray, strict: Boolean): List<SavedStrategy> =
+        (0 until array.length()).map { i ->
+            val o = array.getJSONObject(i)
+            if (strict) {
+                require(o.opt("id") is String && o.opt("command") is String)
+                require(!o.has("name") || o.isNull("name") || o.opt("name") is String)
+                require(!o.has("isPinned") || o.opt("isPinned") is Boolean)
+            }
+            SavedStrategy(
+                id = o.getString("id"),
+                command = o.getString("command"),
+                name = o.optString("name").takeIf { it.isNotBlank() && (!strict || !o.isNull("name")) },
+                isPinned = o.optBoolean("isPinned", false),
+                addedAt = o.optLong("addedAt", 0L),
+                lastVerifiedAtMs = o.optLong("lastVerifiedAtMs", 0L),
+                bestNetworks = o.optJSONArray("bestNetworks")?.let { arr ->
+                    (0 until arr.length()).map { arr.getString(it) }.toSet()
+                } ?: emptySet(),
+            )
+        }
 
     @Synchronized
     override fun save(strategies: List<SavedStrategy>) {

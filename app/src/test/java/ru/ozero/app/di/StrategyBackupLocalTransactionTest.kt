@@ -414,6 +414,113 @@ class StrategyBackupLocalTransactionTest {
         assertEquals(7, f.settings.load().requestsPerDomain)
     }
 
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "domain-malformed", "domain-invalid-row", "domain-trailing", "domain-nul-tail", "domain-directory",
+            "saved-malformed", "saved-invalid-row", "saved-utf8", "saved-directory",
+            "settings-wrong-type", "settings-unreadable",
+        ],
+    )
+    fun `damaged selected source fails export while unrelated category succeeds`(fault: String) = runTest {
+        val initial = if (fault == "settings-wrong-type") {
+            mapOf("byedpi_proxytest_requests_per_domain" to "invalid fixture")
+        } else {
+            mapOf("byedpi_proxytest_requests_per_domain" to 2)
+        }
+        val f = fixture(initial)
+        val domain = """[{"id":"fixture","name":"Fixture","domains":["example.invalid"]}]"""
+        val saved = """[{"id":"fixture","command":"fixture-metadata"}]"""
+        when (fault) {
+            "domain-malformed" -> f.domainFile.writeText("[")
+            "domain-invalid-row" ->
+                f.domainFile.writeText(domain.replace("example.invalid", "not a domain"))
+            "domain-trailing" -> f.domainFile.writeText("$domain obsolete tail")
+            "domain-nul-tail" -> f.domainFile.writeText("$domain\u0000obsolete tail")
+            "domain-directory" -> assertTrue(f.domainFile.mkdir())
+            "saved-malformed" -> f.savedFile.writeText("[")
+            "saved-invalid-row" -> f.savedFile.writeText("""[{"id":"fixture","command":"fixture","name":7}]""")
+            "saved-utf8" -> {
+                val corrupt = saved.replace("fixture-metadata", "\u0001").toByteArray()
+                corrupt[corrupt.indexOf(1.toByte())] = 0xff.toByte()
+                f.savedFile.writeBytes(corrupt)
+            }
+            "saved-directory" -> assertTrue(f.savedFile.mkdir())
+            "settings-unreadable" -> f.preferences.failSnapshot = true
+        }
+        val beforeDomain = f.domainFile.takeIf(File::isFile)?.readBytes()
+        val beforeSaved = f.savedFile.takeIf(File::isFile)?.readBytes()
+        val beforePreferences = f.preferences.copyValues()
+        val source = when {
+            fault.startsWith("domain") -> "domain lists"
+            fault.startsWith("saved") -> "saved strategies"
+            else -> "strategy settings"
+        }
+        withPreferencesFile(File(root, "export.preferences_pb")) { store ->
+            store.edit { it[SettingsKeys.UI_LOCALE_TAG] = "fr" }
+            val backupManager = manager(store, f.provider, fptnStore = null)
+            val unrelated = backupManager.export(setOf(BackupCategory.GENERAL_SETTINGS))
+            assertEquals("fr", unrelated.settings.uiLocaleTag)
+            assertEquals(null, unrelated.strategy)
+            val failure = assertFailsWith<IOException> {
+                backupManager.export(setOf(BackupCategory.GENERAL_SETTINGS, BackupCategory.STRATEGY))
+            }
+            assertEquals("Cannot read local $source for backup", failure.message)
+        }
+        assertContentEquals(beforeDomain, f.domainFile.takeIf(File::isFile)?.readBytes())
+        assertContentEquals(beforeSaved, f.savedFile.takeIf(File::isFile)?.readBytes())
+        assertEquals(beforePreferences, f.preferences.copyValues())
+        assertEquals(0, f.preferences.commitCalls)
+    }
+
+    @Test
+    fun `legitimate absence empty data and legacy metadata remain exportable`() = runTest {
+        val f = fixture()
+        withPreferencesFile(File(root, "export.preferences_pb")) { store ->
+            val backupManager = manager(store, f.provider, fptnStore = null)
+            val categories = setOf(BackupCategory.STRATEGY)
+            val absent = checkNotNull(backupManager.export(categories).strategy)
+            assertTrue(absent.domainLists.isEmpty())
+            assertTrue(absent.savedStrategies.isEmpty())
+            assertEquals(2, absent.settings?.requestsPerDomain)
+            f.domainFile.writeText("[]")
+            f.savedFile.writeText("[]")
+            assertEquals(absent, backupManager.export(categories).strategy)
+            f.domainFile.writeText("""[{"id":"d","name":"Legacy","domains":["example.invalid"]}]""")
+            f.savedFile.writeText("""[{"id":"s","command":"fixture-metadata"}]""")
+            val legacy = checkNotNull(backupManager.export(categories).strategy)
+            assertEquals(
+                listOf(BackupDomainList("d", "Legacy", listOf("example.invalid"), true, false)),
+                legacy.domainLists,
+            )
+            assertEquals(listOf(BackupSavedStrategy("s", "fixture-metadata", null, false)), legacy.savedStrategies)
+            assertEquals(0, f.preferences.commitCalls)
+        }
+    }
+
+    @Test
+    fun `selected export reads local sources off the calling thread and returns to it`() = runTest {
+        val caller = Thread.currentThread()
+        Executors.newSingleThreadExecutor { task -> Thread(task, "fixture-local-export-io") }
+            .asCoroutineDispatcher().use { io ->
+                val f = fixture(ioDispatcher = io)
+                f.domainFile.writeText("[]")
+                f.savedFile.writeText("[]")
+                val workerThreads = mutableListOf<String>()
+                f.preferences.beforeRead = { workerThreads += Thread.currentThread().name }
+                withPreferencesFile(File(root, "export.preferences_pb")) { store ->
+                    val backupManager = manager(store, f.provider, fptnStore = null)
+                    assertEquals(null, backupManager.export(setOf(BackupCategory.GENERAL_SETTINGS)).strategy)
+                    assertTrue(workerThreads.isEmpty())
+                    val exported = backupManager.export(setOf(BackupCategory.STRATEGY))
+                    assertEquals(2, exported.strategy?.settings?.requestsPerDomain)
+                    assertTrue(workerThreads.isNotEmpty())
+                    assertTrue(workerThreads.all { it == "fixture-local-export-io" }, workerThreads.toString())
+                    assertSame(caller, Thread.currentThread())
+                }
+            }
+    }
+
     private suspend fun <T> withPreferencesFile(
         file: File,
         block: suspend (DataStore<Preferences>) -> T,
@@ -430,13 +537,17 @@ class StrategyBackupLocalTransactionTest {
         }
     }
 
-    private fun manager(store: DataStore<Preferences>, strategy: StrategyBackupProviderImpl): AppBackupManager =
+    private fun manager(
+        store: DataStore<Preferences>,
+        strategy: StrategyBackupProviderImpl,
+        fptnStore: FptnConfigStore? = unusedStore<FptnConfigStore>(),
+    ): AppBackupManager =
         AppBackupManager(
             store,
             unusedStore<WarpConfigSlotStore>(),
             unusedStore<UrnetworkConfigStore>(),
             unusedStore<AppSplitRuleDao>(),
-            fptnStore = unusedStore<FptnConfigStore>(),
+            fptnStore = fptnStore,
             strategyProvider = strategy,
             autoStartGateway = unusedStore<AutoStartGateway>(),
         )
@@ -497,6 +608,7 @@ class StrategyBackupLocalTransactionTest {
             private set
         var afterCommit: (Int) -> Unit = {}
         var failSnapshot = false
+        var beforeRead: () -> Unit = {}
 
         val proxy = Proxy.newProxyInstance(
             SharedPreferences::class.java.classLoader,
@@ -504,10 +616,14 @@ class StrategyBackupLocalTransactionTest {
         ) { _, method, args ->
             when (method.name) {
                 "getAll" -> {
+                    beforeRead()
                     if (failSnapshot) throw IOException("synthetic unreadable snapshot")
                     copyValues()
                 }
-                "getInt", "getLong", "getFloat", "getBoolean", "getString" -> values[args[0]] ?: args[1]
+                "getInt", "getLong", "getFloat", "getBoolean", "getString" -> {
+                    beforeRead()
+                    values[args[0]] ?: args[1]
+                }
                 "edit" -> editor()
                 else -> error("Unexpected SharedPreferences method: ${method.name}")
             }

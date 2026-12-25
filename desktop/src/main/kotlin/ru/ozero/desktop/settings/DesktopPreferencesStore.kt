@@ -134,6 +134,15 @@ class DesktopPreferencesStore(
     private val directory = settingsFile.parent
         ?: throw IllegalArgumentException("Settings file must have a parent directory")
 
+    internal val pendingAutoStartDisable = DesktopAutoStartDisableReceiptStore(
+        directory = directory,
+        autoConnectKey = KEY_AUTO_CONNECT,
+        readProperties = { rejectMalformed ->
+            readSettingsProperties(rejectMalformed = rejectMalformed, requireKnownPresence = true)
+        },
+        writeProperties = { replacePreferencesBytes(localPreferencesBytes(it)) },
+    )
+
     /** Loads known keys only; missing or malformed values fall back to defaults. */
     @Throws(IOException::class)
     fun load(): DesktopUserPreferences {
@@ -178,8 +187,16 @@ class DesktopPreferencesStore(
         }
     }
 
-    private fun readSettingsProperties(rejectMalformed: Boolean = false): Properties? {
-        if (!Files.exists(settingsFile, LinkOption.NOFOLLOW_LINKS)) return null
+    private fun readSettingsProperties(
+        rejectMalformed: Boolean = false,
+        requireKnownPresence: Boolean = false,
+    ): Properties? {
+        if (!Files.exists(settingsFile, LinkOption.NOFOLLOW_LINKS)) {
+            if (requireKnownPresence && !Files.notExists(settingsFile, LinkOption.NOFOLLOW_LINKS)) {
+                throw IOException("Cannot establish desktop preferences availability")
+            }
+            return null
+        }
         if (!Files.isRegularFile(settingsFile, LinkOption.NOFOLLOW_LINKS)) {
             throw IOException("Desktop preferences path is not a regular file")
         }
@@ -287,7 +304,14 @@ class DesktopPreferencesStore(
 
     internal fun onboardingPending(): Boolean = readSettingsProperties()?.getProperty(KEY_ONBOARDING_PENDING) == "true"
 
-    internal fun save(preferences: DesktopUserPreferences, onboardingPending: Boolean) {
+    @JvmOverloads
+    internal fun save(
+        preferences: DesktopUserPreferences,
+        onboardingPending: Boolean,
+        pendingDisable: DesktopAutoStartDisableReceipt? =
+            pendingAutoStartDisable.preserveForSave(preferences.autoConnect),
+    ) {
+        require(pendingDisable == null || !preferences.autoConnect)
         val properties = Properties().apply {
             preferences.languageTag?.let { setProperty(KEY_LANGUAGE_TAG, it) }
             preferences.lastTabId?.let { setProperty(KEY_LAST_TAB_ID, it) }
@@ -316,11 +340,9 @@ class DesktopPreferencesStore(
             preferences.urNetworkLocation?.let { setProperty(KEY_URNETWORK_LOCATION, it.encode()) }
             setProperty(KEY_COLOR_MODE, preferences.colorMode.name)
             if (onboardingPending) setProperty(KEY_ONBOARDING_PENDING, "true")
+            pendingDisable?.let { setProperty(DesktopAutoStartDisableReceiptStore.KEY, it.encode()) }
         }
-        val contents = ByteArrayOutputStream().also {
-            properties.store(it, "Ozero desktop user preferences; non-secret allowlisted values only")
-        }.toByteArray()
-        replacePreferencesBytes(contents)
+        replacePreferencesBytes(localPreferencesBytes(properties))
     }
 
     internal fun snapshot(): ByteArray? =
@@ -608,3 +630,7 @@ class DesktopPreferencesStore(
         private const val TEMP_FILE_SUFFIX = ".tmp"
     }
 }
+
+private fun localPreferencesBytes(properties: Properties): ByteArray = ByteArrayOutputStream().also {
+    properties.store(it, "Ozero desktop user preferences; non-secret allowlisted values only")
+}.toByteArray()

@@ -31,12 +31,23 @@ if [[ "${OZERO_MINT_PRIVATE_DISPLAY:-}" == 1 ]]; then
 fi
 menu_timeout=60s
 if [[ "${OZERO_MINT_PRIVATE_DISPLAY:-}" == 1 ]]; then menu_timeout=90s; fi
+if [[ "${OZERO_MENU_TEST_XEMBED:-}" == 1 ]]; then
+  [[ "${OZERO_MINT_PRIVATE_DISPLAY:-}" != 1 ]]
+  menu_timeout=150s
+fi
+script_dir="$(realpath -- "$(dirname -- "$0")")"
 timeout --foreground --kill-after=5s "$menu_timeout" "${display_runner[@]}" bash -euo pipefail -c '
   echo "OZERO_MENU_STAGE=display-ready"
   launch_pid=""
-  if [[ "${OZERO_MINT_PRIVATE_DISPLAY:-}" == 1 ]]; then
-    receipt="$(mktemp "$XDG_RUNTIME_DIR/ozero-gio-pid-XXXXXX")"
-    timeout --foreground -k 3s 85s /usr/bin/python3 -I -B /mnt/ozero-launch-entry.py "$1" "$2" "$receipt" &
+  if [[ "${OZERO_MENU_TEST_XEMBED:-}" == 1 || "${OZERO_MINT_PRIVATE_DISPLAY:-}" == 1 ]]; then
+    if [[ "${OZERO_MENU_TEST_XEMBED:-}" == 1 ]]; then
+      /usr/bin/python3 -I -B "$5" --preflight
+      receipt="$(mktemp "$XDG_STATE_HOME-ozero-gio-pid-XXXXXX")"
+      timeout --foreground -k 3s 140s /usr/bin/python3 -I -B "$4" "$1" "$2" "$receipt" &
+    else
+      receipt="$(mktemp "$XDG_RUNTIME_DIR/ozero-gio-pid-XXXXXX")"
+      timeout --foreground -k 3s 85s /usr/bin/python3 -I -B /mnt/ozero-launch-entry.py "$1" "$2" "$receipt" &
+    fi
     launcher_supervisor=$!
     for poll in {1..60}; do
       if [[ -s "$receipt" ]]; then break; fi
@@ -114,7 +125,11 @@ timeout --foreground --kill-after=5s "$menu_timeout" "${display_runner[@]}" bash
           sleep 0.25
         done
         echo OZERO_ONBOARDING_TO_HOME_OK
-        if [[ -n "$launch_pid" ]]; then
+        if [[ "${OZERO_MENU_TEST_XEMBED:-}" == 1 ]]; then
+          /usr/bin/python3 -I -B "$5" --window "$window" --pid "$pid" --launcher "$expected"
+          wait "$launcher_supervisor"
+          echo OZERO_DESKTOP_NORMAL_CLOSE_OK
+        elif [[ -n "$launch_pid" ]]; then
           # Home may paint before the asynchronous native tray advertises
           # its icon. Do not close the real app until the monitor saw it.
           for tray_poll in {1..50}; do
@@ -141,4 +156,5 @@ timeout --foreground --kill-after=5s "$menu_timeout" "${display_runner[@]}" bash
   done
   echo "::error::Desktop menu entry did not paint a nonblank window owned by the installed Ozero launcher"
   exit 1
-' bash "$entry" "${1:?installed launcher is required}" "${OZERO_MENU_SCREENSHOT:-$profile/paint.png}"
+' bash "$entry" "${1:?installed launcher is required}" "${OZERO_MENU_SCREENSHOT:-$profile/paint.png}" \
+  "$script_dir/linux-deb-launch-entry.py" "$script_dir/linux-deb-xembed-tray.py"

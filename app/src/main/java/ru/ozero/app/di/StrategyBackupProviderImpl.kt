@@ -1,6 +1,7 @@
 package ru.ozero.app.di
 
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -32,11 +33,11 @@ class StrategyBackupProviderImpl @JvmOverloads constructor(
 
     private val importMutex = Mutex()
 
-    override suspend fun export(): BackupStrategy {
-        val s = runCatching { settingsStore.load() }.getOrDefault(StrategyTestSettings())
-        val domainLists = runCatching { domainListStore.load() }.getOrDefault(emptyList())
-        val savedStrategies = runCatching { savedStrategyStore.load() }.getOrDefault(emptyList())
-        return BackupStrategy(
+    override suspend fun export(): BackupStrategy = withContext(ioDispatcher) {
+        val s = readForExport("strategy settings", settingsStore::loadForBackup)
+        val domainLists = readForExport("domain lists", domainListStore::loadForBackup)
+        val savedStrategies = readForExport("saved strategies", savedStrategyStore::loadForBackup)
+        BackupStrategy(
             settings = BackupStrategySettings(
                 requestsPerDomain = s.requestsPerDomain,
                 concurrentLimit = s.concurrentLimit,
@@ -54,6 +55,15 @@ class StrategyBackupProviderImpl @JvmOverloads constructor(
             domainLists = domainLists.map { it.toBackup() },
             savedStrategies = savedStrategies.map { it.toBackup() },
         )
+    }
+
+    private inline fun <T> readForExport(section: String, read: () -> T): T = try {
+        read()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        // The UI displays this message. Do not disclose source paths or stored values.
+        throw IOException("Cannot read local $section for backup")
     }
 
     override suspend fun importWithCommit(strategy: BackupStrategy, commit: suspend () -> Unit) = importMutex.withLock {

@@ -45,6 +45,7 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.checkSavedRegistrationAtLaunch
+import ru.ozero.desktop.settings.recoverPendingXdgDisable
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopPaths
@@ -589,9 +590,7 @@ private fun DesktopAppState.MonitorDesktopConnections() {
                 }
             }
             tick.transition.profileError?.let { profileError = it }
-            tick.traffic.liveTraffic?.let { liveTraffic = it }
-            tick.traffic.sessions?.let { desktopTrafficSessions = it }
-            if (tick.traffic.errorChanged) desktopTrafficStatsError = tick.traffic.error
+            publishTrafficHistoryUpdate(tick.traffic)
             connectionSnapshot = tick.snapshots.singbox
             warpConnectionSnapshot = tick.snapshots.warp
             proxyConnectionSnapshot = tick.snapshots.proxy
@@ -617,6 +616,14 @@ private fun DesktopAppState.MonitorDesktopBackgroundTasks() {
                 autoStartManager.checkSavedRegistrationAtLaunch()
             }.getOrElse {
                 it.message ?: "Не удалось включить запуск Ozero при входе."
+            }
+        } else if (!preferenceGenerationBlocked && !userPreferences.autoConnect) {
+            runCatching {
+                autoStartManager.recoverPendingXdgDisable(preferencesStore)
+            }.onSuccess { warning ->
+                if (warning != null) autoStartError = warning
+            }.onFailure {
+                autoStartError = it.message ?: "Не удалось завершить отключение автозапуска Ozero."
             }
         }
     }

@@ -9,7 +9,7 @@ import ru.ozero.desktop.policyTrafficHistoryEngineId
 import ru.ozero.desktop.routedPolicyEngineIsVerified
 import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DesktopSpeedHistory
-import ru.ozero.desktop.settings.DesktopTrafficSession
+import ru.ozero.desktop.settings.DesktopTrafficHistoryRead
 import ru.ozero.desktop.settings.DesktopTrafficSessionObservation
 import ru.ozero.desktop.settings.DesktopTrafficSessionPhase
 import ru.ozero.desktop.settings.DesktopTrafficSessionRecorder
@@ -25,10 +25,12 @@ internal interface DesktopByeDpiTrafficSource {
 
 internal data class DesktopTrafficHistoryUpdate(
     val liveTraffic: DesktopLiveTraffic?,
-    val sessions: List<DesktopTrafficSession>? = null,
+    val historyRead: DesktopTrafficHistoryRead? = null,
     val errorChanged: Boolean = false,
     val error: String? = null,
-)
+) {
+    val sessions get() = historyRead?.sessions
+}
 
 /** Persists traffic history for every engine; called from one background coroutine only. */
 internal class DesktopTrafficHistoryTracker(
@@ -58,7 +60,7 @@ internal class DesktopTrafficHistoryTracker(
     private var liveTrafficSource: String? = null
     private var linuxSessionSequence = 0L
     private var activeLinuxSessionId: Long? = null
-    private var warpSessions: List<DesktopTrafficSession>? = null
+    private var warpSessions: DesktopTrafficHistoryRead? = null
     private var errorChanged = false
     private var error: String? = null
 
@@ -124,9 +126,9 @@ internal class DesktopTrafficHistoryTracker(
                 now = now,
             )
         }.onFailure { fail("Не удалось сохранить историю desktop-сессий.") }.getOrDefault(false)
-        var sessions: List<DesktopTrafficSession>? = null
+        var sessions: DesktopTrafficHistoryRead? = null
         if (finished) {
-            runCatching { store.load() }
+            runCatching { store.loadForPublication() }
                 .onSuccess {
                     sessions = it
                     clearError()
@@ -135,7 +137,7 @@ internal class DesktopTrafficHistoryTracker(
         }
         return DesktopTrafficHistoryUpdate(
             liveTraffic = liveTraffic.takeIf { it !== before },
-            sessions = sessions ?: warpSessions,
+            historyRead = sessions ?: warpSessions,
             errorChanged = errorChanged,
             error = error.takeIf { errorChanged },
         ).also { warpSessions = null }
@@ -219,7 +221,7 @@ internal class DesktopTrafficHistoryTracker(
     private fun finishWarp(finish: WarpFinish, now: Long): Boolean =
         runCatching {
             store.finishSession(finish.id, endedAt = finish.endedAt, failed = finish.failed)
-            store.load()
+            store.loadForPublication()
         }.onSuccess {
             warpSessions = it
             pendingWarpFinish = null

@@ -15,9 +15,11 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.cancelWarpConnectAttempt
+import ru.ozero.desktop.session.DesktopTrafficHistoryUpdate
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.settings.DesktopLogStore
+import ru.ozero.desktop.settings.DesktopTrafficHistoryRead
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
 import ru.ozero.desktop.settings.nextDesktopWarpProfileSlotName
 import ru.ozero.desktop.settings.persistDesktopWarpProfiles
@@ -218,16 +220,29 @@ internal val DesktopAppState.clearDesktopLogs: () -> Unit get() = {
     }
 }
 
+/** UI-owned publication order: IO may finish before a much older tick resumes on Main. */
+private fun DesktopAppState.publishTrafficHistory(read: DesktopTrafficHistoryRead): Boolean {
+    if (read.revision < lastPublishedTrafficHistoryRevision) return false
+    lastPublishedTrafficHistoryRevision = read.revision
+    desktopTrafficSessions = read.sessions
+    return true
+}
+
+internal fun DesktopAppState.publishTrafficHistoryUpdate(update: DesktopTrafficHistoryUpdate) {
+    update.liveTraffic?.let { liveTraffic = it }
+    if (update.historyRead?.let { publishTrafficHistory(it) } == false) return
+    if (update.errorChanged) desktopTrafficStatsError = update.error
+}
+
 internal val DesktopAppState.deleteDesktopTrafficSession: (String) -> Unit get() = { id ->
-    coroutineScope.launch(Dispatchers.IO) {
+    launchDiagnosticOperation {
         val result = runCatching {
             desktopTrafficStatsStore.deleteSession(id)
-            desktopTrafficStatsStore.load()
+            desktopTrafficStatsStore.loadForPublication()
         }
         withContext(Dispatchers.Main) {
             result.onSuccess {
-                desktopTrafficSessions = it
-                desktopTrafficStatsError = null
+                if (publishTrafficHistory(it)) desktopTrafficStatsError = null
             }.onFailure {
                 desktopTrafficStatsError = "Не удалось удалить сессию из истории статистики."
             }
@@ -236,15 +251,14 @@ internal val DesktopAppState.deleteDesktopTrafficSession: (String) -> Unit get()
 }
 
 internal val DesktopAppState.clearDesktopTrafficSessions: () -> Unit get() = {
-    coroutineScope.launch(Dispatchers.IO) {
+    launchDiagnosticOperation {
         val result = runCatching {
             desktopTrafficStatsStore.clearCompleted()
-            desktopTrafficStatsStore.load()
+            desktopTrafficStatsStore.loadForPublication()
         }
         withContext(Dispatchers.Main) {
             result.onSuccess {
-                desktopTrafficSessions = it
-                desktopTrafficStatsError = null
+                if (publishTrafficHistory(it)) desktopTrafficStatsError = null
             }.onFailure {
                 desktopTrafficStatsError = "Не удалось очистить историю статистики."
             }

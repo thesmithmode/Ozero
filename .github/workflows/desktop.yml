@@ -1934,7 +1934,7 @@ jobs:
           test "${#packages[@]}" -eq 1
           package="$PWD/${packages[0]}"
           install_log="$RUNNER_TEMP/ozero-deb-install.log"
-          if sudo apt-get install -y xvfb xauth xdotool libglib2.0-bin dbus-daemon imagemagick "$package" >"$install_log" 2>&1; then
+          if sudo apt-get install -y xvfb xauth xdotool libglib2.0-bin dbus-daemon imagemagick python3-gi gir1.2-glib-2.0 python3-xlib "$package" >"$install_log" 2>&1; then
             cat "$install_log"
           else
             install_status=$?
@@ -2098,13 +2098,13 @@ jobs:
         timeout-minutes: 3
         run: |
           sudo env GITHUB_ACTIONS=true /usr/bin/python3 -I -B desktop/tests/smoke_resolved_root_guard.py
-      - name: Start the installed application through its desktop menu entry
+      - name: Start the installed menu and verify late XEmbed tray admission
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         shell: bash
-        timeout-minutes: 2
+        timeout-minutes: 3
         run: |
           set -euo pipefail
-          OZERO_MENU_SCREENSHOT="$RUNNER_TEMP/ozero-menu-first-launch.png" \
+          OZERO_MENU_TEST_XEMBED=1 OZERO_MENU_SCREENSHOT="$RUNNER_TEMP/ozero-menu-first-launch.png" \
             bash .github/scripts/linux-deb-menu-smoke.sh "$OZERO_INSTALLED_LAUNCHER"
       - name: Verify installed menu, real Polkit and controlled VPN traffic from an active login
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}

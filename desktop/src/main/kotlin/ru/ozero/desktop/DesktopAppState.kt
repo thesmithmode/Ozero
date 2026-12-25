@@ -325,9 +325,10 @@ internal class DesktopAppState(
     }
     var desktopLogError by run { mutableStateOf<String?>(null) }
     var desktopLogActionMessage by run { mutableStateOf<String?>(null) }
-    val initialTrafficHistory = run { runCatching { desktopTrafficStatsStore.load() } }
+    val initialTrafficHistory = run { runCatching { desktopTrafficStatsStore.loadForPublication() } }
+    var lastPublishedTrafficHistoryRevision = initialTrafficHistory.getOrNull()?.revision ?: 0L
     var desktopTrafficSessions by run {
-        mutableStateOf(initialTrafficHistory.getOrDefault(emptyList()))
+        mutableStateOf(initialTrafficHistory.getOrNull()?.sessions.orEmpty())
     }
     var desktopTrafficStatsError by run {
         mutableStateOf(if (initialTrafficHistory.isFailure) "Не удалось загрузить историю статистики." else null)
