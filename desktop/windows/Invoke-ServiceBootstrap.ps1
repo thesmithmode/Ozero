@@ -378,8 +378,8 @@ switch ($Action) {
         try { Assert-RegistryAncestors } catch {
             if (-not $_.Exception.Message.StartsWith('Registry ACL rejected:', [StringComparison]::Ordinal)) { throw }
             $registrationState = 'unregistered:0'
-            Write-Warning ('Apps & Features registration is unavailable because its registry path is not protected. ' +
-                'To remove the service, run the installed Ozero-Service-Setup.exe with --uninstall as administrator.')
+            [IO.File]::WriteAllText((Join-Path $protected 'registration-status.txt'),
+                'unavailable', [Text.Encoding]::ASCII)
         }
         Set-BootstrapStage 'install-prepared'
         New-StagedSetup -Payload $payload -RegistrationState $registrationState

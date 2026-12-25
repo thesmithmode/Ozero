@@ -210,6 +210,21 @@ try {
             throw 'An invalid protected registration state was not rejected before update.'
         }
     } finally { [IO.File]::WriteAllBytes($registrationStatePath, $stateBytes) }
+    # Missing state must never be interpreted as a legacy registration.
+    try {
+        Remove-Item -LiteralPath $registrationStatePath -Force -ErrorAction Stop
+        $missingState = Start-Process -FilePath $updateExe -ArgumentList '--update' -Wait -PassThru
+        if ($missingState.ExitCode -eq 0 -or (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop).Status -ne 'Running' -or
+            (Get-FileHash -Algorithm SHA256 -LiteralPath $installedExe).Hash -ne $oldExeHash) {
+            throw 'A missing registration state was accepted during update.'
+        }
+        $missingStateRemoval = Start-Process -FilePath $installedExe -ArgumentList '--uninstall' -Wait -PassThru
+        if ($missingStateRemoval.ExitCode -eq 0 -or
+            (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop).Status -ne 'Running' -or
+            -not (Test-Path -LiteralPath $installedRoot)) {
+            throw 'A missing registration state was accepted during removal.'
+        }
+    } finally { [IO.File]::WriteAllBytes($registrationStatePath, $stateBytes) }
     $unknownRuntime = Join-Path $installedRoot ('unowned-' + [Guid]::NewGuid().ToString('N') + '.txt')
     if (Test-Path -LiteralPath $unknownRuntime) { throw 'Runtime preservation fixture already exists.' }
     New-Item -ItemType File -Path $unknownRuntime -ErrorAction Stop | Out-Null

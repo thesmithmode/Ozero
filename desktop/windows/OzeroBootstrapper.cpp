@@ -213,8 +213,8 @@ std::wstring quote(const std::wstring& value) {
 void environmentItem(std::wstring& block, const std::wstring& name, const std::wstring& value) {
     block += name + L"=" + value; block.push_back(L'\0');
 }
-std::wstring readBootstrapStage(const std::wstring& root) {
-    const auto path = root + L"\\bootstrap-stage.txt";
+std::wstring readBootstrapStage(const std::wstring& root, const wchar_t* name = L"bootstrap-stage.txt") {
+    const auto path = root + L"\\" + name;
     Handle file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
     if (file.handle == INVALID_HANDLE_VALUE) return L"not-recorded";
@@ -362,6 +362,12 @@ int wmain(int argc, wchar_t** argv) {
         copyScript(source + L"\\Invoke-ServiceBootstrap.ps1", script);
         require(hashFile(script) == OZERO_SCRIPT_HASH, "Bootstrap script does not match the signed release");
         DWORD result = launch(action, source, root, self, bootstrapperHash);
+        if (result == 0 && action == L"install" && readBootstrapStage(root, L"registration-status.txt") == L"unavailable") {
+            const char message[] = "Apps & Features registration is unavailable.\r\n"
+                "Run \"%ProgramFiles%\\OzeroServiceSetup\\Ozero-Service-Setup.exe\" --uninstall as administrator.\r\n";
+            DWORD written = 0; HANDLE error = GetStdHandle(STD_ERROR_HANDLE);
+            if (error && error != INVALID_HANDLE_VALUE) WriteFile(error, message, sizeof(message) - 1, &written, nullptr);
+        }
         if (result == 0 && action == L"uninstall") {
             scheduleInstalledRemoval(source);
             result = launch(L"unregister", source, root, self, bootstrapperHash);
