@@ -108,7 +108,7 @@ class DesktopVpnTakeoverRouteScenarioTest {
     }
 
     @Test
-    fun splitRoutingAndFailedLookupsBreakCaptureConfirmation() {
+    fun splitRoutingIdentifiesTheTunnelAndFailedLookupsBreakConfirmation() {
         val detector = DesktopVpnTakeoverDetector()
         detector.observe(emptySet())
         val routes = """[{"dst":"0.0.0.0/1","dev":"wg0","table":51820},
@@ -116,19 +116,20 @@ class DesktopVpnTakeoverRouteScenarioTest {
         val captured = linux(routes) { """[{"dev":"wg0"}]""" }
         assertEquals(setOf(wireguard), captured)
         assertNull(detector.observe(captured))
-        assertThrows(IllegalArgumentException::class.java) {
-            linux(routes) { address ->
-                if (address == "1.1.1.1") """[{"dev":"wg0"}]""" else """[{"dev":"eth0"}]"""
-            }
+        val split = linux(routes) { address ->
+            if (address == "1.1.1.1") """[{"dev":"wg0"}]""" else """[{"dev":"eth0"}]"""
         }
-        assertNull(detector.observe(null))
-        assertNull(detector.observe(captured))
+        assertEquals(setOf(wireguard), split)
+        assertEquals(wireguard, detector.observe(split))
+        val afterFailure = DesktopVpnTakeoverDetector()
+        afterFailure.observe(emptySet())
+        assertNull(afterFailure.observe(captured))
         assertThrows(IllegalArgumentException::class.java) {
             linux(routes) { "[]" }
         }
-        assertNull(detector.observe(null))
-        assertNull(detector.observe(captured))
-        assertEquals(wireguard, detector.observe(captured))
+        assertNull(afterFailure.observe(null))
+        assertNull(afterFailure.observe(captured))
+        assertEquals(wireguard, afterFailure.observe(captured))
     }
 
     @Test

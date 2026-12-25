@@ -75,12 +75,28 @@ internal class MainHomeSessionContentTest : MainAppContentFixture() {
             homeFailureCleanupComplete = true
             profileError = "route busy"
         }) { state ->
-            click(onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}MASQUE"))
-            assertEquals("MASQUE", state.userPreferences.manualEngineId)
+            assertNull(state.fptnToken)
+            assertNull(state.selectedFptnServer)
+            click(onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}FPTN"))
+            assertEquals("FPTN", state.userPreferences.manualEngineId)
             assertNull(state.profileError)
             onNodeWithText("Отключено").assertExists()
             click("Параметры")
-            assertEquals(SettingsDestination.Masque, state.settingsDestination)
+            assertEquals(SettingsDestination.Fptn, state.settingsDestination)
+        }
+    }
+
+    @Test
+    fun `the WARP chip keeps a saved MASQUE transport on the home screen`() {
+        content(configure = {
+            userPreferences = userPreferences.copy(manualEngineId = "MASQUE")
+            preferencesStore.save(userPreferences)
+        }) { state ->
+            onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}MASQUE").assertDoesNotExist()
+            click(onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP"))
+            assertEquals("MASQUE", state.userPreferences.manualEngineId)
+            assertEquals("MASQUE", state.preferencesStore.load().manualEngineId)
+            assertNull(state.homeSwitchSelection)
         }
     }
 
@@ -226,16 +242,18 @@ internal class MainHomeSessionContentTest : MainAppContentFixture() {
             userPreferences = userPreferences.copy(manualEngineId = "SINGBOX")
             preferencesStore.save(userPreferences)
         }) { state ->
-            click(onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}MASQUE"))
-            assertEquals("MASQUE", state.preferencesStore.load().manualEngineId)
+            assertNull(state.fptnToken)
+            assertNull(state.selectedFptnServer)
+            click(onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}FPTN"))
+            assertEquals("FPTN", state.preferencesStore.load().manualEngineId)
             assertEquals(false, state.autoConnectPending)
             assertNull(state.homeSwitchSelection)
             onNodeWithText("Отключено").assertExists()
             click("Параметры")
-            assertEquals(SettingsDestination.Masque, state.settingsDestination)
+            assertEquals(SettingsDestination.Fptn, state.settingsDestination)
             click(onNodeWithContentDescription("Назад"))
             assertEquals(DesktopTab.Home, state.selectedTab)
-            assertEquals("MASQUE", state.userPreferences.manualEngineId)
+            assertEquals("FPTN", state.userPreferences.manualEngineId)
         }
     }
 
@@ -248,21 +266,23 @@ internal class MainHomeSessionContentTest : MainAppContentFixture() {
             preferencesStore.save(userPreferences)
             proxyConnectionSnapshot = proxyConnectionSnapshot.copy(engineId = "warp", state = sessionState)
         }) { state ->
-            val masque = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}MASQUE")
+            assertNull(state.fptnToken)
+            assertNull(state.selectedFptnServer)
+            val fptn = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}FPTN")
             blockWrites(DesktopPaths.current.preferences()) {
-                click(masque)
+                click(fptn)
                 assertEquals("WARP", state.userPreferences.manualEngineId)
                 assertEquals("Не удалось сохранить выбранный движок в настройках ПК.", state.profileSaveError)
             }
-            click(masque)
-            assertEquals("MASQUE", state.userPreferences.manualEngineId)
-            assertEquals("MASQUE", state.preferencesStore.load().manualEngineId)
+            click(fptn)
+            assertEquals("FPTN", state.userPreferences.manualEngineId)
+            assertEquals("FPTN", state.preferencesStore.load().manualEngineId)
             assertEquals(sessionState, state.proxyConnectionSnapshot.state)
             assertNull(state.homeSwitchSelection)
             assertEquals(false, state.autoConnectPending)
             onNodeWithText("Переключить движок").assertDoesNotExist()
             click("Параметры")
-            assertEquals(SettingsDestination.Masque, state.settingsDestination)
+            assertEquals(SettingsDestination.Fptn, state.settingsDestination)
             assertEquals(sessionState, state.proxyConnectionSnapshot.state)
         }
     }

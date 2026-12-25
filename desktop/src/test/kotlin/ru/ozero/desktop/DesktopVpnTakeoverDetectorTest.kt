@@ -65,13 +65,14 @@ class DesktopVpnTakeoverDetectorTest {
     }
 
     @Test
-    fun `split selection between a tunnel and physical route is unavailable`() {
+    fun `split selection reports the selected tunnel without attributing the physical route`() {
         val routes = """[{"dst":"0.0.0.0/1","dev":"tun0"},{"dst":"128.0.0.0/1","dev":"tun0"}]"""
-        assertThrows(IllegalArgumentException::class.java) {
+        assertEquals(
+            setOf(existing),
             linuxSnapshot(routes, "[]") { address ->
                 if (address == "1.1.1.1") """[{"dev":"tun0"}]""" else """[{"dev":"eth0"}]"""
-            }
-        }
+            },
+        )
     }
 
     @Test

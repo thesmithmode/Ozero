@@ -337,7 +337,7 @@ class DesktopGfVpnSettingsScreenTest {
                 onConnect = { connected++ },
             )
         }
-        gfVpnText("gfVPN v2 на ПК пока доступен только в Linux x64 (.deb)").assertIsDisplayed()
+        gfVpnText("gfVPN v2 на ПК пока доступен только в Linux x64 / Windows x64").assertIsDisplayed()
         gfVpnText("Подключить gfVPN").assertIsNotEnabled()
         gfVpnNode(isToggleable()).assertIsEnabled().performClick()
         gfVpnNode(isToggleable()).assertIsNotEnabled()

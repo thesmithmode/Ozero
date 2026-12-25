@@ -83,25 +83,27 @@ class DesktopVpnLinuxPolicyBoundaryTest {
     }
 
     @Test
-    fun `different ordinary route devices leave ownership ambiguous even with a valid marked rule`() {
+    fun `mixed physical and ordinary tunnel lookups retain the exact tunnel owner`() {
         val rule = """[{"fwmark":"0x2023","table":2022}]"""
-        assertThrows(IllegalArgumentException::class.java) {
+        assertEquals(
+            setOf(tunnel),
             snapshot(
                 rule,
                 normal = { address ->
                     val device = if (address == "1.1.1.1") "eth0" else "tun0"
                     """[{"dst":"$address","dev":"$device"}]"""
                 },
-            )
-        }
+            ),
+        )
     }
 
     @Test
-    fun `different marked devices in the same table leave ownership ambiguous`() {
+    fun `different marked devices in the same table retain both tunnel owners`() {
         val rule = """[{"fwmark":"0x2023","table":2022}]"""
         val routes = """[{"dst":"default","dev":"tun0","table":2022},
             {"dst":"default","dev":"wg0","table":2022}]"""
-        assertThrows(IllegalArgumentException::class.java) {
+        assertEquals(
+            setOf(tunnel, DesktopVpnRouteOwner("wg0", "wg0")),
             snapshot(
                 rule,
                 routes,
@@ -109,16 +111,17 @@ class DesktopVpnLinuxPolicyBoundaryTest {
                     val device = if (address == "1.1.1.1") "tun0" else "wg0"
                     """[{"dst":"$address","dev":"$device","table":2022}]"""
                 },
-            )
-        }
+            ),
+        )
     }
 
     @Test
-    fun `ordinary and marked routes cannot identify different owners`() {
+    fun `ordinary and marked routes report each distinct tunnel owner`() {
         val rule = """[{"fwmark":"0x2023","table":2022}]"""
-        assertThrows(IllegalArgumentException::class.java) {
-            snapshot(rule, normal = { address -> """[{"dst":"$address","dev":"wg0"}]""" })
-        }
+        assertEquals(
+            setOf(tunnel, DesktopVpnRouteOwner("wg0", "wg0")),
+            snapshot(rule, normal = { address -> """[{"dst":"$address","dev":"wg0"}]""" }),
+        )
     }
 
     companion object {

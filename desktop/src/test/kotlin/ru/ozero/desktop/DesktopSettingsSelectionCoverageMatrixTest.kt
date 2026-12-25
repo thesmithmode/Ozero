@@ -108,7 +108,7 @@ class DesktopSettingsSelectionCoverageMatrixTest {
             unavailableChoice.assertIsNotEnabled()
         }
 
-        val note = onNodeWithText("gfVPN v2 на ПК пока доступен только в Linux x64 (.deb)")
+        val note = onNodeWithText("gfVPN v2 на ПК пока доступен только в Linux x64 / Windows x64")
         if (gfVpnSupported) note.assertDoesNotExist() else note.performScrollTo().assertIsDisplayed()
         assertEquals(listOf(null) + rows, selections)
         assertEquals(rows.last(), selectedEngine)

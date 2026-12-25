@@ -14,7 +14,7 @@ class DesktopEngineRowUnavailableNoteTest {
     fun gfVpnRowExplainsOnlyUnsupportedPlatforms() {
         assertNull(desktopEngineRowUnavailableNote(SettingsDestination.GfVpn, gfVpnSupported = true))
         assertEquals(
-            GfVpnV2Runtime.UNSUPPORTED_MESSAGE,
+            desktopGfVpnRuntimeNotice(false, "ru"),
             desktopEngineRowUnavailableNote(SettingsDestination.GfVpn, gfVpnSupported = false),
         )
         assertEquals(
@@ -39,8 +39,9 @@ class DesktopEngineRowUnavailableNoteTest {
             val telegram = desktopEngineRowUnavailableNote(SettingsDestination.TelegramWss, languageTag = tag)!!
 
             assertTrue(supported.contains("Linux x64"), tag)
+            assertTrue(supported.contains("Windows x64"), tag)
             assertTrue(unsupported.contains("Linux x64"), tag)
-            assertTrue(unsupported.contains(".deb"), tag)
+            assertTrue(unsupported.contains("Windows x64"), tag)
             assertTrue(supported != unsupported, tag)
             assertTrue(telegram.contains("Telegram WSS"), tag)
         }
