@@ -3,6 +3,7 @@ package ru.ozero.desktop.settings
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsSelected
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -103,8 +105,8 @@ class DesktopRoutingScreenTest {
         show(state, width = 360, height = 640)
 
         onNodeWithTag("routing_region_selector.open").performScrollTo().performClick()
-        onNodeWithTag("routing_region_selector.search").performTextInput("CA")
-        onNodeWithTag("routing_region_selector.country.CA").performClick()
+        onNodeWithTag("routing_region_selector.search").performScrollTo().performTextInput("CA")
+        onNodeWithTag("routing_region_selector.country.CA").performScrollTo().performClick()
         waitForIdle()
 
         assertEquals("ca", ru.ozero.shared.routingui.RoutingRegionSelection.selectedCountry(state.config))
@@ -121,12 +123,24 @@ class DesktopRoutingScreenTest {
         val before = state.config
 
         onNodeWithTag("routing_region_selector.open").performScrollTo().performClick()
-        onNodeWithTag("routing_region_selector.search").performTextInput("CA")
-        onNodeWithTag("routing_region_selector.cancel").performClick()
+        onNodeWithTag("routing_region_selector.search").performScrollTo().performTextInput("CA")
+        onNodeWithTag("routing_region_selector.cancel").performScrollTo().performClick()
 
         assertEquals(before, state.config)
         assertEquals(before, policyStore.loadConfig())
         onNodeWithTag("routing_region_selector.dialog").assertDoesNotExist()
+    }
+
+    @Test
+    fun `escape dismisses the inline region picker without saving`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        show(state, width = 360, height = 640)
+        val before = state.config
+        onNodeWithTag("routing_region_selector.open").performScrollTo().performClick()
+        onNodeWithTag("routing_region_selector.search").performScrollTo().performTextInput("CA")
+        onNodeWithTag("routing_region_selector.search").performKeyInput { pressKey(Key.Escape) }
+        onNodeWithTag("routing_region_selector.dialog").assertDoesNotExist()
+        assertEquals(before, state.config)
     }
 
     private fun ComposeUiTest.field(label: String) = onNode(hasSetTextAction() and hasText(label))
@@ -145,7 +159,7 @@ class DesktopRoutingScreenTest {
         ).assertExists()
         onNodeWithTag("routing_region_selector.open").performScrollTo().performClick()
         onNodeWithText(DesktopStrings.get("routing_region_windows_effect", "ru")).assertExists()
-        onNodeWithTag("routing_region_selector.cancel").performClick()
+        onNodeWithTag("routing_region_selector.cancel").performScrollTo().performClick()
         assertFalse(state.applyRussiaPreset())
         assertEquals(DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE, state.error)
     }

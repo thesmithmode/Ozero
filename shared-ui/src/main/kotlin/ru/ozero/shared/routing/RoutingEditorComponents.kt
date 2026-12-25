@@ -1,5 +1,6 @@
 package ru.ozero.shared.routing
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -7,13 +8,9 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
@@ -23,17 +20,24 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import java.util.Locale
 import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RoutingConfig
@@ -74,6 +78,7 @@ fun RoutingRegionSelector(
         config.groups.lastOrNull { it.id == RoutingRegionSelection.GROUP_ID_PREFIX + code }
     }
     var dialogOpen by remember { mutableStateOf(false) }
+    val pickerFocus = remember { FocusRequester() }
     var query by remember { mutableStateOf("") }
     var selectionError by remember { mutableStateOf<String?>(null) }
     val regionAction = if (directAllowed) RoutingGroupAction.Direct else RoutingGroupAction.Auto
@@ -83,57 +88,71 @@ fun RoutingRegionSelector(
         config.finalAction == regionAction -> "routing_region_same_fallback"
         else -> null
     }
-    Card(modifier = modifier.fillMaxWidth().testTag(tag)) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(localizedText("routing_region_title"), style = MaterialTheme.typography.titleMedium)
-                Text(
-                    selectedName?.let { "$it (${selectedCode?.uppercase()})" } ?: localizedText("routing_region_none"),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                if (selectedCode != null) {
-                    Text(
-                        localizedText(
-                            if (selectedGroup?.action?.kind == RoutingGroupActionKind.DIRECT) {
-                                "routing_region_direct"
-                            } else {
-                                "routing_region_vpn"
-                            },
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
-            }
-            TextButton(
-                enabled = enabled,
-                onClick = {
-                    query = ""
-                    selectionError = null
-                    dialogOpen = true
-                },
-                modifier = Modifier.testTag("$tag.open"),
-            ) { Text(localizedText("routing_region_choose")) }
-        }
+    RoutingRegionBackHandler(dialogOpen) { dialogOpen = false }
+    LaunchedEffect(dialogOpen) {
+        if (dialogOpen) pickerFocus.requestFocus()
     }
-    if (dialogOpen) {
-        val normalizedQuery = query.trim()
-        val matches = countries.filter { (code, name) ->
-            normalizedQuery.isBlank() ||
-                code.contains(normalizedQuery, ignoreCase = true) ||
-                name.contains(normalizedQuery, ignoreCase = true)
-        }.sortedWith(
-            compareByDescending<Pair<String, String>> { it.first.equals(normalizedQuery, ignoreCase = true) }
-                .thenBy { it.second.lowercase(Locale.ROOT) },
-        )
-        Dialog(onDismissRequest = { dialogOpen = false }) {
-            Card(Modifier.fillMaxWidth().widthIn(max = 440.dp).heightIn(max = 560.dp).testTag("$tag.dialog")) {
+    Column(modifier.fillMaxWidth().testTag(tag)) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(localizedText("routing_region_title"), style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        selectedName?.let { "$it (${selectedCode?.uppercase()})" } ?: localizedText("routing_region_none"),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    if (selectedCode != null) {
+                        Text(
+                            localizedText(
+                                if (selectedGroup?.action?.kind == RoutingGroupActionKind.DIRECT) {
+                                    "routing_region_direct"
+                                } else {
+                                    "routing_region_vpn"
+                                },
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
+                TextButton(
+                    enabled = enabled,
+                    onClick = {
+                        query = ""
+                        selectionError = null
+                        dialogOpen = true
+                    },
+                    modifier = Modifier.testTag("$tag.open"),
+                ) { Text(localizedText("routing_region_choose")) }
+            }
+        }
+        if (dialogOpen) {
+            val normalizedQuery = query.trim()
+            val matches = countries.filter { (code, name) ->
+                normalizedQuery.isBlank() ||
+                    code.contains(normalizedQuery, ignoreCase = true) ||
+                    name.contains(normalizedQuery, ignoreCase = true)
+            }.sortedWith(
+                compareByDescending<Pair<String, String>> { it.first.equals(normalizedQuery, ignoreCase = true) }
+                    .thenBy { it.second.lowercase(Locale.ROOT) },
+            )
+            Card(
+                Modifier.fillMaxWidth().testTag("$tag.dialog")
+                    .onPreviewKeyEvent { event ->
+                        if (event.key == Key.Escape && event.type == KeyEventType.KeyUp) {
+                            dialogOpen = false
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    .focusRequester(pickerFocus).focusable(),
+            ) {
                 Column(
-                    Modifier.fillMaxWidth().padding(16.dp).heightIn(max = 528.dp)
-                        .verticalScroll(rememberScrollState()),
+                    Modifier.fillMaxWidth().padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(localizedText("routing_region_dialog_title"), style = MaterialTheme.typography.titleMedium)
