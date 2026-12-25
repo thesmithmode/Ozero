@@ -1,0 +1,77 @@
+package ru.ozero.desktop.vpn.windows
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.DesktopVpnRouteOwner
+
+class WindowsExternalVpnPreflightTest {
+    private fun row(index: Int, name: String, description: String, prefix: String, family: String) =
+        """{"index":$index,"name":"$name","description":"$description","prefix":"$prefix","family":"$family"}"""
+
+    @Test
+    fun `active default and split routes retain exact adapter and driver names`() {
+        val rows = listOf(
+            row(1, "Work WG", "WireGuard Tunnel", "0.0.0.0/1", "IPv4"),
+            row(1, "Work WG", "WireGuard Tunnel", "128.0.0.0/1", "2"),
+            row(2, "Tailnet", "Tailscale Tunnel", "100.64.0.0/10", "IPv4"),
+            row(3, "CloudflareWARP", "Cloudflare WARP Interface", "2606:4700::/32", "IPv6"),
+            row(4, "Amnezia", "AmneziaWG Tunnel", "::/0", "23"),
+            row(5, "OpenVPN", "TAP-Windows Adapter V9", "10.10.0.0/16", "IPv4"),
+            row(6, "Custom", "Wintun Userspace Tunnel", "2001:db8::/32", "IPv6"),
+        )
+        val actual = WindowsExternalVpnPreflight.parse(rows.joinToString(",", "[", "]"))
+        assertEquals(
+            setOf(
+                DesktopVpnRouteOwner("Work WG", "WireGuard Tunnel", 1),
+                DesktopVpnRouteOwner("Tailnet", "Tailscale Tunnel", 2),
+                DesktopVpnRouteOwner("CloudflareWARP", "Cloudflare WARP Interface", 3),
+                DesktopVpnRouteOwner("Amnezia", "AmneziaWG Tunnel", 4),
+                DesktopVpnRouteOwner("OpenVPN", "TAP-Windows Adapter V9", 5),
+                DesktopVpnRouteOwner("Custom", "Wintun Userspace Tunnel", 6),
+            ),
+            actual,
+        )
+    }
+
+    @Test
+    fun `link local multicast and loopback alone do not constitute routed conflicts`() {
+        val rows = listOf(
+            row(1, "Tun", "Wintun", "169.254.0.0/16", "IPv4"),
+            row(1, "Tun", "Wintun", "224.0.0.0/4", "IPv4"),
+            row(1, "Tun", "Wintun", "127.0.0.0/8", "IPv4"),
+            row(1, "Tun", "Wintun", "fe80::/10", "IPv6"),
+            row(1, "Tun", "Wintun", "ff00::/8", "IPv6"),
+            row(1, "Tun", "Wintun", "::1/128", "IPv6"),
+        )
+        assertTrue(WindowsExternalVpnPreflight.parse(rows.joinToString(",", "[", "]")).isEmpty())
+    }
+
+    @Test
+    fun `malformed routes and ambiguous adapter identities fail closed`() {
+        val bad = listOf(
+            row(1, "Tun", "Wintun", "not-a-prefix", "IPv4"),
+            row(1, "Tun", "Wintun", "::/0", "IPv4"),
+            row(0, "Tun", "Wintun", "::/0", "IPv6"),
+            row(1, "Tun", "Wintun", "::/0", "unknown"),
+        )
+        bad.forEach { value ->
+            assertThrows(Exception::class.java) { WindowsExternalVpnPreflight.parse("[$value]") }
+        }
+        val first = row(7, "Tun", "Wintun", "0.0.0.0/0", "IPv4")
+        val conflicting = row(7, "Other", "WireGuard Tunnel", "::/0", "IPv6")
+        assertThrows(Exception::class.java) { WindowsExternalVpnPreflight.parse("[$first,$conflicting]") }
+    }
+
+    @Test
+    fun `probe uses active routes and does not mutate adapters or services`() {
+        val script = WindowsExternalVpnPreflight.script
+        assertTrue(script.contains("-PolicyStore ActiveStore"))
+        assertTrue(script.contains("Status -eq 'Up'"))
+        assertTrue(script.contains("Get-VpnConnection"))
+        listOf("Stop-Service", "Disable-NetAdapter", "Remove-NetRoute", "rasdial.exe").forEach {
+            assertTrue(!script.contains(it))
+        }
+    }
+}

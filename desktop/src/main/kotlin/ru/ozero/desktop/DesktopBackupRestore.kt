@@ -6,12 +6,6 @@ import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
 import ru.ozero.desktop.engines.masque.MasqueProfile
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
-import ru.ozero.desktop.settings.canJournalXdgRegistration
-import ru.ozero.desktop.settings.enableVerified
-import ru.ozero.desktop.settings.snapshotXdgRegistration
-import ru.ozero.desktop.settings.syncXdgBackupRegistration
-import ru.ozero.desktop.settings.restoreXdgBackupSnapshot
-import ru.ozero.desktop.settings.checkPlatform
 import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.settings.DesktopAutoStartManager
 import ru.ozero.desktop.settings.DesktopBackupData
@@ -20,6 +14,15 @@ import ru.ozero.desktop.settings.DesktopFptnSniSettings
 import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.FptnDesktopServerSelection
+import ru.ozero.desktop.settings.applyWindowsBackupRegistration
+import ru.ozero.desktop.settings.canJournalXdgRegistration
+import ru.ozero.desktop.settings.checkPlatform
+import ru.ozero.desktop.settings.enableVerified
+import ru.ozero.desktop.settings.prepareWindowsBackupRegistration
+import ru.ozero.desktop.settings.restoreWindowsBackupRegistration
+import ru.ozero.desktop.settings.restoreXdgBackupSnapshot
+import ru.ozero.desktop.settings.snapshotXdgRegistration
+import ru.ozero.desktop.settings.syncXdgBackupRegistration
 
 private class NoSelectedBackupCategories : Exception()
 
@@ -211,7 +214,21 @@ private fun DesktopAppState.persistDesktopRestore(
         // Finish all archive writes before changing the OS. Native registration is a single registry
         // operation or an atomic XDG file replacement; if it fails, roll the stores back together.
         if (!onboardingImport && BackupCategory.CORE in backup.categories) {
-            if (login.canJournalXdgRegistration(restored.preferences.autoConnect)) {
+            if (login.isWindows()) {
+                val enabled = restored.preferences.autoConnect
+                val snapshot = login.prepareWindowsBackupRegistration(enabled)
+                if (snapshot != null) {
+                    replace(
+                        DesktopBackupStoreKey.LOGIN_WINDOWS,
+                        { snapshot },
+                        login::restoreWindowsBackupRegistration,
+                    ) {
+                        login.applyWindowsBackupRegistration(snapshot)
+                    }
+                } else if (enabled) {
+                    restored.loginNotice = login.availabilityError()
+                }
+            } else if (login.canJournalXdgRegistration(restored.preferences.autoConnect)) {
                 replace(
                     DesktopBackupStoreKey.LOGIN_XDG, login::snapshotXdgRegistration, login::restoreXdgBackupSnapshot,
                 ) {

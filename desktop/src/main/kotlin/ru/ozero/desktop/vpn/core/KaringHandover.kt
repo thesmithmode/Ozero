@@ -28,6 +28,7 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.linuxHelperFailureText
 import ru.ozero.desktop.vpn.linux.linuxLocalAuthorizationErrorCodes
 import ru.ozero.desktop.vpn.windows.BoundedProcessOutput
+import ru.ozero.desktop.vpn.windows.WindowsExternalVpnPreflight
 
 internal fun isKaringOwner(owner: String?): Boolean =
     owner?.lowercase()?.removeSuffix(".exe") in setOf("karing", "karingservice", "karingservices")
@@ -429,6 +430,7 @@ internal class KaringHandover(
     private val windowsOwnerVerified: () -> Boolean = { false },
     private val pause: suspend () -> Unit = { delay(1_000) },
     private val restorePause: suspend () -> Unit = { delay(1_000) },
+    private val windowsExternalProbe: (() -> Set<DesktopVpnRouteOwner>)? = null,
 ) {
     constructor(
         snapshot: () -> Set<DesktopVpnRouteOwner>?,
@@ -518,6 +520,10 @@ internal class KaringHandover(
         expectedRoute: DesktopVpnRouteOwner?,
         onObserved: (Set<DesktopVpnRouteOwner>, DesktopVpnRouteOwner?) -> Unit,
     ): DesktopEngineStartOutcome? {
+        if (systemVpn && windows() && windowsExternalProbe != null) {
+            val externalFailure = inspectWindowsExternalRoutes()
+            if (externalFailure != null) return externalFailure
+        }
         val shouldInspectLinux = consent && systemVpn && !windows()
         val verifiedLinuxRoute = if (shouldInspectLinux && linuxPreflight != null) {
             try {
@@ -567,6 +573,43 @@ internal class KaringHandover(
         } else {
             null
         }
+    }
+
+    private suspend fun inspectWindowsExternalRoutes(): DesktopEngineStartOutcome.Failed? {
+        val routes = try {
+            withContext(Dispatchers.IO) { checkNotNull(windowsExternalProbe).invoke() }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return DesktopEngineStartOutcome.Failed(
+                true,
+                "Не удалось проверить активные VPN-адаптеры Windows. Повторите подключение.",
+                errorCode = "ROUTING_POLICY_UNVERIFIED",
+            )
+        }
+        for (route in routes.sortedWith(compareBy({ it.interfaceIndex }, { it.interfaceName }))) {
+            val verifiedKaring = try {
+                isVerifiedKaring(route)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            if (verifiedKaring) {
+                val handled = withContext(Dispatchers.IO) { inspectLocalRoutes() }
+                    ?.any { it.interfaceName == route.interfaceName && it.interfaceIndex == route.interfaceIndex }
+                if (handled == true) continue
+            }
+            return DesktopEngineStartOutcome.Failed(
+                cleanupComplete = true,
+                message = "Отключите конфликтующий VPN в его приложении и повторите подключение.",
+                errorCode = "ROUTE_CONFLICT",
+                conflictInterface = route.interfaceName,
+                handoverManager = "manual",
+                conflictAdapterDescription = route.displayName,
+            )
+        }
+        return null
     }
 
     private suspend fun validateConflict(
@@ -835,6 +878,7 @@ internal val defaultKaringHandover = KaringHandover(
     send = KaringScheme::send,
     windows = { System.getProperty("os.name").startsWith("Windows", true) },
     windowsOwnerVerified = KaringScheme::windowsReady,
+    windowsExternalProbe = WindowsExternalVpnPreflight::snapshot,
     linuxPreflight = if (System.getProperty("os.name").startsWith("Linux", true)) {
         { parseKaringPreflight(LinuxHelperSessionBroker.karingPreflight()) }
     } else {

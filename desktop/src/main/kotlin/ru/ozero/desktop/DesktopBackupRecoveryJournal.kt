@@ -14,7 +14,6 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.StandardOpenOption.READ
 import java.nio.file.StandardOpenOption.WRITE
 import java.security.MessageDigest
-import ru.ozero.desktop.settings.restoreXdgBackupSnapshot
 import ru.ozero.desktop.settings.DesktopAutoStartManager
 import ru.ozero.desktop.settings.DesktopBackupRollbackException
 import ru.ozero.desktop.settings.DesktopByeDpiSettingsStore
@@ -28,6 +27,8 @@ import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopSingboxProfileStore
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
+import ru.ozero.desktop.settings.restoreWindowsBackupRegistration
+import ru.ozero.desktop.settings.restoreXdgBackupSnapshot
 
 /** Only these fixed destinations can ever be written by startup recovery, never a path from the journal. */
 internal enum class DesktopBackupStoreKey {
@@ -40,7 +41,8 @@ internal enum class DesktopBackupStoreKey {
     FPTN,
     PREFERENCES,
     BYEDPI,
-    LOGIN_XDG;
+    LOGIN_XDG,
+    LOGIN_WINDOWS;
 
     fun restore(bytes: ByteArray?) {
         when (this) {
@@ -54,6 +56,7 @@ internal enum class DesktopBackupStoreKey {
             PREFERENCES -> DesktopPreferencesStore().restoreSnapshot(bytes)
             BYEDPI -> DesktopByeDpiSettingsStore().restore(bytes)
             LOGIN_XDG -> DesktopAutoStartManager().restoreXdgBackupSnapshot(bytes)
+            LOGIN_WINDOWS -> DesktopAutoStartManager().restoreWindowsBackupRegistration(bytes)
         }
     }
 }

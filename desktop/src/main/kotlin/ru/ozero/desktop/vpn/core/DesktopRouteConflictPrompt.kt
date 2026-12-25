@@ -21,6 +21,7 @@ internal data class DesktopRouteConflictPrompt(
     val handoverManager: DesktopVpnHandoverManager,
     val observedRoute: DesktopVpnRouteOwner? = null,
     val observedRouteCount: Int = 0,
+    val adapterDescription: String? = null,
 ) {
     val canAutomaticallyHandover: Boolean get() =
         handoverManager != DesktopVpnHandoverManager.MANUAL &&
@@ -37,13 +38,18 @@ internal fun desktopRouteConflictPrompt(
     val manager = DesktopVpnHandoverManager.fromWireValue(outcome.handoverManager.orEmpty())
         ?: DesktopVpnHandoverManager.KARING.takeIf { isKaringOwner(outcome.conflictOwner) }
         ?: DesktopVpnHandoverManager.MANUAL
-    return DesktopRouteConflictPrompt(engineId, interfaceName, outcome.conflictOwner, manager)
+    return DesktopRouteConflictPrompt(
+        engineId, interfaceName, outcome.conflictOwner, manager,
+        adapterDescription = outcome.conflictAdapterDescription,
+    )
 }
 
 internal fun desktopRouteConflictTitle(prompt: DesktopRouteConflictPrompt): String = buildString {
     append("Обнаружен активный VPN через интерфейс ")
     append(prompt.interfaceName)
     prompt.ownerName?.let { append(" (владелец: ").append(it).append(')') }
+    prompt.adapterDescription?.let { append(" (драйвер: ").append(it).append(')') }
+    if (prompt.adapterDescription != null && prompt.ownerName == null) append(" (владелец не подтверждён)")
 }
 
 internal fun desktopRouteConflictInstructions(prompt: DesktopRouteConflictPrompt): String {

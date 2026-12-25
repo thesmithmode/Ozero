@@ -39,9 +39,9 @@ internal class JnaWindowsRunRegistry : WindowsRunRegistry {
 
 internal class DesktopAutoStartManager(
     private val osName: String = System.getProperty("os.name").orEmpty(),
-    private val launcherProvider: () -> Path? = { defaultPackagedLauncher(osName) },
+    internal val launcherProvider: () -> Path? = { defaultPackagedLauncher(osName) },
     private val configHomeProvider: () -> Path = { defaultXdgConfigHome() },
-    private val windowsRunRegistry: WindowsRunRegistry = JnaWindowsRunRegistry(),
+    internal val windowsRunRegistry: WindowsRunRegistry = JnaWindowsRunRegistry(),
 ) {
     fun availabilityError(): String? = when {
         isWindows() || isLinux() -> if (launcherProvider()?.let(::isExecutable) == true) null else PACKAGED_APP_REQUIRED
@@ -127,7 +127,7 @@ internal class DesktopAutoStartManager(
         return values
     }
 
-    private fun isGeneratedWindowsCommand(command: String): Boolean {
+    internal fun isGeneratedWindowsCommand(command: String): Boolean {
         if (command.length < 3 || command.first() != '"' || command.last() != '"') return false
         val path = command.substring(1, command.length - 1)
         if ('"' in path) return false
@@ -197,11 +197,11 @@ internal class DesktopAutoStartManager(
 
     internal fun xdgDesktopEntryPath(): Path = configHomeProvider().resolve("autostart").resolve(DESKTOP_FILE_NAME)
 
-    private fun isWindows(): Boolean = osName.startsWith("Windows", ignoreCase = true)
+    internal fun isWindows(): Boolean = osName.startsWith("Windows", ignoreCase = true)
 
     internal fun isLinux(): Boolean = osName.startsWith("Linux", ignoreCase = true)
 
-    private fun quoteWindows(path: Path): String = "\"${path.toString().replace("\"", "\\\"")}\""
+    internal fun quoteWindows(path: Path): String = "\"${path.toString().replace("\"", "\\\"")}\""
 
     private fun quoteDesktopExec(path: Path): String {
         // The desktop-entry string parser runs before Exec quoting and field-code expansion.

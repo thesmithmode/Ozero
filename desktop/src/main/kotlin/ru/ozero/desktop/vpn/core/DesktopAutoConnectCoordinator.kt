@@ -19,6 +19,7 @@ internal sealed interface DesktopEngineStartOutcome {
         val conflictInterface: String? = null,
         val conflictOwner: String? = null,
         val handoverManager: String? = null,
+        val conflictAdapterDescription: String? = null,
     ) : DesktopEngineStartOutcome
 }
 
