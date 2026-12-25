@@ -128,7 +128,8 @@ internal fun isSafeRuleSetUri(uri: URI): Boolean =
 
 private fun safeRuleSetUriAuthority(uri: URI): Boolean {
     val host = uri.host?.takeIf(String::isNotBlank) ?: return false
-    if (uri.userInfo != null || uri.fragment != null || uri.port !in -1..65535 || uri.port == 0) return false
+    if (uri.userInfo != null || uri.fragment != null) return false
+    if (uri.port !in -1..65535 || uri.port == 0) return false
     return isPublicRuleSetHost(host)
 }
 
@@ -141,7 +142,8 @@ private fun packagedRegionFileName(remote: RemoteRuleSet): String? {
     if (remote.kind != RuleSetKind.IP) return null
     val url = remote.url.toHttpUrlOrNull() ?: return null
     if (!url.isHttps || url.host != "raw.githubusercontent.com" || url.port != 443) return null
-    if (url.username.isNotEmpty() || url.password.isNotEmpty() || url.query != null || url.fragment != null) return null
+    if (url.username.isNotEmpty() || url.password.isNotEmpty()) return null
+    if (url.query != null || url.fragment != null) return null
     val code = Regex("/Loyalsoldier/geoip/release/srs/([a-z]{2})\\.srs").matchEntire(url.encodedPath)
         ?.groupValues?.getOrNull(1) ?: return null
     return "region-geoip-$code.srs".takeIf { remote.id == "region-geoip-$code" }
