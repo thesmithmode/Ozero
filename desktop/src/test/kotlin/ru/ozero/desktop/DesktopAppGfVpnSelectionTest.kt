@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -88,5 +89,10 @@ class DesktopAppGfVpnSelectionTest {
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
         onNodeWithText("Серверы").assertIsDisplayed()
+    }
+
+    private fun ComposeUiTest.settle() {
+        mainClock.advanceTimeBy(600)
+        waitForIdle()
     }
 }
