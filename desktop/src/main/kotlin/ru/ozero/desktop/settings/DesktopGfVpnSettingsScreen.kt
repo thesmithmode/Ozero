@@ -419,8 +419,10 @@ private fun GfVpnV2Settings.withPublicSource(): GfVpnV2Settings = withEditedSour
 )
 
 private fun GfVpnV2Settings.hasSameSourceInputs(other: GfVpnV2Settings): Boolean =
-    manualLinks == other.manualLinks && subscriptionUrls == other.subscriptionUrls &&
-        backendSpec == other.backendSpec && backendApiKey == other.backendApiKey
+    manualLinks == other.manualLinks &&
+        subscriptionUrls == other.subscriptionUrls &&
+        backendSpec == other.backendSpec &&
+        backendApiKey == other.backendApiKey
 
 @Composable
 private fun GfVpnPublicSubscriptionCard(

@@ -75,10 +75,12 @@ class GfVpnNodeSourcesTest {
                         .put("url", "https://warp-gen.cyb-portal.org/CP-003"),
                 ),
         ).toString()
-        val catalogue = GfVpnCyberportalCatalog(GfVpnHttpGet { uri, _ ->
-            seen += uri
-            packBody
-        })
+        val catalogue = GfVpnCyberportalCatalog(
+            GfVpnHttpGet { uri, _ ->
+                seen += uri
+                packBody
+            },
+        )
         val packs = catalogue.fetch()
         assertEquals(listOf("CP-002", "CP-003"), packs.map { it.id })
         assertEquals("Mixed pack", packs.last().label)

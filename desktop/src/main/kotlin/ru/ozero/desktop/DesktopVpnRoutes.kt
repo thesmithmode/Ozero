@@ -14,6 +14,17 @@ internal data class DesktopVpnRouteOwner(
     val interfaceIndex: Int? = null,
 )
 
+private fun desktopLinuxRouteCommand(arguments: List<String>): String = BoundedProcessOutput.run(
+    { ProcessBuilder(desktopLinuxIpCommand(arguments)).redirectErrorStream(true).start() },
+    8_000,
+    2_000_000,
+)
+
+private fun desktopLinuxIpCommand(arguments: List<String>): List<String> {
+    require(arguments.firstOrNull() == "ip") { "Unexpected Linux route command" }
+    return listOf(DesktopVpnRoutes.linuxIpExecutable()) + arguments.drop(1)
+}
+
 internal object DesktopVpnRoutes {
     fun snapshot(): Set<DesktopVpnRouteOwner>? = snapshot(ignoreKnownInterfaces = true)
 
@@ -27,25 +38,8 @@ internal object DesktopVpnRoutes {
         }
     }.getOrNull()
 
-    private fun command(arguments: List<String>): String = BoundedProcessOutput.run(
-        { ProcessBuilder(arguments).redirectErrorStream(true).start() },
-        8_000,
-        2_000_000,
-    )
-
-    private fun linuxCommand(arguments: List<String>): String = BoundedProcessOutput.run(
-        { ProcessBuilder(linuxIpCommand(arguments)).redirectErrorStream(true).start() },
-        8_000,
-        2_000_000,
-    )
-
     internal fun linuxIpExecutable(isExecutable: (Path) -> Boolean = { Files.isExecutable(it) }): String =
         LINUX_IP_CANDIDATES.firstOrNull { isExecutable(Path.of(it)) } ?: LINUX_IP_CANDIDATES.first()
-
-    private fun linuxIpCommand(arguments: List<String>): List<String> {
-        require(arguments.firstOrNull() == "ip") { "Unexpected Linux route command" }
-        return listOf(linuxIpExecutable()) + arguments.drop(1)
-    }
 
     internal class Ipv6RouteLookupUnavailable : IllegalStateException("IPv6 route lookup is unavailable")
 
@@ -53,7 +47,7 @@ internal object DesktopVpnRoutes {
         ignoreKnownInterfaces: Boolean = true,
         runCommand: ((List<String>) -> String)? = null,
     ): Set<DesktopVpnRouteOwner> {
-        val commandRunner = runCommand ?: ::linuxCommand
+        val commandRunner = runCommand ?: ::desktopLinuxRouteCommand
         val lookupRunner = runCommand ?: ::linuxRouteLookup
         val links = JSONArray(commandRunner(listOf("ip", "-j", "-d", "link", "show")))
         val routes = JSONArray(commandRunner(listOf("ip", "-j", "-4", "route", "show", "table", "all")))

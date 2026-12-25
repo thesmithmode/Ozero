@@ -42,7 +42,7 @@ internal data class DesktopWarpHttpReply(
     override fun toString(): String = "DesktopWarpHttpReply(status=$status, <redacted>)"
 }
 
-private data class CyberportalDelivery(
+private class CyberportalDelivery(
     val registered: RegisteredDesktopWarpConfig,
     val ackUrl: String?,
 )
@@ -477,9 +477,11 @@ internal class UrlConnectionWarpRegistrationTransport(
             }
         }
         Dispatchers.IO.dispatch(context) {
-            continuation.resume(runCatching {
-                requestBlocking(url, method, body, userAgent, readTimeoutMs, context, active)
-            })
+            continuation.resume(
+                runCatching {
+                    requestBlocking(url, method, body, userAgent, readTimeoutMs, context, active)
+                },
+            )
         }
     }
 
@@ -498,7 +500,7 @@ internal class UrlConnectionWarpRegistrationTransport(
         }
         val pinOrigin = initial.host.equals("warp-gen.cyb-portal.org", ignoreCase = true)
         try {
-            executeRedirectChain(
+            return executeRedirectChain(
                 initial = initial,
                 pinOrigin = initial.takeIf { pinOrigin },
                 method = method,
@@ -542,7 +544,9 @@ internal class UrlConnectionWarpRegistrationTransport(
             }
             val responseBody = if (code in 200..299 || code == 503) {
                 readBoundedResponse(connection, context, allowErrorStream = code == 503)
-            } else null
+            } else {
+                null
+            }
             return DesktopWarpHttpReply(
                 status = code,
                 retryAfterSeconds = connection.getHeaderField("Retry-After")?.toLongOrNull(),
