@@ -42,6 +42,11 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("CERT_SHA1_HASH_PROP_ID", native)
         self.assertIn("OZERO_SCRIPT_HASH", native)
         self.assertIn("CREATE_UNICODE_ENVIRONMENT", native)
+        environment = native[native.index("std::wstring environment;"):native.index("if (!CreateProcessW(")]
+        self.assertIn('environmentItem(environment, L"PATH", system);', environment)
+        self.assertIn('environmentItem(environment, L"PATHEXT", L".EXE");', environment)
+        self.assertEqual(environment.count('L"PATHEXT"'), 1)
+        self.assertNotIn("GetEnvironmentVariable", environment)
         self.assertIn("OZERO_MANIFEST_HASH", native)
         self.assertIn("MOVEFILE_DELAY_UNTIL_REBOOT", native)
         self.assertIn("ERROR_SUCCESS_REBOOT_REQUIRED", native)

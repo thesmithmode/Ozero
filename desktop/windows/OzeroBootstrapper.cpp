@@ -249,6 +249,8 @@ DWORD launch(const std::wstring& action, const std::wstring& source, const std::
     std::wstring environment;
     environmentItem(environment, L"COMSPEC", system + L"\\cmd.exe");
     environmentItem(environment, L"PATH", system);
+    // Windows PowerShell checks PATHEXT even for icacls.exe and sc.exe in pipelines.
+    environmentItem(environment, L"PATHEXT", L".EXE");
     environmentItem(environment, L"ProgramData", programData);
     environmentItem(environment, L"ProgramFiles", programFiles);
     environmentItem(environment, L"PSModulePath", system + L"\\WindowsPowerShell\\v1.0\\Modules");
