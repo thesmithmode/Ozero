@@ -102,21 +102,31 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
 
     @Test
     fun `policy-owned WARP egress is not invalidated by the standalone physical route guard`() {
+        val originalOsName = System.getProperty("os.name")
         val session = RecordingSession()
-        DesktopWarpConnection(
-            egressStartupOutcomeProvider = { _, _ ->
-                DesktopWarpConnection.StartupOutcome.Started(session, interfaceName = "ozero-warp0")
-            },
-        ).use { connection ->
-            assertEquals(
-                DesktopWarpConnection.StartupAttemptResult.Active,
-                connection.connectEgressOnly(profile(), "Policy WARP egress").get(5, TimeUnit.SECONDS),
-            )
+        try {
+            System.setProperty("os.name", "Windows 11")
+            DesktopWarpConnection(
+                egressStartupOutcomeProvider = { _, _ ->
+                    DesktopWarpConnection.StartupOutcome.Started(
+                        session,
+                        interfaceName = "ozero-warp0",
+                        upstreamHosts = listOf("198.51.100.12"),
+                    )
+                },
+            ).use { connection ->
+                assertEquals(
+                    DesktopWarpConnection.StartupAttemptResult.Active,
+                    connection.connectEgressOnly(profile(), "Policy WARP egress").get(5, TimeUnit.SECONDS),
+                )
 
-            assertEquals(null, connection.activeNetworkGuardGeneration())
-            assertFalse(connection.markPhysicalNetworkChanged(1))
-            assertTrue(connection.snapshot().errorMessage == null)
-            assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, connection.snapshot().state)
+                assertEquals(null, connection.activeNetworkGuardGeneration())
+                assertFalse(connection.markPhysicalNetworkChanged(1))
+                assertTrue(connection.snapshot().errorMessage == null)
+                assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, connection.snapshot().state)
+            }
+        } finally {
+            restoreProperty("os.name", originalOsName)
         }
         assertEquals(1, session.closeCalls)
     }
