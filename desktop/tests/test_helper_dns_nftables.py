@@ -502,34 +502,40 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
             mesh = helper.tailscale_mesh_lookup(rules[5200], 4) and helper.tailscale_mesh_lookup(rules[5270], 4)
             mesh6 = helper.tailscale_mesh_lookup(rules6[5200], 6) and helper.tailscale_mesh_lookup(rules6[5270], 6)
             conflict = helper.describe_conflicting_tunnel(rules[5270], 4)
-            capture_required = helper.validate_route_network_state("ozero-sbox", early_capture=True)
+            with mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None):
+                capture_required = helper.validate_route_network_state("ozero-sbox", early_capture=True)
             plan = {"interfaceName": "ozero-sbox", "bridgeRouteTables": [],
                     "tunnelRoutes": ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"],
                     "bypassRoutes": [], "bypassLan": False, "dnsServers": [], "addresses": [], "mtu": 1280}
             operations = helper.planned_route_operations(plan, early_capture=True)
             early = [operation for operation in operations if operation["kind"].startswith("early_")]
+            for operation in operations:
+                if operation["kind"] == "guard_route":
+                    helper.add_route_operation(operation, plan)
             for operation in early:
                 if operation["kind"] != "early_capture":
                     helper.add_route_operation(operation, plan)
             for operation in early:
                 if operation["kind"] == "early_capture":
                     helper.add_route_operation(operation, plan)
+            tunnel_link_index = socket.if_nametoindex("ozero-sbox")
+            for operation in operations:
+                if operation["kind"] == "tunnel_route":
+                    helper.add_route_operation(operation, plan, link_index=tunnel_link_index)
             for family in (4, 6):
                 ip("-" + str(family), "rule", "add", "pref", str(helper.MARK_PRIORITY),
                    "fwmark", str(helper.FWMARK) + "/0xffffffff", "lookup", "main")
                 ip("-" + str(family), "rule", "add", "pref", str(helper.TUNNEL_PRIORITY),
                    "lookup", str(helper.ROUTE_TABLE))
-            with mock.patch.object(helper, "require_retained_route_table"):
-                retained = helper.require_retained_guard_family(4, operations, None)
-                retained6 = helper.require_retained_guard_family(6, operations, None)
+            retained = sorted(helper.require_retained_guard_family(4, operations, None))
+            retained6 = sorted(helper.require_retained_guard_family(6, operations, None))
             ip("route", "add", "default", "dev", "tailscale0", "table", "52")
             exit_conflict = helper.describe_conflicting_tunnel(rules[5270], 4)
-            with mock.patch.object(helper, "require_retained_route_table"):
-                try:
-                    helper.require_retained_guard_family(4, operations, None)
-                    retained_exit_rejected = False
-                except helper.HelperError:
-                    retained_exit_rejected = True
+            try:
+                helper.require_retained_guard_family(4, operations, None)
+                retained_exit_rejected = False
+            except helper.HelperError:
+                retained_exit_rejected = True
             ip("route", "add", "192.168.43.0/24", "via", "192.168.42.1")
             return {"ok": True, "lan": lan, "mesh": mesh, "mark_main": mark_main,
                     "mark_default": mark_default, "mark_unreachable": mark_unreachable, "conflict": conflict,
