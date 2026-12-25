@@ -19,7 +19,11 @@ class DesktopWarpMetadataArchiveTest {
         val publicValue = "public-metadata-fixture"
         val license = "license-metadata-fixture"
         val updated = profile.withConfig(
-            profile.config.copy(publicKey = publicValue, accountLicense = license, doHProvider = DoHProvider.GOOGLE_8888),
+            profile.config.copy(
+                publicKey = publicValue,
+                accountLicense = license,
+                doHProvider = DoHProvider.GOOGLE_8888,
+            ),
         )
         val slot = DesktopWarpProfileSlot(UUID.randomUUID().toString(), "Fixture", updated)
         val password = "fixture password".toCharArray()

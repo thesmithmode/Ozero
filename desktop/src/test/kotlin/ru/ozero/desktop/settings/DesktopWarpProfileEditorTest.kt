@@ -113,7 +113,9 @@ class DesktopWarpProfileEditorTest {
         val original = slot()
         store.save(listOf(original))
         val before = Files.readAllBytes(file)
-        val invalid = original.copy(profile = original.profile.withConfig(original.profile.config.copy(publicKey = "bad\n")))
+        val invalid = original.copy(
+            profile = original.profile.withConfig(original.profile.config.copy(publicKey = "bad\n")),
+        )
         assertThrows(IllegalArgumentException::class.java) { store.save(listOf(invalid)) }
         assertTrue(before.contentEquals(Files.readAllBytes(file)))
     }

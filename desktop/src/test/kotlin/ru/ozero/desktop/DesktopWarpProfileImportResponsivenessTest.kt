@@ -75,7 +75,9 @@ internal class DesktopWarpProfileImportResponsivenessTest : MainDesktopActionFix
                     when (change) {
                         "registration" -> warpRegistrationInProgress = true
                         "restore" -> desktopBackupRestoring = true
-                        "catalog" -> assertTrue(editWarpProfile(draftFromConfig(next.profile.config, next.id, "Renamed")))
+                        "catalog" -> assertTrue(
+                            editWarpProfile(draftFromConfig(next.profile.config, next.id, "Renamed")),
+                        )
                         "selection" -> saveWarpProfileSelection(next.id)
                         else -> Unit
                     }

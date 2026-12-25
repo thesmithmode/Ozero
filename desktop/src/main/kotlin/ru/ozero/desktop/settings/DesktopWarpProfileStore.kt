@@ -36,7 +36,9 @@ internal class DesktopWarpProfileStore(
             throw IOException("Desktop WARP profile file is invalid")
         }
         val version = root.opt("version") as? Int
-        if (root.keys().asSequence().toSet() != ROOT_FIELDS || (version != LEGACY_VERSION && version != FORMAT_VERSION)) {
+        if (root.keys().asSequence().toSet() != ROOT_FIELDS ||
+            (version != LEGACY_VERSION && version != FORMAT_VERSION)
+        ) {
             throw IOException("Desktop WARP profile file has an unsupported format")
         }
         val profiles = root.optJSONArray("profiles")
@@ -47,39 +49,44 @@ internal class DesktopWarpProfileStore(
             for (index in 0 until profiles.length()) {
                 val item = profiles.optJSONObject(index)
                     ?: throw IOException("Desktop WARP profile entry is invalid")
-                val expectedFields = if (version == LEGACY_VERSION) PROFILE_FIELDS else PROFILE_FIELDS + "metadata"
-                if (item.keys().asSequence().toSet() != expectedFields) {
-                    throw IOException("Desktop WARP profile entry has an unsupported format")
-                }
-                val id = item.optString("id")
-                val name = item.optString("name")
-                val config = item.optString("config")
-                if (item.opt("id") !is String ||
-                    item.opt("name") !is String ||
-                    item.opt("config") !is String ||
-                    !isUuid(id) ||
-                    !seenIds.add(id) ||
-                    !isProfileName(name) ||
-                    config.isBlank() ||
-                    config.toByteArray(Charsets.UTF_8).size > MAX_PROFILE_BYTES
-                ) {
-                    throw IOException("Desktop WARP profile entry is invalid")
-                }
-                val profile = when (val parsed = DesktopWarpProfile.parse(config)) {
-                    is DesktopWarpProfileResult.Parsed -> parsed.profile
-                    DesktopWarpProfileResult.InvalidProfile,
-                    DesktopWarpProfileResult.UnsupportedPeerConfiguration,
-                    DesktopWarpProfileResult.TooLarge -> throw IOException("Desktop WARP profile entry is invalid")
-                }
-                val restored = if (version == FORMAT_VERSION) {
-                    val metadata = item.optJSONObject("metadata") ?: throw IOException("Invalid WARP profile metadata")
-                    DesktopWarpProfileMetadata.apply(profile, metadata)
-                } else {
-                    profile
-                }
-                add(DesktopWarpProfileSlot(id = id, name = name, profile = restored))
+                add(decodeProfile(item, version, seenIds))
             }
         }
+    }
+
+    private fun decodeProfile(item: JSONObject, version: Int?, seenIds: MutableSet<String>): DesktopWarpProfileSlot {
+        val expectedFields = if (version == LEGACY_VERSION) PROFILE_FIELDS else PROFILE_FIELDS + "metadata"
+        if (item.keys().asSequence().toSet() != expectedFields) {
+            throw IOException("Desktop WARP profile entry has an unsupported format")
+        }
+        val id = item.optString("id")
+        val name = item.optString("name")
+        val config = item.optString("config")
+        if (item.opt("id") !is String ||
+            item.opt("name") !is String ||
+            item.opt("config") !is String ||
+            !isUuid(id) ||
+            !seenIds.add(id) ||
+            !isProfileName(name) ||
+            config.isBlank() ||
+            config.toByteArray(Charsets.UTF_8).size > MAX_PROFILE_BYTES
+        ) {
+            throw IOException("Desktop WARP profile entry is invalid")
+        }
+        val profile = when (val parsed = DesktopWarpProfile.parse(config)) {
+            is DesktopWarpProfileResult.Parsed -> parsed.profile
+            DesktopWarpProfileResult.InvalidProfile,
+            DesktopWarpProfileResult.UnsupportedPeerConfiguration,
+            DesktopWarpProfileResult.TooLarge -> throw IOException("Desktop WARP profile entry is invalid")
+        }
+        val restored = if (version == FORMAT_VERSION) {
+            val metadata = item.optJSONObject("metadata") ?: throw IOException("Invalid WARP profile metadata")
+            DesktopWarpProfileMetadata.apply(profile, metadata)
+        } else {
+            profile
+        }
+
+        return DesktopWarpProfileSlot(id = id, name = name, profile = restored)
     }
 
     @Throws(IOException::class)
