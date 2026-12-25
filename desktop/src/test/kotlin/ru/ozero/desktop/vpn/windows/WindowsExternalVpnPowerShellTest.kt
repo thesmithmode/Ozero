@@ -11,12 +11,13 @@ import ru.ozero.desktop.DesktopVpnRouteOwner
 @EnabledOnOs(OS.WINDOWS)
 class WindowsExternalVpnPowerShellTest {
     @Test
-    fun `production script detects active split and default routes while excluding RAS and local routes`() {
+    fun `production script detects active split and default routes including RAS`() {
         val result = runFixture("normal")
         assertEquals(
             setOf(
                 DesktopVpnRouteOwner("Work WG", "WireGuard Tunnel", 1),
                 DesktopVpnRouteOwner("WARP", "Cloudflare WARP Interface", 3),
+                DesktopVpnRouteOwner("Native VPN", "WAN Miniport", 4),
             ),
             result,
         )

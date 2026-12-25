@@ -131,6 +131,34 @@ class WindowsExternalVpnConflictTest {
     }
 
     @Test
+    fun `RAS owner remains a manual conflict on initial attempt and retry`() = runBlocking {
+        val route = DesktopVpnRouteOwner("Native VPN", "WAN Miniport", 4)
+        var active = true
+        var commands = 0
+        val handover = KaringHandover(
+            linuxPreflight = null,
+            snapshot = { if (active) setOf(route) else emptySet() },
+            send = { commands++; true },
+            windows = { true },
+            windowsExternalProbe = { if (active) setOf(route) else emptySet() },
+        )
+        val initial = handover.start(false, true) { error("Active RAS must block startup") }
+            as DesktopEngineStartOutcome.Failed
+        val prompt = checkNotNull(desktopRouteConflictPrompt("WARP", initial))
+            .copy(observedRoute = route, observedRouteCount = 1)
+        assertFalse(prompt.canAutomaticallyHandover)
+        val retry = handover.start(false, true) { error("Active RAS must still block startup") }
+        assertTrue(retry is DesktopEngineStartOutcome.Failed)
+        assertEquals("ROUTE_CONFLICT", (retry as DesktopEngineStartOutcome.Failed).errorCode)
+        assertEquals(0, commands)
+        active = false
+        assertEquals(
+            DesktopEngineStartOutcome.Started,
+            handover.start(false, true) { DesktopEngineStartOutcome.Started },
+        )
+    }
+
+    @Test
     fun `Karing name without proof is not permission to disconnect`() = runBlocking {
         val route = DesktopVpnRouteOwner("Karing", "Karing Tunnel", 12)
         val handover = KaringHandover(
