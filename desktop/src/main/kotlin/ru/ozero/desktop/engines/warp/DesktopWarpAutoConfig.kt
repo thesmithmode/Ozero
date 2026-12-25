@@ -153,7 +153,7 @@ internal class DesktopWarpAutoConfig(
             if (reply.status !in 200..299 || json?.opt("success") != true) {
                 return Result.failure(IOException("Cyberportal did not return a WARP configuration"))
             }
-            val parsed = parseResponse(body).getOrElse { return Result.failure(it) }
+            val parsed = parseResponse(body, preset).getOrElse { return Result.failure(it) }
             val deliveryId = json.optString("deliveryId").takeIf(String::isNotBlank)
             if (deliveryId != null && !DELIVERY_ID.matches(deliveryId)) {
                 return Result.failure(IOException("Cyberportal returned an invalid delivery identifier"))
@@ -250,7 +250,10 @@ internal class DesktopWarpAutoConfig(
         }
     }
 
-    private fun parseResponse(body: String): Result<RegisteredDesktopWarpConfig> = try {
+    private fun parseResponse(
+        body: String,
+        preset: DesktopWarpGeneratorPreset? = null,
+    ): Result<RegisteredDesktopWarpConfig> = try {
         val rawIni = extractIniFromBody(body)
             ?: throw IOException("WARP response did not contain a WireGuard interface")
         val parsed = when (val result = DesktopWarpProfile.parse(rawIni)) {
@@ -261,6 +264,9 @@ internal class DesktopWarpAutoConfig(
         validateCloudflarePeer(parsed.config)
         validateFullTunnelRoutes(parsed.config)
         validateRuntimeSettings(parsed.config)
+        if (preset == DesktopWarpGeneratorPreset.AMNEZIA_ADVANCED && parsed.config.awgParams == AwgParams.VANILLA) {
+            throw IOException("Cyberportal returned vanilla WireGuard for an AmneziaWG request")
+        }
         Result.success(RegisteredDesktopWarpConfig(profile = parsed, rawIni = rawIni))
     } catch (failure: Exception) {
         Result.failure(failure)
@@ -314,6 +320,15 @@ internal class DesktopWarpAutoConfig(
             config.keepaliveSeconds !in 0..MAX_KEEPALIVE_SECONDS
         ) {
             throw IOException("WARP mirror returned invalid tunnel parameters")
+        }
+        val awg = config.awgParams
+        if (awg.underloadPacketJunkSize !in 0..1500 || awg.payloadPacketJunkSize !in 0..1500 ||
+            awg.payloadPacketSizeCount1 !in 0..1500 || awg.payloadPacketSizeCount2 !in 0..1500 ||
+            awg.payloadPacketSizeCount3 !in 0..1500 || awg.specialJunk3 !in 0..1500 || awg.specialJunk4 !in 0..1500 ||
+            listOf(awg.payloadHexI1, awg.payloadHexI2, awg.payloadHexI3, awg.payloadHexI4, awg.payloadHexI5)
+                .filterNotNull().any { it.length % 2 != 0 || it.length > 2400 || !it.matches(Regex("[0-9a-fA-F]*")) }
+        ) {
+            throw IOException("WARP mirror returned unsupported AmneziaWG parameters")
         }
         val dnsServers = config.dnsServers.map { RouteInputs.ip(it).literal }.distinct()
         if (dnsServers.size !in 1..RoutePlan.MAX_DNS_SERVERS) {

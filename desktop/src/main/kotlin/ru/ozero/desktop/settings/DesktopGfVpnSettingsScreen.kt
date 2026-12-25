@@ -347,7 +347,7 @@ private fun GfVpnCyberportalConsentDialog(
             Text(
                 if (russian) {
                     "При загрузке каталога Cyberportal увидит ваш IP. Обновление также загрузит " +
-                        "сохранённые подписки и backend; их источники тоже увидят ваш IP. Выбранные " +
+                        "данные с настроенного сервера. Эти источники тоже увидят ваш IP. Выбранные " +
                         "сторонние серверы могут видеть ваш трафик. Продолжайте, только если доверяете источникам и серверам."
                 } else {
                     "Cyberportal sees your IP when its catalogue is loaded. Refresh also loads saved " +
