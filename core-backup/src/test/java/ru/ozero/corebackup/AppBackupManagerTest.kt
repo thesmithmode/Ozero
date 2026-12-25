@@ -261,7 +261,10 @@ class AppBackupManagerTest {
         }
         val partial = manager.export(setOf(BackupCategory.DNS_HOSTS))
         assertNull(partial.settings.engineConfirmationRequired)
-        val backup = AppBackupSerializer.deserialize(AppBackupSerializer.serialize(manager.export(general)))
+        val archive = AppBackupSerializer.serializeEncrypted(manager.export(general))
+        val backup = AppBackupSerializer.deserializeAuto(archive)
+        val confirmationOnly = backup.copy(settings = backup.settings.copy(autoStart = null))
+        assertEquals(general, BackupCategory.availableIn(confirmationOnly))
         val clean = FakePreferencesDataStore()
         val importer = AppBackupManager(clean, warpStore, urnStore, splitDao)
         importer.import(backup, setOf(BackupCategory.DNS_HOSTS))
