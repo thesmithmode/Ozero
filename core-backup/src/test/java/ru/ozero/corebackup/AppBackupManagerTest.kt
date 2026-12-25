@@ -276,6 +276,7 @@ class AppBackupManagerTest {
         assertNull(restored[SettingsKeys.MANUAL_ENGINE])
         assertEquals(false, restored[SettingsKeys.AUTO_START])
         assertEquals("WARP", restored[SettingsKeys.ENGINE_AUTO_PRIORITY])
+        assertEquals(true, restored[SettingsKeys.ENGINE_CONFIRMATION_REQUIRED])
         assertEquals("PROXY", restored[SettingsKeys.TRAFFIC_MODE])
     }
 

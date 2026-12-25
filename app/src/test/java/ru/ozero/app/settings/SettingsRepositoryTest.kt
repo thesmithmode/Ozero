@@ -307,6 +307,17 @@ class SettingsRepositoryTest {
             assertNull(migrated[SettingsKeys.ENGINE_AUTO_PRIORITY])
             assertEquals(false, migrated[SettingsKeys.AUTO_START])
             assertEquals("PROXY", migrated[SettingsKeys.TRAFFIC_MODE])
+            assertEquals(true, migrated[SettingsKeys.ENGINE_CONFIRMATION_REQUIRED])
+            dataStore.edit { prefs ->
+                prefs.remove(SettingsKeys.MANUAL_ENGINE)
+                prefs.remove(SettingsKeys.ENGINE_AUTO_PRIORITY)
+                prefs[SettingsKeys.AUTO_START] = false
+                prefs[SettingsKeys.ENGINE_CONFIRMATION_REQUIRED] = true
+            }
+            assertTrue(repository.settings.first().engineConfirmationRequired)
+            repository.confirmEngineSelection()
+            assertFalse(repository.settings.first().engineConfirmationRequired)
+            assertFalse(repository.settings.first().autoStart)
             repository.setAutoStart(true)
             assertTrue(repository.settings.first().autoStart)
         }

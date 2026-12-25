@@ -145,6 +145,31 @@ class StartSequenceCoordinatorBehaviorTest {
     }
 
     @Test
+    fun `only an explicit start may resume after the active transport was retired`() = runTest {
+        val saved = SettingsModel(
+            trafficMode = TrafficMode.PROXY,
+            manualEngine = EngineId.MASQUE,
+            engineConfirmationRequired = true,
+        )
+        val engine = FakeEnginePlugin(EngineId.MASQUE, 2080, capabilities = standaloneProxyCapabilities())
+        val blocked = startFixture(engine, settings = saved)
+        blocked.state.platformRequest.requireTunnel()
+        blocked.coordinator.run()
+        assertTrue(blocked.stopRequested.get())
+        assertTrue(blocked.sessionRecorder.startedEngines.isEmpty())
+        assertEquals(0, blocked.settingsRepository.confirmations)
+        verify(exactly = 0) { blocked.tunnelGateway.start(any()) }
+
+        val accepted = startFixture(engine, settings = saved)
+        accepted.state.explicitStart.set(true)
+        accepted.coordinator.run()
+        assertFalse(accepted.state.explicitStart.get())
+        assertEquals(1, accepted.settingsRepository.confirmations)
+        assertIs<TunnelState.Connected>(accepted.tunnelController.state.value)
+        assertEquals(listOf("MASQUE:PROXY"), accepted.sessionRecorder.startedEngines)
+    }
+
+    @Test
     fun `platform always-on with saved proxy uses the real TUN path not a local-only Connected event`() = runTest {
         val engine = FakeEnginePlugin(EngineId.MASQUE, 2080, capabilities = standaloneProxyCapabilities())
         val saved = SettingsModel(trafficMode = TrafficMode.PROXY, manualEngine = EngineId.MASQUE)
@@ -1718,6 +1743,11 @@ class StartSequenceCoordinatorBehaviorTest {
     ) : SettingsRepository {
         private val backing = flow
         var reads = 0
+        var confirmations = 0
+
+        override suspend fun confirmEngineSelection() {
+            confirmations++
+        }
 
         override val settings: Flow<SettingsModel>
             get() {

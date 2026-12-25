@@ -66,6 +66,7 @@ class StartSequenceState(
     val stopping: AtomicBoolean,
 ) {
     internal val platformRequest = PlatformVpnRequest()
+    internal val explicitStart = AtomicBoolean(false)
 }
 
 internal fun TunSpec.forSplitMode(mode: SplitTunnelMode): TunSpec =
@@ -110,8 +111,7 @@ class StartSequenceCoordinator(
 
     suspend fun run() {
         if (state.stopping.get()) return
-        val settings = readStartupSetting { deps.settingsRepository.settings.first() }
-            ?.let(state.platformRequest::select)
+        val settings = readConfirmedSettings()?.let(state.platformRequest::select)
         if (state.stopping.get()) return
         val effectiveSettings = settings ?: run {
             PersistentLoggers.error(TAG, "Settings unavailable; startup aborted")
@@ -145,6 +145,21 @@ class StartSequenceCoordinator(
             } else {
                 startCandidates(picks, manualEngine, effectiveSettings, splitConfig, trafficMode, killswitch)
             }
+        }
+    }
+
+    private suspend fun readConfirmedSettings(): SettingsModel? {
+        val explicit = state.explicitStart.getAndSet(false)
+        return readStartupSetting {
+            val settings = deps.settingsRepository.settings.first()
+            if (settings.engineConfirmationRequired) {
+                if (!explicit) {
+                    PersistentLoggers.warn(TAG, "Select a replacement engine before automatic startup")
+                    return@readStartupSetting null
+                }
+                deps.settingsRepository.confirmEngineSelection()
+            }
+            settings
         }
     }
 

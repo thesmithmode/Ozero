@@ -28,6 +28,7 @@ data class SettingsModel(
     val operaServerAddress: String? = null,
     val gfVpnOptions: GfVpnOptions = GfVpnOptions.DEFAULT,
     val routingConfigJson: String? = null,
+    val engineConfirmationRequired: Boolean = false,
 ) {
     companion object {
         val DEFAULT_SPLIT_MODE: SplitTunnelMode = SplitTunnelMode.ALL

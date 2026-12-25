@@ -91,8 +91,12 @@ class AppBackupManager(
             autoStart = fromCategory(
                 BackupCategory.GENERAL_SETTINGS in categories,
             ) {
-                val priority = prefs[SettingsKeys.ENGINE_AUTO_PRIORITY]
-                if (LegacyEngineMigration.removedSelection(prefs[SettingsKeys.MANUAL_ENGINE], priority)) {
+                val removed = LegacyEngineMigration.removedSelection(
+                    prefs[SettingsKeys.MANUAL_ENGINE],
+                    prefs[SettingsKeys.ENGINE_AUTO_PRIORITY],
+                    prefs[SettingsKeys.OPERA_AUTO_ENABLED] == true,
+                )
+                if (removed || prefs[SettingsKeys.ENGINE_CONFIRMATION_REQUIRED] == true) {
                     false
                 } else {
                     prefs[SettingsKeys.AUTO_START]
@@ -293,13 +297,15 @@ class AppBackupManager(
         val removedSelection = LegacyEngineMigration.removedSelection(
             s.manualEngine ?: prefs[SettingsKeys.MANUAL_ENGINE],
             s.engineAutoPriority ?: prefs[SettingsKeys.ENGINE_AUTO_PRIORITY],
+            s.operaAutoEnabled ?: (prefs[SettingsKeys.OPERA_AUTO_ENABLED] == true),
         )
         val restoredAutoStart = if (removedSelection) {
+            prefs[SettingsKeys.ENGINE_CONFIRMATION_REQUIRED] = true
             prefs.remove(SettingsKeys.MANUAL_ENGINE)
             false
         } else {
             s.manualEngine?.let { prefs[SettingsKeys.MANUAL_ENGINE] = it }
-            s.autoStart
+            if (prefs[SettingsKeys.ENGINE_CONFIRMATION_REQUIRED] == true) false else s.autoStart
         }
         restoredAutoStart?.let { prefs[SettingsKeys.AUTO_START] = it }
         s.uiLocaleTag?.let { prefs[SettingsKeys.UI_LOCALE_TAG] = it }

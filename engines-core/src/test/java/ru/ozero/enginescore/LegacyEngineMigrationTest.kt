@@ -36,6 +36,10 @@ class LegacyEngineMigrationTest {
         assertFalse(LegacyEngineMigration.removedSelection("WARP", "TGWSS"))
         assertFalse(LegacyEngineMigration.removedSelection(null, "TGWSS,WARP"))
         assertFalse(LegacyEngineMigration.removedSelection(null, null))
+        assertTrue(LegacyEngineMigration.removedSelection(null, "TGWSS,missing"))
+        assertTrue(LegacyEngineMigration.removedSelection(null, "TGWSS,OPERA", operaEnabled = false))
+        assertFalse(LegacyEngineMigration.removedSelection(null, "TGWSS,OPERA", operaEnabled = true))
+        assertFalse(LegacyEngineMigration.removedSelection(null, "missing"))
         assertEquals("WARP,OPERA", LegacyEngineMigration.cleanPriority("tgwss,WARP,TGWSS,OPERA"))
     }
 

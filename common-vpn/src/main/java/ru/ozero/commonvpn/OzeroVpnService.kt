@@ -341,6 +341,8 @@ class OzeroVpnService : android.net.VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (destroyed.get()) return OzeroVpnServiceStartResult.NOT_STICKY
         PersistentLoggers.info(TAG, "onStartCommand action=${intent?.action} startId=$startId")
+        val explicit = intent?.action == ACTION_START && !starting.get() && !runtimeConfigRestartInProgress.get()
+        startSequenceState.explicitStart.set(explicit)
         return actionDispatcher.dispatch(intent?.action, startId)
     }
 
