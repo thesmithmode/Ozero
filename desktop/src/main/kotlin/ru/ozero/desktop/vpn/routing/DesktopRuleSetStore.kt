@@ -477,9 +477,11 @@ class DesktopRuleSetStore(
                 catalogCachePath(entry.cacheFileName, metadata),
                 metadata,
                 entry.takeIf { it.bundled }?.let { bundledDirectory?.resolve(it.fileName) },
-                entry.bundled && resourceReader("/rulesets/${entry.fileName}")?.use {
-                    it.readNBytes(MAX_BYTES + 1)
-                }?.let { it.size <= MAX_BYTES && isRuleSet(it) } == true,
+                entry.bundled && isValidPackagedRuleSet(
+                    resourceReader,
+                    "/rulesets/${entry.fileName}",
+                    MAX_BYTES,
+                ),
             )
         }
         val remote = config.groups.flatMap { it.sources.remoteRuleSets }.distinctBy { it.id }.map { remote ->
@@ -664,3 +666,12 @@ private fun DesktopRuleSetStore.missingCatalogRuleSets(config: RoutingConfig): L
 /** Fetch only active remote lists whose cached URL does not match the current definition. */
 internal fun DesktopRuleSetStore.missingRemote(config: RoutingConfig): List<RemoteRuleSet> = config.enabledGroups
     .flatMap { it.sources.remoteRuleSets }.distinctBy { it.id }.filter { remotePath(it) == null }
+
+private fun isValidPackagedRuleSet(
+    resourceReader: (String) -> java.io.InputStream?,
+    resourcePath: String,
+    maximumBytes: Int,
+): Boolean {
+    val bytes = resourceReader(resourcePath)?.use { it.readNBytes(maximumBytes + 1) } ?: return false
+    return bytes.size <= maximumBytes && DesktopRuleSetStore.isRuleSet(bytes)
+}

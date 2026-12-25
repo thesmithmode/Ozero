@@ -637,9 +637,9 @@ internal class MainAndroidConnectionTransferTest : MainDesktopActionFixture() {
         with(desktop) {
             ui = DesktopAppUiOverrides()
             routingPolicyStore.saveConfig(original)
-            val preferencesBefore = checkNotNull(preferencesStore.snapshot())
-            val profilesBefore = checkNotNull(warpProfileStore.snapshot())
-            val subscriptionsBefore = checkNotNull(subscriptionStore.snapshot())
+            val preferencesBefore = preferencesStore.snapshot()?.toList()
+            val profilesBefore = warpProfileStore.snapshot()?.toList()
+            val subscriptionsBefore = subscriptionStore.snapshot()?.toList()
             backupDialogLauncher = object : DesktopBackupDialogLauncher {
                 override fun chooseBackupFile(save: Boolean) = input.toFile()
                 override fun requestPassword(confirm: Boolean): CharArray? = error("Unexpected password request")
@@ -651,9 +651,9 @@ internal class MainAndroidConnectionTransferTest : MainDesktopActionFixture() {
             awaitUi { !desktopBackupBusy && desktopBackupMessage != null }
 
             assertEquals(original, routingPolicyStore.loadConfig())
-            org.junit.jupiter.api.Assertions.assertArrayEquals(preferencesBefore, preferencesStore.snapshot())
-            org.junit.jupiter.api.Assertions.assertArrayEquals(profilesBefore, warpProfileStore.snapshot())
-            org.junit.jupiter.api.Assertions.assertArrayEquals(subscriptionsBefore, subscriptionStore.snapshot())
+            assertEquals(preferencesBefore, preferencesStore.snapshot()?.toList())
+            assertEquals(profilesBefore, warpProfileStore.snapshot()?.toList())
+            assertEquals(subscriptionsBefore, subscriptionStore.snapshot()?.toList())
             assertFalse(desktopBackupRecoveryRequired)
             assertEquals(
                 DesktopStrings.get(

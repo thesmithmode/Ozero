@@ -156,6 +156,9 @@ class DesktopWarpConnection internal constructor(
     @Volatile
     private var activeEgressTarget: DesktopWarpEgressTarget? = null
 
+    private var physicalNetworkChanged = false
+    private var egressOnlySession = false
+
     data class VersionedSnapshot(val version: Long, val snapshot: Snapshot)
 
     private val _observedState = MutableStateFlow(VersionedSnapshot(0, snapshot()))
@@ -181,8 +184,27 @@ class DesktopWarpConnection internal constructor(
     }
 
     fun markVerified(): Boolean = synchronized(lock) {
-        if (state != State.ACTIVE_UNVERIFIED || operation != null) return@synchronized false
+        if (state != State.ACTIVE_UNVERIFIED || operation != null || physicalNetworkChanged) return@synchronized false
         state = State.VERIFIED
+        publishSnapshot()
+        true
+    }
+
+    /** Returns the current generation only while a WARP session is active. */
+    internal fun activeNetworkGuardGeneration(): Long? = synchronized(lock) {
+        generation.takeIf { state.isActive() && operation == null && !egressOnlySession }
+    }
+
+    /** Network evidence belongs to one session; stale observers cannot change a newer connection. */
+    internal fun markPhysicalNetworkChanged(expectedGeneration: Long): Boolean = synchronized(lock) {
+        if (generation != expectedGeneration || !state.isActive() || operation != null || egressOnlySession) {
+            return@synchronized false
+        }
+        if (physicalNetworkChanged) return@synchronized true
+        physicalNetworkChanged = true
+        state = State.ACTIVE_UNVERIFIED
+        errorMessage = "Сеть изменилась. Отключите и подключите WARP снова для повторной проверки."
+        diagnosticFailure = IllegalStateException(errorMessage)
         publishSnapshot()
         true
     }
@@ -352,6 +374,8 @@ class DesktopWarpConnection internal constructor(
             peerHandshakeConfirmed = false
             activeEgressTarget = null
             activeProfileName = profileName
+            physicalNetworkChanged = false
+            egressOnlySession = egressOnly
             val sessionGeneration = ++generation
             publishSnapshot()
             executor.execute {

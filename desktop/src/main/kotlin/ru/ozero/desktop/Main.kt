@@ -30,7 +30,9 @@ import javax.swing.JOptionPane
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -573,17 +575,49 @@ private fun DesktopAppState.DesktopSession() {
 private fun DesktopAppState.MonitorDesktopConnections() {
     MonitorDesktopBackgroundTasks()
     LaunchedEffect(connectionMonitor) {
+        val warpNetworkGuard = DesktopWarpPhysicalNetworkGuard()
+        suspend fun observeWarpSession(sessionGeneration: Long?) {
+            if (sessionGeneration == null) {
+                warpNetworkGuard.sessionChanged(null, null)
+                return
+            }
+            val current = withContext(Dispatchers.IO) { DesktopPhysicalNetworkFingerprint.current() }
+            if (warpConnection.activeNetworkGuardGeneration() != sessionGeneration) return
+            if (warpNetworkGuard.sessionChanged(sessionGeneration, current)) {
+                warpConnection.markPhysicalNetworkChanged(sessionGeneration)
+            }
+        }
+        suspend fun recheckWarpNetwork() {
+            val sessionGeneration = warpConnection.activeNetworkGuardGeneration() ?: return
+            val current = withContext(Dispatchers.IO) { DesktopPhysicalNetworkFingerprint.current() }
+            if (warpConnection.activeNetworkGuardGeneration() != sessionGeneration) return
+            if (warpNetworkGuard.networkChanged(sessionGeneration, current)) {
+                warpConnection.markPhysicalNetworkChanged(sessionGeneration)
+            }
+        }
         // Engine publishers hold their controller locks. Dispatch collectors outside Compose to avoid
         // lock inversion when the UI reads a snapshot during a switch.
         launch(Dispatchers.Default) { connectionMonitor.collectSingboxState() }
         launch(Dispatchers.Default) { connectionMonitor.collectFptnState() }
         launch(Dispatchers.Default) { connectionMonitor.collectWarpState() }
         launch(Dispatchers.IO) {
-            DesktopVpnNetworkChanges.policyEvents().drop(1).collect { policyRuntime.networkChanged() }
+            warpConnection.observedState
+                .map { warpConnection.activeNetworkGuardGeneration() }
+                .distinctUntilChanged()
+                .collect { observeWarpSession(it) }
+        }
+        launch(Dispatchers.IO) {
+            DesktopVpnNetworkChanges.policyEvents().drop(1).collect {
+                policyRuntime.networkChanged()
+                recheckWarpNetwork()
+            }
         }
         val wakeDetector = PolicyWakeDetector()
         connectionMonitor.run { tick ->
-            if (wakeDetector.observe(PolicyTime.now())) policyRuntime.networkChanged()
+            if (wakeDetector.observe(PolicyTime.now())) {
+                policyRuntime.networkChanged()
+                recheckWarpNetwork()
+            }
             withContext(Dispatchers.IO) { scheduleDesktopPolicyRecheck() }
             for (event in tick.transition.events) {
                 val failure = event.failure

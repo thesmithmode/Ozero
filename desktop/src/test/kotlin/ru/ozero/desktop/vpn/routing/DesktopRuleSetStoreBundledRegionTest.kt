@@ -54,7 +54,7 @@ class DesktopRuleSetStoreBundledRegionTest {
         assertTrue(Path.of(checkNotNull(path)).fileName.toString().startsWith("bundled-"))
         assertTrue(Files.readString(Path.of(checkNotNull(path))).startsWith("SRSfixture"))
         assertEquals(
-            RuleSetStatus.Source.CACHE,
+            RuleSetStatus.Source.PACKAGE,
             store.status(RoutingConfig()).single { it.fileName == entry.fileName }.source,
         )
     }

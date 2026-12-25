@@ -77,6 +77,51 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
     }
 
     @Test
+    fun `physical network change un-verifies only the matching WARP generation until reconnect`() {
+        val session = RecordingSession()
+        DesktopWarpConnection(
+            startupOutcomeProvider = { _, _ -> DesktopWarpConnection.StartupOutcome.Started(session) },
+        ).use { connection ->
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connect(profile(), "Physical network guard").get(5, TimeUnit.SECONDS),
+            )
+            val generation = checkNotNull(connection.activeNetworkGuardGeneration())
+            assertTrue(connection.markVerified())
+            assertFalse(connection.markPhysicalNetworkChanged(generation - 1))
+            assertEquals(DesktopWarpConnection.State.VERIFIED, connection.snapshot().state)
+
+            assertTrue(connection.markPhysicalNetworkChanged(generation))
+            assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, connection.snapshot().state)
+            assertTrue(connection.snapshot().errorMessage.orEmpty().contains("Отключите и подключите WARP снова"))
+            assertFalse(connection.markVerified())
+            assertFalse(connection.markPhysicalNetworkChanged(generation + 1))
+        }
+        assertEquals(1, session.closeCalls)
+    }
+
+    @Test
+    fun `policy-owned WARP egress is not invalidated by the standalone physical route guard`() {
+        val session = RecordingSession()
+        DesktopWarpConnection(
+            egressStartupOutcomeProvider = { _, _ ->
+                DesktopWarpConnection.StartupOutcome.Started(session, interfaceName = "ozero-warp0")
+            },
+        ).use { connection ->
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connectEgressOnly(profile(), "Policy WARP egress").get(5, TimeUnit.SECONDS),
+            )
+
+            assertEquals(null, connection.activeNetworkGuardGeneration())
+            assertFalse(connection.markPhysicalNetworkChanged(1))
+            assertTrue(connection.snapshot().errorMessage == null)
+            assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, connection.snapshot().state)
+        }
+        assertEquals(1, session.closeCalls)
+    }
+
+    @Test
     fun `Linux egress WSS requires a live helper-owned Linux session`() {
         val originalOsName = System.getProperty("os.name")
         val session = RecordingSession()

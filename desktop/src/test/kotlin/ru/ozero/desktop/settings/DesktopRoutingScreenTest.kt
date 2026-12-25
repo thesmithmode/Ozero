@@ -114,7 +114,9 @@ class DesktopRoutingScreenTest {
 
     @Test
     fun `canceling country search leaves routing policy unchanged`() = runComposeUiTest {
-        val state = DesktopRoutingEditorState(store(), "Linux")
+        val policyStore = store()
+        policyStore.saveConfig(RoutingConfig(finalAction = RoutingGroupAction.Block))
+        val state = DesktopRoutingEditorState(policyStore, "Windows 11")
         show(state, width = 360, height = 640)
         val before = state.config
 
@@ -123,7 +125,7 @@ class DesktopRoutingScreenTest {
         onNodeWithTag("routing_region_selector.cancel").performClick()
 
         assertEquals(before, state.config)
-        assertEquals(before, store().loadConfig())
+        assertEquals(before, policyStore.loadConfig())
         onNodeWithTag("routing_region_selector.dialog").assertDoesNotExist()
     }
 

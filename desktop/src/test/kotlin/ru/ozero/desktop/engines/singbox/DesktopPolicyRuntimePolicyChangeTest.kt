@@ -74,10 +74,12 @@ class DesktopPolicyRuntimePolicyChangeTest {
     @Test
     fun `mismatched active engine fails before the runner and closes prepared targets`() {
         val directory = Files.createTempDirectory("ozero-policy-active-engine-")
+        val policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json"))
+        policyStore.saveConfig(RoutingConfig())
         val events = mutableListOf<String>()
         val target = DesktopPolicyRuntimeTestTarget("masque", 24001, events)
         val runtime = DesktopPolicyRuntime(
-            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            policyStore = policyStore,
             runnerFactory = { error("Runner must not start for a mismatched active engine") },
         )
         try {
@@ -85,6 +87,7 @@ class DesktopPolicyRuntimePolicyChangeTest {
                 .get(5, TimeUnit.SECONDS) as DesktopProxyConnection.StartOutcome.Failed
             assertTrue(result.cleanupComplete)
             assertTrue(result.failure is IllegalArgumentException)
+            assertTrue(result.failure?.message.orEmpty().contains("active routing engine does not match"))
             assertEquals(1, target.closeCount.get())
             assertTrue(runtime.currentPolicySession == null)
         } finally {

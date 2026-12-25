@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
@@ -118,8 +119,11 @@ fun RoutingRegionSelector(
                 .thenBy { it.second.lowercase(Locale.ROOT) },
         )
         Dialog(onDismissRequest = { dialogOpen = false }) {
-            Card(Modifier.fillMaxWidth().testTag("$tag.dialog")) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Card(Modifier.fillMaxWidth().widthIn(max = 440.dp).heightIn(max = 560.dp).testTag("$tag.dialog")) {
+                Column(
+                    Modifier.fillMaxWidth().padding(16.dp).heightIn(max = 528.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Text(localizedText("routing_region_dialog_title"), style = MaterialTheme.typography.titleMedium)
                     OutlinedTextField(
                         value = query,
@@ -131,7 +135,9 @@ fun RoutingRegionSelector(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("$tag.search"),
                     )
-                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                    LazyColumn(
+                        Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 120.dp, max = 320.dp),
+                    ) {
                         items(matches, key = { it.first }) { (code, name) ->
                             TextButton(
                                 enabled = enabled,
