@@ -112,7 +112,7 @@ def selected_full_tunnel_devices(uid, exclude_ozero=False):
         and (not exclude_ozero or link["ifname"] not in {"ozero0", "ozero-fptn", "ozero-urnet", "ozero-sbox"})
         and "UP" in link.get("flags", [])
         and isinstance(link.get("linkinfo"), dict)
-        and link["linkinfo"].get("info_kind") in {"tun", "wireguard", "vti", "vti6", "xfrm", "ovpn"}
+        and link["linkinfo"].get("info_kind") in {"tun", "wireguard", "amneziawg", "vti", "vti6", "xfrm", "ovpn"}
     }
     if not tunnels:
         return set()

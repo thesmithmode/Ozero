@@ -84,7 +84,7 @@ internal object DesktopVpnRoutes {
             val flags = link.optJSONArray("flags")
             val up = flags != null && (0 until flags.length()).any { flags.optString(it) == "UP" }
             val name = link.optString("ifname")
-            if (up && name.isNotBlank() && kind in setOf("tun", "wireguard", "vti", "vti6", "xfrm", "ovpn")) {
+            if (up && name.isNotBlank() && kind in setOf("tun", "wireguard", "amneziawg", "vti", "vti6", "xfrm", "ovpn")) {
                 put(name, DesktopVpnRouteOwner(name, name, link.optInt("ifindex").takeIf { it > 0 }))
             }
         }

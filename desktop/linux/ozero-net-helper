@@ -43,6 +43,7 @@ SYSTEMCTL_PATH = "/usr/bin/systemctl"
 WG_PATH = "/usr/bin/wg"
 OPENVPN_UNIT = re.compile(r"(openvpn(?:-client)?)@[A-Za-z0-9][A-Za-z0-9_.-]{0,47}\.service")
 WGQUICK_UNIT = re.compile(r"wg-quick@([A-Za-z0-9_.-]{1,15})\.service")
+AWGQUICK_UNIT = re.compile(r"awg-quick@([A-Za-z0-9_.-]{1,15})\.service")
 SETPRIV_PATH = "/usr/bin/setpriv"
 HEV_PATH = "/usr/libexec/ozero/hev-socks5-tunnel"
 AWG_GO_PATH = "/usr/libexec/ozero/amneziawg-go"
@@ -310,7 +311,7 @@ class RouteConflictError(HelperError):
             r"[A-Za-z0-9_.-]{1,128}", owner_name
         ) else None
         self.handover_manager = handover_manager if handover_manager in {
-            "network-manager", "systemd-openvpn", "systemd-wg-quick"
+            "network-manager", "systemd-openvpn", "systemd-wg-quick", "systemd-awg-quick"
         } else None
 
 
@@ -3267,7 +3268,7 @@ def describe_tunnel_device(table, device, require_link=False):
     link_info = links[0].get("linkinfo")
     kind = link_info.get("info_kind") if isinstance(link_info, dict) else None
     is_kernel_tun = os.path.exists("/sys/class/net/" + device + "/tun_flags")
-    if kind not in {"tun", "wireguard", "ipip", "sit", "gre", "vti", "xfrm", "ip6tnl", "ip6gre"} and not is_kernel_tun:
+    if kind not in {"tun", "wireguard", "amneziawg", "ipip", "sit", "gre", "vti", "xfrm", "ip6tnl", "ip6gre"} and not is_kernel_tun:
         return None
     try:
         owner_info = find_tunnel_fd_owner(device)
@@ -3275,8 +3276,8 @@ def describe_tunnel_device(table, device, require_link=False):
         # The link is a real conflicting tunnel, but no process identity
         # was established. Manual recovery is safe; picking a PID is not.
         return table, device, None
-    owner = "wireguard" if kind == "wireguard" else None
-    if owner_info is not None:
+    owner = kind if kind in {"wireguard", "amneziawg"} else None
+    if owner_info is not None and kind != "amneziawg":
         owner = f"{owner_info[1]} uid={owner_info[0]}"
     return table, device, owner
 
@@ -3318,6 +3319,13 @@ def recognize_vpn_handover(device, owner):
             return None, None, None, "unavailable"
         if systemd_vpn is not None:
             return "systemd-wg-quick", systemd_vpn, None, "confirmed"
+    if owner == "amneziawg":
+        try:
+            systemd_vpn = awgquick_unit_for_device(device)
+        except HelperError:
+            return None, None, None, "unavailable"
+        if systemd_vpn is not None:
+            return "systemd-awg-quick", systemd_vpn, None, "confirmed"
     try:
         network_manager_vpn = network_manager_vpn_by_address(device, active)
     except MissingHelperDependency:
@@ -3541,6 +3549,8 @@ def network_manager_openvpn_tunnel(device):
     if owner == "openvpn uid=0" and openvpn_unit_for_device(device) is not None:
         return False
     if owner == "wireguard" and wgquick_unit_for_device(device) is not None:
+        return False
+    if owner == "amneziawg" and awgquick_unit_for_device(device) is not None:
         return False
     return True
 
@@ -4439,6 +4449,8 @@ def validate_systemd_vpn_handoff(connection):
         unit = connection["unit"]
         if isinstance(unit, str) and WGQUICK_UNIT.fullmatch(unit):
             return validate_wgquick_handoff(connection)
+        if isinstance(unit, str) and AWGQUICK_UNIT.fullmatch(unit):
+            return validate_awgquick_handoff(connection)
     return validate_openvpn_handoff(connection)
 
 
@@ -4449,6 +4461,16 @@ def validate_wgquick_handoff(connection):
     match = WGQUICK_UNIT.fullmatch(unit) if isinstance(unit, str) else None
     if match is None or not isinstance(device, str) or device != match[1]:
         raise HelperError("The systemd WireGuard handover identity is invalid")
+    return {"unit": unit, "device": device}
+
+
+def validate_awgquick_handoff(connection):
+    if not isinstance(connection, dict) or set(connection) != {"unit", "device"}:
+        raise HelperError("The systemd VPN handover lease is invalid")
+    unit, device = connection["unit"], connection["device"]
+    match = AWGQUICK_UNIT.fullmatch(unit) if isinstance(unit, str) else None
+    if match is None or not isinstance(device, str) or device != match[1]:
+        raise HelperError("The systemd AmneziaWG handover identity is invalid")
     return {"unit": unit, "device": device}
 
 
@@ -4479,7 +4501,8 @@ def run_systemctl(arguments):
 def vpn_unit_properties(unit):
     openvpn_match = OPENVPN_UNIT.fullmatch(unit)
     wgquick_match = WGQUICK_UNIT.fullmatch(unit)
-    match = openvpn_match or wgquick_match
+    awgquick_match = AWGQUICK_UNIT.fullmatch(unit)
+    match = openvpn_match or wgquick_match or awgquick_match
     if match is None:
         raise HelperError("The systemd VPN unit name is invalid")
     names = {"Id", "FragmentPath", "DropInPaths", "ActiveState", "SubState", "MainPID", "ControlGroup"}
@@ -4489,7 +4512,9 @@ def vpn_unit_properties(unit):
         if separator != "=" or name not in names or name in properties:
             raise HelperError("The systemd VPN unit information is invalid")
         properties[name] = value
-    template = (match[1] + "@.service") if openvpn_match else "wg-quick@.service"
+    template = (match[1] + "@.service") if openvpn_match else (
+        "wg-quick@.service" if wgquick_match else "awg-quick@.service"
+    )
     allowed_fragments = {directory + template for directory in ("/lib/systemd/system/", "/usr/lib/systemd/system/")}
     if (
         set(properties) != names
@@ -4555,6 +4580,18 @@ def wgquick_unit_for_device(device):
     return {"unit": unit, "device": device}
 
 
+def awgquick_unit_for_device(device):
+    if not isinstance(device, str) or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device) is None:
+        return None
+    unit = "awg-quick@" + device + ".service"
+    if AWGQUICK_UNIT.fullmatch(unit) is None or device not in amneziawg_interfaces():
+        return None
+    properties = vpn_unit_properties(unit)
+    if properties["ActiveState"] != "active" or properties["SubState"] not in {"exited", "running"}:
+        return None
+    return {"unit": unit, "device": device}
+
+
 def wait_vpn_handoff_teardown(pending, timeout_seconds=5.0):
     deadline = time.monotonic() + timeout_seconds
     while pending():
@@ -4587,6 +4624,20 @@ def disconnect_wgquick_unit(connection):
         raise HelperError("The systemd WireGuard interface is still present")
 
 
+def disconnect_awgquick_unit(connection):
+    validate_awgquick_handoff(connection)
+    if awgquick_unit_for_device(connection["device"]) != connection:
+        raise HelperError("The systemd AmneziaWG identity changed before handover")
+    run_systemctl(["stop", "--", connection["unit"]])
+    properties = vpn_unit_properties(connection["unit"])
+    if properties["ActiveState"] not in {"inactive", "failed"}:
+        raise HelperError("The systemd AmneziaWG unit is still active")
+    if not wait_vpn_handoff_teardown(lambda: os.path.exists("/sys/class/net/" + connection["device"])):
+        raise HelperError("The AmneziaWG interface is still present")
+    if connection["device"] in amneziawg_interfaces():
+        raise HelperError("The systemd AmneziaWG interface is still present")
+
+
 def handoff_already_restored(connection, device):
     if "uuid" in connection:
         return network_manager_vpn_for_device(device) == (connection["uuid"], connection["type"], device)
@@ -4594,6 +4645,8 @@ def handoff_already_restored(connection, device):
         return False
     if WGQUICK_UNIT.fullmatch(connection["unit"]):
         return wgquick_unit_for_device(device) == connection
+    if AWGQUICK_UNIT.fullmatch(connection["unit"]):
+        return awgquick_unit_for_device(device) == connection
     current = openvpn_unit_for_device(device)
     return current is not None and current[0] == connection
 
@@ -4628,7 +4681,17 @@ def restore_managed_vpns(state, preserve_on_conflict=None):
     connection = connections[0]
     unit, device = connection["unit"], connection["device"]
     properties = vpn_unit_properties(unit)
-    if WGQUICK_UNIT.fullmatch(unit):
+    if AWGQUICK_UNIT.fullmatch(unit):
+        interfaces = amneziawg_interfaces()
+        if properties["ActiveState"] in {"inactive", "failed"}:
+            if device in interfaces or os.path.exists("/sys/class/net/" + device):
+                raise HelperError("Another tunnel now owns the systemd VPN interface")
+            run_systemctl(["start", "--", unit])
+        if awgquick_unit_for_device(device) != connection:
+            raise HelperError("The systemd AmneziaWG VPN could not be restored")
+        if not os.path.exists("/sys/class/net/" + device):
+            raise HelperError("The restored AmneziaWG interface is unavailable")
+    elif WGQUICK_UNIT.fullmatch(unit):
         interfaces = wireguard_interfaces()
         if properties["ActiveState"] in {"inactive", "failed"}:
             if device in interfaces or os.path.exists("/sys/class/net/" + device):
@@ -4772,6 +4835,22 @@ def validate_route_network_state(
                     "The systemd WireGuard VPN could not be handed over",
                     f"Active VPN route: table {table} device {device}{owner_text}. "
                     "WireGuard could not be disconnected safely.",
+                    interface_name=device,
+                    owner_name=owner_name,
+                    handover_manager=handover_manager,
+                ) from None
+            return True
+        if allow_managed_vpn_handover and handover_manager == "systemd-awg-quick":
+            if on_handoff is None:
+                raise HelperError("A VPN handover requires a recovery journal")
+            try:
+                on_handoff(handover_connection)
+                disconnect_awgquick_unit(handover_connection)
+            except HelperError:
+                raise RouteConflictError(
+                    "The systemd AmneziaWG VPN could not be handed over",
+                    f"Active VPN route: table {table} device {device}{owner_text}. "
+                    "AmneziaWG could not be disconnected safely.",
                     interface_name=device,
                     owner_name=owner_name,
                     handover_manager=handover_manager,
@@ -5323,6 +5402,26 @@ def kernel_wireguard_interfaces():
     return names
 
 
+def amneziawg_interfaces():
+    try:
+        links = query_ip_json(["-d", "link", "show", "type", "amneziawg"])
+    except HelperError as failure:
+        raise WireGuardObservationError("AmneziaWG interfaces could not be inspected") from failure
+    if not isinstance(links, list):
+        raise WireGuardObservationError("AmneziaWG returned invalid interface data")
+    names = set()
+    for link in links:
+        if (
+            not isinstance(link, dict) or not isinstance(link.get("ifname"), str)
+            or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", link["ifname"]) is None
+            or not isinstance(link.get("linkinfo"), dict) or link["linkinfo"].get("info_kind") != "amneziawg"
+            or link["ifname"] in names
+        ):
+            raise WireGuardObservationError("AmneziaWG returned invalid interface data")
+        names.add(link["ifname"])
+    return names
+
+
 def validate_bridge_host_state(value):
     if not isinstance(value, dict) or value.get("phase") not in ("captured", "mutating", "restoring", "restored"):
         raise HelperError("The Bridge host journal is invalid")
@@ -5437,7 +5536,7 @@ def selected_full_tunnel_devices(uid, exclude_ozero=False):
         and (not exclude_ozero or link["ifname"] not in {"ozero0", "ozero-fptn", "ozero-urnet", "ozero-sbox"})
         and "UP" in link.get("flags", [])
         and isinstance(link.get("linkinfo"), dict)
-        and link["linkinfo"].get("info_kind") in {"tun", "wireguard", "vti", "vti6", "xfrm", "ovpn"}
+        and link["linkinfo"].get("info_kind") in {"tun", "wireguard", "amneziawg", "vti", "vti6", "xfrm", "ovpn"}
     }
     if not tunnels:
         return set()
@@ -7520,7 +7619,7 @@ def nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6=False, interface_name="oze
         raise DnsRedirectError("The DNS redirect tunnel identity is invalid")
     foreign_tunnel = (
         'meta oifname != "' + interface_name + '" '
-        'meta oifkind { "tun", "wireguard", "vti", "vti6", "xfrm", "ovpn" } return'
+        'meta oifkind { "tun", "wireguard", "amneziawg", "vti", "vti6", "xfrm", "ovpn" } return'
     )
     ipv4 = []
     ipv6 = []

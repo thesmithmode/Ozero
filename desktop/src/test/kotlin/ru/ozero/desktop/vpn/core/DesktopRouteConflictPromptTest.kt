@@ -31,6 +31,7 @@ class DesktopRouteConflictPromptTest {
             "network-manager" to "NetworkManager",
             "systemd-openvpn" to "systemd/OpenVPN",
             "systemd-wg-quick" to "systemd/wg-quick",
+            "systemd-awg-quick" to "systemd/awg-quick",
         )
 
         labels.forEach { (wireValue, label) ->
@@ -87,5 +88,24 @@ class DesktopRouteConflictPromptTest {
         assertEquals("wireguard", prompt?.ownerName)
         assertTrue(desktopRouteConflictTitle(requireNotNull(prompt)).contains("wg0"))
         assertTrue(desktopRouteConflictInstructions(requireNotNull(prompt)).contains("systemd/wg-quick"))
+    }
+
+    @Test
+    fun `confirmed packaged AmneziaWG quick manager permits explicit handover`() {
+        val prompt = requireNotNull(
+            desktopRouteConflictPrompt(
+                "warp",
+                DesktopEngineStartOutcome.Failed(
+                    cleanupComplete = true,
+                    message = "route conflict",
+                    errorCode = "ROUTE_CONFLICT",
+                    conflictInterface = "awg0",
+                    conflictOwner = "amneziawg",
+                    handoverManager = "systemd-awg-quick",
+                ),
+            ),
+        )
+        assertEquals(DesktopVpnHandoverManager.SYSTEMD_AWG_QUICK, prompt.handoverManager)
+        assertTrue(desktopRouteConflictInstructions(prompt).contains("systemd/awg-quick"))
     }
 }

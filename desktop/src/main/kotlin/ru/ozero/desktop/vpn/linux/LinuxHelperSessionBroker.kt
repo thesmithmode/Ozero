@@ -349,8 +349,8 @@ private val LINUX_VPN_PRODUCTS = listOf(
         LinuxConflictingVpnProduct("Xray/V2Ray", "Остановите сторонний Xray/V2Ray с TUN"),
     ),
     LinuxVpnProductPattern(
-        setOf("amneziavpn", "amneziavpn-service", "amneziawg-go"),
-        listOf("amn"),
+        setOf("amneziavpn", "amneziavpn-service", "amneziawg", "amneziawg-go"),
+        emptyList(),
         LinuxConflictingVpnProduct("AmneziaVPN", "Отключите VPN в AmneziaVPN"),
     ),
     LinuxVpnProductPattern(
@@ -647,7 +647,7 @@ private fun hasSafeErrorParams(code: String, params: JSONObject): Boolean = when
                 ("owner" !in keys || owner.matches(Regex("[A-Za-z0-9_.-]{1,128}"))) &&
                 (
                     "handoverManager" !in keys ||
-                        manager in setOf("network-manager", "systemd-openvpn", "systemd-wg-quick")
+                        manager in setOf("network-manager", "systemd-openvpn", "systemd-wg-quick", "systemd-awg-quick")
                     ) &&
                 keys.all { it in setOf("interface", "owner", "handoverManager") && params.opt(it) is String }
         }

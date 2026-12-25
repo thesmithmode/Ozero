@@ -43,6 +43,7 @@ SYSTEMCTL_PATH = "/usr/bin/systemctl"
 WG_PATH = "/usr/bin/wg"
 OPENVPN_UNIT = re.compile(r"(openvpn(?:-client)?)@[A-Za-z0-9][A-Za-z0-9_.-]{0,47}\.service")
 WGQUICK_UNIT = re.compile(r"wg-quick@([A-Za-z0-9_.-]{1,15})\.service")
+AWGQUICK_UNIT = re.compile(r"awg-quick@([A-Za-z0-9_.-]{1,15})\.service")
 SETPRIV_PATH = "/usr/bin/setpriv"
 HEV_PATH = "/usr/libexec/ozero/hev-socks5-tunnel"
 AWG_GO_PATH = "/usr/libexec/ozero/amneziawg-go"
@@ -310,7 +311,7 @@ class RouteConflictError(HelperError):
             r"[A-Za-z0-9_.-]{1,128}", owner_name
         ) else None
         self.handover_manager = handover_manager if handover_manager in {
-            "network-manager", "systemd-openvpn", "systemd-wg-quick"
+            "network-manager", "systemd-openvpn", "systemd-wg-quick", "systemd-awg-quick"
         } else None
 
 

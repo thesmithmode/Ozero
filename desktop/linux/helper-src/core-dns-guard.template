@@ -85,7 +85,7 @@ def nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6=False, interface_name="oze
         raise DnsRedirectError("The DNS redirect tunnel identity is invalid")
     foreign_tunnel = (
         'meta oifname != "' + interface_name + '" '
-        'meta oifkind { "tun", "wireguard", "vti", "vti6", "xfrm", "ovpn" } return'
+        'meta oifkind { "tun", "wireguard", "amneziawg", "vti", "vti6", "xfrm", "ovpn" } return'
     )
     ipv4 = []
     ipv6 = []

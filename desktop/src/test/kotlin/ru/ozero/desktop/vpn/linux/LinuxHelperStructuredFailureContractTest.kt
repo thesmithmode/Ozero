@@ -54,7 +54,7 @@ class LinuxHelperStructuredFailureContractTest {
 
     @Test
     fun `conflicts carry only validated ownership metadata and keep the original cause`() {
-        for (manager in listOf("network-manager", "systemd-openvpn", "systemd-wg-quick")) {
+        for (manager in listOf("network-manager", "systemd-openvpn", "systemd-wg-quick", "systemd-awg-quick")) {
             val params = JSONObject().put("interface", "tun0")
                 .put("owner", "vpn.service").put("handoverManager", manager)
             val failure = rejectedStart("ROUTE_CONFLICT", params)

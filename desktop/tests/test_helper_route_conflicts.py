@@ -48,6 +48,21 @@ class HelperRouteConflictTest(unittest.TestCase):
                 "systemd-wg-quick",
                 helper.recognize_vpn_handover("wg0", "wireguard")[0],
             )
+        with mock.patch.object(helper, "active_network_manager_vpns", return_value=[]), \
+                mock.patch.object(helper, "awgquick_unit_for_device", return_value={
+                    "unit": "awg-quick@awg0.service", "device": "awg0",
+                }):
+            self.assertEqual(
+                "systemd-awg-quick",
+                helper.recognize_vpn_handover("awg0", "amneziawg")[0],
+            )
+
+    def test_amneziawg_userspace_owner_and_prefix_are_manual_only(self):
+        with mock.patch.object(helper, "active_network_manager_vpns", return_value=[]), \
+                mock.patch.object(helper, "awgquick_unit_for_device") as awgquick, \
+                mock.patch.object(helper, "network_manager_vpn_by_address", return_value=None):
+            self.assertIsNone(helper.recognize_vpn_handover("amn0", "amneziawg-go uid=1000")[0])
+            awgquick.assert_not_called()
 
     def test_ambiguous_networkmanager_owner_never_falls_through_to_systemd(self):
         profiles = [

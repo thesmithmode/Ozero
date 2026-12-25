@@ -22,6 +22,25 @@ def result(stdout=b"", stderr=b"", code=0):
 
 
 class HelperSystemdAndWireGuardTest(unittest.TestCase):
+    def test_amneziawg_interfaces_require_exact_kernel_link_kind(self):
+        with mock.patch.object(helper, "query_ip_json", return_value=[
+            {"ifname": "awg0", "linkinfo": {"info_kind": "amneziawg"}},
+        ]) as query:
+            self.assertEqual({"awg0"}, helper.amneziawg_interfaces())
+        query.assert_called_once_with(["-d", "link", "show", "type", "amneziawg"])
+        for invalid in (
+            None,
+            [{"ifname": "wg0", "linkinfo": {"info_kind": "wireguard"}}],
+            [{"ifname": "unsafe/name", "linkinfo": {"info_kind": "amneziawg"}}],
+            [
+                {"ifname": "awg0", "linkinfo": {"info_kind": "amneziawg"}},
+                {"ifname": "awg0", "linkinfo": {"info_kind": "amneziawg"}},
+            ],
+        ):
+            with self.subTest(invalid=invalid), mock.patch.object(helper, "query_ip_json", return_value=invalid):
+                with self.assertRaises(helper.WireGuardObservationError):
+                    helper.amneziawg_interfaces()
+
     def test_run_systemctl_checks_dependency_bounds_exit_status_and_ascii(self):
         with mock.patch.object(helper, "validate_installed_executable") as validate, \
                 mock.patch.object(helper.subprocess, "run", return_value=result(b"active\n")) as run:

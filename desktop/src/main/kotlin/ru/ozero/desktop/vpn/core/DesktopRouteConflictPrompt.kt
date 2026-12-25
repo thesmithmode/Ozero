@@ -6,6 +6,7 @@ internal enum class DesktopVpnHandoverManager(val wireValue: String, val display
     NETWORK_MANAGER("network-manager", "NetworkManager"),
     SYSTEMD_OPENVPN("systemd-openvpn", "systemd/OpenVPN"),
     SYSTEMD_WG_QUICK("systemd-wg-quick", "systemd/wg-quick"),
+    SYSTEMD_AWG_QUICK("systemd-awg-quick", "systemd/awg-quick"),
     KARING("karing", "Karing"),
     MANUAL("manual", "VPN");
 

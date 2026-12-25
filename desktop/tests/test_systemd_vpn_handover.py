@@ -17,6 +17,8 @@ OWNER = (42, 0, "openvpn", 99)
 JOURNAL = {"unit": UNIT, "device": "tun0"}
 WG_UNIT = "wg-quick@wg0.service"
 WG_JOURNAL = {"unit": WG_UNIT, "device": "wg0"}
+AWG_UNIT = "awg-quick@awg0.service"
+AWG_JOURNAL = {"unit": AWG_UNIT, "device": "awg0"}
 
 
 class SystemdVpnHandoverTest(unittest.TestCase):
@@ -181,6 +183,16 @@ class SystemdVpnHandoverTest(unittest.TestCase):
                 helper.recognize_vpn_handover("wg0", "wireguard"),
             )
 
+        with (
+            mock.patch.object(helper.subprocess, "run", return_value=result),
+            mock.patch.object(helper, "network_manager_service_active", return_value=False),
+            mock.patch.object(helper, "awgquick_unit_for_device", return_value=AWG_JOURNAL),
+        ):
+            self.assertEqual(
+                ("systemd-awg-quick", AWG_JOURNAL, None, "confirmed"),
+                helper.recognize_vpn_handover("awg0", "amneziawg"),
+            )
+
     def test_preflight_journals_wg_quick_before_stopping_its_matching_unit(self):
         rule = {"priority": 9000, "lookup": 2022}
         events = []
@@ -204,6 +216,30 @@ class SystemdVpnHandoverTest(unittest.TestCase):
             )
 
         self.assertEqual([("journal", WG_JOURNAL), ("stop", WG_JOURNAL)], events)
+
+    def test_preflight_journals_awg_quick_before_stopping_its_matching_kernel_device(self):
+        rule = {"priority": 9000, "lookup": 2022}
+        events = []
+        with (
+            mock.patch.object(helper.os.path, "exists", return_value=True),
+            mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule], [], [], [], [], [], [], []]),
+            mock.patch.object(helper, "describe_conflicting_tunnel", return_value=("2022", "awg0", "amneziawg")),
+            mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None),
+            mock.patch.object(helper, "active_network_manager_vpns", return_value=[]),
+            mock.patch.object(helper, "awgquick_unit_for_device", return_value=AWG_JOURNAL),
+            mock.patch.object(
+                helper,
+                "disconnect_awgquick_unit",
+                side_effect=lambda connection: events.append(("stop", connection)),
+            ),
+        ):
+            helper.validate_route_network_state(
+                "ozero-sbox",
+                allow_managed_vpn_handover=True,
+                on_handoff=lambda entry: events.append(("journal", entry)),
+            )
+
+        self.assertEqual([("journal", AWG_JOURNAL), ("stop", AWG_JOURNAL)], events)
 
     def test_preflight_never_hands_over_a_device_with_ambiguous_manager_profiles(self):
         rule = {"priority": 9000, "lookup": 2022}
@@ -329,6 +365,26 @@ class SystemdVpnHandoverTest(unittest.TestCase):
             helper.restore_managed_vpns(state)
 
         command.assert_called_once_with(["start", "--", WG_UNIT])
+        self.assertEqual([], state["handoffConnections"])
+
+    def test_restore_starts_only_journalled_awg_quick_unit_on_a_free_interface(self):
+        properties = {"ActiveState": "inactive", "SubState": "dead", "MainPID": "0", "ControlGroup": ""}
+        with (
+            mock.patch.object(
+                helper,
+                "vpn_unit_properties",
+                side_effect=[properties, {**properties, "ActiveState": "active", "SubState": "exited"}],
+            ),
+            mock.patch.object(helper, "amneziawg_interfaces", side_effect=[set(), {"awg0"}]),
+            mock.patch.object(helper, "awgquick_unit_for_device", return_value=AWG_JOURNAL),
+            mock.patch.object(helper.os.path, "exists", side_effect=[False, True]),
+            mock.patch.object(helper, "run_systemctl") as command,
+            mock.patch.object(helper, "write_state"),
+        ):
+            state = {"uid": 1000, "handoffConnections": [AWG_JOURNAL]}
+            helper.restore_managed_vpns(state)
+
+        command.assert_called_once_with(["start", "--", AWG_UNIT])
         self.assertEqual([], state["handoffConnections"])
 
     def test_restore_keeps_journal_when_wireguard_state_is_unknown(self):

@@ -125,6 +125,22 @@ def validate_route_network_state(
                     handover_manager=handover_manager,
                 ) from None
             return True
+        if allow_managed_vpn_handover and handover_manager == "systemd-awg-quick":
+            if on_handoff is None:
+                raise HelperError("A VPN handover requires a recovery journal")
+            try:
+                on_handoff(handover_connection)
+                disconnect_awgquick_unit(handover_connection)
+            except HelperError:
+                raise RouteConflictError(
+                    "The systemd AmneziaWG VPN could not be handed over",
+                    f"Active VPN route: table {table} device {device}{owner_text}. "
+                    "AmneziaWG could not be disconnected safely.",
+                    interface_name=device,
+                    owner_name=owner_name,
+                    handover_manager=handover_manager,
+                ) from None
+            return True
         if allow_managed_vpn_handover:
             if recognition_status == "ambiguous":
                 message = "The NetworkManager VPN identity is ambiguous; no unique active VPN can be handed over. "
@@ -667,5 +683,25 @@ def kernel_wireguard_interfaces():
             or link["ifname"] in names
         ):
             raise WireGuardObservationError("WireGuard returned invalid interface data")
+        names.add(link["ifname"])
+    return names
+
+
+def amneziawg_interfaces():
+    try:
+        links = query_ip_json(["-d", "link", "show", "type", "amneziawg"])
+    except HelperError as failure:
+        raise WireGuardObservationError("AmneziaWG interfaces could not be inspected") from failure
+    if not isinstance(links, list):
+        raise WireGuardObservationError("AmneziaWG returned invalid interface data")
+    names = set()
+    for link in links:
+        if (
+            not isinstance(link, dict) or not isinstance(link.get("ifname"), str)
+            or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", link["ifname"]) is None
+            or not isinstance(link.get("linkinfo"), dict) or link["linkinfo"].get("info_kind") != "amneziawg"
+            or link["ifname"] in names
+        ):
+            raise WireGuardObservationError("AmneziaWG returned invalid interface data")
         names.add(link["ifname"])
     return names

@@ -69,7 +69,7 @@ def describe_tunnel_device(table, device, require_link=False):
     link_info = links[0].get("linkinfo")
     kind = link_info.get("info_kind") if isinstance(link_info, dict) else None
     is_kernel_tun = os.path.exists("/sys/class/net/" + device + "/tun_flags")
-    if kind not in {"tun", "wireguard", "ipip", "sit", "gre", "vti", "xfrm", "ip6tnl", "ip6gre"} and not is_kernel_tun:
+    if kind not in {"tun", "wireguard", "amneziawg", "ipip", "sit", "gre", "vti", "xfrm", "ip6tnl", "ip6gre"} and not is_kernel_tun:
         return None
     try:
         owner_info = find_tunnel_fd_owner(device)
@@ -77,8 +77,8 @@ def describe_tunnel_device(table, device, require_link=False):
         # The link is a real conflicting tunnel, but no process identity
         # was established. Manual recovery is safe; picking a PID is not.
         return table, device, None
-    owner = "wireguard" if kind == "wireguard" else None
-    if owner_info is not None:
+    owner = kind if kind in {"wireguard", "amneziawg"} else None
+    if owner_info is not None and kind != "amneziawg":
         owner = f"{owner_info[1]} uid={owner_info[0]}"
     return table, device, owner
 
@@ -120,6 +120,13 @@ def recognize_vpn_handover(device, owner):
             return None, None, None, "unavailable"
         if systemd_vpn is not None:
             return "systemd-wg-quick", systemd_vpn, None, "confirmed"
+    if owner == "amneziawg":
+        try:
+            systemd_vpn = awgquick_unit_for_device(device)
+        except HelperError:
+            return None, None, None, "unavailable"
+        if systemd_vpn is not None:
+            return "systemd-awg-quick", systemd_vpn, None, "confirmed"
     try:
         network_manager_vpn = network_manager_vpn_by_address(device, active)
     except MissingHelperDependency:
@@ -343,6 +350,8 @@ def network_manager_openvpn_tunnel(device):
     if owner == "openvpn uid=0" and openvpn_unit_for_device(device) is not None:
         return False
     if owner == "wireguard" and wgquick_unit_for_device(device) is not None:
+        return False
+    if owner == "amneziawg" and awgquick_unit_for_device(device) is not None:
         return False
     return True
 
