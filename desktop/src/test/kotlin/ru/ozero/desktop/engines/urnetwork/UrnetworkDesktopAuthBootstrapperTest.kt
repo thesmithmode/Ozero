@@ -155,8 +155,8 @@ class UrnetworkDesktopAuthBootstrapperTest {
         }
 
         assertEquals(
-            "URnetwork guest network was rejected " +
-                "(wallet: URnetwork authentication request was rejected)",
+            "URnetwork auth: action=create category=rejected " +
+                "(wallet: URnetwork auth: action=login category=http status=400)",
             error.message,
         )
     }
@@ -227,7 +227,7 @@ class UrnetworkDesktopAuthBootstrapperTest {
             UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(termsAccepted = true)
         }
 
-        assertEquals("URnetwork client authentication failed", error.message)
+        assertEquals("URnetwork auth: action=client category=unavailable", error.message)
         assertEquals(listOf(3L, 2L, 1L), native.released)
         assertEquals(listOf(2L), native.closedSpaces)
         assertEquals(listOf(1L), native.closedManagers)
