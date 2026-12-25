@@ -26,6 +26,7 @@ class GfVpnV2EngineVmessWebSocketEndToEndTest {
     @TempDir
     lateinit var tempDir: Path
     private val support = GfVpnE2eSupport()
+    private var failedTrafficProbes = 0
 
     @AfterEach
     fun tearDown() = support.close()
@@ -62,16 +63,11 @@ class GfVpnV2EngineVmessWebSocketEndToEndTest {
             Triple("tls.test", "wrong.test", "/vmess-test"),
             Triple("tls.test", "ws.test", "/wrong"),
         )) {
-            assertThrows(IllegalStateException::class.java) {
-                engine.start(GfVpnV2Engine.configJson(listOf(link(port, uuid, sni, host, path))))
-            }
-            assertNull(engine.activeNode)
-            assertClientClean()
+            assertTrafficRejected(engine, link(port, uuid, sni, host, path))
+            assertEquals(Triple("127.0.0.1", sni, host), observations.last())
         }
         val untrusted = engine(binary, tempDir.resolve("other-ca.pem"), echo, mutableListOf())
-        assertThrows(IllegalStateException::class.java) { untrusted.start(GfVpnV2Engine.configJson(listOf(good))) }
-        assertNull(untrusted.activeNode)
-        assertClientClean()
+        assertTrafficRejected(untrusted, good)
 
         // An omitted WebSocket host must fall back to SNI even after the dial address is pinned to an IP.
         val fallbackPort = support.freePort()
@@ -98,6 +94,17 @@ class GfVpnV2EngineVmessWebSocketEndToEndTest {
         assertFalse(fallbackServer.isAlive)
     }
 
+    private fun assertTrafficRejected(engine: GfVpnV2Engine, link: String) {
+        val before = failedTrafficProbes
+        assertThrows(IllegalStateException::class.java) {
+            support.register(engine.start(GfVpnV2Engine.configJson(listOf(link))))
+        }
+        // A configuration error or a dead listener must not count as a rejected handshake.
+        assertEquals(before + 1, failedTrafficProbes)
+        assertNull(engine.activeNode)
+        assertClientClean()
+    }
+
     private fun assertClientClean() {
         Files.list(tempDir.resolve("client")).use { assertEquals(0L, it.count()) }
     }
@@ -112,7 +119,11 @@ class GfVpnV2EngineVmessWebSocketEndToEndTest {
         workingRoot = tempDir.resolve("client"),
         ipv4Hosts = mapOf("origin.test" to listOf("127.0.0.1")),
         maxAttempts = 1,
-        trafficProbe = support.localTrafficProbe(echo, timeoutMs = 2_000),
+        trafficProbe = { port, credentials ->
+            val passed = support.localTrafficProbe(echo, timeoutMs = 2_000)(port, credentials)
+            if (!passed) failedTrafficProbes++
+            passed
+        },
         processStarter = { builder ->
             // Test-only trust is attached to this child's private config, not the OS or production config.
             val path = Path.of(builder.command().last())
