@@ -62,6 +62,36 @@ class RoutingRegionSelectionTest {
     }
 
     @Test
+    fun `GeoIP-only imported China and Iran groups remain untouched as custom groups`() {
+        for (code in listOf("cn", "ir")) {
+            val imported = RoutingConfig(
+                groups = listOf(
+                    RoutingGroup(
+                        id = "region-auto-$code",
+                        name = "Imported ${code.uppercase()} rules",
+                        enabled = true,
+                        action = RoutingGroupAction.Direct,
+                        sources = RoutingGroupSources(
+                            remoteRuleSets = listOf(
+                                RemoteRuleSet(
+                                    id = "region-geoip-$code",
+                                    url = "https://raw.githubusercontent.com/Loyalsoldier/geoip/release/srs/$code.srs",
+                                    kind = RuleSetKind.IP,
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+
+            val result = RoutingRegionSelection.prepare(imported, code.uppercase(), directAllowed = true)
+            assertEquals(null, RoutingRegionSelection.selectedCountry(imported))
+            assertEquals(imported, result.config)
+            assertTrue(result.error.orEmpty().contains("region ID"))
+        }
+    }
+
+    @Test
     fun `Windows routes region matches through the current engine without enabling Direct`() {
         val config = RoutingRegionSelection.select(RoutingConfig(), "US", directAllowed = false)
 
