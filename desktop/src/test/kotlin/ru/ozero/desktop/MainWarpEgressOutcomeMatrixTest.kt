@@ -239,6 +239,11 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
                 ),
             )
             assertEquals(DesktopPowerAction.STOP, model.powerAction())
+            runOnIdle { fixture.navigationState.openHomeDestination(SettingsDestination.Warp) }
+            settle()
+            onNodeWithText("Состояние: Доступ в интернет не подтверждён").assertExists()
+            runOnIdle { fixture.navigationState.openTab(DesktopTab.Home) }
+            settle()
             val generation = checkNotNull(connection.activeNetworkGuardGeneration())
             assertTrue(connection.markPhysicalNetworkChanged(generation))
             awaitState { appState.warpConnectionSnapshot.errorMessage?.contains("Сеть изменилась") == true }

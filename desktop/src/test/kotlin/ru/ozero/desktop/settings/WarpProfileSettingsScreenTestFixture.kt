@@ -16,6 +16,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
+import ru.ozero.desktop.DesktopHomeAccess
+import ru.ozero.desktop.LocalDesktopHomeAccess
 import ru.ozero.desktop.LocalDesktopSessionStatus
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -54,6 +56,7 @@ internal abstract class WarpProfileSettingsScreenTestFixture {
         val total: Int = 0,
         val cooldownMs: Long = 0L,
         val sessionStatus: String? = null,
+        val access: DesktopHomeAccess = DesktopHomeAccess.Standard,
         val runtime: DesktopWarpRuntimeSupport? = null,
     )
 
@@ -70,6 +73,7 @@ internal abstract class WarpProfileSettingsScreenTestFixture {
             Box(Modifier.size(900.dp, 1400.dp)) {
                 CompositionLocalProvider(
                     LocalDesktopSessionStatus provides state.sessionStatus,
+                    LocalDesktopHomeAccess provides state.access,
                     LocalWarpInfoLinkEnvironment provides WarpInfoLinkEnvironment(
                         canOpenLinks = canOpenInfoLinks,
                         openLink = openInfoLink ?: { uri ->

@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.DesktopHomeAccess
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpGeneratorPreset
@@ -578,6 +579,34 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         onNodeWithText("Отключить").assertIsEnabled()
         update(state.copy(sessionStatus = "Интернет проверен при запуске"))
         onNodeWithText("Состояние: Интернет проверен при запуске, handshake подтверждён").assertIsDisplayed()
+    }
+
+    @Test
+    fun `unconfirmed WARP settings distinguish an active check from its final state`() = runComposeUiTest {
+        val calls = Calls()
+        val profile = slot("active", "WARP", ipv6 = false)
+        val state = State(
+            profiles = listOf(profile),
+            selected = profile.id,
+            snapshot = stopped.copy(
+                state = DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
+                operationPending = true,
+                sessionPresent = true,
+            ),
+            sessionStatus = "Доступ в интернет не подтверждён",
+            access = DesktopHomeAccess.Unconfirmed,
+        )
+        val update = render(state, calls)
+        onNodeWithText("Состояние: проверка внешнего трафика…").assertIsDisplayed()
+        update(state.copy(snapshot = state.snapshot.copy(operationPending = false)))
+        onNodeWithText("Состояние: Доступ в интернет не подтверждён").assertIsDisplayed()
+        onNodeWithText("Отключить").assertIsEnabled()
+        update(
+            state.copy(snapshot = state.snapshot.copy(operationPending = false), access = DesktopHomeAccess.Checking),
+        )
+        onNodeWithText("Состояние: проверка внешнего трафика…").assertIsDisplayed()
+        update(state.copy(snapshot = stopped))
+        onNodeWithText("Состояние: отключён").assertIsDisplayed()
     }
 
     @Test

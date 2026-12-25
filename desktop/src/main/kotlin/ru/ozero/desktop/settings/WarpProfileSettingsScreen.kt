@@ -56,6 +56,8 @@ import ru.ozero.app.ui.settings.engines.WarpEditorLabels
 import ru.ozero.app.ui.settings.engines.WarpEditorPresentation
 import ru.ozero.app.ui.settings.engines.WarpHeader
 import ru.ozero.app.ui.settings.engines.WarpProfileCard
+import ru.ozero.desktop.DesktopHomeAccess
+import ru.ozero.desktop.LocalDesktopHomeAccess
 import ru.ozero.desktop.LocalDesktopSessionStatus
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.SHARED_POLICY_ENGINE_MESSAGE
@@ -621,8 +623,12 @@ private fun WarpRuntimeCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text3,
             )
+            val connectionStatus = connection.statusLabel(
+                LocalDesktopSessionStatus.current,
+                LocalDesktopHomeAccess.current,
+            )
             Text(
-                text = "Состояние: ${connection.statusLabel(LocalDesktopSessionStatus.current)}",
+                text = "Состояние: $connectionStatus",
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text,
             )
@@ -870,10 +876,17 @@ private fun DesktopWarpRuntimeSupport.platformLabel(): String = when (platform) 
     DesktopWarpPlatform.UNSUPPORTED -> "неподдерживаемая платформа"
 }
 
-private fun DesktopWarpConnection.Snapshot.statusLabel(sessionStatus: String?): String = when (state) {
+private fun DesktopWarpConnection.Snapshot.statusLabel(
+    sessionStatus: String?,
+    access: DesktopHomeAccess,
+): String = when (state) {
     DesktopWarpConnection.State.STOPPED -> "отключён"
     DesktopWarpConnection.State.STARTING -> "запуск"
-    DesktopWarpConnection.State.ACTIVE_UNVERIFIED -> "проверка внешнего трафика…"
+    DesktopWarpConnection.State.ACTIVE_UNVERIFIED -> if (!operationPending && access == DesktopHomeAccess.Unconfirmed) {
+        sessionStatus ?: "Доступ в интернет не подтверждён"
+    } else {
+        "проверка внешнего трафика…"
+    }
     DesktopWarpConnection.State.VERIFIED -> buildString {
         append(sessionStatus ?: "подключён")
         if (peerHandshakeConfirmed) append(", handshake подтверждён")

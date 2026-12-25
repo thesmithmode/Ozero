@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 
 // A null label retains the platform's own verification contract.
 internal val LocalDesktopSessionStatus = compositionLocalOf<String?> { null }
+internal val LocalDesktopHomeAccess = compositionLocalOf { DesktopHomeAccess.Standard }
 
 @Composable
 internal fun DesktopSessionContent(
@@ -24,7 +25,10 @@ internal fun DesktopSessionContent(
         access == DesktopHomeAccess.Checking -> "Проверка подключения…"
         else -> "Доступ в интернет не подтверждён"
     }
-    CompositionLocalProvider(LocalDesktopSessionStatus provides status) {
+    CompositionLocalProvider(
+        LocalDesktopSessionStatus provides status,
+        LocalDesktopHomeAccess provides access,
+    ) {
         Box(modifier = Modifier.fillMaxSize()) { content() }
     }
 }
