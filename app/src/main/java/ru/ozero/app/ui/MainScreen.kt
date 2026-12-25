@@ -25,12 +25,8 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -40,7 +36,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.delay
 import ru.ozero.app.R
 import ru.ozero.app.ui.components.BottomDock
 import ru.ozero.app.ui.components.ConnectionStatus
@@ -52,6 +47,7 @@ import ru.ozero.app.ui.components.ExitNodeStatusValue
 import ru.ozero.app.ui.components.OzeroBackground
 import ru.ozero.app.ui.components.OzeroBackgroundState
 import ru.ozero.app.ui.components.PowerDisc
+import ru.ozero.app.ui.components.rememberHomeTrafficState
 import ru.ozero.app.ui.components.PowerDiscState
 import ru.ozero.app.ui.components.ProxyEndpointCard
 import ru.ozero.app.ui.components.TrafficCard
@@ -584,22 +580,15 @@ private fun TrafficStatsCard(
     modifier: Modifier = Modifier,
 ) {
     val sessionStartMs = stats?.sessionStartMs ?: 0L
-    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(sessionStartMs) {
-        if (sessionStartMs <= 0L) return@LaunchedEffect
-        while (true) {
-            nowMs = System.currentTimeMillis()
-            delay(1_000)
-        }
-    }
-    val sessionMs = if (sessionStartMs > 0L) nowMs - sessionStartMs else 0L
+    val trafficState = rememberHomeTrafficState(sessionStartMs)
+    val sessionMs = trafficState.sessionDurationMs(sessionStartMs)
     val rxSpeed = BytesFormatter.humanReadablePerSec(stats?.bpsIn ?: 0.0)
     val txSpeed = BytesFormatter.humanReadablePerSec(stats?.bpsOut ?: 0.0)
     val rxTotal = BytesFormatter.humanReadable(stats?.rxBytes ?: 0L)
     val txTotal = BytesFormatter.humanReadable(stats?.txBytes ?: 0L)
     val uptime = BytesFormatter.durationHms(sessionMs)
 
-    var selectedTf by remember { mutableStateOf(TrafficTimeframe.M1) }
+    val selectedTf = trafficState.timeframe
     val displayHistory = remember(speedHistory, selectedTf) {
         bucketizeTimeAligned(
             samples = speedHistory,
@@ -620,7 +609,7 @@ private fun TrafficStatsCard(
         compact = compactVertical,
         modifier = modifier.testTag(MainScreenTestTags.TRAFFIC_STATS),
     ) { row ->
-        TimeframeRow(selectedTf, { selectedTf = it }, row)
+        TimeframeRow(selectedTf, { trafficState.timeframe = it }, row)
     }
 }
 
