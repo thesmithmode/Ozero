@@ -142,7 +142,15 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
             )
             if (gfVpnController.supported) {
                 gfVpnSettings = GfVpnV2Settings(manualLinks = "trojan://pw@192.0.2.1:443#Manual")
-                assertTrue(failure("GFVPN").contains("unavailable live targets: warp"))
+                val reason = failure("GFVPN")
+                if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+                    val expected = if (windowsLanConflict) LAN_BYPASS_CONFLICT else
+                        "Windows не поддерживает WARP внутри пользовательских правил маршрутизации. " +
+                            "Уберите WARP из правил или выберите отдельный полный туннель WARP."
+                    assertEquals(expected, reason)
+                } else {
+                    assertTrue(reason.contains("unavailable live targets: warp"))
+                }
             }
             val chainProfile = org.json.JSONObject(cachedSource("Chain").profiles.first().profileJson)
             chainProfile.getJSONArray("outbounds").getJSONObject(0).put("tag", "proxy")

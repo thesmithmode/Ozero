@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import ru.ozero.desktop.engines.fptn.DesktopFptnEgressTarget
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.fptn.FptnRunnerSession
@@ -74,11 +76,22 @@ internal class MainFptnPolicyHandoffTest : MainOrchestrationFixture() {
 
     @Test
     fun `missing rule target closes the bridge before classifier startup`() {
-        savePolicy("warp")
+        savePolicy("urnetwork")
         verifyFailure(
-            "Routing policy references unavailable live targets: warp. " +
+            "Routing policy references unavailable live targets: urnetwork. " +
                 "Configure the referenced engine before connecting.",
             nativeStartExpected = !isLinuxNativePolicyEngine("fptn"),
+        )
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    fun `Windows rejects a WARP policy before preparing the FPTN bridge`() {
+        savePolicy("warp")
+        verifyFailure(
+            "Windows не поддерживает WARP внутри пользовательских правил маршрутизации. " +
+                "Уберите WARP из правил или выберите отдельный полный туннель WARP.",
+            nativeStartExpected = false,
         )
     }
 
