@@ -334,7 +334,7 @@ private fun LazyListScope.gfVpnSourceEditorItems(
 }
 
 @Composable
-private fun GfVpnCyberportalConsentDialog(
+internal fun GfVpnCyberportalConsentDialog(
     russian: Boolean,
     loading: Boolean,
     onDismiss: () -> Unit,

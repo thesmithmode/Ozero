@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import ru.ozero.desktop.settings.hasGfVpnStartInput
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
@@ -285,6 +286,24 @@ private fun DesktopAppState.homePageActions(access: DesktopHomeAccess) = Desktop
     },
     onDisconnectOther = { disconnectHomeOther() },
     onOpenManualEngineSettings = navigationState::openHomeEngineSettings,
+    onBrowseGfVpn = if (
+        userPreferences.manualEngineId == DesktopEngineOption.GFVPN.name &&
+        gfVpnController.supported &&
+        loadedGfVpnSettings.isSuccess &&
+        !hasGfVpnStartInput(gfVpnSettings, gfVpnNodes) &&
+        !gfVpnBusy &&
+        !gfVpnOperationPending &&
+        !gfVpnAutoRefreshPending &&
+        !desktopBackupRestoring
+    ) {
+        {
+            profileError = null
+            navigationState.openHomeEngineSettings(DesktopEngineOption.GFVPN.name)
+            loadGfVpnCyberportalPacks()
+        }
+    } else {
+        null
+    },
 )
 
 private fun DesktopHomeOtherSession.visibleOnHome(

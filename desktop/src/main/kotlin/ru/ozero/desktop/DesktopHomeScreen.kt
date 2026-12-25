@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,6 +63,8 @@ import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DesktopLiveTrafficCard
 import ru.ozero.desktop.settings.desktopString
+import ru.ozero.desktop.settings.GfVpnCyberportalConsentDialog
+import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 
@@ -74,6 +77,20 @@ internal fun HomePage(
     actions: DesktopHomePageActions,
     homeScrollState: ScrollState = LocalDesktopAppUiOverrides.current.homeScrollState ?: rememberScrollState(),
 ) {
+    val browse = actions.onBrowseGfVpn
+    var askCatalog by remember(browse != null) { mutableStateOf(false) }
+    val russian = LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)
+    if (browse != null && askCatalog) {
+        GfVpnCyberportalConsentDialog(
+            russian = russian,
+            loading = false,
+            onDismiss = { askCatalog = false },
+            onConfirm = {
+                askCatalog = false
+                browse()
+            },
+        )
+    }
     val onConnectAttempt = actions.onConnect
     val profileError = model.profileError
     val connection = model.session.connection
@@ -120,6 +137,14 @@ internal fun HomePage(
                         profileError, connectionSnapshot.errorMessage, warpSnapshot.errorMessage,
                     ).isNotEmpty(),
                 )
+                if (browse != null) {
+                    TextButton(
+                        onClick = { askCatalog = true },
+                        modifier = Modifier.testTag("home-gfvpn-catalog"),
+                    ) {
+                        Text(if (russian) "Выбрать сервер Cyberportal" else "Choose a Cyberportal server")
+                    }
+                }
                 if (model.showCancelConnect && model.progress != null) {
                     HomeConnectProgress(model.progress, otherSessionLabel)
                 }
@@ -354,6 +379,7 @@ internal class DesktopHomePageActions(
     val onOpenManualEngineSettings: (String) -> Unit,
     val onAutoConnect: () -> Unit = {},
     val onRefreshIp: () -> Unit = {},
+    val onBrowseGfVpn: (() -> Unit)? = null,
 )
 
 @Composable

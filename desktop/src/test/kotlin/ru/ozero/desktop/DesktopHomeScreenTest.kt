@@ -225,6 +225,26 @@ class DesktopHomeScreenTest {
     }
 
     @Test
+    fun `empty gfVPN opens catalogue only after explicit consent`() = runComposeUiTest {
+        var loads = 0
+        setContent {
+            home(
+                manualEngineId = DesktopEngineOption.GFVPN.name,
+                selectedEngineAvailable = false,
+                onBrowseGfVpn = { loads++ },
+                onConnect = { error("Browsing must not start a tunnel") },
+            )
+        }
+        onNodeWithTag("home-gfvpn-catalog").performClick()
+        onNodeWithTag("gfvpn-cyberportal-consent-cancel").performClick()
+        assertEquals(0, loads)
+        onNodeWithTag("home-gfvpn-catalog").performClick()
+        onNodeWithTag("gfvpn-cyberportal-consent-confirm").performClick()
+        waitForIdle()
+        assertEquals(1, loads)
+    }
+
+    @Test
     fun `manual selection can report an unavailable runtime on connect`() = runComposeUiTest {
         var connectCount = 0
         setContent {
@@ -971,6 +991,7 @@ class DesktopHomeScreenTest {
         onAutoConnect: () -> Unit = {},
         onManualEngineSelect: (String?) -> Unit = {},
         onUnavailableEngine: (String) -> Unit = {},
+        onBrowseGfVpn: (() -> Unit)? = null,
         gfVpnSupported: Boolean = true,
         onConnect: () -> Unit = {},
         onDisconnect: () -> Unit = {},
@@ -1034,6 +1055,7 @@ class DesktopHomeScreenTest {
                         onDisconnect = onDisconnect,
                         onDisconnectOther = onDisconnectOther,
                         onOpenManualEngineSettings = onUnavailableEngine,
+                        onBrowseGfVpn = onBrowseGfVpn,
                     ),
                 )
             }
