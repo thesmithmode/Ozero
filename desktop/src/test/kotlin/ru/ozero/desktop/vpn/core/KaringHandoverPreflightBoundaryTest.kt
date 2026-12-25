@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.DesktopVpnRouteOwner
 
 class KaringHandoverPreflightBoundaryTest {
-    private val route = DesktopVpnRouteOwner("tun0", "Karing")
+    private val route = DesktopVpnRouteOwner("tun0", "Karing", 7)
     private val conflict = DesktopEngineStartOutcome.Failed(
         cleanupComplete = true,
         message = "conflict",
@@ -130,8 +130,8 @@ class KaringHandoverPreflightBoundaryTest {
     }
 
     @Test
-    fun `matching indexed route accepts privileged Linux owner without index`() = runBlocking {
-        val indexed = route.copy(interfaceIndex = 7)
+    fun `matching indexed route accepts privileged Linux owner with the same index`() = runBlocking {
+        val indexed = route.copy(displayName = "tun0")
         val commands = mutableListOf<Boolean>()
         var verifications = 0
         var starts = 0
@@ -157,6 +157,24 @@ class KaringHandoverPreflightBoundaryTest {
         assertEquals(1, starts)
         assertEquals(listOf(false), commands)
         assertEquals(KaringRestoreResult.SKIPPED, handover.finish(true, true))
+    }
+
+    @Test
+    fun `missing or invalid Linux identity cannot grant consent even if both observations agree`() = runBlocking {
+        for (index in listOf(null, 0, -1)) {
+            val unindexed = route.copy(interfaceIndex = index)
+            for (local in listOf(route, unindexed)) {
+                val handover = KaringHandover(
+                    linuxPreflight = { unindexed },
+                    snapshot = { setOf(local) },
+                    send = { error("Unexpected command") },
+                    windows = { false },
+                )
+                val result = handover.start(true, true, expectedRoute = local) { error("Unexpected startup") }
+                assertEquals("manual", (result as DesktopEngineStartOutcome.Failed).handoverManager)
+                assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+            }
+        }
     }
 
     @Test

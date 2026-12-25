@@ -10,7 +10,7 @@ import ru.ozero.desktop.DesktopVpnTakeoverDetector
 import ru.ozero.desktop.desktopTakeoverBaseline
 
 class KaringHandoverValidationTest {
-    private val route = DesktopVpnRouteOwner("tun0", "Karing")
+    private val route = DesktopVpnRouteOwner("tun0", "Karing", 7)
 
     @ParameterizedTest
     @ValueSource(booleans = [false, true])

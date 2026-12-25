@@ -8,7 +8,7 @@ import ru.ozero.desktop.DesktopVpnRouteOwner
 class KaringHandoverRestoreExceptionTest {
     @Test
     fun `a different owner appearing during disconnect prevents reconnect`() = runBlocking {
-        val route = DesktopVpnRouteOwner("tun0", "karing")
+        val route = DesktopVpnRouteOwner("tun0", "karing", 7)
         val other = DesktopVpnRouteOwner("tun1", "other")
         var observed = route
         var cancelled = false

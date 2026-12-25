@@ -14,7 +14,7 @@ class InstalledLinuxHandoverTrafficMatrixTest {
         private val wrongRequest: Int = 0,
         private val failedWitness: Int = 0,
     ) : InstalledLinuxHandoverPorts {
-        private val foreign = DesktopVpnRouteOwner("foreign0", "karing")
+        private val foreign = DesktopVpnRouteOwner("foreign0", "karing", 7)
         var owner: DesktopVpnRouteOwner? = foreign
         var active = false
         var current = true

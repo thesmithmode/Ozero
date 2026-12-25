@@ -15,24 +15,24 @@ import ru.ozero.desktop.vpn.linux.linuxHelperFailureText
 import ru.ozero.desktop.vpn.linux.linuxLocalAuthorizationErrorCodes
 
 class KaringHandoverRevalidationFailureTest {
-    private val route = DesktopVpnRouteOwner("tun0", "Karing")
+    private val route = DesktopVpnRouteOwner("tun0", "Karing", 7)
 
     @ParameterizedTest
     @ValueSource(ints = [1, 2])
     fun `changed privileged ifindex never disconnects the observed owner`(changedAt: Int) = runBlocking {
         val observed = route.copy(interfaceIndex = 7)
-        val conflict = DesktopEngineStartOutcome.Failed(true, "conflict", "ROUTE_CONFLICT", "tun0", "karing")
         var checks = 0
         val handover = KaringHandover(
             linuxPreflight = {
                 checks++
-                observed.copy(interfaceIndex = if (checks >= changedAt) 8 else 7)
+                observed.copy(interfaceIndex = if (checks == changedAt) 8 else 7)
             },
             snapshot = { setOf(observed) },
             send = { error("An interface with changed identity must not be disconnected") },
             windows = { false },
         )
-        val result = handover.start(true, true, expectedRoute = observed) { conflict }
+        val result = handover.start(true, true, expectedRoute = observed) { error("Unexpected startup") }
+        assertEquals(changedAt, checks)
         assertEquals("ROUTE_CONFLICT", (result as DesktopEngineStartOutcome.Failed).errorCode)
         assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
     }

@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.DesktopVpnRouteOwner
 
 class KaringHandoverForeignRouteCleanupTest {
-    private val karing = DesktopVpnRouteOwner("tun0", "Karing")
+    private val karing = DesktopVpnRouteOwner("tun0", "Karing", 7)
     private val foreign = DesktopVpnRouteOwner("tun1", "Other")
 
     @Test

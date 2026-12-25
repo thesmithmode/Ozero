@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.DesktopVpnRouteOwner
 
 class KaringHandoverTest {
-    private val karing = DesktopVpnRouteOwner("tun0", "karing")
+    private val karing = DesktopVpnRouteOwner("tun0", "karing", 7)
     private val conflict = DesktopEngineStartOutcome.Failed(
         cleanupComplete = true,
         message = "conflict",
@@ -98,7 +98,7 @@ class KaringHandoverTest {
     @Test
     fun `Linux preflight disconnects before starting the engine`() = runBlocking {
         val events = mutableListOf<String>()
-        val route = DesktopVpnRouteOwner("tun0", "tun0")
+        val route = DesktopVpnRouteOwner("tun0", "tun0", 7)
         val routes = ArrayDeque(listOf(setOf(route), setOf(route), emptySet(), emptySet()))
         val handover = KaringHandover(
             linuxPreflight = {

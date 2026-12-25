@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.DesktopVpnRouteOwner
 
 class KaringHandoverRecoveryNotificationTest {
-    private val route = DesktopVpnRouteOwner("tun0", "karing")
+    private val route = DesktopVpnRouteOwner("tun0", "karing", 7)
     private val other = DesktopVpnRouteOwner("tun1", "other")
 
     private enum class Recovery { RESTORED, SEND_REJECTED, ROUTES_UNAVAILABLE, OTHER_OWNER, VERIFY_FAILED }

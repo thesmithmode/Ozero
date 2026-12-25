@@ -17,7 +17,7 @@ internal class MainSingboxHandoverRevalidationTest : MainDesktopActionFixture() 
     fun `removed chain member prevents disconnecting the current VPN until explicitly deselected`() = runBlocking {
         val group = cachedSource("Chain")
         val (selected, wrapper) = group.profiles
-        val owner = DesktopVpnRouteOwner("tun0", "karing")
+        val owner = DesktopVpnRouteOwner("tun0", "karing", 7)
         val commands = mutableListOf<Boolean>()
         var starts = 0
         with(desktop) {
@@ -83,7 +83,7 @@ internal class MainSingboxHandoverRevalidationTest : MainDesktopActionFixture() 
             },
         )
         val (selected, wrapper) = group.profiles
-        val owner = DesktopVpnRouteOwner("tun0", "karing")
+        val owner = DesktopVpnRouteOwner("tun0", "karing", 7)
         val active = AtomicBoolean(true)
         val events = CopyOnWriteArrayList<String>()
         with(desktop) {

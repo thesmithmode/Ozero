@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.DesktopVpnRouteOwner
 
 class KaringHandoverRevalidationMatrixTest {
-    private val route = DesktopVpnRouteOwner("tun0", "Karing")
+    private val route = DesktopVpnRouteOwner("tun0", "Karing", 7)
     private val conflict = DesktopEngineStartOutcome.Failed(
         true, "conflict", "ROUTE_CONFLICT", "tun0", "karing",
     )

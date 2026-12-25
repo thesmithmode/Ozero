@@ -427,6 +427,10 @@ private data class LinuxPreflightResult(
     val failure: DesktopEngineStartOutcome.Failed? = null,
 )
 
+private fun DesktopVpnRouteOwner.matchesLinuxInterface(verified: DesktopVpnRouteOwner?): Boolean =
+    verified != null && interfaceName == verified.interfaceName &&
+        interfaceIndex != null && interfaceIndex > 0 && interfaceIndex == verified.interfaceIndex
+
 private fun selectExpectedRoute(
     localRoutes: Set<DesktopVpnRouteOwner>?,
     expectedRoute: DesktopVpnRouteOwner?,
@@ -588,12 +592,20 @@ internal class KaringHandover(
                 val localRoutes = inspectKaringLocalRoutes(snapshot)
                 val selected = selectExpectedRoute(localRoutes, expectedRoute)
                 if (localRoutes != null) onObserved(localRoutes, selected)
-                val verified = selected?.let { linuxPreflight.invoke() }
-                LinuxPreflightResult(
-                    route = verified?.takeIf {
-                        it.interfaceName == selected?.interfaceName && it.interfaceIndex == selected?.interfaceIndex
-                    },
-                )
+                if (selected == null) return@withContext LinuxPreflightResult()
+                val verified = linuxPreflight.invoke()
+                if (verified != null && !selected.matchesLinuxInterface(verified)) {
+                    // A later startup conflict cannot renew consent for a changed interface.
+                    return@withContext LinuxPreflightResult(
+                        failure = DesktopEngineStartOutcome.Failed(
+                            true, "VPN изменился во время подготовки подключения.",
+                            errorCode = "ROUTE_CONFLICT",
+                            conflictInterface = selected.interfaceName,
+                            handoverManager = "manual",
+                        ),
+                    )
+                }
+                LinuxPreflightResult(route = verified)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -699,13 +711,7 @@ internal class KaringHandover(
         ) {
             return failure
         }
-        if (!windows() && linuxPreflight != null) {
-            if (!route.interfaceName.equals(verified?.interfaceName, true) ||
-                route.interfaceIndex != verified?.interfaceIndex
-            ) {
-                return failure
-            }
-        }
+        if (!windows() && linuxPreflight != null && !route.matchesLinuxInterface(verified)) return failure
         return null
     }
 
@@ -891,7 +897,7 @@ internal class KaringHandover(
         if (windows()) {
             isVerifiedKaring(route)
         } else if (linuxPreflight != null) {
-            route.interfaceName.equals(linuxPreflight.invoke()?.interfaceName, true)
+            route.matchesLinuxInterface(linuxPreflight.invoke())
         } else {
             isVerifiedKaring(route)
         }

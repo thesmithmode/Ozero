@@ -11,7 +11,7 @@ import ru.ozero.desktop.vpn.linux.linuxHelperFailureText
 import ru.ozero.desktop.vpn.linux.linuxLocalAuthorizationErrorCodes
 
 class KaringHandoverPolicyMatrixTest {
-    private val route = DesktopVpnRouteOwner("tun0", "karing")
+    private val route = DesktopVpnRouteOwner("tun0", "karing", 7)
 
     @Test
     fun `authorization failure retains guidance and releases handover ownership`() = runBlocking {

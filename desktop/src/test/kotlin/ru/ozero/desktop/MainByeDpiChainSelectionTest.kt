@@ -60,7 +60,7 @@ internal class MainByeDpiChainSelectionTest : MainDesktopActionFixture() {
              "outbounds":[{"type":"socks","tag":"proxy","server":"node.example","server_port":443}],
              "route":{"final":"proxy"}}
         """.trimIndent()
-        val owner = DesktopVpnRouteOwner("tun0", "karing")
+        val owner = DesktopVpnRouteOwner("tun0", "karing", 7)
         val commands = mutableListOf<Boolean>()
         with(desktop) {
             profile = SingboxDesktopProfile.parse(selectedJson)

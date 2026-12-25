@@ -41,7 +41,10 @@ class LinuxHelperSessionBrokerTest {
                 JSONObject()
                     .put("requestId", request.getString("requestId"))
                     .put("ok", true)
-                    .put("result", JSONObject().put("interface", "tun0").put("owner", "karing"))
+                    .put(
+                        "result",
+                        JSONObject().put("interface", "tun0").put("owner", "karing").put("interfaceIndex", 7),
+                    )
             } else {
                 JSONObject()
                     .put("requestId", request.getString("requestId"))
@@ -52,7 +55,9 @@ class LinuxHelperSessionBrokerTest {
             }
         })
         newClient(process).use { client ->
-            assertEquals("tun0", client.karingPreflight().getString("interface"))
+            val owner = ru.ozero.desktop.vpn.core.parseKaringPreflight(client.karingPreflight())
+            assertEquals("tun0", owner?.interfaceName)
+            assertEquals(7, owner?.interfaceIndex)
             val failure = assertThrows(LinuxHelperBrokerException::class.java) { client.karingPreflight() }
             assertEquals("HELPER_FAILED", failure.errorCode)
             assertEquals(listOf("karing-preflight", "karing-preflight"), requests.map { it.getString("operation") })
