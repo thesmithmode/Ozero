@@ -138,7 +138,10 @@ class DesktopRoutingScreenTest {
         val before = state.config
         onNodeWithTag("routing_region_selector.open").performScrollTo().performClick()
         onNodeWithTag("routing_region_selector.search").performScrollTo().performTextInput("CA")
-        onNodeWithTag("routing_region_selector.search").performKeyInput { pressKey(Key.Escape) }
+        onNodeWithTag("routing_region_selector.search").performKeyInput {
+            keyDown(Key.Escape)
+            keyUp(Key.Escape)
+        }
         onNodeWithTag("routing_region_selector.dialog").assertDoesNotExist()
         assertEquals(before, state.config)
     }
