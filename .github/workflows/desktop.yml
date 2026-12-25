@@ -271,7 +271,7 @@ jobs:
         run: |
           set -euo pipefail
           tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt)
-          timeout --signal=TERM --kill-after=20s 20m bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop "${tasks[@]}" --no-daemon --continue --max-workers=3 --console=plain --stacktrace --build-cache --init-script ../.github/scripts/linux-kotlin-cache.init.gradle --init-script ../.github/scripts/linux-test-progress.init.gradle 2>&1 \
+          timeout --signal=TERM --kill-after=20s 20m bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop "${tasks[@]}" -Pkotlin.daemon.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=768m" --no-daemon --continue --max-workers=3 --console=plain --stacktrace --build-cache --init-script ../.github/scripts/linux-kotlin-cache.init.gradle --init-script ../.github/scripts/linux-test-progress.init.gradle 2>&1 \
             | tee "$RUNNER_TEMP/desktop-kotlin-coverage.log"
       - name: Verify complete Linux test results
         id: linux-test-completeness
