@@ -498,7 +498,7 @@ class WindowsRouteConfiguratorLifecycleTest {
             }
             upstreamsByAddress[address]?.let { return it }
             val ownedWarpRoute = if (
-                ru.ozero.desktop.engines.tgwss.TelegramDestination.resolve(address, 443) != null
+                ru.ozero.desktop.engines.tgwss.isTelegramWssWarpTargetAddress(address, 443)
             ) {
                 added.singleOrNull { it.destinationPrefix == "$address/32" }
             } else {

@@ -271,6 +271,10 @@ internal class SingboxPolicyTunRunnerTest : SingboxPolicyTunRunnerTestFixture() 
             val routedConfig = SingboxPolicyTunConfig.parse(routedJson, warp, listOf(warp, tgwss))
 
             assertTrue(routedConfig.warpTelegramRoutes.isNotEmpty())
+            assertTrue(
+                routedConfig.warpTelegramRoutes.any { it.destinationPrefix == "1.1.1.1/32" },
+                "Pinned WARP DoH route must be added only to the TGWSS scoped policy",
+            )
             assertEquals(RoutePlan.SINGBOX_LINUX_INTERFACE, routedConfig.interfaceName)
             assertTrue(routedConfig.warpTelegramRoutes.all { it.interfaceName == warp.interfaceName })
             assertTrue(routedConfig.warpTelegramRoutes.all { it.interfaceName != routedConfig.interfaceName })

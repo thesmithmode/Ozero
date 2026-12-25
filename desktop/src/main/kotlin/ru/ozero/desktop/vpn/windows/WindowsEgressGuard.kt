@@ -7,7 +7,7 @@ import com.sun.jna.NativeLibrary
 import com.sun.jna.Pointer
 import com.sun.jna.Structure
 import com.sun.jna.Union
-import ru.ozero.desktop.engines.tgwss.TelegramDestination
+import ru.ozero.desktop.engines.tgwss.isTelegramWssWarpTargetAddress
 import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.vpn.routing.WindowsEgressGuardRequest
 import java.lang.ref.Reference
@@ -405,8 +405,8 @@ internal object WindowsEgressGuard {
             require(address.literal == endpoint.address && address.family == 4) {
                 "WARP Telegram endpoint must be a canonical IPv4 literal"
             }
-            require(TelegramDestination.resolve(address.literal, 443) != null) {
-                "WARP Telegram endpoint is outside the allowlist"
+            require(isTelegramWssWarpTargetAddress(address.literal, 443)) {
+                "WARP scoped endpoint is outside the allowlist"
             }
             require(endpoint.interfaceIndex > 0) {
                 "WARP Telegram endpoint route must use a valid WARP adapter"
@@ -571,7 +571,7 @@ internal object WindowsEgressGuard {
             filters += FilterSpec(
                 UUID.randomUUID(),
                 layerTransportOutboundV4,
-                "block unleased Telegram TCP on WARP interface ${endpoint.interfaceIndex}",
+                "block unleased WARP scoped TCP on interface ${endpoint.interfaceIndex}",
                 FWP_ACTION_BLOCK,
                 FWP_UINT8,
                 WEIGHT_TELEGRAM_BLOCK,
@@ -887,7 +887,7 @@ internal object WindowsEgressGuard {
     ): FilterSpec {
         require(flow.localPort in 1..65_535)
         val remote = RouteInputs.ip(flow.remoteAddress)
-        require(remote.family == 4 && TelegramDestination.resolve(remote.literal, 443) != null)
+        require(remote.family == 4 && isTelegramWssWarpTargetAddress(remote.literal, 443))
         require(flow.remotePort == 443 && flow.protocol == IPPROTO_TCP)
         return FilterSpec(
             UUID.randomUUID(),
@@ -932,7 +932,7 @@ internal object WindowsEgressGuard {
         val remote = RouteInputs.ip(flow.remoteAddress)
         require(local.family == 4 && local.literal == flow.localAddress)
         require(remote.family == 4 && remote.literal == flow.remoteAddress)
-        require(TelegramDestination.resolve(remote.literal, 443) != null)
+        require(isTelegramWssWarpTargetAddress(remote.literal, 443))
         require(localAddresses.any { it == local.literal })
     }
 

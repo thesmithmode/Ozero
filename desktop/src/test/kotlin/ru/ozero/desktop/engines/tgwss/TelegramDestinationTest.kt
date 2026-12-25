@@ -1,6 +1,9 @@
 package ru.ozero.desktop.engines.tgwss
 
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -40,6 +43,20 @@ class TelegramDestinationTest {
         }
         assertNull(TelegramDestination.resolve("149.154.167.41", 0))
         assertNull(TelegramDestination.resolve("149.154.167.42", 443))
+    }
+
+    @Test
+    fun `scoped WARP target permits only exact Cloudflare DoH address on TCP 443`() {
+        assertTrue(isTelegramWssWarpDnsTarget(InetSocketAddress(InetAddress.getByName(WARP_DOH_IPV4), 443)))
+        assertTrue(isTelegramWssWarpTarget(InetSocketAddress(InetAddress.getByName(WARP_DOH_IPV4), 443)))
+        assertTrue(isTelegramWssWarpTargetAddress(WARP_DOH_IPV4, 443))
+        assertFalse(isTelegramWssWarpTargetAddress(WARP_DOH_IPV4, 80))
+        assertFalse(isTelegramWssWarpTargetAddress("1.0.0.1", 443))
+        assertFalse(isTelegramWssWarpTargetAddress("1.1.1.2", 443))
+        assertEquals(
+            TelegramDestination.underlayAddresses() + WARP_DOH_IPV4,
+            telegramWssWarpRouteAddresses(),
+        )
     }
 
     @Test

@@ -572,7 +572,7 @@ internal class SingboxPolicyTunConfig private constructor(
                     .singleOrNull { it.engineId == "warp" && it.isBridge }
                     ?.interfaceName
                     ?: throw IllegalArgumentException("Windows TGWSS routing requires a live WARP bridge target.")
-                ru.ozero.desktop.engines.tgwss.TelegramDestination.underlayAddresses().map { address ->
+                ru.ozero.desktop.engines.tgwss.telegramWssWarpRouteAddresses().map { address ->
                     WarpTelegramRoute(interfaceName, "$address/32")
                 }
             } else {

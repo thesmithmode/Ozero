@@ -124,7 +124,7 @@ class WindowsUnderlayFlowFilterTest {
             warpTelegramEndpoints = listOf(WindowsEgressGuard.WarpTelegramEndpoint("149.154.175.50", 12)),
             interfaceLuidResolver = { it.toLong() },
         )
-        val endpointBlock = filters.single { it.label == "block unleased Telegram TCP on WARP interface 12" }
+        val endpointBlock = filters.single { it.label == "block unleased WARP scoped TCP on interface 12" }
 
         assertEquals("09e61aea-d214-46e2-9b21-b26b0b2f28c8", endpointBlock.layer.toString())
         assertEquals(0x1001, endpointBlock.action)

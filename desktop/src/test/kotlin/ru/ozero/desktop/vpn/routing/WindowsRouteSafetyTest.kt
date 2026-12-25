@@ -88,7 +88,7 @@ class WindowsRouteSafetyTest {
     }
 
     @Test
-    fun `WARP Telegram route accepts only an allowlisted IPv4 host route`() {
+    fun `WARP scoped endpoint route accepts only allowlisted IPv4 host routes`() {
         val route = WarpTelegramRoute("ozero123456789", "149.154.175.50/32")
         val plan = RoutePlan(
             interfaceName = "ozero123456789",
@@ -100,6 +100,11 @@ class WindowsRouteSafetyTest {
         )
 
         assertEquals(listOf(route), plan.warpTelegramRoutes)
+        val pinnedDnsRoute = WarpTelegramRoute("ozero123456789", "1.1.1.1/32")
+        assertEquals(
+            listOf(route, pinnedDnsRoute),
+            plan.copy(warpTelegramRoutes = listOf(route, pinnedDnsRoute)).warpTelegramRoutes,
+        )
         assertThrows(IllegalArgumentException::class.java) {
             RoutePlan(
                 interfaceName = "ozero123456789",
@@ -115,7 +120,7 @@ class WindowsRouteSafetyTest {
                 tunnelRoutes = plan.tunnelRoutes,
                 bypassRoutes = plan.bypassRoutes,
                 fwmark = null,
-                warpTelegramRoutes = listOf(WarpTelegramRoute("ozero123456789", "1.1.1.1/32")),
+                warpTelegramRoutes = listOf(WarpTelegramRoute("ozero123456789", "1.0.0.1/32")),
             )
         }
         assertThrows(IllegalArgumentException::class.java) {

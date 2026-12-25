@@ -8,7 +8,7 @@ import ru.ozero.desktop.vpn.routing.UpstreamRoute
 
 class WindowsWarpTelegramRouteSelectionMatrixTest {
     @Test
-    fun `every allowlisted Telegram endpoint requires its exact selected WARP host route`() {
+    fun `every allowlisted WARP scoped endpoint requires its exact selected host route`() {
         TelegramDestination.underlayAddresses().forEach { endpoint ->
             assertDoesNotThrow(
                 { requireWindowsWarpTelegramRouteSelection("ozero-warp", endpoint, selected(endpoint)) },
@@ -35,13 +35,13 @@ class WindowsWarpTelegramRouteSelectionMatrixTest {
     }
 
     @Test
-    fun `rejects malformed non Telegram IPv4 and IPv6 endpoints`() {
+    fun `rejects malformed nonallowlisted IPv4 and IPv6 endpoints`() {
         val invalidEndpoints = listOf(
             "",
             "not-an-address",
             "149.154.175.50/32",
             "149.154.175.49",
-            "1.1.1.1",
+            "1.0.0.1",
             "203.0.113.1",
             "2001:db8::1",
             "::ffff:149.154.175.50",

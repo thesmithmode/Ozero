@@ -39,13 +39,15 @@ class WindowsWarpTelegramSocketConnectorTest {
     }
 
     @Test
-    fun `production connector rejects destinations outside the Telegram IPv4 TLS allowlist`() {
+    fun `production connector rejects destinations outside scoped IPv4 TCP 443 allowlist`() {
         val connector = WindowsWarpTelegramSocketConnector("missing-warp-interface")
         val telegramIpv4 = TelegramDestination.underlayAddresses()
             .first { !it.contains(':') }
         val rejectedTargets = listOf(
             InetSocketAddress(InetAddress.getByName("203.0.113.1"), 443),
             InetSocketAddress(InetAddress.getByName(telegramIpv4), 80),
+            InetSocketAddress(InetAddress.getByName("1.0.0.1"), 443),
+            InetSocketAddress(InetAddress.getByName("1.1.1.1"), 80),
         )
 
         rejectedTargets.forEach { target ->
@@ -73,7 +75,7 @@ class WindowsWarpTelegramSocketConnectorTest {
     }
 
     @Test
-    fun `WARP Telegram connection requires the exact endpoint route through the selected adapter`() {
+    fun `WARP scoped connection requires the exact endpoint route through the selected adapter`() {
         val selected = UpstreamRoute(
             tunnelIfIndex = 12,
             interfaceIndex = 12,
@@ -83,6 +85,11 @@ class WindowsWarpTelegramSocketConnectorTest {
         )
 
         requireWindowsWarpTelegramRouteSelection("ozero-warp", "149.154.175.50", selected)
+        requireWindowsWarpTelegramRouteSelection(
+            "ozero-warp",
+            "1.1.1.1",
+            selected.copy(selectedPrefix = "1.1.1.1/32"),
+        )
 
         listOf(
             selected.copy(interfaceIndex = 13),
@@ -99,6 +106,13 @@ class WindowsWarpTelegramSocketConnectorTest {
         }
         assertThrows(IllegalArgumentException::class.java) {
             requireWindowsWarpTelegramRouteSelection("ozero-warp", "1.1.1.1", selected)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            requireWindowsWarpTelegramRouteSelection(
+                "ozero-warp",
+                "1.0.0.1",
+                selected.copy(selectedPrefix = "1.0.0.1/32"),
+            )
         }
     }
 }

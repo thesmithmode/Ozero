@@ -10,7 +10,7 @@ class WindowsEgressGuardEndpointValidationEdgeTest {
             WindowsEgressGuard.validateWarpTelegramEndpointsForTest(0, emptyList())
         }
         listOf(
-            WindowsEgressGuard.WarpTelegramEndpoint("1.1.1.1", 12),
+            WindowsEgressGuard.WarpTelegramEndpoint("1.0.0.1", 12),
             WindowsEgressGuard.WarpTelegramEndpoint("2001:4860::1", 12),
             WindowsEgressGuard.WarpTelegramEndpoint("149.154.175.50", 0),
         ).forEach { endpoint ->

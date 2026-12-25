@@ -120,7 +120,7 @@ class WindowsEgressGuardValidationDecisionMatrixTest {
             "zero local port" to valid.copy(localPort = 0),
             "local port above uint16" to valid.copy(localPort = 65_536),
             "IPv6 remote endpoint" to valid.copy(remoteAddress = "2001:db8::1"),
-            "non-Telegram remote endpoint" to valid.copy(remoteAddress = "1.1.1.1"),
+            "nonallowlisted remote endpoint" to valid.copy(remoteAddress = "1.0.0.1"),
             "wrong remote port" to valid.copy(remotePort = 80),
             "non-TCP protocol" to valid.copy(protocol = 17),
         )

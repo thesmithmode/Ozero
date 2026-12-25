@@ -1,6 +1,6 @@
 package ru.ozero.desktop.vpn.routing
 
-import ru.ozero.desktop.engines.tgwss.TelegramDestination
+import ru.ozero.desktop.engines.tgwss.isTelegramWssWarpTargetAddress
 
 /** Versioned, validated route input shared by the Linux helper and Windows backend. */
 data class RoutePlan(
@@ -24,7 +24,7 @@ data class RoutePlan(
     val permittedEgressInterfaces: List<String> = emptyList(),
     /** Bridge tables whose lifecycle is covered by this helper route lease on Linux. */
     val bridgeRouteTables: List<Int> = emptyList(),
-    /** Exact allowlisted Telegram /32 routes owned by a protected Windows WARP lease. */
+    /** Exact Telegram and pinned DoH /32 routes owned by a protected Windows WARP lease. */
     val warpTelegramRoutes: List<WarpTelegramRoute> = emptyList(),
     /** Explicit user consent to temporarily hand over an identified managed VPN on Linux. */
     val consentHandover: Boolean = false,
@@ -112,8 +112,8 @@ data class RoutePlan(
                 network.prefix == route.destinationPrefix &&
                     network.address.family == 4 &&
                     network.prefix.substringAfterLast('/').toInt() == 32 &&
-                    TelegramDestination.resolve(network.address.literal, 443) != null
-            ) { "WARP Telegram route must be an allowlisted IPv4 /32" }
+                    isTelegramWssWarpTargetAddress(network.address.literal, 443)
+            ) { "WARP scoped endpoint route must be an allowlisted IPv4 /32" }
         }
         require(dnsServers.isEmpty() || externalTunnel || interfaceName == FPTN_WINDOWS_INTERFACE) {
             "Tunnel DNS configuration is reserved for the external FPTN interface"
