@@ -123,7 +123,6 @@ class SingboxPolicyTunRunnerBundledMatrixTest {
             SingboxPolicyTunRunner.extractBundled(
                 runtimeExtractor = { runtime },
                 operatingSystem = "Plan9",
-                copyWintun = {},
                 processFactory = { _, _ -> error("process factory must not be reached") },
             )
         }
@@ -137,32 +136,28 @@ class SingboxPolicyTunRunnerBundledMatrixTest {
             runtime,
             directory
         ->
-        val copiedTo = mutableListOf<Path>()
         var selectedLinux: Boolean? = null
         val fakeProcess = stoppedProcess()
         val runner = SingboxPolicyTunRunner.extractBundled(
             runtimeExtractor = { runtime },
             operatingSystem = "Windows 11",
-            copyWintun = { copiedTo.add(it) },
             processFactory = { linux, _ ->
                 selectedLinux = linux
                 fakeProcess
             },
         )
 
-        assertTrue(copiedTo.isEmpty())
         assertEquals(false, selectedLinux)
         runner.close()
         assertFalse(Files.exists(directory))
     }
 
     @Test
-    fun `Linux extraction skips Wintun copy and selects fake process`() = withRuntime { runtime, directory ->
+    fun `Linux extraction selects fake process`() = withRuntime { runtime, directory ->
         var selectedLinux: Boolean? = null
         val runner = SingboxPolicyTunRunner.extractBundled(
             runtimeExtractor = { runtime },
             operatingSystem = "Linux",
-            copyWintun = { error("Linux must not copy Wintun") },
             processFactory = { linux, _ ->
                 selectedLinux = linux
                 stoppedProcess()
@@ -175,12 +170,11 @@ class SingboxPolicyTunRunnerBundledMatrixTest {
     }
 
     @Test
-    fun `Windows extraction does not copy a UI-owned Wintun runtime`() = withRuntime { runtime, directory ->
+    fun `Windows runtime is closed when process construction fails`() = withRuntime { runtime, directory ->
         assertThrows(IllegalStateException::class.java) {
             SingboxPolicyTunRunner.extractBundled(
                 runtimeExtractor = { runtime },
                 operatingSystem = "Windows",
-                copyWintun = { error("Windows Wintun is owned by the service") },
                 processFactory = { _, _ -> error("fake process construction failure") },
             )
         }
@@ -193,7 +187,6 @@ class SingboxPolicyTunRunnerBundledMatrixTest {
             SingboxPolicyTunRunner.extractBundled(
                 runtimeExtractor = { runtime },
                 operatingSystem = "Linux",
-                copyWintun = {},
                 processFactory = { _, _ -> error("fake process construction failure") },
             )
         }

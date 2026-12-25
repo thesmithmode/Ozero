@@ -284,6 +284,14 @@ class WindowsNetworkBrokerClient internal constructor(
     }
 
     internal fun startHevSession(request: WindowsNetworkBrokerProtocol.Request.StartHev): HevProcessHandle {
+        return withNativeHandover(consent = false, egressOnly = false) {
+            startHevSessionAfterNativeHandover(request)
+        }
+    }
+
+    private fun startHevSessionAfterNativeHandover(
+        request: WindowsNetworkBrokerProtocol.Request.StartHev,
+    ): HevProcessHandle {
         val connection = pipeFactory {}
         try {
             connection.exchange(request)
