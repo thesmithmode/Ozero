@@ -1,6 +1,7 @@
 package ru.ozero.desktop.engines.gfvpn
 
 import java.net.InetAddress
+import java.util.concurrent.CountDownLatch
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -10,6 +11,25 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.core.SocksCredentials
 
 class GfVpnIpv4EndpointsTest {
+    @Test
+    fun `slow DNS queue cannot crowd out a numeric fallback in another pack`() {
+        val blocked = CountDownLatch(1)
+        val resolver = GfVpnIpv4Endpoints(
+            lookup = { _, _ ->
+                blocked.await()
+                emptyArray()
+            },
+            timeoutMillis = 100,
+        )
+        val domains = (1..16).map { "node$it.example" }
+        val literals = listOf("192.0.2.7", "2001:db8::1", "192.0.2.09", "127.1", "999.1.2.3")
+        try {
+            assertEquals(mapOf("192.0.2.7" to listOf("192.0.2.7")), resolver.resolve(domains + literals))
+        } finally {
+            blocked.countDown()
+        }
+    }
+
     @Test
     fun `cancelled ranking neither probes another address nor publishes a late result`() {
         val node = GfVpnNode(GfVpnProtocol.TROJAN, "node", "node.example", 443, "fixture")

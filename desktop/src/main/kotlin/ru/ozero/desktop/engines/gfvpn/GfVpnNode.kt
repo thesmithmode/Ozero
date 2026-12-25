@@ -85,8 +85,11 @@ data class GfVpnNode(
             legacyKey
         }
 
-    internal fun supportsAddressFamily(ipv6Enabled: Boolean): Boolean =
-        ipv6Enabled || protocol != GfVpnProtocol.WIREGUARD || localAddresses.any { ':' !in it }
+    internal fun supportsAddressFamily(ipv6Enabled: Boolean): Boolean {
+        if (ipv6Enabled) return true
+        if (':' in host) return false
+        return protocol != GfVpnProtocol.WIREGUARD || localAddresses.any { ':' !in it }
+    }
 
     /** Short label for UI lists. */
     val label: String get() = name.ifBlank { host + ":" + portSpec }

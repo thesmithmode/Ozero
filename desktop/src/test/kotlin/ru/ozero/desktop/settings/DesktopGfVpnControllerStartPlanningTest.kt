@@ -311,6 +311,19 @@ class DesktopGfVpnControllerStartPlanningTest {
     }
 
     @Test
+    fun ipv4StartSkipsIpv6LiteralsBeforeTheCandidateLimitAndHonoursExplicitChoice() {
+        val ipv6 = (1..DesktopGfVpnController.MAX_START_CANDIDATES).map {
+            "trojan://fixture@[2001:db8::$it]:443#Node$it"
+        }
+        val settings = GfVpnV2Settings(manualLinks = (ipv6 + fast).joinToString("\n"))
+        val controller = controller()
+        val plan = controller.prepareStart(settings, ipv6Enabled = false).getOrThrow()
+        assertEquals(listOf("192.0.2.1"), plan.upstreamHosts)
+        val manual = settings.copy(selection = GfVpnShareLinks.parse(ipv6.first()).key)
+        assertTrue(controller.prepareStart(manual, ipv6Enabled = false).isFailure)
+    }
+
+    @Test
     fun ipv4StartFiltersOutOfFamilyWireGuardNodesBeforeApplyingCandidateLimit() {
         fun encodedKey(value: Int): String = URLEncoder.encode(
             Base64.getEncoder().encodeToString(ByteArray(32) { value.toByte() }),
