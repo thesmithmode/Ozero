@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.security.MessageDigest
+import ru.ozero.desktop.vpn.core.SocksCredentials
 import ru.ozero.desktop.vpn.routing.isMarkedStandaloneByeDpi
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
@@ -25,6 +26,45 @@ private fun JSONObject.policyInt(key: String): Int? = try {
 } catch (_: IllegalArgumentException) {
     null // The caller supplies the field-specific validation error.
 }
+
+private const val WINDOWS_PROCESS_SELECTOR_UNSUPPORTED =
+    "Windows policy routing cannot use active process name or path rules because the HEV SOCKS bridge " +
+        "cannot identify the originating application. Disable or remove those rules."
+private const val WINDOWS_WARP_HEV_ATTACHMENT_UNSUPPORTED =
+    "Windows policy routing with WARP selected requires a service-owned HEV attachment to the active WARP lease; " +
+        "this attachment is not available yet. Stop the WARP lease or remove WARP from the active policy targets."
+
+private val WINDOWS_PROCESS_SELECTOR_KEYS = setOf(
+    "process_name",
+    "process_name_regex",
+    "process_path",
+    "process_path_regex",
+)
+
+private fun usesWindowsProcessSelector(rule: DesktopRoutingRule): Boolean =
+    rule.enabled && (rule.processNames.isNotEmpty() || rule.processPaths.isNotEmpty())
+
+private fun containsWindowsProcessSelector(rules: JSONArray?): Boolean = rules?.let { values ->
+    scanWindowsProcessSelectors(values)
+} == true
+
+private fun containsWindowsProcessSelector(value: JSONObject): Boolean =
+    value.keySet().any { key ->
+        key in WINDOWS_PROCESS_SELECTOR_KEYS || when (val nested = value.opt(key)) {
+            is JSONObject -> containsWindowsProcessSelector(nested)
+            is JSONArray -> scanWindowsProcessSelectors(nested)
+            else -> false
+        }
+    }
+
+private fun scanWindowsProcessSelectors(values: JSONArray): Boolean =
+    (0 until values.length()).any { index ->
+        when (val nested = values.opt(index)) {
+            is JSONObject -> containsWindowsProcessSelector(nested)
+            is JSONArray -> scanWindowsProcessSelectors(nested)
+            else -> false
+        }
+    }
 
 /** Redacted, structurally validated config for the helper-owned desktop policy TUN. */
 internal class SingboxPolicyTunConfig private constructor(
@@ -91,6 +131,9 @@ internal class SingboxPolicyTunConfig private constructor(
                 "The active bridge must provide its protected DNS interface."
             }
             val targets = normalizeTargets(activeTarget, availableTargets)
+            require(!isWindowsHost() || policy.rules.none(::usesWindowsProcessSelector)) {
+                WINDOWS_PROCESS_SELECTOR_UNSUPPORTED
+            }
             targets.forEach(::requirePolicyTargetUpstreams)
             require(!isWindowsHost() || !usesDirect(policy)) {
                 "Direct routing is unavailable on Windows while the full-tunnel kill switch is active. Remove Direct rules or use a tunnel action."
@@ -136,9 +179,17 @@ internal class SingboxPolicyTunConfig private constructor(
                 DesktopRoutingAction.BLOCK -> "block"
             }
             val usedTags = compiledOutboundTags(routeRules) + finalTag
+            val effectiveTags = usedTags + "engine"
+            require(
+                !isWindowsHost() || targets.none { engineTarget ->
+                    engineTarget.engineId.equals("warp", true) && engineTarget.isBridge &&
+                        tagsByEngineId.getValue(engineTarget.engineId) in effectiveTags
+                },
+            ) {
+                WINDOWS_WARP_HEV_ATTACHMENT_UNSUPPORTED
+            }
             val usedBridge = activeTarget.isBridge ||
                 targets.any { it.isBridge && tagsByEngineId.getValue(it.engineId) in usedTags }
-            val effectiveTags = usedTags + "engine"
             val effectiveIpv6Enabled = ipv6Enabled && supportsIpv6(effectiveTags, tagsByEngineId, targets)
             val dns = JSONObject()
                 .put(
@@ -362,6 +413,9 @@ internal class SingboxPolicyTunConfig private constructor(
 
             val route = root.optJSONObject("route")
                 ?: throw IllegalArgumentException("sing-box policy TUN configuration must contain route settings.")
+            require(!isWindowsHost() || !containsWindowsProcessSelector(route.optJSONArray("rules"))) {
+                WINDOWS_PROCESS_SELECTOR_UNSUPPORTED
+            }
             require(route.opt("auto_detect_interface") == true) {
                 "sing-box policy TUN must enable auto_detect_interface to prevent routing loops."
             }
@@ -385,6 +439,11 @@ internal class SingboxPolicyTunConfig private constructor(
             val usedBridge = target.isBridge ||
                 expectedTargets.any { (tag, engineTarget) -> engineTarget.isBridge && tag in usedTags }
             val effectiveTags = usedTags + "engine"
+            require(
+                !isWindowsHost() || expectedTargets.none { (tag, engineTarget) ->
+                    tag in effectiveTags && engineTarget.engineId.equals("warp", true) && engineTarget.isBridge
+                },
+            ) { WINDOWS_WARP_HEV_ATTACHMENT_UNSUPPORTED }
             val effectiveIpv6Enabled = ipv6Enabled && supportsIpv6(effectiveTags, expectedTargets)
             require(addresses == tunAddresses(effectiveIpv6Enabled)) {
                 "sing-box TUN addresses do not match the requested IPv6 capability."
@@ -566,6 +625,28 @@ internal class SingboxPolicyTunConfig private constructor(
         const val BRIDGE_TABLE_INDEX_BASE = RoutePlan.SINGBOX_BRIDGE_TABLE_INDEX_BASE
         const val BRIDGE_RULE_INDEX_BASE = 18_000
     }
+
+    /** Replaces only the validated TUN ingress with a loopback-only authenticated SOCKS ingress. */
+    internal fun windowsHevSourceJson(port: Int, credentials: SocksCredentials): String {
+        require(port in 1..65_535) { "The Windows HEV SOCKS port is invalid." }
+        require(!containsWindowsProcessSelector(JSONObject(sourceJson).optJSONObject("route")?.optJSONArray("rules"))) {
+            WINDOWS_PROCESS_SELECTOR_UNSUPPORTED
+        }
+        val root = JSONObject(sourceJson)
+        val inbound = JSONObject()
+            .put("type", "socks")
+            .put("tag", "ozero-policy-hev")
+            .put("listen", "127.0.0.1")
+            .put("listen_port", port)
+            .put(
+                "users",
+                JSONArray().put(
+                    JSONObject().put("username", credentials.username).put("password", credentials.password),
+                ),
+            )
+        root.put("inbounds", JSONArray().put(inbound))
+        return root.toString()
+    }
 }
 
 private fun buildRoutingConfig(
@@ -582,6 +663,11 @@ private fun buildRoutingConfig(
         "The policy DNS resolver must be an IPv4 address."
     }
     val targets = normalizeTargets(activeTarget, availableTargets)
+    require(
+        !isWindowsHost() || config.enabledGroups.none { group ->
+            group.sources.processNames.isNotEmpty() || group.sources.processPaths.isNotEmpty()
+        },
+    ) { WINDOWS_PROCESS_SELECTOR_UNSUPPORTED }
     targets.forEach(::requirePolicyTargetUpstreams)
     val tagsByEngineId = targets.associate { target ->
         target.engineId to
@@ -609,10 +695,16 @@ private fun buildRoutingConfig(
     )
     val routeRules = withNumericByeDpiResolution(compiled.routeRules, tagsByEngineId["byedpi"], realDnsTag)
     val usedTags = compiledOutboundTags(routeRules) + compiled.finalTag
+    val effectiveTags = usedTags + "engine"
+    require(
+        !isWindowsHost() || targets.none { engineTarget ->
+            engineTarget.engineId.equals("warp", true) && engineTarget.isBridge &&
+                tagsByEngineId.getValue(engineTarget.engineId) in effectiveTags
+        },
+    ) { WINDOWS_WARP_HEV_ATTACHMENT_UNSUPPORTED }
     val usedBridge = activeTarget.isBridge ||
         targets.any { it.isBridge && tagsByEngineId.getValue(it.engineId) in usedTags }
     // Real DNS always uses the active target, even when no route selects it.
-    val effectiveTags = usedTags + "engine"
     val effectiveIpv6Enabled = ipv6Enabled && supportsIpv6(effectiveTags, tagsByEngineId, targets)
     require(!activeTarget.isBridge || activeTarget.interfaceName != null) {
         "The active bridge must provide its protected DNS interface."

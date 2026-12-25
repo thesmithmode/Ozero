@@ -133,7 +133,7 @@ class SingboxPolicyTunRunnerBundledMatrixTest {
     }
 
     @Test
-    fun `Windows extraction uses injected copy and fake process then closes runtime`() = withRuntime {
+    fun `Windows extraction leaves Wintun ownership to the privileged service`() = withRuntime {
             runtime,
             directory
         ->
@@ -150,7 +150,7 @@ class SingboxPolicyTunRunnerBundledMatrixTest {
             },
         )
 
-        assertEquals(listOf(runtime.runtimeDirectory.resolve("wintun.dll")), copiedTo)
+        assertTrue(copiedTo.isEmpty())
         assertEquals(false, selectedLinux)
         runner.close()
         assertFalse(Files.exists(directory))
@@ -175,13 +175,13 @@ class SingboxPolicyTunRunnerBundledMatrixTest {
     }
 
     @Test
-    fun `runtime is closed when Windows copy fails`() = withRuntime { runtime, directory ->
+    fun `Windows extraction does not copy a UI-owned Wintun runtime`() = withRuntime { runtime, directory ->
         assertThrows(IllegalStateException::class.java) {
             SingboxPolicyTunRunner.extractBundled(
                 runtimeExtractor = { runtime },
                 operatingSystem = "Windows",
-                copyWintun = { error("fake copy failure") },
-                processFactory = { _, _ -> stoppedProcess() },
+                copyWintun = { error("Windows Wintun is owned by the service") },
+                processFactory = { _, _ -> error("fake process construction failure") },
             )
         }
         assertFalse(Files.exists(directory))

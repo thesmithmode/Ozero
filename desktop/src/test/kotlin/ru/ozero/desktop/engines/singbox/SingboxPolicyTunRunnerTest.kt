@@ -51,7 +51,7 @@ internal class SingboxPolicyTunRunnerTest : SingboxPolicyTunRunnerTestFixture() 
     }
 
     @Test
-    fun `Linux policy routes assign the real resolver to the TUN without changing FakeIP or Windows DNS`() {
+    fun `policy routes assign the real resolver to the protected TUN without changing FakeIP`() {
         val policy = DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList())
         val hosts = listOf("203.0.113.1/32")
         targetWithCloseAction(mutableListOf(), "MASQUE", 24001) {}.use { active ->
@@ -76,10 +76,10 @@ internal class SingboxPolicyTunRunnerTest : SingboxPolicyTunRunnerTestFixture() 
                     assertTrue((if (bypass) "196.0.0.0/6" else "128.0.0.0/1") in plan.tunnelRoutes)
                     assertEquals(ipv6, plan.tunnelRoutes.any { ':' in it })
                     val windows = SingboxPolicyTunRunner.policyRoutePlan(config, hosts, false, false)
-                    assertTrue(windows.dnsServers.isEmpty())
-                    assertFalse(windows.externalTunnel)
+                    assertEquals(listOf("9.9.9.9"), windows.dnsServers)
+                    assertTrue(windows.externalTunnel)
                     assertThrows(IllegalArgumentException::class.java) {
-                        SingboxPolicyTunRunner.policyRoutePlan(config, hosts + "9.9.9.9/32", true, false)
+                        SingboxPolicyTunRunner.policyRoutePlan(config, hosts + "9.9.9.9/32", false, false)
                     }
                 }
             }
