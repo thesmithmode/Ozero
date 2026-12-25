@@ -633,13 +633,17 @@ internal class UrlConnectionWarpRegistrationTransport(
         val location = connection.getHeaderField("Location")
             ?: throw IOException("WARP mirror redirect did not include a target")
         val target = requireSecureRedirect(current.resolve(location))
+        validateRedirectOrigin(requiredOrigin, target)
+        return target
+    }
+
+    private fun validateRedirectOrigin(requiredOrigin: URI?, target: URI) {
         if (requiredOrigin == null && target.isCyberportalGenerator()) {
             throw IOException("WARP mirror redirected to the consent-only Cyberportal generator")
         }
         if (requiredOrigin != null && !sameOrigin(requiredOrigin, target)) {
             throw IOException("Cyberportal redirected to an unexpected origin")
         }
-        return target
     }
 
     private fun sameOrigin(first: URI, second: URI): Boolean =

@@ -286,16 +286,7 @@ private fun DesktopAppState.homePageActions(access: DesktopHomeAccess) = Desktop
     },
     onDisconnectOther = { disconnectHomeOther() },
     onOpenManualEngineSettings = navigationState::openHomeEngineSettings,
-    onBrowseGfVpn = if (
-        userPreferences.manualEngineId == DesktopEngineOption.GFVPN.name &&
-        gfVpnController.supported &&
-        loadedGfVpnSettings.isSuccess &&
-        !hasGfVpnStartInput(gfVpnSettings, gfVpnNodes) &&
-        !gfVpnBusy &&
-        !gfVpnOperationPending &&
-        !gfVpnAutoRefreshPending &&
-        !desktopBackupRestoring
-    ) {
+    onBrowseGfVpn = if (canBrowseEmptyGfVpn()) {
         {
             profileError = null
             navigationState.openHomeEngineSettings(DesktopEngineOption.GFVPN.name)
@@ -305,6 +296,14 @@ private fun DesktopAppState.homePageActions(access: DesktopHomeAccess) = Desktop
         null
     },
 )
+
+private fun DesktopAppState.canBrowseEmptyGfVpn(): Boolean {
+    if (gfVpnBusy || gfVpnOperationPending || gfVpnAutoRefreshPending || desktopBackupRestoring) return false
+    return userPreferences.manualEngineId == DesktopEngineOption.GFVPN.name &&
+        gfVpnController.supported &&
+        loadedGfVpnSettings.isSuccess &&
+        !hasGfVpnStartInput(gfVpnSettings, gfVpnNodes)
+}
 
 private fun DesktopHomeOtherSession.visibleOnHome(
     dismissedFailure: Boolean,
