@@ -346,11 +346,13 @@ private fun GfVpnCyberportalConsentDialog(
         text = {
             Text(
                 if (russian) {
-                    "При загрузке каталога Cyberportal увидит ваш IP. Выбранные сторонние серверы " +
-                        "могут видеть ваш трафик. Продолжайте только если доверяете источнику и серверам."
+                    "При загрузке каталога Cyberportal увидит ваш IP. Обновление также загрузит " +
+                        "сохранённые подписки и backend; их источники тоже увидят ваш IP. Выбранные " +
+                        "сторонние серверы могут видеть ваш трафик. Продолжайте, только если доверяете источникам и серверам."
                 } else {
-                    "Cyberportal sees your IP when its catalogue is loaded. Selected third-party servers " +
-                        "may see your traffic. Continue only if you trust this source and its servers."
+                    "Cyberportal sees your IP when its catalogue is loaded. Refresh also loads saved " +
+                        "subscriptions and backend, whose sources will see your IP too. Selected " +
+                        "third-party servers may see your traffic. Continue only if you trust the sources and servers."
                 },
             )
         },
