@@ -60,7 +60,7 @@ class DesktopHomeProxyPanelBranchMatrixTest {
         }
         waitForIdle()
         onNodeWithText("Ошибка").assertExists()
-        onNodeWithText("Локальный SOCKS5 запущен").assertDoesNotExist()
+        onNodeWithText("Внутренний вход TUN").assertDoesNotExist()
         onNodeWithContentDescription("Отключить VPN").performScrollTo().performClick()
         runOnIdle { cleanupComplete = true }
         waitForIdle()
@@ -80,10 +80,13 @@ class DesktopHomeProxyPanelBranchMatrixTest {
             }
         }
 
-        onNodeWithText("Локальный SOCKS5 запущен").assertDoesNotExist()
+        onNodeWithText("Внутренний вход TUN").assertDoesNotExist()
         endpoint = SocksEndpoint("127.0.0.1", 1080)
         waitForIdle()
-        onNodeWithText("Локальный SOCKS5 запущен").assertExists()
+        onNodeWithText("Внутренний вход TUN").assertExists()
+        onNodeWithText("Локальный SOCKS5 запущен").assertDoesNotExist()
+        onNodeWithText("Настраивать прокси в приложениях не нужно.", substring = true).assertExists()
+        onNodeWithText("Укажи эти данные", substring = true).assertDoesNotExist()
         onNodeWithText("Тип: SOCKS5").assertExists()
         onNodeWithText("Хост: 127.0.0.1").assertExists()
         onNodeWithText("Порт: 1080").assertExists()
@@ -105,7 +108,7 @@ class DesktopHomeProxyPanelBranchMatrixTest {
 
         endpoint = null
         waitForIdle()
-        onNodeWithText("Локальный SOCKS5 запущен").assertDoesNotExist()
+        onNodeWithText("Внутренний вход TUN").assertDoesNotExist()
     }
 
     private fun model(

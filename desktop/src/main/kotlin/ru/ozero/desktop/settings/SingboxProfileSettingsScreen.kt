@@ -62,6 +62,7 @@ internal data class SingboxSubscriptionState(
     val subscriptionError: String? = null,
     val anotherSessionActive: Boolean = false,
     val probe: SingboxProbePresentation = SingboxProbePresentation(),
+    val tunStatusKey: String? = null,
 )
 
 internal data class SingboxProbePresentation(
@@ -189,6 +190,9 @@ internal fun SingboxProfileSettingsScreen(
                     onSelectProfile = onSelectImportedProfile,
                 )
 
+                subscriptionState.tunStatusKey?.let { key ->
+                    Text("TUN · ${desktopString(key)}", style = MaterialTheme.typography.bodyMedium)
+                }
                 importError?.let { ProfileMessageCard(it) }
                 preferencesError?.let { ProfileMessageCard(it) }
 
@@ -206,7 +210,7 @@ internal fun SingboxProfileSettingsScreen(
                     val message = if (savedProfileId != null) {
                         "Ранее выбранный профиль sing-box недоступен. Импортируйте JSON или выберите сервер подписки."
                     } else {
-                        "Поддерживается sing-box с локальным SOCKS-входом на 127.0.0.1."
+                        desktopString("desktop_tun_input_requirement")
                     }
                     ProfileMessageCard(message)
                 }
@@ -968,10 +972,8 @@ internal fun SingboxProfileSummary(
                 text = if (subscriptionProfile) "Сервер из подписки" else "Импортированный профиль",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
             )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Локальный SOCKS")
-                Text("${profile.socksHost}:${profile.socksPort}")
-            }
+            Text("${desktopString("desktop_tun_internal")} · SOCKS5")
+            Text("${profile.socksHost}:${profile.socksPort}", style = MaterialTheme.typography.bodyMedium)
             Text(
                 text = "Серверов маршрута: ${profile.upstreamHosts.size}",
                 style = MaterialTheme.typography.bodyMedium,

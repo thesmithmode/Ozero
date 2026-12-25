@@ -216,7 +216,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                     }
                     "unavailable" -> {
                         answer.complete(LinuxPolicyProbeResult.Unavailable("Сервис временно недоступен."))
-                        awaitMessage("Маршрут активен")
+                        awaitMessage("Доступ в интернет не подтверждён")
                         settle()
                         onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertTextEquals("FPTN")
                         onNodeWithText("Подключено").assertDoesNotExist()

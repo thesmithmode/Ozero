@@ -409,12 +409,12 @@ private fun DesktopIpInfoCard(metadata: DesktopConnectionIpMetadata, modifier: M
 private fun DesktopProxyEndpointCard(endpoint: SocksEndpoint, modifier: Modifier = Modifier) {
     val clipboardManager = LocalClipboardManager.current
     ProxyEndpointContent(
-        title = desktopString("main_proxy_endpoint_title"),
+        title = desktopString("desktop_tun_internal"),
         type = desktopString("main_proxy_endpoint_type"),
         host = desktopString("main_proxy_endpoint_host").replace("127.0.0.1", endpoint.host),
         port = desktopString("main_proxy_endpoint_port", endpoint.port),
         copyLabel = desktopString("main_proxy_endpoint_copy"),
-        hint = desktopString("main_proxy_endpoint_hint"),
+        hint = desktopString("desktop_tun_endpoint_hint"),
         onCopy = { clipboardManager.setText(AnnotatedString(endpoint.displayAddress())) },
         modifier = modifier,
         containerColor = OzeroDesktopPalette.GlassFill,
@@ -497,7 +497,7 @@ private fun homeDesktopConnectionStatus(
     access == DesktopHomeAccess.Failed -> "Ошибка"
     access == DesktopHomeAccess.Checking -> "Проверка подключения…"
     access == DesktopHomeAccess.Local -> "Локальный режим"
-    access == DesktopHomeAccess.Unconfirmed -> "Маршрут активен"
+    access == DesktopHomeAccess.Unconfirmed -> "Доступ в интернет не подтверждён"
     otherSessionLabel == null -> connectionStatusText(snapshot)
     otherSessionState == DesktopVpnController.State.STOPPING -> "Отключение…"
     otherSessionOperationPending -> "Подключение…"
@@ -604,6 +604,6 @@ internal fun desktopHomeStatusKey(status: String): String? = when (status) {
     "Ошибка" -> "main_status_failed"
     "Проверка подключения…" -> "desktop_status_checking"
     "Локальный режим" -> "desktop_status_local_mode"
-    "Маршрут активен" -> "desktop_status_route_active"
+    "Доступ в интернет не подтверждён" -> "desktop_status_unconfirmed"
     else -> null
 }

@@ -791,7 +791,7 @@ class DesktopHomeScreenTest {
             Triple(DesktopHomeAccess.Standard, "Подключено", "Opera"),
             Triple(DesktopHomeAccess.Checking, "Проверка подключения…", "Opera"),
             Triple(DesktopHomeAccess.Confirmed, "Подключено", "Opera"),
-            Triple(DesktopHomeAccess.Unconfirmed, "Маршрут активен", "Opera"),
+            Triple(DesktopHomeAccess.Unconfirmed, "Доступ в интернет не подтверждён", "Opera"),
             Triple(DesktopHomeAccess.Failed, "Ошибка", "Opera"),
             Triple(DesktopHomeAccess.Standard, "Подключено", "Opera"),
         ).forEach { (state, title, description) ->

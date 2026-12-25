@@ -208,6 +208,17 @@ private fun DesktopAppState.AppSettingsOverview(modifier: Modifier) {
     )
 }
 
+internal fun singboxTunStatusKey(owner: String?, access: DesktopHomeAccess): String? {
+    if (owner != SINGBOX_ENGINE_ID && owner != "byedpi-singbox") return null
+    return when (access) {
+        DesktopHomeAccess.Confirmed -> "main_status_connected"
+        DesktopHomeAccess.Checking -> "desktop_status_checking"
+        DesktopHomeAccess.Unconfirmed -> "desktop_status_unconfirmed"
+        DesktopHomeAccess.Failed -> "main_status_failed"
+        else -> null
+    }
+}
+
 @Composable
 private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier) {
     var savedPreview by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
@@ -247,6 +258,15 @@ private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier) {
             refreshingSubscriptionId = refreshingSubscriptionId,
             subscriptionError = subscriptionError,
             anotherSessionActive = cachedSingboxSelectionBlocked(includeLive = false),
+            tunStatusKey = singboxTunStatusKey(
+                proxyConnectionSnapshot.engineId,
+                desktopHomeAccess(
+                    proxyConnectionSnapshot,
+                    byeDpiState,
+                    policyProbe != null,
+                    policyRuntime.currentPolicySession?.probeResult,
+                ),
+            ),
             probe = ru.ozero.desktop.settings.SingboxProbePresentation(
                 results = singboxProbeResults.takeIf { singboxProbeIpv6 == userPreferences.ipv6Enabled }.orEmpty(),
                 pending = singboxProbePendingIds,
