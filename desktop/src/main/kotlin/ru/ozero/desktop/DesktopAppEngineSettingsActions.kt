@@ -34,7 +34,7 @@ import ru.ozero.desktop.vpn.routing.RoutingConfigInspector
 
 private fun DesktopAppState.fptnSettingsChangeBlocked(): Boolean =
     desktopBackupBusy ||
-        desktopBackupRestoring ||
+        preferenceGenerationBlocked ||
         proxyConnectionSnapshot.sharedPolicyOwns("fptn") ||
         listOf(fptnSnapshot, fptnConnection.snapshot()).any {
             !canSelectFptnServer(it.state, it.operationPending)
@@ -259,7 +259,7 @@ internal val DesktopAppState.registerMasqueProfile: () -> Unit get() = {
 }
 
 internal val DesktopAppState.clearMasqueProfile: () -> Unit get() = clear@{
-    if (desktopBackupRestoring) return@clear
+    if (desktopBackupBusy || preferenceGenerationBlocked) return@clear
     if (proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
         !proxyConnectionSnapshot.operationPending &&
         !masqueBusy
@@ -281,7 +281,7 @@ internal val DesktopAppState.clearMasqueProfile: () -> Unit get() = clear@{
 }
 
 internal val DesktopAppState.saveMasqueTransport: (MasqueTransport) -> Unit get() = { transport ->
-    if (!masqueBusy && !desktopBackupRestoring) {
+    if (!masqueBusy && !desktopBackupBusy && !preferenceGenerationBlocked) {
         runCatching { masqueProfileStore.updateTransport(transport) }
             .onSuccess { updated ->
                 masqueSettings = updated
@@ -291,7 +291,8 @@ internal val DesktopAppState.saveMasqueTransport: (MasqueTransport) -> Unit get(
     }
 }
 
-internal val DesktopAppState.setMasqueAutoEnabled: (Boolean) -> Unit get() = { enabled ->
+internal val DesktopAppState.setMasqueAutoEnabled: (Boolean) -> Unit get() = save@{ enabled ->
+    if (desktopBackupBusy || preferenceGenerationBlocked) return@save
     val priority = if (enabled) {
         (userPreferences.engineAutoPriority + DesktopEngineOption.MASQUE.name).distinct()
     } else {
@@ -437,7 +438,8 @@ internal val DesktopAppState.selectGfVpnNode: (String) -> Unit get() = { selecti
     saveGfVpnSettings(gfVpnSettings.copy(selection = selection))
 }
 
-internal val DesktopAppState.setGfVpnAutoEnabled: (Boolean) -> Unit get() = { enabled ->
+internal val DesktopAppState.setGfVpnAutoEnabled: (Boolean) -> Unit get() = save@{ enabled ->
+    if (desktopBackupBusy || preferenceGenerationBlocked) return@save
     val priority = if (enabled) {
         (userPreferences.engineAutoPriority + DesktopEngineOption.GFVPN.name).distinct()
     } else {

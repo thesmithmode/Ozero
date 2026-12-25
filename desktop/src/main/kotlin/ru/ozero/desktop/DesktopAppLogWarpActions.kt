@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.opera.OperaDesktopRegion
 import ru.ozero.desktop.engines.opera.OperaDesktopServerListState
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.cancelWarpConnectAttempt
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
@@ -278,6 +279,19 @@ internal fun DesktopAppState.saveWarpProfiles(
             warpProfileError = "Не удалось сохранить профиль WARP на устройстве."
         },
     )
+}
+
+// A manual row callback may outlive the catalog or the preference generation it was rendered for.
+// Keep owned import/registration persistence separate from this UI action.
+internal val DesktopAppState.selectManualWarpProfile: (String) -> Unit get() = select@{ id ->
+    if (desktopBackupBusy || preferenceGenerationBlocked || !warpCatalogUsable()) return@select
+    val snapshot = warpConnectionSnapshot
+    val idle = snapshot.state == DesktopWarpConnection.State.STOPPED ||
+        snapshot.state == DesktopWarpConnection.State.FAILED
+    if (warpRegistrationInProgress || proxyConnectionSnapshot.sharedPolicyOwns("warp")) return@select
+    if (!idle || warpSessionBusy) return@select
+    if (warpProfiles.none { it.id == id }) return@select
+    saveWarpProfileSelection(id)
 }
 
 internal val DesktopAppState.saveWarpProfileSelection: (String?) -> Unit get() = { id ->

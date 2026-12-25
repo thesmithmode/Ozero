@@ -442,7 +442,7 @@ private fun DesktopAppState.AppSettingsWarp(modifier: Modifier) {
                 }
             },
             onCreateCopy = createWarpProfileCopy,
-            onSelect = saveWarpProfileSelection,
+            onSelect = selectManualWarpProfile,
             onRename = renameWarpProfile,
             onEdit = editWarpProfile,
             onDelete = deleteWarpProfile,

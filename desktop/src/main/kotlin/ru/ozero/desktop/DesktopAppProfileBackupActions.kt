@@ -377,7 +377,7 @@ private fun DesktopAppState.canStartBackupExport(categories: Set<BackupCategory>
             return false
         }
         val profileJobs = listOf(warpProfileImportJob, fptnTokenImportJob, singboxProfileImportJob, warpRegistrationJob)
-        if (warpRegistrationInProgress || profileJobs.any { it?.isActive == true }) {
+        if (warpRegistrationInProgress || masqueBusy || profileJobs.any { it?.isActive == true }) {
             desktopBackupMessage = "Дождитесь завершения изменения профилей перед экспортом настроек."
             return false
         }
