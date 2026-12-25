@@ -4,6 +4,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import ru.ozero.desktop.engines.opera.OperaDesktopConfig
+import ru.ozero.desktop.engines.opera.OperaDesktopRegion
+import ru.ozero.desktop.engines.opera.OperaDesktopSelection
+import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.masque.MasqueProfile
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
@@ -27,6 +30,30 @@ internal class MainEnginePreflightBoundaryTest : MainDesktopActionFixture() {
                 listOf("opera"),
                 configuredProxyTargetFactories(setOf("opera"), emptySet(), false).map { it.engineId },
             )
+        }
+    }
+
+    @Test
+    fun `next Opera startup uses the saved mode and reports sanitized failures`() {
+        with(desktop) {
+            val updated = userPreferences.copy(
+                operaRegion = "AS",
+                operaSelection = "RANDOM",
+                operaServerAddress = null,
+            )
+            assertTrue(savePreferenceChange(updated, "Не удалось сохранить настройки Opera Proxy."))
+            userPreferences = preferencesStore.load()
+            val input = operaPolicyInput()
+            val config = OperaDesktopConfig.parse(input.configJson)
+            assertEquals(OperaDesktopRegion.AS, config.region)
+            assertEquals(OperaDesktopSelection.RANDOM, config.selection)
+            assertNull(config.serverAddress)
+            assertTrue(input.upstreamHosts.isEmpty())
+            val message = DesktopConnectionDiagnostics.sanitizeFailure(
+                IllegalStateException("Opera failure token=synthetic-secret"), "fallback",
+            )
+            assertEquals("Не удалось запустить Opera. Подробности доступны в журнале.", message)
+            assertTrue("synthetic-secret" !in message)
         }
     }
 
