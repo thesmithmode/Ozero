@@ -36,9 +36,9 @@ function Assert-ProtectedWorkspace([string]$Path) {
     if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted -or -not $acl.AreAccessRulesProtected) {
         throw 'Installer workspace owner or ACL is not protected.'
     }
-    foreach ($entry in $acl.Access) {
+    foreach ($entry in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
         if ($entry.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow -and
-            $entry.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin $trusted) {
+            $entry.IdentityReference.Value -notin $trusted) {
             throw 'Installer workspace grants access to an untrusted principal.'
         }
     }
@@ -96,10 +96,10 @@ function Assert-RegistrySafe([string]$Path, [switch]$Ancestor) {
         throw "Registry key has an untrusted owner: $Path"
     }
     $writeMask = if ($Ancestor) { [long]0x100D0020 } else { [long]0x500D0026 }
-    foreach ($entry in $acl.Access) {
+    foreach ($entry in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
         if ($entry.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or
             ($entry.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) { continue }
-        $sid = $entry.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
+        $sid = $entry.IdentityReference.Value
         $rights = [long][BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$entry.RegistryRights), 0)
         if ($sid -notin $trusted -and ($rights -band $writeMask)) { throw "Registry key grants unsafe access: $Path" }
     }

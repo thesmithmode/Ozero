@@ -247,12 +247,14 @@ function Assert-OzeroSafeItem {
         # FILE_WRITE_DATA, FILE_APPEND_DATA, FILE_WRITE_EA, FILE_DELETE_CHILD,
         # FILE_WRITE_ATTRIBUTES, DELETE, WRITE_DAC, WRITE_OWNER, GENERIC_WRITE/ALL.
         $writeMask = if ($Ancestor) { [long]0x100D0040 } else { [long]0x500D0156 }
-        foreach ($entry in $acl.Access) {
+        # Read explicit and inherited ACEs as SIDs. Program Files can contain
+        # principals whose display names cannot be translated back to a SID.
+        foreach ($entry in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
             if ($entry.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow) { continue }
             # An inherit-only ACE grants no rights to this object. Every existing child is
             # inspected separately; only trusted owners may create new children here.
             if (($entry.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -ne 0) { continue }
-            $sid = $entry.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
+            $sid = $entry.IdentityReference.Value
             $rights = [long][BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$entry.FileSystemRights), 0)
             if ($sid -notin $trusted -and ($rights -band $writeMask) -ne 0) {
                 throw "Untrusted write access granted to $sid"

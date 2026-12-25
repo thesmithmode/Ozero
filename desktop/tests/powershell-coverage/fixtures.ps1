@@ -74,13 +74,19 @@ function global:Mock-Get-Acl($LiteralPath) {
     $rules = if ($global:ozFake.aclRulesByPath.ContainsKey($LiteralPath)) {
         $global:ozFake.aclRulesByPath[$LiteralPath]
     } else { $global:ozFake.aclRules }
-    $acl = [pscustomobject]@{ Access = $rules }
+    $acl = [pscustomobject]@{ Rules = $rules }
+    $acl | Add-Member ScriptMethod GetAccessRules {
+        param($explicit, $inherited, $targetType)
+        if (-not $explicit -or -not $inherited -or $targetType -ne [Security.Principal.SecurityIdentifier]) {
+            throw 'Expected explicit and inherited rules as SIDs'
+        }
+        $this.Rules
+    }
     $acl | Add-Member ScriptMethod GetOwner { [pscustomobject]@{ Value = $global:ozFake.aclOwner } }
     return $acl
 }
 function New-TestAclRule([string]$sid, [long]$rights, [string]$kind = 'Allow') {
-    $identity = [pscustomobject]@{ Sid = $sid }
-    $identity | Add-Member ScriptMethod Translate { [pscustomobject]@{ Value = $this.Sid } }
+    $identity = [pscustomobject]@{ Value = $sid }
     return [pscustomobject]@{
         IdentityReference = $identity
         FileSystemRights = $rights

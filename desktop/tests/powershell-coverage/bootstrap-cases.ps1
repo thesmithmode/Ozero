@@ -21,13 +21,19 @@ $global:owner = 'S-1-5-18'
 $global:rules = @()
 function Get-Acl {
     param($LiteralPath)
-    $acl = [pscustomobject]@{ Access = $global:rules }
+    $acl = [pscustomobject]@{ Rules = $global:rules }
+    $acl | Add-Member ScriptMethod GetAccessRules {
+        param($explicit, $inherited, $targetType)
+        if (-not $explicit -or -not $inherited -or $targetType -ne [Security.Principal.SecurityIdentifier]) {
+            throw 'Expected explicit and inherited rules as SIDs'
+        }
+        $this.Rules
+    }
     $acl | Add-Member ScriptMethod GetOwner { [pscustomobject]@{ Value = $global:owner } }
     return $acl
 }
 function New-TestRule([string]$Sid, [int]$Rights, [bool]$InheritOnly = $false) {
-    $identity = [pscustomobject]@{ Sid = $Sid }
-    $identity | Add-Member ScriptMethod Translate { [pscustomobject]@{ Value = $this.Sid } }
+    $identity = [pscustomobject]@{ Value = $Sid }
     [pscustomobject]@{
         IdentityReference = $identity
         RegistryRights = $Rights

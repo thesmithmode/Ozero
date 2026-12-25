@@ -58,6 +58,28 @@ try {
     Set-Acl -LiteralPath $file -AclObject $acl
     Assert-OzeroSafeTree -Root $root
 
+    # A principal need not have a resolvable account name. Its rights still count.
+    $unknown = [Security.Principal.SecurityIdentifier]::new('S-1-5-21-123456789-987654321-123456789-4242')
+    $readOnly = [Security.AccessControl.FileSystemAccessRule]::new(
+        $unknown, [Security.AccessControl.FileSystemRights]::Read, [Security.AccessControl.AccessControlType]::Allow
+    )
+    $acl.AddAccessRule($readOnly)
+    Set-Acl -LiteralPath $file -AclObject $acl
+    Assert-OzeroSafeTree -Root $root
+    $write = [Security.AccessControl.FileSystemAccessRule]::new(
+        $unknown, [Security.AccessControl.FileSystemRights]::Write, [Security.AccessControl.AccessControlType]::Allow
+    )
+    $acl.AddAccessRule($write)
+    Set-Acl -LiteralPath $file -AclObject $acl
+    $rejected = $false
+    try { Assert-OzeroSafeTree -Root $root } catch {
+        $rejected = $_.Exception.Message.Contains("Untrusted write access granted to $($unknown.Value)")
+    }
+    if (-not $rejected) { throw 'An unresolved principal with write access was accepted.' }
+    $acl.RemoveAccessRuleAll($write)
+    Set-Acl -LiteralPath $file -AclObject $acl
+    Assert-OzeroSafeTree -Root $root
+
     $link = Join-Path $root 'junction'
     New-Item -ItemType SymbolicLink -Path $link -Target $nested -ErrorAction Stop | Out-Null
     $rejected = $false
