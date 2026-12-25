@@ -49,13 +49,13 @@ class DesktopSettingsPageDestinationMatrixTest {
             "settings_byedpi_engine_row",
             "settings_urnetwork_row",
             "settings_warp_row",
-            "settings_masque_row",
             "settings_fptn_row",
             "settings_singbox_row",
             "settings_tgwss_row",
             "settings_opera_row",
             "settings_gfvpn_row",
         ).map { onNodeWithTag(it) }
+        onNodeWithTag("settings_masque_row").assertDoesNotExist()
         val positions = engineRows.map { it.fetchSemanticsNode().positionInRoot.y }
         assertTrue(positions.zipWithNext().all { (first, second) -> first < second })
         engineRows.forEach { it.performScrollTo().assertIsDisplayed().performClick() }
@@ -74,7 +74,6 @@ class DesktopSettingsPageDestinationMatrixTest {
                     SettingsDestination.ByeDpi,
                     SettingsDestination.Urnetwork,
                     SettingsDestination.Warp,
-                    SettingsDestination.Masque,
                     SettingsDestination.Fptn,
                     SettingsDestination.Singbox,
                     SettingsDestination.TelegramWss,

@@ -476,7 +476,8 @@ private fun DesktopAppState.DesktopHomeSessionContent(
             )
         }
         Column(modifier = Modifier.fillMaxSize()) {
-            val warpPage = selectedTab == DesktopTab.Settings && settingsDestination == SettingsDestination.Warp
+            val warpPage = selectedTab == DesktopTab.Settings &&
+                (settingsDestination == SettingsDestination.Warp || settingsDestination == SettingsDestination.Masque)
             if (selectedTab != DesktopTab.Home && !warpPage) {
                 DesktopHeader(
                     title = desktopScreenTitle(selectedTab, settingsDestination),

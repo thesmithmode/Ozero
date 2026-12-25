@@ -24,7 +24,9 @@ import ru.ozero.app.ui.settings.SwitchRow
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.settings.desktopCanSelectEngine
-import ru.ozero.desktop.settings.DesktopEngineOption
+import ru.ozero.desktop.settings.desktopEngineForSelection
+import ru.ozero.desktop.settings.desktopVisibleEngineId
+import ru.ozero.desktop.settings.desktopVisibleEngines
 import ru.ozero.desktop.settings.DesktopKillSwitchRow
 import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.LocalDesktopLanguageTag
@@ -132,12 +134,12 @@ private fun SettingsConnectionSection(
         onClick = { onManualEngineSelect(null) },
         tag = "desktop-settings-engine-auto",
     )
-    DesktopEngineOption.entries.forEach { engine ->
+    desktopVisibleEngines.forEach { engine ->
         RadioRow(
-            selected = manualEngineId == engine.name,
+            selected = desktopVisibleEngineId(manualEngineId) == engine.name,
             label = engine.displayName,
             enabled = desktopCanSelectEngine(engine.name, gfVpnSupported),
-            onClick = { onManualEngineSelect(engine.name) },
+            onClick = { onManualEngineSelect(desktopEngineForSelection(engine.name, manualEngineId)) },
             tag = "desktop-settings-engine-${engine.name.lowercase()}",
         )
     }
@@ -178,12 +180,9 @@ private fun SettingsEngineDestinationsSection(gfVpnSupported: Boolean, onNavigat
         ) { onNavigate(SettingsDestination.Urnetwork) },
         warp = EngineSettingsLink(
             desktopString("settings_warp_title"),
-            desktopString("settings_warp_summary"),
+            "AmneziaWG · MASQUE",
         ) { onNavigate(SettingsDestination.Warp) },
-        masque = EngineSettingsLink(
-            desktopString("masque_title"),
-            desktopString("masque_summary"),
-        ) { onNavigate(SettingsDestination.Masque) },
+        masque = null,
         fptn = EngineSettingsLink(
             desktopString("settings_fptn_title"),
             desktopString("settings_fptn_summary"),

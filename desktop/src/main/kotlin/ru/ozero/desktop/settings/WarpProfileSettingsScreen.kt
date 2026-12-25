@@ -103,6 +103,7 @@ internal data class WarpProfileActions(
     val onDelete: (String) -> Unit,
     val onRetryRuntime: (() -> Unit)? = null,
     val sharedPolicy: Boolean = false,
+    val transportControls: @Composable () -> Unit = {},
 )
 
 private class WarpProfileDialogs {
@@ -151,6 +152,7 @@ internal fun WarpProfileSettingsScreen(
             onBack = onBack,
             onInfo = { dialogs.infoDialogVisible = true },
         )
+        actions.transportControls()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
@@ -28,6 +29,7 @@ import java.nio.file.Path
 import java.time.Instant
 import java.time.ZoneOffset
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -97,6 +99,19 @@ class DesktopRoutingScreenTest {
 
     private fun ComposeUiTest.inside(tag: String, text: String) =
         onNode(hasText(text) and hasClickAction() and hasAnyAncestor(hasTestTag(tag)))
+
+    @Test
+    fun `Windows explains why Russia preset is unavailable`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Windows 11")
+        show(state)
+
+        onNodeWithText("Пресет «Россия»").assertIsNotEnabled()
+        onNodeWithText(
+            "В Windows пресет недоступен: прямой трафик нельзя безопасно привязать к физическому адаптеру.",
+        ).assertExists()
+        assertFalse(state.applyRussiaPreset())
+        assertEquals(DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE, state.error)
+    }
 
     @Test
     fun `encrypted DNS selection is persisted by the routing screen`() = runComposeUiTest {

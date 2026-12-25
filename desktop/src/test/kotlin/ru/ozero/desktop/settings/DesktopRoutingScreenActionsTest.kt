@@ -109,6 +109,24 @@ class DesktopRoutingScreenActionsTest {
         onNode(hasText(text) and hasClickAction() and hasAnyAncestor(hasTestTag(tag)))
 
     @Test
+    fun `one WARP routing choice preserves the exact transport and switches it explicitly`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        show(state)
+        val warp = DesktopRoutingScreenTags.FINAL_ACTION + "engine_warp"
+        val masque = DesktopRoutingScreenTags.FINAL_ACTION + "engine_masque"
+        onNodeWithTag(masque).assertDoesNotExist()
+        onNodeWithTag(warp).performScrollTo().performClick()
+        onNodeWithText("AmneziaWG").assertIsSelected()
+        onNodeWithText("MASQUE").performScrollTo().performClick()
+        onNodeWithTag(warp).assertDoesNotExist()
+        onNodeWithTag(masque).assertIsSelected()
+        assertEquals("masque", store().loadConfig().finalAction.engineId)
+        onNodeWithText("AmneziaWG").performScrollTo().performClick()
+        onNodeWithTag(warp).assertIsSelected()
+        assertEquals("warp", store().loadConfig().finalAction.engineId)
+    }
+
+    @Test
     fun `group list toggles, reorders, removes and sets the default route`() = runComposeUiTest {
         val state = DesktopRoutingEditorState(store(), "Linux")
         val modes = mutableListOf<DesktopSplitTunnelMode>()
@@ -539,7 +557,7 @@ class DesktopRoutingScreenActionsTest {
             listOf(
                 "Sing-box",
                 "Opera",
-                "MASQUE",
+                "WARP (MASQUE)",
                 "WARP",
                 "FPTN",
                 "URnetwork",

@@ -27,6 +27,7 @@ import ru.ozero.desktop.settings.DesktopAboutScreen
 import ru.ozero.desktop.settings.DesktopAutoModeSettingsScreen
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopGfVpnActions
+import ru.ozero.desktop.settings.desktopMoveAutoChoice
 import ru.ozero.desktop.settings.desktopString
 import ru.ozero.desktop.settings.DesktopGfVpnSettingsScreen
 import ru.ozero.desktop.settings.DesktopLanguageScreen
@@ -67,14 +68,12 @@ internal fun DesktopAppState.AppSettings(modifier: Modifier) {
         AppSettingsFptn(modifier)
     } else if (settingsDestination == SettingsDestination.ByeDpi) {
         AppSettingsByeDpi(modifier)
-    } else if (settingsDestination == SettingsDestination.Warp) {
-        AppSettingsWarp(modifier)
+    } else if (settingsDestination == SettingsDestination.Warp || settingsDestination == SettingsDestination.Masque) {
+        AppSettingsWarpTransports(modifier)
     } else if (settingsDestination == SettingsDestination.AutoMode) {
         AppSettingsAutoMode(modifier)
     } else if (settingsDestination == SettingsDestination.Opera) {
         AppSettingsOpera(modifier)
-    } else if (settingsDestination == SettingsDestination.Masque) {
-        AppSettingsMasque(modifier)
     } else if (settingsDestination == SettingsDestination.GfVpn) {
         AppSettingsGfVpn(modifier)
     } else if (settingsDestination == SettingsDestination.Logs) {
@@ -417,7 +416,7 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
 }
 
 @Composable
-private fun DesktopAppState.AppSettingsWarp(modifier: Modifier) {
+internal fun DesktopAppState.AppSettingsWarp(modifier: Modifier, transportControls: @Composable () -> Unit) {
     val shared = proxyConnectionSnapshot.sharedPolicyOwns("warp")
     WarpProfileSettingsScreen(
         onBack = navigationState::back,
@@ -441,6 +440,7 @@ private fun DesktopAppState.AppSettingsWarp(modifier: Modifier) {
         registrationTotal = warpRegistrationTotal,
         cooldownRemainingMs = warpCooldownRemainingMs,
         actions = WarpProfileActions(
+            transportControls = transportControls,
             onGenerate = generateWarpProfile,
             onCancelGenerate = cancelWarpProfileGeneration,
             onImport = importWarpProfile,
@@ -505,12 +505,8 @@ private fun DesktopAppState.AppSettingsAutoMode(modifier: Modifier) {
         },
         onMove = { engineId, delta ->
             val current = userPreferences.engineAutoPriority
-            val index = current.indexOf(engineId)
-            val target = index + delta
-            if (index >= 0 && target in current.indices) {
-                val reordered = current.toMutableList().apply {
-                    add(target, removeAt(index))
-                }
+            val reordered = desktopMoveAutoChoice(current, engineId, delta)
+            if (reordered != current) {
                 val updated = userPreferences.copy(engineAutoPriority = reordered)
                 savePreferenceChange(updated, "Не удалось сохранить порядок Auto-режима.")
             }
@@ -553,7 +549,7 @@ private fun DesktopAppState.AppSettingsOpera(modifier: Modifier) {
 }
 
 @Composable
-private fun DesktopAppState.AppSettingsMasque(modifier: Modifier) {
+internal fun DesktopAppState.AppSettingsMasque(modifier: Modifier) {
     DesktopMasqueSettingsScreen(
         modifier = modifier,
         scrollState = masqueSettingsScrollState,

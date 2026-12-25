@@ -54,10 +54,10 @@ fun DesktopAutoModeSettingsScreen(
         }
         item {
             AutoPriorityRows(
-                items = priority,
+                items = priority.distinctBy(::desktopVisibleEngineId),
                 visible = { id -> DesktopEngineOption.entries.any { it.name == id } },
                 id = { it },
-                name = { DesktopEngineOption.valueOf(it).displayName },
+                name = { DesktopEngineOption.valueOf(desktopVisibleEngineId(it) ?: it).displayName },
                 onMove = onMove,
                 header = null,
                 summary = desktopString("settings_auto_priority_summary"),

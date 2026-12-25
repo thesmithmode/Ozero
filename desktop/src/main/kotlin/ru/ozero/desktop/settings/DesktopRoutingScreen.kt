@@ -96,10 +96,12 @@ internal fun routingActionLabel(action: RoutingGroupAction, languageTag: String 
     }
 }
 
+private val warpTransports = mapOf("warp" to "AmneziaWG", "masque" to "MASQUE")
+
 internal fun desktopEngineLabel(id: String): String = when (id) {
     "singbox" -> "Sing-box"
     "opera" -> "Opera"
-    "masque" -> "MASQUE"
+    "masque" -> "WARP (MASQUE)"
     "warp" -> "WARP"
     "fptn" -> "FPTN"
     "urnetwork" -> "URnetwork"
@@ -323,6 +325,7 @@ private fun DefaultRouteCard(state: DesktopRoutingEditorState, availableEngineId
         RoutingPolicyDefaults(
             config = state.config,
             engines = availableEngineIds,
+            transports = warpTransports,
             directAllowed = state.directAllowed,
             actionLabel = { routingActionLabel(it, languageTag) },
             privateLabel = desktopString("desktop_route_private"),
@@ -335,10 +338,18 @@ private fun DefaultRouteCard(state: DesktopRoutingEditorState, availableEngineId
             privateModifier = Modifier.testTag(DesktopRoutingScreenTags.PRIVATE_DIRECT),
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (state.directAllowed) {
-                TextButton(onClick = { state.applyRussiaPreset() }) { Text(desktopString("desktop_route_russia")) }
-            }
+            TextButton(
+                onClick = { state.applyRussiaPreset() },
+                enabled = state.directAllowed,
+            ) { Text(desktopString("desktop_route_russia")) }
             TextButton(onClick = { state.applyFullTunnelPreset() }) { Text(desktopString("desktop_route_full")) }
+        }
+        if (!state.directAllowed) {
+            Text(
+                desktopString("desktop_route_russia_windows_unavailable"),
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text2,
+            )
         }
     }
 }
@@ -493,6 +504,7 @@ private fun GroupEditor(
     RoutingGroupEditor(
         draft = draft,
         availableEngineIds = availableEngineIds,
+        transports = warpTransports,
         directAllowed = directAllowed,
         onDraftChange = onDraftChange,
         onCancel = onCancel,
