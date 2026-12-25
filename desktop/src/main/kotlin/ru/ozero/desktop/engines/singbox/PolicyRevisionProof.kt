@@ -8,7 +8,8 @@ internal fun policyRevisionProof(targets: List<PolicyTunTarget>, engineId: Strin
         revisions.map { it.second },
         revisions.all { it.first.equals(engineId, ignoreCase = true) },
         targets.firstOrNull()?.takeIf {
-            it.engineId.equals("singbox", ignoreCase = true) && it.engineId.equals(engineId, ignoreCase = true)
+            (it.engineId.equals("singbox", ignoreCase = true) && it.engineId.equals(engineId, ignoreCase = true)) ||
+                (it.engineId == "byedpi-singbox" && it.engineId == engineId)
         }?.realityFailureReader(),
     )
 }

@@ -38,6 +38,7 @@ class DesktopProxyChainEngine(
             return ProxyEngineSession(
                 startedTail.host, startedTail.port, exitSignal,
                 linuxByeDpiLeaseId = startedHead.linuxByeDpiLeaseId,
+                realityVerificationFailed = startedTail.realityVerificationFailed,
             ) {
                 synchronized(this) {
                     if (headSession === startedHead && tailSession === startedTail) stopSessions()

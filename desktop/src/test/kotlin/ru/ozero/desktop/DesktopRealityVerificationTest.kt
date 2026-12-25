@@ -26,6 +26,7 @@ import ru.ozero.desktop.engines.singbox.policyRevisionProof
 import ru.ozero.desktop.engines.singbox.singboxConfigWithPrivateLogging
 import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -64,10 +65,14 @@ internal class DesktopRealityVerificationTest : MainOrchestrationFixture() {
         return checkNotNull(runtime.currentPolicySession)
     }
 
-    private suspend fun finish(runtime: DesktopPolicyRuntime, probe: DesktopPolicyProbe) =
+    private suspend fun finish(
+        runtime: DesktopPolicyRuntime,
+        engineId: String = "singbox",
+        probe: DesktopPolicyProbe,
+    ) =
         finalizeDesktopPolicyStart(
             runtime = runtime,
-            expectedPolicyEngineId = "singbox",
+            expectedPolicyEngineId = engineId,
             probe = probe,
             advance = { session, result -> runtime.markVerified(session, result) },
             disconnect = { session -> runtime.disconnectSession(checkNotNull(session)).await() },
@@ -95,6 +100,74 @@ internal class DesktopRealityVerificationTest : MainOrchestrationFixture() {
             assertEquals(DesktopEngineStartOutcome.Started, finish(runtime) { unavailable })
             assertSame(current, runtime.currentPolicySession)
             assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+        }
+    }
+
+    private fun chainTarget(rejected: AtomicBoolean): PolicyTunTargetProxy {
+        val head = object : DesktopProxyEngine {
+            override val id = "byedpi"
+            override fun start(configJson: String) = ProxyEngineSession("127.0.0.1", 24000) {
+                events += "close head"
+            }
+        }
+        val tail = object : DesktopProxyEngine {
+            override val id = "singbox"
+            override fun start(configJson: String) = ProxyEngineSession(
+                "127.0.0.1", 24001, realityVerificationFailed = rejected::get,
+            ) { events += "close tail" }
+        }
+        val chain = DesktopProxyChainEngine(
+            head, tail, "{}", """{"outbounds":[{"type":"vless","server":"example.com"}]}""",
+        )
+        return PolicyTunTargetProxy.start(chain, "{}", listOf("192.0.2.7"), "byedpi-singbox")
+    }
+
+    @Test
+    fun chainRealityFailureRollsBackOnlyForTheOwningPrimaryTarget() = runBlocking {
+        val proxy = chainTarget(AtomicBoolean(true))
+        assertTrue(checkNotNull(policyRevisionProof(listOf(proxy), "byedpi-singbox").realityVerificationFailed)())
+        assertNull(policyRevisionProof(listOf(proxy), "singbox").realityVerificationFailed)
+        assertNull(policyRevisionProof(listOf(proxy), "BYEDPI-SINGBOX").realityVerificationFailed)
+        target(AtomicBoolean(false)).use { single ->
+            assertFalse(checkNotNull(policyRevisionProof(listOf(single, proxy), "singbox").realityVerificationFailed)())
+            assertNull(policyRevisionProof(listOf(single, proxy), "byedpi-singbox").realityVerificationFailed)
+            assertNull(policyRevisionProof(listOf(proxy, single), "singbox").realityVerificationFailed)
+        }
+        runtime().use { runtime ->
+            assertEquals(
+                DesktopProxyConnection.StartOutcome.Started,
+                runtime.startTargets(listOf(proxy), bypassLan = false, dnsServerAddress = "192.0.2.53")
+                    .get(5, TimeUnit.SECONDS),
+            )
+            val failed = finish(runtime, "byedpi-singbox") { unavailable } as DesktopEngineStartOutcome.Failed
+            assertEquals("EGRESS_UNREACHABLE", failed.errorCode)
+            assertEquals(REALITY_VERIFICATION_FAILURE, failed.message)
+            assertTrue(failed.cleanupComplete)
+            assertNull(runtime.currentPolicySession)
+            assertFalse("active" in events)
+            assertEquals(1, events.count { it == "routes:close" })
+            assertEquals(1, events.count { it == "close tail" })
+            assertEquals(1, events.count { it == "close head" })
+        }
+    }
+
+    @Test
+    fun cancellingChainVerificationCleansUpInsteadOfReportingRealityFailure() = runBlocking {
+        val proxy = chainTarget(AtomicBoolean(true))
+        runtime().use { runtime ->
+            assertEquals(
+                DesktopProxyConnection.StartOutcome.Started,
+                runtime.startTargets(listOf(proxy), bypassLan = false, dnsServerAddress = "192.0.2.53")
+                    .get(5, TimeUnit.SECONDS),
+            )
+            assertEquals(DesktopEngineStartOutcome.Cancelled, finish(runtime, "byedpi-singbox") {
+                throw java.util.concurrent.CancellationException()
+            })
+            assertNull(runtime.currentPolicySession)
+            assertFalse("active" in events)
+            assertEquals(1, events.count { it == "routes:close" })
+            assertEquals(1, events.count { it == "close tail" })
+            assertEquals(1, events.count { it == "close head" })
         }
     }
 
