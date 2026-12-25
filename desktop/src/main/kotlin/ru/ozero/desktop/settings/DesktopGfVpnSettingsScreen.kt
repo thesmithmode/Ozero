@@ -179,6 +179,7 @@ fun DesktopGfVpnSettingsScreen(
     val presentation = desktopGfVpnPresentation(state, LocalDesktopLanguageTag.current)
     val configured = hasGfVpnStartInput(settings, nodes)
     val russian = LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)
+    val openCyberportal = actions.onLoadCyberportalPacks?.let { { consentCyberportalVisible = true } }
     ObservePendingGfVpnSource(settings, pendingPublicSource, feedback.error, callbacks.onRefresh) {
         pendingPublicSource = it
     }
@@ -208,15 +209,6 @@ fun DesktopGfVpnSettingsScreen(
             )
         }
         if (!feedbackNearSources) gfVpnStatusItems(feedback.message, feedback.error)
-        gfVpnServerItems(
-            selection = GfVpnNodeSelector.canonicalSelection(nodes, settings.selection),
-            nodes = nodes,
-            emptyTextKey = if (configured) "desktop_gfvpn_load_source" else "desktop_gfvpn_add_source",
-            latencies = latencies,
-            enabled = editingEnabled,
-            onSelect = callbacks.onSelect,
-            onMeasure = callbacks.onMeasure,
-        )
         gfVpnPublicItems(
             settings = settings,
             callbacks = callbacks,
@@ -224,7 +216,7 @@ fun DesktopGfVpnSettingsScreen(
             enabled = editingEnabled && !unsaved && pendingPublicSource == null,
             packs = cyberportalCatalog.packs,
             loading = cyberportalCatalog.loading,
-            onLoadPacks = actions.onLoadCyberportalPacks?.let { { consentCyberportalVisible = true } },
+            onLoadPacks = openCyberportal,
             onSelectPack = { pack ->
                 val next = settings.copy(
                     subscriptionUrls = (settings.subscriptionUrls + pack.url).distinct(),
@@ -233,6 +225,15 @@ fun DesktopGfVpnSettingsScreen(
                 callbacks.onSave(next)
             },
             onPending = { pendingPublicSource = it },
+        )
+        gfVpnServerItems(
+            selection = GfVpnNodeSelector.canonicalSelection(nodes, settings.selection),
+            nodes = nodes,
+            emptyTextKey = if (configured) "desktop_gfvpn_load_source" else "desktop_gfvpn_add_source",
+            latencies = latencies,
+            enabled = editingEnabled,
+            onSelect = callbacks.onSelect,
+            onMeasure = callbacks.onMeasure,
         )
         gfVpnSourceEditorItems(
             GfVpnSourceEditorState(
@@ -397,6 +398,16 @@ private fun LazyListScope.gfVpnPublicItems(
     val publicSourceOnly = settings.backendSpec.isBlank() &&
         (existingSources.isEmpty() || existingSources == listOf(GfVpnPublicSource.URL))
     item("sources") { Text(desktopString("desktop_gfvpn_sources"), style = MaterialTheme.typography.titleMedium) }
+    item("public-source") {
+        GfVpnCyberportalCard(
+            russian = russian,
+            enabled = enabled && !loading && onLoadPacks != null,
+            loading = loading,
+            packs = packs.filterNot { it.url in settings.subscriptionUrls },
+            onLoad = { onLoadPacks?.invoke() },
+            onSelectPack = onSelectPack,
+        )
+    }
     item("public-subscription") {
         GfVpnPublicSubscriptionCard(
             russian = russian,
@@ -411,16 +422,6 @@ private fun LazyListScope.gfVpnPublicItems(
                     callbacks.onSave(next)
                 }
             },
-        )
-    }
-    item("public-source") {
-        GfVpnCyberportalCard(
-            russian = russian,
-            enabled = enabled && !loading && onLoadPacks != null,
-            loading = loading,
-            packs = packs.filterNot { it.url in settings.subscriptionUrls },
-            onLoad = { onLoadPacks?.invoke() },
-            onSelectPack = onSelectPack,
         )
     }
 }

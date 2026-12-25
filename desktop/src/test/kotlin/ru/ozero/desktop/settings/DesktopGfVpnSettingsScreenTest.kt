@@ -86,12 +86,20 @@ class DesktopGfVpnSettingsScreenTest {
 
     @Test
     fun emptyCatalogExplainsSetupAndDisablesConnectAndRefresh() = runComposeUiTest {
-        setContent { Screen(GfVpnV2Settings(), emptyList()) }
+        var catalogueRequests = 0
+        setContent {
+            Screen(GfVpnV2Settings(), emptyList(), onLoadCyberportalPacks = { catalogueRequests++ })
+        }
         onAllNodesWithText("gfVPN").assertCountEquals(1)
         gfVpnText("Добавьте ссылку на сервер или подписку.").assertIsDisplayed()
         gfVpnText("Подключить gfVPN").assertIsNotEnabled()
         gfVpnText("Обновить подписки").assertIsNotEnabled()
         gfVpnText("Сохранить").assertIsNotEnabled()
+        gfVpnNodeTag("gfvpn-load-cyberportal-catalog").performClick()
+        onNodeWithText("Сторонний каталог Cyberportal. Сайт увидит ваш IP", substring = true).assertIsDisplayed()
+        assertEquals(0, catalogueRequests)
+        onNodeWithTag("gfvpn-cyberportal-consent-confirm").performClick()
+        assertEquals(1, catalogueRequests)
     }
 
     @Test
