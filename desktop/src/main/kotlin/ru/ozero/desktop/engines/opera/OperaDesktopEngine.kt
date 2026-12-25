@@ -229,24 +229,25 @@ class OperaDesktopEngine internal constructor(
             if (!process.isAlive) {
                 throw IllegalStateException("Opera process exited before SOCKS readiness")
             }
-            try {
-                if (runtime.isSocks5Ready(port)) {
-                    if (runtime.nanoTime() >= deadline) break
-                    check(process.isAlive) { "Opera process exited during SOCKS readiness" }
-                    return
-                }
-                lastError = IllegalStateException("Opera SOCKS5 no-auth negotiation failed")
-            } catch (interrupted: InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw interrupted
-            } catch (error: Exception) {
-                lastError = error
-            }
+            lastError = probeSocks(port)
             val remaining = deadline - runtime.nanoTime()
             if (remaining <= 0) break
+            if (lastError == null) {
+                check(process.isAlive) { "Opera process exited during SOCKS readiness" }
+                return
+            }
             runtime.sleep(TimeUnit.NANOSECONDS.toMillis(remaining).coerceIn(1L, 100L))
         }
         throw IllegalStateException("Timed out waiting for Opera SOCKS5 listener", lastError)
+    }
+
+    private fun probeSocks(port: Int): Exception? = try {
+        if (runtime.isSocks5Ready(port)) null else IllegalStateException("Opera SOCKS5 no-auth negotiation failed")
+    } catch (interrupted: InterruptedException) {
+        Thread.currentThread().interrupt()
+        throw interrupted
+    } catch (error: Exception) {
+        error
     }
 
     private fun cleanup(serverCsv: Path?, workDir: Path) {

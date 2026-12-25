@@ -1814,11 +1814,8 @@ internal fun configureAuthAgentDisplay(
         java.awt.Window.getWindows().any { it.isShowing && it.toolkit.javaClass.name == "sun.awt.X11.XToolkit" }
     },
 ) {
-    if ("GDK_BACKEND" !in environment &&
-        !environment["WAYLAND_DISPLAY"].isNullOrBlank() &&
-        !environment["DISPLAY"].isNullOrBlank() &&
-        usesX11()
-    ) {
+    if ("GDK_BACKEND" in environment || environment["WAYLAND_DISPLAY"].isNullOrBlank()) return
+    if (!environment["DISPLAY"].isNullOrBlank() && usesX11()) {
         environment["GDK_BACKEND"] = "x11,wayland"
     }
 }

@@ -36,7 +36,8 @@ internal fun removedDesktopEngine(id: String?): Boolean =
     LegacyEngineMigration.isRemoved(id) || id?.trim()?.uppercase().orEmpty() in DESKTOP_UNAVAILABLE_ENGINE_IDS
 
 internal fun removedDesktopSelection(manual: String?, last: String?, priority: String?): Boolean =
-    removedDesktopEngine(manual) || removedDesktopEngine(last) ||
+    removedDesktopEngine(manual) ||
+        removedDesktopEngine(last) ||
         (manual.isNullOrBlank() && priority?.split(',')?.all(::removedDesktopEngine) == true)
 
 // A portable saved preference is not evidence that this installation can run its engine.
