@@ -27,6 +27,18 @@ class LinuxPackageUiSmokeContractTest(unittest.TestCase):
         self.assertIn('error("Installed-package checks are only available in acceptance builds")',
                       release.read_text(encoding="utf-8"))
 
+    def test_gfvpn_stages_pinned_license_before_package_verification_without_an_extra_download(self):
+        import hashlib
+        build = BUILD.read_text(encoding="utf-8")
+        license_data = (ROOT / "desktop/third-party/hysteria-LICENSE.md").read_bytes()
+        digest = "b279cfdac4db4b077f0660b5d8156d50a8bc7bd410036dc356499af43c4e84f5"
+        self.assertEqual(digest, hashlib.sha256(license_data).hexdigest())
+        self.assertIn(f'check(digest == "{digest}")', build)
+        self.assertIn('output.resolve("HYSTERIA-LICENSE.md").writeBytes(licenseBytes)', build)
+        self.assertNotIn('"https://raw.githubusercontent.com/apernet/hysteria/', build)
+        verification = build.split("val verifyDesktopRuntimeResources by tasks.registering {", 1)[1].split("doLast", 1)[0]
+        self.assertIn("dependsOn(stageGfVpnRuntimes)", verification)
+
     def test_packaged_runtime_includes_http_client_for_gfvpn_startup(self):
         distributions = BUILD.read_text(encoding="utf-8").split("nativeDistributions {", 1)[1]
         shared_settings = distributions.split("linux {", 1)[0].split("windows {", 1)[0]

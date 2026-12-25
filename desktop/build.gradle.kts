@@ -1,5 +1,7 @@
 import java.math.BigDecimal
 import java.nio.file.Files
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.zip.ZipFile
 import org.gradle.testing.jacoco.tasks.JacocoCoverageVerification
 import org.gradle.testing.jacoco.tasks.JacocoReport
@@ -298,11 +300,6 @@ val gfVpnLinuxRuntimeDownloads = listOf(
         "fc25edff9948708cb00a4ff01f3bccde677660aca050133bb1ad46c6860362d2",
         "hysteria-linux-amd64",
     ),
-    GfVpnRuntimeDownload(
-        "https://raw.githubusercontent.com/apernet/hysteria/app/v2.14.0/LICENSE.md",
-        "b279cfdac4db4b077f0660b5d8156d50a8bc7bd410036dc356499af43c4e84f5",
-        "hysteria-LICENSE.md",
-    ),
 )
 val gfVpnWindowsRuntimeDownloads = listOf(
     GfVpnRuntimeDownload(
@@ -314,11 +311,6 @@ val gfVpnWindowsRuntimeDownloads = listOf(
         "https://github.com/apernet/hysteria/releases/download/app/v2.14.0/hysteria-windows-amd64.exe",
         "6ee18e99f826670a249ad20400c536900cb6fb5369237e30768df9032ac92d80",
         "hysteria-windows-amd64.exe",
-    ),
-    GfVpnRuntimeDownload(
-        "https://raw.githubusercontent.com/apernet/hysteria/app/v2.14.0/LICENSE.md",
-        "b279cfdac4db4b077f0660b5d8156d50a8bc7bd410036dc356499af43c4e84f5",
-        "hysteria-LICENSE.md",
     ),
 )
 val isWindowsBuild = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
@@ -334,10 +326,18 @@ val stageGfVpnRuntimes by tasks.registering {
     val downloads = gfVpnRuntimeDownloads
     val output = gfVpnRuntimeOutput
     val cache = gfVpnRuntimeCache
+    // https://raw.githubusercontent.com/apernet/hysteria/app/v2.14.0/LICENSE.md
+    val license = layout.projectDirectory.file("third-party/hysteria-LICENSE.md").asFile
+    inputs.file(license)
     onlyIf { isWindowsBuild || isLinuxBuild }
     inputs.property("gfVpnRuntimeDownloads", downloads.joinToString { it.url + "@" + it.sha256 })
     outputs.dir(output)
     doLast {
+        val licenseBytes = license.readBytes()
+        val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(licenseBytes))
+        check(digest == "b279cfdac4db4b077f0660b5d8156d50a8bc7bd410036dc356499af43c4e84f5") {
+            "Hysteria v2.14.0 license SHA-256 mismatch"
+        }
         cache.mkdirs()
         val verified = downloads.associate { download ->
             val target = cache.resolve(download.fileName)
@@ -359,7 +359,7 @@ val stageGfVpnRuntimes by tasks.registering {
         val hysteriaSource = if (isWindowsBuild) "hysteria-windows-amd64.exe" else "hysteria-linux-amd64"
         val hysteriaName = if (isWindowsBuild) "hysteria.exe" else "hysteria"
         verified.getValue(hysteriaSource).copyTo(output.resolve(hysteriaName), overwrite = true)
-        verified.getValue("hysteria-LICENSE.md").copyTo(output.resolve("HYSTERIA-LICENSE.md"), overwrite = true)
+        output.resolve("HYSTERIA-LICENSE.md").writeBytes(licenseBytes)
         if (isLinuxBuild) {
             listOf(xrayName, hysteriaName).forEach { check(output.resolve(it).setExecutable(true, true)) }
         }
@@ -448,6 +448,7 @@ val desktopRuntimeFiles = when {
 }
 
 val verifyDesktopRuntimeResources by tasks.registering {
+    dependsOn(stageGfVpnRuntimes)
     doLast {
         check(desktopRuntimeFiles.isNotEmpty()) {
             "Desktop VPN packages are supported on Windows x64 and Linux x64 only."

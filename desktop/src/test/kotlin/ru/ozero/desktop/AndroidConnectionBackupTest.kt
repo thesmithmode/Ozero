@@ -215,7 +215,8 @@ internal class AndroidConnectionBackupTest {
 
     @Test
     fun `routing only Android backup transfers v3 policy and survives desktop archive`() {
-        val policy = RoutingPresets.russia()
+        val policy = RoutingPresets.russiaForAndroid()
+        assertTrue(policy.groups.all { it.sources.processNames.isEmpty() })
         val bytes = portableAndroidBackup { fixture ->
             fixture.copy(
                 settings = androidBackupSettings.copy(

@@ -75,14 +75,16 @@ class DesktopAppGfVpnSelectionTest {
                 mainClock.autoAdvance = false
                 val state = fixture.contentState()
                 setContent {
-                    ru.ozero.desktop.settings.DesktopServersScreen(
-                        selectedServerId = state.selectedDesktopServerId,
-                        savedServerId = state.savedDesktopServerId,
-                        preferencesError = state.desktopServerSelectionError,
-                        onServerSelect = { state.selectedDesktopServerId = it },
-                        onSaveSelection = state.saveDesktopServerSelection,
-                        onClearSelection = state.clearDesktopServerSelection,
-                    )
+                    OzeroDesktopTheme {
+                        ru.ozero.desktop.settings.DesktopServersScreen(
+                            selectedServerId = state.selectedDesktopServerId,
+                            savedServerId = state.savedDesktopServerId,
+                            preferencesError = state.desktopServerSelectionError,
+                            onServerSelect = { state.selectedDesktopServerId = it },
+                            onSaveSelection = state.saveDesktopServerSelection,
+                            onClearSelection = state.clearDesktopServerSelection,
+                        )
+                    }
                 }
                 settle()
                 onAllNodesWithText(savedOption.label).assertCountEquals(2)
@@ -106,7 +108,9 @@ class DesktopAppGfVpnSelectionTest {
                     java.nio.file.Files.writeString(path.resolve("blocker"), "occupied")
                     onNodeWithText("Очистить выбор").performSemanticsAction(SemanticsActions.OnClick)
                     settle()
-                    onNodeWithText("Не удалось очистить выбор сервера в настройках ПК.").assertIsDisplayed()
+                    val message = "Не удалось очистить выбор сервера в настройках ПК."
+                    assertEquals(message, state.desktopServerSelectionError)
+                    onNodeWithText(message).assertIsDisplayed()
                     onNodeWithTag(DESKTOP_GFVPN_SERVER_SELECTOR_TEST_TAG).assertTextContains(draftOption.label)
                 } finally {
                     java.nio.file.Files.deleteIfExists(path.resolve("blocker"))
@@ -130,14 +134,16 @@ class DesktopAppGfVpnSelectionTest {
                 mainClock.autoAdvance = false
                 val state = fixture.contentState()
                 setContent {
-                    ru.ozero.desktop.settings.DesktopServersScreen(
-                        selectedServerId = state.selectedDesktopServerId,
-                        savedServerId = state.savedDesktopServerId,
-                        preferencesError = state.desktopServerSelectionError,
-                        onServerSelect = { state.selectedDesktopServerId = it },
-                        onSaveSelection = state.saveDesktopServerSelection,
-                        onClearSelection = state.clearDesktopServerSelection,
-                    )
+                    OzeroDesktopTheme {
+                        ru.ozero.desktop.settings.DesktopServersScreen(
+                            selectedServerId = state.selectedDesktopServerId,
+                            savedServerId = state.savedDesktopServerId,
+                            preferencesError = state.desktopServerSelectionError,
+                            onServerSelect = { state.selectedDesktopServerId = it },
+                            onSaveSelection = state.saveDesktopServerSelection,
+                            onClearSelection = state.clearDesktopServerSelection,
+                        )
+                    }
                 }
                 settle()
                 onNodeWithText("Выберите сервер").assertIsDisplayed()
