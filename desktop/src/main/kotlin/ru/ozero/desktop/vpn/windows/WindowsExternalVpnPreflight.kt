@@ -127,12 +127,17 @@ internal object WindowsExternalVpnPreflight {
     }
 
     private fun isTailscaleIpv4Prefix(bytes: ByteArray, bits: Int, family: Int): Boolean =
-        family == 4 && bytes.size == 4 && bits >= 10 &&
-            (bytes[0].toInt() and 0xFF) == 100 && (bytes[1].toInt() and 0xFF) in 64..127
+        family == 4
+            && bytes.size == 4
+            && bits >= 10
+            && (bytes[0].toInt() and 0xFF) == 100
+            && (bytes[1].toInt() and 0xFF) in 64..127
 
     private fun isTailscaleIpv6Prefix(bytes: ByteArray, bits: Int, family: Int): Boolean =
-        family == 6 && bytes.size == 16 && bits >= 48 &&
-            bytes.take(6).map { it.toInt() and 0xFF } == listOf(0xFD, 0x7A, 0x11, 0x5C, 0xA1, 0xE0)
+        family == 6
+            && bytes.size == 16
+            && bits >= 48
+            && bytes.take(6).map { it.toInt() and 0xFF } == listOf(0xFD, 0x7A, 0x11, 0x5C, 0xA1, 0xE0)
 
     private fun String.checkedLabel(): String {
         require(isNotBlank() && length <= MAX_LABEL && none { it.isISOControl() }) { "Invalid adapter identity" }

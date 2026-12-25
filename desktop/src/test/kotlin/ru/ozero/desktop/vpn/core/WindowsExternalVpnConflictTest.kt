@@ -116,7 +116,10 @@ class WindowsExternalVpnConflictTest {
         val handover = KaringHandover(
             linuxPreflight = null,
             snapshot = { setOf(current) },
-            send = { commands++; true },
+            send = {
+                commands++
+                true
+            },
             windows = { true },
             windowsOwnerVerified = { current == original },
             windowsExternalProbe = { setOf(current) },
@@ -138,7 +141,10 @@ class WindowsExternalVpnConflictTest {
         val handover = KaringHandover(
             linuxPreflight = null,
             snapshot = { if (active) setOf(route) else emptySet() },
-            send = { commands++; true },
+            send = {
+                commands++
+                true
+            },
             windows = { true },
             windowsExternalProbe = { if (active) setOf(route) else emptySet() },
         )
