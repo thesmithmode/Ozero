@@ -8,8 +8,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.engines.tgwss.UnderlayHandshakeFixture
-import ru.ozero.desktop.engines.tgwss.UnderlayHandshakeFixture.Phase
+import ru.ozero.desktop.engines.warp.UnderlayHandshakeFixture
+import ru.ozero.desktop.engines.warp.UnderlayHandshakeFixture.Phase
 
 class LinuxTelegramSessionHandshakeTest {
     private fun exchange(

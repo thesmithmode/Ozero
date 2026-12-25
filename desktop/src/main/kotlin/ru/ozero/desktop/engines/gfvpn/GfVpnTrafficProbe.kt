@@ -13,7 +13,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import org.json.JSONTokener
-import ru.ozero.desktop.engines.tgwss.WarpSocksSocketFactory
+import ru.ozero.desktop.engines.warp.WarpSocksSocketFactory
 import ru.ozero.desktop.vpn.core.DesktopInternetVerifier
 import ru.ozero.desktop.vpn.core.SocksCredentials
 

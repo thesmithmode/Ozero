@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.engines.tgwss.TelegramDestination
+import ru.ozero.desktop.engines.warp.LegacyWarpRoutes
 import ru.ozero.desktop.vpn.routing.UpstreamRoute
 
 class WindowsWarpTelegramSocketConnectorTest {
@@ -41,7 +41,7 @@ class WindowsWarpTelegramSocketConnectorTest {
     @Test
     fun `production connector rejects destinations outside scoped IPv4 TCP 443 allowlist`() {
         val connector = WindowsWarpTelegramSocketConnector("missing-warp-interface")
-        val telegramIpv4 = TelegramDestination.underlayAddresses()
+        val telegramIpv4 = LegacyWarpRoutes.underlayAddresses()
             .first { !it.contains(':') }
         val rejectedTargets = listOf(
             InetSocketAddress(InetAddress.getByName("203.0.113.1"), 443),

@@ -1,4 +1,4 @@
-package ru.ozero.desktop.engines.tgwss
+package ru.ozero.desktop.engines.warp
 
 import java.io.IOException
 import java.net.InetAddress
@@ -6,73 +6,10 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import javax.net.SocketFactory
 
-internal class TelegramSocketFactory(
-    private val protect: (Socket) -> Boolean,
+internal class WarpUnderlaySocketFactory(
+    private val connectTarget: (InetSocketAddress, Int) -> Socket,
 ) : SocketFactory() {
-    override fun createSocket(): Socket {
-        val socket = Socket()
-        try {
-            if (!protect(socket)) throw IOException("Outbound socket protection failed")
-            return socket
-        } catch (failure: Throwable) {
-            runCatching { socket.close() }
-            throw failure
-        }
-    }
-
-    override fun createSocket(host: String, port: Int): Socket =
-        connect(host, port, null, 0)
-
-    override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
-        connect(host, port, InetSocketAddress(localHost, localPort), localPort)
-
-    override fun createSocket(host: InetAddress, port: Int): Socket =
-        connect(host, port, null, 0)
-
-    override fun createSocket(host: InetAddress, port: Int, localHost: InetAddress, localPort: Int): Socket =
-        connect(host, port, InetSocketAddress(localHost, localPort), localPort)
-
-    private fun connect(
-        host: String,
-        port: Int,
-        localAddress: InetSocketAddress?,
-        localPort: Int,
-    ): Socket = connectSocket(localAddress, localPort) { socket ->
-        socket.connect(InetSocketAddress(host, port))
-    }
-
-    private fun connect(
-        host: InetAddress,
-        port: Int,
-        localAddress: InetSocketAddress?,
-        localPort: Int,
-    ): Socket = connectSocket(localAddress, localPort) { socket ->
-        socket.connect(InetSocketAddress(host, port))
-    }
-
-    private fun connectSocket(
-        localAddress: InetSocketAddress?,
-        localPort: Int,
-        connect: (Socket) -> Unit,
-    ): Socket {
-        val socket = createSocket()
-        try {
-            if (localAddress != null || localPort != 0) {
-                socket.bind(localAddress ?: InetSocketAddress(localPort))
-            }
-            connect(socket)
-            return socket
-        } catch (failure: Throwable) {
-            runCatching { socket.close() }
-            throw failure
-        }
-    }
-}
-
-internal class TelegramUnderlaySocketFactory(
-    private val connectTelegram: (InetSocketAddress, Int) -> Socket,
-) : SocketFactory() {
-    override fun createSocket(): Socket = TelegramUnderlaySocket(connectTelegram)
+    override fun createSocket(): Socket = WarpUnderlaySocket(connectTarget)
 
     override fun createSocket(host: String, port: Int): Socket = connectSocket(InetSocketAddress(host, port))
 
@@ -90,7 +27,7 @@ internal class TelegramUnderlaySocketFactory(
         localPort: Int,
     ): Socket {
         if (localPort != 0 || !localHost.isAnyLocalAddress) {
-            throw IOException("TGWSS underlay sockets do not support caller-selected local bindings")
+            throw IOException("WARP relay sockets do not support caller-selected local bindings")
         }
         return connectSocket(destination)
     }
@@ -105,7 +42,7 @@ internal class TelegramUnderlaySocketFactory(
     }
 }
 
-private class TelegramUnderlaySocket(
+private class WarpUnderlaySocket(
     private val connector: (InetSocketAddress, Int) -> Socket,
 ) : Socket() {
     @Volatile
@@ -120,10 +57,10 @@ private class TelegramUnderlaySocket(
 
     override fun connect(endpoint: java.net.SocketAddress?, timeout: Int) {
         synchronized(this) {
-            if (delegate != null || closed) throw IOException("TGWSS underlay socket cannot be reconnected")
+            if (delegate != null || closed) throw IOException("WARP relay socket cannot be reconnected")
         }
         if (endpoint !is InetSocketAddress || endpoint.isUnresolved) {
-            throw IOException("TGWSS underlay requires a resolved socket destination")
+            throw IOException("WARP relay requires a resolved socket destination")
         }
         val connectedSocket = connector(endpoint, timeout)
         try {
@@ -131,7 +68,7 @@ private class TelegramUnderlaySocket(
             connectedSocket.tcpNoDelay = tcpNoDelay
             connectedSocket.keepAlive = keepAlive
             synchronized(this) {
-                if (delegate != null || closed) throw IOException("TGWSS underlay socket closed during connect")
+                if (delegate != null || closed) throw IOException("WARP relay socket closed during connect")
                 delegate = connectedSocket
             }
         } catch (failure: Throwable) {
@@ -141,7 +78,7 @@ private class TelegramUnderlaySocket(
     }
 
     override fun bind(endpoint: java.net.SocketAddress?) {
-        if (endpoint != null) throw IOException("TGWSS underlay sockets do not support caller-selected local bindings")
+        if (endpoint != null) throw IOException("WARP relay sockets do not support caller-selected local bindings")
     }
 
     override fun getInputStream() = connectedSocket().getInputStream()
@@ -207,5 +144,5 @@ private class TelegramUnderlaySocket(
 
     override fun getChannel(): java.nio.channels.SocketChannel? = delegate?.channel
 
-    private fun connectedSocket(): Socket = delegate ?: throw IOException("TGWSS underlay socket is not connected")
+    private fun connectedSocket(): Socket = delegate ?: throw IOException("WARP relay socket is not connected")
 }

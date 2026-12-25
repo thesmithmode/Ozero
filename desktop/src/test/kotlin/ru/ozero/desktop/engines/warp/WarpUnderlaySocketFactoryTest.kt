@@ -1,4 +1,4 @@
-package ru.ozero.desktop.engines.tgwss
+package ru.ozero.desktop.engines.warp
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
-class TelegramUnderlaySocketFactoryTest {
+class WarpUnderlaySocketFactoryTest {
     @Test
     fun `delegates a resolved endpoint and applies options set before connect`() {
         val destination =
@@ -22,7 +22,7 @@ class TelegramUnderlaySocketFactoryTest {
         val delegate = RecordingSocket()
         var observedDestination: InetSocketAddress? = null
         var observedTimeout = -1
-        val factory = TelegramUnderlaySocketFactory { address, timeout ->
+        val factory = WarpUnderlaySocketFactory { address, timeout ->
             observedDestination = address
             observedTimeout = timeout
             delegate
@@ -49,7 +49,7 @@ class TelegramUnderlaySocketFactoryTest {
     @Test
     fun `rejects unresolved destinations and caller selected local bindings`() {
         var invoked = false
-        val factory = TelegramUnderlaySocketFactory { _, _ ->
+        val factory = WarpUnderlaySocketFactory { _, _ ->
             invoked = true
             RecordingSocket()
         }
@@ -74,7 +74,7 @@ class TelegramUnderlaySocketFactoryTest {
     @Test
     fun `closes a connected delegate if applying pending options fails`() {
         val delegate = RecordingSocket(failSettingTimeout = true)
-        val factory = TelegramUnderlaySocketFactory { _, _ -> delegate }
+        val factory = WarpUnderlaySocketFactory { _, _ -> delegate }
 
         assertThrows(IOException::class.java) {
             factory.createSocket("149.154.175.50", 443)

@@ -6,8 +6,8 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Socket
-import ru.ozero.desktop.engines.tgwss.isTelegramWssWarpTarget
-import ru.ozero.desktop.engines.tgwss.isTelegramWssWarpTargetAddress
+import ru.ozero.desktop.engines.warp.isScopedWarpTarget
+import ru.ozero.desktop.engines.warp.isScopedWarpTargetAddress
 import ru.ozero.desktop.engines.warp.WarpTargetSocketConnection
 import ru.ozero.desktop.engines.warp.WarpTargetSocketConnector
 import ru.ozero.desktop.vpn.routing.WindowsRouteConfigurator
@@ -23,7 +23,7 @@ internal fun requireWindowsWarpTelegramRouteSelection(
         "WARP Telegram route interface is invalid"
     }
     val endpoint = ru.ozero.desktop.vpn.routing.RouteInputs.ip(endpointAddress)
-    require(endpoint.family == 4 && isTelegramWssWarpTargetAddress(endpoint.literal, 443)) {
+    require(endpoint.family == 4 && isScopedWarpTargetAddress(endpoint.literal, 443)) {
         "WARP scoped route endpoint is outside the allowlist"
     }
     require(
@@ -53,7 +53,7 @@ internal class WindowsWarpTelegramSocketConnector(
     override fun connect(target: InetSocketAddress, timeoutMillis: Int): WarpTargetSocketConnection {
         val remote = target.address ?: throw IOException("WARP Telegram target must be resolved")
         val remoteAddress = remote.hostAddress.substringBefore('%')
-        if (remote !is Inet4Address || !isTelegramWssWarpTarget(target)) {
+        if (remote !is Inet4Address || !isScopedWarpTarget(target)) {
             throw IOException("WARP socket connector only permits allowlisted scoped IPv4 TCP/443")
         }
 

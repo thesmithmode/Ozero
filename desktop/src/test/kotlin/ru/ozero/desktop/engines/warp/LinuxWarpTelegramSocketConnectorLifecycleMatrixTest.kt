@@ -12,7 +12,6 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.engines.tgwss.TelegramDestination
 
 class LinuxWarpTelegramSocketConnectorLifecycleMatrixTest {
     @Test
@@ -28,7 +27,7 @@ class LinuxWarpTelegramSocketConnectorLifecycleMatrixTest {
             closeSession = { sessionCloseCalls++ },
         )
 
-        TelegramDestination.underlayAddresses().forEach { ip ->
+        LegacyWarpRoutes.underlayAddresses().forEach { ip ->
             val target = InetSocketAddress(InetAddress.getByName(ip), 443)
             val connection = connector.connect(target, 1_234)
             assertEquals(target, connection.target)
@@ -37,8 +36,8 @@ class LinuxWarpTelegramSocketConnectorLifecycleMatrixTest {
             assertTrue(created.last().isClosed)
         }
 
-        assertEquals(TelegramDestination.underlayAddresses().size, calls.size)
-        assertEquals(TelegramDestination.underlayAddresses(), calls.map { it.address.hostAddress })
+        assertEquals(LegacyWarpRoutes.underlayAddresses().size, calls.size)
+        assertEquals(LegacyWarpRoutes.underlayAddresses(), calls.map { it.address.hostAddress })
         assertEquals(0, sessionCloseCalls)
         connector.close()
         assertEquals(1, sessionCloseCalls)

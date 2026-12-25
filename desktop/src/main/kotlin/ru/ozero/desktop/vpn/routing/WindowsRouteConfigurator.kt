@@ -12,7 +12,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
 import ru.ozero.desktop.DesktopIoExecutors
-import ru.ozero.desktop.engines.tgwss.isTelegramWssWarpTargetAddress
+import ru.ozero.desktop.engines.warp.isScopedWarpTargetAddress
 import ru.ozero.desktop.vpn.windows.JnaWindowsLibrary
 import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 import ru.ozero.desktop.vpn.windows.WindowsLibraryCalls
@@ -130,7 +130,7 @@ class WindowsRouteConfigurator internal constructor(
         val endpoint = RouteInputs.ip(endpointAddress)
         require(
             endpoint.family == 4 &&
-                isTelegramWssWarpTargetAddress(endpoint.literal, 443)
+                isScopedWarpTargetAddress(endpoint.literal, 443)
         ) { "WARP scoped route verification requires an allowlisted IPv4 endpoint" }
         return backendFactory().findRoute(interfaceName, endpoint.literal).also { selected ->
             ru.ozero.desktop.vpn.windows.requireWindowsWarpTelegramRouteSelection(

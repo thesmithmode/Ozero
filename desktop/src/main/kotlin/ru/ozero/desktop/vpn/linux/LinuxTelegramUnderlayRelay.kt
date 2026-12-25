@@ -11,16 +11,16 @@ import java.nio.ByteOrder
 import java.nio.channels.DatagramChannel
 import java.net.StandardProtocolFamily
 import java.util.Base64
-import ru.ozero.desktop.engines.tgwss.WarpSocksSocketFactory
+import ru.ozero.desktop.engines.warp.WarpSocksSocketFactory
 import ru.ozero.desktop.engines.warp.WarpScopedDatagramAssociation
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 import javax.net.SocketFactory
 import org.json.JSONObject
-import ru.ozero.desktop.engines.tgwss.TelegramDestination
-import ru.ozero.desktop.engines.tgwss.TelegramUnderlaySocketFactory
-import ru.ozero.desktop.engines.tgwss.isTelegramWssWarpDnsTarget
-import ru.ozero.desktop.engines.tgwss.isTelegramWssWarpTarget
+import ru.ozero.desktop.engines.warp.LegacyWarpRoutes
+import ru.ozero.desktop.engines.warp.WarpUnderlaySocketFactory
+import ru.ozero.desktop.engines.warp.isScopedWarpDnsTarget
+import ru.ozero.desktop.engines.warp.isScopedWarpTarget
 
 private fun InputStream.readExact(size: Int): ByteArray {
     val result = ByteArray(size)
@@ -160,12 +160,12 @@ class LinuxTelegramUnderlayRelay internal constructor(
             require(secret.size == TOKEN_SIZE)
         }
 
-        fun socketFactory(): SocketFactory = TelegramUnderlaySocketFactory { target, timeout ->
+        fun socketFactory(): SocketFactory = WarpUnderlaySocketFactory { target, timeout ->
             connectTelegram(target, timeout)
         }
 
         internal fun connectWarpTarget(target: InetSocketAddress, timeoutMillis: Int): Socket {
-            if (!isTelegramWssWarpTarget(target)) {
+            if (!isScopedWarpTarget(target)) {
                 throw IOException("WARP socket connector only permits allowlisted IPv4 TCP/443")
             }
             return connectTelegram(target, timeoutMillis, warpEgress = true)
@@ -179,8 +179,8 @@ class LinuxTelegramUnderlayRelay internal constructor(
             val address = destination.address
                 ?: throw IOException("TGWSS underlay requires an already resolved destination")
             require(
-                TelegramDestination.resolve(address.hostAddress, destination.port) != null ||
-                    (warpEgress && isTelegramWssWarpDnsTarget(destination)),
+                LegacyWarpRoutes.allows(address.hostAddress, destination.port) ||
+                    (warpEgress && isScopedWarpDnsTarget(destination)),
             ) {
                 "TGWSS underlay destination is not an allowed Telegram endpoint"
             }

@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONObject
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
-import ru.ozero.desktop.engines.tgwss.WarpSocksSocketFactory
+import ru.ozero.desktop.engines.warp.WarpSocksSocketFactory
 import ru.ozero.desktop.vpn.core.SocksCredentials
 import ru.ozero.enginesingbox.RoutedProbeCancellation
 import ru.ozero.enginesingbox.RoutedProbeResult

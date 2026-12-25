@@ -14,7 +14,7 @@ import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.singbox.createDesktopSingboxAutomaticPlan
-import ru.ozero.desktop.engines.tgwss.WarpSocksSocketFactory
+import ru.ozero.desktop.engines.warp.WarpSocksSocketFactory
 import ru.ozero.desktop.settings.DesktopGfVpnStartPlan
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup

@@ -3,13 +3,13 @@ package ru.ozero.desktop.vpn.windows
 import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.engines.tgwss.TelegramDestination
+import ru.ozero.desktop.engines.warp.LegacyWarpRoutes
 import ru.ozero.desktop.vpn.routing.UpstreamRoute
 
 class WindowsWarpTelegramRouteSelectionMatrixTest {
     @Test
     fun `every allowlisted WARP scoped endpoint requires its exact selected host route`() {
-        TelegramDestination.underlayAddresses().forEach { endpoint ->
+        LegacyWarpRoutes.underlayAddresses().forEach { endpoint ->
             assertDoesNotThrow(
                 { requireWindowsWarpTelegramRouteSelection("ozero-warp", endpoint, selected(endpoint)) },
                 "endpoint=$endpoint",

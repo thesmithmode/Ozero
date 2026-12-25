@@ -1,4 +1,4 @@
-package ru.ozero.desktop.engines.tgwss
+package ru.ozero.desktop.engines.warp
 
 import java.io.IOException
 import java.net.InetAddress
@@ -22,7 +22,7 @@ class UnderlaySocketOwnershipTest {
 
     @Test
     fun unconnectedSocketRejectsIoAndCanBeClosedWithoutAcquiringADelegate() {
-        val socket = TelegramUnderlaySocketFactory { _, _ -> error("Unexpected connection") }.createSocket()
+        val socket = WarpUnderlaySocketFactory { _, _ -> error("Unexpected connection") }.createSocket()
         socket.bind(null)
         assertFalse(socket.isConnected)
         assertFalse(socket.isBound)
@@ -58,7 +58,7 @@ class UnderlaySocketOwnershipTest {
         val release = CountDownLatch(1)
         val first = Delegate()
         val second = Delegate()
-        val socket = TelegramUnderlaySocketFactory { _, timeout ->
+        val socket = WarpUnderlaySocketFactory { _, timeout ->
             if (timeout == 1) {
                 blocked.countDown()
                 check(release.await(5, TimeUnit.SECONDS))
@@ -94,7 +94,7 @@ class UnderlaySocketOwnershipTest {
     fun connectorFailureDoesNotPublishDelegateAndWildcardOverloadsForwardExactTarget() {
         val delegate = Delegate()
         val calls = mutableListOf<InetSocketAddress>()
-        val factory = TelegramUnderlaySocketFactory { address, _ ->
+        val factory = WarpUnderlaySocketFactory { address, _ ->
             calls += address
             if (calls.size == 1) throw IOException("unavailable")
             delegate
@@ -111,7 +111,7 @@ class UnderlaySocketOwnershipTest {
         assertEquals(listOf(endpoint, endpoint), calls)
         val wildcard = InetAddress.getByAddress(ByteArray(4))
         val host = InetAddress.getByName("127.0.0.1")
-        val fresh = TelegramUnderlaySocketFactory { address, _ ->
+        val fresh = WarpUnderlaySocketFactory { address, _ ->
             assertEquals(InetSocketAddress(host, 443), address)
             Delegate()
         }
@@ -124,12 +124,12 @@ class UnderlaySocketOwnershipTest {
     fun closingDuringConnectorCallbackRejectsAndReleasesUnpublishedDelegate() {
         val delegate = Delegate()
         lateinit var socket: Socket
-        socket = TelegramUnderlaySocketFactory { _, _ ->
+        socket = WarpUnderlaySocketFactory { _, _ ->
             socket.close()
             delegate
         }.createSocket()
         val failure = assertThrows(IOException::class.java) { socket.connect(endpoint) }
-        assertEquals("TGWSS underlay socket closed during connect", failure.message)
+        assertEquals("WARP relay socket closed during connect", failure.message)
         assertEquals(1, delegate.closes.get())
         assertTrue(socket.isClosed)
         assertFalse(socket.isConnected)

@@ -1,4 +1,4 @@
-package ru.ozero.desktop.engines.tgwss
+package ru.ozero.desktop.engines.warp
 
 import java.io.DataInputStream
 import java.net.InetAddress

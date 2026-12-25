@@ -35,7 +35,7 @@ import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.enginesingbox.SingboxHttp204RoutedProbe
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.startParentBoundProcess
-import ru.ozero.desktop.engines.tgwss.WarpSocksSocketFactory
+import ru.ozero.desktop.engines.warp.WarpSocksSocketFactory
 import ru.ozero.desktop.vpn.core.SocksCredentials
 
 @EnabledOnOs(OS.LINUX)

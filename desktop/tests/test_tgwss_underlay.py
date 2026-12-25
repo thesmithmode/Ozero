@@ -14,7 +14,7 @@ from unittest import mock
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
 SMOKE_PATH = Path(__file__).resolve().parent / "smoke_warp_routes.py"
-DESTINATION_PATH = Path(__file__).resolve().parents[1] / "src" / "main" / "kotlin" / "ru" / "ozero" / "desktop" / "engines" / "tgwss" / "TelegramDestination.kt"
+DESTINATION_PATH = Path(__file__).resolve().parents[1] / "src" / "main" / "kotlin" / "ru" / "ozero" / "desktop" / "engines" / "warp" / "LegacyWarpRoutes.kt"
 loader = importlib.machinery.SourceFileLoader("ozero_net_helper_tgwss", str(HELPER_PATH))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 helper = importlib.util.module_from_spec(spec)
@@ -466,7 +466,7 @@ class TgwssUnderlayTest(unittest.TestCase):
 
     def test_helper_ip_allowlist_matches_the_telegram_engine_map(self):
         source = DESTINATION_PATH.read_text(encoding="utf-8")
-        engine_addresses = set(re.findall(r'"([0-9.]+)" to TelegramDestination', source))
+        engine_addresses = set(re.findall(r'^\s+"([0-9.]+)",$', source, re.MULTILINE))
         self.assertEqual(engine_addresses, set(helper.TGWSS_SOCKS_IPS))
 
     def test_pinned_dns_is_allowed_only_for_warp_egress_on_https(self):

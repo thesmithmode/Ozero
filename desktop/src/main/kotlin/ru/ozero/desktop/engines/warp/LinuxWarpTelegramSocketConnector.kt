@@ -3,10 +3,9 @@ package ru.ozero.desktop.engines.warp
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
-import ru.ozero.desktop.engines.tgwss.isTelegramWssWarpTarget
 import ru.ozero.desktop.vpn.linux.LinuxTelegramUnderlayRelay
 
-/** Pins TGWSS WSS sockets to an exact Telegram route lease on the Linux WARP interface. */
+/** Validates a scoped socket against its existing Linux WARP route lease. */
 internal class LinuxWarpTelegramSocketConnector internal constructor(
     private val connectSocket: (InetSocketAddress, Int) -> Socket,
     private val closeSession: () -> Unit,
@@ -22,7 +21,7 @@ internal class LinuxWarpTelegramSocketConnector internal constructor(
 
     override fun connect(target: InetSocketAddress, timeoutMillis: Int): WarpTargetSocketConnection {
         if (closed) throw IOException("Linux WARP Telegram route is closed")
-        if (!isTelegramWssWarpTarget(target)) {
+        if (!isScopedWarpTarget(target)) {
             throw IOException("WARP socket connector only permits allowlisted IPv4 TCP/443")
         }
         val socket = connectSocket(target, timeoutMillis)

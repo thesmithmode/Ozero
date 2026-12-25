@@ -1,6 +1,6 @@
 package ru.ozero.desktop.vpn.routing
 
-import ru.ozero.desktop.engines.tgwss.isTelegramWssWarpTargetAddress
+import ru.ozero.desktop.engines.warp.isScopedWarpTargetAddress
 
 /** Versioned, validated route input shared by the Linux helper and Windows backend. */
 data class RoutePlan(
@@ -112,7 +112,7 @@ data class RoutePlan(
                 network.prefix == route.destinationPrefix &&
                     network.address.family == 4 &&
                     network.prefix.substringAfterLast('/').toInt() == 32 &&
-                    isTelegramWssWarpTargetAddress(network.address.literal, 443)
+                    isScopedWarpTargetAddress(network.address.literal, 443)
             ) { "WARP scoped endpoint route must be an allowlisted IPv4 /32" }
         }
         require(dnsServers.isEmpty() || externalTunnel || interfaceName == FPTN_WINDOWS_INTERFACE) {
