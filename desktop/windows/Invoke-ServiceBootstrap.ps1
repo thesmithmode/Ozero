@@ -89,8 +89,31 @@ $installedNames = @('Ozero-Service-Setup.exe', 'Invoke-ServiceBootstrap.ps1',
     'uninstall-network-service.ps1', 'NetworkServicePackage.psm1')
 $uninstallCommand = '"{0}" --uninstall' -f (Join-Path $setupRoot 'Ozero-Service-Setup.exe')
 
+function Get-RegistryAcl([string]$Path) {
+    if (-not $Path.StartsWith('HKLM:\', [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Registry ACL path is outside the local machine hive.'
+    }
+    $relative = $Path.Substring(5)
+    $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+        [Microsoft.Win32.RegistryHive]::LocalMachine,
+        [Microsoft.Win32.RegistryView]::Registry64
+    )
+    $key = $null
+    try {
+        if ($relative) {
+            $key = $base.OpenSubKey($relative, $false)
+            if ($null -eq $key) { throw "Registry key does not exist: $Path" }
+        } else {
+            $key = $base
+        }
+        return $key.GetAccessControl()
+    } finally {
+        if ($null -ne $key -and -not [object]::ReferenceEquals($key, $base)) { $key.Dispose() }
+        $base.Dispose()
+    }
+}
 function Assert-RegistrySafe([string]$Path, [switch]$Ancestor) {
-    $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
+    $acl = Get-RegistryAcl -Path $Path
     $trusted = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
     if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted) {
         throw "Registry key has an untrusted owner: $Path"

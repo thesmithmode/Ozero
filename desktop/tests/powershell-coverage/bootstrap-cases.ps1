@@ -32,6 +32,10 @@ function Get-Acl {
     $acl | Add-Member ScriptMethod GetOwner { [pscustomobject]@{ Value = $global:owner } }
     return $acl
 }
+function Get-RegistryAcl {
+    param($Path)
+    Get-Acl -LiteralPath $Path
+}
 function New-TestRule([string]$Sid, [int]$Rights, [bool]$InheritOnly = $false) {
     $identity = [pscustomobject]@{ Value = $Sid }
     [pscustomobject]@{
