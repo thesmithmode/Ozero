@@ -84,6 +84,56 @@ class DesktopGfVpnControllerTest {
     )
 
     @Test
+    fun `public list node addresses are restricted even after DNS resolution`() {
+        val url = ru.ozero.desktop.engines.gfvpn.GfVpnPublicSource.URL
+        val link = "trojan://test@node.example:443#Public"
+        val settings = GfVpnV2Settings(
+            subscriptionUrls = listOf(url),
+            cachedLinks = listOf(GfVpnCachedLink(link, "sub:" + url)),
+        )
+        val safe = publicSourceSafeAddresses(
+            settings,
+            mapOf(
+                "node.example" to listOf(
+                    "127.0.0.1", "10.0.0.1", "255.255.255.255", "192.0.2.1", "::1", "fd00::1", "2001:db8::1", "8.8.8.8",
+                ),
+                "manual.example" to listOf("127.0.0.1"),
+            )
+        )
+        assertEquals(listOf("8.8.8.8"), safe.getValue("node.example"))
+        assertEquals(listOf("127.0.0.1"), safe.getValue("manual.example"))
+        val localOnly = publicSourceSafeAddresses(settings, mapOf("node.example" to listOf("127.0.0.1")))
+        assertFalse(localOnly.containsKey("node.example"))
+    }
+
+    @Test
+    fun publicNodesNeverProbeOrAddPrivateAddressesToTheStartPlan() {
+        val url = ru.ozero.desktop.engines.gfvpn.GfVpnPublicSource.URL
+        val entries = listOf("bad.example", "good.example").map { host ->
+            GfVpnCachedLink("trojan://test@$host:443?security=tls#$host", "sub:" + url)
+        }
+        val settings = GfVpnV2Settings(subscriptionUrls = listOf(url), cachedLinks = entries, lastRefreshMs = 1)
+        val probed = mutableListOf<String>()
+        val addresses: (List<String>) -> Map<String, List<String>> = { hosts ->
+            hosts.associateWith { host -> if (host == "bad.example") listOf("127.0.0.1") else listOf("8.8.8.8") }
+        }
+        val controller = DesktopGfVpnController(
+            store = DesktopGfVpnSettingsStore(dir.resolve("gfvpn-public.json")),
+            runtime = { runtime("Linux") },
+            probe = GfVpnLatencyProbe { node ->
+                probed += node.host
+                1
+            },
+            resolveDual = addresses,
+            resolveIpv4 = addresses,
+        )
+        controller.measure(settings)
+        assertEquals(listOf("8.8.8.8"), probed)
+        val plan = controller.prepareStart(settings).getOrThrow()
+        assertEquals(listOf("8.8.8.8"), plan.upstreamHosts)
+    }
+
+    @Test
     fun savesLoadsRefreshesAndPersistsCachedSubscriptionNodes() {
         val controller = controller()
         assertEquals(GfVpnV2Settings(), controller.load().getOrThrow())

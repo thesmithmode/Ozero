@@ -143,12 +143,15 @@ class GfVpnTrafficProbeTest {
                 )
                 val trust = GfVpnTrafficProbe.TestTrust(tls.client.socketFactory, tls.manager)
                 server.enqueue(MockResponse().setBody("ip=8.8.8.8\nts=1700000000\ncolo=AMS\n"))
-                assertTrue(GfVpnTrafficProbe.verify(proxy.port, SocksCredentials("user", "password"), listOf(target), trust))
+                assertTrue(
+                    GfVpnTrafficProbe.verify(proxy.port, SocksCredentials("user", "password"), listOf(target), trust),
+                )
                 assertEquals(3, proxy.lastAddressType)
                 assertEquals("probe.example.test", proxy.lastDestination)
                 assertEquals(1, server.requestCount)
                 val wrongName = target.copy(url = "https://wrong.example.test:${server.port}/trace")
-                assertFalse(GfVpnTrafficProbe.verify(proxy.port, SocksCredentials("user", "password"), listOf(wrongName), trust))
+                val credentials = SocksCredentials("user", "password")
+                assertFalse(GfVpnTrafficProbe.verify(proxy.port, credentials, listOf(wrongName), trust))
                 assertEquals(1, server.requestCount)
             }
         }
@@ -218,8 +221,12 @@ class GfVpnTrafficProbeTest {
         private val listener = ServerSocket(0, 20, LOOPBACK)
         private val sockets = java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()
         val port: Int get() = listener.localPort
-        @Volatile var lastAddressType: Int? = null
-        @Volatile var lastDestination: String? = null
+
+        @Volatile
+        var lastAddressType: Int? = null
+
+        @Volatile
+        var lastDestination: String? = null
 
         init {
             thread(isDaemon = true) {

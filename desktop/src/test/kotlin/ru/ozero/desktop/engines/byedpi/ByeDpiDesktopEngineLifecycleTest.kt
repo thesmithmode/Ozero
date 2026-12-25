@@ -417,9 +417,11 @@ class ByeDpiDesktopEngineLifecycleTest {
             executable = executable,
             processLauncher = ByeDpiProcessLauncher { _, _, _ ->
                 starts++
-                if (starts == 1) throw ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException(
-                    "Порт ByeDPI уже занят", errorCode = "PORT_IN_USE",
-                )
+                if (starts == 1) {
+                    throw ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException(
+                        "Порт ByeDPI уже занят", errorCode = "PORT_IN_USE",
+                    )
+                }
                 FakeManagedProcess(terminateResults = listOf(true))
             },
             availabilityProvider = { readyCapabilities() },
@@ -442,7 +444,10 @@ class ByeDpiDesktopEngineLifecycleTest {
                 throw IllegalStateException("ordinary failure")
             },
             availabilityProvider = { readyCapabilities() },
-            portAllocator = { allocated++; 24_103 },
+            portAllocator = {
+                allocated++
+                24_103
+            },
             isPortTaken = { false },
             readinessProbe = { true },
         )
@@ -461,8 +466,14 @@ class ByeDpiDesktopEngineLifecycleTest {
             executable = executable,
             processLauncher = ByeDpiProcessLauncher { _, _, _ -> child },
             availabilityProvider = { readyCapabilities() },
-            portAllocator = { allocations++; 24_104 },
-            isPortTaken = { checks++; checks > 1 },
+            portAllocator = {
+                allocations++
+                24_104
+            },
+            isPortTaken = {
+                checks++
+                checks > 1
+            },
             readinessProbe = { error("Exited process must not be probed") },
         )
         assertThrows(IllegalStateException::class.java) { engine.start("{\"socksPort\":0}") }

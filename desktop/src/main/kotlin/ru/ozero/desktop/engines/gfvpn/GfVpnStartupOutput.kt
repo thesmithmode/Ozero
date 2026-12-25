@@ -82,7 +82,11 @@ private class GfVpnExitDetector(port: Int) {
         }
     }
 
-    private class Token(private val text: String, val kind: GfVpnExitCause, private val requireAddressBoundary: Boolean) {
+    private class Token(
+        private val text: String,
+        val kind: GfVpnExitCause,
+        private val requireAddressBoundary: Boolean,
+    ) {
         // Only prefix lengths persist between chunks, never a substring of the runtime output.
         private val prefix = IntArray(text.length).also { table ->
             var matched = 0
@@ -98,7 +102,8 @@ private class GfVpnExitDetector(port: Int) {
 
         fun accept(char: Char): Boolean {
             while (pos > 0 && char != text[pos]) pos = prefix[pos - 1]
-            val atAddressBoundary = !requireAddressBoundary || previous == null ||
+            val atAddressBoundary = !requireAddressBoundary ||
+                previous == null ||
                 previous?.let { !it.isLetterOrDigit() && it != '.' && it != ':' } == true
             if (char == text[pos] && (pos > 0 || atAddressBoundary)) pos++
             previous = char

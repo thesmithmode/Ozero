@@ -167,7 +167,9 @@ class GfVpnV2Engine(
             attempts = 2,
             allocate = reserveLoopbackPort,
             isTaken = { port ->
-                !Thread.currentThread().isInterrupted && ownedProcess == null && ownedDirectory == null &&
+                !Thread.currentThread().isInterrupted &&
+                    ownedProcess == null &&
+                    ownedDirectory == null &&
                     retryablePort == port
             },
         ) { port ->

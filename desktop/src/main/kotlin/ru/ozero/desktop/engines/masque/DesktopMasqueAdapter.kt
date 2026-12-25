@@ -296,10 +296,6 @@ class DesktopMasqueAdapter internal constructor(
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
             throw MasqueException("MASQUE startup interrupted", e)
-        } catch (e: RetryableMasquePortBind) {
-            throw e
-        } catch (e: IOException) {
-            throw MasqueException("MASQUE could not create its private runtime config", e)
         } finally {
             if (!keepWorkspace) {
                 cleanup.clean(child, workspace)
@@ -516,7 +512,7 @@ internal class DesktopMasqueRuntime(
     }
 }
 
-private class RetryableMasquePortBind(cause: Throwable? = null) : IOException("MASQUE loopback bind failed", cause)
+private class RetryableMasquePortBind : IOException("MASQUE loopback bind failed")
 
 sealed interface MasqueAvailability {
     data object Available : MasqueAvailability
@@ -697,7 +693,8 @@ private class MasqueProcessCleanup {
 internal fun isMasqueLocalBindCollision(line: String, port: Int): Boolean {
     val prefix = "listen tcp 127.0.0.1:$port: bind: "
     val start = line.indexOf(prefix, ignoreCase = true)
-    if (start < 0 || (start > 0 && (line[start - 1].isLetterOrDigit() || line[start - 1] == '_'))) return false
+    if (start < 0) return false
+    if (start > 0 && (line[start - 1].isLetterOrDigit() || line[start - 1] == '_')) return false
     val reason = line.substring(start + prefix.length)
     return reason.startsWith("address already in use", ignoreCase = true) ||
         reason.startsWith("only one usage of each socket address", ignoreCase = true)

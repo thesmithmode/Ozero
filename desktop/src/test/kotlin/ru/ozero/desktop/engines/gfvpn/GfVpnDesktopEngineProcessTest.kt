@@ -185,15 +185,19 @@ class GfVpnDesktopEngineProcessTest {
         for ((code, host, attempts) in cases) {
             val marker = temp.resolve("attempts-$code-$host.txt")
             val executable = temp.resolve("bind-failure-$code-$host.py")
-            Files.writeString(executable, """
+            Files.writeString(
+                executable,
+                """
                 #!/usr/bin/env python3
                 import json, sys
                 request = json.loads(sys.stdin.readline())
                 port = request["socks"]["port"]
                 with open(${JSONObject.quote(marker.toString())}, "a", encoding="utf-8") as output:
                     output.write(str(port) + "\n")
-                print(json.dumps({"event": "error", "code": "$code", "message": "$host:%d bind failed" % port}), flush=True)
-            """.trimIndent())
+                event = {"event": "error", "code": "$code", "message": "$host:%d bind failed" % port}
+                print(json.dumps(event), flush=True)
+                """.trimIndent(),
+            )
             Files.setPosixFilePermissions(executable, PosixFilePermissions.fromString("rwx------"))
             val engine = GfVpnDesktopEngine(executable, workingRoot(), 5_000, 500)
             assertThrows(IllegalStateException::class.java) { engine.start(config) }

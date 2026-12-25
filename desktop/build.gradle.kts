@@ -316,7 +316,7 @@ val gfVpnRuntimeOutput = layout.projectDirectory.dir(
 val gfVpnRuntimeCache = layout.buildDirectory.dir("gfvpn-runtime-downloads").get().asFile
 
 val stageGfVpnRuntimes by tasks.registering {
-    description = "Downloads pinned Xray-core and hysteria2 releases for the host gfVPN v2 runtime and verifies SHA-256."
+    description = "Downloads and verifies pinned Xray-core and hysteria2 releases for gfVPN v2."
     val downloads = gfVpnRuntimeDownloads
     val output = gfVpnRuntimeOutput
     val cache = gfVpnRuntimeCache

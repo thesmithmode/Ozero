@@ -33,7 +33,7 @@ class GfVpnV2RuntimeTest {
     ) = GfVpnV2Runtime(opener, { Files.createTempDirectory(tempDir, "ws-") }, os, arch, maxBytes)
 
     @Test
-    fun LinuxAndWindowsX64AreSupportedWhenBundledRuntimesExist() {
+    fun linuxAndWindowsX64AreSupportedWhenBundledRuntimesExist() {
         val present = { _: String -> ByteArrayInputStream(byteArrayOf(1)) }
         assertTrue(runtime(present).supported)
         assertTrue(runtime(present, arch = "x86_64").supported)
@@ -51,7 +51,13 @@ class GfVpnV2RuntimeTest {
     @Test
     fun windowsRuntimeSelectsWindowsResourcesAndStagesExecutables() {
         val opened = mutableListOf<String>()
-        val runtime = runtime({ resource -> opened += resource; ByteArrayInputStream(byteArrayOf(1, 2, 3)) }, os = "Windows 11")
+        val runtime = runtime(
+            { resource ->
+                opened += resource
+                ByteArrayInputStream(byteArrayOf(1, 2, 3))
+            },
+            os = "Windows 11",
+        )
         val workspace = Files.createTempDirectory(tempDir, "windows-stage-")
         GfVpnRuntimeKind.entries.forEach { kind ->
             val path = runtime.stageForTesting(kind, workspace)
@@ -64,6 +70,47 @@ class GfVpnV2RuntimeTest {
     }
 
     @Test
+    fun failedCompanionCopyRollsBackExecutableAndCanBeRetried() {
+        val workspace = Files.createTempDirectory(tempDir, "stage-retry-")
+        var failLibrary = true
+        val staged = runtime({ resource ->
+            if (resource.endsWith("libcronet.so") && failLibrary) {
+                throw java.io.IOException("temporary resource failure")
+            }
+            ByteArrayInputStream(byteArrayOf(1, 2, 3))
+        })
+        assertThrows(java.io.IOException::class.java) {
+            staged.stageForTesting(GfVpnRuntimeKind.SINGBOX, workspace)
+        }
+        assertFalse(Files.exists(workspace.resolve("sing-box")))
+        assertFalse(Files.exists(workspace.resolve("libcronet.so")))
+        failLibrary = false
+        assertEquals(workspace.resolve("sing-box"), staged.stageForTesting(GfVpnRuntimeKind.SINGBOX, workspace))
+        assertTrue(Files.isRegularFile(workspace.resolve("libcronet.so")))
+    }
+
+    @Test
+    fun failedSourceCloseRollsBackAndExistingRuntimeIsNeverDeleted() {
+        val workspace = Files.createTempDirectory(tempDir, "stage-close-")
+        val target = workspace.resolve("xray")
+        val failedClose = runtime({
+            object : ByteArrayInputStream(byteArrayOf(1)) {
+                override fun close() {
+                    throw java.io.IOException("close failed")
+                }
+            }
+        })
+        assertThrows(java.io.IOException::class.java) { failedClose.stageForTesting(GfVpnRuntimeKind.XRAY, workspace) }
+        assertFalse(Files.exists(target))
+        Files.write(target, byteArrayOf(42))
+        val normal = runtime({ ByteArrayInputStream(byteArrayOf(1)) })
+        assertThrows(java.nio.file.FileAlreadyExistsException::class.java) {
+            normal.stageForTesting(GfVpnRuntimeKind.XRAY, workspace)
+        }
+        assertArrayEquals(byteArrayOf(42), Files.readAllBytes(target))
+    }
+
+    @Test
     @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.WINDOWS)
     fun windowsWorkspaceAclIsOwnerOnlyAndInherited() {
         val directory = Files.createTempDirectory(tempDir, "gfvpn-acl-")
@@ -73,14 +120,20 @@ class GfVpnV2RuntimeTest {
         val allowed = view.acl.filter { it.type() == java.nio.file.attribute.AclEntryType.ALLOW }
         assertTrue(allowed.isNotEmpty())
         assertTrue(allowed.all { it.principal() == owner })
-        assertTrue(allowed.any {
-            java.nio.file.attribute.AclEntryPermission.EXECUTE in it.permissions() &&
-                java.nio.file.attribute.AclEntryFlag.FILE_INHERIT in it.flags() &&
-                java.nio.file.attribute.AclEntryFlag.DIRECTORY_INHERIT in it.flags()
-        })
+        assertTrue(
+            allowed.any {
+                java.nio.file.attribute.AclEntryPermission.EXECUTE in it.permissions() &&
+                    java.nio.file.attribute.AclEntryFlag.FILE_INHERIT in it.flags() &&
+                    java.nio.file.attribute.AclEntryFlag.DIRECTORY_INHERIT in it.flags()
+            },
+        )
         val child = Files.createFile(directory.resolve("child"))
         val childAcl = Files.getFileAttributeView(child, java.nio.file.attribute.AclFileAttributeView::class.java)
-        assertTrue(childAcl.acl.none { it.type() == java.nio.file.attribute.AclEntryType.ALLOW && it.principal() != owner })
+        assertTrue(
+            childAcl.acl.none {
+                it.type() == java.nio.file.attribute.AclEntryType.ALLOW && it.principal() != owner
+            }
+        )
     }
 
     @Test
@@ -176,7 +229,8 @@ class GfVpnV2RuntimeTest {
             tempDir.resolve("server.json"),
             """{"inbounds":[{"listen":"127.0.0.1","port":$serverPort,"protocol":"vless",
                "settings":{"clients":[{"id":"$uuid"}],"decryption":"none"}}],
-               "outbounds":[{"protocol":"freedom","settings":{"finalRules":[{"action":"allow","ip":["127.0.0.0/8"]}]}}]}""",
+               "outbounds":[{"protocol":"freedom",
+               "settings":{"finalRules":[{"action":"allow","ip":["127.0.0.0/8"]}]}}]}""",
         )
         support.startProcess(listOf(xray.toString(), "run", "-c", "server.json"), tempDir.resolve("s.log"), tempDir) {
             support.tcpOpen(serverPort)

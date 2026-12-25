@@ -42,9 +42,8 @@ internal object GfVpnTrafficProbe {
     ): Boolean {
         return targets.any { target ->
             val url = target.url.toHttpUrlOrNull() ?: return@any false
-            if (!url.isHttps || (target.remoteDns && numericAddress(url.host) != null) ||
-                (!target.remoteDns && numericAddress(url.host) == null)
-            ) return@any false
+            val numericHost = numericAddress(url.host) != null
+            if (!url.isHttps || target.remoteDns == numericHost) return@any false
             val sockets = try {
                 WarpSocksSocketFactory(
                     port, credentials.username, credentials.password,
@@ -63,7 +62,9 @@ internal object GfVpnTrafficProbe {
                         // domain as ATYP 3; this placeholder is never contacted or resolved.
                         val address = if (target.remoteDns) {
                             InetAddress.getByAddress(hostname, byteArrayOf(0, 0, 0, 0))
-                        } else numericAddress(hostname) ?: throw UnknownHostException("Numeric address required")
+                        } else {
+                            numericAddress(hostname) ?: throw UnknownHostException("Numeric address required")
+                        }
                         return listOf(address)
                     }
                 })

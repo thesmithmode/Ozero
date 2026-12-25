@@ -51,6 +51,7 @@ internal class GfVpnSecureHttp(
     fun get(uri: URI, headers: Map<String, String>, ipv6Enabled: Boolean): String {
         val startedAtNanos = System.nanoTime()
         var target = GfVpnSources.requireHttpUri(uri.toString())
+        val publicSource = target.toString() == GfVpnPublicSource.URL
         var forwardedHeaders = headers
         repeat(MAX_REDIRECTS + 1) { redirects ->
             if (!ipv6Enabled && ':' in target.host.removeSurrounding("[", "]")) {
@@ -61,11 +62,13 @@ internal class GfVpnSecureHttp(
                 .apply { forwardedHeaders.forEach { (name, value) -> header(name, value) } }
                 .build()
             val cancellation = UpstreamDnsCancellation()
-            val requestClient = client.newBuilder().dns(dnsFactory(ipv6Enabled, cancellation)).build()
+            val dns = dnsFactory(ipv6Enabled, cancellation)
+            val requestClient = client.newBuilder().dns(if (publicSource) publicSourceDns(dns) else dns).build()
             val response = execute(requestClient.newCall(request), cancellation, startedAtNanos)
             if (response.code in REDIRECT_CODES) {
                 val nextUrl = redirectUrl(target, response, redirects)
                 val next = GfVpnSources.requireHttpUri(nextUrl.toString())
+                if (publicSource) checkPublicRedirect(next)
                 if (
                     request.url.scheme != nextUrl.scheme ||
                     request.url.host != nextUrl.host ||
@@ -79,6 +82,12 @@ internal class GfVpnSecureHttp(
             }
         }
         throw IOException("Слишком много перенаправлений")
+    }
+
+    private fun checkPublicRedirect(next: URI) {
+        if (!publicSourceRedirectAllowed(next)) {
+            throw IOException("Небезопасное перенаправление публичного источника")
+        }
     }
 
     private data class HttpResult(val code: Int, val url: HttpUrl, val location: String?, val body: String?)
@@ -197,5 +206,25 @@ internal fun gfVpnBootstrapDns(secure: Dns): Dns = object : Dns {
             listOf(InetAddress.getByName(address.literal))
         }
         else -> secure.lookup(hostname)
+    }
+}
+
+/** The built-in public source may not redirect to an internal network or a different origin. */
+internal fun publicSourceRedirectAllowed(uri: URI): Boolean {
+    val originMatches = uri.scheme.equals("https", ignoreCase = true) &&
+        uri.host.equals("raw.githubusercontent.com", ignoreCase = true)
+    val portMatches = uri.port in setOf(-1, 443)
+    val hasNoExtras = uri.userInfo == null && uri.rawQuery == null && uri.rawFragment == null
+    val pathMatches = hasNoExtras && uri.rawPath == "/Pawdroid/Free-servers/main/sub"
+    return originMatches && portMatches && pathMatches
+}
+
+internal fun publicSourceDns(delegate: Dns): Dns = object : Dns {
+    override fun lookup(hostname: String): List<InetAddress> {
+        if (!hostname.equals("raw.githubusercontent.com", ignoreCase = true)) {
+            throw UnknownHostException("Unexpected public source hostname")
+        }
+        return delegate.lookup(hostname).filter { isPublicSourceAddress(it.hostAddress) }
+            .takeIf { it.isNotEmpty() } ?: throw UnknownHostException("Public source has no public addresses")
     }
 }

@@ -2,9 +2,7 @@ package ru.ozero.desktop.engines.gfvpn
 
 import java.io.IOException
 import java.io.OutputStream
-import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -80,7 +78,9 @@ class GfVpnDesktopEngine(
         return DesktopLoopbackPorts.withFreshPort(
             attempts = 2,
             isTaken = { port ->
-                !Thread.currentThread().isInterrupted && activeProcess == null && pendingCleanup == null &&
+                !Thread.currentThread().isInterrupted &&
+                    activeProcess == null &&
+                    pendingCleanup == null &&
                     retryablePort == port
             },
         ) { port ->
@@ -128,9 +128,7 @@ class GfVpnDesktopEngine(
             }
             writeRequest(launched.outputStream, request)
             val hosts = awaitReady(ready)
-            if (!probeAuthenticatedSocks(port, credentials) || !launched.isAlive) {
-                throw GfVpnRuntimeFailure("gfVPN SOCKS5 listener rejected authentication or runtime exited")
-            }
+            requireAuthenticatedListener(launched, port, credentials)
             activeProcess = launched
             lastUpstreamHosts = hosts
             return ProxyEngineSession(
@@ -145,22 +143,31 @@ class GfVpnDesktopEngine(
                     }
                 }
             }
-        } catch (_: InterruptedException) {
+        } catch (interrupted: InterruptedException) {
             try {
                 cleanOwned(process, workDir)
             } finally {
                 Thread.currentThread().interrupt()
             }
-            throw IllegalStateException("Interrupted while starting gfVPN runtime")
+            throw IllegalStateException("Interrupted while starting gfVPN runtime", interrupted)
+        } catch (failure: GfVpnLocalBindFailure) {
+            cleanOwned(process, workDir)
+            throw failure
         } catch (failure: Exception) {
             cleanOwned(process, workDir)
-            if (failure is GfVpnLocalBindFailure) throw failure
-            val reason = when (failure) {
-                is GfVpnRuntimeFailure -> failure.message
-                else -> "gfVPN runtime startup failed"
-            }
-            throw IllegalStateException(reason)
+            throw safeStartupFailure(failure)
         }
+    }
+
+    private fun requireAuthenticatedListener(process: Process, port: Int, credentials: SocksCredentials) {
+        if (!probeAuthenticatedSocks(port, credentials) || !process.isAlive) {
+            throw GfVpnRuntimeFailure("gfVPN SOCKS5 listener rejected authentication or runtime exited")
+        }
+    }
+
+    private fun safeStartupFailure(failure: Exception): IllegalStateException {
+        val reason = (failure as? GfVpnRuntimeFailure)?.message ?: "gfVPN runtime startup failed"
+        return IllegalStateException(reason)
     }
 
     /** Retain the process and its private files until cleanup succeeds. */
@@ -208,8 +215,11 @@ class GfVpnDesktopEngine(
             is GfVpnDesktopRuntimeEvent.Status -> runCatching { listener.onStatus(event.message) }
             is GfVpnDesktopRuntimeEvent.Failure -> {
                 val code = event.code.takeIf { it.matches(Regex("[A-Z0-9_]{1,32}")) } ?: "UNKNOWN"
-                val failure = if (isLegacyGfVpnBindFailure(code, event.message, port)) GfVpnLocalBindFailure()
-                    else GfVpnRuntimeFailure("gfVPN runtime error $code")
+                val failure = if (isLegacyGfVpnBindFailure(code, event.message, port)) {
+                    GfVpnLocalBindFailure()
+                } else {
+                    GfVpnRuntimeFailure("gfVPN runtime error $code")
+                }
                 ready.completeExceptionally(failure)
             }
             is GfVpnDesktopRuntimeEvent.Invalid -> ready.completeExceptionally(GfVpnRuntimeFailure(event.reason))
@@ -219,16 +229,17 @@ class GfVpnDesktopEngine(
 
     private fun awaitReady(ready: CompletableFuture<List<String>>): List<String> = try {
         ready.get(startupTimeoutMs, TimeUnit.MILLISECONDS)
-    } catch (_: TimeoutException) {
-        throw GfVpnRuntimeFailure("Timed out waiting for gfVPN runtime readiness")
+    } catch (timeout: TimeoutException) {
+        throw GfVpnRuntimeFailure("Timed out waiting for gfVPN runtime readiness", timeout)
     } catch (failure: ExecutionException) {
-        if (failure.cause is GfVpnLocalBindFailure) throw failure.cause as GfVpnLocalBindFailure
+        if (failure.cause is GfVpnLocalBindFailure) throw GfVpnLocalBindFailure(failure)
         val message = (failure.cause as? GfVpnRuntimeFailure)?.message ?: "gfVPN runtime exited before readiness"
-        throw GfVpnRuntimeFailure(message)
+        throw GfVpnRuntimeFailure(message, failure)
     }
 
-    private class GfVpnRuntimeFailure(message: String) : IllegalStateException(message)
-    private class GfVpnLocalBindFailure : IllegalStateException("gfVPN loopback bind failed")
+    private class GfVpnRuntimeFailure(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
+    private class GfVpnLocalBindFailure(cause: Throwable? = null) :
+        IllegalStateException("gfVPN loopback bind failed", cause)
 
     private fun writeRequest(output: OutputStream, request: String) {
         output.write((request + "\n").toByteArray(StandardCharsets.UTF_8))
@@ -322,5 +333,5 @@ class GfVpnDesktopEngine(
 
 /** The vendor must explicitly report that the exact requested loopback listener failed. */
 internal fun isLegacyGfVpnBindFailure(code: String, message: String, port: Int): Boolean =
-    code == "LOCAL_BIND" && Regex("(?<![A-Za-z0-9_.:])127\\.0\\.0\\.1:$port(?=[:\\s]|$)")
-        .containsMatchIn(message)
+    code == "LOCAL_BIND" &&
+        Regex("(?<![A-Za-z0-9_.:])127\\.0\\.0\\.1:$port(?=[:\\s]|$)").containsMatchIn(message)

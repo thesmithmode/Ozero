@@ -110,6 +110,9 @@ class GfVpnV2Catalog(
         val cached = snapshot.cachedLinks.filter { it.source in admittedSources }.mapNotNull { entry ->
             runCatching {
                 val node = GfVpnShareLinks.parse(entry.link)
+                if (entry.source == GfVpnPublicSource.CACHE_SOURCE && !safePublicSourceNode(node)) {
+                    return@runCatching null
+                }
                 entry.country?.let(GfVpnCountries::normalize)?.let { node.copy(countryCode = it) } ?: node
             }.getOrNull()
         }
@@ -193,11 +196,8 @@ class GfVpnV2Catalog(
             }
         }
         return try {
-            SourceRefresh(
-                fetch(source, settings, ipv6Enabled).map { node ->
-                    GfVpnCachedLink(node.link, source, node.countryCode)
-                }
-            )
+            val admitted = fetch(source, settings, ipv6Enabled)
+            SourceRefresh(admitted.map { node -> GfVpnCachedLink(node.link, source, node.countryCode) })
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

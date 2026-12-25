@@ -6,6 +6,8 @@ import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshResult
 import ru.ozero.desktop.engines.gfvpn.GfVpnIpv4Endpoints
 import ru.ozero.desktop.engines.gfvpn.GfVpnLatencyProbe
 import ru.ozero.desktop.engines.gfvpn.GfVpnNode
+import ru.ozero.desktop.engines.gfvpn.GfVpnPublicSource
+import ru.ozero.desktop.engines.gfvpn.GfVpnShareLinks
 import ru.ozero.desktop.engines.gfvpn.GfVpnNodeSelector
 import ru.ozero.desktop.engines.gfvpn.GfVpnTcpLatencyProbe
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Catalog
@@ -14,6 +16,7 @@ import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.gfvpn.StagedGfVpnV2Engine
 import ru.ozero.desktop.engines.gfvpn.configuredGfVpnSources
 import ru.ozero.desktop.engines.gfvpn.ipv4Probe
+import ru.ozero.desktop.engines.gfvpn.isPublicSourceAddress
 
 /** Everything the policy runtime needs to start gfVPN v2. */
 class DesktopGfVpnStartPlan(
@@ -92,7 +95,8 @@ class DesktopGfVpnController(
     fun measure(settings: GfVpnV2Settings, ipv6Enabled: Boolean = true): Map<String, Long?> {
         val nodes = catalog.nodes(settings)
         val hosts = nodes.map { it.host }
-        val addresses = if (ipv6Enabled) resolveDual(hosts) else resolveIpv4(hosts)
+        val resolved = if (ipv6Enabled) resolveDual(hosts) else resolveIpv4(hosts)
+        val addresses = publicSourceSafeAddresses(settings, resolved)
         val effectiveProbe = ipv4Probe(addresses, probe)
         return GfVpnNodeSelector.measureCompleted(nodes, effectiveProbe).mapKeys { (node, _) -> node.key }
     }
@@ -126,7 +130,8 @@ class DesktopGfVpnController(
             }
             val start = resolveStart(effective, bundled)
             val selectedHosts = start.nodes.filter { it.supportsAddressFamily(ipv6Enabled) }.map(GfVpnNode::host)
-            val addresses = if (ipv6Enabled) resolveDual(selectedHosts) else resolveIpv4(selectedHosts)
+            val resolved = if (ipv6Enabled) resolveDual(selectedHosts) else resolveIpv4(selectedHosts)
+            val addresses = publicSourceSafeAddresses(effective, resolved)
             val hosts = addresses.values.flatten().distinct()
             check(hosts.isNotEmpty()) { "Нет доступных адресов серверов gfVPN." }
             DesktopGfVpnStartPlan(
@@ -181,4 +186,23 @@ private fun needsInitialRefresh(settings: GfVpnV2Settings, nodes: List<GfVpnNode
     // refresh missing sources to rank the complete set of candidates.
     val selectedKey = GfVpnNodeSelector.canonicalSelection(nodes, settings.selection)
     return nodes.none { it.key == selectedKey }
+}
+
+/** Public lists are untrusted: never probe or route to private/loopback addresses they publish. */
+internal fun publicSourceSafeAddresses(
+    settings: GfVpnV2Settings,
+    resolved: Map<String, List<String>>,
+): Map<String, List<String>> {
+    val publicHosts = settings.cachedLinks.asSequence()
+        .filter { it.source == GfVpnPublicSource.CACHE_SOURCE }
+        .mapNotNull { runCatching { GfVpnShareLinks.parse(it.link).host }.getOrNull() }
+        .toSet()
+    return resolved.mapNotNull { (host, addresses) ->
+        val allowed = if (host in publicHosts) {
+            addresses.filter { isPublicSourceAddress(it) }
+        } else {
+            addresses
+        }
+        allowed.takeIf { it.isNotEmpty() }?.let { host to it }
+    }.toMap()
 }

@@ -13,6 +13,7 @@ internal object DesktopIoExecutors {
     val executor: ExecutorService = Executors.newFixedThreadPool(IO_THREAD_COUNT) { task ->
         Thread(task, "ozero-desktop-io-${threadIds.incrementAndGet()}").apply { isDaemon = true }
     }
+
     // A command may be waiting on every I/O worker. Each child needs its own drain immediately.
     val processOutput = Executor { task ->
         Thread(task, "ozero-process-output-${threadIds.incrementAndGet()}").apply {

@@ -56,7 +56,8 @@ internal class DesktopSingboxServerProbeTest {
         assertFalse(isProbePortBindCollision("listen tcp 127.0.0.1:222210: address already in use", listOf(22221)))
         assertFalse(isProbePortBindCollision("listen tcp 192.0.2.4:22221: address already in use", listOf(22221)))
         assertFalse(isProbePortBindCollision("listen tcp 1127.0.0.1:22221: address already in use", listOf(22221)))
-        assertFalse(isProbePortBindCollision("connect tcp 127.0.0.1:22221: bind: address already in use", listOf(22221)))
+        val dialError = "connect tcp 127.0.0.1:22221: bind: address already in use"
+        assertFalse(isProbePortBindCollision(dialError, listOf(22221)))
     }
 
     @Test

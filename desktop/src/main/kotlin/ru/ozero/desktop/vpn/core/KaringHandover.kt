@@ -595,8 +595,11 @@ internal class KaringHandover(
         } else {
             observed.singleOrNull()
         } ?: return failure
-        if (!route.interfaceName.equals(failure.conflictInterface, true)) return failure
-        if (preflightRoutes != null && route != preflightOwner) return failure
+        if (!route.interfaceName.equals(failure.conflictInterface, true) ||
+            (preflightRoutes != null && route != preflightOwner)
+        ) {
+            return failure
+        }
         if (!windows() && linuxPreflight != null && !route.interfaceName.equals(verified?.interfaceName, true)) {
             return failure
         }

@@ -339,7 +339,7 @@ private fun allocateProbePorts(count: Int): List<Int> {
 internal fun isProbePortBindCollision(line: String, ports: List<Int>): Boolean {
     val message = line.lowercase(Locale.ROOT)
     val loopbackPortMentioned = ports.any { port ->
-        Regex("\\b(?:listen\\s+(?:tcp[46]?\\s+)?|binding\\s+)(?:127\\.0\\.0\\.1|localhost):${port}(?=[:\\s]|$)")
+        Regex("\\b(?:listen\\s+(?:tcp[46]?\\s+)?|binding\\s+)(?:127\\.0\\.0\\.1|localhost):$port(?=[:\\s]|$)")
             .containsMatchIn(message)
     }
     if (!loopbackPortMentioned) return false

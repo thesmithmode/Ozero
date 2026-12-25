@@ -99,7 +99,9 @@ class GfVpnV2PortRaceTest {
     private class SocksReadyProcess(port: Int) : Process() {
         private val listener = ServerSocket(port, 1, InetAddress.getByName("127.0.0.1"))
         private val exitFuture = CompletableFuture<Process>()
+
         @Volatile private var running = true
+
         private val worker = Thread {
             while (running) {
                 val socket = runCatching { listener.accept() }.getOrNull() ?: break

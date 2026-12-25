@@ -21,6 +21,31 @@ class GfVpnSecureHttpTest {
     private val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
 
     @Test
+    fun `public source is pinned to its documented endpoint and public DNS answers`() {
+        val url = java.net.URI(GfVpnPublicSource.URL)
+        assertTrue(publicSourceRedirectAllowed(url))
+        listOf(
+            "http://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub",
+            "https://localhost/Pawdroid/Free-servers/main/sub",
+            "https://raw.githubusercontent.com:444/Pawdroid/Free-servers/main/sub",
+            "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub?token=secret",
+            "https://raw.githubusercontent.com/other/repository/main/sub",
+        ).forEach { assertFalse(publicSourceRedirectAllowed(java.net.URI(it))) }
+        val dns = publicSourceDns(object : okhttp3.Dns {
+            override fun lookup(hostname: String) = listOf(
+                java.net.InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)),
+                java.net.InetAddress.getByAddress(byteArrayOf(8, 8, 8, 8)),
+            )
+        })
+        assertEquals(listOf("8.8.8.8"), dns.lookup("raw.githubusercontent.com").map { it.hostAddress })
+        assertThrows(java.net.UnknownHostException::class.java) { dns.lookup("localhost") }
+        val localOnly = publicSourceDns(object : okhttp3.Dns {
+            override fun lookup(hostname: String) = listOf(java.net.InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
+        })
+        assertThrows(java.net.UnknownHostException::class.java) { localOnly.lookup("raw.githubusercontent.com") }
+    }
+
+    @Test
     fun `chunked response is bounded even when content length is unknown`() {
         MockWebServer().use { server ->
             val transport = GfVpnSecureHttp(Duration.ofSeconds(5), 4)

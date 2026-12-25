@@ -94,13 +94,61 @@ class DesktopGfVpnSettingsScreenTest {
     }
 
     @Test
+    fun publicSubscriptionClickSavesThenRefreshesOnlyTheOptedInSource() = runComposeUiTest {
+        var settings by mutableStateOf(GfVpnV2Settings())
+        val refreshes = mutableListOf<GfVpnV2Settings>()
+        setContent {
+            Screen(settings, emptyList(), onSave = { settings = it }, onRefresh = { refreshes += settings })
+        }
+        gfVpnText("Бесплатный список Pawdroid", substring = true).assertIsDisplayed()
+        assertTrue(refreshes.isEmpty())
+        gfVpnNodeTag("gfvpn-load-public-source").assertIsEnabled().performClick()
+        waitForIdle()
+        assertEquals(listOf(ru.ozero.desktop.engines.gfvpn.GfVpnPublicSource.URL), settings.subscriptionUrls)
+        assertEquals(listOf(settings), refreshes)
+        assertEquals("", settings.backendSpec)
+    }
+
+    @Test
+    fun failedPublicSourceSaveDoesNotStartARequest() = runComposeUiTest {
+        var error by mutableStateOf<String?>(null)
+        var refreshes = 0
+        setContent {
+            Screen(
+                GfVpnV2Settings(), emptyList(), error = error,
+                onSave = { error = "Не удалось сохранить настройки gfVPN." }, onRefresh = { refreshes++ }
+            )
+        }
+        gfVpnNodeTag("gfvpn-load-public-source").performClick()
+        waitForIdle()
+        assertEquals(0, refreshes)
+        gfVpnText("Не удалось сохранить настройки gfVPN.").assertIsDisplayed()
+    }
+
+    @Test
+    fun publicSubscriptionCannotRefreshOtherConfiguredSources() = runComposeUiTest {
+        val current = GfVpnV2Settings(
+            subscriptionUrls = listOf("https://private.example/sub"),
+            backendSpec = "https://backend.example",
+        )
+        var refreshes = 0
+        setContent { Screen(current, emptyList(), onRefresh = { refreshes++ }) }
+        gfVpnNodeTag("gfvpn-load-public-source").assertIsNotEnabled()
+        assertEquals(0, refreshes)
+    }
+
+    @Test
     fun publicSourceRequiresAUserClickAndOpensOnlyThePublishedPage() = runComposeUiTest {
         var opened: String? = null
         val handler = object : androidx.compose.ui.platform.UriHandler {
-            override fun openUri(uri: String) { opened = uri }
+            override fun openUri(uri: String) {
+                opened = uri
+            }
         }
         setContent {
-            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides handler) {
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalUriHandler provides handler,
+            ) {
                 Screen(GfVpnV2Settings(), emptyList())
             }
         }

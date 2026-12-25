@@ -83,28 +83,45 @@ class GfVpnV2Runtime internal constructor(
         val target = workspace.resolve(name)
         val input = resourceOpener(resource) ?: return null
         stageResource(input, target, executable = true)
-        if (kind == GfVpnRuntimeKind.SINGBOX) {
-            val library = libraryForCurrentPlatform()
-            resourceOpener(library.first)?.let { libraryInput ->
-                stageResource(libraryInput, workspace.resolve(library.second), executable = false)
+        try {
+            if (kind == GfVpnRuntimeKind.SINGBOX) {
+                val library = libraryForCurrentPlatform()
+                resourceOpener(library.first)?.let { libraryInput ->
+                    stageResource(libraryInput, workspace.resolve(library.second), executable = false)
+                }
             }
+        } catch (failure: Exception) {
+            try {
+                Files.deleteIfExists(target)
+            } catch (cleanup: Exception) {
+                failure.addSuppressed(cleanup)
+            }
+            throw failure
         }
         return target
     }
 
     private fun stageResource(input: InputStream, target: Path, executable: Boolean) {
-        input.use { source ->
-            DesktopPrivateFiles.create(target)
-            try {
+        var created = false
+        try {
+            input.use { source ->
+                DesktopPrivateFiles.create(target)
+                created = true
                 DesktopPrivateFiles.secureOwnedFile(target)
                 Files.newOutputStream(target).use { output -> copyBounded(source, output) }
-            } catch (failure: Exception) {
-                Files.deleteIfExists(target)
-                throw failure
             }
-        }
-        if (executable && "posix" in target.fileSystem.supportedFileAttributeViews()) {
-            Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("rwx------"))
+            if (executable && "posix" in target.fileSystem.supportedFileAttributeViews()) {
+                Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("rwx------"))
+            }
+        } catch (failure: Exception) {
+            if (created) {
+                try {
+                    Files.deleteIfExists(target)
+                } catch (cleanup: Exception) {
+                    failure.addSuppressed(cleanup)
+                }
+            }
+            throw failure
         }
     }
 
@@ -209,7 +226,9 @@ internal fun secureGfVpnDirectory(directory: Path) {
     DesktopPrivateFiles.restrictOwnedDirectory(directory)
     if ("posix" !in directory.fileSystem.supportedFileAttributeViews()) {
         val view = Files.getFileAttributeView(
-            directory, java.nio.file.attribute.AclFileAttributeView::class.java, java.nio.file.LinkOption.NOFOLLOW_LINKS,
+            directory,
+            java.nio.file.attribute.AclFileAttributeView::class.java,
+            java.nio.file.LinkOption.NOFOLLOW_LINKS,
         ) ?: throw IOException("Private gfVPN directory ACL is unavailable")
         val owner = Files.getOwner(directory, java.nio.file.LinkOption.NOFOLLOW_LINKS)
         val ownerEntry = java.nio.file.attribute.AclEntry.newBuilder()

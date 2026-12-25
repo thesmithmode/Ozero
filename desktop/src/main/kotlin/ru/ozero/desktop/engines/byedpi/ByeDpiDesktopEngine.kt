@@ -152,27 +152,30 @@ class ByeDpiDesktopEngine private constructor(
         return startOnPort(config, hostArgs, config.socksPort)
     }
 
-    private fun startOnPort(config: ByeDpiConfig, hostArgs: List<String>, port: Int): ProxyEngineSession {
-        val launched = try {
-            processLauncher.start(executable, port, config.arguments + hostArgs)
-        } catch (failure: ByeDpiLaunchException) {
-            activeProcess = failure.pendingProcess
-            activeExitSignal = null
-            currentState = State.Failed("ByeDPI startup failed; lease cleanup must be retried")
-            throw IllegalStateException("ByeDPI startup failed; lease cleanup must be retried", failure)
-        } catch (failure: Exception) {
-            DesktopApplicationExceptionLogging.recordCaught("ByeDPI", "Start ByeDPI engine", failure)
-            val portInUse = failure is LinuxHelperBrokerException && failure.errorCode == "PORT_IN_USE"
-            val message = if (portInUse) {
-                "Порт SOCKS для ByeDPI ($port) уже занят. Освободите порт и повторите подключение."
-            } else {
-                "ByeDPI process could not be started"
-            }
-            currentState = State.Failed(message)
-            if (portInUse) throw ByeDpiPortRace(port, failure)
-            throw IllegalStateException(message, failure)
+    private fun launchChild(port: Int, arguments: List<String>): ByeDpiManagedProcess = try {
+        processLauncher.start(executable, port, arguments)
+    } catch (failure: ByeDpiLaunchException) {
+        activeProcess = failure.pendingProcess
+        activeExitSignal = null
+        currentState = State.Failed("ByeDPI startup failed; lease cleanup must be retried")
+        throw IllegalStateException("ByeDPI startup failed; lease cleanup must be retried", failure)
+    } catch (failure: LinuxHelperBrokerException) {
+        val issue = if (failure.errorCode == "PORT_IN_USE") {
+            ByeDpiPortRace(port, failure)
+        } else {
+            IllegalStateException("ByeDPI process could not be started", failure)
         }
+        DesktopApplicationExceptionLogging.recordCaught("ByeDPI", "Start ByeDPI engine", failure)
+        currentState = State.Failed(issue.message.orEmpty())
+        throw issue
+    } catch (failure: Exception) {
+        DesktopApplicationExceptionLogging.recordCaught("ByeDPI", "Start ByeDPI engine", failure)
+        currentState = State.Failed("ByeDPI process could not be started")
+        throw IllegalStateException("ByeDPI process could not be started", failure)
+    }
 
+    private fun startOnPort(config: ByeDpiConfig, hostArgs: List<String>, port: Int): ProxyEngineSession {
+        val launched = launchChild(port, config.arguments + hostArgs)
         val exitSignal = CompletableFuture<Int>()
         activeProcess = launched
         activeExitSignal = exitSignal
@@ -312,7 +315,9 @@ class ByeDpiDesktopEngine private constructor(
     }
 
     private class ByeDpiPortRace(port: Int, cause: Throwable? = null) :
-        IllegalStateException("Порт SOCKS для ByeDPI ($port) уже занят. Освободите порт и повторите подключение.", cause)
+        IllegalStateException(
+            "Порт SOCKS для ByeDPI ($port) уже занят. Освободите порт и повторите подключение.", cause,
+        )
 
     private fun reserveEphemeralPort(): Int = DesktopLoopbackPorts.allocate()
 

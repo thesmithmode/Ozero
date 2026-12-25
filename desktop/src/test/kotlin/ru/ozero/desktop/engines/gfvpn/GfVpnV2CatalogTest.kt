@@ -33,6 +33,48 @@ class GfVpnV2CatalogTest {
     )
 
     @Test
+    fun publicSourceUsesNoCredentialsAndDiscardsUnsafeTransportModes() {
+        val unencrypted = "vless://$uuid@plain.example:443?security=none#Plain"
+        val insecure = "trojan://pw@bad.example:443?allowInsecure=1#Bad"
+        val safe = "trojan://pw@safe.example:443?security=tls#Safe"
+        val calls = mutableListOf<String>()
+        val catalogue = GfVpnV2Catalog(
+            GfVpnSubscriptionSource { uri, headers ->
+                calls += uri.toString()
+                assertTrue(headers.isEmpty())
+                listOf(unencrypted, insecure, safe).joinToString("\n")
+            }
+        )
+        val input = GfVpnV2Settings(subscriptionUrls = listOf(GfVpnPublicSource.URL))
+        val result = catalogue.refresh(input, nowMs = 42)
+        assertTrue(result.errors.isEmpty())
+        assertEquals(listOf(GfVpnPublicSource.URL), calls)
+        assertEquals(listOf("Safe"), catalogue.nodes(result.settings).map { it.name })
+        val poisoned = result.settings.copy(
+            cachedLinks = result.settings.cachedLinks +
+                GfVpnCachedLink(insecure, GfVpnPublicSource.CACHE_SOURCE)
+        )
+        assertEquals(listOf("Safe"), catalogue.nodes(poisoned).map { it.name })
+    }
+
+    @Test
+    fun publicSubscriptionFiltersBeforeDeduplicationAndNodeLimit() {
+        val blocked = "trojan://pw@s.example:443?allowInsecure=1#Untrusted"
+        val body = buildString {
+            appendLine(blocked)
+            repeat(GfVpnShareLinks.MAX_NODES) { index ->
+                appendLine("vless://$uuid@$index.example:443?security=none")
+            }
+            appendLine(subLink)
+        }
+        val source = GfVpnSubscriptionSource { _, _ -> body }
+        val nodes = source.fetch(GfVpnPublicSource.URL)
+        assertEquals(listOf(subLink), nodes.map { it.link })
+        assertFalse(nodes.single().insecure)
+        assertEquals(GfVpnShareLinks.MAX_NODES, source.fetch("https://sub.example").size)
+    }
+
+    @Test
     fun mergesManualAndRefreshedSourcesAndBuildsEngineConfig() {
         val settings = GfVpnV2Settings(
             manualLinks = manual + "\n" + manual,
