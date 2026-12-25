@@ -436,6 +436,22 @@ private fun selectExpectedRoute(
         ?.singleOrNull()?.takeIf { it == expectedRoute }
 }
 
+private fun inspectKaringLocalRoutes(snapshot: () -> Set<DesktopVpnRouteOwner>?): Set<DesktopVpnRouteOwner>? = try {
+    snapshot()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    null
+}
+
+private fun canAutomaticallyHandoverKaring(
+    failure: DesktopEngineStartOutcome.Failed,
+    consent: Boolean,
+    systemVpn: Boolean,
+): Boolean = consent && systemVpn && failure.cleanupComplete &&
+    failure.errorCode == "ROUTE_CONFLICT" &&
+    isKaringOwner(failure.conflictOwner) && failure.conflictInterface != null
+
 private fun karingRouteConflict(route: DesktopVpnRouteOwner) = DesktopEngineStartOutcome.Failed(
     cleanupComplete = true,
     message = "Обнаружен активный VPN Karing.",
@@ -496,7 +512,7 @@ internal class KaringHandover(
         }
         val failure = initial as? DesktopEngineStartOutcome.Failed ?: return initial
         val unverifiedLinuxOwner = !windows() && linuxPreflight != null && preflightOwner == null
-        if (!canHandover(failure, consent, systemVpn) || unverifiedLinuxOwner) return initial
+        if (!canAutomaticallyHandoverKaring(failure, consent, systemVpn) || unverifiedLinuxOwner) return initial
         if (!onWaiting() || isCancelled()) return DesktopEngineStartOutcome.Cancelled
         val validationFailure = validateBeforeHandover()
         val blocked = when {
@@ -515,24 +531,6 @@ internal class KaringHandover(
         owner.get() != null -> DesktopEngineStartOutcome.Rejected
         isCancelled() -> DesktopEngineStartOutcome.Cancelled
         else -> null
-    }
-
-    private fun canHandover(
-        failure: DesktopEngineStartOutcome.Failed,
-        consent: Boolean,
-        systemVpn: Boolean,
-    ): Boolean {
-        if (!consent || !systemVpn || !failure.cleanupComplete) return false
-        if (failure.errorCode != "ROUTE_CONFLICT") return false
-        return isKaringOwner(failure.conflictOwner) && failure.conflictInterface != null
-    }
-
-    private fun inspectLocalRoutes(): Set<DesktopVpnRouteOwner>? = try {
-        snapshot()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        null
     }
 
     private suspend fun preparePreflight(
@@ -556,7 +554,7 @@ internal class KaringHandover(
         if (!systemVpn || !windows() || windowsExternalProbe == null) return null
         val externalFailure = inspectWindowsExternalRoutes() ?: return null
         if (!isKaringOwner(externalFailure.conflictOwner)) return externalFailure
-        val observed = withContext(Dispatchers.IO) { inspectLocalRoutes() }
+        val observed = withContext(Dispatchers.IO) { inspectKaringLocalRoutes(snapshot) }
         val candidate = observed?.singleOrNull()
         val selected = candidate?.takeIf {
             it.interfaceName.equals(externalFailure.conflictInterface, true) &&
@@ -583,7 +581,7 @@ internal class KaringHandover(
                 // This unprivileged snapshot is an optional handover hint, not
                 // the authoritative routing admission. Unknown or ambiguous
                 // observations never authorize an automatic disconnect.
-                val localRoutes = inspectLocalRoutes()
+                val localRoutes = inspectKaringLocalRoutes(snapshot)
                 val selected = selectExpectedRoute(localRoutes, expectedRoute)
                 if (localRoutes != null) onObserved(localRoutes, selected)
                 LinuxPreflightResult(route = selected?.let { linuxPreflight.invoke() })
@@ -634,7 +632,7 @@ internal class KaringHandover(
             }
             if (verifiedKaring) {
                 val handled = withContext(Dispatchers.IO) {
-                    inspectLocalRoutes()?.filter {
+                    inspectKaringLocalRoutes(snapshot)?.filter {
                         it.interfaceName == route.interfaceName && it.interfaceIndex == route.interfaceIndex
                     }?.singleOrNull()
                 }
