@@ -42,6 +42,18 @@ class GfVpnIpv4EndpointsTest {
     }
 
     @Test
+    fun `WebSocket TLS host falls back to SNI before the original address`() {
+        val node = GfVpnNode(
+            GfVpnProtocol.VMESS, "node", "origin.example", 443, "secret",
+            network = "ws", security = "tls", sni = "tls.example",
+        )
+        assertEquals("tls.example", node.withIpv4Address("192.0.2.1").hostHeader)
+        assertEquals("front.example", node.copy(hostHeader = "front.example").withIpv4Address("192.0.2.1").hostHeader)
+        assertEquals("origin.example", node.copy(sni = "").withIpv4Address("192.0.2.1").hostHeader)
+        assertEquals("origin.example", node.copy(security = "none").withIpv4Address("192.0.2.1").hostHeader)
+    }
+
+    @Test
     fun `wireguard runtime uses tunnel DNS and excludes IPv6 when disabled`() {
         val node = GfVpnNode(
             GfVpnProtocol.WIREGUARD, "node", "192.0.2.1", 443, "secret",
