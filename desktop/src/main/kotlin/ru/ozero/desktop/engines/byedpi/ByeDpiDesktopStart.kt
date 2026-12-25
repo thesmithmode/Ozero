@@ -1,6 +1,7 @@
 package ru.ozero.desktop.engines.byedpi
 
 import java.util.concurrent.CompletableFuture
+import ru.ozero.desktop.DesktopIoExecutors
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -29,7 +30,7 @@ internal fun startStandaloneByeDpi(
             DesktopEngineStartOutcome.Failed(true, "Параметры ByeDPI некорректны."),
         )
     }
-    return CompletableFuture.supplyAsync {
+    return CompletableFuture.supplyAsync({
         try {
             when (connectRuntime("byedpi", config, bypassLan, ipv6Enabled)) {
                 DesktopVpnController.State.ACTIVE_UNVERIFIED,
@@ -57,7 +58,7 @@ internal fun startStandaloneByeDpi(
                 runtimeFailure.takeIf { linuxHelperFailureDetails(it) != null } ?: retainedFailure,
             )
         }
-    }
+    }, DesktopIoExecutors.executor)
 }
 
 private fun failedByeDpiStart(

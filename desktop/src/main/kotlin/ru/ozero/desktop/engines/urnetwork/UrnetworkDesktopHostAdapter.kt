@@ -23,6 +23,7 @@ import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.vpn.windows.WintunTunnelProvider
 import ru.ozero.desktop.vpn.windows.WindowsTunnelConfigurator
 import ru.ozero.desktop.vpn.windows.WintunStartupCleanupException
+import ru.ozero.desktop.vpn.windows.BoundedProcessOutput
 import ru.ozero.desktop.vpn.linux.LinuxTunDevice
 
 internal class UrnetworkDesktopHostAdapter(
@@ -448,7 +449,7 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
             ("\u0024env:PSModulePath = \u0024env:OZERO_TRUSTED_PS_MODULE_PATH\r\n" + script)
                 .toByteArray(Charsets.UTF_16LE),
         )
-        val process = ProcessBuilder(
+        val builder = ProcessBuilder(
             executable.toString(),
             "-NoLogo",
             "-NoProfile",
@@ -470,22 +471,27 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
                 )
                 putAll(environment)
             }
-        }.let(launch)
-        val outputFuture = java.util.concurrent.CompletableFuture.supplyAsync {
-            process.inputStream.bufferedReader().use { it.readText().take(4096) }
         }
-        if (!process.waitFor(20, java.util.concurrent.TimeUnit.SECONDS)) {
-            process.destroyForcibly()
-            throw IOException("Windows tunnel interface configuration timed out")
-        }
-        val output = outputFuture.get(2, java.util.concurrent.TimeUnit.SECONDS)
-        if (process.exitValue() != 0) {
+        var process: Process? = null
+        val output = BoundedProcessOutput.run(
+            startProcess = { launch(builder).also { process = it } },
+            timeoutMillis = 20_000,
+            maximumOutputBytes = MAX_COMMAND_OUTPUT_BYTES,
+            failOnNonZeroExit = false,
+            timeoutMessage = "Windows tunnel interface configuration timed out",
+        )
+        val completed = checkNotNull(process)
+        if (completed.exitValue() != 0) {
             throw IOException(
                 "Windows tunnel interface configuration failed" +
                     if (output.isBlank()) "" else ": ${output.trim()}",
             )
         }
         return output
+    }
+
+    private companion object {
+        const val MAX_COMMAND_OUTPUT_BYTES = 4096
     }
 }
 

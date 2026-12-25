@@ -11,6 +11,7 @@ import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
+import ru.ozero.desktop.DesktopIoExecutors
 import ru.ozero.desktop.vpn.windows.JnaWindowsLibrary
 import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 import ru.ozero.desktop.vpn.windows.WindowsLibraryCalls
@@ -724,9 +725,9 @@ class WindowsRouteConfigurator internal constructor(
             } catch (failure: IOException) {
                 throw RouteConfigurationException("Could not start Windows PowerShell", failure)
             }
-            val outputFuture = CompletableFuture.supplyAsync {
+            val outputFuture = CompletableFuture.supplyAsync({
                 process.inputStream.reader(StandardCharsets.UTF_8).use(::readBoundedOutput)
-            }
+            }, DesktopIoExecutors.processOutput)
             WindowsPowerShellProcess.awaitCompletion(process, timeout.seconds, TimeUnit.SECONDS) {
                 outputFuture.cancel(true)
             }
