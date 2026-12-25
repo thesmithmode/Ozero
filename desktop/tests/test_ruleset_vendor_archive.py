@@ -22,6 +22,18 @@ class RuleSetVendorArchiveTest(unittest.TestCase):
         )
 
         self.assertEqual(250, sum(name.startswith("geoip/") for name in files))
+        geosites = {name for name in files if name.startswith("geosite/")}
+        self.assertEqual({"geosite/cn.srs", "geosite/category-ir.srs"}, geosites)
+        self.assertEqual(
+            "MetaCubeX/meta-rules-dat",
+            manifest["geosite/cn.srs"]["repository"],
+        )
+        self.assertEqual(
+            FETCH_RULESETS.GEOSITE_SOURCE_COMMIT,
+            manifest["geosite/category-ir.srs"]["commit"],
+        )
+        self.assertEqual("geo/geosite/cn.srs", manifest["geosite/cn.srs"]["path"])
+        self.assertEqual("geo/geosite/category-ir.srs", manifest["geosite/category-ir.srs"]["path"])
         self.assertEqual({f"ru/{name}" for name, _ in entries}, {name for name in files if name.startswith("ru/")})
         self.assertEqual(set(files), set(manifest))
         self.assertTrue(all(data.startswith(b"SRS") for data in files.values()))

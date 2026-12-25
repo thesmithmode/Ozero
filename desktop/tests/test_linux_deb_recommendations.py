@@ -84,6 +84,11 @@ def stage_rulesets(source_desktop, desktop):
         data = b"SRS" + code.encode()
         (staged / name).write_bytes(data)
         regions[name] = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+    for code in ("cn", "ir"):
+        name = f"region-geosite-{code}.srs"
+        data = b"SRSgeosite-" + code.encode()
+        (staged / name).write_bytes(data)
+        regions[name] = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
     (staged / "regions-manifest.json").write_text(json.dumps(regions), encoding="utf-8")
     return staged
 
@@ -244,6 +249,7 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                 ).stdout
                 for name in (
                     "manifest.json", "regions-manifest.json", "region-geoip-aa.srs",
+                    "region-geosite-cn.srs", "region-geosite-ir.srs",
                     "geosite-ru-blocked.srs", "geoip-telegram.srs",
                 ):
                     self.assertIn("./usr/lib/ozero/rulesets/" + name, contents)
