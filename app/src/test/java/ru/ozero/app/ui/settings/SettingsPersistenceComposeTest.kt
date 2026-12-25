@@ -299,8 +299,8 @@ class SettingsPersistenceComposeTest {
         up(EngineId.GFVPN).assertIsNotEnabled()
         up(EngineId.WARP).assertIsEnabled()
         val afterGfVpnMove = listOf(
-            EngineId.GFVPN, EngineId.WARP, EngineId.MASQUE, EngineId.BYEDPI,
-            EngineId.URNETWORK, EngineId.SINGBOX, EngineId.FPTN,
+            EngineId.GFVPN, EngineId.WARP, EngineId.BYEDPI, EngineId.URNETWORK,
+            EngineId.SINGBOX, EngineId.FPTN, EngineId.MASQUE,
         )
         assertEquals(afterGfVpnMove.joinToString(",") { it.name }, store.data.value[SettingsKeys.ENGINE_AUTO_PRIORITY])
         assertEquals(EngineId.TGWSS.name, store.data.value[SettingsKeys.MANUAL_ENGINE])

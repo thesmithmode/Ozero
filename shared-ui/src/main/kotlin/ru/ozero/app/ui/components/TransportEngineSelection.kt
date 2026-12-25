@@ -15,7 +15,7 @@ fun visibleTransportOrder(priority: List<EngineId>): List<EngineId> =
 fun selectedTransportEngine(choice: EngineId?, current: EngineId?): EngineId? =
     if (choice == EngineId.WARP && current == EngineId.MASQUE) current else choice
 
-/** Move the whole visible WARP transport group while retaining both engine ids. */
+/** Move one visible representative while retaining the other transport's saved priority. */
 fun moveTransportPriority(priority: List<EngineId>, choice: EngineId, delta: Int): List<EngineId> {
     val moved = moveVisibleTransportPriorityIds(
         priority = priority.map { it.name },
@@ -39,10 +39,11 @@ fun moveVisibleTransportPriorityIds(
     val index = order.indexOf(selected)
     if (index < 0) return priority
     val neighbor = order.getOrNull(index + delta) ?: return priority
-    val moving = priority.filter { visibleTransportEngineId(it) == selected }
-    val rest = priority.filterNot { visibleTransportEngineId(it) == selected }
-    val neighborIndexes = rest.indices.filter { visibleTransportEngineId(rest[it]) == neighbor }
-    if (neighborIndexes.isEmpty()) return priority
-    val insertion = if (delta < 0) neighborIndexes.first() else neighborIndexes.first() + 1
-    return rest.toMutableList().apply { addAll(insertion, moving) }
+    val selectedIndex = priority.indexOfFirst { visibleTransportEngineId(it) == selected }
+    if (selectedIndex < 0) return priority
+    val rest = priority.toMutableList().apply { removeAt(selectedIndex) }
+    val neighborIndex = rest.indexOfFirst { visibleTransportEngineId(it) == neighbor }
+    if (neighborIndex < 0) return priority
+    val insertion = if (delta < 0) neighborIndex else neighborIndex + 1
+    return rest.toMutableList().apply { add(insertion, priority[selectedIndex]) }
 }
