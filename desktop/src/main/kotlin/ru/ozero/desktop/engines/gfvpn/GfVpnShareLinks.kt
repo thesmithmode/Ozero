@@ -163,6 +163,8 @@ object GfVpnShareLinks {
             serviceName = if (network == "grpc") json.optString("path") else "",
             headerType = if (network == "grpc") "" else headerType,
             mode = if (network == "grpc") headerType else "",
+            insecure = isTrue(json.optString("skip-cert-verify")) ||
+                isTrue(json.optString("allowInsecure")) || isTrue(json.optString("insecure")),
         )
     }
 

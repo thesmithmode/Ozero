@@ -1,6 +1,7 @@
 package ru.ozero.desktop.engines.gfvpn
 
 import java.io.IOException
+import java.util.Base64
 import java.util.Collections
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
@@ -97,6 +98,32 @@ class GfVpnV2CatalogTest {
         assertEquals(listOf(subLink), nodes.map { it.link })
         assertFalse(nodes.single().insecure)
         assertEquals(GfVpnShareLinks.MAX_NODES, source.fetch("https://sub.example").size)
+    }
+
+    @Test
+    fun publicVmessJsonRejectsDisabledCertificateVerificationOnRefreshAndReload() {
+        fun vmess(flag: Any): String {
+            val body = JSONObject().put("add", "vmess.example").put("port", 443).put("id", uuid)
+                .put("ps", "VMess").put("tls", "tls").put("skip-cert-verify", flag)
+            return "vmess://" + Base64.getEncoder().encodeToString(body.toString().toByteArray())
+        }
+        val insecure = vmess(true)
+        val safe = vmess(false)
+        val source = GfVpnSubscriptionSource { _, _ -> "$insecure\n$safe" }
+        val catalog = GfVpnV2Catalog(source)
+        val settings = GfVpnV2Settings(subscriptionUrls = listOf(GfVpnPublicSource.URL))
+        val result = catalog.refresh(settings, nowMs = 42)
+
+        assertTrue(result.errors.isEmpty())
+        assertEquals(listOf(safe), catalog.nodes(result.settings).map { it.link })
+        val poisoned = result.settings.copy(
+            cachedLinks = listOf(
+                GfVpnCachedLink(insecure, GfVpnPublicSource.CACHE_SOURCE),
+                GfVpnCachedLink(safe, GfVpnPublicSource.CACHE_SOURCE),
+            ),
+        )
+        assertEquals(listOf(safe), GfVpnV2Catalog().nodes(poisoned).map { it.link })
+        assertTrue(GfVpnShareLinks.parse(vmess("true")).insecure)
     }
 
     @Test
