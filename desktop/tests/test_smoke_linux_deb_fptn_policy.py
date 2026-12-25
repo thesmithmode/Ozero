@@ -174,8 +174,11 @@ class FptnMarkerEvidenceTest(unittest.TestCase):
 
     def test_ingress_observer_uses_real_tun_and_physical_interface(self):
         rules = lab.marker_ingress_rules()
+        self.assertEqual((18080, 18081), lab.HTTP_PORTS)
         self.assertIn('iifname "fptn0" ip saddr 172.20.0.0/16 ip daddr 203.0.113.10', rules)
         self.assertIn('iifname "lab1" ip saddr 192.0.2.129 ip daddr 203.0.113.10', rules)
+        self.assertIn("tcp dport { 18080, 18081 }", rules)
+        self.assertIn("tcp sport { 18080, 18081 }", rules)
         self.assertIn('counter name unexpected_http', rules)
         self.assertIn('counter name unexpected_dns', rules)
         self.assertIn('counter name tunnel_syn', rules)

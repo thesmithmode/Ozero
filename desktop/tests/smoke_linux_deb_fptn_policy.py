@@ -28,7 +28,9 @@ native_path = Path(__file__).parent / "native/fptn/real_peer_smoke.py"
 native = SimpleNamespace(**runpy.run_path(str(native_path)))
 lab, require, RUN = policy.lab, policy.require, policy.RUN
 PEER, CLIENT, DESTINATION = "192.0.2.130", "192.0.2.129", "203.0.113.10"
-PORT, HTTP_PORT, SNI = 4430, 18080, "example.test"
+PORT, HTTP_PORTS, SNI = 4430, (18080, 18081), "example.test"
+# Each fresh installed FPTN session uses a distinct destination port so the
+# kernel never has to accept a repeated TCP tuple across teardown/restart.
 # Pinned upstream server assigns a peer-side NAT address per logical session.
 # It rewrites the client TUN source before writing into fptn0; the client
 # lease address 10.0.0.1 is not the address seen by the server's HTTP/DNS peers.
@@ -163,6 +165,7 @@ def marker_ingress_rules():
     # address. A spoofed private source on lab1 is not a tunnel observation.
     network = SERVER_TUN_ADDRESS.network
     declarations = "\n".join(f"counter {name} {{ }}" for name in INGRESS_COUNTERS)
+    http_ports = "{ " + ", ".join(str(port) for port in HTTP_PORTS) + " }"
     return f"""
 table inet {INGRESS_TABLE} {{
  {declarations}
@@ -170,19 +173,19 @@ table inet {INGRESS_TABLE} {{
   type filter hook input priority -10; policy accept;
   # These counters have no verdict: they observe handshake direction without
   # changing the existing strict ingress classification or packet handling.
-  iifname "fptn0" ip saddr {network} ip daddr {DESTINATION} tcp dport {HTTP_PORT} tcp flags & (syn | ack) == syn counter name tunnel_syn
-  iifname "fptn0" ip saddr {network} ip daddr {DESTINATION} tcp dport {HTTP_PORT} tcp flags & (syn | ack) == ack counter name tunnel_ack
-  iifname "lab1" ip saddr {CLIENT} ip daddr {DESTINATION} tcp dport {HTTP_PORT} counter name physical_http return
-  iifname "fptn0" ip saddr {network} ip daddr {DESTINATION} tcp dport {HTTP_PORT} counter name tunnel_http return
+  iifname "fptn0" ip saddr {network} ip daddr {DESTINATION} tcp dport {http_ports} tcp flags & (syn | ack) == syn counter name tunnel_syn
+  iifname "fptn0" ip saddr {network} ip daddr {DESTINATION} tcp dport {http_ports} tcp flags & (syn | ack) == ack counter name tunnel_ack
+  iifname "lab1" ip saddr {CLIENT} ip daddr {DESTINATION} tcp dport {http_ports} counter name physical_http return
+  iifname "fptn0" ip saddr {network} ip daddr {DESTINATION} tcp dport {http_ports} counter name tunnel_http return
   iifname "fptn0" ip saddr {network} ip daddr {policy.DNS} udp dport 53 counter name tunnel_dns return
-  ip daddr {DESTINATION} tcp dport {HTTP_PORT} counter name unexpected_http
+  ip daddr {DESTINATION} tcp dport {http_ports} counter name unexpected_http
   ip daddr {policy.DNS} udp dport 53 counter name unexpected_dns
   ip daddr {policy.DNS} tcp dport 53 counter name unexpected_dns
  }}
  chain output {{
   type filter hook output priority -10; policy accept;
-  oifname "fptn0" ip saddr {DESTINATION} ip daddr {network} tcp sport {HTTP_PORT} tcp flags & (syn | ack) == (syn | ack) counter name peer_synack
-  oifname "fptn0" ip saddr {DESTINATION} ip daddr {network} tcp sport {HTTP_PORT} tcp flags & rst == rst counter name peer_rst
+  oifname "fptn0" ip saddr {DESTINATION} ip daddr {network} tcp sport {http_ports} tcp flags & (syn | ack) == (syn | ack) counter name peer_synack
+  oifname "fptn0" ip saddr {DESTINATION} ip daddr {network} tcp sport {http_ports} tcp flags & rst == rst counter name peer_rst
  }}
 }}
 """
@@ -296,19 +299,22 @@ def serve_http(listener):
 def serve_markers():
     require(os.geteuid() != 0, "The isolated FPTN marker peer must be unprivileged")
     with ExitStack() as stack:
-        listener = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
-        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        listener.bind((DESTINATION, HTTP_PORT))
-        listener.listen(8)
+        listeners = []
+        for port in HTTP_PORTS:
+            listener = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind((DESTINATION, port))
+            listener.listen(8)
+            listeners.append(listener)
         dns = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
         dns.bind((policy.DNS, 53))
         print("ready", flush=True)
         while True:
-            readable, _, _ = select.select([listener, dns], [], [], 300)
+            readable, _, _ = select.select([*listeners, dns], [], [], 300)
             require(readable, "Isolated FPTN marker peer timed out")
             for ready in readable:
-                if ready == listener:
-                    serve_http(listener)
+                if ready in listeners:
+                    serve_http(ready)
                 else:
                     packet, source = dns.recvfrom(2048)
                     resolved = set()

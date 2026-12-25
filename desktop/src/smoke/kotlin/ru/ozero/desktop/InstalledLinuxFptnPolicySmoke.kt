@@ -24,7 +24,8 @@ internal object InstalledLinuxFptnPolicySmoke {
     private const val PORT = 4430
     private const val SNI = "example.test"
     private const val DESTINATION = "203.0.113.10"
-    private const val HTTP_PORT = 18080
+    // Use a different TCP 4-tuple for each installed FPTN session after teardown.
+    private val httpPorts = listOf(18080, 18081)
     private const val TUN = "ozero-fptn"
     private const val CLASSIFIER = RoutePlan.SINGBOX_LINUX_INTERFACE
     private const val PHYSICAL = "fptn-physical"
@@ -87,7 +88,7 @@ internal object InstalledLinuxFptnPolicySmoke {
             "The native FPTN authentication failure was not observed"
         }
         check(connection.disconnectAndWait())
-        requirePhysical(dependencies)
+        requirePhysical(dependencies, httpPorts.first())
         println("OZERO_INSTALLED_FPTN_AUTH_FAILURE_CLEANUP_OK")
     }
 
@@ -98,7 +99,8 @@ internal object InstalledLinuxFptnPolicySmoke {
         token: FptnDesktopToken,
         terminating: Boolean,
     ) {
-        requirePhysical(dependencies)
+        val httpPort = httpPorts[if (terminating) 1 else 0]
+        requirePhysical(dependencies, httpPort)
         println("OZERO_INSTALLED_FPTN_EGRESS_STARTING")
         val working = token.servers.single()
         val candidates = if (terminating) listOf(working) else listOf(working.copy(port = PORT + 1), working)
@@ -138,7 +140,7 @@ internal object InstalledLinuxFptnPolicySmoke {
             InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, DESTINATION, CLASSIFIER)
             InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, PEER, "lab0")
             println("${stage}_NUMERIC_HTTP_STARTED")
-            check(requestInstalledHttpMarker(DESTINATION, HTTP_PORT) == TUNNEL) {
+            check(requestInstalledHttpMarker(DESTINATION, httpPort) == TUNNEL) {
                 "The FPTN policy did not use the real native peer"
             }
             println("${stage}_NUMERIC_HTTP_OK")
@@ -147,15 +149,15 @@ internal object InstalledLinuxFptnPolicySmoke {
             println("${stage}_FAKEIP_DNS_OK")
             InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, fakeIp, CLASSIFIER)
             println("${stage}_FAKEIP_HTTP_STARTED")
-            check(requestInstalledHttpMarker(fakeIp, HTTP_PORT) == TUNNEL) {
+            check(requestInstalledHttpMarker(fakeIp, httpPort) == TUNNEL) {
                 "The FPTN policy did not resolve the controlled DNS name through its native peer"
             }
             println("${stage}_FAKEIP_HTTP_OK")
             println("OZERO_INSTALLED_FPTN_POLICY_TRAFFIC_OK")
-            if (terminating) verifyTargetLoss(dependencies, runtime)
+            if (terminating) verifyTargetLoss(dependencies, runtime, httpPort)
         }
         check(connection.snapshot().state == DesktopVpnController.State.STOPPED)
-        requirePhysical(dependencies)
+        requirePhysical(dependencies, httpPort)
         println("OZERO_INSTALLED_FPTN_POLICY_STOP_OK")
     }
 
@@ -191,7 +193,7 @@ internal object InstalledLinuxFptnPolicySmoke {
         }
     }
 
-    private fun verifyTargetLoss(dependencies: RunDependencies, runtime: DesktopPolicyRuntime) {
+    private fun verifyTargetLoss(dependencies: RunDependencies, runtime: DesktopPolicyRuntime, httpPort: Int) {
         // The private Python harness signals only the exact synthetic FPTN
         // child of this installed launcher using a pidfd.
         println("OZERO_INSTALLED_FPTN_KILL_READY")
@@ -203,20 +205,20 @@ internal object InstalledLinuxFptnPolicySmoke {
         check(runtime.snapshot().state == DesktopVpnController.State.FAILED)
         check(runtime.snapshot().reservedEngineIds == listOf("fptn"))
         InstalledLinuxRetainedGuardSmoke.requireProtectedDestination(dependencies, DESTINATION)
-        InstalledLinuxPolicyTunSmoke.requireUnavailable { requestInstalledHttpMarker(DESTINATION, HTTP_PORT) }
+        InstalledLinuxPolicyTunSmoke.requireUnavailable { requestInstalledHttpMarker(DESTINATION, httpPort) }
         InstalledLinuxRetainedGuardSmoke.requireProtectedDestination(dependencies, DESTINATION)
         println("OZERO_INSTALLED_FPTN_FAILURE_GUARD_OK")
     }
 
-    private fun requirePhysical(dependencies: RunDependencies) {
+    private fun requirePhysical(dependencies: RunDependencies, httpPort: Int) {
         for (name in listOf(TUN, CLASSIFIER)) {
             check(dependencies.ip("link", "show", "dev", name).exitCode != 0) {
                 "An owned FPTN lab interface remained: $name"
             }
         }
         InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, DESTINATION, "lab0")
-        check(requestInstalledHttpMarker(DESTINATION, HTTP_PORT) == PHYSICAL) {
-            "The controlled physical decoy is not reachable after cleanup"
+        check(requestInstalledHttpMarker(DESTINATION, httpPort) == PHYSICAL) {
+            "The controlled physical HTTP decoy is not reachable after cleanup"
         }
     }
 }
