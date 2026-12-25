@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.first
 import ru.ozero.app.ui.components.EngineChip
 
+internal const val DESKTOP_ENGINE_CHIPS_GROUP_TEST_TAG = "desktop-engine-chips-group"
 internal const val DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG = "desktop-engine-chips-row"
 internal const val DESKTOP_ENGINE_SCROLLBAR_TEST_TAG = "desktop-engine-scrollbar"
 internal const val DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX = "desktop-engine-chip-"
@@ -71,7 +72,7 @@ fun DesktopEngineChipsRow(
         }
         if (delta != 0f) scroll.scrollTo((scroll.value + delta.toInt()).coerceIn(0, scroll.maxValue))
     }
-    Column(modifier) {
+    Column(modifier.testTag(DESKTOP_ENGINE_CHIPS_GROUP_TEST_TAG)) {
         Box(
             Modifier.fillMaxWidth().testTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG)
                 .onGloballyPositioned { viewport = it },
