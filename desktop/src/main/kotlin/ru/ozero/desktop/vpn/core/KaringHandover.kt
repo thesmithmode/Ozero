@@ -428,8 +428,11 @@ private data class LinuxPreflightResult(
 )
 
 private fun DesktopVpnRouteOwner.matchesLinuxInterface(verified: DesktopVpnRouteOwner?): Boolean =
-    verified != null && interfaceName == verified.interfaceName &&
-        interfaceIndex != null && interfaceIndex > 0 && interfaceIndex == verified.interfaceIndex
+    verified != null &&
+        interfaceName == verified.interfaceName &&
+        interfaceIndex != null &&
+        interfaceIndex > 0 &&
+        interfaceIndex == verified.interfaceIndex
 
 private fun selectExpectedRoute(
     localRoutes: Set<DesktopVpnRouteOwner>?,
