@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$PackageRoot,
     [Parameter(Mandatory = $true)][string]$PublisherThumbprint,
-    [string]$TimestampServer
+    [string]$TimestampServer,
+    [switch]$Install
 )
 $ErrorActionPreference = 'Stop'
 if ($PublisherThumbprint -notmatch '^[A-Fa-f0-9]{40}$') { throw 'A publisher certificate thumbprint is required.' }
@@ -87,6 +88,11 @@ try {
         "/MANIFESTINPUT:$(Join-Path $PSScriptRoot 'OzeroBootstrapper.manifest')" /SUBSYSTEM:CONSOLE
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $bootstrapper -PathType Leaf)) { throw 'Native bootstrapper compilation failed.' }
     Sign-Component $bootstrapper
+    $verifiedBootstrapper = Get-AuthenticodeSignature -LiteralPath $bootstrapper
+    if ($verifiedBootstrapper.Status -ne 'Valid' -or
+        $verifiedBootstrapper.SignerCertificate.Thumbprint -ne $PublisherThumbprint) {
+        throw 'The generated service setup did not pass publisher signature verification.'
+    }
 } catch {
     if (Test-Path -LiteralPath $bootstrapper) { Remove-Item -LiteralPath $bootstrapper -Force -ErrorAction Stop }
     throw
@@ -95,3 +101,11 @@ try {
 }
 Write-Output "Signed bootstrapper: $bootstrapper"
 Write-Output "Pinned package manifest SHA-256: $manifest"
+if ($Install) {
+    $installProcess = Start-Process -FilePath $bootstrapper -ArgumentList '--install' `
+        -Verb RunAs -Wait -PassThru
+    if ($installProcess.ExitCode -ne 0) {
+        throw "Signed service setup returned exit code $($installProcess.ExitCode)."
+    }
+    Write-Output 'Signed service setup installation completed.'
+}

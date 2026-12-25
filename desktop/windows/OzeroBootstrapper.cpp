@@ -213,6 +213,25 @@ std::wstring quote(const std::wstring& value) {
 void environmentItem(std::wstring& block, const std::wstring& name, const std::wstring& value) {
     block += name + L"=" + value; block.push_back(L'\0');
 }
+std::wstring readBootstrapStage(const std::wstring& root) {
+    const auto path = root + L"\\bootstrap-stage.txt";
+    Handle file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    if (file.handle == INVALID_HANDLE_VALUE) return L"not-recorded";
+    BY_HANDLE_FILE_INFORMATION info = {};
+    if (!GetFileInformationByHandle(file.handle, &info) ||
+        (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+        info.nFileSizeHigh != 0 || info.nFileSizeLow == 0 || info.nFileSizeLow > 64) return L"invalid-record";
+    char value[65] = {}; DWORD count = 0;
+    if (!ReadFile(file.handle, value, info.nFileSizeLow, &count, nullptr) || count != info.nFileSizeLow) return L"unreadable";
+    std::wstring result;
+    for (DWORD i = 0; i < count; ++i) {
+        const char c = value[i];
+        if (!((c >= 'a' && c <= 'z') || c == '-')) return L"invalid-record";
+        result.push_back(static_cast<wchar_t>(c));
+    }
+    return result;
+}
 DWORD launch(const std::wstring& action, const std::wstring& source, const std::wstring& root,
     const std::wstring& executable, const std::wstring& bootstrapperHash) {
     const auto system = systemDirectory(), windows = windowsDirectory();
@@ -237,11 +256,23 @@ DWORD launch(const std::wstring& action, const std::wstring& source, const std::
     environmentItem(environment, L"TEMP", root); environmentItem(environment, L"TMP", root);
     environmentItem(environment, L"windir", windows); environment.push_back(L'\0');
     STARTUPINFOW startup = {}; startup.cb = sizeof(startup); PROCESS_INFORMATION process = {};
-    require(CreateProcessW(powershell.c_str(), &command[0], nullptr, nullptr, FALSE, CREATE_UNICODE_ENVIRONMENT,
-        &environment[0], root.c_str(), &startup, &process) != FALSE, "Cannot start the system PowerShell");
+    if (!CreateProcessW(powershell.c_str(), &command[0], nullptr, nullptr, FALSE, CREATE_UNICODE_ENVIRONMENT,
+            &environment[0], root.c_str(), &startup, &process)) {
+        throw std::runtime_error("Cannot start the system PowerShell (Win32 error " +
+            std::to_string(GetLastError()) + ")");
+    }
     Handle processHandle(process.hProcess), threadHandle(process.hThread);
     require(WaitForSingleObject(processHandle.handle, INFINITE) == WAIT_OBJECT_0, "Cannot wait for installer");
     DWORD code = 1; require(GetExitCodeProcess(processHandle.handle, &code), "Cannot read installer exit status");
+    if (code != 0) {
+        const std::wstring stage = readBootstrapStage(root);
+        std::string message = "Child PowerShell exited with code " + std::to_string(code) +
+            " at bootstrap stage: ";
+        for (const wchar_t c : stage) message.push_back(static_cast<char>(c));
+        message += "\r\n";
+        DWORD written = 0; HANDLE error = GetStdHandle(STD_ERROR_HANDLE);
+        if (error && error != INVALID_HANDLE_VALUE) WriteFile(error, message.data(), static_cast<DWORD>(message.size()), &written, nullptr);
+    }
     return code;
 }
 void scheduleInstalledRemoval(const std::wstring& source) {

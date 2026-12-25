@@ -248,6 +248,16 @@ function New-StagedSetup([string]$Payload) {
 
 $protected = Assert-ProtectedWorkspace $Workspace
 if ((Split-Path -Parent $PSCommandPath) -ne $protected) { throw 'Bootstrap script is outside its protected workspace.' }
+$bootstrapStagePath = Join-Path $protected 'bootstrap-stage.txt'
+function Set-BootstrapStage([ValidateSet(
+        'powershell-started', 'publisher-validated', 'payload-copied', 'payload-verified',
+        'install-prepared', 'service-install-started', 'service-install-complete',
+        'update-started', 'update-complete', 'uninstall-started', 'uninstall-complete',
+        'unregister-complete'
+    )][string]$Stage) {
+    [IO.File]::WriteAllText($bootstrapStagePath, $Stage, [Text.Encoding]::ASCII)
+}
+Set-BootstrapStage 'powershell-started'
 Assert-Publisher $PSCommandPath
 $sourceRoot = Get-Item -LiteralPath $Source -Force -ErrorAction Stop
 if (-not $sourceRoot.PSIsContainer -or ($sourceRoot.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -262,6 +272,7 @@ Assert-Publisher $exePath
 if ((Get-FileHash -Algorithm SHA256 -LiteralPath $exePath).Hash -ne $ExpectedBootstrapperSha256) {
     throw 'The running bootstrapper changed after verification.'
 }
+Set-BootstrapStage 'publisher-validated'
 $installedSource = [string]::Equals($sourcePath, $setupRoot.TrimEnd([char]'\', [char]'/'), [StringComparison]::OrdinalIgnoreCase)
 if ($Action -in @('uninstall', 'unregister') -and -not $installedSource) {
     throw 'Remove Ozero using its installed Apps & Features entry; the download folder is not a trusted uninstall location.'
@@ -290,6 +301,7 @@ foreach ($name in $names) {
         throw "Installer component does not match the signed release: $name"
     }
 }
+Set-BootstrapStage 'payload-copied'
 Import-Module (Join-Path $payload 'NetworkServicePackage.psm1') -Force
 Assert-OzeroProtectedParent -Path $env:ProgramFiles
 if ($Action -in @('install', 'update')) {
@@ -300,6 +312,7 @@ if ($Action -in @('install', 'update')) {
         throw 'An Ozero MSI registration exists. Preserve it and use Windows Apps and Features or its original installer.'
     }
 }
+Set-BootstrapStage 'payload-verified'
 switch ($Action) {
     'install' {
         Assert-RegistryAncestors
@@ -309,6 +322,7 @@ switch ($Action) {
         if ((Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $runtimeRoot)) {
             throw 'An Ozero service or standalone runtime already exists; preserve it and inspect the existing installation.'
         }
+        Set-BootstrapStage 'install-prepared'
         New-StagedSetup -Payload $payload
         $moved = $false; $registered = $false
         try {
@@ -318,8 +332,10 @@ switch ($Action) {
             $moved = $true
             New-Registration
             $registered = $true
+            Set-BootstrapStage 'service-install-started'
             & (Join-Path $payload 'install-network-service.ps1') `
                 -ExpectedThumbprint $ExpectedThumbprint -ExpectedPackageManifestSha256 $ExpectedPackageManifestSha256 -Standalone
+            Set-BootstrapStage 'service-install-complete'
         } catch {
             $failure = $_
             # If the underlying installer preserved a service or runtime after
@@ -336,6 +352,7 @@ switch ($Action) {
         }
     }
     'update' {
+        Set-BootstrapStage 'update-started'
         Assert-Registration 0
         Assert-InstalledFiles $setupRoot
         # Record and verify the old runtime before moving the uninstall setup.
@@ -371,6 +388,7 @@ switch ($Action) {
             if (Test-Path -LiteralPath $stagedRoot) { Remove-OwnedSetup -Root $stagedRoot -AllowPartial }
             throw $failure
         }
+        Set-BootstrapStage 'update-complete'
         # The service and new setup are committed. A cleanup failure preserves
         # whichever backup remains; it must not roll back only one of them.
         try {
@@ -384,6 +402,7 @@ switch ($Action) {
         }
     }
     'uninstall' {
+        Set-BootstrapStage 'uninstall-started'
         Assert-InstalledFiles -Root $setupRoot -ExpectedRelease
         foreach ($path in @($stagedRoot, $backupRoot, ($runtimeRoot + '.update-staged'), ($runtimeRoot + '.update-backup'))) {
             if (Test-Path -LiteralPath $path) { throw "A previous update left recovery data; preserve it before uninstalling: $path" }
@@ -405,9 +424,11 @@ switch ($Action) {
         # A pending marker prevents another update if any scheduling fails.
         Set-ItemProperty -LiteralPath $registryPath -Name 'OzeroPendingRemoval' -Value 1 -ErrorAction Stop
         Assert-Registration 1
+        Set-BootstrapStage 'uninstall-complete'
     }
     'unregister' {
         Assert-InstalledFiles -Root $setupRoot -ExpectedRelease
         Remove-Registration 1
+        Set-BootstrapStage 'unregister-complete'
     }
 }

@@ -28,7 +28,7 @@ function Convert-TestSource($path) {
             }
             switch ($cmd) {
                 { $_ -in @('Get-Service','Start-Service','Stop-Service','Get-CimInstance','Start-Process',
-                    'Get-AuthenticodeSignature','sc.exe','icacls.exe','Start-Sleep','New-Item','Copy-Item',
+                    'Get-AuthenticodeSignature','sc.exe','New-Service','icacls.exe','Start-Sleep','New-Item','Copy-Item',
                     'Move-Item','Remove-Item','Get-ChildItem','Get-Content','Get-FileHash','Get-Item',
                     'Set-Content','Test-Path','Resolve-Path','Get-ItemProperty','Get-Acl') } {
                     $token = $node.CommandElements[0].Extent

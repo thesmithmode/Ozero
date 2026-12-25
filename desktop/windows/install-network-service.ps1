@@ -94,9 +94,16 @@ try {
         Test-OzeroPackage -Root $installDir -ExpectedManifestSha256 $ExpectedPackageManifestSha256 -ExpectedThumbprint $ExpectedThumbprint
     }
 
-    & sc.exe create OzeroNetworkBroker binPath= "`"$serviceExe`" --windows-network-service" start= auto obj= LocalSystem DisplayName= 'Ozero Network Broker' | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'Could not register the Ozero network service.' }
+    $serviceImagePath = '"{0}" --windows-network-service' -f $serviceExe
+    New-Service -Name 'OzeroNetworkBroker' -BinaryPathName $serviceImagePath `
+        -StartupType Automatic -DisplayName 'Ozero Network Broker' -ErrorAction Stop | Out-Null
     $serviceCreated = $true
+    $registeredService = Get-CimInstance -ClassName Win32_Service -Filter "Name='OzeroNetworkBroker'" -ErrorAction Stop
+    if (-not $registeredService -or
+        -not [string]::Equals([string]$registeredService.PathName, $serviceImagePath, [StringComparison]::OrdinalIgnoreCase) -or
+        $registeredService.StartName -notin @('LocalSystem', 'NT AUTHORITY\SYSTEM')) {
+        throw 'The newly registered service has an unexpected image path or service account.'
+    }
     & sc.exe sdset OzeroNetworkBroker 'D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x5;;;AU)' | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not restrict service control to LocalSystem and Administrators.' }
     & sc.exe description OzeroNetworkBroker 'Owns Ozero network routes, DNS leases, and WFP recovery.' | Out-Null

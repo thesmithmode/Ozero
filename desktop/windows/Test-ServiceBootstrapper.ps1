@@ -107,8 +107,23 @@ try {
             throw 'Bootstrapper did not preserve an existing MSI registration.'
         }
     } finally { Remove-Item -LiteralPath $fakeProduct -ErrorAction Stop }
-    $process = Start-Process -FilePath $bootstrapper -ArgumentList '--install' -Wait -PassThru
-    if ($process.ExitCode -ne 0) { throw "Signed bootstrapper installation failed: $($process.ExitCode)." }
+    $diagnosticId = [Guid]::NewGuid().ToString('N')
+    $stdoutPath = Join-Path $ScratchParent ('ozero-bootstrap-' + $diagnosticId + '.out')
+    $stderrPath = Join-Path $ScratchParent ('ozero-bootstrap-' + $diagnosticId + '.err')
+    try {
+        $process = Start-Process -FilePath $bootstrapper -ArgumentList '--install' -Wait -PassThru `
+            -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
+        if ($process.ExitCode -ne 0) {
+            $diagnostics = @(
+                (Get-Content -LiteralPath $stderrPath -Tail 40 -ErrorAction SilentlyContinue)
+                (Get-Content -LiteralPath $stdoutPath -Tail 40 -ErrorAction SilentlyContinue)
+            ) -join "`n"
+            if ($diagnostics.Length -gt 8000) { $diagnostics = $diagnostics.Substring(0, 8000) }
+            throw "Signed bootstrapper installation failed: $($process.ExitCode). Output: $diagnostics"
+        }
+    } finally {
+        Remove-Item -LiteralPath $stdoutPath, $stderrPath -Force -ErrorAction SilentlyContinue
+    }
     # This must be the very first operation after successful EXE completion.
     $service = Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop
     if ($service.Status -ne 'Running') { throw 'Bootstrapper did not start the network service.' }

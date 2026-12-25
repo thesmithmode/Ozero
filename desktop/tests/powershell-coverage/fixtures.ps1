@@ -42,6 +42,9 @@ function Reset-Fixture {
         transitions = [Collections.Generic.List[string]]::new()
         status = 'Stopped'
         image = '"{0}" --windows-network-service' -f $exe
+        serviceStartName = 'LocalSystem'
+        servicePathMismatch = $false
+        serviceStartNameMismatch = $false
         executable = $exe
         pid = 123
         dump = 'threads'
@@ -168,10 +171,19 @@ function global:Mock-Remove-Item($LiteralPath,[switch]$Recurse,[switch]$Force) {
 function global:Mock-sc.exe {
     $f = $global:ozFake
     $f.log.Add($args[0])
-    if ($args[0] -eq "create") { $f.status = "Running" }
+    if ($args[0] -eq 'start') { $f.status = 'Running' }
     $global:LASTEXITCODE = if ($args[0] -in $f.fail) { 1 }
         elseif ($args[0] -ne 'query') { 0 }
         elseif ($f.queries.Count) { $f.queries.Dequeue() } else { 1060 }
+}
+function global:Mock-New-Service($Name,$BinaryPathName,$StartupType,$DisplayName,$ErrorAction) {
+    $f = $global:ozFake
+    $f.log.Add('create')
+    if ('create' -in $f.fail) { throw 'Could not register service.' }
+    $f.image = if ($f.servicePathMismatch) { 'C:\wrong\Ozero.exe --windows-network-service' } else { $BinaryPathName }
+    $f.serviceStartName = if ($f.serviceStartNameMismatch) { 'NT AUTHORITY\NetworkService' } else { 'LocalSystem' }
+    $f.status = 'Stopped'
+    [pscustomobject]@{ Name = $Name; BinaryPathName = $BinaryPathName; StartupType = $StartupType; DisplayName = $DisplayName }
 }
 function global:Mock-icacls.exe {
     $global:ozFake.aclPaths.Add($args[0])
@@ -208,7 +220,7 @@ function global:Mock-Get-CimInstance($ClassName,$Filter) {
     $f = $global:ozFake
     if ($f.noSnapshot) { return }
     if ($ClassName -eq 'Win32_Process') { return @{ExecutablePath = $f.executable} }
-    @{Name = 'OzeroNetworkBroker'; State = $f.status; ProcessId = $f.pid; PathName = $f.image}
+    @{Name = 'OzeroNetworkBroker'; State = $f.status; ProcessId = $f.pid; PathName = $f.image; StartName = $f.serviceStartName}
 }
 function global:Mock-Start-Process {
     if ($global:ozFake.launchError) { throw 'launch failed' }

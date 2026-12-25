@@ -239,6 +239,24 @@ Check-Log '^$'
 $f.mkdirError = $false
 & $install $pin $hash
 Check-Log '/grant:r,/inheritance:r,/setowner,create,sdset,description,failure,/inheritance:r,/setowner,/inheritance:r,/setowner,write installed-runtime-owner.txt,start$'
+if ($f.image -cne ('"{0}" --windows-network-service' -f (Join-Path (Join-Path $f.ProgramFiles 'Ozero') 'Ozero.exe'))) {
+    throw 'Installer did not register the exact quoted service image path.'
+}
+if ($f.serviceStartName -cne 'LocalSystem') { throw 'Installer did not verify LocalSystem service ownership.' }
+
+Reset-Fixture
+$f = $global:ozFake
+$f.status = $null
+$f.servicePathMismatch = $true
+Expect-Error 'unexpected image path or service account' { & $install $pin $hash }
+Check-Log 'create,delete,query,remove Ozero$'
+
+Reset-Fixture
+$f = $global:ozFake
+$f.status = $null
+$f.serviceStartNameMismatch = $true
+Expect-Error 'unexpected image path or service account' { & $install $pin $hash }
+Check-Log 'create,delete,query,remove Ozero$'
 
 $failures = @{
     create = 'register'
@@ -256,7 +274,7 @@ foreach ($cmd in $failures.Keys) {
     Expect-Error $failures[$cmd] { & $install $pin $hash }
     if ($cmd -eq 'create') { Check-Log 'create,remove Ozero$' }
     elseif ($cmd -eq 'start') { Check-Log 'stop,delete,query,sleep,query,remove installed-runtime-owner.txt,remove Ozero$' }
-    else { Check-Log 'stop,delete,query,sleep,query,remove Ozero$' }
+    else { Check-Log 'delete,query,sleep,query,remove Ozero$' }
 }
 foreach ($mode in 'stop','delete','query','timeout') {
     Reset-Fixture
