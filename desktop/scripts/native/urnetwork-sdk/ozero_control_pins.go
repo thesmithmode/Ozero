@@ -1,6 +1,7 @@
 package sdk
 
 import (
+    "context"
     "encoding/json"
     "net/netip"
 
@@ -25,10 +26,33 @@ func (self *NetworkSpace) OzeroSetControlPins(raw string) bool {
     return true
 }
 
+func ozeroCompatibleControlSpace(key *NetworkSpaceKey, values *NetworkSpaceValues) bool {
+    return key != nil && values != nil && key.HostName == "ur.network" &&
+        NormalEnvName(key.EnvName) == "main" && values.MigrationHostName == "bringyour.com" &&
+        values.ApiUrl == "" && values.PlatformUrl == "" && values.AltUrl == "" &&
+        values.ExtenderDnsName == "" && values.GossipUrl == "" && values.NetExtender == nil && values.SnChain == nil &&
+        len(values.ExtenderHosts) == 0 && len(values.ExtenderSeedMirrors) == 0 && values.Vless == nil &&
+        len(values.ControlDohUrlsIpv4) == 0 && len(values.ControlDohUrlsIpv6) == 0
+}
+
+func ozeroClonePins(pins map[string][]string) map[string][]string {
+    if pins == nil { return nil }
+    copy := make(map[string][]string, len(pins))
+    for host, addresses := range pins { copy[host] = append([]string{}, addresses...) }
+    return copy
+}
+
+// The manager owns an immutable snapshot before it restores any persisted space.
+func NewOzeroPinnedNetworkSpaceManager(storagePath string, raw string) *NetworkSpaceManager {
+    key := &NetworkSpaceKey{HostName: "ur.network", EnvName: "main"}
+    values := &NetworkSpaceValues{MigrationHostName: "bringyour.com"}
+    pins, ok := ozeroParseControlPins(raw, key, values)
+    if !ok { return nil }
+    return ozeroNewNetworkSpaceManager(context.Background(), storagePath, true, pins)
+}
+
 func ozeroParseControlPins(raw string, key *NetworkSpaceKey, values *NetworkSpaceValues) (map[string][]string, bool) {
-    if len(raw) == 0 || len(raw) > 65536 || key.HostName != "ur.network" ||
-        NormalEnvName(key.EnvName) != "main" || values.MigrationHostName != "bringyour.com" ||
-        values.ApiUrl != "" || values.PlatformUrl != "" { return nil, false }
+    if len(raw) == 0 || len(raw) > 65536 || !ozeroCompatibleControlSpace(key, values) { return nil, false }
     var pins map[string][]string
     if json.Unmarshal([]byte(raw), &pins) != nil { return nil, false }
     allowed := map[string]bool{}
@@ -39,6 +63,7 @@ func ozeroParseControlPins(raw string, key *NetworkSpaceKey, values *NetworkSpac
         }
     }
     allowed["ur.io"] = true
+    allowed["alt.bringyour.com"] = true
     if len(pins) != len(allowed) { return nil, false }
     for host, addresses := range pins {
         if !allowed[host] || len(addresses) > 64 { return nil, false }
@@ -60,6 +85,7 @@ func (self *NetworkSpace) ozeroDohSettings(values *NetworkSpaceValues) *connect.
     self.stateLock.Lock()
     defer self.stateLock.Unlock()
     if self.ozeroControlPins != nil {
+        if settings.DnsResolverSettings == nil { settings.DnsResolverSettings = connect.DefaultDnsResolverSettings() }
         pins := make(map[string][]string, len(self.ozeroControlPins))
         for host, addresses := range self.ozeroControlPins { pins[host] = append([]string{}, addresses...) }
         settings.DnsResolverSettings.DohServerHostAddrs = pins

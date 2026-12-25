@@ -36,7 +36,12 @@ internal class UrnetworkDesktopAuthBootstrapper(
         Files.createDirectories(storageDirectory)
         DesktopPrivateFiles.restrictOwnedDirectory(storageDirectory)
         if ("posix" !in storageDirectory.fileSystem.supportedFileAttributeViews()) setOwnerOnlyAcl(storageDirectory)
-        val manager = nativeApi.urnet_new_network_space_manager(storageDirectory.toAbsolutePath().toString())
+        val path = storageDirectory.toAbsolutePath().toString()
+        val manager = if (controlPinsJson == null) {
+            nativeApi.urnet_new_network_space_manager(path)
+        } else {
+            nativeApi.urnet_ozero_new_pinned_network_space_manager(path, controlPinsJson)
+        }
         check(manager != 0L) { "URnetwork network-space manager could not be created" }
         var space = 0L
         var activeSpaceSet = false

@@ -22,6 +22,7 @@ internal interface UrnetworkNativeApi : Library {
     fun urnet_free_string(value: Pointer?)
     fun urnet_set_log_dir(path: String, error: PointerByReference): Byte
     fun urnet_new_network_space_manager(storagePath: String): Long
+    fun urnet_ozero_new_pinned_network_space_manager(storagePath: String, pinsJson: String): Long
     fun urnet_network_space_manager_update_network_space_values(
         manager: Long,
         keyJson: String,

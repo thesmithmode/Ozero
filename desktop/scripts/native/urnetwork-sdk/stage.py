@@ -410,6 +410,122 @@ def install_control_pins(sources: dict[str, Path], lock: dict) -> str:
         fail("Pinned SDK control DNS anchors changed")
     patched = original.replace(field, field + "\tozeroControlPins map[string][]string\n")
     patched = patched.replace(update, "self.clientStrategy.SetInternalDohSettings(self.ozeroDohSettings(&current))")
+    signature = """func newNetworkSpaceWithConnectSettingsAndApiAlt(
+	ctx context.Context,
+	key NetworkSpaceKey,
+	values NetworkSpaceValues,
+	storagePath string,
+	connectSettings *connect.ConnectSettings,
+	hostedIncompatible bool,
+	apiAltEnabled bool,
+) *NetworkSpace {"""
+    replacement = """func newNetworkSpaceWithConnectSettingsAndApiAlt(
+	ctx context.Context,
+	key NetworkSpaceKey,
+	values NetworkSpaceValues,
+	storagePath string,
+	connectSettings *connect.ConnectSettings,
+	hostedIncompatible bool,
+	apiAltEnabled bool,
+) *NetworkSpace {
+	return ozeroNewNetworkSpace(ctx, key, values, storagePath, connectSettings, hostedIncompatible, apiAltEnabled, nil)
+}
+
+func ozeroNewNetworkSpace(
+	ctx context.Context,
+	key NetworkSpaceKey,
+	values NetworkSpaceValues,
+	storagePath string,
+	connectSettings *connect.ConnectSettings,
+	hostedIncompatible bool,
+	apiAltEnabled bool,
+	pins map[string][]string,
+) *NetworkSpace {"""
+    replacements = [
+        (signature, replacement),
+        (
+            "\tclientStrategySettings.DohSettings = spaceControlDohSettings(&values)\n",
+            "\tclientStrategySettings.DohSettings = spaceControlDohSettings(&values)\n"
+            "\tif pins != nil {\n"
+            "\t\tif clientStrategySettings.DohSettings.DnsResolverSettings == nil { clientStrategySettings.DohSettings.DnsResolverSettings = connect.DefaultDnsResolverSettings() }\n"
+            "\t\tclientStrategySettings.DohSettings.DnsResolverSettings.DohServerHostAddrs = ozeroClonePins(pins)\n\t}\n",
+        ),
+        (
+            "\t\tclientStrategy:                clientStrategy,\n"
+            "\t\tclientStrategySettings:        clientStrategySettings,\n"
+            "\t\thostedIncompatible:            hostedIncompatible,\n",
+            "\t\tclientStrategy:                clientStrategy,\n"
+            "\t\tozeroControlPins:               ozeroClonePins(pins),\n"
+            "\t\tclientStrategySettings:        clientStrategySettings,\n"
+            "\t\thostedIncompatible:            hostedIncompatible,\n",
+        ),
+        ("\tapiAltDisabled bool\n", "\tapiAltDisabled bool\n\tozeroControlPins map[string][]string\n"),
+        (
+            "func newNetworkSpaceManagerWithContextAndApiAlt(ctx context.Context, storagePath string, apiAltEnabled bool) *NetworkSpaceManager {\n",
+            "func newNetworkSpaceManagerWithContextAndApiAlt(ctx context.Context, storagePath string, apiAltEnabled bool) *NetworkSpaceManager {\n"
+            "\treturn ozeroNewNetworkSpaceManager(ctx, storagePath, apiAltEnabled, nil)\n}\n\n"
+            "func ozeroNewNetworkSpaceManager(ctx context.Context, storagePath string, apiAltEnabled bool, pins map[string][]string) *NetworkSpaceManager {\n",
+        ),
+        (
+            "\t\tapiAltDisabled:                    !apiAltEnabled,\n",
+            "\t\tapiAltDisabled:                    !apiAltEnabled,\n\t\tozeroControlPins:                  ozeroClonePins(pins),\n",
+        ),
+        (
+            "\tnetworkSpaceManager.load()\n\treturn networkSpaceManager\n",
+            "\tif err := networkSpaceManager.load(); pins != nil && err != nil && !os.IsNotExist(err) {\n"
+            "\t\tnetworkSpaceManager.Close()\n\t\treturn nil\n\t}\n\treturn networkSpaceManager\n",
+        ),
+        (
+            "\treturn newNetworkSpaceWithConnectSettingsAndApiAlt(self.ctx, key, values, storagePath, newNetworkSpaceConnectSettings(), false, !self.apiAltDisabled)\n",
+            "\tif self.ozeroControlPins != nil && !ozeroCompatibleControlSpace(&key, &values) { return nil }\n"
+            "\treturn ozeroNewNetworkSpace(self.ctx, key, values, storagePath, newNetworkSpaceConnectSettings(), false, !self.apiAltDisabled, self.ozeroControlPins)\n",
+        ),
+        (
+            "func (self *NetworkSpace) applyInPlaceValues(values *NetworkSpaceValues) bool {\n",
+            "func (self *NetworkSpace) applyInPlaceValues(values *NetworkSpaceValues) bool {\n"
+            "\tself.stateLock.Lock()\n\tpinned, key := self.ozeroControlPins != nil, self.key\n\tself.stateLock.Unlock()\n"
+            "\tif pinned && !ozeroCompatibleControlSpace(&key, values) { return false }\n",
+        ),
+        (
+            "\tpreviousValues := copyValues\n\tcallback(&copyValues)\n",
+            "\tpreviousValues := copyValues\n\tcallback(&copyValues)\n"
+            "\tif self.ozeroControlPins != nil && !ozeroCompatibleControlSpace(key, &copyValues) { return nil }\n",
+        ),
+        (
+            "\tif values.MigrationHostName == toKey.HostName {\n\t\tvalues.MigrationHostName = \"\"\n\t}\n",
+            "\tif values.MigrationHostName == toKey.HostName {\n\t\tvalues.MigrationHostName = \"\"\n\t}\n"
+            "\tif self.ozeroControlPins != nil && !ozeroCompatibleControlSpace(toKey, &values) { return false }\n",
+        ),
+        (
+            "\treplacementNetworkSpaces := map[NetworkSpaceKey]*NetworkSpace{}\n",
+            "\tif self.ozeroControlPins != nil {\n"
+            "\t\tfor _, state := range storedState.NetworkSpaces {\n"
+            "\t\t\tif state == nil || !ozeroCompatibleControlSpace(&state.Key, &state.Values) { return fmt.Errorf(\"incompatible saved URnetwork space\") }\n"
+            "\t\t}\n\t}\n\treplacementNetworkSpaces := map[NetworkSpaceKey]*NetworkSpace{}\n",
+        ),
+        (
+            "\t\treplacement.setNetworkSpaceManager(self)\n",
+            "\t\tif replacement == nil { return fmt.Errorf(\"incompatible saved URnetwork space\") }\n"
+            "\t\treplacement.setNetworkSpaceManager(self)\n",
+        ),
+        (
+            "\tcopyNetworkSpace.setNetworkSpaceManager(self)\n",
+            "\tif copyNetworkSpace == nil { return nil }\n\tcopyNetworkSpace.setNetworkSpaceManager(self)\n",
+        ),
+        (
+            "\ttoNetworkSpace.setNetworkSpaceManager(self)\n",
+            "\tif toNetworkSpace == nil { return false }\n\ttoNetworkSpace.setNetworkSpaceManager(self)\n",
+        ),
+        (
+            "\treplacement := self.newNetworkSpace(*key, closedNetworkSpace.valuesCopy(), self.envStoragePath(key))\n\treplacement.setNetworkSpaceManager(self)\n",
+            "\treplacement := self.newNetworkSpace(*key, closedNetworkSpace.valuesCopy(), self.envStoragePath(key))\n"
+            "\tif replacement == nil { return }\n\treplacement.setNetworkSpaceManager(self)\n",
+        ),
+    ]
+    for before, after in replacements:
+        if patched.count(before) != 1:
+            fail("Pinned SDK early control-pin anchors changed")
+        patched = patched.replace(before, after, 1)
     source.write_text(patched, encoding="utf-8", newline="\n")
     for name, target in (
         ("ozero_control_pins.go", sources["sdk"] / "ozero_control_pins.go"),
@@ -535,7 +651,10 @@ def verify_control_pins_abi(library: Path, env: dict) -> None:
         "import ctypes,sys; "
         "lib=ctypes.CDLL(sys.argv[1]); fn=lib.urnet_ozero_set_control_pins; "
         "fn.argtypes=[ctypes.c_uint64,ctypes.c_char_p]; fn.restype=ctypes.c_bool; "
-        "assert fn(0,b'{}') is False"
+        "assert fn(0,b'{}') is False; "
+        "new=lib.urnet_ozero_new_pinned_network_space_manager; "
+        "new.argtypes=[ctypes.c_char_p,ctypes.c_char_p]; new.restype=ctypes.c_uint64; "
+        "assert new(b'',b'{}') == 0"
     )
     run([sys.executable, "-c", probe, str(library)], cwd=library.parent, env=env)
 

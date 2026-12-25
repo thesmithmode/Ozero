@@ -104,7 +104,8 @@ class UrnetworkDesktopEgressTargetTest {
         assertEquals("2001:db8::9", pins.getJSONArray("connect.bringyour.com").getString(0))
         assertEquals(0, pins.getJSONArray("api.ur.network").length())
         assertEquals(0, pins.getJSONArray("ur.network").length())
-        assertEquals(19, pins.length())
+        assertEquals(0, pins.getJSONArray("alt.bringyour.com").length())
+        assertEquals(20, pins.length())
         assertThrows(IllegalArgumentException::class.java) {
             UrnetworkDesktopHostAdapter.controlPlanePinsJson(
                 endpoints + UrnetworkControlPlaneEndpoint("untrusted.example", "192.0.2.50"),
@@ -118,7 +119,7 @@ class UrnetworkDesktopEgressTargetTest {
             listOf("198.51.100.9", "2001:db8::9")
         }
         val pins = org.json.JSONObject(UrnetworkDesktopHostAdapter.controlPlanePinsJson(endpoints))
-        for (host in listOf("api.bringyour.com", "connect.bringyour.com")) {
+        for (host in listOf("api.bringyour.com", "connect.bringyour.com", "alt.bringyour.com")) {
             val addresses = pins.getJSONArray(host)
             assertEquals(1, addresses.length())
             assertEquals("198.51.100.9", addresses.getString(0))

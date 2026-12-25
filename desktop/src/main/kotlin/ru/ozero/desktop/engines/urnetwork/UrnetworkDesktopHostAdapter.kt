@@ -164,6 +164,7 @@ internal class UrnetworkDesktopHostAdapter(
             "connect-v6.ur.network",
             "extender.ur.network",
             "gossip.ur.network",
+            "alt.bringyour.com",
             "api-v4.bringyour.com",
             "api-v6.bringyour.com",
             "connect-v4.bringyour.com",

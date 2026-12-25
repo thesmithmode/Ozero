@@ -58,6 +58,10 @@ class UrnetworkDesktopAuthBootstrapperTest {
             when (method.name) {
                 "urnet_connect_view_controller_get_connection_status" -> connectionStatus()?.let(::text)
                 "urnet_new_network_space_manager" -> managerHandle
+                "urnet_ozero_new_pinned_network_space_manager" -> {
+                    events += "pinned-manager"
+                    managerHandle
+                }
                 "urnet_network_space_manager_update_network_space_values" -> spaceHandle
                 "urnet_network_space_get_api" -> apiHandle
                 "urnet_ozero_set_control_pins" -> {
@@ -160,8 +164,21 @@ class UrnetworkDesktopAuthBootstrapperTest {
     fun `JNA pin entry is invoked before the first wallet challenge`() {
         val native = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""")
         UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(true, "{\"test\":[]}")
-        assertEquals(listOf("pins", "challenge"), native.events)
+        assertEquals(listOf("pinned-manager", "pins", "challenge"), native.events)
         assertEquals(listOf("{\"test\":[]}"), native.installedPins)
+    }
+
+    @Test
+    fun `failed pinned manager creation stops before space creation and authentication`() {
+        val native = FakeNative(managerHandle = 0L)
+        val failure = assertThrows(IllegalStateException::class.java) {
+            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(true, "{}")
+        }
+        assertEquals("URnetwork network-space manager could not be created", failure.message)
+        assertEquals(listOf("pinned-manager"), native.events)
+        assertTrue(native.installedPins.isEmpty())
+        assertTrue(native.challenges.isEmpty())
+        assertTrue(native.closedManagers.isEmpty())
     }
 
     @Test

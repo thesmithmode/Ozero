@@ -43,6 +43,29 @@ class UrnetworkDesktopEndpointIpv6Test {
     }
 
     @Test
+    fun `alternate endpoint uses only protected addresses in enabled families`() {
+        for (ipv6Enabled in listOf(false, true)) {
+            val endpoints = UrnetworkDesktopHostAdapter.resolveControlPlaneEndpoints(ipv6Enabled) { host ->
+                when (host) {
+                    "api.bringyour.com", "connect.bringyour.com" -> listOf("198.51.100.1")
+                    "alt.bringyour.com" -> listOf("198.51.100.2", "2001:0db8:0:0:0:0:0:2")
+                    else -> emptyList()
+                }
+            }
+            val pins = org.json.JSONObject(UrnetworkDesktopHostAdapter.controlPlanePinsJson(endpoints))
+            val alt = pins.getJSONArray("alt.bringyour.com")
+            val addresses = (0 until alt.length()).map(alt::getString).toSet()
+            assertEquals(
+                if (ipv6Enabled) setOf("198.51.100.2", "2001:db8::2") else setOf("198.51.100.2"),
+                addresses,
+            )
+            val routes = UrnetworkDesktopHostAdapter.createEgressMetadata("ozero-urnet", endpoints).bypassRoutes
+            assertTrue("198.51.100.2/32" in routes)
+            assertEquals(ipv6Enabled, "2001:db8::2/128" in routes)
+        }
+    }
+
+    @Test
     fun `each required host needs IPv4 when IPv6 is disabled`() {
         for (missingIpv4 in listOf("api.bringyour.com", "connect.bringyour.com")) {
             assertThrows(IllegalStateException::class.java) {
