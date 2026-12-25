@@ -48,9 +48,11 @@ class DesktopHomeScreenStateMatrixTest {
                 Box(Modifier.size(360.dp, height.dp).testTag("home_comparison_viewport")) {
                     OzeroDesktopBackground(OzeroDesktopBackdropState.Off) {
                         HomePage(
-                            model = model(engineOrder = listOf(
-                                "WARP", "URNETWORK", "BYEDPI", "SINGBOX", "FPTN", "MASQUE", "OPERA", "GFVPN",
-                            )),
+                            model = model(
+                                engineOrder = listOf(
+                                    "WARP", "URNETWORK", "BYEDPI", "SINGBOX", "FPTN", "MASQUE", "OPERA", "GFVPN",
+                                ),
+                            ),
                             actions = actions(),
                             dock = { compact -> DesktopDock(DesktopTab.Home, compact) {} },
                         )

@@ -528,13 +528,18 @@ private fun DesktopAppState.DesktopHomeSessionContent(
                 )
             }
             when (selectedTab) {
-                DesktopTab.Home -> HomePage(Modifier.weight(1f), home, actions, dock = { compact ->
-                    DesktopDock(
-                        selectedTab = selectedTab,
-                        compact = compact,
-                        onSelected = { navigationState.selectDockTab(it, home.controls.uiSelectedEngineId) },
-                    )
-                })
+                DesktopTab.Home -> HomePage(
+                    Modifier.weight(1f),
+                    home,
+                    actions,
+                    dock = { compact ->
+                        DesktopDock(
+                            selectedTab = selectedTab,
+                            compact = compact,
+                            onSelected = { navigationState.selectDockTab(it, home.controls.uiSelectedEngineId) },
+                        )
+                    },
+                )
                 DesktopTab.Servers -> AppSettingsGfVpn(Modifier.weight(1f))
                 DesktopTab.SplitTunnel -> AppSplitTunnel(Modifier.weight(1f))
                 DesktopTab.Settings -> AppSettings(Modifier.weight(1f))
