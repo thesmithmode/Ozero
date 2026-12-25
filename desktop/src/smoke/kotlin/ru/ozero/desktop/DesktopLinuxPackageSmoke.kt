@@ -30,6 +30,7 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerClient
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
 import ru.ozero.desktop.vpn.linux.currentLinuxUid
+import ru.ozero.shared.routingui.RoutingConfig
 
 internal typealias SmokeBrokerClientFactory = (
     Path,
@@ -58,7 +59,9 @@ internal object DesktopLinuxPackageSmoke {
             val directory = Files.createTempDirectory("ozero-package-smoke-")
             val store = DesktopLogStore(directory.resolve("desktop.log"))
             val failure = IllegalStateException("token=package-smoke-secret")
-            val runtime = DesktopPolicyRuntime(DesktopRoutingPolicyStore(directory.resolve("routing.json")))
+            val routingStore = DesktopRoutingPolicyStore(directory.resolve("routing.json"))
+            routingStore.saveConfig(RoutingConfig())
+            val runtime = DesktopPolicyRuntime(routingStore)
             withPackageCleanup(runtime::close, { directory.toFile().deleteRecursively() }) {
                 try {
                     val outcome = runtime.startTargets(

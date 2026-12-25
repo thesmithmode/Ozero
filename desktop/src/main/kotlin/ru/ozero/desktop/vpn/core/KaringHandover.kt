@@ -448,9 +448,13 @@ private fun canAutomaticallyHandoverKaring(
     failure: DesktopEngineStartOutcome.Failed,
     consent: Boolean,
     systemVpn: Boolean,
-): Boolean = consent && systemVpn && failure.cleanupComplete &&
-    failure.errorCode == "ROUTE_CONFLICT" &&
-    isKaringOwner(failure.conflictOwner) && failure.conflictInterface != null
+): Boolean =
+    consent &&
+        systemVpn &&
+        failure.cleanupComplete &&
+        failure.errorCode == "ROUTE_CONFLICT" &&
+        isKaringOwner(failure.conflictOwner) &&
+        failure.conflictInterface != null
 
 private fun karingRouteConflict(route: DesktopVpnRouteOwner) = DesktopEngineStartOutcome.Failed(
     cleanupComplete = true,

@@ -62,6 +62,7 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
             DesktopAppNavigationState(), false, ByeDpiDesktopCapabilities(false, false, false, "Offline"),
         ).apply {
             takeoverRouteSnapshot = { setOf(route) }
+            warpRuntimeSupport = windowsWarpSupport(serviceAvailable = false)
             coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         }
     }

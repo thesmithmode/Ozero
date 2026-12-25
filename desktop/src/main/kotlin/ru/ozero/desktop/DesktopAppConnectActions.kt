@@ -172,6 +172,13 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
         } else {
             engineSwitch.connect(engineId, switchSessions, cancellation) {
                 if (cancellation.isCancelled) return@connect DesktopEngineStartOutcome.Cancelled
+                val expectedPolicyEngineId = desktopPolicyEngineIdForAttempt(engineId)
+                val systemVpn = requiresDesktopSystemVpn(
+                    engineId,
+                    expectedPolicyEngineId,
+                    System.getProperty("os.name").startsWith("Linux", ignoreCase = true),
+                    byeDpiCapabilities.availableForFullTunnel,
+                )
                 var registrationRequired = false
                 var routesBeforeRegistration: Set<DesktopVpnRouteOwner>? = null
                 val warpProfileForAttempt = if (engineId == DesktopEngineOption.WARP.name) {
@@ -191,11 +198,13 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                                 "Регистрация WARP уже выполняется.",
                             )
                         }
-                        if (consentHandover) {
-                            registrationRequired = true
+                        if (systemVpn) {
                             routesBeforeRegistration = withTimeoutOrNull(3_000) {
                                 runInterruptible(Dispatchers.IO) { takeoverRouteSnapshot() }
                             }
+                            initialRoute.set(routesBeforeRegistration)
+                            if (cancellation.isCancelled) return@connect DesktopEngineStartOutcome.Cancelled
+                            registrationRequired = consentHandover
                         }
                         if (confirmedOriginalRoute != null &&
                             desktopConfirmedHandoverRoute(confirmedOriginalRoute, routesBeforeRegistration) == null
@@ -264,13 +273,6 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                     null
                 }
                 if (cancellation.isCancelled) return@connect DesktopEngineStartOutcome.Cancelled
-                val expectedPolicyEngineId = desktopPolicyEngineIdForAttempt(engineId)
-                val systemVpn = requiresDesktopSystemVpn(
-                    engineId,
-                    expectedPolicyEngineId,
-                    System.getProperty("os.name").startsWith("Linux", ignoreCase = true),
-                    byeDpiCapabilities.availableForFullTunnel,
-                )
                 var handoverSucceeded = false
                 var handoverCleanupComplete = false
                 var takeoverRoutes: Set<DesktopVpnRouteOwner> = emptySet()

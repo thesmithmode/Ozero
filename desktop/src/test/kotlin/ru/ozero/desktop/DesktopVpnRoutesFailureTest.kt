@@ -29,7 +29,7 @@ class DesktopVpnRoutesFailureTest {
     fun `Linux ip lookup uses only fixed executable paths including usr bin`() {
         assertEquals(
             "/usr/bin/ip",
-            DesktopVpnRoutes.linuxIpExecutable { it.toString() == "/usr/bin/ip" },
+            DesktopVpnRoutes.linuxIpExecutable { it == java.nio.file.Path.of("/usr/bin/ip") },
         )
         assertEquals("/usr/sbin/ip", DesktopVpnRoutes.linuxIpExecutable { false })
     }
