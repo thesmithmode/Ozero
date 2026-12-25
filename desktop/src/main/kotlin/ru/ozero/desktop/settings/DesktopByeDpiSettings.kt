@@ -172,7 +172,7 @@ internal class DesktopByeDpiSettingsStore(
         return try {
             val root = JSONObject(Files.readString(settingsFile, Charsets.UTF_8))
             val fields = setOf("version", "args", "hostsMode", "hosts")
-            val version = root.get("version")
+            val version = root.get("version") as? Int ?: throw IllegalArgumentException()
             require(version == 1 || version == 2 || version == 3)
             val expected = fields + (if (version == 1) emptySet() else setOf("savedStrategies")) +
                 (if (version == 3) setOf("useUiMode", "uiSettings") else emptySet())

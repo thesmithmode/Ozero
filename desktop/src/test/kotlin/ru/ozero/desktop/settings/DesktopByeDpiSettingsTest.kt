@@ -142,6 +142,8 @@ class DesktopByeDpiSettingsTest {
         val corrupt = listOf(
             "{",
             JSONObject(valid).put("version", 2),
+            JSONObject(valid).put("version", "1"),
+            JSONObject(valid).put("version", 1.5),
             JSONObject(valid).put("extra", false),
             JSONObject(valid).put("args", 7),
             JSONObject(valid).put("args", "--daemon"),
