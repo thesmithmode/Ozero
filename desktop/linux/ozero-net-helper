@@ -3667,9 +3667,21 @@ def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
                 return False
             if "gateway" in route and "via" in route:
                 return False
-            has_gateway = "gateway" in route or "via" in route
-            gateway = route.get("gateway", route.get("via"))
-            if has_gateway:
+            gateway = route.get("gateway")
+            via = route.get("via")
+            if "gateway" in route:
+                if not isinstance(gateway, str):
+                    return False
+            elif "via" in route:
+                if isinstance(via, str):
+                    gateway = via
+                elif (isinstance(via, dict) and set(via) == {"family", "addr"}
+                      and via.get("family") == ("inet" if family == 4 else "inet6")
+                      and isinstance(via.get("addr"), str)):
+                    gateway = via["addr"]
+                else:
+                    return False
+            if gateway is not None:
                 try:
                     if ipaddress.ip_address(gateway).version != family:
                         return False
@@ -3683,29 +3695,22 @@ def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
             except HelperError:
                 return False
         return accepted(routed)
-    if table == "tailscale":
-        # Resolve the distro alias by inspecting its routes instead of
-        # trusting that its name still maps to table 52.
-        table_argument = "tailscale"
-    else:
-        if type(table) is not int and not (isinstance(table, str) and re.fullmatch(r"[0-9]{1,10}", table)):
-            return False
-        table = int(table)
-        if (
-            not 0 < table < 0xFFFFFFFF
-            or table in {253, 254, 255, ROUTE_TABLE}
-            or BRIDGE_TABLE_INDEX_BASE <= table < BRIDGE_TABLE_INDEX_BASE + BRIDGE_TABLE_INDEX_COUNT
-        ):
-            return False
-        table_argument = str(table)
+    if type(table) is not int and not (isinstance(table, str) and re.fullmatch(r"[0-9]{1,10}", table)):
+        return False
+    table = int(table)
+    if (
+        not 0 < table < 0xFFFFFFFF
+        or table in {253, 254, 255, ROUTE_TABLE}
+        or BRIDGE_TABLE_INDEX_BASE <= table < BRIDGE_TABLE_INDEX_BASE + BRIDGE_TABLE_INDEX_COUNT
+    ):
+        return False
+    table_argument = str(table)
     try:
         routes = query_ip_json(
             ["-" + str(family), "route", "show", "table", table_argument], allow_missing=True
         )
         if routes == []:
             return accepted(False)
-        if allow_routed and tailscale_only_routes(routes, family):
-            return accepted(True)
         return False
     except HelperError:
         return False
@@ -3741,12 +3746,26 @@ def tailscale_mesh_lookup(rule, family):
             or ("table" in rule and "lookup" in rule)
             or ("not" in rule and rule["not"] not in (None, True))):
         return False
-    if priority == 5200 and ("not" not in rule or "fwmark" not in rule):
-        return False
+    if priority == 5200:
+        if rule.get("not") is not True or "fwmark" not in rule:
+            return False
+        mark = rule["fwmark"]
+        inline_mask = None
+        if isinstance(mark, str) and "/" in mark:
+            parts = mark.split("/")
+            if len(parts) != 2:
+                return False
+            mark, inline_mask = parts
+        mask = rule.get("fwmask", inline_mask)
+        if (inline_mask is not None and "fwmask" in rule
+                and routing_number(inline_mask) != routing_number(rule["fwmask"])):
+            return False
+        if routing_number(mark) != 0x80000 or routing_number(mask) != 0xff0000:
+            return False
     if priority == 5270 and any(key in rule for key in ("not", "fwmark", "fwmask")):
         return False
     table = rule.get("table", rule.get("lookup"))
-    if not (table == "tailscale" or routing_number(table) == 52):
+    if routing_number(table) != 52:
         return False
     if "protocol" in rule:
         protocol = rule["protocol"]
@@ -3755,7 +3774,7 @@ def tailscale_mesh_lookup(rule, family):
             return False
     try:
         routes = query_ip_json(
-            ["-" + str(family), "route", "show", "table", str(table)], allow_missing=True
+            ["-" + str(family), "route", "show", "table", "52"], allow_missing=True
         )
     except HelperError:
         return False
@@ -3773,278 +3792,6 @@ def inert_early_control_flow(rule, priority):
         action in (None, "goto") and type(target) is int and priority < target < BYPASS_PRIORITY
         and not set(rule) - {"priority", "pref", "src", "iif", "goto", "action", "protocol", "iif_detached", "unresolved"}
     )
-
-
-def valid_resolved_domain(value):
-    return isinstance(value, str) and re.fullmatch(
-        r"~?(?:\.|[A-Za-z0-9_*-]+(?:\.[A-Za-z0-9_*-]+)*\.?)", value
-    ) is not None
-
-
-def valid_resolved_server(value):
-    # in_addr_port_ifindex_name_to_string() may add a port, zone and TLS name.
-    endpoint, separator, name = value.partition("#")
-    if separator and not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
-        return False
-    bracketed = re.fullmatch(r"\[([^]]+)\]:([0-9]{1,5})(?:%([0-9]+))?", endpoint)
-    if bracketed:
-        address, port, _ = bracketed.groups()
-        if not 0 < int(port) <= 65535:
-            return False
-    else:
-        address = endpoint.split("%", 1)[0]
-        if "%" in endpoint and not re.fullmatch(r"[^%]+%[0-9]+", endpoint):
-            return False
-    try:
-        ipaddress.ip_address(address)
-        return True
-    except ValueError:
-        if bracketed or "%" in endpoint:
-            return False
-    address, separator, port = endpoint.rpartition(":")
-    try:
-        return bool(separator and re.fullmatch(r"[0-9]{1,5}", port) and
-                    0 < int(port) <= 65535 and ipaddress.IPv4Address(address))
-    except ValueError:
-        return False
-
-
-def resolved_dns_root_route_devices_from_text(output):
-    devices = []
-    current_device = None
-    fields = {}
-    seen_devices = set()
-    section = None
-    domain_field = False
-    active_field = None
-    for line in output.splitlines():
-        if not line.strip():
-            domain_field = False
-            active_field = None
-            continue
-        if re.fullmatch(r"Global:?[ \t]*", line):
-            section = "Global"
-            current_device = None
-            domain_field = False
-            active_field = None
-            if section in fields:
-                raise ResolverInspectionError("DNS route state could not be inspected: duplicate resolvectl section")
-            fields[section] = set()
-            continue
-        match = re.fullmatch(r"Link\s+([0-9]+)\s+\(([^)\s]+)\)\s*:?[ \t]*", line)
-        if match:
-            current_device = match.group(2)
-            section = current_device
-            if section in fields or match.group(1) in seen_devices:
-                raise ResolverInspectionError("DNS route state could not be inspected: duplicate resolvectl section")
-            seen_devices.add(match.group(1))
-            fields[section] = set()
-            domain_field = False
-            active_field = None
-            continue
-        # A wrapped IPv6 address may begin with hex letters followed by a colon.
-        # Status field values are separated from the colon by whitespace.
-        # table_print() places the longest label at column zero, including
-        # Protocols or Current Scopes when no DNS lists are present.
-        field = re.fullmatch(r"[ \t]*([A-Za-z][A-Za-z ./-]*):[ \t]+(.*)", line)
-        if field and section is not None:
-            label, value = field.groups()
-            if label not in (
-                "Current Scopes", "Protocols", "resolv.conf mode", "Current DNS Server",
-                "DNS Servers", "Fallback DNS Servers", "DNS Domain", "DNS Domains", "Default Route",
-            ) or label in fields[section] or not value.strip():
-                raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl field")
-            if label == "Default Route" and (current_device is None or value not in ("yes", "no")):
-                raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl default route")
-            fields[section].add(label)
-            active_field = label
-            domain_field = label in ("DNS Domain", "DNS Domains")
-            values = value.split()
-        elif active_field in ("Protocols", "Current Scopes", "DNS Servers", "Fallback DNS Servers",
-                              "DNS Domain", "DNS Domains") and re.fullmatch(r"[ \t]{20,}\S.*", line):
-            values = line.split()
-        else:
-            raise ResolverInspectionError("DNS route state could not be inspected: unexpected resolvectl status text")
-        if domain_field and any(not valid_resolved_domain(value) for value in values):
-            raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl domain")
-        if active_field in ("Current DNS Server", "DNS Servers", "Fallback DNS Servers") and any(
-            not valid_resolved_server(value) for value in values
-        ):
-            raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl DNS server")
-        if active_field == "Protocols" and any(
-            not re.fullmatch(r"(?:[+-](?:DefaultRoute|LLMNR|mDNS|DNSOverTLS)|(?:LLMNR|mDNS|DNSOverTLS|DNSSEC)=[A-Za-z0-9?/-]+)", value)
-            for value in values
-        ):
-            raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl protocols")
-        if active_field == "Current Scopes" and any(
-            value not in ("none", "DNS", "LLMNR/IPv4", "LLMNR/IPv6", "mDNS/IPv4", "mDNS/IPv6")
-            for value in values
-        ):
-            raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl scopes")
-        if active_field == "Current Scopes" and "none" in values and len(values) != 1:
-            raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl scopes")
-        if domain_field and "~." in values and current_device not in devices:
-            devices.append(current_device)
-    if "Global" not in fields or any(
-        "Protocols" not in labels or (name != "Global" and "Current Scopes" not in labels)
-        for name, labels in fields.items()
-    ):
-        raise ResolverInspectionError("DNS route state could not be inspected: incomplete resolvectl status text")
-    return devices
-
-
-def resolved_status(arguments, optional=False, inspection=True):
-    command = "resolvectl " + (" ".join(arguments) if inspection else arguments[0])
-    stage = "DNS route state could not be inspected" if inspection else "The WARP DNS settings could not be applied"
-    try:
-        result = subprocess.run(
-            [RESOLVECTL_PATH, *arguments],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=IP_TIMEOUT_SECONDS,
-            check=False,
-            close_fds=True,
-            env=SAFE_ENVIRONMENT,
-            shell=False,
-        )
-    except FileNotFoundError:
-        if optional:
-            return None
-        raise MissingHelperDependency("resolvectl is unavailable") from None
-    except subprocess.TimeoutExpired:
-        raise ResolverInspectionError(
-            f"{stage}: {command} timed out after {IP_TIMEOUT_SECONDS}s"
-        ) from None
-    except OSError as failure:
-        raise ResolverInspectionError(
-            f"{stage}: could not execute {command} (errno {failure.errno})"
-        ) from None
-    if len(result.stdout) > MAX_PROC_OUTPUT_BYTES or len(result.stderr) > MAX_PROC_OUTPUT_BYTES:
-        raise ResolverInspectionError(f"DNS route inspection returned excessive output: {command}")
-    if result.returncode != 0:
-        stderr = result.stderr.lower()
-        reason = None
-        if b"timed out" in stderr or b"timeout" in stderr:
-            reason = "systemd-resolved/D-Bus timed out"
-        elif b"access denied" in stderr or b"permission denied" in stderr:
-            reason = "access denied"
-        elif b"org.freedesktop.resolve1" in stderr or b"failed to connect to bus" in stderr:
-            reason = "systemd-resolved/D-Bus is unavailable"
-        if reason is not None or not optional:
-            error = ResolverInspectionError
-            if reason == "access denied":
-                error = ResolverAccessError
-            elif (
-                inspection and reason == "systemd-resolved/D-Bus timed out"
-                and b"org.freedesktop.resolve1" in stderr and b"activat" in stderr
-            ):
-                error = ResolverActivationTimeout
-            if reason is None:
-                # A later successful status probe cannot explain a vanished failure.
-                # Preserve only a fixed category from this check, never its stdout/stderr.
-                detail = next((label for marker, label in (
-                    (b"no such device", "device-missing"), (b"no such file or directory", "path-missing"),
-                    (b"connection refused", "connection-refused"), (b"connection reset", "connection-reset"),
-                    (b"failed to get link data", "link-query"), (b"failed to get global data", "global-query"),
-                    (b"not connected", "not-connected"), (b"not supported", "unsupported"),
-                ) if marker in stderr), None)
-                reason = "resolver status unavailable" + (f": {detail}" if detail else "")
-            raise error(f"{stage}: {command} exited with status {result.returncode} ({reason})")
-    return result
-
-
-def conflicting_resolved_dns_tunnel(interface_name, require_exclusive_root=False, guarded_root=False):
-    try:
-        result = resolved_status(["--json=short", "status"], optional=True)
-    except ResolverActivationTimeout:
-        try:
-            result = resolved_status(["--json=short", "status"])
-        except ResolverInspectionError as retry_failure:
-            raise type(retry_failure)(f"Resolver activation retry failed: {retry_failure}") from None
-    if result is None:
-        if require_exclusive_root:
-            raise MissingHelperDependency("resolvectl is unavailable")
-        return None
-    incomplete = False
-    if result.returncode == 0:
-        try:
-            output = result.stdout.decode("utf-8", "strict")
-        except UnicodeDecodeError:
-            raise ResolverInspectionError("DNS route state could not be inspected: resolvectl returned invalid JSON") from None
-        if re.match(r"^(?:Global:?[ \t]*|Link [0-9]+ \([^)]+\):?[ \t]*)(?:\r?\n|$)", output):
-            devices = resolved_dns_root_route_devices_from_text(output)
-        else:
-            try:
-                status = json.loads(output)
-            except (json.JSONDecodeError, RecursionError):
-                raise ResolverInspectionError("DNS route state could not be inspected: resolvectl returned invalid JSON") from None
-            devices, incomplete = resolved_dns_root_route_devices_from_json(status)
-    else:
-        result = resolved_status(["status"])
-        try:
-            output = result.stdout.decode("utf-8", "strict")
-        except UnicodeDecodeError:
-            raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl status text") from None
-        devices = resolved_dns_root_route_devices_from_text(output)
-    foreign_root = []
-    for device in devices:
-        if device == interface_name:
-            continue
-        if device is None:
-            foreign_root.append(device)
-            continue
-        conflict = describe_tunnel_device("DNS", device)
-        if conflict is not None:
-            return conflict
-        foreign_root.append(device)
-    # Report a known conflict first, but never infer a clear route from partial data.
-    if incomplete:
-        raise ResolverInspectionError("DNS route state could not be inspected: malformed resolvectl link data")
-    if require_exclusive_root and foreign_root:
-        if not guarded_root:
-            raise ResolvedNonExclusiveRoot("Another DNS scope owns an explicit root route; refusing to change DNS")
-        if any(device is not None and not verified_resolved_non_vpn_link(device) for device in foreign_root):
-            raise ResolverInspectionError("Another DNS scope has unverified interface ownership; refusing to change DNS")
-    return None
-
-
-def validate_resolved_dns_root_exclusive(interface_name):
-    if conflicting_resolved_dns_tunnel(interface_name, require_exclusive_root=True) is not None:
-        raise ResolverInspectionError("Another VPN owns a DNS root route; refusing to change DNS")
-
-
-def resolved_dns_root_route_devices_from_json(status):
-    interfaces = status.get("Interfaces") if isinstance(status, dict) else None
-    if not isinstance(interfaces, list):
-        raise ResolverInspectionError("DNS route state could not be inspected: resolvectl returned unexpected JSON")
-    devices = []
-    incomplete = False
-    scopes = [(link, False) for link in interfaces]
-    if "Global" in status:
-        scopes.append((status["Global"], True))
-    for link, global_scope in scopes:
-        if not isinstance(link, dict):
-            incomplete = True
-            continue
-        device = None if global_scope else link.get("Name")
-        domains = link.get("Domains", []) if global_scope else link.get("Domains")
-        if (not global_scope and (not isinstance(device, str) or not re.fullmatch(r"[^\s()/]+", device))
-                or not isinstance(domains, list)):
-            incomplete = True
-            continue
-        root_route = False
-        for domain in domains:
-            name = domain.get("Name") if isinstance(domain, dict) else domain
-            route_only = domain.get("RouteOnly", False if name != "." else None) if isinstance(domain, dict) else False
-            if not valid_resolved_domain(name) or not isinstance(route_only, bool):
-                incomplete = True
-                continue
-            if name == "~." or (name == "." and route_only):
-                root_route = True
-        if root_route:
-            devices.append(device)
-    return devices, incomplete
 
 
 def active_network_manager_vpns():
@@ -4361,6 +4108,278 @@ def restored_network_manager_device_matches(connection, row, active):
     return network_manager_vpn_by_address(connection["device"], active) == (
         connection["uuid"], connection["type"], connection["device"]
     )
+
+
+def valid_resolved_domain(value):
+    return isinstance(value, str) and re.fullmatch(
+        r"~?(?:\.|[A-Za-z0-9_*-]+(?:\.[A-Za-z0-9_*-]+)*\.?)", value
+    ) is not None
+
+
+def valid_resolved_server(value):
+    # in_addr_port_ifindex_name_to_string() may add a port, zone and TLS name.
+    endpoint, separator, name = value.partition("#")
+    if separator and not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
+        return False
+    bracketed = re.fullmatch(r"\[([^]]+)\]:([0-9]{1,5})(?:%([0-9]+))?", endpoint)
+    if bracketed:
+        address, port, _ = bracketed.groups()
+        if not 0 < int(port) <= 65535:
+            return False
+    else:
+        address = endpoint.split("%", 1)[0]
+        if "%" in endpoint and not re.fullmatch(r"[^%]+%[0-9]+", endpoint):
+            return False
+    try:
+        ipaddress.ip_address(address)
+        return True
+    except ValueError:
+        if bracketed or "%" in endpoint:
+            return False
+    address, separator, port = endpoint.rpartition(":")
+    try:
+        return bool(separator and re.fullmatch(r"[0-9]{1,5}", port) and
+                    0 < int(port) <= 65535 and ipaddress.IPv4Address(address))
+    except ValueError:
+        return False
+
+
+def resolved_dns_root_route_devices_from_text(output):
+    devices = []
+    current_device = None
+    fields = {}
+    seen_devices = set()
+    section = None
+    domain_field = False
+    active_field = None
+    for line in output.splitlines():
+        if not line.strip():
+            domain_field = False
+            active_field = None
+            continue
+        if re.fullmatch(r"Global:?[ \t]*", line):
+            section = "Global"
+            current_device = None
+            domain_field = False
+            active_field = None
+            if section in fields:
+                raise ResolverInspectionError("DNS route state could not be inspected: duplicate resolvectl section")
+            fields[section] = set()
+            continue
+        match = re.fullmatch(r"Link\s+([0-9]+)\s+\(([^)\s]+)\)\s*:?[ \t]*", line)
+        if match:
+            current_device = match.group(2)
+            section = current_device
+            if section in fields or match.group(1) in seen_devices:
+                raise ResolverInspectionError("DNS route state could not be inspected: duplicate resolvectl section")
+            seen_devices.add(match.group(1))
+            fields[section] = set()
+            domain_field = False
+            active_field = None
+            continue
+        # A wrapped IPv6 address may begin with hex letters followed by a colon.
+        # Status field values are separated from the colon by whitespace.
+        # table_print() places the longest label at column zero, including
+        # Protocols or Current Scopes when no DNS lists are present.
+        field = re.fullmatch(r"[ \t]*([A-Za-z][A-Za-z ./-]*):[ \t]+(.*)", line)
+        if field and section is not None:
+            label, value = field.groups()
+            if label not in (
+                "Current Scopes", "Protocols", "resolv.conf mode", "Current DNS Server",
+                "DNS Servers", "Fallback DNS Servers", "DNS Domain", "DNS Domains", "Default Route",
+            ) or label in fields[section] or not value.strip():
+                raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl field")
+            if label == "Default Route" and (current_device is None or value not in ("yes", "no")):
+                raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl default route")
+            fields[section].add(label)
+            active_field = label
+            domain_field = label in ("DNS Domain", "DNS Domains")
+            values = value.split()
+        elif active_field in ("Protocols", "Current Scopes", "DNS Servers", "Fallback DNS Servers",
+                              "DNS Domain", "DNS Domains") and re.fullmatch(r"[ \t]{20,}\S.*", line):
+            values = line.split()
+        else:
+            raise ResolverInspectionError("DNS route state could not be inspected: unexpected resolvectl status text")
+        if domain_field and any(not valid_resolved_domain(value) for value in values):
+            raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl domain")
+        if active_field in ("Current DNS Server", "DNS Servers", "Fallback DNS Servers") and any(
+            not valid_resolved_server(value) for value in values
+        ):
+            raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl DNS server")
+        if active_field == "Protocols" and any(
+            not re.fullmatch(r"(?:[+-](?:DefaultRoute|LLMNR|mDNS|DNSOverTLS)|(?:LLMNR|mDNS|DNSOverTLS|DNSSEC)=[A-Za-z0-9?/-]+)", value)
+            for value in values
+        ):
+            raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl protocols")
+        if active_field == "Current Scopes" and any(
+            value not in ("none", "DNS", "LLMNR/IPv4", "LLMNR/IPv6", "mDNS/IPv4", "mDNS/IPv6")
+            for value in values
+        ):
+            raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl scopes")
+        if active_field == "Current Scopes" and "none" in values and len(values) != 1:
+            raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl scopes")
+        if domain_field and "~." in values and current_device not in devices:
+            devices.append(current_device)
+    if "Global" not in fields or any(
+        "Protocols" not in labels or (name != "Global" and "Current Scopes" not in labels)
+        for name, labels in fields.items()
+    ):
+        raise ResolverInspectionError("DNS route state could not be inspected: incomplete resolvectl status text")
+    return devices
+
+
+def resolved_status(arguments, optional=False, inspection=True):
+    command = "resolvectl " + (" ".join(arguments) if inspection else arguments[0])
+    stage = "DNS route state could not be inspected" if inspection else "The WARP DNS settings could not be applied"
+    try:
+        result = subprocess.run(
+            [RESOLVECTL_PATH, *arguments],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except FileNotFoundError:
+        if optional:
+            return None
+        raise MissingHelperDependency("resolvectl is unavailable") from None
+    except subprocess.TimeoutExpired:
+        raise ResolverInspectionError(
+            f"{stage}: {command} timed out after {IP_TIMEOUT_SECONDS}s"
+        ) from None
+    except OSError as failure:
+        raise ResolverInspectionError(
+            f"{stage}: could not execute {command} (errno {failure.errno})"
+        ) from None
+    if len(result.stdout) > MAX_PROC_OUTPUT_BYTES or len(result.stderr) > MAX_PROC_OUTPUT_BYTES:
+        raise ResolverInspectionError(f"DNS route inspection returned excessive output: {command}")
+    if result.returncode != 0:
+        stderr = result.stderr.lower()
+        reason = None
+        if b"timed out" in stderr or b"timeout" in stderr:
+            reason = "systemd-resolved/D-Bus timed out"
+        elif b"access denied" in stderr or b"permission denied" in stderr:
+            reason = "access denied"
+        elif b"org.freedesktop.resolve1" in stderr or b"failed to connect to bus" in stderr:
+            reason = "systemd-resolved/D-Bus is unavailable"
+        if reason is not None or not optional:
+            error = ResolverInspectionError
+            if reason == "access denied":
+                error = ResolverAccessError
+            elif (
+                inspection and reason == "systemd-resolved/D-Bus timed out"
+                and b"org.freedesktop.resolve1" in stderr and b"activat" in stderr
+            ):
+                error = ResolverActivationTimeout
+            if reason is None:
+                # A later successful status probe cannot explain a vanished failure.
+                # Preserve only a fixed category from this check, never its stdout/stderr.
+                detail = next((label for marker, label in (
+                    (b"no such device", "device-missing"), (b"no such file or directory", "path-missing"),
+                    (b"connection refused", "connection-refused"), (b"connection reset", "connection-reset"),
+                    (b"failed to get link data", "link-query"), (b"failed to get global data", "global-query"),
+                    (b"not connected", "not-connected"), (b"not supported", "unsupported"),
+                ) if marker in stderr), None)
+                reason = "resolver status unavailable" + (f": {detail}" if detail else "")
+            raise error(f"{stage}: {command} exited with status {result.returncode} ({reason})")
+    return result
+
+
+def conflicting_resolved_dns_tunnel(interface_name, require_exclusive_root=False, guarded_root=False):
+    try:
+        result = resolved_status(["--json=short", "status"], optional=True)
+    except ResolverActivationTimeout:
+        try:
+            result = resolved_status(["--json=short", "status"])
+        except ResolverInspectionError as retry_failure:
+            raise type(retry_failure)(f"Resolver activation retry failed: {retry_failure}") from None
+    if result is None:
+        if require_exclusive_root:
+            raise MissingHelperDependency("resolvectl is unavailable")
+        return None
+    incomplete = False
+    if result.returncode == 0:
+        try:
+            output = result.stdout.decode("utf-8", "strict")
+        except UnicodeDecodeError:
+            raise ResolverInspectionError("DNS route state could not be inspected: resolvectl returned invalid JSON") from None
+        if re.match(r"^(?:Global:?[ \t]*|Link [0-9]+ \([^)]+\):?[ \t]*)(?:\r?\n|$)", output):
+            devices = resolved_dns_root_route_devices_from_text(output)
+        else:
+            try:
+                status = json.loads(output)
+            except (json.JSONDecodeError, RecursionError):
+                raise ResolverInspectionError("DNS route state could not be inspected: resolvectl returned invalid JSON") from None
+            devices, incomplete = resolved_dns_root_route_devices_from_json(status)
+    else:
+        result = resolved_status(["status"])
+        try:
+            output = result.stdout.decode("utf-8", "strict")
+        except UnicodeDecodeError:
+            raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl status text") from None
+        devices = resolved_dns_root_route_devices_from_text(output)
+    foreign_root = []
+    for device in devices:
+        if device == interface_name:
+            continue
+        if device is None:
+            foreign_root.append(device)
+            continue
+        conflict = describe_tunnel_device("DNS", device)
+        if conflict is not None:
+            return conflict
+        foreign_root.append(device)
+    # Report a known conflict first, but never infer a clear route from partial data.
+    if incomplete:
+        raise ResolverInspectionError("DNS route state could not be inspected: malformed resolvectl link data")
+    if require_exclusive_root and foreign_root:
+        if not guarded_root:
+            raise ResolvedNonExclusiveRoot("Another DNS scope owns an explicit root route; refusing to change DNS")
+        if any(device is not None and not verified_resolved_non_vpn_link(device) for device in foreign_root):
+            raise ResolverInspectionError("Another DNS scope has unverified interface ownership; refusing to change DNS")
+    return None
+
+
+def validate_resolved_dns_root_exclusive(interface_name):
+    if conflicting_resolved_dns_tunnel(interface_name, require_exclusive_root=True) is not None:
+        raise ResolverInspectionError("Another VPN owns a DNS root route; refusing to change DNS")
+
+
+def resolved_dns_root_route_devices_from_json(status):
+    interfaces = status.get("Interfaces") if isinstance(status, dict) else None
+    if not isinstance(interfaces, list):
+        raise ResolverInspectionError("DNS route state could not be inspected: resolvectl returned unexpected JSON")
+    devices = []
+    incomplete = False
+    scopes = [(link, False) for link in interfaces]
+    if "Global" in status:
+        scopes.append((status["Global"], True))
+    for link, global_scope in scopes:
+        if not isinstance(link, dict):
+            incomplete = True
+            continue
+        device = None if global_scope else link.get("Name")
+        domains = link.get("Domains", []) if global_scope else link.get("Domains")
+        if (not global_scope and (not isinstance(device, str) or not re.fullmatch(r"[^\s()/]+", device))
+                or not isinstance(domains, list)):
+            incomplete = True
+            continue
+        root_route = False
+        for domain in domains:
+            name = domain.get("Name") if isinstance(domain, dict) else domain
+            route_only = domain.get("RouteOnly", False if name != "." else None) if isinstance(domain, dict) else False
+            if not valid_resolved_domain(name) or not isinstance(route_only, bool):
+                incomplete = True
+                continue
+            if name == "~." or (name == "." and route_only):
+                root_route = True
+        if root_route:
+            devices.append(device)
+    return devices, incomplete
 
 
 def validate_openvpn_handoff(connection):
@@ -4804,8 +4823,14 @@ def validate_route_network_state(
                     # admission, where other foreign lookups remain rejected.
                     continue
                 if tailscale_mesh_lookup(rule, family):
-                    # The only unmarked Tailscale routes admitted here are
-                    # CGNAT and its ULA mesh prefix, after inspecting the table.
+                    # This rule's table is safe at this snapshot, but it may
+                    # acquire an exit route later. Keep an early local guard
+                    # in full-tunnel mode; reject it where that guard is barred.
+                    if reject_foreign_lookups or not early_capture:
+                        if unresolved_priority is None:
+                            unresolved_priority = priority
+                    else:
+                        needs_early_capture = True
                     continue
                 observed = []
                 if inactive_early_lookup(rule, family, allow_routed=early_capture, observed=observed):
@@ -5137,6 +5162,10 @@ def require_retained_guard_family(family, operations, relay, bridge_rules=(), al
         if priority == TGWSS_MARK_PRIORITY and relay_required and owned_tgwss_mark_rule(rule, family, relay):
             relay_count += 1
             continue
+        if priority in {5200, 5270}:
+            if has_early_capture and tailscale_mesh_lookup(rule, family):
+                continue
+            raise retained_policy_rule_changed(family, rule, priority)
         if priority < TUNNEL_PRIORITY and (
             is_standard_local_rule(rule, priority)
             or inactive_early_lookup(rule, family, allow_routed=has_early_capture) or inert_early_control_flow(rule, priority)

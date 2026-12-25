@@ -212,8 +212,14 @@ def validate_route_network_state(
                     # admission, where other foreign lookups remain rejected.
                     continue
                 if tailscale_mesh_lookup(rule, family):
-                    # The only unmarked Tailscale routes admitted here are
-                    # CGNAT and its ULA mesh prefix, after inspecting the table.
+                    # This rule's table is safe at this snapshot, but it may
+                    # acquire an exit route later. Keep an early local guard
+                    # in full-tunnel mode; reject it where that guard is barred.
+                    if reject_foreign_lookups or not early_capture:
+                        if unresolved_priority is None:
+                            unresolved_priority = priority
+                    else:
+                        needs_early_capture = True
                     continue
                 observed = []
                 if inactive_early_lookup(rule, family, allow_routed=early_capture, observed=observed):
@@ -545,6 +551,10 @@ def require_retained_guard_family(family, operations, relay, bridge_rules=(), al
         if priority == TGWSS_MARK_PRIORITY and relay_required and owned_tgwss_mark_rule(rule, family, relay):
             relay_count += 1
             continue
+        if priority in {5200, 5270}:
+            if has_early_capture and tailscale_mesh_lookup(rule, family):
+                continue
+            raise retained_policy_rule_changed(family, rule, priority)
         if priority < TUNNEL_PRIORITY and (
             is_standard_local_rule(rule, priority)
             or inactive_early_lookup(rule, family, allow_routed=has_early_capture) or inert_early_control_flow(rule, priority)

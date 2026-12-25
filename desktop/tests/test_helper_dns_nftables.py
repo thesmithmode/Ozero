@@ -462,6 +462,8 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
             ip("link", "add", "lan0", "type", "veth", "peer", "name", "lan1")
             ip("link", "set", "lan0", "up")
             ip("link", "set", "lan1", "up")
+            ip("link", "add", "ozero-sbox", "type", "dummy")
+            ip("link", "set", "ozero-sbox", "up")
             ip("address", "add", "192.168.42.2/24", "dev", "lan0")
             ip("route", "add", "default", "via", "192.168.42.1")
             ip("rule", "add", "pref", "5000", "lookup", "main", "suppress_prefixlength", "0")
@@ -474,24 +476,64 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
             ip("rule", "add", "pref", "5230", "fwmark", "0x80000/0xff0000", "lookup", "default")
             ip("rule", "add", "pref", "5250", "fwmark", "0x80000/0xff0000", "unreachable")
             ip("rule", "add", "pref", "5270", "lookup", "52")
+            ip("-6", "rule", "add", "pref", "5200", "not", "fwmark", "0x80000/0xff0000", "lookup", "52")
+            ip("-6", "rule", "add", "pref", "5210", "fwmark", "0x80000/0xff0000", "lookup", "main", "protocol", "boot")
+            ip("-6", "rule", "add", "pref", "5230", "fwmark", "0x80000/0xff0000", "lookup", "default")
+            ip("-6", "rule", "add", "pref", "5250", "fwmark", "0x80000/0xff0000", "unreachable")
+            ip("-6", "rule", "add", "pref", "5270", "lookup", "52")
             rules = {row["priority"]: row for row in helper.query_ip_json(["-4", "rule", "show"])}
+            rules6 = {row["priority"]: row for row in helper.query_ip_json(["-6", "rule", "show"])}
             lan = helper.inactive_early_lookup(rules[5000], 4, allow_routed=True)
             mark_main = helper.inactive_early_lookup(rules[5210], 4, allow_routed=True)
             mark_default = helper.inactive_early_lookup(rules[5230], 4, allow_routed=True)
             mark_unreachable = helper.inert_early_control_flow(rules[5250], 5250)
-            mesh = helper.inactive_early_lookup(rules[5270], 4, allow_routed=True)
+            mesh = helper.tailscale_mesh_lookup(rules[5200], 4) and helper.tailscale_mesh_lookup(rules[5270], 4)
+            mesh6 = helper.tailscale_mesh_lookup(rules6[5200], 6) and helper.tailscale_mesh_lookup(rules6[5270], 6)
             conflict = helper.describe_conflicting_tunnel(rules[5270], 4)
+            capture_required = helper.validate_route_network_state("ozero-sbox", early_capture=True)
+            plan = {"interfaceName": "ozero-sbox", "bridgeRouteTables": [],
+                    "tunnelRoutes": ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"],
+                    "bypassRoutes": [], "bypassLan": False, "dnsServers": []}
+            operations = helper.planned_route_operations(plan, early_capture=True)
+            early = [operation for operation in operations if operation["kind"].startswith("early_")]
+            for operation in early:
+                if operation["kind"] != "early_capture":
+                    helper.add_route_operation(operation, plan)
+            for operation in early:
+                if operation["kind"] == "early_capture":
+                    helper.add_route_operation(operation, plan)
+            for family in (4, 6):
+                ip("-" + str(family), "rule", "add", "pref", str(helper.MARK_PRIORITY),
+                   "fwmark", str(helper.FWMARK) + "/0xffffffff", "lookup", "main")
+                ip("-" + str(family), "rule", "add", "pref", str(helper.TUNNEL_PRIORITY),
+                   "lookup", str(helper.ROUTE_TABLE))
+            with mock.patch.object(helper, "require_retained_route_table"):
+                retained = helper.require_retained_guard_family(4, operations, None)
+                retained6 = helper.require_retained_guard_family(6, operations, None)
             ip("route", "add", "default", "dev", "tailscale0", "table", "52")
             exit_conflict = helper.describe_conflicting_tunnel(rules[5270], 4)
+            with mock.patch.object(helper, "require_retained_route_table"):
+                try:
+                    helper.require_retained_guard_family(4, operations, None)
+                    retained_exit_rejected = False
+                except helper.HelperError:
+                    retained_exit_rejected = True
             ip("route", "add", "192.168.43.0/24", "via", "192.168.42.1")
             return {"ok": True, "lan": lan, "mesh": mesh, "mark_main": mark_main,
                     "mark_default": mark_default, "mark_unreachable": mark_unreachable, "conflict": conflict,
+                    "mesh6": mesh6, "capture_required": capture_required, "retained": retained,
+                    "retained6": retained6, "retained_exit_rejected": retained_exit_rejected,
                     "exit": exit_conflict, "gateway": helper.inactive_early_lookup(rules[5000], 4, allow_routed=True)}
 
         result = self._in_netns(body)
         self.assertTrue(result.get("ok"), result)
         self.assertTrue(result["lan"], result)
         self.assertTrue(result["mesh"], result)
+        self.assertTrue(result["mesh6"], result)
+        self.assertTrue(result["capture_required"], result)
+        self.assertIsNone(result["retained"], result)
+        self.assertIsNone(result["retained6"], result)
+        self.assertTrue(result["retained_exit_rejected"], result)
         self.assertTrue(result["mark_main"], result)
         self.assertTrue(result["mark_default"], result)
         self.assertTrue(result["mark_unreachable"], result)

@@ -469,9 +469,21 @@ def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
                 return False
             if "gateway" in route and "via" in route:
                 return False
-            has_gateway = "gateway" in route or "via" in route
-            gateway = route.get("gateway", route.get("via"))
-            if has_gateway:
+            gateway = route.get("gateway")
+            via = route.get("via")
+            if "gateway" in route:
+                if not isinstance(gateway, str):
+                    return False
+            elif "via" in route:
+                if isinstance(via, str):
+                    gateway = via
+                elif (isinstance(via, dict) and set(via) == {"family", "addr"}
+                      and via.get("family") == ("inet" if family == 4 else "inet6")
+                      and isinstance(via.get("addr"), str)):
+                    gateway = via["addr"]
+                else:
+                    return False
+            if gateway is not None:
                 try:
                     if ipaddress.ip_address(gateway).version != family:
                         return False
@@ -485,29 +497,22 @@ def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
             except HelperError:
                 return False
         return accepted(routed)
-    if table == "tailscale":
-        # Resolve the distro alias by inspecting its routes instead of
-        # trusting that its name still maps to table 52.
-        table_argument = "tailscale"
-    else:
-        if type(table) is not int and not (isinstance(table, str) and re.fullmatch(r"[0-9]{1,10}", table)):
-            return False
-        table = int(table)
-        if (
-            not 0 < table < 0xFFFFFFFF
-            or table in {253, 254, 255, ROUTE_TABLE}
-            or BRIDGE_TABLE_INDEX_BASE <= table < BRIDGE_TABLE_INDEX_BASE + BRIDGE_TABLE_INDEX_COUNT
-        ):
-            return False
-        table_argument = str(table)
+    if type(table) is not int and not (isinstance(table, str) and re.fullmatch(r"[0-9]{1,10}", table)):
+        return False
+    table = int(table)
+    if (
+        not 0 < table < 0xFFFFFFFF
+        or table in {253, 254, 255, ROUTE_TABLE}
+        or BRIDGE_TABLE_INDEX_BASE <= table < BRIDGE_TABLE_INDEX_BASE + BRIDGE_TABLE_INDEX_COUNT
+    ):
+        return False
+    table_argument = str(table)
     try:
         routes = query_ip_json(
             ["-" + str(family), "route", "show", "table", table_argument], allow_missing=True
         )
         if routes == []:
             return accepted(False)
-        if allow_routed and tailscale_only_routes(routes, family):
-            return accepted(True)
         return False
     except HelperError:
         return False
@@ -543,12 +548,26 @@ def tailscale_mesh_lookup(rule, family):
             or ("table" in rule and "lookup" in rule)
             or ("not" in rule and rule["not"] not in (None, True))):
         return False
-    if priority == 5200 and ("not" not in rule or "fwmark" not in rule):
-        return False
+    if priority == 5200:
+        if rule.get("not") is not True or "fwmark" not in rule:
+            return False
+        mark = rule["fwmark"]
+        inline_mask = None
+        if isinstance(mark, str) and "/" in mark:
+            parts = mark.split("/")
+            if len(parts) != 2:
+                return False
+            mark, inline_mask = parts
+        mask = rule.get("fwmask", inline_mask)
+        if (inline_mask is not None and "fwmask" in rule
+                and routing_number(inline_mask) != routing_number(rule["fwmask"])):
+            return False
+        if routing_number(mark) != 0x80000 or routing_number(mask) != 0xff0000:
+            return False
     if priority == 5270 and any(key in rule for key in ("not", "fwmark", "fwmask")):
         return False
     table = rule.get("table", rule.get("lookup"))
-    if not (table == "tailscale" or routing_number(table) == 52):
+    if routing_number(table) != 52:
         return False
     if "protocol" in rule:
         protocol = rule["protocol"]
@@ -557,7 +576,7 @@ def tailscale_mesh_lookup(rule, family):
             return False
     try:
         routes = query_ip_json(
-            ["-" + str(family), "route", "show", "table", str(table)], allow_missing=True
+            ["-" + str(family), "route", "show", "table", "52"], allow_missing=True
         )
     except HelperError:
         return False

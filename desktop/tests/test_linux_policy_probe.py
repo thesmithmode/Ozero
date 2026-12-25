@@ -102,7 +102,7 @@ class LinuxPolicyProbeTest(unittest.TestCase):
 
     def test_ip_lookup_uses_a_fixed_non_usrmerge_candidate_when_usr_sbin_is_missing(self):
         self.ip_path = "/bin/ip"
-        with patch("pathlib.Path.is_file", side_effect=lambda path: str(path) == "/bin/ip"), \
+        with patch("pathlib.Path.is_file", autospec=True, side_effect=lambda path: str(path) == "/bin/ip"), \
                 patch("os.access", return_value=True):
             self.assertEqual(self.probe("ok")["ip"], "8.8.8.8")
         self.assertTrue(any(call.args[0][0] == "/bin/ip" for call in self.commands.call_args_list))

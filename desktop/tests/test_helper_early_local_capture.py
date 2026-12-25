@@ -162,6 +162,49 @@ class EarlyLocalCaptureTest(unittest.TestCase):
                     self.assertRaises(helper.HelperError):
                 helper.require_retained_guard_family(4, operations, None)
 
+    def test_retained_guard_requires_safe_tailscale_table_and_early_capture(self):
+        plan = {"bridgeRouteTables": [], "tunnelRoutes": ["0.0.0.0/1", "128.0.0.0/1"],
+                "bypassRoutes": [], "bypassLan": False, "dnsServers": []}
+        operations = helper.planned_route_operations(plan, early_capture=True)
+        no_capture = helper.planned_route_operations(plan, early_capture=False)
+        early_rules = [
+            {"priority": helper.EARLY_CONTINUE_PRIORITY, "src": "all", "action": "nop"},
+            {"priority": helper.EARLY_MARK_PRIORITY, "src": "all", "action": "goto", "goto": helper.EARLY_CONTINUE_PRIORITY,
+             "fwmark": hex(helper.FWMARK)},
+            {"priority": helper.EARLY_MARK_PRIORITY, "src": "all", "action": "goto", "goto": helper.EARLY_CONTINUE_PRIORITY,
+             "fwmark": hex(helper.TGWSS_FWMARK)},
+            {"priority": helper.EARLY_CAPTURE_PRIORITY, "src": "all", "iif": "lo", "table": helper.ROUTE_TABLE},
+            {"priority": helper.EARLY_REJECT_PRIORITY, "src": "all", "iif": "lo", "action": "unreachable"},
+        ]
+        rules = [
+            {"priority": 0, "src": "all", "table": 255}, *early_rules,
+            {"priority": 5200, "src": "all", "not": True, "fwmark": "0x80000/0xff0000", "table": 52},
+            {"priority": 5210, "src": "all", "fwmark": "0x80000/0xff0000", "table": "main", "protocol": "boot"},
+            {"priority": 5230, "src": "all", "fwmark": "0x80000/0xff0000", "table": "default"},
+            {"priority": 5250, "src": "all", "fwmark": "0x80000/0xff0000", "action": "unreachable"},
+            {"priority": 5270, "src": "all", "table": 52},
+            {"priority": helper.MARK_PRIORITY, "src": "all", "fwmark": hex(helper.FWMARK), "table": "main"},
+            {"priority": helper.TUNNEL_PRIORITY, "src": "all", "table": helper.ROUTE_TABLE},
+        ]
+        routes = [{"dst": "100.64.0.0/10", "dev": "tailscale0"}]
+
+        def check(ops, table_routes):
+            def query(arguments, **_kwargs):
+                if "rule" in arguments:
+                    return rules if ops is operations else [r for r in rules if r not in early_rules]
+                if "table" in arguments and arguments[-1] == "52":
+                    return table_routes
+                return []
+            with mock.patch.object(helper, "require_retained_route_table"), \
+                    mock.patch.object(helper, "query_ip_json", side_effect=query):
+                return helper.require_retained_guard_family(4, ops, None)
+
+        check(operations, routes)
+        with self.assertRaises(helper.HelperError):
+            check(no_capture, routes)
+        with self.assertRaises(helper.HelperError):
+            check(operations, [{"dst": "default", "dev": "tailscale0"}])
+
     def test_preflight_requests_capture_only_for_a_mutable_foreign_lookup(self):
         def check(rules, table_routes):
             def query(arguments, **_kwargs):
@@ -181,6 +224,30 @@ class EarlyLocalCaptureTest(unittest.TestCase):
         rule = {"priority": 5230, "src": "all", "table": 52}
         self.assertTrue(check([rule], []))
         self.assertTrue(check([rule], [{"dst": "100.64.0.0/10", "dev": "tailscale0"}]))
+
+    def test_tailscale_mesh_preflight_requests_capture_and_rejects_guardless_modes(self):
+        rules = [
+            {"priority": 5200, "src": "all", "not": True, "fwmark": "0x80000/0xff0000", "table": 52},
+            {"priority": 5270, "src": "all", "table": 52},
+        ]
+
+        def query(arguments, **_kwargs):
+            if "rule" in arguments:
+                return rules
+            if "table" in arguments and arguments[-1] == "52":
+                return ([{"dst": "100.64.0.0/10", "dev": "tailscale0"}] if "-4" in arguments else
+                        [{"dst": "fd7a:115c:a1e0::/48", "dev": "tailscale0"}])
+            return []
+
+        with mock.patch.object(helper.os.path, "exists", return_value=True), \
+                mock.patch.object(helper, "query_ip_json", side_effect=query), \
+                mock.patch.object(helper, "describe_fakeip_address_conflict", return_value=None), \
+                mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None):
+            self.assertTrue(helper.validate_route_network_state("ozero-sbox", early_capture=True))
+            with self.assertRaises(helper.ResidualRoutingPolicyError):
+                helper.validate_route_network_state("ozero-sbox")
+            with self.assertRaises(helper.ResidualRoutingPolicyError):
+                helper.validate_route_network_state("ozero-sbox", reject_foreign_lookups=True)
 
     def test_lan_bypass_rejects_foreign_lookup_even_while_its_table_is_empty(self):
         def query(arguments, **_kwargs):

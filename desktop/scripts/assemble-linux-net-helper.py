@@ -20,6 +20,7 @@ CORE_PARTS = (
     "core-request-and-broker-manifests.template",
     "core-route-leases.template",
     "core-route-conflict-inspection.template",
+    "core-vpn-handover-network-manager.template",
     "core-vpn-handover.template",
     "core-route-plan.template",
     "core-route-observation-and-state.template",

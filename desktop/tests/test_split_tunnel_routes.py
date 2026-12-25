@@ -662,7 +662,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
 
     def test_tailscale_cgnat_only_table_does_not_block_default_route_preflight(self):
         rules = [
-            {"priority": 5200, "not": None, "fwmark": "0x80000/0xff0000", "table": 52},
+            {"priority": 5200, "not": True, "fwmark": "0x80000/0xff0000", "table": 52},
             {"priority": 5210, "fwmark": "0x80000/0xff0000", "table": "main", "protocol": "boot"},
             {"priority": 5230, "fwmark": "0x80000/0xff0000", "table": "default"},
             {"priority": 5250, "fwmark": "0x80000/0xff0000", "action": "unreachable"},
@@ -681,9 +681,11 @@ class SplitTunnelRouteTest(unittest.TestCase):
                 mock.patch.object(helper, "query_ip_json", side_effect=query), \
                 mock.patch.object(helper, "describe_fakeip_address_conflict", return_value=None), \
                 mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None):
-            self.assertFalse(helper.validate_route_network_state("ozero-sbox"))
-            self.assertFalse(helper.validate_route_network_state("ozero-sbox", early_capture=True))
-            self.assertFalse(helper.validate_route_network_state("ozero-sbox", reject_foreign_lookups=True))
+            self.assertTrue(helper.validate_route_network_state("ozero-sbox", early_capture=True))
+            with self.assertRaises(helper.ResidualRoutingPolicyError):
+                helper.validate_route_network_state("ozero-sbox")
+            with self.assertRaises(helper.ResidualRoutingPolicyError):
+                helper.validate_route_network_state("ozero-sbox", reject_foreign_lookups=True)
 
     def test_fakeip_address_on_foreign_tunnel_is_reported_as_conflict(self):
         with (
