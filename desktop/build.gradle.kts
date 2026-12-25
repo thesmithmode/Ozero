@@ -131,6 +131,8 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileKotlin") {
             "../engine-byedpi/src/main/java/ru/ozero/enginebyedpi/strategy/ByeDpiStrategy.kt",
             "../engine-byedpi/src/main/java/ru/ozero/enginebyedpi/ByeDpiUiArgsBuilder.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/settings/ByeDpiUiSettings.kt",
+            "../engines-core/src/main/java/ru/ozero/enginescore/settings/GfVpnOptions.kt",
+            "../engines-core/src/main/java/ru/ozero/enginescore/settings/GfVpnServerCatalog.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/EngineConfig.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/EngineId.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/WireGuardOutboundConfig.kt",
