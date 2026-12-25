@@ -3,6 +3,7 @@ package ru.ozero.desktop
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermission
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -22,7 +23,8 @@ import ru.ozero.desktop.settings.WindowsRunRegistry
 
 internal class DesktopBackupLoginRegistrationTest : MainOrchestrationFixture() {
     private class Registry(enabled: Boolean) : WindowsRunRegistry {
-        var command: String? = if (enabled) "old launcher" else null
+        // A positive enabled fixture represents an actual prior managed Ozero registration.
+        var command: String? = if (enabled) "\"C:\\fixture\\old\\Ozero.exe\"" else null
         val enabled: Boolean get() = command != null
         var fail = false
         var changes = 0
@@ -214,6 +216,27 @@ internal class DesktopBackupLoginRegistrationTest : MainOrchestrationFixture() {
             assertFalse(state.preferencesStore.load().autoConnect)
             assertEquals(1, registry.changes)
             assertNull(state.autoStartError)
+        }
+    }
+
+    @Test
+    fun `restoring disabled autostart preserves a foreign command and the previous preferences`() {
+        val foreign = "old launcher"
+        val registry = Registry(true).apply { command = foreign }
+        val login = manager(registry)
+        DesktopAppTestFixture(home).use { fixture ->
+            val state = fixture.contentState()
+            val previous = DesktopUserPreferences(autoConnect = true, manualEngineId = "FPTN")
+            state.preferencesStore.save(previous)
+            val bytes = state.preferencesStore.snapshot()
+            val failure = assertThrows(DesktopBackupStoreWriteException::class.java) {
+                state.restoreDesktopBackup(archive(false), core, false, login)
+            }
+            assertEquals("The Windows Run entry for Ozero is not managed by this application.", failure.cause?.message)
+            assertArrayEquals(bytes, state.preferencesStore.snapshot())
+            assertEquals(previous, state.preferencesStore.load())
+            assertEquals(foreign, registry.command)
+            assertEquals(0, registry.changes)
         }
     }
 

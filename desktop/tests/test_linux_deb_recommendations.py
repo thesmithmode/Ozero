@@ -1,10 +1,12 @@
 import hashlib
+import io
 import json
 from pathlib import Path
 import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 import zipfile
@@ -118,21 +120,30 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                     "Architecture: amd64\n"
                     "Maintainer: Fixture <fixture@example.invalid>\n"
                     "Description: Desktop packaging fixture\n"
-                    f"Depends: {host_depends}\n"
+                    + ("Installed-Size: 1\n" if recommendations else "")
+                    + f"Depends: {host_depends}\n"
                     + recommendations,
                 )
                 for name in ("postinst", "prerm"):
                     script = metadata / name
                     command = "install" if name == "postinst" else "uninstall"
+                    # Match jpackage's actual command dispatch; a script that always calls xdg
+                    # would falsely restore the launcher on abort, masking this regression.
+                    actions = "configure" if name == "postinst" else "remove|upgrade|deconfigure"
                     script.write_text(
-                        "#!/bin/sh\n"
-                        f"xdg-desktop-menu {command} /opt/ozero/lib/ozero-Ozero.desktop\n"
+                        "#!/bin/sh\nset -e\n"
+                        f'case "$1" in\n{actions}) xdg-desktop-menu {command} '
+                        '/opt/ozero/lib/ozero-Ozero.desktop ;;\nesac\n'
                     )
                     script.chmod(0o755)
                 generated_entry = files / "opt/ozero/lib/ozero-Ozero.desktop"
                 generated_entry.parent.mkdir(parents=True)
                 generated_entry.write_text("[Desktop Entry]\nType=Application\nName=Ozero\nIcon=/opt/ozero/lib/Ozero.png\n")
                 shutil.copy2(icon, generated_entry.parent / "Ozero.png")
+                size_sample = generated_entry.parent / "size-sample"
+                size_sample.write_bytes(b"x" * 2049)
+                (generated_entry.parent / "size-link").symlink_to(size_sample.name)
+                os.link(size_sample, generated_entry.parent / "size-hardlink")
                 fptn = stage_fptn_fixture(native, files)
                 package = desktop / "build/compose/binaries/main/deb/ozero-fixture.deb"
                 package.parent.mkdir(parents=True)
@@ -252,6 +263,16 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                 self.assertNotEqual(0, stale_repack.returncode)
                 self.assertIn("generated Linux helper is stale", stale_repack.stderr)
                 self.assertEqual(assembled_package, package.read_bytes())
+                # Read the final Debian data archive, not the build directory. Hardlinks there have no payload.
+                data = subprocess.check_output(["dpkg-deb", "--fsys-tarfile", str(package)])
+                with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+                    estimated_kib = sum(
+                        (m.size + 1023) // 1024 if m.isfile()
+                        else (len(os.fsencode(m.linkname)) + 1023) // 1024 if m.issym()
+                        else 0 if m.islnk() else 1
+                        for m in tar
+                    )
+                self.assertEqual([str(estimated_kib)], self.package_entries(package, "Installed-Size"))
                 depends = self.package_entries(package, "Depends")
                 recommends = self.package_entries(package, "Recommends")
                 with tempfile.TemporaryDirectory() as extracted_directory:
@@ -326,8 +347,24 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                             self.assertNotEqual(0, aborted.returncode)
                             subprocess.run(["/bin/sh", str(postinst), "abort-" + action], check=True, env=environment)
                             self.assertEqual(["shutdown", "resume"], operations.read_text().splitlines())
+                    # Rollback after prerm successfully removed the launcher must restore it as well.
+                    registered = directory / "menu-entry"
+                    fake_xdg.write_text(
+                        '#!/bin/sh\ncase "$1" in\n'
+                        '  install) : > "$MENU_ENTRY" ;;\n'
+                        '  uninstall) rm -f -- "$MENU_ENTRY" ;;\nesac\n', encoding="utf-8",
+                    )
+                    menu_env = {**environment, "MENU_ENTRY": str(registered)}
+                    for action in ("upgrade", "remove", "deconfigure"):
+                        with self.subTest(menu_rollback=action):
+                            subprocess.run(["/bin/sh", str(postinst), "configure"], check=True, env=menu_env)
+                            self.assertTrue(registered.is_file())
+                            subprocess.run(["/bin/sh", str(prerm), action], check=True, env=menu_env)
+                            self.assertFalse(registered.exists())
+                            subprocess.run(["/bin/sh", str(postinst), "abort-" + action], check=True, env=menu_env)
+                            self.assertTrue(registered.is_file())
                     operations.write_text("", encoding="utf-8")
-                    subprocess.run(["/bin/sh", str(postinst), "abort-deconfigure"], check=True, env=environment)
+                    subprocess.run(["/bin/sh", str(postinst), "abort-deconfigure"], check=True, env=menu_env)
                     self.assertEqual(["resume"], operations.read_text().splitlines())
 
                 self.assertEqual(

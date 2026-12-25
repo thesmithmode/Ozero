@@ -136,9 +136,11 @@ control_file="$package_root/DEBIAN/control"
 [[ -d "$package_root/DEBIAN" && ! -L "$package_root/DEBIAN" ]] || fail "extracted Debian control directory is missing or is a symlink"
 [[ -f "$control_file" && ! -L "$control_file" ]] || fail "extracted Debian control file is missing"
 
+update_control_after_staging() {
 python3 - "$control_file" <<'PY'
 from pathlib import Path
 import re
+import stat
 import sys
 
 control = Path(sys.argv[1])
@@ -250,6 +252,22 @@ def format_dependencies(field, items):
     result.append(current)
     return result
 
+# Debian Policy 5.6.20: measure the shipped payload, not the original jpackage tree.
+root = control.parent.parent
+installed_kib = 1  # The data archive includes its root directory.
+seen = set()
+for path in root.rglob("*"):
+    if path.relative_to(root).parts[0] == "DEBIAN":
+        continue
+    info = path.lstat()
+    if stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
+        identity = (info.st_dev, info.st_ino)
+        if identity not in seen:
+            installed_kib += (info.st_size + 1023) // 1024
+            seen.add(identity)
+    else:
+        installed_kib += 1
+
 new_lines = []
 for record in records:
     field = record["name"].lower()
@@ -257,15 +275,17 @@ for record in records:
         new_lines.extend(format_dependencies("Depends", dependencies))
     elif field == "recommends":
         new_lines.extend(format_dependencies("Recommends", recommendations))
-    else:
+    elif field != "installed-size":
         new_lines.extend(record["lines"])
         if field == "package":
             if not depends_fields:
                 new_lines.extend(format_dependencies("Depends", dependencies))
             if not recommends_fields:
                 new_lines.extend(format_dependencies("Recommends", recommendations))
+new_lines.append(f"Installed-Size: {installed_kib}")
 control.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
 PY
+}
 
 python3 - "$package_root/DEBIAN" <<'PY'
 from pathlib import Path
@@ -320,6 +340,10 @@ hooks = {
         '    if ! /usr/bin/env -i PATH=/usr/bin:/bin /usr/libexec/ozero/ozero-net-helper resume; then\n'
         '      printf "%s\\n" "Ozero could not resume VPN sessions after package setup or recovery." >&2\n'
         '      exit 1\n'
+        '    fi\n'
+        # jpackage's prerm already unregistered the menu; its postinst only registers on configure.
+        '    if [ "$1" != configure ]; then\n'
+        '      XDG_DATA_DIRS=/usr/share xdg-desktop-menu install /opt/ozero/lib/ozero-Ozero.desktop || exit 1\n'
         '    fi\n'
         '    ;;\n'
         'esac\n'
@@ -436,6 +460,7 @@ while read -r ruleset_name _; do
   install -m 0644 "$rulesets_source/$ruleset_name" "$package_root/usr/lib/ozero/rulesets/$ruleset_name"
 done < "$rulesets_list"
 install -m 0644 "$rulesets_source/manifest.json" "$package_root/usr/lib/ozero/rulesets/manifest.json"
+update_control_after_staging
 find "$package_root" -exec touch -h -d "@$SOURCE_DATE_EPOCH" -- {} +
 
 candidate="$scratch/repacked.deb"

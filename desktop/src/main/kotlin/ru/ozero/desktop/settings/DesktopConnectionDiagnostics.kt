@@ -1,6 +1,7 @@
 package ru.ozero.desktop.settings
 
 import org.json.JSONObject
+import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
 import ru.ozero.desktop.vpn.linux.linuxHelperFailureText
 
@@ -22,6 +23,9 @@ object DesktopConnectionDiagnostics {
     fun sanitizeFailure(failure: Throwable?, fallback: String): String {
         val details = linuxHelperFailureDetails(failure)
         if (details != null) {
+            if (details.errorCode == "DEPENDENCY_MISSING") {
+                typedDependencyHint(failure)?.let { return it }
+            }
             val params = JSONObject()
             details.conflictInterface?.let { params.put("interface", it) }
             details.conflictOwner?.let { params.put("owner", it) }
@@ -35,6 +39,19 @@ object DesktopConnectionDiagnostics {
             current = current.cause
         }
         return sanitizeMessage(failure?.message, fallback)
+    }
+
+    /** Keep the compiled dependency hint from the same first typed helper cause, never raw stderr. */
+    private fun typedDependencyHint(failure: Throwable?): String? {
+        val visited = mutableSetOf<Throwable>()
+        var current = failure
+        while (current != null && visited.add(current)) {
+            if (current is LinuxHelperBrokerException && current.errorCode != null) {
+                return if (current.errorCode == "DEPENDENCY_MISSING") current.missingDependency?.installHint else null
+            }
+            current = current.cause
+        }
+        return null
     }
 
     private fun userFacingFailureText(value: String): String {
