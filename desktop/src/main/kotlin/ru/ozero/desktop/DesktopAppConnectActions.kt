@@ -313,13 +313,16 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                     val linuxHandoverIdentity = confirmedRoute?.takeIf {
                         it.handoverManager in setOf(
                             "network-manager", "systemd-openvpn", "systemd-wg-quick", "systemd-awg-quick",
-                        ) && observed?.size == 1
+                        ) &&
+                            observed?.size == 1
                     }
                     val identityCapablePath = desktopIdentityBoundHandoverSupported(engineId)
                     val linuxRouteHandover = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
                     var helperConsent = effectiveConsent &&
-                        (!systemVpn || !linuxRouteHandover ||
-                            (linuxHandoverIdentity != null && identityCapablePath))
+                        (
+                            !systemVpn || !linuxRouteHandover ||
+                                (linuxHandoverIdentity != null && identityCapablePath)
+                            )
                     if (effectiveConsent) {
                         karingStartupSetupFailure(engineId)?.let {
                             return@connect DesktopEngineStartOutcome.Failed(true, it)

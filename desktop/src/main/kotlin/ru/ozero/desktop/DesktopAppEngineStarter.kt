@@ -294,7 +294,8 @@ private fun DesktopAppState.startSingleDesktopEngine(
     handoverRoute: DesktopVpnRouteOwner?,
 ): CompletableFuture<DesktopEngineStartOutcome> = when (engineId) {
     DesktopEngineOption.URNETWORK.name -> startUrnetworkEngine(consentHandover, cancellation)
-    DesktopEngineOption.WARP.name -> startWarpEngine(consentHandover, warpProfileForAttempt, cancellation, handoverRoute)
+    DesktopEngineOption.WARP.name ->
+        startWarpEngine(consentHandover, warpProfileForAttempt, cancellation, handoverRoute)
     DesktopEngineOption.TGWSS.name -> {
         val slot = warpProfileForAttempt ?: selectedWarpProfile
         if (!DesktopEngineReadiness().isSupported(engineId)) {
@@ -362,7 +363,7 @@ private fun DesktopAppState.startSingleDesktopEngine(
                 userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
                 consentHandover,
                 userPreferences.ipv6Enabled,
-            handoverIdentity = handoverRoute?.let(::desktopLinuxHandoverIdentity),
+                handoverIdentity = handoverRoute?.let(::desktopLinuxHandoverIdentity),
             )
         }
     }

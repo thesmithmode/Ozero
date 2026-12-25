@@ -255,13 +255,31 @@ class LinuxRouteConfiguratorBrokerTest {
     }
 
     @Test
+    fun `handover requires both consent and a confirmed owner before contacting the broker`() {
+        assumeLinux()
+        val process = FakeBrokerProcess()
+        InstalledBroker(process).use {
+            val configurator = LinuxRouteConfigurator()
+            for (plan in listOf(
+                routePlan().copy(handoverIdentity = null),
+                routePlan().copy(consentHandover = false),
+            )) {
+                assertThrows(IllegalArgumentException::class.java) { configurator.activate(plan) }
+            }
+            assertTrue(requests(process).isEmpty())
+        }
+    }
+
+    @Test
     fun `startup guard owns exact route handoffs and is closed only after candidate cleanup`() {
         assumeLinux()
         val process = FakeBrokerProcess(startResultOverride = JSONObject().put("ready", "READY"))
         InstalledBroker(process).use {
             val configurator = LinuxRouteConfigurator()
             val guard = configurator.createStartupGuardLease()
-            val safePlan = routePlan().copy(bridgeRouteTables = emptyList(), consentHandover = false)
+            val safePlan = routePlan().copy(
+                bridgeRouteTables = emptyList(), consentHandover = false, handoverIdentity = null,
+            )
             assertEquals("LinuxStartupGuardLease([redacted])", guard.toString())
             assertThrows(IllegalArgumentException::class.java) { configurator.activateGuarded(routePlan(), guard) }
             assertThrows(IllegalArgumentException::class.java) {

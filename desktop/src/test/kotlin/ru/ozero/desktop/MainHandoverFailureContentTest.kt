@@ -61,7 +61,7 @@ internal class MainHandoverFailureContentTest : MainAppContentFixture() {
     @Test
     fun `cancelling cleanup keeps the retry prompt open and shows the localized cancellation message`() {
         val prompt = DesktopRouteConflictPrompt(
-            "FPTN", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER, testHandoverRoute,
+            "MASQUE", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER, testHandoverRoute,
         )
         content(configure = {
             configureTestHandoverRoute()

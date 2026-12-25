@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopRouteConflictPrompt
@@ -32,7 +33,7 @@ internal class MainEngineRetryContentTest : MainAppContentFixture() {
     @Test
     fun `queued handover clicks cannot duplicate a retry or dismiss a newer prompt`() {
         val prompt = DesktopRouteConflictPrompt(
-            "FPTN", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER, testHandoverRoute,
+            "MASQUE", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER, testHandoverRoute,
         )
         content(configure = {
             configureTestHandoverRoute()
@@ -76,7 +77,7 @@ internal class MainEngineRetryContentTest : MainAppContentFixture() {
     @Test
     fun `a rejected handover stays open for retry and a cancelled retry replaces the failure`() {
         val prompt = DesktopRouteConflictPrompt(
-            "FPTN", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER, testHandoverRoute,
+            "MASQUE", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER, testHandoverRoute,
         )
         content(configure = {
             configureTestHandoverRoute()
@@ -108,7 +109,7 @@ internal class MainEngineRetryContentTest : MainAppContentFixture() {
     @Test
     fun `manual-only route conflict offers a retry without disconnect consent`() {
         val prompt = DesktopRouteConflictPrompt(
-            "FPTN", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER, observedRoute = null,
+            "MASQUE", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER, observedRoute = null,
         )
         content(configure = {
             handoverPrompt = prompt
@@ -116,6 +117,10 @@ internal class MainEngineRetryContentTest : MainAppContentFixture() {
         }) { state ->
             onNodeWithText("Отключить и продолжить").assertDoesNotExist()
             onNodeWithText("Повторить").assertIsEnabled()
+            val generation = state.desktopIpMetadataRequestGeneration.get()
+            val rejected = state.retryDesktopHandover(prompt).get()
+            assertTrue(rejected is DesktopEngineStartOutcome.Failed)
+            assertEquals(generation, state.desktopIpMetadataRequestGeneration.get())
             click("Повторить")
             awaitMessage("Подключение отменено.")
             assertFalse(state.handoverRetryInProgress)
