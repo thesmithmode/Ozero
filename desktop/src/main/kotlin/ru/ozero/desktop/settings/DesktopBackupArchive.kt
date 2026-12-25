@@ -106,7 +106,8 @@ internal object DesktopBackupArchive {
         val version = when {
             selected.byeDpiSettings.useUiMode || selected.byeDpiSettings.uiSettings != ByeDpiUiSettings.DEFAULT ->
                 BYEDPI_UI_VERSION
-            selected.warpProfiles.any { DesktopWarpProfileMetadata.hasStoredValues(it.profile) } -> WARP_METADATA_VERSION
+            selected.warpProfiles.any { DesktopWarpProfileMetadata.hasStoredValues(it.profile) } ->
+                WARP_METADATA_VERSION
             selected.byeDpiSettings.savedStrategies.isNotEmpty() -> SAVED_BYEDPI_VERSION
             selected.preferences.singboxAutoSelect -> AUTOMATIC_SELECTION_VERSION
             BackupCategory.GFVPN in selected.categories -> GFVPN_VERSION
@@ -428,7 +429,11 @@ internal object DesktopBackupArchive {
         val profiles = buildList {
             for (index in 0 until profileArray.length()) {
                 val item = profileArray.optJSONObject(index) ?: throw IOException("Backup WARP profile is invalid")
-                val expectedFields = if (version >= WARP_METADATA_VERSION) PROFILE_FIELDS + "metadata" else PROFILE_FIELDS
+                val expectedFields = if (version >= WARP_METADATA_VERSION) {
+                    PROFILE_FIELDS + "metadata"
+                } else {
+                    PROFILE_FIELDS
+                }
                 if (item.keys().asSequence().toSet() != expectedFields) {
                     throw IOException("Backup WARP profile format is not supported")
                 }
@@ -672,11 +677,11 @@ internal object DesktopBackupArchive {
         val validTypes =
             value.opt("args") is String && value.opt("hostsMode") is String && value.opt("hosts") is JSONArray
         if (value.keys().asSequence().toSet() != fields || !validTypes) {
-            throw IOException("Backup ByeDPI settings are invalid")
+            invalidByeDpiBackup()
         }
         val hostsJson = value.getJSONArray("hosts")
         val hosts = (0 until hostsJson.length()).map { index ->
-            hostsJson.opt(index) as? String ?: throw IOException("Backup ByeDPI settings are invalid")
+            hostsJson.opt(index) as? String ?: invalidByeDpiBackup()
         }
         return try {
             DesktopByeDpiSettings(
@@ -691,7 +696,7 @@ internal object DesktopBackupArchive {
                     emptyList()
                 },
                 useUiMode = if (uiFormat) {
-                    value.get("useUiMode") as? Boolean ?: throw IllegalArgumentException()
+                    requireNotNull(value.get("useUiMode") as? Boolean) { "Invalid ByeDPI UI mode" }
                 } else {
                     false
                 },
@@ -708,6 +713,8 @@ internal object DesktopBackupArchive {
             throw IOException("Backup ByeDPI settings are invalid")
         }
     }
+
+    private fun invalidByeDpiBackup(): Nothing = throw IOException("Backup ByeDPI settings are invalid")
 
     private fun encodeSubscriptionGroups(groups: List<DesktopSubscriptionGroup>): JSONArray {
         val profileBytes = groups.sumOf { group ->

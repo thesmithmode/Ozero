@@ -135,7 +135,10 @@ class DesktopByeDpiSettingsTest {
         val store = DesktopByeDpiSettingsStore(path)
         val fresh = store.load()
         assertEquals(DesktopByeDpiSettings(useUiMode = true), fresh)
-        assertEquals(ByeDpiUiArgsBuilder.buildArgsOnly(ByeDpiUiSettings.DEFAULT).joinToString(" "), fresh.effectiveArgs())
+        assertEquals(
+            ByeDpiUiArgsBuilder.buildArgsOnly(ByeDpiUiSettings.DEFAULT).joinToString(" "),
+            fresh.effectiveArgs(),
+        )
         assertTrue(Files.notExists(path))
         store.save(DesktopByeDpiSettings())
         val valid = Files.readString(path)

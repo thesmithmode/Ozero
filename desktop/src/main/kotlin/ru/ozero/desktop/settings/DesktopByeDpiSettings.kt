@@ -94,7 +94,11 @@ data class DesktopByeDpiSettings(
         }
         val hasUiState = useUiMode || uiSettings != ByeDpiUiSettings.DEFAULT
         if (hasUiState) validateUiSettings(uiSettings)
-        val version = if (hasUiState) 3 else if (savedStrategies.isNotEmpty()) 2 else 1
+        val version = when {
+            hasUiState -> 3
+            savedStrategies.isNotEmpty() -> 2
+            else -> 1
+        }
         return JSONObject().put("version", version)
             .put("args", args).put("hostsMode", hostsMode.name)
             .put("hosts", JSONArray(validateHosts(hosts)))
@@ -119,8 +123,11 @@ data class DesktopByeDpiSettings(
 
         internal fun validateUiSettings(settings: ByeDpiUiSettings) {
             require(
-                settings.maxConnections >= 0 && settings.bufferSize >= 0 && settings.defaultTtl >= 0 &&
-                    settings.fakeTtl >= 0 && settings.udpFakeCount >= 0,
+                settings.maxConnections >= 0 &&
+                    settings.bufferSize >= 0 &&
+                    settings.defaultTtl >= 0 &&
+                    settings.fakeTtl >= 0 &&
+                    settings.udpFakeCount >= 0,
             ) { "Параметры ByeDPI должны быть неотрицательными." }
             require(ByeDpiUiSettings.fromJson(settings.toJson()) == settings) {
                 "Параметры интерфейса ByeDPI некорректны."
@@ -182,9 +189,11 @@ internal class DesktopByeDpiSettingsStore(
             val array = root.optJSONArray("hosts") ?: throw IllegalArgumentException()
             val hosts = (0 until array.length()).map { array.get(it) as? String ?: throw IllegalArgumentException() }
             require(mode != DesktopByeDpiHostsMode.WHITELIST || hosts.isNotEmpty())
-            val saved = if (version == 1) emptyList() else DesktopSavedByeDpiStrategies.decode(
-                root.getJSONArray("savedStrategies"),
-            )
+            val saved = if (version == 1) {
+                emptyList()
+            } else {
+                DesktopSavedByeDpiStrategies.decode(root.getJSONArray("savedStrategies"))
+            }
             val ui = if (version == 3) root.getJSONObject("uiSettings") else null
             val uiSettings = ui?.let { ByeDpiUiSettings.fromJson(it.toString()) } ?: ByeDpiUiSettings.DEFAULT
             require(ui == null || ui.similar(JSONObject(uiSettings.toJson())))

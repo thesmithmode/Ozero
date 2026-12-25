@@ -219,11 +219,19 @@ class UpstreamBypassResolver private constructor(
         } catch (failure: CancellationException) {
             if (item.required) throw RouteConfigurationException("Required upstream DNS lookup was cancelled", failure)
         } catch (failure: ExecutionException) {
-            val cause = failure.cause?.cause ?: failure.cause
-            if (propagateWorkerCancellation && cause is InterruptedException) throw cause
-            if (propagateWorkerCancellation && cause is CancellationException) throw cause
-            if (item.required) throw requiredHostnameFailure(failure)
+            handleHostnameExecutionFailure(failure, item.required, propagateWorkerCancellation)
         }
+    }
+
+    private fun handleHostnameExecutionFailure(
+        failure: ExecutionException,
+        required: Boolean,
+        propagateWorkerCancellation: Boolean,
+    ) {
+        val cause = failure.cause?.cause ?: failure.cause
+        if (propagateWorkerCancellation && cause is InterruptedException) throw cause
+        if (propagateWorkerCancellation && cause is CancellationException) throw cause
+        if (required) throw requiredHostnameFailure(failure)
     }
 
     private fun awaitRoutes(future: Future<List<String>>, deadline: Long): List<String> {
