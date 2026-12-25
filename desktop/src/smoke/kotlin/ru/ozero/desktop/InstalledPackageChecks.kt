@@ -14,3 +14,11 @@ private object InstalledPackageChecks : DesktopPackageChecks {
     override fun linuxGfVpn(): Boolean = InstalledLinuxGfVpnSmoke.run()
     override fun windowsPackage(report: (String) -> Unit) = DesktopWindowsPackageSmoke.run(report)
 }
+
+internal fun installedWindowsWarpSmokePlan(
+    config: ru.ozero.enginewarp.WarpConfig,
+    tunnelName: String,
+    bypassLan: Boolean,
+    egressOnly: Boolean,
+): ru.ozero.desktop.vpn.routing.RoutePlan? =
+    WindowsWarpRollbackSmokePlan.build(config, tunnelName, bypassLan, egressOnly)

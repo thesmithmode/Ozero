@@ -2,10 +2,16 @@ package ru.ozero.desktop
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection.StartupOutcome
+import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
+import ru.ozero.desktop.vpn.windows.service.WindowsWarpTunnelServiceBackend
+import ru.ozero.enginewarp.WarpConfParser
+import ru.ozero.enginewarp.WarpIniBuilder
 import ru.ozero.desktop.vpn.routing.DesktopLanRoutePolicy
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
@@ -55,6 +61,39 @@ class DesktopWindowsRollbackSmokeTest {
                 }
             },
         )
+    }
+
+    @Test
+    fun `acceptance route is fixed and production validation still rejects partial coverage`() {
+        val config = WarpConfParser.parse(WindowsWarpRollbackSmokePlan.profile).getOrThrow()
+        val name = "ozero123456789"
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopWarpRoutePlanFactory.create(config, linux = false, interfaceName = name)
+        }
+        val production = WindowsWarpTunnelServiceBackend(smokePlan = { _, _, _, _ -> null })
+        assertThrows(IllegalArgumentException::class.java) {
+            production.validateAndBuildPlan(WarpIniBuilder.build(config), name, false, false)
+        }
+        val acceptance = WindowsWarpTunnelServiceBackend(smokePlan = WindowsWarpRollbackSmokePlan::build)
+        val route = acceptance.validateAndBuildPlan(WarpIniBuilder.build(config), name, false, false)
+        DesktopWindowsPackageSmoke.requireIsolatedRollbackPlan(route)
+        assertEquals(listOf("192.0.2.9/32"), route.addresses)
+        assertEquals(null, route.fwmark)
+        assertNotNull(WindowsWarpRollbackSmokePlan.build(config, name, false, false))
+        val altered = listOf(
+            config.copy(allowedIps = listOf("0.0.0.0/0")),
+            config.copy(allowedIps = listOf("192.0.2.0/24")),
+            config.copy(peerEndpoint = "198.51.100.2:2408"),
+            config.copy(interfaceAddressV4 = "192.0.2.10/32"),
+            config.copy(dnsServers = listOf("1.1.1.1")),
+            config.copy(privateKey = "another-key"),
+        )
+        altered.forEach { assertNull(WindowsWarpRollbackSmokePlan.build(it, name, false, false)) }
+        assertNull(WindowsWarpRollbackSmokePlan.build(config, name, true, false))
+        assertNull(WindowsWarpRollbackSmokePlan.build(config, name, false, true))
+        assertThrows(IllegalArgumentException::class.java) {
+            WindowsWarpRollbackSmokePlan.build(config, "untrusted", false, false)
+        }
     }
 
     @Test

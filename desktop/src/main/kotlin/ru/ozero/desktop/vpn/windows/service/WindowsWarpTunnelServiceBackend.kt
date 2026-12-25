@@ -1,5 +1,6 @@
 package ru.ozero.desktop.vpn.windows.service
 
+import ru.ozero.desktop.installedWindowsWarpSmokePlan
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.vpn.routing.RoutePlan
@@ -11,6 +12,8 @@ import ru.ozero.enginewarp.WarpIniBuilder
 internal class WindowsWarpTunnelServiceBackend(
     private val provider: WindowsAmneziaWarpSessionProvider = WindowsAmneziaWarpSessionProvider(),
     private val handshake: WindowsWarpHandshake = WindowsWarpHandshake(),
+    private val smokePlan: (ru.ozero.enginewarp.WarpConfig, String, Boolean, Boolean) -> RoutePlan? =
+        ::installedWindowsWarpSmokePlan,
 ) : WindowsWarpTunnelBackend {
     override fun validateAndBuildPlan(
         configIni: String,
@@ -29,6 +32,7 @@ internal class WindowsWarpTunnelServiceBackend(
         // The unprivileged client resolves the peer with its IPv6 policy before sending the profile.
         // Never repeat hostname DNS in the privileged service, where that policy is unavailable.
         RouteInputs.ip(DesktopWarpRoutePlanFactory.parseEndpoint(config.peerEndpoint).first)
+        smokePlan(config, tunnelName, bypassLan, egressOnly)?.let { return it }
         return DesktopWarpRoutePlanFactory.create(
             config = config,
             linux = false,

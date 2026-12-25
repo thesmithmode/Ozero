@@ -12,12 +12,12 @@ import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.vpn.forwarder.HevProcessHandle
-import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.windows.WindowsAmneziaWarpServiceIdentity
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerProtocol
+import ru.ozero.enginewarp.WarpIniBuilder
 
 internal object DesktopWindowsPackageSmoke {
 
@@ -200,11 +200,13 @@ internal object DesktopWindowsPackageSmoke {
         }
 
         reportPhase(InstalledWarpRollbackPhase.PROFILE_AND_ROUTE_PLAN)
-        val profile = when (val parsed = DesktopWarpProfile.parse(ROLLBACK_PROFILE)) {
+        val profile = when (val parsed = DesktopWarpProfile.parse(WindowsWarpRollbackSmokePlan.profile)) {
             is DesktopWarpProfileResult.Parsed -> parsed.profile
             else -> error("The synthetic Windows WARP rollback profile could not be parsed")
         }
-        val routePlan = DesktopWarpRoutePlanFactory.create(profile.config, linux = false).routePlan
+        val routePlan = checkNotNull(WindowsWarpRollbackSmokePlan.build(
+            profile.config, "ozero123456789", bypassLan = false, egressOnly = false,
+        ))
         requireIsolatedRollbackPlan(routePlan)
         val prefixes = buildSet {
             addAll(routePlan.addresses)
@@ -221,7 +223,19 @@ internal object DesktopWindowsPackageSmoke {
         var failureInjectedAfterLease = false
         var installedTunnelName: String? = null
         val connection = DesktopWarpConnection(
-            startupOutcomeProvider = startup,
+            startupOutcomeProvider = startup ?: { requestedProfile, bypassLan ->
+                try {
+                    checkNotNull(WindowsWarpRollbackSmokePlan.build(
+                        requestedProfile.config, "ozero123456789", bypassLan, egressOnly = false,
+                    )) { "The installed WARP rollback profile changed" }
+                    val session = WindowsNetworkBrokerClient.shared.startWarpSession(
+                        WarpIniBuilder.build(requestedProfile.config), bypassLan = false, egressOnly = false,
+                    ) { stage -> reportStage("package:warp-client-$stage") }
+                    DesktopWarpConnection.StartupOutcome.Started(session, session.interfaceName)
+                } catch (failure: Throwable) {
+                    DesktopWarpConnection.StartupOutcome.Failed(failure)
+                }
+            },
             windowsStartupStageReporter = { stage -> reportStage("package:warp-client-$stage") },
             startupOutcomeDecorator = { _, _, outcome ->
                 when (outcome) {
@@ -279,7 +293,7 @@ internal object DesktopWindowsPackageSmoke {
             }
             reportPhase(InstalledWarpRollbackPhase.ACTIVE_LEASE_ROUTE_SNAPSHOT)
             val routesDuringLease = snapshot(prefixes)
-            check(routesDuringLease.any { it.startsWith("$TUNNEL_ROUTE|") }) {
+            check(routesDuringLease.any { it.startsWith("${WindowsWarpRollbackSmokePlan.TUNNEL_ROUTE}|") }) {
                 "The installed WARP lease did not install its isolated tunnel route"
             }
             check(routesDuringLease != routesBefore) {
@@ -321,10 +335,10 @@ internal object DesktopWindowsPackageSmoke {
         check(!routePlan.egressOnly && !routePlan.bypassLan) {
             "The rollback profile must exercise the regular WARP route lease"
         }
-        check(routePlan.tunnelRoutes == listOf(TUNNEL_ROUTE)) {
+        check(routePlan.tunnelRoutes == listOf(WindowsWarpRollbackSmokePlan.TUNNEL_ROUTE)) {
             "The rollback profile must install only its isolated documentation-prefix route"
         }
-        check(routePlan.bypassRoutes == listOf(PEER_ROUTE)) {
+        check(routePlan.bypassRoutes == listOf(WindowsWarpRollbackSmokePlan.PEER_ROUTE)) {
             "The rollback profile must bypass only its synthetic peer endpoint"
         }
     }
@@ -477,17 +491,4 @@ internal object DesktopWindowsPackageSmoke {
     private const val ROUTE_FIELD_COUNT = 6
     private const val MAX_OBSERVER_VALUES = 64
 
-    private const val TUNNEL_ROUTE = "192.0.2.77/32"
-    private const val PEER_ROUTE = "198.51.100.1/32"
-    private val ROLLBACK_PROFILE = """
-        [Interface]
-        PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
-        Address = 192.0.2.9/32
-        DNS = 192.0.2.53
-
-        [Peer]
-        PublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
-        AllowedIPs = $TUNNEL_ROUTE
-        Endpoint = 198.51.100.1:2408
-    """.trimIndent()
 }
