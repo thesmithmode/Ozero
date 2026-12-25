@@ -7,6 +7,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
@@ -127,6 +128,28 @@ class SettingsPersistenceComposeTest {
     private fun toggle(id: String) = rule.onNode(isToggleable() and hasAnyAncestor(hasTestTag(id))).also {
         row(id)
         it.performScrollTo()
+    }
+
+    @Test
+    fun unavailableChoicesDoNotReplaceTheStoredSettingWhenOptionsChange() {
+        val choices = mutableStateOf(emptyList<Pair<String, String>>())
+        val enabled = mutableStateOf(true)
+        val selected = mutableStateOf("stored")
+        val changes = mutableListOf<String>()
+        rule.setContent {
+            OzeroTheme {
+                SettingsDropdown("Mode", selected.value, choices.value, enabled.value) { changes += it }
+            }
+        }
+        rule.onNodeWithText("Выбор недоступен").assertIsNotEnabled()
+        rule.runOnIdle { choices.value = listOf("other" to "Other") }
+        rule.onNodeWithText("Выбор недоступен").assertIsEnabled()
+        rule.runOnIdle {
+            enabled.value = false
+            choices.value = choices.value + ("stored" to "Saved")
+        }
+        rule.onNodeWithText("Saved").assertIsNotEnabled()
+        rule.runOnIdle { assertTrue(changes.isEmpty()) }
     }
 
     @Test

@@ -4,8 +4,12 @@ import android.content.Context
 import android.content.res.AssetManager
 import io.mockk.every
 import io.mockk.mockk
+import java.io.IOException
+import java.io.InputStream
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class AssetStrategyAssetSourceTest {
 
@@ -64,6 +68,29 @@ class AssetStrategyAssetSourceTest {
         val commands = source.loadStrategies()
 
         assertEquals(listOf("-d1 -a1", "-o2 -a1"), commands)
+    }
+
+    @Test
+    fun `asset read failures propagate and close both kinds of input`() {
+        for (asset in listOf("proxytest_strategies.list", "proxytest_general.sites")) {
+            var closed = false
+            val input = object : InputStream() {
+                override fun read(): Int = throw IOException("fixture read failure")
+                override fun close() {
+                    closed = true
+                }
+            }
+            val assets = mockk<AssetManager>()
+            every { assets.open(asset) } returns input
+            val context = mockk<Context>()
+            every { context.assets } returns assets
+            val source = AssetStrategyAssetSource(context)
+
+            assertThrows(IOException::class.java) {
+                if (asset == "proxytest_strategies.list") source.loadStrategies() else source.loadSites()
+            }
+            assertTrue(closed, "the failed asset stream must be closed")
+        }
     }
 
     private fun source(

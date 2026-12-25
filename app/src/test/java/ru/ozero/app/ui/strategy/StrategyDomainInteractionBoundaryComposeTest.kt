@@ -41,10 +41,11 @@ class StrategyDomainInteractionBoundaryComposeTest : StrategyScreenFixture() {
         sites.assertIsDisplayed()
         verify(exactly = 0) { model.onAddDomainList(any(), any()) }
 
-        sites.performTextReplacement("one.example\nnot a host")
+        val invalidDraft = "one.example\nnot a host"
+        sites.performTextReplacement(invalidDraft)
         click("add_list_confirm")
         text(R.string.domain_list_invalid_domain).assertIsDisplayed()
-        sites.assertTextContains("not a host")
+        sites.assertTextContains(invalidDraft)
         verify(exactly = 0) { model.onAddDomainList(any(), any()) }
 
         sites.performTextReplacement(" one.example \n\n two.example ")

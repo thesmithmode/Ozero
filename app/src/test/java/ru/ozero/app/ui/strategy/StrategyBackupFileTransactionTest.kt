@@ -112,6 +112,65 @@ internal class StrategyBackupFileTransactionTest {
     }
 
     @Test
+    fun `creation after absent snapshot rejects write and preserves the external file`() {
+        val file = directory.resolve("created-after-prepare.json").toFile()
+        val write = StrategyBackupFile(file, Any()).prepare("replacement".toByteArray())
+        val external = "external".toByteArray()
+        file.writeBytes(external)
+
+        assertThrows(IOException::class.java) { write.write() }
+        write.rollback()
+        assertArrayEquals(external, file.readBytes())
+    }
+
+    @Test
+    fun `deletion after existing snapshot rejects write and does not recreate the file`() {
+        val file = directory.resolve("deleted-after-prepare.json").toFile()
+        file.writeText("original")
+        val write = StrategyBackupFile(file, Any()).prepare("replacement".toByteArray())
+        assertTrue(file.delete())
+
+        assertThrows(IOException::class.java) { write.write() }
+        write.rollback()
+        assertFalse(file.exists())
+    }
+
+    @Test
+    fun `missing parent is not accepted as a confirmed absent snapshot`() {
+        val file = directory.resolve("missing-parent").resolve("metadata.json").toFile()
+        assertThrows(IOException::class.java) { StrategyBackupFile(file, Any()).prepare(byteArrayOf(1)) }
+        assertFalse(file.exists())
+    }
+
+    @Test
+    fun `owned read receives a copy and does not publish its mutations`() {
+        val file = directory.resolve("read-only.json").toFile()
+        val original = byteArrayOf(1, 2, 3)
+        file.writeBytes(original)
+        val result = StrategyBackupFile(file, Any()).readOrWriteCommitted { before ->
+            checkNotNull(before)[0] = 9
+            null to "read"
+        }
+        assertTrue(result == "read")
+        assertArrayEquals(original, file.readBytes())
+    }
+
+    @Test
+    fun `owned read rejects a concurrent creation rather than returning stale absence`() {
+        val file = directory.resolve("read-conflict.json").toFile()
+        val external = "external".toByteArray()
+        val backup = StrategyBackupFile(file, Any())
+        assertThrows(IOException::class.java) {
+            backup.readOrWriteCommitted { before ->
+                assertTrue(before == null)
+                file.writeBytes(external)
+                null to "stale"
+            }
+        }
+        assertArrayEquals(external, file.readBytes())
+    }
+
+    @Test
     fun `failed rollback deletion preserves the published file and allows an exact retry`() {
         val parent = Files.createDirectory(directory.resolve("held"))
         val file = parent.resolve("metadata.json").toFile()

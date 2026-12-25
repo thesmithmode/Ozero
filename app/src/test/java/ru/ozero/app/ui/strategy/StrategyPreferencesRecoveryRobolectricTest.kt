@@ -85,6 +85,21 @@ class StrategyPreferencesRecoveryRobolectricTest {
         assertEquals("keep", prefs.getString("unrelated", null))
     }
 
+    @Test
+    fun rollbackRejectsAnInterveningOwnedSaveEvenWhenBytesAreEqual() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("strategy-generation-${UUID.randomUUID()}", Context.MODE_PRIVATE)
+        val store = SharedPrefsStrategyTestSettingsStore(prefs)
+        store.save(StrategyTestSettings(requestsPerDomain = 2))
+        val prepared = store.prepareBackupWrite { it.copy(requestsPerDomain = 7) }
+        prepared.write()
+        val published = store.load()
+        store.save(published)
+
+        assertFailsWith<IOException> { prepared.rollback() }
+        assertEquals(7, store.loadForBackup().requestsPerDomain)
+    }
+
     private companion object {
         const val REQUESTS = "byedpi_proxytest_requests_per_domain"
     }

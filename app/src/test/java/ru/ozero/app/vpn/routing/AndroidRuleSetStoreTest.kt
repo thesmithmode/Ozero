@@ -603,7 +603,9 @@ class AndroidRuleSetStoreTest {
 
         mockkConstructor(DohResolver::class)
         try {
-            var ipv4: DohResult = DohResult.Ok(listOf("192.0.2.1", "::1", "1.2.3", "256.1.2.3", "x.2.3.4"))
+            var ipv4: DohResult = DohResult.Ok(
+                listOf("192.0.2.1", "::1", "1.2.3", "256.1.2.3", "-1.2.3.4", "x.2.3.4"),
+            )
             var ipv6: DohResult = DohResult.Failure("missing")
             coEvery { anyConstructed<DohResolver>().resolve(any()) } answers { ipv4 }
             coEvery { anyConstructed<DohResolver>().resolveAAAA(any()) } answers { ipv6 }

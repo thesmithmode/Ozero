@@ -1,5 +1,6 @@
 package ru.ozero.app.vpn.routing
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.Test
 import ru.ozero.shared.routing.RoutingRuleSetFiles
@@ -14,6 +15,18 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class AndroidBridgePolicyTest {
+    @Test
+    fun `DNS query guards reject scalar types even when the other fields are valid`() {
+        for (index in 0..1) {
+            val rules = SingboxPolicyDnsRules.withQueryTypeGuards(JSONArray(), "protected")
+            val guard = rules.getJSONObject(index)
+            guard.put("query_type", guard.getJSONArray("query_type").get(0))
+            assertFailsWith<IllegalArgumentException> {
+                SingboxPolicyDnsRules.requireQueryTypeGuards(rules, "protected")
+            }
+        }
+    }
+
     @Test
     fun `application selectors require an identifiable vpn session`() {
         val group = RoutingGroup(

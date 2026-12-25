@@ -335,6 +335,77 @@ class BackupViewModelOwnershipMatrixTest {
         coVerify(exactly = 2) { manager.export(general) }
     }
 
+    @Test
+    fun `cancelled picker result cannot start an import after its request generation changed`() = runTest(dispatcher) {
+        val vm = BackupViewModel(manager, dispatcher)
+        assertNotNull(vm.requestImportDocument())
+        vm.cancelImport()
+        vm.completeImportDocument(context { error("stale document must not be read") }, uri)
+        advanceUntilIdle()
+        assertIs<BackupUiState.Idle>(vm.uiState.value)
+        assertNull(vm.preview.value)
+        coVerify(exactly = 0) { manager.import(any(), any()) }
+
+        val current = backup("en")
+        assertNotNull(vm.requestImportDocument())
+        vm.completeImportDocument(context { encoded(current).inputStream() }, uri)
+        advanceUntilIdle()
+        vm.confirmPreview(assertNotNull(vm.preview.value).id, general)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { manager.import(current, general) }
+        assertIs<BackupUiState.ImportSuccess>(vm.uiState.value)
+    }
+
+    @Test
+    fun `two pending receipts block new documents even after the current preview is cancelled`() = runTest(dispatcher) {
+        val vm = BackupViewModel(manager, dispatcher)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        coEvery { manager.export(general) } coAnswers {
+            entered.complete(Unit)
+            release.await()
+            throw IOException("export unavailable")
+        }
+        val destination = mockk<Context>()
+        val first = backup("fr")
+        val second = backup("en")
+        try {
+            vm.export(destination, uri, general)
+            runCurrent()
+            assertTrue(entered.isCompleted)
+            vm.beginImport(context { encoded(first).inputStream() }, uri)
+            advanceUntilIdle()
+            val firstPreview = assertNotNull(vm.preview.value)
+            release.complete(Unit)
+            advanceUntilIdle()
+            val failedExport = assertNotNull(vm.receipt.value)
+            assertEquals("export unavailable", assertIs<BackupUiState.Error>(failedExport.state).message)
+            vm.confirmPreview(firstPreview.id, general)
+            advanceUntilIdle()
+            assertIs<BackupUiState.ImportSuccess>(vm.uiState.value)
+
+            vm.beginImport(context { encoded(second).inputStream() }, uri)
+            advanceUntilIdle()
+            vm.cancelPreview(assertNotNull(vm.preview.value).id)
+            assertIs<BackupUiState.Idle>(vm.uiState.value)
+            assertTrue(vm.durableBlocked.value)
+            assertNull(vm.requestImportDocument())
+            assertNull(vm.requestExportDocument())
+            vm.export(destination, uri, general)
+            advanceUntilIdle()
+            coVerify(exactly = 1) { manager.export(general) }
+            coVerify(exactly = 1) { manager.import(first, general) }
+            coVerify(exactly = 0) { manager.import(second, general) }
+
+            vm.dismissReceipt(failedExport.id)
+            assertFalse(vm.durableBlocked.value)
+            assertNotNull(vm.requestImportDocument())
+        } finally {
+            release.complete(Unit)
+            advanceUntilIdle()
+        }
+    }
+
     private fun context(open: () -> InputStream): Context {
         val resolver = mockk<ContentResolver>()
         every { resolver.openInputStream(uri) } answers { open() }
