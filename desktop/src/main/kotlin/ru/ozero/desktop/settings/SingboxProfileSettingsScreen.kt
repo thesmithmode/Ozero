@@ -47,6 +47,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import ru.ozero.app.ui.settings.engines.SingboxAutoSelectionRow
+import ru.ozero.app.ui.settings.engines.SingboxProfileSelectionRow
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
 import ru.ozero.desktop.desktopSurfaceTextButtonColors
@@ -165,6 +167,9 @@ internal fun SingboxProfileSettingsScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        item("auto-selection") {
+            AutoSelectModeItem(selection, access.canSelectAutomatic)
+        }
         item("profile") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -225,15 +230,14 @@ internal fun SingboxProfileSettingsScreen(
             selection = selection,
             enabled = access.canEditSubscriptions,
             canSelectCached = access::canSelectCached,
-            canSelectAutomatic = access.canSelectAutomatic,
             onEditStarted = { scrollState.requestScrollToItem(SUBSCRIPTION_EDITOR_INDEX) },
         )
     }
     SubscriptionDialogs(editor, subscriptionState.subscriptions, access.canEditSubscriptions, subscriptionActions)
 }
 
-// The profile and subscription information items always precede the editor.
-private const val SUBSCRIPTION_EDITOR_INDEX = 2
+// The automatic choice, profile and subscription information precede the editor.
+private const val SUBSCRIPTION_EDITOR_INDEX = 3
 internal const val DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG = "desktop-singbox-settings-scroll"
 internal const val DESKTOP_SUBSCRIPTIONS_HEADER_TEST_TAG = "desktop-subscriptions-header"
 internal const val DESKTOP_SUBSCRIPTION_GROUP_TEST_TAG_PREFIX = "desktop-subscription-group-"
@@ -339,26 +343,18 @@ private class SubscriptionEditor {
 
 @Composable
 private fun AutoSelectModeItem(selection: SingboxSubscriptionSelection, enabled: Boolean) {
-    Row(
-        modifier = Modifier.fillMaxWidth()
-            .selectable(
-                selected = selection.automaticSelected,
-                enabled = enabled,
-                role = Role.RadioButton,
-                onClick = selection.onSelectAutomatic,
-            )
-            .padding(vertical = 8.dp)
-            .testTag("singbox_auto_mode_item"),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = selection.automaticSelected, onClick = null, enabled = enabled)
-        Column(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
-            Text(desktopString("singbox_auto_mode_title"), style = MaterialTheme.typography.bodyMedium)
-            Text(
-                desktopString("singbox_auto_mode_desc"),
-                style = MaterialTheme.typography.bodySmall,
-                color = OzeroDesktopPalette.Text2,
-            )
+    SingboxAutoSelectionRow(
+        selected = selection.automaticSelected,
+        enabled = enabled,
+        title = desktopString("singbox_auto_mode_title"),
+        description = desktopString("singbox_auto_mode_desc"),
+        modifier = Modifier.selectable(
+            selected = selection.automaticSelected,
+            enabled = enabled,
+            role = Role.RadioButton,
+            onClick = selection.onSelectAutomatic,
+        ).testTag("singbox_auto_mode_item"),
+        extraStatus = {
             if (selection.automaticSelected) {
                 Text(
                     if (selection.automaticUnavailable) {
@@ -370,8 +366,8 @@ private fun AutoSelectModeItem(selection: SingboxSubscriptionSelection, enabled:
                     color = OzeroDesktopPalette.Text2,
                 )
             }
-        }
-    }
+        },
+    )
 }
 
 private fun LazyListScope.subscriptionItems(
@@ -381,7 +377,6 @@ private fun LazyListScope.subscriptionItems(
     selection: SingboxSubscriptionSelection,
     enabled: Boolean,
     canSelectCached: (String) -> Boolean,
-    canSelectAutomatic: Boolean,
     onEditStarted: () -> Unit,
 ) {
     val subscriptions = state.subscriptions
@@ -403,7 +398,6 @@ private fun LazyListScope.subscriptionItems(
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text2,
             )
-            AutoSelectModeItem(selection, canSelectAutomatic)
             if (selection.selectedSubscriptionProfileId == null) {
                 Text(
                     "Для цепочки сначала выберите основной профиль из подписки.",
@@ -874,40 +868,24 @@ private fun SubscriptionProfileRow(
     onToggleChain: () -> Unit,
 ) {
     val selected = selectedProfileId == profile.id
-    Row(
-        modifier = Modifier.fillMaxWidth().testTag(tag + "-row"),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            modifier = Modifier.weight(1f)
-                .testTag(tag)
-                .selectable(
-                    selected = selected,
-                    enabled = canSelect && !selected,
-                    role = Role.RadioButton,
-                    onClick = onSelect,
-                )
-                .padding(vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            RadioButton(selected = selected, onClick = null, enabled = canSelect)
-            Column {
-                Text(profile.name, style = MaterialTheme.typography.bodyMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        if (selected) "Выбран" else "Выбрать",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(probeLabel, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        }
+    Column(modifier = Modifier.fillMaxWidth().testTag(tag + "-row")) {
+        SingboxProfileSelectionRow(
+            selected = selected,
+            enabled = canSelect,
+            title = profile.name,
+            subtitle = if (selected) "Выбран" else "Выбрать",
+            modifier = Modifier.testTag(tag).selectable(
+                selected = selected,
+                enabled = canSelect && !selected,
+                role = Role.RadioButton,
+                onClick = onSelect,
+            ),
+            status = { Text(probeLabel, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+        )
         TextButton(
             onClick = onToggleChain,
             enabled = canToggleChainProfile(profile.id, selectedProfileId, chainOrder, chainFull, canEditChain),
-            modifier = Modifier.weight(1f, fill = false),
+            modifier = Modifier.align(Alignment.End),
             colors = desktopSurfaceTextButtonColors(),
         ) {
             Text(if (chainOrder >= 0) "Узел ${chainOrder + 1}" else "Добавить в цепочку")

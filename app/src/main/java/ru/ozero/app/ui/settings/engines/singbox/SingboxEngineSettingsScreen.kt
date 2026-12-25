@@ -69,6 +69,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import ru.ozero.app.R
+import ru.ozero.app.ui.settings.engines.SingboxAutoSelectionRow
+import ru.ozero.app.ui.settings.engines.SingboxProfileSelectionRow
 import ru.ozero.app.util.InputTooLargeException
 import ru.ozero.app.util.readTextBounded
 import ru.ozero.singboxroom.entity.ProxyProfile
@@ -438,28 +440,13 @@ private fun AutoSelectModeItem(
     isSelected: Boolean,
     onClick: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp)
-            .testTag("singbox_auto_mode_item"),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = isSelected, onClick = null)
-        Spacer(Modifier.width(4.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = stringResource(R.string.singbox_auto_mode_title),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                text = stringResource(R.string.singbox_auto_mode_desc),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
+    SingboxAutoSelectionRow(
+        selected = isSelected,
+        enabled = true,
+        title = stringResource(R.string.singbox_auto_mode_title),
+        description = stringResource(R.string.singbox_auto_mode_desc),
+        modifier = Modifier.clickable(onClick = onClick).testTag("singbox_auto_mode_item"),
+    )
 }
 
 private data class SubscriptionGroupUiState(
@@ -597,36 +584,13 @@ private fun ProfileItem(
     onSelect: () -> Unit,
 ) {
     val display = remember(profile.name) { profile.name.toSingboxProfileDisplay() }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onSelect)
-            .heightIn(min = 56.dp)
-            .padding(start = 28.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(
-            selected = isSelected,
-            onClick = null,
-        )
-        Spacer(Modifier.width(4.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = display.title,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = display.subtitle.ifEmpty { "\u00A0" },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        Box(modifier = Modifier.width(76.dp), contentAlignment = Alignment.CenterEnd) {
+    SingboxProfileSelectionRow(
+        selected = isSelected,
+        enabled = true,
+        title = display.title,
+        subtitle = display.subtitle,
+        modifier = Modifier.clickable(onClick = onSelect),
+        status = {
             when {
                 isTesting -> CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                 isPending -> Unit
@@ -650,8 +614,8 @@ private fun ProfileItem(
                     maxLines = 1,
                 )
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable
