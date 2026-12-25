@@ -47,6 +47,7 @@ class EngineSettingsSharedScreenshotTest {
         rule.onNodeWithTag("urnetwork_toggle_fixed_ip").performClick().assertIsOn()
         rule.onNodeWithTag("ur-region").performClick().assertIsSelected()
     }
+
     @Test
     fun sharedUrnetworkBalanceAt360Dp() {
         lateinit var view: View
@@ -59,5 +60,4 @@ class EngineSettingsSharedScreenshotTest {
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
         rule.runOnIdle { saveComparisonScreenshot(view, bounds, "urnetwork-balance-shared-360.png") }
     }
-
 }

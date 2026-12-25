@@ -35,6 +35,7 @@ class EngineSettingsSharedScreenshotTest {
         onNodeWithTag("urnetwork_toggle_fixed_ip").performClick().assertIsOn()
         onNodeWithTag("ur-region").performClick().assertIsSelected()
     }
+
     @Test
     fun sharedUrnetworkBalanceAt360Dp() = runComposeUiTest {
         setContent { UrnetworkBalanceComparisonFixture() }
@@ -42,5 +43,4 @@ class EngineSettingsSharedScreenshotTest {
         assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().right - viewport.getUnclippedBoundsInRoot().left)
         saveComparisonScreenshot(viewport, "urnetwork-balance-shared-360.png")
     }
-
 }

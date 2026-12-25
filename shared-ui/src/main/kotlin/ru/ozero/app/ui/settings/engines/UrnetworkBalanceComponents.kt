@@ -58,10 +58,14 @@ fun UrnetworkTrafficProgressBar(
                     Box(Modifier.weight(usedBytes.toFloat() / totalBytes).fillMaxHeight().background(OzeroPalette.Aqua))
                 }
                 if (pendingBytes > 0L) {
-                    Box(Modifier.weight(pendingBytes.toFloat() / totalBytes).fillMaxHeight().background(OzeroPalette.Amber))
+                    Box(
+                        Modifier.weight(pendingBytes.toFloat() / totalBytes).fillMaxHeight().background(OzeroPalette.Amber),
+                    )
                 }
                 if (availableBytes > 0L) {
-                    Box(Modifier.weight(availableBytes.toFloat() / totalBytes).fillMaxHeight().background(OzeroPalette.Bg2))
+                    Box(
+                        Modifier.weight(availableBytes.toFloat() / totalBytes).fillMaxHeight().background(OzeroPalette.Bg2),
+                    )
                 }
             }
         }
