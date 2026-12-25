@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
@@ -106,7 +107,9 @@ class DesktopRoutingScreenTest {
 
         onNodeWithTag("routing_region_selector.open").performScrollTo().performClick()
         onNodeWithTag("routing_region_selector.search").performScrollTo().performTextInput("CA")
-        onNodeWithTag("routing_region_selector.country.CA").performScrollTo().performClick()
+        // Scroll the outer form first. A row's nearest scrollable ancestor is the nested LazyColumn.
+        onNodeWithTag("routing_region_selector.dialog").performScrollTo()
+        onNodeWithTag("routing_region_selector.country.CA").performScrollTo().assertIsDisplayed().performClick()
         waitForIdle()
 
         assertEquals("ca", ru.ozero.shared.routingui.RoutingRegionSelection.selectedCountry(state.config))

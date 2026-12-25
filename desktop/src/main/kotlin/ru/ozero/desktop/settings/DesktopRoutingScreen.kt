@@ -23,6 +23,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +32,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -45,6 +47,8 @@ import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
 import ru.ozero.desktop.vpn.routing.RoutingCheckResult
 import ru.ozero.desktop.vpn.routing.RuleSetStatus
+import ru.ozero.shared.routing.DesktopRoutingRegionBack
+import ru.ozero.shared.routing.LocalRoutingRegionBack
 import ru.ozero.shared.routing.RoutingGroupEditor
 import ru.ozero.shared.routing.RoutingGroupEditorTags
 import ru.ozero.shared.routing.RoutingGroupList
@@ -269,16 +273,27 @@ internal fun DesktopRoutingScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RoutingRegionSection(state: DesktopRoutingEditorState, languageTag: String) {
-    RoutingRegionSelector(
-        config = state.config,
-        directAllowed = state.directAllowed,
-        enabled = !state.saving,
-        onChange = state::applyImport,
-        languageTag = languageTag,
-        localizedText = { key -> DesktopStrings.get(key, languageTag) },
-    )
+    val back = remember { DesktopRoutingRegionBack() }
+    val picker = remember { BringIntoViewRequester() }
+    val expanded = back.dismiss != null
+    LaunchedEffect(expanded) {
+        // The inner country list cannot scroll the enclosing settings panel into view.
+        if (expanded) picker.revealAfterLayout()
+    }
+    CompositionLocalProvider(LocalRoutingRegionBack provides back) {
+        RoutingRegionSelector(
+            config = state.config,
+            directAllowed = state.directAllowed,
+            enabled = !state.saving,
+            onChange = state::applyImport,
+            languageTag = languageTag,
+            localizedText = { key -> DesktopStrings.get(key, languageTag) },
+            modifier = Modifier.bringIntoViewRequester(picker).onPreviewKeyEvent(back::handle),
+        )
+    }
 }
 
 @Composable
