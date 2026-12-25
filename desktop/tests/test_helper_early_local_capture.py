@@ -227,13 +227,14 @@ class EarlyLocalCaptureTest(unittest.TestCase):
 
     def test_tailscale_mesh_preflight_requests_capture_and_rejects_guardless_modes(self):
         rules = [
-            {"priority": 5200, "src": "all", "not": True, "fwmark": "0x80000/0xff0000", "table": 52},
-            {"priority": 5270, "src": "all", "table": 52},
+            {"priority": 5200, "src": "all", "not": True, "fwmark": "0x80000/0xff0000", "table": "tailscale"},
+            {"priority": 5270, "src": "all", "table": "tailscale"},
         ]
+        numeric_rules = [dict(rule, table=52) for rule in rules]
 
         def query(arguments, **_kwargs):
             if "rule" in arguments:
-                return rules
+                return numeric_rules if "-N" in arguments else rules
             if "table" in arguments and arguments[-1] == "52":
                 return ([{"dst": "100.64.0.0/10", "dev": "tailscale0"}] if "-4" in arguments else
                         [{"dst": "fd7a:115c:a1e0::/48", "dev": "tailscale0"}])

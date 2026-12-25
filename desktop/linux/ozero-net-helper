@@ -4791,6 +4791,7 @@ def validate_route_network_state(
         rules = query_ip_json(rule_query)
         if not isinstance(rules, list):
             raise HelperError("Network rules could not be inspected")
+        rules = resolve_numeric_route_table_aliases(family, rules)
         reserved = {BYPASS_PRIORITY, MARK_PRIORITY, TUNNEL_PRIORITY}
         unresolved_priority = None
         for rule in rules:
@@ -4891,6 +4892,50 @@ def routing_number(value):
         number = int(value, 16 if value.startswith("0x") else 10)
         return number if number <= 0xFFFFFFFF else None
     return None
+
+
+def resolve_numeric_route_table_aliases(family, rules):
+    def table_value(rule):
+        if "table" in rule and "lookup" in rule:
+            if rule["table"] != rule["lookup"]:
+                raise HelperError("Network rules could not be inspected")
+            return rule["table"]
+        return rule.get("table", rule.get("lookup"))
+
+    aliases = []
+    for rule in rules:
+        if not isinstance(rule, dict):
+            raise HelperError("Network rules could not be inspected")
+        value = table_value(rule)
+        if (isinstance(value, str) and routing_number(value) is None
+                and value not in {"local", "main", "default"}):
+            aliases.append(rule)
+    if not aliases:
+        return rules
+    numeric = query_ip_json(["-N", "-" + str(family), "rule", "show"])
+    if not isinstance(numeric, list) or len(numeric) != len(rules) or any(
+        not isinstance(rule, dict) for rule in numeric
+    ):
+        raise HelperError("Numeric network rules could not be inspected")
+
+    def identity(rule):
+        return {key: value for key, value in rule.items() if key not in {"table", "lookup", "protocol"}}
+
+    result = list(rules)
+    for alias in aliases:
+        matches = [candidate for candidate in numeric if identity(candidate) == identity(alias)]
+        if len(matches) != 1:
+            raise HelperError("Network table alias could not be verified")
+        candidate = matches[0]
+        numeric_table = table_value(candidate)
+        if routing_number(numeric_table) is None:
+            raise HelperError("Network table alias could not be verified")
+        alias_priority = route_rule_priority(alias)
+        indexes = [index for index, rule in enumerate(result) if rule is alias]
+        if alias_priority is None or len(indexes) != 1:
+            raise HelperError("Network table alias could not be verified")
+        result[indexes[0]] = candidate
+    return result
 
 
 def redirect_mark_tables(rules):

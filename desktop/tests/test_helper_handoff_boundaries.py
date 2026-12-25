@@ -236,6 +236,22 @@ class RouteInspectionTest(unittest.TestCase):
             self.assertFalse(helper.inactive_early_lookup(marked, 4, allow_routed=True))
             self.assertFalse(helper.inactive_early_lookup(generic, 4, allow_routed=True))
 
+    def test_tailscale_table_alias_uses_a_matching_numeric_rule_snapshot(self):
+        alias = {"priority": 5270, "src": "all", "table": "tailscale"}
+        numeric = dict(alias, table=52)
+        with mock.patch.object(helper, "query_ip_json", return_value=[numeric]) as query:
+            self.assertEqual([numeric], helper.resolve_numeric_route_table_aliases(4, [alias]))
+        self.assertEqual(["-N", "-4", "rule", "show"], query.call_args.args[0])
+        for replacement in (
+            [dict(numeric, fwmark="0x80000")],
+            [dict(alias)],
+            [],
+        ):
+            with self.subTest(replacement=replacement), \
+                    mock.patch.object(helper, "query_ip_json", return_value=replacement), \
+                    self.assertRaises(helper.HelperError):
+                helper.resolve_numeric_route_table_aliases(4, [alias])
+
     def test_suppress_zero_fails_closed_on_malformed_or_unsafe_routes(self):
         rule = {"table": "main", "suppress_prefixlen": 0}
         for routes in (
