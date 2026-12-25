@@ -106,11 +106,13 @@ class OzeroVpnServiceLifecycleTest {
 
     @Test
     fun `startVpn preload-ит hev TProxyService на main thread до serviceScope launch`() {
-        val body = source.substringAfter("private val startCoordinator").substringBefore("companion object")
+        val body = source.substringAfter("private fun startVpn(explicit: Boolean)")
+            .substringBefore("private fun engineExtras()")
         val preloadIdx = body.indexOf("hev.TProxyService.loadOnce()")
-        val startCallIdx = source.substringAfter("private fun startVpn()").indexOf("startCoordinator.start()")
+        val startCallIdx = body.indexOf("startCoordinator.start(explicit)")
         assertTrue(
-            preloadIdx >= 0 && startCallIdx >= 0,
+            body.contains("android.os.Looper.myLooper() === android.os.Looper.getMainLooper()") &&
+                preloadIdx >= 0 && startCallIdx > preloadIdx,
             "startVpn обязан вызвать hev.TProxyService.loadOnce() ДО serviceScope.launch — " +
                 "loadLibrary на coroutine worker thread триггерит SIGSEGV в vendor libglnubia.so " +
                 "(nubia::Messager::timerLoop) на Nubia/RedMagic. Preload на main thread обходит race " +
@@ -263,7 +265,7 @@ class OzeroVpnServiceLifecycleTest {
     @Test
     fun `statsLogger start вызывается безусловно независимо от engine в StartSequenceCoordinator`() {
         val body = startSequenceSource
-            .substringAfter("suspend fun run()")
+            .substringAfter("suspend fun run(explicit: Boolean = false)")
             .substringBefore("suspend fun engineNeedsCustomTun")
         assertTrue(
             body.contains("statsLogger.start()"),
@@ -379,7 +381,7 @@ class OzeroVpnServiceLifecycleTest {
 
     @Test
     fun `StartSequenceCoordinator run в auto-mode идёт через autoCandidatesWithPreflight`() {
-        val body = startSequenceSource.substringAfter("suspend fun run()")
+        val body = startSequenceSource.substringAfter("suspend fun run(explicit: Boolean = false)")
             .substringBefore("suspend fun engineNeedsCustomTun")
         assertTrue(
             body.contains("autoCandidatesWithPreflight("),
@@ -417,7 +419,7 @@ class OzeroVpnServiceLifecycleTest {
 
     @Test
     fun `StartSequenceCoordinator run вызывает awaitEngineReady ДО onEngineStarted — readiness gate`() {
-        val body = startSequenceSource.substringAfter("suspend fun run()")
+        val body = startSequenceSource.substringAfter("suspend fun run(explicit: Boolean = false)")
             .substringBefore("suspend fun engineNeedsCustomTun")
         assertTrue(
             body.contains("awaitEngineReady("),
@@ -453,7 +455,7 @@ class OzeroVpnServiceLifecycleTest {
 
     @Test
     fun `manual-mode не зовёт autoCandidatesWithPreflight`() {
-        val body = startSequenceSource.substringAfter("suspend fun run()")
+        val body = startSequenceSource.substringAfter("suspend fun run(explicit: Boolean = false)")
             .substringBefore("suspend fun engineNeedsCustomTun")
         assertTrue(
             body.contains("if (manualEngine != null)"),
@@ -521,7 +523,7 @@ class OzeroVpnServiceLifecycleTest {
             assertTrue(shutdownSource.contains(anchor), "Anchor потерян в ShutdownCoordinator.kt: '$anchor'")
         }
         listOf(
-            "suspend fun run()",
+            "suspend fun run(explicit: Boolean = false)",
             "suspend fun engineNeedsCustomTun",
             "private suspend fun awaitEngineReady(",
             "private suspend fun autoCandidatesWithPreflight",

@@ -43,7 +43,7 @@ class OzeroVpnServicePeerWatchdogTest {
             assertTrue(shutdownSource.contains(anchor), "Anchor потерян в ShutdownCoordinator.kt: '$anchor'")
         }
         listOf(
-            "suspend fun run()",
+            "suspend fun run(explicit: Boolean = false)",
             "private suspend fun readSplitConfig",
             "suspend fun engineNeedsCustomTun",
         ).forEach { anchor ->
@@ -81,7 +81,7 @@ class OzeroVpnServicePeerWatchdogTest {
     @Test
     fun `startPeerWatchdog запускается только для usesCustomTun`() {
         val body = startSequenceSource
-            .substringAfter("suspend fun run()")
+            .substringAfter("suspend fun run(explicit: Boolean = false)")
             .substringBefore("suspend fun engineNeedsCustomTun")
         assertTrue(
             body.contains("usesCustomTun") && body.contains("startPeerWatchdog"),

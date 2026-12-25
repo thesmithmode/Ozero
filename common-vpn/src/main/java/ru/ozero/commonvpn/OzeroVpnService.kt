@@ -347,6 +347,12 @@ class OzeroVpnService : android.net.VpnService() {
     private fun startVpn() = startVpn(false)
 
     private fun startVpn(explicit: Boolean) {
+        // Android calls onStartCommand on the main thread. Loading here avoids a
+        // vendor loader race; worker restarts retain the coordinator fallback.
+        if (android.os.Looper.myLooper() === android.os.Looper.getMainLooper()) {
+            runCatching { hev.TProxyService.loadOnce() }
+                .onFailure { PersistentLoggers.warn(TAG, "startVpn: preload threw: ${it.message}") }
+        }
         startCoordinator.start(explicit)
     }
 

@@ -42,13 +42,13 @@ class OzeroVpnServiceLockdownKillswitchTest {
     }
 
     private val runBody by lazy {
-        require("suspend fun run()" in startSequenceSource) {
-            "anchor 'suspend fun run()' исчез — обнови sentinel"
+        require("suspend fun run(explicit: Boolean = false)" in startSequenceSource) {
+            "anchor 'suspend fun run(explicit: Boolean = false)' исчез — обнови sentinel"
         }
         require("suspend fun engineNeedsCustomTun" in startSequenceSource) {
             "anchor 'suspend fun engineNeedsCustomTun' исчез — обнови sentinel"
         }
-        startSequenceSource.substringAfter("suspend fun run()")
+        startSequenceSource.substringAfter("suspend fun run(explicit: Boolean = false)")
             .substringBefore("suspend fun engineNeedsCustomTun")
     }
 
@@ -98,7 +98,7 @@ class OzeroVpnServiceLockdownKillswitchTest {
             assertTrue(shutdownSource.contains(anchor), "Anchor потерян в ShutdownCoordinator.kt: '$anchor'")
         }
         listOf(
-            "suspend fun run()",
+            "suspend fun run(explicit: Boolean = false)",
         ).forEach { anchor ->
             assertTrue(
                 startSequenceSource.contains(anchor),

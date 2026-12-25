@@ -253,7 +253,8 @@ class SettingsRepositoryImpl @Inject constructor(
         splitMode = readSplitMode(),
         ipv6Enabled = this[SettingsKeys.IPV6_ENABLED] ?: SettingsModel.DEFAULT_IPV6_ENABLED,
         engineConfirmationRequired = requiresEngineConfirmation(),
-        autoStart = !requiresEngineConfirmation() && (this[SettingsKeys.AUTO_START] ?: SettingsModel.DEFAULT_AUTO_START),
+        autoStart = !requiresEngineConfirmation() &&
+            (this[SettingsKeys.AUTO_START] ?: SettingsModel.DEFAULT_AUTO_START),
         trafficMode = readTrafficMode(),
         manualEngine = readManualEngine(),
         operaRegion = this[SettingsKeys.OPERA_REGION]?.takeIf { it in setOf("EU", "AS", "AM") } ?: "EU",
