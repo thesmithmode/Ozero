@@ -51,8 +51,6 @@ internal object WindowsEgressGuard {
 
     private const val PROCESS_GUARD_MUTEX_NAME = "Global\\Ozero.FullTunnel.WfpGuard.v1"
     internal const val RECOVERY_PREFIX = "OZERO-WFP-GUARD-V1:"
-    private const val MAX_FILTERS = 1024
-    private const val MAX_ROUTES = 1024
 
     private val activeInProcess = AtomicBoolean(false)
     private val lifecycle = WindowsGuardLifecycle(activeInProcess, ::acquireGlobalSemaphore)
@@ -242,7 +240,9 @@ internal object WindowsEgressGuard {
                         luidFor,
                     )
                     require(filters.isNotEmpty()) { "Windows WFP guard has no filters" }
-                    require(filters.size <= MAX_FILTERS) { "Windows WFP guard has too many filters" }
+                    require(filters.size <= WindowsEgressGuardLimits.MAX_FILTERS) {
+                        "Windows WFP guard has too many filters"
+                    }
                     val allKeys = filters.dropLast(1).map { it.key.toString() } + markerFilterKey.toString()
                     val recovery = RecoveryRecord(owner, allKeys, ownedRoutes).encode()
                     engine.addFilters(attachRecoveryMarker(filters, recovery))
@@ -354,10 +354,18 @@ internal object WindowsEgressGuard {
     ) {
         require(tunnelInterfaceIndex > 0) { "Invalid Windows tunnel interface index" }
         require(bypassEndpoints.isNotEmpty()) { "Windows WFP guard requires explicit upstream endpoint bypasses" }
-        require(bypassEndpoints.size <= MAX_FILTERS / 2) { "Too many Windows upstream endpoint bypasses" }
-        require(ownedRoutes.size <= MAX_ROUTES) { "Too many Windows routes for crash recovery metadata" }
-        require(protectedNetworks.size <= MAX_FILTERS / 2) { "Too many protected Windows route prefixes" }
-        require(warpTelegramEndpoints.size <= MAX_FILTERS / 2) { "Too many WARP Telegram endpoint routes" }
+        require(bypassEndpoints.size <= WindowsEgressGuardLimits.MAX_FILTERS / 2) {
+            "Too many Windows upstream endpoint bypasses"
+        }
+        require(ownedRoutes.size <= WindowsEgressGuardLimits.MAX_ROUTES) {
+            "Too many Windows routes for crash recovery metadata"
+        }
+        require(protectedNetworks.size <= WindowsEgressGuardLimits.MAX_FILTERS / 2) {
+            "Too many protected Windows route prefixes"
+        }
+        require(warpTelegramEndpoints.size <= WindowsEgressGuardLimits.MAX_FILTERS / 2) {
+            "Too many WARP Telegram endpoint routes"
+        }
         protectedNetworks.forEach { prefix ->
             val network = RouteInputs.network(prefix)
             require(network.prefix == prefix) { "Protected WFP route prefix must be canonical" }
@@ -1202,47 +1210,9 @@ internal object WindowsEgressGuard {
     }
 
     internal class SemaphoreLease(
-        private val releaseSemaphore: () -> Int,
-        private val closeHandle: () -> Int,
-    ) : WindowsGuardSemaphore {
-        private enum class ReleaseState { NOT_ATTEMPTED, RELEASED, FAILED }
-
-        private var releaseState = ReleaseState.NOT_ATTEMPTED
-        private var closed = false
-        override val isClosed: Boolean
-            @Synchronized get() = closed
-
-        @Synchronized
-        override fun close() {
-            if (closed) return
-            if (releaseState == ReleaseState.NOT_ATTEMPTED) {
-                // Mark before invoking native code so a retry never increments the shared
-                // semaphore twice, even if the invocation itself throws.
-                releaseState = ReleaseState.FAILED
-                if (releaseSemaphore() != 0) {
-                    releaseState = ReleaseState.RELEASED
-                } else {
-                    val failure = WindowsEgressGuardException(
-                        "ReleaseSemaphore failed while releasing the WFP guard lease",
-                    )
-                    try {
-                        closeSemaphoreHandle()
-                    } catch (closeFailure: Throwable) {
-                        failure.addSuppressed(closeFailure)
-                    }
-                    throw failure
-                }
-            }
-            closeSemaphoreHandle()
-        }
-
-        private fun closeSemaphoreHandle() {
-            if (closeHandle() == 0) {
-                throw WindowsEgressGuardException("CloseHandle failed while releasing the WFP guard lease")
-            }
-            closed = true
-        }
-    }
+        releaseSemaphore: () -> Int,
+        closeHandle: () -> Int,
+    ) : WindowsEgressSemaphoreLease(releaseSemaphore, closeHandle)
 
     internal class WfpEngine(
         dynamicSession: Boolean = false,
@@ -1353,7 +1323,9 @@ internal object WindowsEgressGuard {
         }
 
         fun deleteFilters(keys: List<Guid>) {
-            require(keys.isNotEmpty() && keys.size <= MAX_FILTERS) { "Invalid WFP recovery filter key count" }
+            require(keys.isNotEmpty() && keys.size <= WindowsEgressGuardLimits.MAX_FILTERS) {
+                "Invalid WFP recovery filter key count"
+            }
             val uniqueKeys = keys.distinctBy { it.toString() }
             uniqueKeys.forEach(::requireOwnedFilter)
             transaction {
