@@ -22,6 +22,26 @@ function Get-OzeroMsiProducts {
             $_.PSChildName -match '^\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}$'
     })
 }
+function Invoke-SetupAndCapture([string]$Executable, [string]$Argument, [int]$ExpectedExitCode, [string]$Operation) {
+    $diagnosticId = [Guid]::NewGuid().ToString('N')
+    $stdoutPath = Join-Path $ScratchParent ('ozero-bootstrap-' + $diagnosticId + '.out')
+    $stderrPath = Join-Path $ScratchParent ('ozero-bootstrap-' + $diagnosticId + '.err')
+    try {
+        $process = Start-Process -FilePath $Executable -ArgumentList $Argument -Wait -PassThru `
+            -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
+        if ($process.ExitCode -ne $ExpectedExitCode) {
+            $diagnostics = @(
+                (Get-Content -LiteralPath $stderrPath -Tail 40 -ErrorAction SilentlyContinue)
+                (Get-Content -LiteralPath $stdoutPath -Tail 40 -ErrorAction SilentlyContinue)
+            ) -join "`n"
+            if ($diagnostics.Length -gt 8000) { $diagnostics = $diagnostics.Substring(0, 8000) }
+            throw "$Operation failed with exit code $($process.ExitCode). Output: $diagnostics"
+        }
+        return $process
+    } finally {
+        Remove-Item -LiteralPath $stdoutPath, $stderrPath -Force -ErrorAction SilentlyContinue
+    }
+}
 if ((Test-Path -LiteralPath $installedRoot) -or (Test-Path -LiteralPath $msiRoot) -or
     (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue) -or @(Get-OzeroMsiProducts).Count) {
     throw 'Refusing to run bootstrapper smoke over an existing installation or service.'
@@ -172,7 +192,7 @@ try {
             throw 'Uninstall did not preserve the unknown runtime file and running service.'
         }
     } finally { Remove-Item -LiteralPath $unknownRuntime -Force -ErrorAction Stop }
-    $update = Start-Process -FilePath $updateExe -ArgumentList '--update' -Wait -PassThru
+    $update = Invoke-SetupAndCapture $updateExe '--update' 0 'Signed bootstrapper update'
     if ($update.ExitCode -ne 0 -or (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop).Status -ne 'Running' -or
         (Test-Path -LiteralPath "$installedSetup.old") -or
         (Get-FileHash -Algorithm SHA256 -LiteralPath $updateExe).Hash -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $installedExe).Hash) {
@@ -203,7 +223,7 @@ try {
     }
     # Remove both original downloads before exercising the registered uninstaller.
     Remove-Item -LiteralPath $root, $updateRoot, $failureRoot -Recurse -Force -ErrorAction Stop
-    $remove = Start-Process -FilePath $installedExe -ArgumentList '--uninstall' -Wait -PassThru
+    $remove = Invoke-SetupAndCapture $installedExe '--uninstall' 3010 'Installed signed bootstrapper removal'
     if ($remove.ExitCode -ne 3010) { throw "Installed uninstaller did not request restart: $($remove.ExitCode)." }
     if ((Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue) -or
         (Test-Path -LiteralPath $installedRoot) -or (Test-Path -LiteralPath $registration) -or
@@ -219,7 +239,7 @@ try {
 } catch { $primaryFailure = $_ } finally {
     try {
         if ((Test-Path -LiteralPath $installedExe) -and (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue)) {
-            $process = Start-Process -FilePath $installedExe -ArgumentList '--uninstall' -Wait -PassThru
+            $process = Invoke-SetupAndCapture $installedExe '--uninstall' 3010 'Bootstrapper cleanup removal'
             if ($process.ExitCode -ne 3010) { throw "Bootstrapper cleanup failed: $($process.ExitCode)." }
         }
         if (Test-Path -LiteralPath $installedRoot) { throw 'Installation remains; preserving it for investigation.' }

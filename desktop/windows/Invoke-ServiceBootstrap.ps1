@@ -83,7 +83,7 @@ $setupRoot = Join-Path $env:ProgramFiles 'OzeroServiceSetup'
 $runtimeRoot = Join-Path $env:ProgramFiles 'OzeroServiceApp'
 $stagedRoot = Join-Path $env:ProgramFiles 'OzeroServiceSetup.new'
 $backupRoot = Join-Path $env:ProgramFiles 'OzeroServiceSetup.old'
-$registryParent = 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
+$registryParent = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
 $registryPath = Join-Path $registryParent 'OzeroServiceSetup'
 $installedNames = @('Ozero-Service-Setup.exe', 'Invoke-ServiceBootstrap.ps1',
     'uninstall-network-service.ps1', 'NetworkServicePackage.psm1')
@@ -108,8 +108,9 @@ function Assert-RegistryAncestors {
     $path = $registryParent
     while ($path) {
         Assert-RegistrySafe -Path $path -Ancestor
-        if ($path -eq 'Registry::HKEY_LOCAL_MACHINE') { break }
-        $parent = Split-Path -Parent $path
+        if ($path -eq 'HKLM:\') { break }
+        $parent = $path -replace '\\[^\\]+$', ''
+        if ($parent -eq 'HKLM:') { $parent = 'HKLM:\' }
         if ($parent -eq $path) { break }
         $path = $parent
     }
