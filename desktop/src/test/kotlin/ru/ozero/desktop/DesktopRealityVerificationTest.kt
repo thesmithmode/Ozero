@@ -160,9 +160,10 @@ internal class DesktopRealityVerificationTest : MainOrchestrationFixture() {
                 runtime.startTargets(listOf(proxy), bypassLan = false, dnsServerAddress = "192.0.2.53")
                     .get(5, TimeUnit.SECONDS),
             )
-            assertEquals(DesktopEngineStartOutcome.Cancelled, finish(runtime, "byedpi-singbox") {
-                throw java.util.concurrent.CancellationException()
-            })
+            assertEquals(
+                DesktopEngineStartOutcome.Cancelled,
+                finish(runtime, "byedpi-singbox") { throw java.util.concurrent.CancellationException() },
+            )
             assertNull(runtime.currentPolicySession)
             assertFalse("active" in events)
             assertEquals(1, events.count { it == "routes:close" })

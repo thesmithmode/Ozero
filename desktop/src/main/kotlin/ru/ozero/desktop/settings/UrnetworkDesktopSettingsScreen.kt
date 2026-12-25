@@ -1,17 +1,13 @@
 package ru.ozero.desktop.settings
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -26,10 +22,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import ru.ozero.app.ui.settings.engines.UrnetworkBalanceFrame
+import ru.ozero.app.ui.settings.engines.UrnetworkBalanceRow
+import ru.ozero.app.ui.settings.engines.UrnetworkTrafficProgressBar
 import ru.ozero.app.ui.settings.engines.UrnetworkLocationRow
 import ru.ozero.app.ui.settings.engines.UrnetworkLocationSearch
 import ru.ozero.app.ui.settings.engines.UrnetworkModeLabels
@@ -271,42 +269,40 @@ private fun UrnetworkLocationRow(
 
 @Composable
 private fun UrnetworkDesktopBalanceCard(services: UrnetworkDesktopServices?, connected: Boolean) {
-    UrnetworkSettingsCard(desktopString("urnetwork_balance_title")) {
+    UrnetworkBalanceFrame(title = desktopString("urnetwork_balance_title")) {
         val balance = services?.balance
         when {
             balance != null -> {
-                val segments = listOf(
-                    balance.used to MaterialTheme.colorScheme.primary,
-                    balance.pending to OzeroDesktopPalette.Amber,
-                    balance.available to OzeroDesktopPalette.Aqua,
+                val total = (balance.used.toDouble() + balance.pending.toDouble() + balance.available.toDouble())
+                    .coerceAtMost(Long.MAX_VALUE.toDouble()).toLong()
+                UrnetworkTrafficProgressBar(
+                    usedBytes = balance.used,
+                    pendingBytes = balance.pending,
+                    availableBytes = balance.available,
+                    totalBytes = total,
+                    usedLabel = desktopString("urnetwork_balance_used"),
+                    pendingLabel = desktopString("urnetwork_balance_pending"),
+                    availableLabel = desktopString("urnetwork_balance_available"),
                 )
-                val total = segments.sumOf { it.first.toDouble() }
-                if (total > 0.0) {
-                    Row(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))) {
-                        segments.filter { it.first > 0 }.forEach { (bytes, color) ->
-                            Box(Modifier.weight((bytes / total).toFloat()).height(6.dp).background(color))
-                        }
-                    }
+                UrnetworkBalanceRow(
+                    desktopString("urnetwork_balance_available"), formatTrafficTotal(balance.available), highlight = true,
+                )
+                UrnetworkBalanceRow(desktopString("urnetwork_balance_used"), formatTrafficTotal(balance.used))
+                if (balance.pending > 0L) {
+                    UrnetworkBalanceRow(desktopString("urnetwork_balance_pending"), formatTrafficTotal(balance.pending))
                 }
-                listOf(
-                    "urnetwork_balance_available" to balance.available,
-                    "urnetwork_balance_used" to balance.used,
-                    "urnetwork_balance_pending" to balance.pending,
-                    "urnetwork_daily_allocation" to balance.start,
-                ).forEach { (label, bytes) ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(desktopString(label))
-                        Text(formatTrafficTotal(bytes))
-                    }
-                }
+                UrnetworkBalanceRow(desktopString("urnetwork_daily_allocation"), formatTrafficTotal(balance.start))
                 if (balance.stale) Text("Последние данные: обновление не удалось.")
             }
             services?.balanceLoad == UrnetworkServiceLoad.ERROR -> Text(
-                "Не удалось получить баланс.",
-                color = MaterialTheme.colorScheme.error
+                "Не удалось получить баланс.", color = MaterialTheme.colorScheme.error,
             )
             connected -> Text("Загрузка баланса…")
-            else -> Text(desktopString("urnetwork_balance_empty"))
+            else -> Text(
+                desktopString("urnetwork_balance_empty"),
+                style = MaterialTheme.typography.bodySmall,
+                color = ru.ozero.app.ui.theme.OzeroPalette.Text2,
+            )
         }
     }
 }
@@ -422,7 +418,9 @@ private fun UrnetworkSettingsCard(title: String?, content: @Composable () -> Uni
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (title != null) Text(title, style = MaterialTheme.typography.titleSmall, color = OzeroDesktopPalette.Text)
+            if (title != null) {
+                Text(title, style = MaterialTheme.typography.titleSmall, color = OzeroDesktopPalette.Text)
+            }
             ProvideTextStyle(MaterialTheme.typography.bodyMedium, content)
         }
     }

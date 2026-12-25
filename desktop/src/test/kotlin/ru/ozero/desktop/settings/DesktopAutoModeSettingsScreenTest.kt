@@ -221,7 +221,9 @@ class DesktopAutoModeSettingsScreenTest {
             OzeroDesktopTheme {
                 Box(Modifier.size(900.dp, 900.dp)) {
                     DesktopAutoModeSettingsScreen(
-                        priority = listOf("REMOVED_ENGINE", DesktopEngineOption.SINGBOX.name, DesktopEngineOption.FPTN.name),
+                        priority = listOf(
+                            "REMOVED_ENGINE", DesktopEngineOption.SINGBOX.name, DesktopEngineOption.FPTN.name,
+                        ),
                         manualEngineId = null,
                         onMove = { id, delta -> moves += id to delta },
                         proxyChainEnabled = true,

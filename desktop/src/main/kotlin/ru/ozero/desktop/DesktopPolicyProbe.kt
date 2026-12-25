@@ -56,7 +56,9 @@ private fun PolicySession?.rejectedRealityWithoutTraffic(result: LinuxPolicyProb
     if (result == null || result is LinuxPolicyProbeResult.Verified) return false
     if (result is LinuxPolicyProbeResult.Unavailable &&
         result.kind == LinuxPolicyProbeResult.UnavailableKind.TUNNEL_TRAFFIC_CONFIRMED
-    ) return false
+    ) {
+        return false
+    }
     return this?.proof?.realityVerificationFailed?.invoke() == true
 }
 
