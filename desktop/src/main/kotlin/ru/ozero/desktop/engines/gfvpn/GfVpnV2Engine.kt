@@ -367,7 +367,9 @@ class GfVpnV2Engine(
             val remaining = ((remainingNanos - 1) / 1_000_000 + 1).coerceAtLeast(1)
             if (probeAuthenticatedSocks(port, credentials, minOf(PROBE_TIMEOUT_MS.toLong(), remaining).toInt()) &&
                 process.isAlive
-            ) return
+            ) {
+                return
+            }
             checkStartupNotInterrupted()
             val sleepMs = minOf(POLL_INTERVAL_MS, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()))
             if (sleepMs > 0) Thread.sleep(sleepMs)

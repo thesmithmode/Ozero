@@ -95,8 +95,11 @@ internal object GfVpnTrafficProbe {
             if (trust != null) builder.sslSocketFactory(trust.factory, trust.manager)
             val client = builder.build()
             try {
-                val budget = if (deadlineNanos == Long.MAX_VALUE) timeoutNanos else
+                val budget = if (deadlineNanos == Long.MAX_VALUE) {
+                    timeoutNanos
+                } else {
                     minOf(timeoutNanos, deadlineNanos - System.nanoTime())
+                }
                 if (budget <= 0) false else fetch(client, target, budget)
             } finally {
                 client.connectionPool.evictAll()
