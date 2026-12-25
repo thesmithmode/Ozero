@@ -55,7 +55,9 @@ class OperaDesktopEngine internal constructor(
         attempt(config)?.let { return it }
         val selection = if (config.serverAddress == null && config.selection == OperaDesktopSelection.FASTEST) {
             OperaDesktopSelection.FIRST
-        } else config.selection
+        } else {
+            config.selection
+        }
         return checkNotNull(attempt(config.copy(alternateBootstrap = true, selection = selection)))
     }
 

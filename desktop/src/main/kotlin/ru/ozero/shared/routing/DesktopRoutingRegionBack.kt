@@ -15,7 +15,7 @@ import androidx.compose.ui.input.key.type
 
 internal val LocalRoutingRegionBack = staticCompositionLocalOf<DesktopRoutingRegionBack?> { null }
 
-/** Scoped to the picker, including its opening button when focus moves back to it. */
+/** Handle Escape within the picker, including its opening button when focus moves back to it. */
 internal class DesktopRoutingRegionBack {
     var dismiss by mutableStateOf<(() -> Unit)?>(null)
 
