@@ -1,6 +1,8 @@
 import importlib.machinery
 import importlib.util
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -127,6 +129,86 @@ class LinuxStartupWmClassTest(unittest.TestCase):
                 lines = entry.read_text(encoding="utf-8").splitlines()
                 self.assertIn("Categories=Network;", lines)
                 self.assertFalse(any(line.startswith("MimeType=") for line in lines))
+
+    CANONICAL = (
+        "[Desktop Entry]\nName=Ozero\nExec=/opt/ozero/bin/Ozero\n"
+        "Icon=/opt/ozero/lib/Ozero.png\nType=Application\nTerminal=false\n"
+    )
+
+    @staticmethod
+    def run_packaging_cli(root, *, source, installed=None):
+        paths = (
+            (root / "opt/ozero/lib/ozero-Ozero.desktop", source),
+            (root / "usr/share/applications/ozero-Ozero.desktop", installed),
+        )
+        for path, content in paths:
+            if content is not None:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+        return subprocess.run(
+            [sys.executable, "-I", "-B", str(SCRIPT), str(root)],
+            capture_output=True, text=True, check=False,
+        )
+
+    def test_packaging_cli_accepts_jpackage_source_and_preserves_legitimate_fields(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            extras = (
+                "Name[ru]=Озеро\nComment=Generated launcher\nMimeType=application/x-ozero;\nActions=Help;\n"
+                "[Desktop Action Help]\nName=Help\nExec=/opt/ozero/bin/Ozero --help\nIcon=help-browser\n"
+            )
+            result = self.run_packaging_cli(root, source=self.CANONICAL + extras)
+            self.assertEqual(0, result.returncode, result.stderr)
+            for entry in (root / "opt/ozero/lib/ozero-Ozero.desktop", Path(result.stdout.strip())):
+                content = entry.read_text(encoding="utf-8")
+                self.assertIn("Name[ru]=Озеро", content)
+                self.assertIn("Comment=Generated launcher", content)
+                self.assertIn("MimeType=application/x-ozero;", content)
+                self.assertIn("Exec=/opt/ozero/bin/Ozero --help\nIcon=help-browser", content)
+                self.assertIn("StartupWMClass=ru-ozero-desktop-MainKt", content)
+
+    def test_packaging_cli_allows_dual_entries_with_different_nonidentity_fields(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = self.CANONICAL + "Comment=Generated title\nName[ru]=Озеро\n"
+            installed = self.CANONICAL.replace(
+                "Exec=/opt/ozero/bin/Ozero\n", 'Exec="/opt/ozero/bin/Ozero"\n',
+            ) + "Comment=Installed description\nName[es]=Ozero VPN\n"
+            result = self.run_packaging_cli(root, source=source, installed=installed)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertIn("Comment=Generated title", (root / "opt/ozero/lib/ozero-Ozero.desktop").read_text())
+            self.assertIn("Comment=Installed description", Path(result.stdout.strip()).read_text())
+
+    def test_packaging_cli_rejects_stale_or_missing_actual_maintainer_source(self):
+        cases = (
+            ("missing", None, "maintainer source is missing"),
+            ("wrong Exec", self.CANONICAL.replace("/bin/Ozero", "/bin/OldOzero"), "canonical Exec"),
+            ("wrong Icon", self.CANONICAL.replace("/lib/Ozero.png", "/lib/generic.png"), "canonical Icon"),
+            ("wrong Type", self.CANONICAL.replace("Type=Application", "Type=Link"), "canonical Type"),
+            ("wrong Name", self.CANONICAL.replace("Name=Ozero", "Name=Other"), "different names"),
+            ("duplicate Exec", self.CANONICAL + "Exec=/opt/ozero/bin/OldOzero\n", "canonical Exec"),
+            (
+                "Icon only in action",
+                self.CANONICAL.replace("Icon=/opt/ozero/lib/Ozero.png\n", "")
+                + "[Desktop Action Help]\nName=Help\nIcon=/opt/ozero/lib/Ozero.png\n",
+                "canonical Icon",
+            ),
+        )
+        for label, source, error in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
+                result = self.run_packaging_cli(Path(directory), source=source, installed=self.CANONICAL)
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn(error, result.stderr)
+
+    def test_packaging_cli_rejects_stale_installed_copy_even_if_source_is_correct(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = self.run_packaging_cli(
+                Path(directory),
+                source=self.CANONICAL,
+                installed=self.CANONICAL.replace("/bin/Ozero", "/bin/OldOzero"),
+            )
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("installed copy must declare the canonical Exec", result.stderr)
 
     def test_rejects_symlinked_trusted_applications_directory(self):
         with tempfile.TemporaryDirectory() as temporary_directory:

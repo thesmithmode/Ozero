@@ -6,6 +6,15 @@ import java.io.File
 import java.io.IOException
 
 interface DomainListStore {
+    data class ManagedLoad(val lists: List<DomainList>, val defaultsSeeded: Boolean)
+
+    fun loadOrSeed(defaults: List<DomainList>): ManagedLoad {
+        val stored = load()
+        if (stored.isNotEmpty()) return ManagedLoad(stored, defaultsSeeded = false)
+        save(defaults)
+        return ManagedLoad(defaults, defaultsSeeded = true)
+    }
+
     fun load(): List<DomainList>
     fun loadForBackup(): List<DomainList> = throw IOException("Local domain-list backup read is unavailable")
     fun save(lists: List<DomainList>)
@@ -25,6 +34,25 @@ class FileDomainListStore(
     override fun load(): List<DomainList> {
         if (!file.exists()) return emptyList()
         return runCatching { decode(JSONArray(file.readText()), strict = false) }.getOrDefault(emptyList())
+    }
+
+    override fun loadOrSeed(defaults: List<DomainList>): DomainListStore.ManagedLoad =
+        backupFile.readOrWriteCommitted { before ->
+            val stored = before?.let(::decodeManagementSource).orEmpty()
+            if (stored.isNotEmpty()) {
+                null to DomainListStore.ManagedLoad(stored, defaultsSeeded = false)
+            } else {
+                val replacement = if (defaults.isEmpty()) null else serialize(defaults).toByteArray(Charsets.UTF_8)
+                replacement to DomainListStore.ManagedLoad(defaults, defaultsSeeded = true)
+            }
+        }
+
+    private fun decodeManagementSource(bytes: ByteArray): List<DomainList> = try {
+        // Management retains the existing readable-row/filter behavior. Only a
+        // confirmed empty collection may be seeded; malformed source is not absence.
+        decode(decodeStrategyBackupArray(bytes), strict = false)
+    } catch (_: Exception) {
+        throw IOException("Cannot read local domain lists")
     }
 
     @Synchronized

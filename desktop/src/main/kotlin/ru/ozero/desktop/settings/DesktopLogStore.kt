@@ -90,7 +90,7 @@ class DesktopLogStore(
     }
 
     private fun tailLines(file: Path, limit: Int): List<String> {
-        if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return emptyList()
+        if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) return emptyList()
         val tail = ArrayDeque<String>(limit)
         Files.newBufferedReader(file, Charsets.UTF_8).useLines { lines ->
             lines.forEach { line ->

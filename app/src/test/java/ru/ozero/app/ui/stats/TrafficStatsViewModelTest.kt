@@ -371,6 +371,80 @@ class TrafficStatsViewModelTest {
     }
 
     @Test
+    fun `deleting the last selected engine reveals remaining completed history`() = runTest {
+        val now = System.currentTimeMillis()
+        dao.flow.value = listOf(
+            sample(1L, engineId = "A", startedAt = now - 10_000L),
+            sample(2L, engineId = "B", startedAt = now - 8_000L, rxBytes = 300L, txBytes = 400L),
+        )
+        val vm = vm()
+        advanceUntilIdle()
+        vm.toggleEngineFilter("A")
+        advanceUntilIdle()
+        assertEquals(listOf(1L), vm.sessions.value.map { it.id })
+
+        vm.deleteSession(1L)
+        advanceUntilIdle()
+
+        assertEquals(listOf("B"), vm.availableEngines.value)
+        assertEquals(emptySet<String>(), vm.engineFilter.value)
+        assertEquals(listOf(2L), vm.sessions.value.map { it.id })
+        assertEquals(TrafficSummary(300L, 400L, 1, 5_000L), vm.summary.value)
+        assertEquals(listOf(1L), dao.deletedIds)
+    }
+
+    @Test
+    fun `removing a selected engine preserves another selected engine and later data updates`() = runTest {
+        val now = System.currentTimeMillis()
+        val first = sample(1L, engineId = "A", startedAt = now - 15_000L)
+        val second = sample(2L, engineId = "B", startedAt = now - 10_000L)
+        val other = sample(3L, engineId = "C", startedAt = now - 6_000L)
+        dao.flow.value = listOf(first, second, other)
+        val vm = vm()
+        advanceUntilIdle()
+        vm.toggleEngineFilter("A")
+        vm.toggleEngineFilter("B")
+        advanceUntilIdle()
+
+        vm.deleteSession(1L)
+        advanceUntilIdle()
+        assertEquals(listOf("B", "C"), vm.availableEngines.value)
+        assertEquals(setOf("B"), vm.engineFilter.value)
+        assertEquals(listOf(2L), vm.sessions.value.map { it.id })
+
+        dao.flow.value = listOf(second.copy(rxBytes = 450L), other)
+        advanceUntilIdle()
+        assertEquals(setOf("B"), vm.engineFilter.value)
+        assertEquals(listOf(2L), vm.sessions.value.map { it.id })
+        assertEquals(450L, vm.summary.value.totalRx)
+    }
+
+    @Test
+    fun `clearing completed history does not leave a filter masking the next session`() = runTest {
+        val now = System.currentTimeMillis()
+        dao.flow.value = listOf(
+            sample(1L, engineId = "A", startedAt = now - 10_000L),
+            sample(2L, engineId = "B", startedAt = now - 8_000L),
+        )
+        val vm = vm()
+        advanceUntilIdle()
+        vm.toggleEngineFilter("A")
+        advanceUntilIdle()
+
+        vm.clearSessions()
+        advanceUntilIdle()
+        assertEquals(emptyList(), vm.availableEngines.value)
+        assertEquals(emptySet<String>(), vm.engineFilter.value)
+        assertEquals(emptyList(), vm.sessions.value)
+
+        dao.flow.value = listOf(sample(3L, engineId = "B", startedAt = now - 6_000L))
+        advanceUntilIdle()
+        assertEquals(listOf(3L), vm.sessions.value.map { it.id })
+        assertEquals(1, vm.summary.value.sessionCount)
+        assertEquals(1, dao.clearCompletedCalls)
+    }
+
+    @Test
     fun `deleteSession removes session by id`() = runTest {
         dao.flow.value = listOf(sample(1L), sample(2L))
         val vm = vm()

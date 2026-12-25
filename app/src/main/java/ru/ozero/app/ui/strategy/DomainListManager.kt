@@ -8,12 +8,8 @@ class DomainListManager(
 ) {
 
     fun load(): List<DomainList> {
-        val stored = store.load()
-        if (stored.isEmpty()) {
-            store.save(builtInLists)
-            return builtInLists
-        }
-        return syncBuiltIns(stored)
+        val loaded = store.loadOrSeed(builtInLists)
+        return if (loaded.defaultsSeeded) loaded.lists else syncBuiltIns(loaded.lists)
     }
 
     private fun syncBuiltIns(stored: List<DomainList>): List<DomainList> {

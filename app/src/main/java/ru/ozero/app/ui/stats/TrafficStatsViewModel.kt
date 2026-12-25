@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ru.ozero.corestorage.dao.SessionStatsDao
 import ru.ozero.corestorage.entity.SessionStatsEntity
@@ -117,6 +118,16 @@ class TrafficStatsViewModel @Inject constructor(
                 started = SharingStarted.Eagerly,
                 initialValue = emptyList(),
             )
+
+    init {
+        viewModelScope.launch {
+            availableEngines.collect { engines ->
+                // Deleting the last matching session must not leave a hidden filter masking the remaining history.
+                val available = engines.toSet()
+                engineFilterRef.update { selected -> selected.intersect(available) }
+            }
+        }
+    }
 
     fun setTimeframe(tf: TrafficTimeframe) {
         timeframeRef.value = tf

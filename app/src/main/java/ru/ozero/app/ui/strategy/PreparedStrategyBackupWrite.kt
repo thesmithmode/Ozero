@@ -47,12 +47,16 @@ internal class StrategyBackupFile(private val file: File, private val owner: Any
     }
 
     /** Commit one owning interactive edit from the same exact source used for its receipt. */
-    fun <T> writeCommitted(transform: (ByteArray?) -> Pair<ByteArray, T>): T = synchronized(owner) {
+    fun <T> writeCommitted(transform: (ByteArray?) -> Pair<ByteArray, T>): T =
+        readOrWriteCommitted { before -> transform(before) }
+
+    /** A null replacement is an owned read; every non-null replacement publishes a new generation. */
+    fun <T> readOrWriteCommitted(transform: (ByteArray?) -> Pair<ByteArray?, T>): T = synchronized(owner) {
         val before = snapshot()
         val originalGeneration = generation
         val (replacement, receipt) = transform(before?.copyOf())
         requireCurrent(originalGeneration, before)
-        replace(replacement) { generation++ }
+        if (replacement != null) replace(replacement) { generation++ }
         receipt
     }
 

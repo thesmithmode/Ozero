@@ -138,7 +138,10 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                     script.chmod(0o755)
                 generated_entry = files / "opt/ozero/lib/ozero-Ozero.desktop"
                 generated_entry.parent.mkdir(parents=True)
-                generated_entry.write_text("[Desktop Entry]\nType=Application\nName=Ozero\nIcon=/opt/ozero/lib/Ozero.png\n")
+                generated_entry.write_text(
+                    "[Desktop Entry]\nType=Application\nName=Ozero\n"
+                    "Exec=/opt/ozero/bin/Ozero\nIcon=/opt/ozero/lib/Ozero.png\n"
+                )
                 shutil.copy2(icon, generated_entry.parent / "Ozero.png")
                 size_sample = generated_entry.parent / "size-sample"
                 size_sample.write_bytes(b"x" * 2049)
