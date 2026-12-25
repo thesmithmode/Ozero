@@ -247,6 +247,7 @@ internal object WindowsNetworkServiceHost {
             var processExitCode: Int? = null
             when (request) {
                 is WindowsNetworkBrokerProtocol.Request.Start -> {
+                    require(request.plan.warpTelegramRoutes.isEmpty()) { "Retired WARP scoped policy is unavailable" }
                     leases.start(authenticatedCaller, request.leaseId, request.plan)
                     null
                 }
@@ -258,13 +259,12 @@ internal object WindowsNetworkServiceHost {
                     request.egressOnly,
                     onStartupStage = ::recordStartupStage,
                 ).also { tunnelInterfaceName = it }
-                is WindowsNetworkBrokerProtocol.Request.StartHev -> leases.startHev(
-                    authenticatedCaller,
-                    request,
-                )
-                is WindowsNetworkBrokerProtocol.Request.AttachWarpPolicy -> leases.attachWarpPolicy(
-                    authenticatedCaller, request.leaseId, request.attachmentId, request.plan,
-                )
+                is WindowsNetworkBrokerProtocol.Request.StartHev -> {
+                    require(request.routePlan.warpTelegramRoutes.isEmpty()) { "Retired WARP scoped policy is unavailable" }
+                    leases.startHev(authenticatedCaller, request)
+                }
+                is WindowsNetworkBrokerProtocol.Request.AttachWarpPolicy ->
+                    throw IllegalArgumentException("Retired WARP scoped policy is unavailable")
                 is WindowsNetworkBrokerProtocol.Request.DetachWarpPolicy -> leases.detachWarpPolicy(
                     authenticatedCaller, request.leaseId, request.attachmentId,
                 )
@@ -272,16 +272,8 @@ internal object WindowsNetworkServiceHost {
                     authenticatedCaller,
                     request.leaseId,
                 )
-                is WindowsNetworkBrokerProtocol.Request.PermitWarpFlow -> leases.permitWarpFlow(
-                    authenticatedCaller,
-                    request.leaseId,
-                    request.flowId,
-                    request.interfaceName,
-                    request.interfaceIndex,
-                    request.localAddress,
-                    request.localPort,
-                    request.remoteAddress,
-                )
+                is WindowsNetworkBrokerProtocol.Request.PermitWarpFlow ->
+                    throw IllegalArgumentException("Retired WARP scoped flow is unavailable")
                 is WindowsNetworkBrokerProtocol.Request.ReleaseWarpFlow -> leases.releaseWarpFlow(
                     authenticatedCaller,
                     request.leaseId,

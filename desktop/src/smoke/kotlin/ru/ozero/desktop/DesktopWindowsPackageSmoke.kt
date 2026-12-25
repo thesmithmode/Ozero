@@ -12,8 +12,10 @@ import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.vpn.forwarder.HevProcessHandle
+import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.desktop.vpn.routing.WarpTelegramRoute
 import ru.ozero.desktop.vpn.windows.WindowsAmneziaWarpServiceIdentity
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerProtocol
@@ -87,6 +89,40 @@ internal object DesktopWindowsPackageSmoke {
         }
     }
 
+    /** Exercise the installed listener without creating a tunnel or contacting an endpoint. */
+    private fun verifyRetiredScopedRequests() {
+        val lease = UUID.randomUUID()
+        val plan = RoutePlan(
+            interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
+            fwmark = null,
+            tunnelRoutes = listOf("0.0.0.0/0"),
+            bypassRoutes = listOf("198.51.100.1/32"),
+            warpTelegramRoutes = listOf(WarpTelegramRoute("ozero123456789", "149.154.175.50/32")),
+        )
+        val requests = listOf(
+            WindowsNetworkBrokerProtocol.Request.AttachWarpPolicy(UUID.randomUUID(), lease, UUID.randomUUID(), plan),
+            WindowsNetworkBrokerProtocol.Request.PermitWarpFlow(
+                UUID.randomUUID(), lease, UUID.randomUUID(), "ozero123456789", 7, "10.0.0.1", 42000,
+                "149.154.175.50",
+            ),
+        )
+        WindowsNetworkBrokerClient.PipeConnection.open().use { pipe ->
+            requests.forEach { request ->
+                val failure = try {
+                    pipe.exchange(request)
+                    null
+                } catch (rejected: RouteConfigurationException) {
+                    rejected
+                }
+                check(failure?.message?.endsWith("(2)") == true) {
+                    "Installed service did not reject a retired scoped request at admission"
+                }
+            }
+            val health = pipe.exchange(WindowsNetworkBrokerProtocol.Request.Health(UUID.randomUUID(), lease))
+            check(health.ok) { "Installed service failed its health check after rejecting retired requests" }
+        }
+    }
+
     private object InstalledDependencies : Dependencies {
         override fun isWindows(): Boolean = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
 
@@ -98,6 +134,7 @@ internal object DesktopWindowsPackageSmoke {
 
         override fun healthCheck(requestId: UUID, reportStage: (String) -> Unit) {
             WindowsNetworkBrokerClient.shared.healthCheck(requestId, reportStage)
+            verifyRetiredScopedRequests()
         }
 
         override fun verifyWarpFailureRollback(reportStage: (String) -> Unit) {

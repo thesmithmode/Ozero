@@ -333,7 +333,7 @@ class DesktopWarpConnection internal constructor(
                 "WARP SOCKS requires a complete IPv4 WARP peer route."
             }
             val parentLeaseId = target.parentHelperLeaseId
-                ?: error("The Linux WARP route lease is unavailable for Telegram egress.")
+                ?: error("The Linux WARP route lease is unavailable for scoped egress.")
             if (fullLinuxFallback) {
                 LinuxWarpFullSocksConnector(parentLeaseId, target.interfaceName, !routedSocksIpv4Only)
             } else {
