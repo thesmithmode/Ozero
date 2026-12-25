@@ -2608,9 +2608,14 @@ jobs:
     name: Debian 13 clean install and first profile (no host privileges)
     if: >-
       always() && !cancelled() && needs.linux-deb-build.result == 'success' &&
-      github.event_name == 'push' &&
-      (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot') &&
-      contains(github.event.head_commit.message, '[mint22]')
+      (
+        (github.event_name == 'push' &&
+          (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot') &&
+          contains(github.event.head_commit.message, '[mint22]')) ||
+        (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          contains(github.event.pull_request.title, '[mint22]'))
+      )
     needs: [linux-deb-build]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -2656,9 +2661,14 @@ jobs:
     name: Mint 22.1 Cinnamon userspace (install and desktop entry)
     if: >-
       always() && !cancelled() && needs.linux-deb-build.result == 'success' &&
-      github.event_name == 'push' &&
-      (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot') &&
-      contains(github.event.head_commit.message, '[mint22]')
+      (
+        (github.event_name == 'push' &&
+          (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot') &&
+          contains(github.event.head_commit.message, '[mint22]')) ||
+        (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          contains(github.event.pull_request.title, '[mint22]'))
+      )
     needs: [linux-deb-build]
     runs-on: ubuntu-24.04
     timeout-minutes: 30

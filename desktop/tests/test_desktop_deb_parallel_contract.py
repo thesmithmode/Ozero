@@ -46,6 +46,10 @@ class DebianParallelContract(unittest.TestCase):
                 self.assertIn("github.event_name == 'push'", job)
                 self.assertIn("(github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot')", job)
                 self.assertIn("contains(github.event.head_commit.message, '[mint22]')", job)
+                self.assertIn("github.event_name == 'pull_request'", job)
+                self.assertIn("github.event.pull_request.base.ref == 'PC'", job)
+                self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", job)
+                self.assertIn("contains(github.event.pull_request.title, '[mint22]')", job)
                 self.assertNotIn("continue-on-error", job)
                 if name == "linux-mint-xia-userspace":
                     self.assertIn("actions/checkout@", job)
