@@ -96,7 +96,7 @@ class DesktopGfVpnSettingsScreenTest {
         gfVpnText("Обновить подписки").assertIsNotEnabled()
         gfVpnText("Сохранить").assertIsNotEnabled()
         gfVpnNodeTag("gfvpn-load-cyberportal-catalog").performClick()
-        onNodeWithText("Сторонний каталог Cyberportal. Сайт увидит ваш IP", substring = true).assertIsDisplayed()
+        onNodeWithText("При загрузке каталога Cyberportal увидит ваш IP", substring = true).assertIsDisplayed()
         assertEquals(0, catalogueRequests)
         onNodeWithTag("gfvpn-cyberportal-consent-confirm").performClick()
         assertEquals(1, catalogueRequests)
