@@ -89,7 +89,7 @@ internal class PolicyTunStartup(
                 privateDataDirectory,
                 readinessProbe = { windowsPolicyHev != null || interfaceProbe.isReady(config.interfaceName) },
                 readinessTimeoutMillis = startupTimeoutMillis,
-            ),
+            )
         ) {
             is PolicyTunProcess.State.Running -> null
             is PolicyTunProcess.State.Failed -> {

@@ -51,7 +51,7 @@ internal class WindowsPolicyHevBridge(
     private fun authenticateSingboxSocks(socket: Socket): Boolean {
         val input = DataInputStream(socket.getInputStream())
         val output = DataOutputStream(socket.getOutputStream())
-        output.write(byteArrayOf(SOCKS_VERSION, 1, USERNAME_PASSWORD_METHOD))
+        output.write(byteArrayOf(SOCKS_VERSION.toByte(), 1, USERNAME_PASSWORD_METHOD.toByte()))
         output.flush()
         if (input.readUnsignedByte() != SOCKS_VERSION || input.readUnsignedByte() != USERNAME_PASSWORD_METHOD) {
             return false

@@ -10,6 +10,7 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingEngineOutbound
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
+import ru.ozero.desktop.vpn.routing.DesktopRoutingRule
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicySingboxCompiler
 import ru.ozero.desktop.vpn.routing.DesktopRoutingProxyTarget
 import ru.ozero.desktop.vpn.routing.WarpTelegramRoute
