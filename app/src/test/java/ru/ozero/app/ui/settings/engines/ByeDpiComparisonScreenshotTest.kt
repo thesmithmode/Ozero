@@ -23,7 +23,7 @@ import ru.ozero.app.R
 import ru.ozero.app.ui.saveComparisonScreenshot
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class, qualifiers = "w360dp-h800dp-mdpi")
+@Config(sdk = [34], application = Application::class, qualifiers = "ru-w360dp-h800dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ByeDpiComparisonScreenshotTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()

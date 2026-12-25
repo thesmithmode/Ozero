@@ -526,6 +526,9 @@ internal object DesktopBackupArchive {
         val byeDpiObject = root.optJSONObject("byeDpiSettings")
         val hasSavedStrategies = version == SAVED_BYEDPI_VERSION ||
             (version >= WARP_METADATA_VERSION && byeDpiObject?.has("savedStrategies") == true)
+        if (version >= BYEDPI_UI_VERSION && !hasSavedStrategies) {
+            throw IOException("Backup ByeDPI settings are invalid")
+        }
         val byeDpiSettings = if (version < BYEDPI_FORMAT_VERSION) {
             DesktopByeDpiSettings()
         } else {

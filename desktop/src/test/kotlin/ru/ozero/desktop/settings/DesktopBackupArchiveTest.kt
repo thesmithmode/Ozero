@@ -44,6 +44,39 @@ class DesktopBackupArchiveTest {
     }
 
     @Test
+    fun `version seventeen requires complete typed UI state and saved library`() {
+        val password = "file-test-password".toCharArray()
+        fun document(): JSONObject = versionSixDocument().apply {
+            remove("appMode")
+            put("version", 17)
+            put("categories", JSONArray().put("BYEDPI"))
+            put("localSingboxProfile", JSONObject.NULL)
+            put("masqueTransport", "AUTO")
+            put("routingPolicy", JSONObject.NULL)
+            put("gfVpn", JSONObject.NULL)
+            getJSONObject("byeDpiSettings")
+                .put("savedStrategies", JSONArray())
+                .put("useUiMode", true)
+                .put("uiSettings", JSONObject(ByeDpiUiSettings.DEFAULT.toJson()))
+        }
+        val valid = document()
+        assertTrue(
+            DesktopBackupArchive.decrypt(legacyArchive(valid.toString(), 17, password), password)
+                .byeDpiSettings.useUiMode,
+        )
+        val missingLibrary = document().also { it.getJSONObject("byeDpiSettings").remove("savedStrategies") }
+        val invalidMode = document().also { it.getJSONObject("byeDpiSettings").put("useUiMode", "true") }
+        val futureField = document().also {
+            it.getJSONObject("byeDpiSettings").getJSONObject("uiSettings").put("future", true)
+        }
+        listOf(missingLibrary, invalidMode, futureField).forEach { payload ->
+            assertThrows(java.io.IOException::class.java) {
+                DesktopBackupArchive.decrypt(legacyArchive(payload.toString(), 17, password), password)
+            }
+        }
+    }
+
+    @Test
     fun `standalone transport requires a MASQUE category and an explicit supported mode`() {
         val password = "correct horse battery staple".toCharArray()
         fun document(): JSONObject = versionSixDocument().apply {

@@ -90,7 +90,7 @@ class DesktopByeDpiSettingsTest {
             store.save(DesktopByeDpiSettings(useUiMode = true, uiSettings = invalidSni))
         }
         assertTrue(failure.message.orEmpty().contains("fake SNI"))
-        assertThrows(IllegalArgumentException::class.java) {
+        val offsetFailure = assertThrows(IllegalArgumentException::class.java) {
             store.save(
                 DesktopByeDpiSettings(
                     useUiMode = true,
@@ -100,6 +100,18 @@ class DesktopByeDpiSettingsTest {
                     ),
                 ),
             )
+        }
+        assertTrue(offsetFailure.message.orEmpty().contains("Fake Offset"))
+        if (!System.getProperty("os.name").orEmpty().contains("linux", ignoreCase = true)) {
+            for ((settings, label) in listOf(
+                ByeDpiUiSettings.DEFAULT.copy(tcpFastOpen = true) to "TCP Fast Open",
+                ByeDpiUiSettings.DEFAULT.copy(dropSack = true) to "Drop SACK",
+            )) {
+                val failure = assertThrows(IllegalArgumentException::class.java) {
+                    store.save(DesktopByeDpiSettings(useUiMode = true, uiSettings = settings))
+                }
+                assertTrue(failure.message.orEmpty().contains(label))
+            }
         }
         assertTrue(Files.notExists(directory.resolve("unsupported.json")))
     }
