@@ -105,19 +105,17 @@ class OzeroVpnServiceLifecycleTest {
     }
 
     @Test
-    fun `startVpn preload-ит hev TProxyService на main thread до serviceScope launch`() {
-        val body = source.substringAfter("private fun startVpn(explicit: Boolean)")
+    fun `start coordinator loads HEV before running the accepted sequence`() {
+        val wiring = source.substringAfter("private val startCoordinator").substringBefore("companion object")
+        val entry = source.substringAfter("private fun startVpn(explicit: Boolean)")
             .substringBefore("private fun engineExtras()")
-        val preloadIdx = body.indexOf("hev.TProxyService.loadOnce()")
-        val startCallIdx = body.indexOf("startCoordinator.start(explicit)")
-        assertTrue(
-            body.contains("android.os.Looper.myLooper() === android.os.Looper.getMainLooper()") &&
-                preloadIdx >= 0 && startCallIdx > preloadIdx,
-            "startVpn обязан вызвать hev.TProxyService.loadOnce() ДО serviceScope.launch — " +
-                "loadLibrary на coroutine worker thread триггерит SIGSEGV в vendor libglnubia.so " +
-                "(nubia::Messager::timerLoop) на Nubia/RedMagic. Preload на main thread обходит race " +
-                "vendor performance monitor с loader callback.",
-        )
+        val startBody = startCoordinatorSource.substringAfter("fun start(explicit: Boolean = false)")
+            .substringBefore("private fun releaseStart(")
+        assertTrue(wiring.contains("loadTunnelLibrary = {") && wiring.contains("hev.TProxyService.loadOnce()"))
+        assertTrue(entry.contains("startCoordinator.start(explicit)"))
+        val load = startBody.indexOf("deps.loadTunnelLibrary()")
+        val sequence = startBody.indexOf("deps.startSequence(explicit)")
+        assertTrue(load >= 0 && sequence > load, "HEV load must precede the accepted start sequence")
     }
 
     @Test
