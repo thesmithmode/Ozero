@@ -25,6 +25,7 @@ import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import ru.ozero.app.ui.UrnetworkLocationsComparisonFixture
 import ru.ozero.app.ui.UrnetworkSettingsComparisonFixture
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
@@ -47,6 +48,20 @@ class UrnetworkSettingsScreen360Test {
         saveComparisonScreenshot(viewport, "urnetwork-card-shared-360.png")
         onNodeWithText("Shared traffic").performClick()
         assertEquals(1, clicks)
+    }
+
+    @Test
+    fun `shared location rows retain selection at 360dp`() = runComposeUiTest {
+        val selected = mutableStateOf("Germany")
+        val names = mutableStateOf(listOf("Germany", "Japan"))
+        setContent { UrnetworkLocationsComparisonFixture(selected, names.value) }
+        val viewport = onNodeWithTag("urnetwork_locations_viewport").assertIsDisplayed()
+        assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().right - viewport.getUnclippedBoundsInRoot().left)
+        saveComparisonScreenshot(viewport, "urnetwork-locations-shared-360.png")
+        onNodeWithTag("urnetwork_fixture_Japan").performClick().assertIsSelected()
+        runOnIdle { names.value = names.value.reversed() }
+        onNodeWithTag("urnetwork_fixture_Japan").assertIsSelected()
+        assertEquals("Japan", selected.value)
     }
 
     @Test

@@ -12,7 +12,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
@@ -30,7 +29,7 @@ import ru.ozero.app.ui.settings.engines.UrnetworkBalanceDetails
 import ru.ozero.app.ui.settings.engines.UrnetworkBalanceFrame
 import ru.ozero.app.ui.settings.engines.UrnetworkCheckIpRow
 import ru.ozero.app.ui.settings.engines.UrnetworkConnectFirstCard
-import ru.ozero.app.ui.settings.engines.UrnetworkLocationRow
+import ru.ozero.app.ui.settings.engines.UrnetworkLocationListItem
 import ru.ozero.app.ui.settings.engines.UrnetworkLocationSearch
 import ru.ozero.app.ui.settings.engines.UrnetworkLocationTitle
 import ru.ozero.app.ui.settings.engines.UrnetworkModeLabels
@@ -250,7 +249,7 @@ private fun UrnetworkLocationHeader(
                 (selectedLocation?.name ?: desktopString("urnetwork_location_best_available"))
         )
         services?.selectedLocation?.let { Text("Сейчас выбран: ${it.name}") }
-        UrnetworkLocationRow(
+        UrnetworkLocationListItem(
             name = desktopString("urnetwork_location_best_available"),
             flag = "",
             providerCount = 0,
@@ -259,7 +258,6 @@ private fun UrnetworkLocationHeader(
             onClick = { choose(null) },
             modifier = Modifier.testTag("urnetwork-location-auto"),
         )
-        HorizontalDivider(color = ru.ozero.app.ui.theme.OzeroPalette.Line)
         if (connected) {
             when (services?.locationLoad) {
                 null, UrnetworkServiceLoad.LOADING -> Text("Загрузка регионов…")
@@ -286,7 +284,7 @@ private fun UrnetworkLocationRow(
     val flag = location.countryCode?.map { String(Character.toChars(0x1F1E6 + it.code - 'A'.code)) }
         ?.joinToString("").orEmpty()
     Column {
-        UrnetworkLocationRow(
+        UrnetworkLocationListItem(
             name = location.name,
             flag = flag,
             providerCount = item.providers ?: 0,
@@ -295,7 +293,6 @@ private fun UrnetworkLocationRow(
             onClick = { choose(location) },
             modifier = Modifier.testTag("urnetwork-location-" + location.id),
         )
-        HorizontalDivider(color = ru.ozero.app.ui.theme.OzeroPalette.Line)
         if (saveError) Text("Не удалось сохранить регион.", color = MaterialTheme.colorScheme.error)
     }
 }

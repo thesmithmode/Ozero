@@ -154,6 +154,35 @@ fun UrnetworkLocationRow(
     }
 }
 
+/** An Android location row with its list separator; selection remains platform-owned. */
+@Composable
+fun UrnetworkLocationListItem(
+    name: String,
+    flag: String,
+    providerCount: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    isStable: Boolean = true,
+    isStrongPrivacy: Boolean = false,
+) {
+    Column {
+        UrnetworkLocationRow(
+            name = name,
+            flag = flag,
+            providerCount = providerCount,
+            selected = selected,
+            onClick = onClick,
+            modifier = modifier,
+            enabled = enabled,
+            isStable = isStable,
+            isStrongPrivacy = isStrongPrivacy,
+        )
+        HorizontalDivider(color = OzeroPalette.Line)
+    }
+}
+
 /** Search field extracted from the Android location picker. */
 @Composable
 fun UrnetworkLocationSearch(

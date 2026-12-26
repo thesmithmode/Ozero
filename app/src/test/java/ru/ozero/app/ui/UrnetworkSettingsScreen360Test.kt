@@ -4,6 +4,7 @@ import android.app.Application
 import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -63,6 +64,25 @@ class UrnetworkSettingsScreen360Test {
         rule.runOnIdle { saveComparisonScreenshot(view, bounds, "urnetwork-card-shared-360.png") }
         rule.onNodeWithText("Shared traffic").performClick()
         rule.runOnIdle { assertEquals(1, clicks) }
+    }
+
+    @Test
+    fun sharedLocationRowsRetainSelectionAt360Dp() {
+        lateinit var view: View
+        val selected = mutableStateOf("Germany")
+        val names = mutableStateOf(listOf("Germany", "Japan"))
+        rule.setContent {
+            view = LocalView.current
+            UrnetworkLocationsComparisonFixture(selected, names.value)
+        }
+        val viewport = rule.onNodeWithTag("urnetwork_locations_viewport").assertIsDisplayed()
+        assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().right - viewport.getUnclippedBoundsInRoot().left)
+        val bounds = viewport.fetchSemanticsNode().boundsInRoot
+        rule.runOnIdle { saveComparisonScreenshot(view, bounds, "urnetwork-locations-shared-360.png") }
+        rule.onNodeWithTag("urnetwork_fixture_Japan").performClick().assertIsSelected()
+        rule.runOnIdle { names.value = names.value.reversed() }
+        rule.onNodeWithTag("urnetwork_fixture_Japan").assertIsSelected()
+        assertEquals("Japan", selected.value)
     }
 
     @Test
