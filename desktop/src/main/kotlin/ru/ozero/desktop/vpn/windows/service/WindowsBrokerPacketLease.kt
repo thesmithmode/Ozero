@@ -1,9 +1,6 @@
 package ru.ozero.desktop.vpn.windows.service
 
 import java.util.UUID
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ExecutionException
-import java.util.concurrent.TimeUnit
 
 internal class WindowsBrokerPacketSession(
     val device: WindowsBrokerPacketDevice,
@@ -25,6 +22,7 @@ internal class WindowsBrokerPacketLease(
     private var pendingClose: WindowsBrokerPipe? = null
     private var data: AutoCloseable? = null
     private var closed = false
+    private val healthProbe = WindowsBrokerHealthProbe()
 
     @Synchronized
     fun borrow(): WindowsBrokerPipe {
@@ -46,26 +44,10 @@ internal class WindowsBrokerPacketLease(
     @Synchronized
     fun healthCheck(timeoutMillis: Long = 5_000) {
         check(!closing && !closed && !stopUnknown) { "Windows packet lease is unavailable" }
-        require(timeoutMillis in 1..5_000) { "Windows packet health timeout is invalid" }
         try {
             val pipe = connection
             val request = WindowsNetworkBrokerProtocol.Request.Health(UUID.randomUUID(), leaseId)
-            val result = CompletableFuture<WindowsNetworkBrokerProtocol.Response>()
-            Thread({
-                try {
-                    result.complete(pipe.exchange(request))
-                } catch (failure: Throwable) {
-                    result.completeExceptionally(failure)
-                }
-            }, "ozero-windows-packet-health").apply {
-                isDaemon = true
-                start()
-            }
-            try {
-                result.get(timeoutMillis, TimeUnit.MILLISECONDS)
-            } catch (failure: ExecutionException) {
-                throw failure.cause ?: failure
-            }
+            healthProbe.exchange(pipe, request, timeoutMillis)
         } catch (failure: Throwable) {
             try {
                 retireBroken(failure)
@@ -113,6 +95,7 @@ internal class WindowsBrokerPacketLease(
             }
         }
         connection.close()
+        healthProbe.close()
         closed = true
         return true
     }

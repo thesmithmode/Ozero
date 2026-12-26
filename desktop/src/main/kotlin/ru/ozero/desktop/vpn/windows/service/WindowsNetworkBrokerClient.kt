@@ -573,6 +573,7 @@ class WindowsNetworkBrokerClient internal constructor(
 
         @Volatile private var verificationRevoked = false
         private val verificationInFlight = AtomicBoolean(false)
+        private val healthProbe = WindowsBrokerHealthProbe()
         private var stopOutcomeUnknown = false
         private var stopConfirmed = false
         private val flows = linkedMapOf<UUID, FlowLease>()
@@ -628,9 +629,20 @@ class WindowsNetworkBrokerClient internal constructor(
         }
 
         @Synchronized
-        fun healthCheck(): WindowsNetworkBrokerProtocol.Response {
-            check(!closing) { "Windows network service lease is closed" }
-            return connection.exchange(WindowsNetworkBrokerProtocol.Request.Health(UUID.randomUUID(), leaseId))
+        fun healthCheck(timeoutMillis: Long = 5_000): WindowsNetworkBrokerProtocol.Response {
+            check(!closing && !verificationRevoked) { "Windows network service lease is closed" }
+            val pipe = connection
+            return try {
+                healthProbe.exchange(
+                    pipe, WindowsNetworkBrokerProtocol.Request.Health(UUID.randomUUID(), leaseId), timeoutMillis,
+                )
+            } catch (failure: Throwable) {
+                closing = true
+                verificationRevoked = true
+                runCatching { (pipe as? WindowsAbortableBrokerPipe)?.abort() }.onFailure(failure::addSuppressed)
+                if (failure is InterruptedException) Thread.currentThread().interrupt()
+                throw failure
+            }
         }
 
         fun verify(kind: WindowsVerifiedLeaseKind, expectedInterfaceName: String): String {
@@ -697,16 +709,7 @@ class WindowsNetworkBrokerClient internal constructor(
         @Synchronized
         fun checkWarpHealth() {
             if (closing) return
-            try {
-                healthCheck()
-            } catch (failure: Throwable) {
-                // Never probe a new pipe: an idle restarted service also answers Health.
-                // Only a correlated Stop for this lease may confirm cleanup after reconnect.
-                closing = true
-                stopOutcomeUnknown = true
-                retireFailedPipe(connection, failure)
-                throw failure
-            }
+            healthCheck()
         }
 
         @Synchronized
@@ -736,6 +739,7 @@ class WindowsNetworkBrokerClient internal constructor(
                 )
             }
             stopConfirmed = true
+            healthProbe.close()
             flows.values.forEach(FlowLease::markClosed)
             flows.clear()
             policyAttachment?.markClosed()
