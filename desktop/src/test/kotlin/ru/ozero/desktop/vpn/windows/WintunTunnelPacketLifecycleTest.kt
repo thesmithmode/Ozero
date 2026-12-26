@@ -46,9 +46,14 @@ class WintunTunnelPacketLifecycleTest {
 
         assertThrows(IllegalArgumentException::class.java) { tunnel.writePacket(byteArrayOf()) }
         assertThrows(IllegalArgumentException::class.java) {
-            tunnel.writePacket(ByteArray(WintunConfig.MAX_IP_PACKET_SIZE + 1))
+            tunnel.writePacket(ByteArray(65_536))
         }
         assertTrue(api.sentPackets.isEmpty())
+
+        val largestPacket = ByteArray(65_535)
+        tunnel.writePacket(largestPacket)
+        assertArrayEquals(largestPacket, api.sentPackets.single())
+        api.sentPackets.clear()
 
         val packet = byteArrayOf(0x60, 1, 2, 3)
         tunnel.writePacket(packet)

@@ -13,7 +13,7 @@ import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Configuration for a persistent Wintun adapter. The adapter remains installed after close. */
+/** Configuration for a Wintun adapter and its packet session. */
 data class WintunConfig(
     val adapterName: String = "Ozero",
     val tunnelType: String = "Ozero VPN",
@@ -41,7 +41,7 @@ data class WintunConfig(
         const val DEFAULT_PACKET_RING_CAPACITY = 0x400000L
         const val MIN_PACKET_RING_CAPACITY = 0x200000L
         const val MAX_PACKET_RING_CAPACITY = 0x4000000L
-        const val MAX_IP_PACKET_SIZE = 65_575
+        const val MAX_IP_PACKET_SIZE = 65_535
     }
 }
 
@@ -168,8 +168,7 @@ class WintunAdapterLease private constructor(
     override fun close() {
         if (closed) return
         try {
-            // Wintun 0.14.1 has no delete-adapter export. Closing releases this handle;
-            // the named adapter remains installed and is reopened on the next session.
+            // A handle returned by WintunCreateAdapter owns the adapter until it is closed.
             api.closeAdapter(adapter)
             closed = true
         } finally {
