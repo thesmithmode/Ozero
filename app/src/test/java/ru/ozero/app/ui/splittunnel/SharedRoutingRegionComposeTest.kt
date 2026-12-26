@@ -40,6 +40,34 @@ class SharedRoutingRegionComposeTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
+    fun directRegionIndicatorIsRemovedTogetherWithTheSelectedCountry() {
+        val config = mutableStateOf(RoutingRegionSelection.select(RoutingConfig(), "CA", directAllowed = true))
+        compose.setContent {
+            OzeroTheme {
+                RoutingRegionSelector(
+                    config = config.value,
+                    directAllowed = true,
+                    onChange = {
+                        config.value = it
+                        true
+                    },
+                    localizedText = { it },
+                    tag = "region",
+                    languageTag = "en",
+                )
+            }
+        }
+        compose.onNodeWithText("Canada (CA)").assertExists()
+        compose.onNodeWithText("routing_region_direct").assertExists()
+        compose.onNodeWithText("routing_region_vpn").assertDoesNotExist()
+        compose.onNodeWithTag("region.open").performClick()
+        compose.onNodeWithTag("region.clear").performClick()
+        compose.onNodeWithText("routing_region_direct").assertDoesNotExist()
+        compose.onNodeWithTag("region.dialog").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(null, RoutingRegionSelection.selectedCountry(config.value)) }
+    }
+
+    @Test
     fun regionPickerSearchesByNameAndCodeAndSavesTheSelectedCountry() {
         val config = mutableStateOf(RoutingConfig())
         var saved = 0

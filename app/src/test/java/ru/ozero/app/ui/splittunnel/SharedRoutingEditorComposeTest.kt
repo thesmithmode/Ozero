@@ -52,6 +52,36 @@ class SharedRoutingEditorComposeTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
+    fun emptyCatalogSearchCanRecoverWithoutChangingTheDraft() {
+        val group = RoutingGroup(
+            "work", "Work", true, RoutingGroupAction.Auto,
+            RoutingGroupSources(domains = listOf("example.org")),
+        )
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    RoutingGroupEditor(
+                        draft = RoutingGroupDraft(group),
+                        availableEngineIds = listOf("warp"),
+                        directAllowed = true,
+                        onDraftChange = { error("A search cannot change the draft") },
+                        onCancel = {},
+                        onSave = {},
+                        transports = mapOf("warp" to "WireGuard"),
+                    )
+                }
+            }
+        }
+        val search = compose.onNodeWithTag("routing_catalog_search")
+        search.performScrollTo().performTextInput("no-such-catalog-entry-zzzzzz")
+        compose.onNodeWithText("Других совпадений нет").assertExists()
+        search.performTextClearance()
+        compose.onNodeWithText("Других совпадений нет").assertDoesNotExist()
+        search.performTextInput("telegram")
+        compose.onNodeWithTag("routing_catalog_geosite:telegram").assertExists()
+    }
+
+    @Test
     fun selectedCatalogAndRemoteListsRemainRemovableDuringSearch() {
         val group = RoutingGroup(
             id = "work",

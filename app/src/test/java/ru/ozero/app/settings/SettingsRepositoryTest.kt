@@ -57,6 +57,24 @@ class SettingsRepositoryTest {
     }
 
     @Test
+    fun `confirming a retired selection with missing or obsolete priorities preserves default order`() = runTest {
+        for (priority in listOf(null, "MASTERDNS, masterdns ")) {
+            dataStore.edit { prefs ->
+                prefs[SettingsKeys.MANUAL_ENGINE] = "MASTERDNS"
+                prefs[SettingsKeys.ENGINE_CONFIRMATION_REQUIRED] = true
+                if (priority != null) prefs[SettingsKeys.ENGINE_AUTO_PRIORITY] = priority
+            }
+            repository.confirmEngineSelection()
+            val prefs = dataStore.data.first()
+            assertNull(prefs[SettingsKeys.MANUAL_ENGINE])
+            assertNull(prefs[SettingsKeys.ENGINE_AUTO_PRIORITY])
+            assertNull(prefs[SettingsKeys.ENGINE_CONFIRMATION_REQUIRED])
+            assertEquals(SettingsModel.DEFAULT_ENGINE_AUTO_PRIORITY, repository.settings.first().engineAutoPriority)
+            assertTrue(autoStartGateway.invocations.isEmpty())
+        }
+    }
+
+    @Test
     fun `emits defaults when DataStore is empty`() = runTest {
         val current = repository.settings.first()
 

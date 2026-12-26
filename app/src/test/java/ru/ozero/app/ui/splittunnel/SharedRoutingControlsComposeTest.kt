@@ -52,6 +52,37 @@ class SharedRoutingControlsComposeTest {
     private val transports = mapOf("warp" to "WireGuard", "masque" to "MASQUE", "absent" to "Unavailable")
 
     @Test
+    fun privateNetworksCanBeToggledWithoutAProviderPickerOrTransportMapping() {
+        val config = mutableStateOf(RoutingConfig(dnsProvider = DnsProvider.GOOGLE, privateDirect = false))
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    RoutingPolicyDefaults(
+                        config = config.value,
+                        engines = listOf("xray"),
+                        directAllowed = true,
+                        actionLabel = ::defaultRoutingActionLabel,
+                        privateLabel = "LAN",
+                        onFinalAction = { config.value = config.value.copy(finalAction = it) },
+                        onDnsProvider = { error("No provider selector") },
+                        onPrivateDirect = { config.value = config.value.copy(privateDirect = it) },
+                        privateModifier = Modifier.testTag("private"),
+                        showDnsProvider = false,
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("routing_dns_provider_google").assertDoesNotExist()
+        compose.onNodeWithText("Напрямую").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithTag("private").performScrollTo().performClick().assertIsOn()
+        compose.runOnIdle {
+            assertEquals(DnsProvider.GOOGLE, config.value.dnsProvider)
+            assertEquals(RoutingGroupAction.Direct, config.value.finalAction)
+            assertEquals(true, config.value.privateDirect)
+        }
+    }
+
+    @Test
     fun fallbackShowsOnlyOneTransportEngineAndPreservesDnsWhenSwitchingVariants() {
         val config = mutableStateOf(RoutingConfig(finalAction = RoutingGroupAction.engine("xray")))
         compose.setContent {

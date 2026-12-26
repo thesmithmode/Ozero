@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +39,49 @@ import ru.ozero.app.ui.theme.OzeroTheme
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SharedEngineHostTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test
+    fun singboxBatchProgressHandlesAnUnknownTotalAndAChangingQueue() {
+        var state by mutableStateOf(
+            SingboxAdvancedActionState(
+                showProbe = false,
+                canEdit = false,
+                running = true,
+                cleanupPending = false,
+                total = 0,
+                pending = 2,
+                error = null,
+                canRefresh = false,
+            ),
+        )
+        var stops = 0
+        rule.setContent {
+            OzeroTheme {
+                androidx.compose.foundation.layout.Column {
+                    SingboxAdvancedActions(
+                        state = state,
+                        labels = SingboxAdvancedActionLabels("Batch", "Probe", "Stop", "Retry", "Refresh"),
+                        colors = ButtonDefaults.outlinedButtonColors(),
+                        onProbe = { error("Probe already active") },
+                        onStop = { stops++ },
+                        onRefresh = { error("Refresh unavailable") },
+                    )
+                }
+            }
+        }
+        rule.onNodeWithText("0 / 0").assertDoesNotExist()
+        rule.onNodeWithTag("singbox_adv_refresh_all").assertIsNotEnabled()
+        rule.runOnIdle { state = state.copy(total = 1) }
+        rule.onNodeWithText("0 / 1").assertIsDisplayed()
+        rule.runOnIdle { state = state.copy(total = 4, pending = 1) }
+        rule.onNodeWithText("3 / 4").assertIsDisplayed()
+        rule.onNodeWithText("Stop").performClick()
+        rule.runOnIdle { state = state.copy(running = false, cleanupPending = true, error = "Timed out") }
+        rule.onNodeWithText("3 / 4").assertDoesNotExist()
+        rule.onNodeWithText("Timed out").assertIsDisplayed()
+        rule.onNodeWithText("Retry").performClick()
+        assertEquals(2, stops)
+    }
 
     @Test
     fun locationListRestoresHostScrollPositionAndKeepsControlsWhenBalanceChanges() {
@@ -119,11 +164,15 @@ class SharedEngineHostTest {
     }
 
     @Test
+    @Config(qualifiers = "w720dp-h1100dp")
     fun lockedSubscriptionNameStaysUntouchedWhenCorrectingAnInvalidUrl() {
+        var editing by mutableStateOf(false)
         var url by mutableStateOf("bad")
         var saved: String? = null
         rule.setContent {
             OzeroTheme {
+                Button(onClick = { editing = true }) { Text("Open subscription") }
+                if (!editing) return@OzeroTheme
                 val valid = url.startsWith("https://")
                 SingboxSubscriptionEditorDialog(
                     name = "Pinned",
@@ -143,6 +192,7 @@ class SharedEngineHostTest {
                 )
             }
         }
+        rule.onNodeWithText("Open subscription").performClick()
         rule.onNodeWithTag("singbox_add_group_name").assertIsNotEnabled()
         rule.onNodeWithTag("singbox_add_group_confirm").assertIsNotEnabled()
         rule.onNodeWithTag("singbox_add_group_url").performTextReplacement("https://example.org/list")
