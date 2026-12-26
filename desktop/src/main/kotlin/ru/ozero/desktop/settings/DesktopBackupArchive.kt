@@ -143,10 +143,13 @@ internal object DesktopBackupArchive {
         }
     }
 
+    fun decrypt(archive: ByteArray, password: CharArray): DesktopBackupData =
+        decrypt(archive, password, BackupCategory.entries.toSet())
+
     fun decrypt(
         archive: ByteArray,
         password: CharArray,
-        requested: Set<BackupCategory> = BackupCategory.entries.toSet(),
+        requested: Set<BackupCategory>,
     ): DesktopBackupData {
         validatePassword(password)
         if (archive.size !in (HEADER_BYTES + TAG_BYTES)..MAX_ARCHIVE_BYTES) {
@@ -174,10 +177,26 @@ internal object DesktopBackupArchive {
             Arrays.fill(key, 0)
         }
         return try {
-            if (plaintext.size > MAX_PLAINTEXT_BYTES) throw IOException("Backup data exceeds the size limit")
-            decode(plaintext, version, requested)
+            checkPlaintextSize(plaintext)
+            decode(plaintext, version).also { decoded ->
+                if (BackupCategory.BYEDPI in requested) {
+                    validateByeDpiPlatform(decoded.byeDpiSettings)
+                }
+            }
         } finally {
             Arrays.fill(plaintext, 0)
+        }
+    }
+
+    private fun checkPlaintextSize(plaintext: ByteArray) {
+        if (plaintext.size > MAX_PLAINTEXT_BYTES) throw IOException("Backup data exceeds the size limit")
+    }
+
+    private fun validateByeDpiPlatform(settings: DesktopByeDpiSettings) {
+        try {
+            settings.persistedJson()
+        } catch (_: Exception) {
+            throw IOException("Backup ByeDPI settings are invalid")
         }
     }
 
@@ -329,11 +348,7 @@ internal object DesktopBackupArchive {
             .toByteArray(Charsets.UTF_8)
     }
 
-    private fun decode(
-        bytes: ByteArray,
-        archiveVersion: Int,
-        requested: Set<BackupCategory>,
-    ): DesktopBackupData {
+    private fun decode(bytes: ByteArray, archiveVersion: Int): DesktopBackupData {
         val root = try {
             JSONObject(bytes.toString(Charsets.UTF_8))
         } catch (_: JSONException) {
@@ -553,7 +568,6 @@ internal object DesktopBackupArchive {
                 byeDpiObject ?: throw IOException("Backup ByeDPI settings are invalid"),
                 hasSavedStrategies,
                 version >= BYEDPI_UI_VERSION,
-                BackupCategory.BYEDPI in requested,
             )
         }
         val categories = if (version == PARTIAL_VERSION || version >= LOCAL_PROFILE_PARTIAL_VERSION) {
@@ -684,7 +698,6 @@ internal object DesktopBackupArchive {
         value: JSONObject,
         savedLibrary: Boolean,
         uiFormat: Boolean,
-        validateForPlatform: Boolean,
     ): DesktopByeDpiSettings {
         val fields = BYEDPI_SETTINGS_FIELDS + (if (savedLibrary) setOf("savedStrategies") else emptySet()) +
             (if (uiFormat) setOf("useUiMode", "uiSettings") else emptySet())
@@ -722,13 +735,7 @@ internal object DesktopBackupArchive {
                 } else {
                     ByeDpiUiSettings.DEFAULT
                 },
-            ).also {
-                if (validateForPlatform) {
-                    it.persistedJson()
-                } else {
-                    it.portableJson()
-                }
-            }
+            ).also { it.portableJson() }
         } catch (_: Exception) {
             throw IOException("Backup ByeDPI settings are invalid")
         }
