@@ -65,6 +65,26 @@ class GfVpnRuntimeConfigsTest {
     }
 
     @Test
+    fun trojanTlsKeepsTheSelectedEndpointAndVerifiedServerName() {
+        val node = GfVpnShareLinks.parse(
+            "trojan://fixture-password@origin.fixture.test:1085?security=tls&sni=tls.fixture.test#Fixture",
+        )
+        val outbound = JSONObject(GfVpnRuntimeConfigs.build(node, 1080, creds))
+            .getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("trojan", outbound.getString("protocol"))
+        val server = outbound.getJSONObject("settings").getJSONArray("servers").getJSONObject(0)
+        assertEquals("origin.fixture.test", server.getString("address"))
+        assertEquals(1085, server.getInt("port"))
+        assertEquals("fixture-password", server.getString("password"))
+        val stream = outbound.getJSONObject("streamSettings")
+        assertEquals("tcp", stream.getString("network"))
+        assertEquals("tls", stream.getString("security"))
+        val tls = stream.getJSONObject("tlsSettings")
+        assertEquals("tls.fixture.test", tls.getString("serverName"))
+        assertFalse(tls.has("allowInsecure"))
+    }
+
+    @Test
     fun generatedXrayConfigsPassRealXrayValidation() {
         val xray = binary("ozero.gfvpn.xray", "xray")
         assumeTrue(xray != null, "Xray runtime is staged only on Linux x64")

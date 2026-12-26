@@ -123,15 +123,22 @@ internal object InstalledLinuxGfVpnPolicySmoke {
         println("OZERO_GFVPN_SECONDARY_CLEANUP_OK")
     }
 
-    private fun fixtureTarget(vmessFixture: Boolean): PolicyTunTargetFactory {
-        val fixture = if (vmessFixture) vmessSubscription() else FIXTURE
+    private fun fixtureTarget(vmessFixture: Boolean, trojanFixture: Boolean = false): PolicyTunTargetFactory {
+        require(!vmessFixture || !trojanFixture)
+        val fixture = when {
+            trojanFixture -> trojanSubscription()
+            vmessFixture -> vmessSubscription()
+            else -> FIXTURE
+        }
         return gfVpnPolicyTargetFactory(prepare = {
             DesktopGfVpnStartPlan(
                 createEngine = {
                     GfVpnV2Runtime.bundled().createEngine(
                         ipv4Hosts = mapOf(GF_PEER to listOf(GF_PEER), "origin.fixture.test" to listOf(GF_PEER)),
                         processStarter = { builder ->
-                            if (vmessFixture) installFixtureTrust(builder)
+                            if (vmessFixture || trojanFixture) {
+                                installFixtureTrust(builder, trojanFixture)
+                            }
                             GfVpnV2Runtime.startParentBound(builder)
                         },
                         trafficProbe = { port, credentials ->
@@ -149,7 +156,9 @@ internal object InstalledLinuxGfVpnPolicySmoke {
     }
 
     fun exerciseSingle(dependencies: RunDependencies) {
-        check(System.getenv("OZERO_INSTALLED_GFVPN_VMESS_FIXTURE") == "1")
+        val trojan = System.getenv("OZERO_INSTALLED_GFVPN_TROJAN_FIXTURE") == "1"
+        check(trojan.xor(System.getenv("OZERO_INSTALLED_GFVPN_VMESS_FIXTURE") == "1"))
+        val transport = if (trojan) "TROJAN" else "VMESS"
         BundledSingboxRuntime.extract().use { bundle ->
             val store = InstalledLinuxPolicyTunSmoke.createLabPolicyStore(
                 bundle.runtimeDirectory.resolve("gfvpn-single-policy.json"),
@@ -160,7 +169,7 @@ internal object InstalledLinuxGfVpnPolicySmoke {
                     stopped = { runtime.snapshot().state == DesktopVpnController.State.STOPPED },
                 ) {
                     val outcome = runtime.startTargets(
-                        emptyList(), bypassLan = false, targetFactories = listOf(fixtureTarget(true)),
+                        emptyList(), bypassLan = false, targetFactories = listOf(fixtureTarget(vmessFixture = !trojan, trojanFixture = trojan)),
                         activeEngineId = GFVPN_ENGINE_ID, ipv6Enabled = false,
                     ).get(100, TimeUnit.SECONDS)
                     check(outcome == DesktopProxyConnection.StartOutcome.Started)
@@ -170,14 +179,18 @@ internal object InstalledLinuxGfVpnPolicySmoke {
                     )
                     InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, GF_PEER, "lab0")
                     check(request(SECONDARY) == MARKER)
-                    println("OZERO_GFVPN_SINGLE_VMESS_FIXTURE_TRAFFIC_OK")
+                    println("OZERO_GFVPN_SINGLE_${transport}_FIXTURE_TRAFFIC_OK")
                     awaitInstalledHttpsProbe("OZERO_INSTALLED_GFVPN_HTTPS_LAB", "https-control", "gfVPN")
                 }
             }
         }
         InstalledLinuxPolicyTunSmoke.requireLabNetwork(dependencies, physicalDefault = true)
-        println("OZERO_GFVPN_SINGLE_VMESS_FIXTURE_CLEANUP_OK")
+        println("OZERO_GFVPN_SINGLE_${transport}_FIXTURE_CLEANUP_OK")
     }
+
+    private fun trojanSubscription(): String = catalogFixture(
+        "trojan://fixture-password@origin.fixture.test:1085?security=tls&sni=tls.fixture.test#Fixture",
+    )
 
     private fun vmessSubscription(): String {
         val entry = JSONObject().put("v", "2").put("ps", "Fixture").put("add", "origin.fixture.test")
@@ -185,6 +198,10 @@ internal object InstalledLinuxGfVpnPolicySmoke {
             .put("net", "ws").put("type", "none").put("host", "ws.fixture.test")
             .put("path", "/vmess-fixture").put("tls", "tls").put("sni", "tls.fixture.test")
         val link = "vmess://" + Base64.getEncoder().encodeToString(entry.toString().toByteArray())
+        return catalogFixture(link)
+    }
+
+    private fun catalogFixture(link: String): String {
         val body = Base64.getEncoder().encodeToString(link.toByteArray())
         val url = GfVpnPublicSource.CYBERPORTAL_ORIGIN + "/CP-001"
         val catalog = GfVpnV2Catalog(GfVpnSubscriptionSource { _, _ -> body })
@@ -193,19 +210,24 @@ internal object InstalledLinuxGfVpnPolicySmoke {
         return catalog.startNodes(refreshed.settings).single().link
     }
 
-    private fun installFixtureTrust(builder: ProcessBuilder) {
+    private fun installFixtureTrust(builder: ProcessBuilder, trojan: Boolean) {
         val ca = Path.of("/run/ozero-policy-lab/vmess-fixture/ca.pem")
         check(Files.getOwner(ca).name == "root" && !Files.isWritable(ca))
         val path = Path.of(builder.command().last())
         val config = JSONObject(Files.readString(path))
         val outbound = config.getJSONArray("outbounds").getJSONObject(0)
-        val endpoint = outbound.getJSONObject("settings").getJSONArray("vnext").getJSONObject(0)
-        check(endpoint.getString("address") == GF_PEER)
+        val endpoints = outbound.getJSONObject("settings").getJSONArray(if (trojan) "servers" else "vnext")
+        check(endpoints.length() == 1 && endpoints.getJSONObject(0).getString("address") == GF_PEER)
+        check(outbound.getString("protocol") == if (trojan) "trojan" else "vmess")
         val stream = outbound.getJSONObject("streamSettings")
         val tls = stream.getJSONObject("tlsSettings")
-        check(stream.getString("network") == "ws" && tls.getString("serverName") == "tls.fixture.test")
-        check(stream.getJSONObject("wsSettings").getString("host") == "ws.fixture.test")
+        check(stream.getString("network") == if (trojan) "tcp" else "ws")
+        check(tls.getString("serverName") == "tls.fixture.test")
+        if (!trojan) {
+            check(stream.getJSONObject("wsSettings").getString("host") == "ws.fixture.test")
+        }
         check(!tls.has("allowInsecure") && !tls.has("certificates"))
+        check(!tls.has("pinnedPeerCertSha256") && !tls.has("verifyPeerCertByName"))
         tls.put("disableSystemRoot", true)
         tls.put(
             "certificates",

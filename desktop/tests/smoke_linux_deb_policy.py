@@ -322,7 +322,7 @@ def gf_single_marker_peer():
     gf_marker_peer(single=True)
 
 
-def start_gf_xray_peer(stack, namespace, user, *, allow_https=False, vmess_tls=None):
+def start_gf_xray_peer(stack, namespace, user, *, allow_https=False, vmess_tls=None, trojan_tls=None):
     directory = LAB / "gfvpn"
     directory.mkdir(mode=0o700)
     binary = directory / "xray"
@@ -346,7 +346,13 @@ def start_gf_xray_peer(stack, namespace, user, *, allow_https=False, vmess_tls=N
                              "wsSettings": {"path": "/vmess-fixture", "host": "ws.fixture.test"},
                              "tlsSettings": {"rejectUnknownSni": True, "certificates": [{
                                  "certificateFile": str(vmess_tls / "leaf.pem"),
-                                 "keyFile": str(vmess_tls / "leaf-key.pem")}]}}}] if vmess_tls else [])],
+                                 "keyFile": str(vmess_tls / "leaf-key.pem")}]}}}] if vmess_tls else []),
+                     *([{"listen": GF_PEER, "port": 1085, "protocol": "trojan",
+                         "settings": {"clients": [{"password": "fixture-password"}]},
+                         "streamSettings": {"network": "tcp", "security": "tls",
+                             "tlsSettings": {"rejectUnknownSni": True, "certificates": [{
+                                 "certificateFile": str(trojan_tls / "leaf.pem"),
+                                 "keyFile": str(trojan_tls / "leaf-key.pem")}]}}}] if trojan_tls else [])],
         "outbounds": [{"protocol": "freedom", **({"sendThrough": GF_DEST} if allow_https else {}),
                        "settings": {"finalRules": [
             {"action": "allow", "network": "tcp", "ip": [GF_DEST + "/32"], "port": 18080},
