@@ -72,6 +72,39 @@ class WindowsPacketBrokerClientTest {
         assertEquals(listOf("start-packet", "stop-packet", "pipe-close"), events)
     }
 
+    @Test
+    fun `failed native handover releases packet data and lease`() {
+        val events = mutableListOf<String>()
+        val pipe = Pipe(events)
+        val denied = IllegalStateException("handover denied")
+        val handover = object : WindowsBrokerHandover {
+            override fun <T> run(consent: Boolean, onStage: (String) -> Unit, start: () -> T): T = throw denied
+        }
+        val client = WindowsNetworkBrokerClient(nativeHandoverEnabled = true, handover = handover) { pipe }
+        val packet = client.startPacketSession(WindowsPacketTunnelKind.URNETWORK) { Channel(events) }
+        assertEquals(denied, assertThrows(IllegalStateException::class.java) { client.activate(plan()) })
+        packet.lease.close()
+        assertEquals(listOf("start-packet", "data-close", "data-release", "stop-packet", "pipe-close"), events)
+    }
+
+    @Test
+    fun `packet stop RPC failure retries on a new pipe and clears active ownership`() {
+        val events = mutableListOf<String>()
+        val original = Pipe(events).apply { failPacketStop = true }
+        val recovery = Pipe(events)
+        val next = Pipe(events)
+        val pipes = ArrayDeque(listOf(original, recovery, next))
+        val client = WindowsNetworkBrokerClient { pipes.removeFirst() }
+        val first = client.startPacketSession(WindowsPacketTunnelKind.FPTN) { Channel(events) }
+        assertThrows(IllegalStateException::class.java) { first.lease.close() }
+        first.lease.close()
+        val second = client.startPacketSession(WindowsPacketTunnelKind.FPTN) { Channel(events) }
+        second.lease.close()
+        assertEquals(1, original.closes)
+        assertEquals(1, recovery.closes)
+        assertEquals(1, next.closes)
+    }
+
     private fun plan() = RoutePlan(
         interfaceName = "ozero-fptn",
         fwmark = null,
@@ -82,6 +115,7 @@ class WindowsPacketBrokerClientTest {
     private class Pipe(private val events: MutableList<String>) : WindowsNetworkBrokerTransport {
         var closes = 0
         var failRouteStart = false
+        var failPacketStop = false
         override fun exchange(request: WindowsNetworkBrokerProtocol.Request) = exchange(request) {}
         override fun exchange(
             request: WindowsNetworkBrokerProtocol.Request,
@@ -94,7 +128,10 @@ class WindowsPacketBrokerClientTest {
                     if (failRouteStart) error("route failed")
                 }
                 is WindowsNetworkBrokerProtocol.Request.Stop -> events += "stop-route"
-                is WindowsNetworkBrokerProtocol.Request.StopPacket -> events += "stop-packet"
+                is WindowsNetworkBrokerProtocol.Request.StopPacket -> {
+                    events += "stop-packet"
+                    if (failPacketStop) error("stop failed")
+                }
                 else -> error("Unexpected broker request")
             }
             return WindowsNetworkBrokerProtocol.Response(request.requestId, ok = true)

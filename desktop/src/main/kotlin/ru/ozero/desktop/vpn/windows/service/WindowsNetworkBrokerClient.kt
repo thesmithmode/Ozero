@@ -118,9 +118,10 @@ internal class WindowsBrokerServiceConfig(memory: Pointer) : Structure(memory) {
 /** Unprivileged UI client. It talks only to the installed service at its fixed local pipe name. */
 class WindowsNetworkBrokerClient internal constructor(
     private val nativeHandoverEnabled: Boolean = false,
+    private val handover: WindowsBrokerHandover = WindowsSystemBrokerHandover,
     private val pipeFactory: ((String) -> Unit) -> WindowsNetworkBrokerTransport,
 ) : RouteConfigurator {
-    constructor() : this(true, { onStage -> PipeConnection.open(onStage) })
+    constructor() : this(true, WindowsSystemBrokerHandover, { onStage -> PipeConnection.open(onStage) })
 
     @Volatile private var activeLease: BrokerLease? = null
     @Volatile private var activePacket: WindowsBrokerPacketLease? = null
@@ -129,7 +130,9 @@ class WindowsNetworkBrokerClient internal constructor(
 
     override fun activate(plan: RoutePlan): AutoCloseable {
         if (activeLease != null) return activateRoutes(plan)
-        return withNativeHandover(plan.consentHandover, plan.egressOnly) { activateRoutes(plan) }
+        return withPacketStartupCleanup {
+            withNativeHandover(plan.consentHandover, plan.egressOnly) { activateRoutes(plan) }
+        }
     }
 
     private fun <T> withNativeHandover(
@@ -138,7 +141,7 @@ class WindowsNetworkBrokerClient internal constructor(
         onStage: (String) -> Unit = {},
         start: () -> T,
     ): T = if (nativeHandoverEnabled && !egressOnly) {
-        WindowsNativeVpnHandover.withHandover(consent, onStage, start)
+        handover.run(consent, onStage, start)
     } else {
         start()
     }
@@ -208,11 +211,22 @@ class WindowsNetworkBrokerClient internal constructor(
         networkStarting = false
     }
 
-    private fun retireFailedPipe(connection: WindowsBrokerPipe, failure: Throwable) {
-        if (connection is WindowsAbortableBrokerPipe) {
-            runCatching(connection::abort).onFailure(failure::addSuppressed)
+    private fun <T> withPacketStartupCleanup(action: () -> T): T {
+        val packet = activePacket
+        try {
+            return action()
+        } catch (failure: Throwable) {
+            val samePacket = packet != null && activePacket === packet
+            val networkIdle = activeLease == null && !networkStarting
+            if (samePacket && networkIdle && packet != null) {
+                packet.retire()
+                val pending = rollbackPacketAfterNetworkFailure(packet, failure)
+                if (pending != null) {
+                    throw RouteConfigurationException("Windows packet tunnel cleanup is incomplete", failure, pending)
+                }
+            }
+            throw failure
         }
-        runCatching(connection::close).onFailure(failure::addSuppressed)
     }
 
     private fun rollbackPacketAfterNetworkFailure(
@@ -233,7 +247,7 @@ class WindowsNetworkBrokerClient internal constructor(
 
     internal fun startPacketSession(
         kind: WindowsPacketTunnelKind,
-        openData: (UUID) -> WindowsPacketClientChannel = PipeConnection::openPacket,
+        openData: (UUID) -> WindowsPacketClientChannel = { id -> PipeConnection.openPacket(id) },
     ): WindowsBrokerPacketSession {
         synchronized(this) {
             val startsIdle = !packetStarting && !networkStarting
@@ -384,8 +398,10 @@ class WindowsNetworkBrokerClient internal constructor(
     }
 
     internal fun startHevSession(request: WindowsNetworkBrokerProtocol.Request.StartHev): HevProcessHandle {
-        return withNativeHandover(consent = false, egressOnly = false) {
-            startHevSessionAfterNativeHandover(request)
+        return withPacketStartupCleanup {
+            withNativeHandover(consent = false, egressOnly = false) {
+                startHevSessionAfterNativeHandover(request)
+            }
         }
     }
 
@@ -549,7 +565,7 @@ class WindowsNetworkBrokerClient internal constructor(
                 // Only a correlated Stop for this lease may confirm cleanup after reconnect.
                 closing = true
                 stopOutcomeUnknown = true
-                client.retireFailedPipe(connection, failure)
+                retireFailedPipe(connection, failure)
                 throw failure
             }
         }
@@ -566,7 +582,7 @@ class WindowsNetworkBrokerClient internal constructor(
                 connection.stop(WindowsNetworkBrokerProtocol.Request.Stop(UUID.randomUUID(), leaseId))
             } catch (failure: Throwable) {
                 stopOutcomeUnknown = true
-                client.retireFailedPipe(connection, failure)
+                retireFailedPipe(connection, failure)
                 throw failure
             }
             if (!stopped) {
@@ -1117,6 +1133,22 @@ class WindowsNetworkBrokerClient internal constructor(
             }
         }
     }
+}
+
+internal interface WindowsBrokerHandover {
+    fun <T> run(consent: Boolean, onStage: (String) -> Unit, start: () -> T): T
+}
+
+private object WindowsSystemBrokerHandover : WindowsBrokerHandover {
+    override fun <T> run(consent: Boolean, onStage: (String) -> Unit, start: () -> T): T =
+        WindowsNativeVpnHandover.withHandover(consent, onStage, start)
+}
+
+private fun retireFailedPipe(connection: WindowsBrokerPipe, failure: Throwable) {
+    if (connection is WindowsAbortableBrokerPipe) {
+        runCatching(connection::abort).onFailure(failure::addSuppressed)
+    }
+    runCatching(connection::close).onFailure(failure::addSuppressed)
 }
 
 private fun retainedPacketStartCleanup(failure: Throwable): AutoCloseable? =
