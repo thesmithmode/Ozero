@@ -310,7 +310,7 @@ def gf_marker_peer():
                 )
 
 
-def start_gf_xray_peer(stack, namespace, user):
+def start_gf_xray_peer(stack, namespace, user, *, allow_https=False):
     directory = LAB / "gfvpn"
     directory.mkdir(mode=0o700)
     binary = directory / "xray"
@@ -330,6 +330,8 @@ def start_gf_xray_peer(stack, namespace, user):
                       "settings": {"clients": [{"id": GF_UUID}], "decryption": "none"}}],
         "outbounds": [{"protocol": "freedom", "settings": {"finalRules": [
             {"action": "allow", "network": "tcp", "ip": [GF_DEST + "/32"], "port": 18080},
+            *([{"action": "allow", "network": "tcp", "ip": [GF_DEST + "/32"], "port": 443}]
+              if allow_https else []),
             {"action": "block"},
         ]}}],
     }), encoding="utf-8")

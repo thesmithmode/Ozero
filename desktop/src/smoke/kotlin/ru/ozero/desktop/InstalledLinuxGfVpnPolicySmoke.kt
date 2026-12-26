@@ -5,6 +5,8 @@ import java.net.InetSocketAddress
 import java.net.ProtocolException
 import java.net.Proxy
 import java.net.Socket
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import ru.ozero.desktop.InstalledLinuxVpnLifecycleSmoke.RunDependencies
@@ -121,6 +123,7 @@ internal object InstalledLinuxGfVpnPolicySmoke {
                     check(request(PRIMARY) == "policy-primary")
                     InstalledLinuxPolicyTunSmoke.requireUnavailable { request("2001:db8::7") }
                     println("OZERO_GFVPN_SECONDARY_TRAFFIC_OK")
+                    awaitExternalHttpsProbe()
                 }
             }
             verifyAutomaticSelection(bundle)
@@ -128,6 +131,22 @@ internal object InstalledLinuxGfVpnPolicySmoke {
         InstalledLinuxPolicyTunSmoke.requireLabNetwork(dependencies, physicalDefault = true)
         InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, GF_PEER, "lab0")
         println("OZERO_GFVPN_SECONDARY_CLEANUP_OK")
+    }
+
+    // The caller has already validated the root-owned namespace marker. This fixed
+    // rendezvous is enabled only by the installed-package HTTPS lab, never by normal startup.
+    private fun awaitExternalHttpsProbe() {
+        if (System.getenv("OZERO_INSTALLED_GFVPN_HTTPS_LAB") != "1") return
+        val directory = Path.of("/run/ozero-policy-lab/https-control")
+        check(Files.isDirectory(directory))
+        Files.writeString(directory.resolve("ready"), "ready")
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(45)
+        val result = directory.resolve("result")
+        while (!Files.exists(result)) {
+            check(System.nanoTime() < deadline) { "gfVPN HTTPS lab timed out" }
+            Thread.sleep(100)
+        }
+        check(Files.readString(result) == "ok") { "gfVPN HTTPS lab failed" }
     }
 
     /**
