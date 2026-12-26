@@ -1400,13 +1400,13 @@ class HelperSessionBrokerTest(unittest.TestCase):
                 return None
 
         with (
-            mock.patch.object(helper, "start_tgwss_underlay_routes",
+            mock.patch.object(helper, "start_warp_relay_routes",
                               side_effect=lambda *args, **kwargs: events.append(("route-start", *args, kwargs)) or
                               {"interfaceName": "ozero-warp0", "linkIndex": 42}),
             mock.patch.object(helper, "stop_owned_lease", side_effect=lambda *args: events.append(("route-stop", *args))),
             mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()),
             mock.patch.object(helper, "lease_files", return_value=[]),
-            mock.patch.object(helper, "TgwssRelaySession", FakeRelay),
+            mock.patch.object(helper, "WarpRelaySession", FakeRelay),
         ):
             lease = helper.start_session_lease(
                 LEASE_A,
@@ -1424,7 +1424,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
 
         self.assertEqual(
             [
-                ("route-start", LEASE_A, 1000, LEASE_B, "ozero-warp0", {"full_fallback": True, "ipv6_enabled": False}),
+                ("route-start", LEASE_A, 1000, LEASE_B, "ozero-warp0", {"ipv6_enabled": False}),
                 ("relay-start", helper.TGWSS_FWMARK, "ozero-warp0", 42),
                 ("relay-stop",),
                 ("route-stop", LEASE_A, 1000),

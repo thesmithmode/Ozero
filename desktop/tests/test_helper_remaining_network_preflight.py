@@ -15,13 +15,13 @@ loader.exec_module(helper)
 
 class HelperTgwssRoutePreflightTest(unittest.TestCase):
     def inspect(self, routes=None, rules=None, active=True):
+        validate_local = mock.Mock()
         with mock.patch.object(helper, "active_interface", return_value=active), \
-                mock.patch.object(helper, "query_ip_json", side_effect=[routes, rules]) as query, \
-                mock.patch.object(helper, "validate_tgwss_local_routes") as validate_local:
+                mock.patch.object(helper, "query_ip_json", side_effect=[routes, rules]) as query:
             result = None
             failure = None
             try:
-                result = helper.validate_tgwss_route_network_state("ozero-warp0")
+                result = helper.validate_warp_relay_route_network_state("ozero-warp0")
             except helper.HelperError as error:
                 failure = error
         return result, failure, query, validate_local
@@ -60,11 +60,11 @@ class HelperTgwssRoutePreflightTest(unittest.TestCase):
         self.assertIsNone(failure)
 
         marked = [{"priority": 100, "fwmark": "0x1/0xffffffff"}]
-        with mock.patch.object(helper, "rule_matches_tgwss_mark", return_value=False):
+        with mock.patch.object(helper, "rule_matches_warp_relay_mark", return_value=False):
             _, failure, _, _ = self.inspect(routes=[], rules=marked)
         self.assertIsNone(failure)
 
-        with mock.patch.object(helper, "rule_matches_tgwss_mark", return_value=True):
+        with mock.patch.object(helper, "rule_matches_warp_relay_mark", return_value=True):
             _, failure, _, _ = self.inspect(routes=[], rules=marked)
         self.assertIn("bypass the WARP relay route guard", str(failure))
 
@@ -72,7 +72,7 @@ class HelperTgwssRoutePreflightTest(unittest.TestCase):
         local = [{"priority": 0, "src": "all", "table": "local"}]
         _, failure, _, validate_local = self.inspect(routes=[], rules=local)
         self.assertIsNone(failure)
-        validate_local.assert_called_once_with()
+        validate_local.assert_not_called()
 
         unmarked = [{"priority": 1000, "table": "main"}]
         _, failure, _, _ = self.inspect(routes=[], rules=unmarked)
@@ -153,22 +153,9 @@ class HelperTunRequestValidationTest(unittest.TestCase):
                 helper.validate_singbox_tun_request(value)
 
 
-class HelperTgwssLocalRouteValidationTest(unittest.TestCase):
-    def test_local_routes_fail_closed_and_protect_target_addresses(self):
-        with mock.patch.object(helper, "query_ip_json", return_value=None), \
-                self.assertRaisesRegex(helper.HelperError, "could not be inspected"):
-            helper.validate_tgwss_local_routes()
-        for routes in ([None], [{"type": "local"}], [{"dst": "not-a-route"}]):
-            with self.subTest(routes=routes), mock.patch.object(helper, "query_ip_json", return_value=routes), \
-                    self.assertRaisesRegex(helper.HelperError, "could not be inspected"):
-                helper.validate_tgwss_local_routes()
-
-        target = next(iter(helper.TGWSS_SOCKS_IPS))
-        with mock.patch.object(helper, "query_ip_json", return_value=[{"type": "local", "dst": target + "/32"}]), \
-                self.assertRaisesRegex(helper.HelperError, "overlaps a Telegram WARP target"):
-            helper.validate_tgwss_local_routes()
-        with mock.patch.object(helper, "query_ip_json", return_value=[{"type": "unicast", "dst": "10.0.0.0/8"}]):
-            helper.validate_tgwss_local_routes()
+class LegacyRelayRemovalTest(unittest.TestCase):
+    def test_legacy_local_target_preflight_is_not_available(self):
+        self.assertFalse(hasattr(helper, "validate_tgwss_local_routes"))
 
 
 class HelperRouteLeaseGuardTest(unittest.TestCase):

@@ -98,11 +98,11 @@ class HelperTgwssSocksConnectionTest(unittest.TestCase):
             closing_event.set()
         connections = set()
         with mock.patch.object(helper, "upstream_lock", threading.RLock()), \
-                mock.patch.object(helper, "open_tgwss_underlay_socket", return_value=upstream) as opener, \
-                mock.patch.object(helper, "relay_tgwss_socks_stream") as relay:
+                mock.patch.object(helper, "open_warp_relay_socket", return_value=upstream) as opener, \
+                mock.patch.object(helper, "relay_warp_socks_stream") as relay:
             if open_failure is not None:
                 opener.side_effect = open_failure
-            helper.relay_tgwss_socks_connection(client, b"secret", 7, closing_event, connections)
+            helper.relay_warp_socks_connection(client, b"secret", helper.WARP_RELAY_FWMARK, closing_event, connections, mock.Mock())
         return client, upstream, connections, relay
 
     def test_rejects_missing_auth_method_and_bad_credentials(self):
@@ -145,24 +145,25 @@ class HelperTgwssSocksConnectionTest(unittest.TestCase):
         client.recv.side_effect = self.authenticated_request()
         client.sendall.side_effect = OSError("closed")
         with mock.patch.object(helper, "upstream_lock", threading.RLock()), \
-                mock.patch.object(helper, "open_tgwss_underlay_socket", side_effect=OSError("failed")):
-            helper.relay_tgwss_socks_connection(client, b"secret", 7, threading.Event(), set())
+                mock.patch.object(helper, "open_warp_relay_socket", side_effect=OSError("failed")):
+            helper.relay_warp_socks_connection(
+                client, b"secret", helper.WARP_RELAY_FWMARK, threading.Event(), set(), mock.Mock(),
+            )
         client.close.assert_called_once()
 
-    def test_socks_destination_accepts_only_allowlisted_numeric_addresses(self):
+    def test_socks_parser_accepts_only_numeric_addresses(self):
         ipv4 = mock.Mock()
-        ipv4.recv.side_effect = [b"\x05\x01\x00\x01", bytes((149, 154, 167, 220)), b"\x01\xbb"]
-        self.assertEqual(("149.154.167.220", 443), helper.tgwss_socks_destination(ipv4))
-
-        ipv6 = mock.Mock()
-        ipv6.recv.side_effect = [b"\x05\x01\x00\x04", bytes(16), b"\x01\xbb"]
-        with self.assertRaisesRegex(helper.HelperError, "destination is not allowed"):
-            helper.tgwss_socks_destination(ipv6)
-
+        ipv4.recv.side_effect = [b"\x05\x01\x00\x01", bytes((1, 1, 1, 1)), b"\x01\xbb"]
+        self.assertEqual((1, "1.1.1.1", 443), helper.read_warp_socks_request(ipv4))
         unsupported = mock.Mock()
         unsupported.recv.return_value = b"\x05\x01\x00\x03"
         with self.assertRaisesRegex(helper.HelperError, "WARP relay SOCKS requires a numeric IP address"):
-            helper.tgwss_socks_destination(unsupported)
+            helper.read_warp_socks_request(unsupported)
+
+    def test_unscoped_or_wrong_mark_relay_is_rejected(self):
+        for mark, scope in ((helper.WARP_RELAY_FWMARK, None), (helper.FWMARK, mock.Mock())):
+            with self.subTest(mark=mark), self.assertRaisesRegex(helper.HelperError, "scoped interface"):
+                helper.relay_warp_socks_connection(mock.Mock(), b"secret", mark, threading.Event(), set(), scope)
 
 
 class HelperNumericEndpointTest(unittest.TestCase):
@@ -195,10 +196,10 @@ class HelperRouteParsingTest(unittest.TestCase):
         self.assertEqual(100, helper.route_rule_priority({"pref": "100"}))
         self.assertIsNone(helper.route_rule_priority({"priority": "4294967296"}))
         self.assertIsNone(helper.route_rule_priority({"priority": -1}))
-        self.assertFalse(helper.rule_matches_tgwss_mark({"priority": 100}))
-        self.assertTrue(helper.rule_matches_tgwss_mark({"fwmark": hex(helper.TGWSS_FWMARK)}))
+        self.assertFalse(helper.rule_matches_warp_relay_mark({"priority": 100}))
+        self.assertTrue(helper.rule_matches_warp_relay_mark({"fwmark": hex(helper.TGWSS_FWMARK)}))
         with self.assertRaisesRegex(helper.HelperError, "rules could not be inspected"):
-            helper.rule_matches_tgwss_mark({"fwmark": None})
+            helper.rule_matches_warp_relay_mark({"fwmark": None})
 
 
 class HelperSystemNetworkPrimitiveTest(unittest.TestCase):

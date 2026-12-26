@@ -70,11 +70,11 @@ class RouteInspectionTest(unittest.TestCase):
                     helper.bridge_route_table_routes(100, 6)
 
     def test_inline_mark_masks_and_invalid_marks(self):
-        self.assertTrue(helper.rule_matches_tgwss_mark({"fwmark": "0/0"}))
-        self.assertFalse(helper.rule_matches_tgwss_mark({"fwmark": f"{helper.TGWSS_FWMARK ^ 1}/1"}))
+        self.assertTrue(helper.rule_matches_warp_relay_mark({"fwmark": "0/0"}))
+        self.assertFalse(helper.rule_matches_warp_relay_mark({"fwmark": f"{helper.TGWSS_FWMARK ^ 1}/1"}))
         for value in (False, 1.5, "1/0x100000000", "1/bad"):
             with self.subTest(value=value), self.assertRaisesRegex(helper.HelperError, "could not be inspected"):
-                helper.rule_matches_tgwss_mark({"fwmark": value})
+                helper.rule_matches_warp_relay_mark({"fwmark": value})
 
     def test_local_rule_with_selector_is_not_standard(self):
         rule = {"table": "local", "priority": 0, "src": "all", "iif": "tun0"}
@@ -87,12 +87,8 @@ class RouteInspectionTest(unittest.TestCase):
                 self.assertTrue(helper.route_matches_competing_tunnel_destination(route, family))
                 self.assertFalse(helper.route_matches_competing_tunnel_destination(route, other))
 
-    def test_local_route_type_prefix_does_not_hide_conflict(self):
-        address = next(iter(helper.TGWSS_SOCKS_IPS))
-        routes = [{"type": "local", "dst": "local " + address}]
-        with mock.patch.object(helper, "query_ip_json", return_value=routes):
-            with self.assertRaisesRegex(helper.HelperError, "overlaps"):
-                helper.validate_tgwss_local_routes()
+    def test_retired_target_specific_local_probe_is_not_available(self):
+        self.assertFalse(hasattr(helper, "validate_tgwss_local_routes"))
 
     def test_incomplete_address_records_cannot_prove_tun_readiness(self):
         link = {"linkinfo": {"info_kind": "tun"}, "flags": ["UP"], "mtu": 1280}

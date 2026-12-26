@@ -87,9 +87,11 @@ BYEDPI_SOURCE_COMMIT = "7efde1b1296eaaa187b70e951894dde17527489c"
 BYEDPI_PATCH_SHA256 = "1a9c8e1ca332c086e0e6ac84c956881678611f96f66fff53430f6bcabb7e6ef7"
 CAP_NET_ADMIN_MASK = 1 << 12
 FWMARK = 438
-TGWSS_FWMARK = 439
+WARP_RELAY_FWMARK = 439
+# Retained for rollback and validation of pre-existing route journals.
+TGWSS_FWMARK = WARP_RELAY_FWMARK
 SO_MARK = 36
-TGWSS_SOCKS_PORTS = {80, 443, 5222}
+# Legacy fixed target lists are retained only to validate and roll back old journals.
 TGWSS_WARP_DOH_IP = "1.1.1.1"
 TGWSS_SOCKS_IPS = frozenset({
     "149.154.175.50", "149.154.175.51", "149.154.175.53", "149.154.175.54", "149.154.175.52",

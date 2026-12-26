@@ -14,6 +14,14 @@ INTERFACE = "ozero-testwarp"
 
 
 class FullWarpRelayTest(unittest.TestCase):
+    def test_legacy_unscoped_relay_has_no_entry_point(self):
+        self.assertFalse(hasattr(helper, "TgwssRelaySession"))
+        self.assertFalse(hasattr(helper, "start_tgwss_underlay_routes"))
+        with self.assertRaises(helper.HelperError):
+            helper.WarpRelaySession(helper.WARP_RELAY_FWMARK, None)
+        with self.assertRaises(helper.HelperError):
+            helper.WarpRelaySession(helper.FWMARK, mock.Mock())
+
     def test_full_fallback_opt_in_has_explicit_families_and_is_never_physical(self):
         request = {
             "version": helper.PLAN_VERSION, "mode": "warp-full-egress", "ownerUid": 1000,
@@ -63,8 +71,8 @@ class FullWarpRelayTest(unittest.TestCase):
             self.assertFalse(helper.owned_tgwss_mark_rule(invalid, 4, state), invalid)
 
     def test_public_numeric_addresses_only_and_family_is_explicit(self):
-        ipv4 = helper.WarpRelayScope(INTERFACE, 7, True, False)
-        both = helper.WarpRelayScope(INTERFACE, 7, True, True)
+        ipv4 = helper.WarpRelayScope(INTERFACE, 7, False)
+        both = helper.WarpRelayScope(INTERFACE, 7, True)
         self.assertTrue(ipv4.allows("1.1.1.1", 53))
         self.assertFalse(ipv4.allows("2606:4700:4700::1111", 443))
         self.assertTrue(both.allows("2606:4700:4700::1111", 443))
@@ -73,11 +81,11 @@ class FullWarpRelayTest(unittest.TestCase):
             self.assertFalse(both.allows(address, 443), address)
         self.assertFalse(both.allows("1.1.1.1", 0))
         self.assertFalse(both.allows("1.1.1.1", 65536))
-        self.assertFalse(helper.tgwss_destination_allowed("8.8.8.8", 53, helper.FWMARK, both))
-        self.assertTrue(helper.tgwss_destination_allowed("8.8.8.8", 53, helper.TGWSS_FWMARK, both))
+        self.assertFalse(helper.warp_relay_destination_allowed("8.8.8.8", 53, helper.FWMARK, both))
+        self.assertTrue(helper.warp_relay_destination_allowed("8.8.8.8", 53, helper.TGWSS_FWMARK, both))
 
     def test_every_scoped_socket_binds_actual_interface_and_mark_or_closes(self):
-        scope = helper.WarpRelayScope(INTERFACE, 7, True, False)
+        scope = helper.WarpRelayScope(INTERFACE, 7, False)
         connection = mock.Mock()
         with mock.patch.object(helper, "tunnel_link_matches", side_effect=[True, True]):
             scope.bind(connection)
@@ -156,10 +164,9 @@ class FullWarpRelayTest(unittest.TestCase):
         # Loopback-only protocol fixture; real device-bound routing is covered
         # independently by the isolated native CI smoke.
         scope = mock.Mock()
-        scope.full_fallback = True
         scope.allows.side_effect = lambda host, port: host == "127.0.0.1" and 1 <= port <= 65535
         stopping = threading.Event()
-        session = helper.TgwssRelaySession(helper.TGWSS_FWMARK, scope)
+        session = helper.WarpRelaySession(helper.TGWSS_FWMARK, scope)
         session.monitor(lambda _: None, stopping)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as echo, \
                 socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client, \

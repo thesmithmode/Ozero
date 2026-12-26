@@ -110,7 +110,7 @@ def parse_rule_integer(value):
     return None
 
 
-def rule_matches_tgwss_mark(rule):
+def rule_matches_warp_relay_mark(rule):
     if "fwmark" not in rule:
         return False
     raw_mark = rule.get("fwmark")
@@ -125,7 +125,7 @@ def rule_matches_tgwss_mark(rule):
     )
     if mark is None or mask is None or mark > 0xFFFFFFFF or mask > 0xFFFFFFFF:
         raise HelperError("Network rules could not be inspected")
-    return (mark & mask) == (TGWSS_FWMARK & mask)
+    return (mark & mask) == (WARP_RELAY_FWMARK & mask)
 
 
 def is_default_local_rule(rule, priority):
@@ -135,36 +135,14 @@ def is_default_local_rule(rule, priority):
     return table == "local" or parse_rule_integer(table) == 255
 
 
-def validate_tgwss_local_routes():
-    routes = query_ip_json(["-4", "route", "show", "table", "local"])
-    if not isinstance(routes, list):
-        raise HelperError("The local route table could not be inspected")
-    targets = tuple(ipaddress.IPv4Address(address) for address in TGWSS_SOCKS_IPS | {TGWSS_WARP_DOH_IP})
-    for route in routes:
-        if not isinstance(route, dict) or not isinstance(route.get("dst"), str):
-            raise HelperError("The local route table could not be inspected")
-        destination = route["dst"]
-        route_type = route.get("type")
-        if route_type in {"local", "broadcast", "anycast", "multicast"}:
-            prefix = route_type + " "
-            if destination.startswith(prefix):
-                destination = destination[len(prefix):]
-        try:
-            network = ipaddress.ip_network(destination, strict=False)
-        except ValueError:
-            raise HelperError("The local route table could not be inspected") from None
-        if network.version == 4 and any(target in network for target in targets):
-            raise HelperError("The local route table overlaps a Telegram WARP target")
-
-
-def validate_tgwss_route_network_state(interface_name, full_fallback=False, ipv6_enabled=False):
+def validate_warp_relay_route_network_state(interface_name, ipv6_enabled=False):
     if not active_interface(interface_name):
         raise HelperError("The egress-only WARP interface is unavailable")
-    for family in (4, 6) if full_fallback and ipv6_enabled else (4,):
-        validate_tgwss_route_family(family, full_fallback)
+    for family in (4, 6) if ipv6_enabled else (4,):
+        validate_warp_relay_route_family(family)
 
 
-def validate_tgwss_route_family(family, full_fallback):
+def validate_warp_relay_route_family(family):
     family_arg = "-" + str(family)
     routes = query_ip_json([family_arg, "route", "show", "table", str(TGWSS_ROUTE_TABLE)], allow_missing=True)
     if not isinstance(routes, list) or routes:
@@ -172,7 +150,6 @@ def validate_tgwss_route_family(family, full_fallback):
     rules = query_ip_json([family_arg, "rule", "show"])
     if not isinstance(rules, list):
         raise HelperError("Network rules could not be inspected")
-    local_routes_checked = False
     for rule in rules:
         if not isinstance(rule, dict):
             raise HelperError("Network rules could not be inspected")
@@ -189,18 +166,15 @@ def validate_tgwss_route_family(family, full_fallback):
         if rule.get("not") is True or (isinstance(flags, list) and "not" in flags):
             raise HelperError("An existing rule can bypass the WARP relay route guard")
         if "fwmark" in rule:
-            if rule_matches_tgwss_mark(rule):
+            if rule_matches_warp_relay_mark(rule):
                 raise HelperError("An existing rule can bypass the WARP relay route guard")
             continue
         if is_default_local_rule(rule, priority):
-            if not full_fallback and not local_routes_checked:
-                validate_tgwss_local_routes()
-                local_routes_checked = True
             continue
         raise HelperError("An earlier unmarked rule can bypass the WARP relay route guard")
 
 
-def start_tgwss_underlay_routes(lease_id, uid, parent_lease_id, interface_name, full_fallback=False, ipv6_enabled=False):
+def start_warp_relay_routes(lease_id, uid, parent_lease_id, interface_name, ipv6_enabled=False):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A WARP relay route lease with this ID already exists")
     parent = find_active_warp_egress_lease(uid)
@@ -218,12 +192,9 @@ def start_tgwss_underlay_routes(lease_id, uid, parent_lease_id, interface_name, 
     link_index = tunnel_link_index(parent["interfaceName"])
     if parent.get("linkIndex") != link_index:
         raise HelperError("The WARP relay parent link identity changed")
-    if full_fallback:
-        if ipv6_enabled and 6 not in families:
-            raise HelperError("The WARP lease has no confirmed full IPv6 peer route")
-        validate_tgwss_route_network_state(parent["interfaceName"], True, ipv6_enabled)
-    else:
-        validate_tgwss_route_network_state(parent["interfaceName"])
+    if ipv6_enabled and 6 not in families:
+        raise HelperError("The WARP lease has no confirmed full IPv6 peer route")
+    validate_warp_relay_route_network_state(parent["interfaceName"], ipv6_enabled)
     process_id = os.getpid()
     start_ticks = proc_start_ticks(process_id)
     if start_ticks is None:
@@ -240,11 +211,12 @@ def start_tgwss_underlay_routes(lease_id, uid, parent_lease_id, interface_name, 
         "pid": process_id,
         "startTicks": start_ticks,
         "applied": [],
-        **({"fullFallback": True, "ipv6Enabled": ipv6_enabled} if full_fallback else {}),
+        "fullFallback": True,
+        "ipv6Enabled": ipv6_enabled,
     }
     write_state(state, create=True)
     try:
-        for operation in planned_tgwss_route_operations(parent["interfaceName"], full_fallback, ipv6_enabled):
+        for operation in planned_tgwss_route_operations(parent["interfaceName"], True, ipv6_enabled):
             state["applied"].append(operation)
             write_state(state)
             add_route_operation(operation, {"interfaceName": parent["interfaceName"]}, link_index=state["linkIndex"])

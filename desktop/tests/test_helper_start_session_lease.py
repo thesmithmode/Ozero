@@ -89,13 +89,13 @@ class HelperStartSessionLeaseTest(unittest.TestCase):
         }
         with mock.patch.object(helper, "STOP_REQUESTED", False), \
                 mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()), \
-                mock.patch.object(helper, "start_tgwss_underlay_routes", return_value={"interfaceName": "ozero-awg0", "linkIndex": 42}) as start_routes, \
-                mock.patch.object(helper, "TgwssRelaySession", return_value=tunnel_relay), \
+                mock.patch.object(helper, "start_warp_relay_routes", return_value={"interfaceName": "ozero-awg0", "linkIndex": 42}) as start_routes, \
+                mock.patch.object(helper, "WarpRelaySession", return_value=tunnel_relay), \
                 mock.patch.object(helper, "stop_owned_lease") as stop_routes:
             lease = self.start("warp-full-egress", request)
             self.assertEqual({"ready": "READY", "port": 1099, "token": "ephemeral"}, lease.result)
             lease._cleanup()
-        start_routes.assert_called_once_with(LEASE_ID, 1000, LEASE_ID, "ozero-awg0", full_fallback=True, ipv6_enabled=False)
+        start_routes.assert_called_once_with(LEASE_ID, 1000, LEASE_ID, "ozero-awg0", ipv6_enabled=False)
         tunnel_relay.close.assert_called_once_with()
         stop_routes.assert_called_once_with(LEASE_ID, 1000)
 
@@ -110,8 +110,8 @@ class HelperStartSessionLeaseTest(unittest.TestCase):
         }
         with mock.patch.object(helper, "STOP_REQUESTED", False), \
                 mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()), \
-                mock.patch.object(helper, "start_tgwss_underlay_routes", return_value={"interfaceName": "ozero-awg0", "linkIndex": 42}), \
-                mock.patch.object(helper, "TgwssRelaySession", return_value=tunnel_relay), \
+                mock.patch.object(helper, "start_warp_relay_routes", return_value={"interfaceName": "ozero-awg0", "linkIndex": 42}), \
+                mock.patch.object(helper, "WarpRelaySession", return_value=tunnel_relay), \
                 mock.patch.object(helper, "stop_owned_lease", side_effect=helper.HelperError("route stop failed")) as stop:
             lease = self.start("warp-full-egress", request)
             with self.assertRaisesRegex(helper.HelperError, "relay close failed") as raised:
@@ -130,8 +130,8 @@ class HelperStartSessionLeaseTest(unittest.TestCase):
         }
         with mock.patch.object(helper, "STOP_REQUESTED", False), \
                 mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()), \
-                mock.patch.object(helper, "start_tgwss_underlay_routes", return_value={"interfaceName": "ozero-awg0", "linkIndex": 42}), \
-                mock.patch.object(helper, "TgwssRelaySession", side_effect=helper.HelperError("relay start failed")), \
+                mock.patch.object(helper, "start_warp_relay_routes", return_value={"interfaceName": "ozero-awg0", "linkIndex": 42}), \
+                mock.patch.object(helper, "WarpRelaySession", side_effect=helper.HelperError("relay start failed")), \
                 mock.patch.object(helper, "stop_owned_lease", side_effect=helper.HelperError("route cleanup failed")) as stop, \
                 self.assertRaisesRegex(helper.HelperError, "relay start failed") as raised:
             self.start("warp-full-egress", request)

@@ -176,14 +176,14 @@ class HelperRelayStreamTest(unittest.TestCase):
             ([client], [], []), ([client], [], []), ([upstream], [], []), ([upstream], [], []),
         ]), mock.patch.object(client, "recv", side_effect=[b"client bytes", b""]), \
                 mock.patch.object(upstream, "recv", side_effect=[b"upstream bytes", b""]):
-            helper.relay_tgwss_socks_stream(client, upstream, closing)
+            helper.relay_warp_socks_stream(client, upstream, closing)
         upstream.sendall.assert_called_once_with(b"client bytes")
         client.sendall.assert_called_once_with(b"upstream bytes")
         upstream.shutdown.assert_called_once_with(socket.SHUT_WR)
         client.shutdown.assert_called_once_with(socket.SHUT_WR)
 
         with mock.patch.object(helper.select, "select", return_value=([], [], [client])):
-            helper.relay_tgwss_socks_stream(client, upstream, closing)
+            helper.relay_warp_socks_stream(client, upstream, closing)
 
 
 class HelperHevConfigTest(unittest.TestCase):

@@ -210,7 +210,7 @@ def inside():
             # This is a synthetic veth egress, not a real WARP account. Unit
             # tests and the actual WARP package smoke cover TUN lease admission.
             lease_id = str(uuid.uuid4())
-            state = helper.start_tgwss_underlay_routes(lease_id, 1000, parent["uuid"], warp_if, True, True)
+            state = helper.start_warp_relay_routes(lease_id, 1000, parent["uuid"], warp_if, ipv6_enabled=True)
             try:
                 run(["tuntap", "add", "dev", "ozero-sbox", "mode", "tun"])
                 run(["link", "set", "ozero-sbox", "up"])
@@ -233,8 +233,8 @@ def inside():
                         raise RuntimeError("Group policy route guard did not identify its exact WARP relay")
                     helper.validate_route_network_state("ozero-sbox", owned_warp_relay=owned)
                 print("OZERO_GROUPED_WARP_RELAY_KERNEL_GUARD_OK")
-                scope = helper.WarpRelayScope(warp_if, state["linkIndex"], True, True)
-                session = helper.TgwssRelaySession(helper.TGWSS_FWMARK, scope)
+                scope = helper.WarpRelayScope(warp_if, state["linkIndex"], True)
+                session = helper.WarpRelaySession(helper.TGWSS_FWMARK, scope)
                 session.monitor(lambda code: None, stop)
                 for family, host in DESTINATIONS:
                     if relay_tcp(session, family, host) != b"warp:tcp":

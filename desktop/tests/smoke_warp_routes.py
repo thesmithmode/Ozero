@@ -136,15 +136,15 @@ def inside_namespace():
             parent = {"uuid": parent_id, "interfaceName": WARP_INTERFACE, "egressFamilies": [4],
                       "linkIndex": socket.if_nametoindex(WARP_INTERFACE)}
             with mock.patch.object(helper, "find_active_warp_egress_lease", return_value=parent):
-                state = helper.start_tgwss_underlay_routes(lease_id, 1000, parent_id, WARP_INTERFACE)
-            warp_socket, warp_result = connect_marked(helper.TGWSS_FWMARK, "149.154.175.50")
+                state = helper.start_warp_relay_routes(lease_id, 1000, parent_id, WARP_INTERFACE)
+            warp_socket, warp_result = connect_marked(helper.TGWSS_FWMARK, "8.8.8.8")
             try:
                 if warp_result not in (0, errno.EINPROGRESS):
-                    raise RuntimeError("An allowlisted mark-439 connection failed before reaching WARP TUN")
-                if not receive_ipv4_packet(warp_tun, "149.154.175.50"):
-                    raise RuntimeError("An allowlisted mark-439 packet did not use the WARP TUN")
-                if receive_ipv4_packet(policy_tun, "149.154.175.50", timeout=0.1):
-                    raise RuntimeError("An allowlisted mark-439 packet leaked into the policy TUN")
+                    raise RuntimeError("A mark-439 connection failed before reaching WARP TUN")
+                if not receive_ipv4_packet(warp_tun, "8.8.8.8"):
+                    raise RuntimeError("A mark-439 packet did not use the WARP TUN")
+                if receive_ipv4_packet(policy_tun, "8.8.8.8", timeout=0.1):
+                    raise RuntimeError("A mark-439 packet leaked into the policy TUN")
             finally:
                 warp_socket.close()
 
@@ -159,14 +159,16 @@ def inside_namespace():
             finally:
                 dns_socket.close()
 
-            denied_socket, denied_result = connect_marked(helper.TGWSS_FWMARK, "8.8.8.8")
+            other_socket, other_result = connect_marked(helper.WARP_RELAY_FWMARK, "9.9.9.9")
             try:
-                if denied_result not in {errno.ENETUNREACH, errno.EHOSTUNREACH}:
-                    raise RuntimeError("A non-Telegram mark-439 target did not fail closed")
-                if receive_ipv4_packet(warp_tun, "8.8.8.8", timeout=0.1):
-                    raise RuntimeError("A denied target packet reached the WARP TUN")
+                if other_result not in (0, errno.EINPROGRESS):
+                    raise RuntimeError("The second WARP destination did not enter the tunnel")
+                if not receive_ipv4_packet(warp_tun, "9.9.9.9"):
+                    raise RuntimeError("The second WARP destination missed the tunnel")
+                if receive_ipv4_packet(policy_tun, "9.9.9.9", timeout=0.1):
+                    raise RuntimeError("The second WARP destination leaked into policy TUN")
             finally:
-                denied_socket.close()
+                other_socket.close()
 
             policy_socket, policy_result = connect_marked(77, "1.1.1.1")
             try:
@@ -184,18 +186,18 @@ def inside_namespace():
                 ["-4", "route", "show", "table", str(helper.TGWSS_ROUTE_TABLE)],
                 allow_missing=True,
             ):
-                raise RuntimeError("The TGWSS route table was not empty after lease shutdown")
+                raise RuntimeError("The WARP relay route table was not empty after lease shutdown")
             if os.path.exists(helper.state_path(lease_id)):
-                raise RuntimeError("The TGWSS route lease state remained after shutdown")
+                raise RuntimeError("The WARP relay route lease state remained after shutdown")
             rules = helper.query_ip_json(["-4", "rule", "show"])
             if any(rule.get("fwmark") in {"0x1b7", "439"} or rule.get("priority") == helper.TGWSS_MARK_PRIORITY for rule in rules):
-                raise RuntimeError("The TGWSS mark rule remained after lease shutdown")
+                raise RuntimeError("The WARP relay mark rule remained after lease shutdown")
     finally:
         helper.run_ip = original_run_ip
         helper.STATE_DIRECTORY = original_state_directory
         os.close(warp_tun)
         os.close(policy_tun)
-    print("Telegram WARP target route smoke passed: mark 439 used only allowlisted WARP TUN traffic, policy mark stayed isolated, and shutdown left no route state")
+    print("WARP relay route smoke passed: mark 439 used the WARP TUN, policy mark stayed isolated, and shutdown left no route state")
 
 
 def main():
@@ -217,7 +219,7 @@ def main():
         if result.returncode != 0:
             output = (result.stdout or "")[-8000:]
             raise RuntimeError(
-                f"The isolated TGWSS WARP route smoke failed with exit {result.returncode}:\n{output}"
+                f"The isolated WARP relay route smoke failed with exit {result.returncode}:\n{output}"
             )
         print(result.stdout or "", end="", flush=True)
     finally:
