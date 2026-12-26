@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.vpn.core.KaringRestoreResult
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 
@@ -65,7 +66,7 @@ internal class DesktopConnectionEvidenceTest {
         assertTrue(events.any { "status=not_linux" in it })
         assertTrue(events.any { "status=no_policy_tunnel" in it })
         assertTrue(events.any { "status=engine_mismatch" in it })
-        assertTrue(events.any { "status=owner_or_session_unverified" in it })
+        assertTrue(events.any { "status=owner_unverified" in it })
         assertTrue(events.any { "status=probe_skipped" in it })
         assertTrue(events.any { "status=probe_failed" in it })
         assertTrue(events.any { "status=dns_unverified" in it })
@@ -74,6 +75,7 @@ internal class DesktopConnectionEvidenceTest {
         assertTrue(events.any { "subject=karing status=unconfirmed" in it })
         assertTrue(events.any { "subject=restore status=failed" in it })
         assertFalse(events.any { "status=confirmed" in it || "private" in it })
+        assertTrue(events.all { DesktopLogStore.sanitizeForDisplay(it) == it })
     }
 
     @Test

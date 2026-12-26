@@ -70,7 +70,7 @@ internal class DesktopConnectionEvidence(
                 LinuxPolicyProbeResult.UnavailableKind.CHECKER_UNAVAILABLE -> "probe_unavailable"
             }
             result !is LinuxPolicyProbeResult.Verified -> "probe_skipped"
-            !ownsVerifiedEvidence -> "owner_or_session_unverified"
+            !ownsVerifiedEvidence -> "owner_unverified"
             else -> "confirmed"
         }
         if (internet != status) {
