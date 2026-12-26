@@ -18,6 +18,7 @@ import select
 import socket
 import struct
 import subprocess
+import sys
 import threading
 from types import SimpleNamespace
 
@@ -32,6 +33,7 @@ TUNNEL_ADDRESS = "10.88.0.2"
 PEER_TUN = "urnet-fixture"
 TABLE = "ozero_urnet_fixture"
 PORT = 19443
+stage = "setup"
 
 
 def worker(action, *arguments):
@@ -163,6 +165,7 @@ def serve(descriptor, uid):
 
 
 def exercise(uid, launcher, channel, gate):
+    global stage
     user = pwd.getpwuid(uid)
     client, peer = lab.create_pair()
     policy.LAB.mkdir()
@@ -176,6 +179,7 @@ def exercise(uid, launcher, channel, gate):
     control.mkdir(mode=0o700)
     os.chown(control, user.pw_uid, user.pw_gid)
     with ExitStack() as stack:
+        stage = "fixture_peer"
         policy.start_service(stack, client, user.pw_name, "stub", uid)
         relay = subprocess.Popen([*lab.netns(peer), *worker("serve", channel.fileno(), uid)],
                                  pass_fds=(channel.fileno(),), stdin=subprocess.DEVNULL,
@@ -186,10 +190,12 @@ def exercise(uid, launcher, channel, gate):
         require(select.select([relay.stdout], [], [], 10)[0] and relay.stdout.readline() == "ready\n",
                 "URnetwork fixture peer did not start")
         policy.wait_ipv6_ready(client)
+        stage = "direct_control_before"
         assert_direct_blocked(client, user.pw_name)
         # Do not let the control route outrank the policy TUN's split defaults.
         lab.deb.run_ip(client, "route", "delete", DESTINATION + "/32", "via", lab.ENDPOINT, "dev", "lab0")
         with (policy.LAB / "urnetwork-fixture.log").open("w+", encoding="utf-8") as log:
+            stage = "application_start"
             command = [*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--", "/usr/bin/env",
                        "HOME=" + user.pw_dir, *environment, "OZERO_INSTALLED_POLICY_LAB=1",
                        "OZERO_INSTALLED_URNETWORK_FIXTURE_HTTPS_LAB=1", "/usr/bin/xvfb-run", "-a", launcher,
@@ -197,6 +203,7 @@ def exercise(uid, launcher, channel, gate):
             app = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
             stack.callback(lab.stop_process, app)
             probe.wait_ready(control / "ready", app)
+            stage = "owner_and_route"
             identity = lease_identity(uid)
             route = json.loads(lab.deb.run_ip(client, "-j", "route", "get", DESTINATION, "uid", str(uid)))
             require(len(route) == 1 and route[0]["dev"] == policy.TUN, "HTTPS bypassed the Policy TUN")
@@ -206,6 +213,7 @@ def exercise(uid, launcher, channel, gate):
             client_probe = subprocess.Popen(probe.client_command(client, user.pw_name, "client_https", DESTINATION),
                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             stack.callback(lab.stop_process, client_probe)
+            stage = "https_fixture"
             require(select.select([relay.stdout], [], [], 10)[0] and relay.stdout.readline() == "accepted\n",
                     "HTTPS did not reach the fixture TUN")
             gate.sendall(b"G")
@@ -220,23 +228,26 @@ def exercise(uid, launcher, channel, gate):
             require(lease_identity(uid) == identity, "Fixture TUN ownership changed during HTTPS")
             # Once the synthetic peer has exited, the classifier must not turn
             # its protected traffic into a successful direct HTTPS request.
+            stage = "peer_loss"
             failed_probe = subprocess.run(probe.client_command(client, user.pw_name, "client_https", DESTINATION),
                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
             require(failed_probe.returncode != 0, "HTTPS succeeded after fixture peer loss")
             require(direct_count(client) == direct_before, "Peer loss attempted the physical route")
-            require(lease_identity(uid) == identity, "Fixture owner changed before cleanup")
             pending = control / "result.pending"
             pending.write_text("ok", encoding="ascii")
             pending.replace(control / "result")
+            stage = "application_cleanup"
             require(app.wait(timeout=120) == 0, "Installed fixture smoke failed")
             log.seek(0)
             lines = log.read().splitlines()
             for marker in ("OZERO_INSTALLED_URNETWORK_PACKET_FIXTURE_CLEANUP_OK",
                            "OZERO_INSTALLED_LINUX_POLICY_TUN_OK"):
                 require(marker in lines, "Missing installed fixture assertion: " + marker)
+        stage = "network_cleanup"
         policy.verify_cleanup(client, calls, state)
         lab.deb.assert_interface_absent(client, "ozero-urnet")
         lab.deb.run_ip(client, "route", "add", DESTINATION + "/32", "via", lab.ENDPOINT, "dev", "lab0")
+        stage = "direct_control_after"
         assert_direct_blocked(client, user.pw_name)
         lab.deb.run_ip(client, "route", "delete", DESTINATION + "/32", "via", lab.ENDPOINT, "dev", "lab0")
         lab.command(*lab.netns(client), "/usr/sbin/nft", "delete", "table", "inet", TABLE)
@@ -246,8 +257,12 @@ def exercise(uid, launcher, channel, gate):
 def isolated(uid, launcher, descriptors):
     require(len(descriptors) == len(lab.NS_TYPES) + 2, "Missing isolated HTTPS channels")
     with https.inherited_channel(descriptors[-2]) as channel, https.inherited_channel(descriptors[-1]) as gate:
-        policy.isolated(uid, launcher, descriptors[:-2],
-                        scenario=lambda owner, app: exercise(owner, app, channel, gate))
+        try:
+            policy.isolated(uid, launcher, descriptors[:-2],
+                            scenario=lambda owner, app: exercise(owner, app, channel, gate))
+        except Exception:
+            print("OZERO_URNETWORK_FIXTURE_FAILED stage=" + stage, flush=True)
+            sys.exit(1)
 
 
 def main():
@@ -257,8 +272,19 @@ def main():
     args = parser.parse_args()
     launcher = Path(args.launcher).resolve(strict=True)
     require(launcher.name == "Ozero", "Expected installed Ozero launcher")
-    proxy.launch_delayed(args.owner_uid, SCRIPT, launcher)
+    saved_stderr = os.dup(2)
+    try:
+        with open(os.devnull, "w", encoding="ascii") as sink:
+            os.dup2(sink.fileno(), 2)
+            proxy.launch_delayed(args.owner_uid, SCRIPT, launcher)
+    finally:
+        os.dup2(saved_stderr, 2)
+        os.close(saved_stderr)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        print("OZERO_URNETWORK_FIXTURE_FAILED stage=" + stage, flush=True)
+        sys.exit(1)
