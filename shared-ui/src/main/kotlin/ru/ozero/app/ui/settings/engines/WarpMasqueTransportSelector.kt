@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -30,7 +31,7 @@ fun WarpMasqueTransportSelector(
     modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier.testTag("warp_transport"),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("warp_transport"),
     ) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),

@@ -146,7 +146,7 @@ class SharedUiContractTest {
     }
 
     @Test
-    @Config(qualifiers = "en-w360dp-h800dp")
+    @Config(qualifiers = "en-w360dp-h720dp-mdpi")
     fun combinedWarpSettingsScreenAt360Dp() {
         lateinit var view: View
         val warp = mockk<WarpEngineSettingsViewModel>(relaxed = true)
@@ -174,7 +174,10 @@ class SharedUiContractTest {
         rule.onNodeWithTag("warp_transport_apply").assertIsDisplayed().assertIsEnabled()
         rule.onNodeWithTag("warp_transport_masque").performClick().assertIsSelected()
         rule.onNodeWithText("No registered profile").assertIsDisplayed()
-        val bounds = rule.onRoot().fetchSemanticsNode().boundsInRoot
+        val root = rule.onRoot()
+        val viewport = root.getUnclippedBoundsInRoot()
+        assertEquals(720.dp, viewport.bottom - viewport.top)
+        val bounds = root.fetchSemanticsNode().boundsInRoot
         rule.runOnIdle {
             val bitmap = Bitmap.createBitmap(bounds.width.toInt(), bounds.height.toInt(), Bitmap.Config.ARGB_8888)
             try {

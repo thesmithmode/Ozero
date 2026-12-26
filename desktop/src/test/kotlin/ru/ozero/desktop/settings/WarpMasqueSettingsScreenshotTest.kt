@@ -1,9 +1,9 @@
 package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test
 import ru.ozero.app.ui.settings.engines.WarpMasqueChoice
 import ru.ozero.app.ui.settings.engines.WarpMasqueTransportSelector
 import ru.ozero.desktop.DesktopHeader
+import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.saveComparisonScreenshot
@@ -29,38 +30,44 @@ class WarpMasqueSettingsScreenshotTest {
     fun masqueSettingsAt360Dp() = runComposeUiTest {
         setContent {
             OzeroDesktopTheme(languageTag = "en") {
-                Column(Modifier.size(360.dp, 800.dp).testTag("warp_masque_settings_viewport")) {
-                    DesktopHeader("WARP", onBack = {})
-                    WarpMasqueTransportSelector(
-                        selected = WarpMasqueChoice.MASQUE,
-                        warpLabel = "AmneziaWG",
-                        masqueLabel = "MASQUE",
-                        applyLabel = "Apply",
-                        applyVisible = true,
-                        applyEnabled = true,
-                        onSelect = {},
-                        onApply = {},
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    )
-                    DesktopMasqueSettingsScreen(
-                        registered = false,
-                        transport = MasqueTransport.AUTO,
-                        autoEnabled = true,
-                        canClear = false,
-                        active = false,
-                        busy = false,
-                        error = null,
-                        onRegister = {},
-                        onClear = {},
-                        onTransport = {},
-                        onAutoEnabled = {},
-                        modifier = Modifier.weight(1f),
-                    )
+                Surface(
+                    modifier = Modifier.size(360.dp, 720.dp).testTag("warp_masque_settings_viewport"),
+                    color = OzeroDesktopPalette.Bg0,
+                ) {
+                    Column(Modifier.fillMaxSize()) {
+                        DesktopHeader("WARP", onBack = {})
+                        WarpMasqueTransportSelector(
+                            selected = WarpMasqueChoice.MASQUE,
+                            warpLabel = "AmneziaWG",
+                            masqueLabel = "MASQUE",
+                            applyLabel = "Apply",
+                            applyVisible = true,
+                            applyEnabled = true,
+                            onSelect = {},
+                            onApply = {},
+                        )
+                        DesktopMasqueSettingsScreen(
+                            registered = false,
+                            transport = MasqueTransport.AUTO,
+                            autoEnabled = true,
+                            canClear = false,
+                            active = false,
+                            busy = false,
+                            error = null,
+                            onRegister = {},
+                            onClear = {},
+                            onTransport = {},
+                            onAutoEnabled = {},
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         }
         val viewport = onNodeWithTag("warp_masque_settings_viewport").assertIsDisplayed()
-        assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().right - viewport.getUnclippedBoundsInRoot().left)
+        val bounds = viewport.getUnclippedBoundsInRoot()
+        assertEquals(360.dp, bounds.right - bounds.left)
+        assertEquals(720.dp, bounds.bottom - bounds.top)
         onNodeWithTag("warp_transport_masque").assertIsSelected()
         onNodeWithText("No registered profile").assertIsDisplayed()
         saveComparisonScreenshot(viewport, "warp-masque-settings-360.png")

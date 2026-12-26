@@ -1,7 +1,6 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,7 +39,6 @@ internal fun DesktopAppState.AppSettingsWarpTransports(modifier: Modifier) {
                 !desktopBackupBusy,
             onSelect = { showMasque = it == WarpMasqueChoice.MASQUE },
             onApply = { selectManualEngine(target.name) },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         )
         profileSaveError?.let {
             Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp))

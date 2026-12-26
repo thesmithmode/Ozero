@@ -1,15 +1,11 @@
 package ru.ozero.app.ui.settings.engines
 
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.R
@@ -43,7 +39,6 @@ fun WarpMasqueSettingsScreen(
             applyEnabled = true,
             onSelect = { selected = it },
             onApply = { settingsViewModel.onManualEngineSelect(target) },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         )
     }
     if (selected == WarpMasqueChoice.MASQUE) {

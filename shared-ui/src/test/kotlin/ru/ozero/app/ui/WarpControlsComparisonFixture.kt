@@ -1,8 +1,6 @@
 package ru.ozero.app.ui
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -30,7 +28,6 @@ internal fun WarpControlsComparisonFixture(selected: MutableState<WarpMasqueChoi
                     applyEnabled = true,
                     onSelect = { selected.value = it },
                     onApply = {},
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 )
                 WarpEmptyCard("No profile", null) {
                     WarpEmptyActions("Generate", "Import", onGenerate, {})
