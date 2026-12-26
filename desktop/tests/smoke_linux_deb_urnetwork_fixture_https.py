@@ -196,13 +196,16 @@ def require_fixture_packet(condition, reason):
 def safe_peer_error(line):
     prefix = "OZERO_URNETWORK_FIXTURE_PUMP_ERROR="
     reasons = {"sender", "sender_changed", "unexpected_ipv4", "unexpected_ipv6", "unexpected_packet",
-               "reply_before_request", "unexpected_reply", "io_error"}
+               "reply_before_request", "unexpected_reply", "io_error", "no_packet_timeout", "peer_ended"}
     return line.startswith(prefix) and line[len(prefix):] in reasons
 
 
 def wait_peer_line(relay, expected, timeout):
     readable = select.select([relay.stdout], [], [], timeout)[0]
     line = relay.stdout.readline().strip() if readable else ""
+    if not line:
+        reason = "peer_ended" if readable else "no_packet_timeout"
+        print("OZERO_URNETWORK_FIXTURE_PUMP_ERROR=" + reason, flush=True)
     if safe_peer_error(line):
         print(line, flush=True)
     require(line == expected, "Fixture peer did not reach the expected stage")
