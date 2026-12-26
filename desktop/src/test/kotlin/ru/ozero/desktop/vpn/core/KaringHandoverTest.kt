@@ -254,13 +254,15 @@ class KaringHandoverTest {
     }
 
     @Test
-    fun `failed rollback during handover reports failure`() = runBlocking {
+    fun `cancellation after disconnect skips restore`() = runBlocking {
         val routes = ArrayDeque(listOf(setOf(karing), emptySet(), emptySet()))
         var cancelled = false
-        var reported = false
+        val commands = mutableListOf<Boolean>()
+        val restoreResults = mutableListOf<KaringRestoreResult>()
         val handover = KaringHandover(
             snapshot = { routes.removeFirst() },
             send = { connect ->
+                commands += connect
                 cancelled = cancelled || !connect
                 !connect
             },
@@ -269,9 +271,17 @@ class KaringHandoverTest {
         )
         assertEquals(
             DesktopEngineStartOutcome.Cancelled,
-            handover.start(true, true, { cancelled }, { reported = true }) { conflict },
+            handover.start(
+                consent = true,
+                systemVpn = true,
+                isCancelled = { cancelled },
+                onRestoreResult = { restoreResults += it },
+            ) {
+                conflict
+            },
         )
-        assertEquals(false, reported)
+        assertEquals(listOf(KaringRestoreResult.SKIPPED), restoreResults)
+        assertEquals(listOf(false), commands)
     }
 
     @Test

@@ -482,7 +482,8 @@ private fun isMissingSelectedProfile(
     subscriptionState: SingboxSubscriptionState,
 ): Boolean {
     val hasSelection = savedProfileId != null || selection.selectedSubscriptionProfileId != null
-    return !selection.automaticSelected && hasSelection &&
+    return !selection.automaticSelected &&
+        hasSelection &&
         subscriptionState.subscriptions.none { group ->
             group.profiles.any { it.id == selection.selectedSubscriptionProfileId }
         }
