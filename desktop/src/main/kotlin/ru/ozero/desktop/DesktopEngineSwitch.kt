@@ -205,9 +205,10 @@ internal class DesktopEngineSwitch(
             return@synchronized Admission(failure = DesktopEngineStartOutcome.Cancelled)
         }
         val existing = active
-        if (pending != null || existing?.engineId == engineId ||
-            (existing != null && (!allowReplacement || !existing.isStarting))
-        ) {
+        if (pending != null || existing?.engineId == engineId) {
+            return@synchronized Admission(failure = DesktopEngineStartOutcome.Rejected)
+        }
+        if (existing != null && (!allowReplacement || !existing.isStarting)) {
             return@synchronized Admission(failure = DesktopEngineStartOutcome.Rejected)
         }
         if (!attempt.beginStopping()) return@synchronized Admission(failure = DesktopEngineStartOutcome.Cancelled)
