@@ -10,7 +10,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -62,6 +61,12 @@ class DesktopHomeScreenTest {
     private data class UnconfiguredEngineFixture(
         val supported: Boolean = false,
         val selectionAccepted: Boolean = true,
+    )
+
+    private data class GfVpnHomeFixture(
+        val supported: Boolean = true,
+        val onBrowse: (() -> Unit)? = null,
+        val onQuickStart: (suspend () -> Unit)? = null,
     )
 
     @Test
@@ -249,7 +254,7 @@ class DesktopHomeScreenTest {
             home(
                 manualEngineId = DesktopEngineOption.GFVPN.name,
                 selectedEngineAvailable = false,
-                onBrowseGfVpn = { loads++ },
+                gfVpn = GfVpnHomeFixture(onBrowse = { loads++ }),
                 onConnect = { error("Browsing must not start a tunnel") },
             )
         }
@@ -271,16 +276,18 @@ class DesktopHomeScreenTest {
         setContent {
             home(
                 manualEngineId = DesktopEngineOption.GFVPN.name,
-                onBrowseGfVpn = { error("Catalogue browsing is a separate action") },
-                onQuickStartGfVpn = {
-                    loads++
-                    try {
-                        gate.await()
-                        finished++
-                    } finally {
-                        cancelled++
-                    }
-                },
+                gfVpn = GfVpnHomeFixture(
+                    onBrowse = { error("Catalogue browsing is a separate action") },
+                    onQuickStart = {
+                        loads++
+                        try {
+                            gate.await()
+                            finished++
+                        } finally {
+                            cancelled++
+                        }
+                    },
+                ),
             )
         }
         onNodeWithContentDescription("Подключить VPN").performClick()
@@ -308,8 +315,7 @@ class DesktopHomeScreenTest {
             home(
                 manualEngineId = DesktopEngineOption.GFVPN.name,
                 languageTag = "en",
-                onBrowseGfVpn = { browses++ },
-                onQuickStartGfVpn = { starts++ },
+                gfVpn = GfVpnHomeFixture(onBrowse = { browses++ }, onQuickStart = { starts++ }),
             )
         }
         onNodeWithTag("home-gfvpn-catalog").performClick()
@@ -329,7 +335,7 @@ class DesktopHomeScreenTest {
         setContent {
             home(
                 manualEngineId = selected.value,
-                onBrowseGfVpn = { loads++ },
+                gfVpn = GfVpnHomeFixture(onBrowse = { loads++ }),
                 onConnect = { starts++ },
             )
         }
@@ -353,11 +359,13 @@ class DesktopHomeScreenTest {
             if (!showingSettings.value) {
                 home(
                     manualEngineId = DesktopEngineOption.GFVPN.name,
-                    onBrowseGfVpn = {
-                        events += "catalogue"
-                        showingSettings.value = true
-                        published.value = packs
-                    },
+                    gfVpn = GfVpnHomeFixture(
+                        onBrowse = {
+                            events += "catalogue"
+                            showingSettings.value = true
+                            published.value = packs
+                        },
+                    ),
                     onConnect = { error("Home must request consent before setup") },
                 )
             } else {
@@ -419,7 +427,7 @@ class DesktopHomeScreenTest {
                 manualEngineId = DesktopEngineOption.GFVPN.name,
                 selectedEngineAvailable = false,
                 autoConnectAtLaunch = true,
-                onBrowseGfVpn = { loads++ },
+                gfVpn = GfVpnHomeFixture(onBrowse = { loads++ }),
                 onAutoConnect = { starts++ },
             )
         }
@@ -812,7 +820,8 @@ class DesktopHomeScreenTest {
         val events = mutableListOf<String>()
         setContent {
             home(
-                state = DesktopVpnController.State.VERIFIED, manualEngineId = "SINGBOX", gfVpnSupported = false,
+                state = DesktopVpnController.State.VERIFIED, manualEngineId = "SINGBOX",
+                gfVpn = GfVpnHomeFixture(supported = false),
                 onManualEngineSelect = { events += "select:$it" }, onUnavailableEngine = { events += "settings:$it" },
                 onConnect = { events += "connect" }, onDisconnect = { events += "disconnect" },
             )
@@ -1180,10 +1189,8 @@ class DesktopHomeScreenTest {
         onAutoConnect: () -> Unit = {},
         onManualEngineSelect: (String?) -> Unit = {},
         onUnavailableEngine: (String) -> Unit = {},
-        onBrowseGfVpn: (() -> Unit)? = null,
-        onQuickStartGfVpn: (suspend () -> Unit)? = null,
+        gfVpn: GfVpnHomeFixture = GfVpnHomeFixture(),
         languageTag: String = "ru",
-        gfVpnSupported: Boolean = true,
         onConnect: () -> Unit = {},
         onDisconnect: () -> Unit = {},
         onCancelConnect: () -> Unit = {},
@@ -1228,7 +1235,7 @@ class DesktopHomeScreenTest {
                             engineAutoPriority = engineAutoPriority,
                             selectedEngineAvailable = selectedEngineAvailable,
                             selectedEngineSupported = unconfiguredEngineFixture.supported,
-                            gfVpnSupported = gfVpnSupported,
+                            gfVpnSupported = gfVpn.supported,
                         ),
                         autoConnectAtLaunch = autoConnectAtLaunch,
                         showCancelConnect = showCancelConnect,
@@ -1246,8 +1253,8 @@ class DesktopHomeScreenTest {
                         onDisconnect = onDisconnect,
                         onDisconnectOther = onDisconnectOther,
                         onOpenManualEngineSettings = onUnavailableEngine,
-                        onBrowseGfVpn = onBrowseGfVpn,
-                        onQuickStartGfVpn = onQuickStartGfVpn,
+                        onBrowseGfVpn = gfVpn.onBrowse,
+                        onQuickStartGfVpn = gfVpn.onQuickStart,
                     ),
                 )
             }
