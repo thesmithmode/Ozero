@@ -68,9 +68,17 @@ internal class GfVpnSecureHttp(
                 .build()
             val cancellation = UpstreamDnsCancellation()
             val dns = dnsFactory(ipv6Enabled, cancellation)
+            val canRetryPublic = publicSource && headers.isEmpty()
             val requestClient = client.newBuilder()
                 .dns(if (publicSource) publicSourceDns(dns) else dns)
-                .retryOnConnectionFailure(publicSource && headers.isEmpty())
+                .retryOnConnectionFailure(canRetryPublic)
+                .apply {
+                    if (canRetryPublic) {
+                        val remainingMillis = TimeUnit.NANOSECONDS.toMillis(remainingNanos(startedAtNanos))
+                        val connectBudget = minOf(MAX_PUBLIC_CONNECT_MILLIS, (remainingMillis / 2).coerceAtLeast(1))
+                        connectTimeout(connectBudget, TimeUnit.MILLISECONDS)
+                    }
+                }
                 .build()
             val response = execute(requestClient.newCall(request), cancellation, startedAtNanos)
             if (response.code in REDIRECT_CODES) {
@@ -211,6 +219,7 @@ internal class GfVpnSecureHttp(
 
     private companion object {
         const val MAX_REDIRECTS = 20
+        const val MAX_PUBLIC_CONNECT_MILLIS = 3_000L
         val REDIRECT_CODES = setOf(300, 301, 302, 303, 307, 308)
     }
 }

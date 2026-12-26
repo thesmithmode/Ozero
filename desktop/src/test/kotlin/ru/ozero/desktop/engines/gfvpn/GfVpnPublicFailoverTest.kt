@@ -6,6 +6,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketAddress
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.time.Duration
 import javax.net.SocketFactory
@@ -30,7 +31,8 @@ internal class GfVpnPublicFailoverTest {
         for ((url, headers, expectedAttempts) in cases) {
             val attempted = mutableListOf<String>()
             val resolved = mutableListOf<String>()
-            val factory = RefusingSocketFactory(attempted)
+            val timeouts = mutableListOf<Int>()
+            val factory = RefusingSocketFactory(attempted, timeouts)
             val transport = GfVpnSecureHttp(Duration.ofSeconds(5), 100, socketFactory = factory) { _, _ ->
                 object : Dns {
                     override fun lookup(hostname: String): List<InetAddress> {
@@ -45,6 +47,11 @@ internal class GfVpnPublicFailoverTest {
             assertThrows(IOException::class.java) { transport.get(URI(url), headers, false) }
             assertEquals(expectedAttempts, attempted.size)
             assertEquals(listOf("8.8.8.8", "1.1.1.1").take(expectedAttempts), attempted)
+            if (expectedAttempts == 2) {
+                assertTrue(timeouts.all { it in 1..2_500 })
+            } else {
+                assertEquals(listOf(5_000), timeouts)
+            }
             assertEquals(listOf(URI(url).host.lowercase()), resolved)
         }
     }
@@ -80,12 +87,19 @@ internal class GfVpnPublicFailoverTest {
         }
     }
 
-    private class RefusingSocketFactory(private val attempted: MutableList<String>) : SocketFactory() {
+    private class RefusingSocketFactory(
+        private val attempted: MutableList<String>,
+        private val timeouts: MutableList<Int>,
+    ) : SocketFactory() {
         override fun createSocket(): Socket = object : Socket() {
             override fun connect(endpoint: SocketAddress?, timeout: Int) {
                 val target = endpoint as InetSocketAddress
                 attempted += target.address.hostAddress
+                timeouts += timeout
                 assertEquals(443, target.port)
+                if (attempted.size == 1) {
+                    throw SocketTimeoutException("synthetic timeout")
+                }
                 throw ConnectException("synthetic refusal")
             }
         }
