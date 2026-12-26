@@ -161,7 +161,7 @@ class HelperTgwssSocksConnectionTest(unittest.TestCase):
 
         unsupported = mock.Mock()
         unsupported.recv.return_value = b"\x05\x01\x00\x03"
-        with self.assertRaisesRegex(helper.HelperError, "requires a Telegram IP"):
+        with self.assertRaisesRegex(helper.HelperError, "WARP relay SOCKS requires a numeric IP address"):
             helper.tgwss_socks_destination(unsupported)
 
 
