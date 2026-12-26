@@ -462,11 +462,12 @@ def kill_exact_child(namespace, uid, launcher):
     print("OZERO_FPTN_LAB_EXACT_CHILD_SIGKILL", flush=True)
 
 
-def run_installed(client, peer, launcher, user, runtime_environment):
+def run_installed(client, peer, launcher, user, runtime_environment, https_probe=None):
+    extra_environment = ["OZERO_INSTALLED_FPTN_HTTPS_LAB=1"] if https_probe is not None else []
     process = subprocess.Popen(
         [*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--", "/usr/bin/env",
          "HOME=" + user.pw_dir, *runtime_environment, "OZERO_INSTALLED_POLICY_LAB=1", "OZERO_INSTALLED_POLICY_FPTN=1",
-         "/usr/bin/xvfb-run", "-a", launcher, "--linux-installed-vpn-smoke"],
+         *extra_environment, "/usr/bin/xvfb-run", "-a", launcher, "--linux-installed-vpn-smoke"],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
     lines = queue.Queue()
@@ -479,6 +480,7 @@ def run_installed(client, peer, launcher, user, runtime_environment):
     observed = []
     killed = False
     proofs = 0
+    https_done = False
     try:
         while time.monotonic() < deadline:
             line = lines.get(timeout=max(0.1, deadline - time.monotonic()))
@@ -507,6 +509,9 @@ def run_installed(client, peer, launcher, user, runtime_environment):
                 except Exception:
                     print(f"OZERO_FPTN_CYCLE_{proofs}_PEER_TCP_BASELINE=UNAVAILABLE", flush=True)
                 verify_unprivileged_native_tun(client, user, launcher, proofs)
+            if line == "OZERO_INSTALLED_FPTN_POLICY_TRAFFIC_OK" and https_probe is not None and not https_done:
+                https_probe()
+                https_done = True
             if line == "OZERO_INSTALLED_FPTN_KILL_READY":
                 require(not killed, "Duplicate FPTN native loss stage")
                 kill_exact_child(client, user.pw_uid, launcher)
@@ -528,12 +533,13 @@ def run_installed(client, peer, launcher, user, runtime_environment):
         require(observed.count(marker) == count, "Missing installed FPTN proof: " + marker)
     verify_cycle_stages(observed)
     require(killed and proofs == 2, "Installed FPTN native ownership or interruption proof is incomplete")
+    require(https_probe is None or https_done, "Missing FPTN HTTPS probe")
     addresses = [str(ipaddress.IPv4Address(line.split("=", 1)[1])) for line in observed
                  if line.startswith("OZERO_INSTALLED_FPTN_EGRESS_V4=")]
     require(addresses == ["10.0.0.1", "10.0.0.1"], "Missing independent FPTN TUN addresses")
 
 
-def exercise(uid, launcher, server, passwd):
+def exercise(uid, launcher, server, passwd, prepare_https=None):
     user = pwd.getpwuid(uid)
     client, peer = lab.create_pair()
     # 192.0.2.1 through .3 are reserved native Bridge return addresses. Keep
@@ -558,8 +564,9 @@ def exercise(uid, launcher, server, passwd):
         markers = start_markers(stack, peer, user)
         policy.wait_ipv6_ready(client)
         baseline = lab.deb.network_policy_state(client)
+        https_probe = prepare_https(uid, client, peer, stack) if prepare_https is not None else None
         try:
-            run_installed(client, peer, launcher, user, runtime_environment)
+            run_installed(client, peer, launcher, user, runtime_environment, https_probe)
         except Exception:
             failed_peer_evidence(peer, markers)
             raise
@@ -575,6 +582,8 @@ def exercise(uid, launcher, server, passwd):
         policy.verify_native_workspaces_retired()
         lab.deb.assert_interface_absent(client, "ozero-fptn")
         require(lab.deb.network_policy_state(client) == baseline, "Client routing was not restored")
+        if https_probe is not None:
+            https_probe.finish()
         upstream.terminate()
         require(upstream.wait(timeout=25) == 0, "Independent FPTN peer did not stop cleanly")
         require(native.ip(peer, "link", "show", "dev", "fptn0", check=False).returncode != 0,

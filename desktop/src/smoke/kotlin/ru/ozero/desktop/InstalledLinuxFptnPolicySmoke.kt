@@ -155,6 +155,10 @@ internal object InstalledLinuxFptnPolicySmoke {
             }
             println("${stage}_FAKEIP_HTTP_OK")
             println("OZERO_INSTALLED_FPTN_POLICY_TRAFFIC_OK")
+            if (!terminating) {
+                System.out.flush()
+                awaitInstalledHttpsProbe("OZERO_INSTALLED_FPTN_HTTPS_LAB", "fptn-https-control", "FPTN")
+            }
             if (terminating) verifyTargetLoss(dependencies, runtime, httpPort)
         }
         check(connection.snapshot().state == DesktopVpnController.State.STOPPED)

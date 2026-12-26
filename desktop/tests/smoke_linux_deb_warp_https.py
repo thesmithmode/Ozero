@@ -38,7 +38,10 @@ def bridge(left, right):
     deadline = time.monotonic() + 25
     remaining = 256 * 1024
     while True:
-        ready = select.select([left, right], [], [], max(0, deadline - time.monotonic()))[0]
+        # TLS may already hold decrypted bytes although its socket is no longer readable.
+        ready = [stream for stream in (left, right) if isinstance(stream, ssl.SSLSocket) and stream.pending()]
+        if not ready:
+            ready = select.select([left, right], [], [], max(0, deadline - time.monotonic()))[0]
         require(ready and time.monotonic() < deadline, "HTTPS relay timed out")
         for source in ready:
             try:

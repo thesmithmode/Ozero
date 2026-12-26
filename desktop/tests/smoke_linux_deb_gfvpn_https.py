@@ -61,16 +61,16 @@ def serve(descriptor, uid):
         print('relayed', flush=True)
 
 
-def direct_blocked():
+def direct_blocked(address=policy.GF_DEST):
     # nftables on the peer drops direct lab0 -> lab1 traffic independently
     # of the relay's response. This assertion also covers accidental bypass.
     with socket.socket() as connection:
         connection.settimeout(2)
-        require(connection.connect_ex((policy.GF_DEST, 443)) != 0, 'Direct HTTPS was reachable')
+        require(connection.connect_ex((address, 443)) != 0, 'Direct HTTPS was reachable')
 
 
-def client_https():
-    https.check_https(policy.GF_DEST)
+def client_https(address=policy.GF_DEST):
+    https.check_https(address)
 
 
 def dropped_packets(peer):
@@ -91,8 +91,8 @@ def assert_direct_blocked(client, peer, user):
     require(dropped_packets(peer) > before, 'Direct path did not hit the bypass drop rule')
 
 
-def client_command(client, user, action):
-    return [*lab.netns(client), '/usr/sbin/runuser', '-u', user, '--', *worker(action)]
+def client_command(client, user, action, *arguments):
+    return [*lab.netns(client), '/usr/sbin/runuser', '-u', user, '--', *worker(action, *arguments)]
 
 
 def wait_ready(path, process):
