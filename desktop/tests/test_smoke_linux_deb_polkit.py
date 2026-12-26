@@ -290,6 +290,38 @@ class PolkitFixtureTest(unittest.TestCase):
         command.assert_called_once()
         sleep.assert_not_called()
 
+    def test_auxiliary_retirement_requires_both_fixture_uid_and_namespace_and_uses_pidfd(self):
+        net = SimpleNamespace(st_dev=2, st_ino=42)
+        unrelated = SimpleNamespace(st_dev=2, st_ino=43)
+        owned = ("desktop", 1, (1234,) * 4)
+        other = ("desktop", 1, (1234, 1234, 0, 1234))
+        with patch.object(lab.os, "stat", side_effect=[net, net, unrelated]), \
+             patch.object(lab.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout="5 6 7 8")), \
+             patch.object(lab.os, "pidfd_open", side_effect=[55, 56, 57, ProcessLookupError()]), \
+             patch.object(lab, "process_identity", side_effect=[owned, other, owned]), \
+             patch.object(lab.os, "close") as close, patch.object(lab.signal, "pidfd_send_signal") as send, \
+             patch.object(lab, "stage"):
+            lab.retire_fixture_processes("ozero-polkit-0123456789", 1234)
+            self.assertEqual([call(55), call(56), call(57)], close.call_args_list)
+            send.assert_called_once_with(55, lab.signal.SIGTERM)
+        for namespace, uid in (("other", 1234), ("ozero-polkit-0123456789", 0)):
+            with self.assertRaises(lab.FixtureAccountCleanupError):
+                lab.retire_fixture_processes(namespace, uid)
+
+    def test_fixture_cleans_only_the_exact_grant_even_when_a_process_already_exited(self):
+        account = SimpleNamespace(pw_uid=1234)
+        namespace = "ozero-polkit-0123456789"
+        with patch.object(lab, "synthetic_account", return_value=account), \
+             patch.object(lab.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run, \
+             patch.object(lab.Path, "exists", side_effect=[True, True, False, False]), \
+             patch.object(lab, "retire_fixture_processes") as retire_processes, \
+             patch.object(lab, "retire_fixture_account") as retire, patch.object(lab, "stage") as stage:
+            lab.cleanup_account("synthetic", "service", "login", lab.Path("/fixture/home"), 1234, (namespace, 1234))
+            retire_processes.assert_called_once_with(namespace, 1234)
+            self.assertEqual([lab.HELPER, "revoke-authorization", "1234"], run.call_args.args[0])
+            retire.assert_called_once()
+            stage.assert_any_call("OZERO_POLKIT_FIXTURE_GRANTS_RETIRED")
+
     def test_final_account_retirement_attempted_after_unit_stop_timeout(self):
         account = SimpleNamespace(pw_uid=1234)
         with patch.object(lab, "synthetic_account", return_value=account), \

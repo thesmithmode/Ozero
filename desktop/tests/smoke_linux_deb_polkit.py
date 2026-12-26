@@ -8,6 +8,7 @@ installed VPN lifecycle with its real packaged authentication agent, never sudo.
 import contextlib
 import ctypes
 import grp
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,7 @@ import pwd
 import re
 import secrets
 import select
+import signal
 import socket
 import stat
 import shutil
@@ -24,6 +26,7 @@ import tempfile
 import time
 
 AGENT = "/usr/libexec/ozero/ozero-auth-agent"
+HELPER = "/usr/libexec/ozero/ozero-net-helper"
 READY = "OZERO_POLKIT_TEST_ACTIVE_SESSION_READY"
 MENU_READY = "OZERO_POLKIT_ACTUAL_SEAT_MENU_OK"
 AUTH_READY = "OZERO_POLKIT_ACTIVE_SESSION_AUTHENTICATED_REAL_PAM_OK"
@@ -405,7 +408,7 @@ def verify_broker_frames(data):
 def verify_saved_authorization():
     # Polkit watches rules.d asynchronously. A probe must never supply a
     # password, trigger a terminal agent, or leave a rejected challenge open.
-    command = ["/usr/bin/pkexec", "--disable-internal-agent", "/usr/libexec/ozero/ozero-net-helper", "session"]
+    command = ["/usr/bin/pkexec", "--disable-internal-agent", HELPER, "session"]
     deadline = time.monotonic() + 8
     while True:
         result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -415,6 +418,7 @@ def verify_saved_authorization():
             stage("OZERO_POLKIT_SAVED_AUTHORIZATION_VERIFIED")
             return
         if result.returncode != 127 or result.stdout or time.monotonic() >= deadline:
+            stage("OZERO_POLKIT_SAVED_AUTHORIZATION_EXIT=" + str(result.returncode))
             raise RuntimeError("Saved authorization did not reopen an unattended broker")
         time.sleep(.25)
 
@@ -721,7 +725,43 @@ def retire_fixture_account(user, home, expected_gid, account):
         time.sleep(.25)
 
 
-def cleanup_account(user, service_unit, login_unit, home, expected_gid):
+def fixture_grants(user, uid):
+    key = hashlib.sha256(user.encode("ascii")).hexdigest()
+    return (
+        Path(f"/etc/polkit-1/rules.d/49-ozero-vpn-{uid}.rules"),
+        Path(f"/etc/polkit-1/localauthority/50-local.d/49-ozero-vpn-{key}.pkla"),
+    )
+
+
+def retire_fixture_processes(namespace, uid):
+    # A PAM session can leave auxiliary desktop processes outside the
+    # transient unit. Require both the disposable UID and network namespace,
+    # and hold a pidfd across ownership checks to exclude PID reuse.
+    if uid <= 0 or not re.fullmatch(r"ozero-polkit-[0-9a-f]{10}", namespace):
+        raise FixtureAccountCleanupError("INVALID_FIXTURE")
+    expected = os.stat("/run/netns/" + namespace)
+    result = subprocess.run(["ip", "netns", "pids", namespace], capture_output=True, text=True, timeout=5)
+    if result.returncode:
+        raise FixtureAccountCleanupError("NAMESPACE_LOOKUP_FAILED")
+    for raw in result.stdout.split():
+        if not raw.isdecimal() or int(raw) <= 1:
+            raise FixtureAccountCleanupError("INVALID_NAMESPACE_PID")
+        pid = int(raw)
+        try:
+            fd = os.pidfd_open(pid)
+            try:
+                _, _, owners = process_identity(pid)
+                if owners != (uid,) * 4 or not os.path.samestat(expected, os.stat(f"/proc/{pid}/ns/net")):
+                    continue
+                signal.pidfd_send_signal(fd, signal.SIGTERM)
+                stage("OZERO_POLKIT_FIXTURE_AUXILIARY_TERMINATED")
+            finally:
+                os.close(fd)
+        except (ProcessLookupError, FileNotFoundError):
+            continue
+
+
+def cleanup_account(user, service_unit, login_unit, home, expected_gid, fixture=None):
     failures = []
     account = synthetic_account(user, home, expected_gid)
     if account is None:
@@ -738,6 +778,28 @@ def cleanup_account(user, service_unit, login_unit, home, expected_gid):
             failures.append(name + "_TIMEOUT")
         except OSError:
             failures.append(name + "_EXEC_FAILED")
+    if fixture is not None:
+        namespace, uid = fixture
+        if uid != account.pw_uid:
+            raise FixtureAccountCleanupError("ACCOUNT_IDENTITY_CHANGED")
+        try:
+            retire_fixture_processes(namespace, uid)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired):
+            failures.append("AUXILIARY_RETIREMENT_FAILED")
+        try:
+            modern, legacy = fixture_grants(user, uid)
+            if modern.exists():
+                stage("OZERO_POLKIT_SAVED_RULE_PRESENT")
+            if legacy.exists():
+                stage("OZERO_POLKIT_SAVED_PKLA_PRESENT")
+            result = subprocess.run([HELPER, "revoke-authorization", str(uid)], env={"PATH": "/usr/bin:/bin"},
+                                    timeout=10, stdin=subprocess.DEVNULL, capture_output=True)
+            if result.returncode or modern.exists() or legacy.exists():
+                failures.append("GRANT_RETIREMENT_FAILED")
+            else:
+                stage("OZERO_POLKIT_FIXTURE_GRANTS_RETIRED")
+        except (OSError, subprocess.TimeoutExpired):
+            failures.append("GRANT_RETIREMENT_FAILED")
     try:
         retire_fixture_account(user, home, expected_gid, account)
     except FixtureAccountCleanupError as failure:
@@ -811,6 +873,7 @@ def installed_fixture(launcher, menu_script):
         target_sysfs.mkdir(mode=0o755)
         if synthetic_account(user, home, expected_gid) is not None:
             raise RuntimeError("Unexpected preexisting synthetic account name")
+        fixture = None
         try:
             run(["ip", "netns", "add", namespace])
             run(["ip", "-n", namespace, "link", "set", "lo", "up"])
@@ -825,6 +888,9 @@ def installed_fixture(launcher, menu_script):
             account = synthetic_account(user, home, expected_gid)
             if account is None:
                 raise RuntimeError("Account creation did not create the exact synthetic row")
+            if any(os.path.lexists(path) for path in fixture_grants(user, account.pw_uid)):
+                raise RuntimeError("Refusing to reuse an existing authorization")
+            fixture = (namespace, account.pw_uid)
             os.chown(home, account.pw_uid, account.pw_gid)
             print("OZERO_POLKIT_FIXTURE_ACCOUNT_READY", flush=True)
             password = secrets.token_urlsafe(24)
@@ -878,7 +944,7 @@ def installed_fixture(launcher, menu_script):
                         relay_markers(login_log)
         finally:
             try:
-                cleanup_account(user, service_unit, login_unit, home, expected_gid)
+                cleanup_account(user, service_unit, login_unit, home, expected_gid, fixture)
             finally:
                 try:
                     # Retire only our temporary mount, after the units with
