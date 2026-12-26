@@ -39,14 +39,17 @@ internal object WindowsPolicySocksSocketOwnership {
     }
 
     fun isOwned(socket: Socket, expectedServerPid: Long): Boolean {
-        if (!System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) return false
-        if (expectedServerPid <= 0 || !ProcessHandle.of(expectedServerPid).map { it.isAlive }.orElse(false)) {
-            return false
-        }
         if (!socket.isConnected || socket.isClosed || socket.inetAddress?.isLoopbackAddress != true) return false
-        val clientPid = ProcessHandle.current().pid()
-        val clientPort = socket.localPort
-        val serverPort = socket.port
+        return isOwnedPair(socket.localPort, ProcessHandle.current().pid(), socket.port, expectedServerPid)
+    }
+
+    /** Verifies reciprocal established loopback rows for two specific live processes. */
+    internal fun isOwnedPair(clientPort: Int, clientPid: Long, serverPort: Int, expectedServerPid: Long): Boolean {
+        if (!System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) return false
+        if (clientPid <= 0 || expectedServerPid <= 0) return false
+        if (!ProcessHandle.of(clientPid).map { it.isAlive }.orElse(false) ||
+            !ProcessHandle.of(expectedServerPid).map { it.isAlive }.orElse(false)
+        ) return false
         if (clientPort !in 1..65_535 || serverPort !in 1..65_535) return false
         val connections = readConnections() ?: return false
         val loopback = LOOPBACK_ADDRESS

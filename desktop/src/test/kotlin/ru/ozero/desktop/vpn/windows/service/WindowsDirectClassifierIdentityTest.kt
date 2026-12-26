@@ -1,0 +1,68 @@
+package ru.ozero.desktop.vpn.windows.service
+
+import java.nio.file.Path
+import java.time.Instant
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class WindowsDirectClassifierIdentityTest {
+    private val caller = WindowsPipeCaller("S-1-5-21-10", 1, 111, true)
+    private val facts = WindowsDirectProcessFacts(111, Instant.parse("2026-01-01T00:00:00Z"), Path.of("sing-box.exe"))
+
+    @Test
+    fun `only exact owner child and reciprocal established socket are admitted`() {
+        var observed = facts
+        var matchingSocket = true
+        val identity = WindowsDirectClassifierIdentity(
+            inspect = { if (it == 222L) observed else null },
+            isPinnedImage = { it == facts.executable },
+            ownsPair = { uiPort, uiPid, childPort, childPid ->
+                matchingSocket && uiPort == 10001 && uiPid == 111L && childPort == 10002 && childPid == 222L
+            },
+        )
+        val ticket = identity.register(caller, 222)
+        assertTrue(ticket.authorize(caller, 10001, 10002))
+        assertFalse(ticket.authorize(caller.copy(processId = 112), 10001, 10002))
+        assertFalse(ticket.authorize(caller, 0, 10002))
+        matchingSocket = false
+        assertFalse(ticket.authorize(caller, 10001, 10002))
+        matchingSocket = true
+        observed = facts.copy(started = facts.started.plusMillis(1))
+        assertFalse(ticket.authorize(caller, 10001, 10002))
+    }
+
+    @Test
+    fun `untrusted parent image or process replacement is rejected during registration`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            WindowsDirectClassifierIdentity(inspect = { facts.copy(parentPid = 999) }, isPinnedImage = { true })
+                .register(caller, 222)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WindowsDirectClassifierIdentity(inspect = { facts }, isPinnedImage = { false }).register(caller, 222)
+        }
+        var inspections = 0
+        assertThrows(IllegalArgumentException::class.java) {
+            WindowsDirectClassifierIdentity(
+                inspect = { if (inspections++ == 0) facts else facts.copy(started = facts.started.plusMillis(1)) },
+                isPinnedImage = { true },
+            ).register(caller, 222)
+        }
+    }
+
+    @Test
+    fun `process replaced during socket ownership check is rejected`() {
+        var observed = facts
+        val identity = WindowsDirectClassifierIdentity(
+            inspect = { observed },
+            isPinnedImage = { true },
+            ownsPair = { _, _, _, _ ->
+                observed = facts.copy(started = facts.started.plusMillis(1))
+                true
+            },
+        )
+        val ticket = identity.register(caller, 222)
+        assertFalse(ticket.authorize(caller, 10001, 10002))
+    }
+}

@@ -27,6 +27,16 @@ class WindowsPolicyHevBridgeTest {
             Socket().use { socket ->
                 socket.connect(InetSocketAddress(InetAddress.getByName("127.0.0.1"), listener.localPort))
                 assertTrue(WindowsPolicySocksSocketOwnership.isOwned(socket, ProcessHandle.current().pid()))
+                assertTrue(
+                    WindowsPolicySocksSocketOwnership.isOwnedPair(
+                        socket.localPort, ProcessHandle.current().pid(), socket.port, ProcessHandle.current().pid(),
+                    ),
+                )
+                assertFalse(
+                    WindowsPolicySocksSocketOwnership.isOwnedPair(
+                        socket.localPort, ProcessHandle.current().pid(), socket.port, 0,
+                    ),
+                )
             }
             server.join(2_000)
             assertFalse(server.isAlive)
