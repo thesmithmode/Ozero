@@ -14,7 +14,10 @@ import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopOptions
 import ru.ozero.desktop.engines.gfvpn.GfVpnPublicSource
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 
-private const val QUICK_PACK_LIMIT = 3
+internal const val QUICK_PACK_LIMIT = 3
+
+internal fun selectGfVpnQuickPacks(packs: List<GfVpnCyberportalPack>): List<GfVpnCyberportalPack> =
+    packs.shuffled().take(QUICK_PACK_LIMIT)
 
 internal fun GfVpnV2Settings.allowsQuickStart(): Boolean =
     selection in GfVpnDesktopOptions.SERVER_MODES &&
@@ -48,7 +51,7 @@ internal fun GfVpnQuickStartOffer(
     russian: Boolean,
     onStart: (List<GfVpnCyberportalPack>) -> Unit,
 ) {
-    val chosen = remember(packs) { packs.shuffled().take(QUICK_PACK_LIMIT) }
+    val chosen = remember(packs) { selectGfVpnQuickPacks(packs) }
     val ids = chosen.joinToString { it.id }
     Column {
         Text(

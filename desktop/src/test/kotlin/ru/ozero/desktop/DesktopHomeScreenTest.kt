@@ -24,6 +24,7 @@ import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -256,6 +257,63 @@ class DesktopHomeScreenTest {
         onNodeWithTag("gfvpn-cyberportal-consent-confirm").performClick()
         waitForIdle()
         assertEquals(1, loads)
+    }
+
+    @Test
+    fun `home quick consent starts only after a click and loading remains cancellable`() = runComposeUiTest {
+        val gate = CompletableDeferred<Unit>()
+        var loads = 0
+        var finished = 0
+        var cancelled = 0
+        setContent {
+            home(
+                manualEngineId = DesktopEngineOption.GFVPN.name,
+                onBrowseGfVpn = { error("Catalogue browsing is a separate action") },
+                onQuickStartGfVpn = {
+                    loads++
+                    try {
+                        gate.await()
+                        finished++
+                    } finally {
+                        cancelled++
+                    }
+                },
+            )
+        }
+        onNodeWithContentDescription("Подключить VPN").performClick()
+        onNodeWithText("сохранит их подписки", substring = true).assertIsDisplayed()
+        assertEquals(0, loads)
+        onNodeWithTag("gfvpn-cyberportal-consent-quick-start").performClick()
+        onNodeWithText("Загрузка каталога…").assertIsDisplayed()
+        onNodeWithTag("gfvpn-cyberportal-consent-quick-start").assertIsNotEnabled()
+        onNodeWithTag("gfvpn-cyberportal-consent-cancel").performClick()
+        waitForIdle()
+        gate.complete(Unit)
+        waitForIdle()
+        assertEquals(1, loads)
+        assertEquals(1, cancelled)
+        assertEquals(0, finished)
+    }
+
+    @Test
+    fun `english home consent describes the quick start and keeps catalogue browsing`() = runComposeUiTest {
+        var starts = 0
+        var browses = 0
+        setContent {
+            home(
+                manualEngineId = DesktopEngineOption.GFVPN.name,
+                languageTag = "en",
+                onBrowseGfVpn = { browses++ },
+                onQuickStartGfVpn = { starts++ },
+            )
+        }
+        onNodeWithTag("home-gfvpn-catalog").performClick()
+        onNodeWithText("selects up to three packs", substring = true).assertIsDisplayed()
+        onNodeWithText("Load catalogue").assertIsEnabled()
+        onNodeWithText("Load and connect").assertIsEnabled().performClick()
+        waitForIdle()
+        assertEquals(1, starts)
+        assertEquals(0, browses)
     }
 
     @Test
@@ -1118,6 +1176,8 @@ class DesktopHomeScreenTest {
         onManualEngineSelect: (String?) -> Unit = {},
         onUnavailableEngine: (String) -> Unit = {},
         onBrowseGfVpn: (() -> Unit)? = null,
+        onQuickStartGfVpn: (suspend () -> Unit)? = null,
+        languageTag: String = "ru",
         gfVpnSupported: Boolean = true,
         onConnect: () -> Unit = {},
         onDisconnect: () -> Unit = {},
@@ -1125,7 +1185,7 @@ class DesktopHomeScreenTest {
         onDisconnectOther: () -> Unit = {},
     ) {
         Box(Modifier.size(if (compact) 340.dp else 460.dp, 800.dp)) {
-            OzeroDesktopTheme {
+            OzeroDesktopTheme(languageTag = languageTag) {
                 startupAndHome(
                     model = DesktopHomePageModel(
                         profileError = profileError,
@@ -1182,6 +1242,7 @@ class DesktopHomeScreenTest {
                         onDisconnectOther = onDisconnectOther,
                         onOpenManualEngineSettings = onUnavailableEngine,
                         onBrowseGfVpn = onBrowseGfVpn,
+                        onQuickStartGfVpn = onQuickStartGfVpn,
                     ),
                 )
             }

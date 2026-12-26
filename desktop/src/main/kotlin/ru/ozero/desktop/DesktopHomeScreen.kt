@@ -64,7 +64,6 @@ import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DesktopLiveTrafficCard
 import ru.ozero.desktop.settings.desktopString
-import ru.ozero.desktop.settings.GfVpnCyberportalConsentDialog
 import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
@@ -83,19 +82,16 @@ internal fun HomePage(
         model.controls.manualEngineId == DesktopEngineOption.GFVPN.name &&
             model.powerAction() == DesktopPowerAction.START
     }
-    var askCatalog by remember(browse != null) { mutableStateOf(false) }
+    var askCatalog by remember { mutableStateOf(false) }
     val russian = LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)
-    if (browse != null && askCatalog) {
-        GfVpnCyberportalConsentDialog(
-            russian = russian,
-            loading = false,
-            onDismiss = { askCatalog = false },
-            onConfirm = {
-                askCatalog = false
-                browse()
-            },
-        )
-    }
+    GfVpnHomeConsent(
+        visible = askCatalog,
+        engineId = model.controls.manualEngineId,
+        browse = browse,
+        quickStart = actions.onQuickStartGfVpn,
+        russian = russian,
+        onDismiss = { askCatalog = false },
+    )
     val onConnectAttempt = {
         if (browse != null) askCatalog = true else actions.onConnect()
     }
@@ -400,6 +396,7 @@ internal class DesktopHomePageActions(
     val onAutoConnect: () -> Unit = {},
     val onRefreshIp: () -> Unit = {},
     val onBrowseGfVpn: (() -> Unit)? = null,
+    val onQuickStartGfVpn: (suspend () -> Unit)? = null,
 )
 
 @Composable

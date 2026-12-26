@@ -145,13 +145,18 @@ internal class DesktopAppState(
     val routingBackupBoundary = run { DesktopRoutingBackupBoundary(routingPolicyStore) }
     var onboarding by run { mutableStateOf(initialOnboarding) }
     val preferencesStore = run { DesktopPreferencesStore() }
-    var userPreferences by run {
-        mutableStateOf(
-            runCatching {
-                if (initialOnboarding) preferencesStore.load() else preferencesStore.loadMigratingLegacySetup()
-            }.getOrDefault(DesktopUserPreferences()),
-        )
-    }
+    val gfVpnHomeInputRevision = AtomicLong()
+    private val userPreferencesState = mutableStateOf(
+        runCatching {
+            if (initialOnboarding) preferencesStore.load() else preferencesStore.loadMigratingLegacySetup()
+        }.getOrDefault(DesktopUserPreferences()),
+    )
+    var userPreferences: DesktopUserPreferences
+        get() = userPreferencesState.value
+        set(value) {
+            if (userPreferencesState.value != value) gfVpnHomeInputRevision.incrementAndGet()
+            userPreferencesState.value = value
+        }
     var settingsDestination by navigationState.settingsDestinationState
     val singboxProfileStore = DesktopSingboxProfileStore()
     val singboxAutomaticCatalog = DesktopSingboxAutomaticCatalog()
@@ -239,9 +244,13 @@ internal class DesktopAppState(
     val gfVpnSettingsStore = run { DesktopGfVpnSettingsStore() }
     val gfVpnController = run { gfVpnControllerFactory(gfVpnSettingsStore) }
     val loadedGfVpnSettings = run { gfVpnController.load() }
-    var gfVpnSettings by run {
-        mutableStateOf(loadedGfVpnSettings.getOrDefault(GfVpnV2Settings()))
-    }
+    private val gfVpnSettingsState = mutableStateOf(loadedGfVpnSettings.getOrDefault(GfVpnV2Settings()))
+    var gfVpnSettings: GfVpnV2Settings
+        get() = gfVpnSettingsState.value
+        set(value) {
+            if (gfVpnSettingsState.value != value) gfVpnHomeInputRevision.incrementAndGet()
+            gfVpnSettingsState.value = value
+        }
     val gfVpnStartGeneration = AtomicLong()
     var gfVpnPreHandoverRefresh: GfVpnRefreshResult? = null
     var gfVpnStartInputs: GfVpnAttemptInputs? = null

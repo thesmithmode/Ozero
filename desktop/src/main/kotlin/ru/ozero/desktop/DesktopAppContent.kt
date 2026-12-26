@@ -299,16 +299,21 @@ private fun DesktopAppState.homePageActions(access: DesktopHomeAccess) = Desktop
     } else {
         null
     },
+    onQuickStartGfVpn = if (canBrowseEmptyGfVpn()) {
+        { quickStartGfVpnFromHome(access) }
+    } else {
+        null
+    },
 )
 
-private fun DesktopAppState.canBrowseEmptyGfVpn(): Boolean {
+internal fun DesktopAppState.canBrowseEmptyGfVpn(): Boolean {
     if (userPreferences.manualEngineId != DesktopEngineOption.GFVPN.name || desktopBackupRestoring) return false
     if (gfVpnBusy || gfVpnOperationPending || gfVpnAutoRefreshPending) return false
     if (!gfVpnController.supported || !loadedGfVpnSettings.isSuccess) return false
     return gfVpnSettings.allowsQuickStart() && !hasGfVpnStartInput(gfVpnSettings, gfVpnNodes)
 }
 
-private fun DesktopAppState.mayBrowseGfVpnFromHome(access: DesktopHomeAccess): Boolean =
+internal fun DesktopAppState.mayBrowseGfVpnFromHome(access: DesktopHomeAccess): Boolean =
     canBrowseEmptyGfVpn() &&
         navigationState.selectedTabState.value == DesktopTab.Home &&
         homeModel(access, null).powerAction() == DesktopPowerAction.START
