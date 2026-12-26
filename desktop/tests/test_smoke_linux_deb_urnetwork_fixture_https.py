@@ -17,6 +17,13 @@ def ipv4(source="10.88.0.2", destination="203.0.113.20"):
 
 
 class UrnetworkFixtureHttpsTest(unittest.TestCase):
+    def test_helper_location_is_strictly_allowlisted(self):
+        safe = smoke["safe_helper_location"]
+        self.assertTrue(safe("validate_singbox_parent_lease:123"))
+        self.assertTrue(safe("unavailable"))
+        for value in ("secret:123", "run_ip:0", "run_ip:100001", "run_ip:1:extra", "run_ip:１"):
+            self.assertFalse(safe(value))
+
     def test_fixture_accepts_only_complete_packets_for_the_expected_direction(self):
         matches = smoke["packet_matches"]
         packet = ipv4()

@@ -20,6 +20,7 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopRuntimeSession
 import ru.ozero.desktop.engines.urnetwork.UrnetworkPacketBatchCodec
 import ru.ozero.desktop.engines.urnetwork.UrnetworkPacketBatchPort
 import ru.ozero.desktop.engines.urnetwork.UrnetworkPacketTunnelBridge
+import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
@@ -76,6 +77,7 @@ internal object InstalledLinuxUrnetworkPacketFixtureSmoke {
                     disconnect = { runtime.disconnect().get(60, TimeUnit.SECONDS) },
                     stopped = { runtime.snapshot().state == DesktopVpnController.State.STOPPED },
                 ) {
+                    val logBefore = runCatching { DesktopLogStore().readRecent() }.getOrDefault(emptyList())
                     stage("policy_start")
                     val result = runtime.startTargets(
                         listOf(target), bypassLan = false, ipv6Enabled = false, dnsServerAddress = "1.1.1.1",
@@ -88,7 +90,10 @@ internal object InstalledLinuxUrnetworkPacketFixtureSmoke {
                             is DesktopProxyConnection.StartOutcome.Failed -> "policy_failed"
                         },
                     )
-                    if (result is DesktopProxyConnection.StartOutcome.Failed) reportFailure(result)
+                    if (result is DesktopProxyConnection.StartOutcome.Failed) {
+                        reportFailure(result)
+                        reportHelperLocation(logBefore)
+                    }
                     check(result == DesktopProxyConnection.StartOutcome.Started)
                     check(runtime.snapshot().state == DesktopVpnController.State.ACTIVE_UNVERIFIED)
                     stage("route_check")
@@ -127,6 +132,64 @@ internal object InstalledLinuxUrnetworkPacketFixtureSmoke {
         }
         println("OZERO_URNETWORK_FIXTURE_FAILURE=$code:$category:${result.cleanupComplete}")
         System.out.flush()
+    }
+
+    private fun reportHelperLocation(before: List<String>) {
+        val functions = setOf(
+            "start_session_lease", "start_singbox_tun", "validate_singbox_parent_lease",
+            "validate_singbox_parent_group", "policy_native_states", "native_parent_identity_current",
+            "validate_session_start_payload", "startup_guard_for_broker", "owned_startup_guard",
+            "require_startup_guard_blocked", "start_singbox_run_lease", "start_routes", "run_ip",
+            "validate_tun_device_access", "find_active_urnetwork_tun_lease", "ensure_singbox_tun_interface",
+        )
+        val pattern = Regex("ozero\\.helper\\.([a-z_]+)\\(ozero-net-helper:([0-9]{1,6})\\)")
+        var lastFrame: String? = null
+        var lastReason: String? = null
+        var unchanged = 0
+        for (attempt in 0 until 40) {
+            val lines = runCatching { DesktopLogStore().readRecent() }.getOrDefault(emptyList())
+            val overlap = (minOf(before.size, lines.size) downTo 1)
+                .firstOrNull { before.takeLast(it) == lines.take(it) }
+            val fresh = when {
+                before.isEmpty() -> lines
+                overlap != null -> lines.drop(overlap)
+                else -> emptyList()
+            }
+            val frame = fresh.asReversed().firstNotNullOfOrNull { line ->
+                val match = pattern.find(line) ?: return@firstNotNullOfOrNull null
+                val function = match.groupValues[1]
+                val lineNumber = match.groupValues[2].toIntOrNull()
+                if (function in functions && lineNumber != null && lineNumber in 1..100_000) {
+                    "$function:$lineNumber"
+                } else {
+                    null
+                }
+            }
+            val reason = fresh.asReversed().firstNotNullOfOrNull(::helperFailureReason)
+            unchanged = if (frame != null && frame == lastFrame && reason == lastReason) unchanged + 1 else 0
+            lastFrame = frame
+            lastReason = reason
+            if (unchanged >= 5) break
+            Thread.sleep(50)
+        }
+        println("OZERO_URNETWORK_FIXTURE_HELPER_LOCATION=${lastFrame ?: "unavailable"}")
+        println("OZERO_URNETWORK_FIXTURE_HELPER_REASON=${lastReason ?: "unavailable"}")
+        System.out.flush()
+    }
+
+    private fun helperFailureReason(line: String): String? {
+        val known = mapOf(
+            "The policy TUN target lease is unavailable" to "parent_unavailable",
+            "The policy TUN target lease is not active for this user" to "parent_inactive",
+            "The policy TUN target must be an active egress-only WARP, FPTN, or URnetwork lease" to "parent_identity",
+            "Only the selected egress-only target may coexist with a policy TUN" to "foreign_lease",
+            "A policy TUN target lease is required when another Ozero session is active" to "parent_required",
+            "Startup protection requires a separately scoped native target" to "guard_parent_conflict",
+            "The startup guard belongs to another broker session" to "guard_owner",
+            "The startup guard lease is unavailable" to "guard_unavailable",
+        )
+        if ("Remote helper start" !in line) return null
+        return known.entries.firstOrNull { (message, _) -> message in line }?.value
     }
 
     private fun stage(name: String) {

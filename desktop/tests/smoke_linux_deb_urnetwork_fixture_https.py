@@ -36,6 +36,23 @@ PORT = 19443
 stage = "setup"
 
 
+HELPER_DIAGNOSTIC_FUNCTIONS = {
+    "start_session_lease", "start_singbox_tun", "validate_singbox_parent_lease",
+    "validate_singbox_parent_group", "policy_native_states", "native_parent_identity_current",
+    "validate_session_start_payload", "startup_guard_for_broker", "owned_startup_guard",
+    "require_startup_guard_blocked", "start_singbox_run_lease", "start_routes", "run_ip",
+    "validate_tun_device_access", "find_active_urnetwork_tun_lease", "ensure_singbox_tun_interface",
+}
+
+
+def safe_helper_location(value):
+    if value == "unavailable":
+        return True
+    parts = value.split(":")
+    return (len(parts) == 2 and parts[0] in HELPER_DIAGNOSTIC_FUNCTIONS and parts[1].isascii()
+            and parts[1].isdigit() and 1 <= int(parts[1]) <= 100000)
+
+
 def worker(action, *arguments):
     return [*policy.RUN, "-c",
             'import runpy,sys; runpy.run_path(sys.argv[1])[sys.argv[2]](*sys.argv[3:])',
@@ -231,7 +248,19 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
                                  "ENGINE_START_FAILED", "ROUTING_POLICY_UNVERIFIED", "RESOLVER_UNAVAILABLE",
                                  "SESSION_ACTIVE", "STALE_SESSION", "INSTALLATION_INVALID", "HELPER_FAILED"}
                 allowed_categories = {"none", "helper", "route", "argument", "io", "other"}
+                location_prefix = "OZERO_URNETWORK_FIXTURE_HELPER_LOCATION="
+                reason_prefix = "OZERO_URNETWORK_FIXTURE_HELPER_REASON="
+                reasons = {"unavailable", "parent_unavailable", "parent_inactive", "parent_identity", "foreign_lease",
+                           "parent_required", "guard_parent_conflict", "guard_owner", "guard_unavailable"}
                 for line in lines:
+                    if line.startswith(reason_prefix):
+                        if line[len(reason_prefix):] in reasons:
+                            print(line, flush=True)
+                        continue
+                    if line.startswith(location_prefix):
+                        if safe_helper_location(line[len(location_prefix):]):
+                            print(line, flush=True)
+                        continue
                     if not line.startswith(detail_prefix):
                         continue
                     parts = line[len(detail_prefix):].split(":")
