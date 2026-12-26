@@ -111,18 +111,20 @@ internal class WindowsPacketTunnelServiceBackend(
         throw failure
     }
 
-    internal fun options(kind: WindowsPacketTunnelKind): TunnelOptions = when (kind) {
-        WindowsPacketTunnelKind.FPTN -> TunnelOptions(
-            name = "ozero-fptn",
-            mtu = 1420,
-            addresses = listOf("10.0.0.1/32", "fd00::1/126"),
-        )
-        WindowsPacketTunnelKind.URNETWORK -> TunnelOptions(
-            name = "OzeroUrnet",
-            mtu = URNETWORK_MTU,
-            addresses = URNETWORK_TUN_ADDRESSES,
-        )
-    }
+    internal fun options(kind: WindowsPacketTunnelKind): TunnelOptions = windowsPacketTunnelOptions(kind)
+}
+
+internal fun windowsPacketTunnelOptions(kind: WindowsPacketTunnelKind): TunnelOptions = when (kind) {
+    WindowsPacketTunnelKind.FPTN -> TunnelOptions(
+        name = "ozero-fptn",
+        mtu = 1420,
+        addresses = listOf("10.0.0.1/32", "fd00::1/126"),
+    )
+    WindowsPacketTunnelKind.URNETWORK -> TunnelOptions(
+        name = "OzeroUrnet",
+        mtu = URNETWORK_MTU,
+        addresses = URNETWORK_TUN_ADDRESSES,
+    )
 }
 
 /** Each step stays owned until it succeeds; later stages never run ahead of a failed step. */

@@ -666,6 +666,21 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("scm-config", sanitizer)
         self.assertNotIn("Get-Content -LiteralPath $stagePath -Raw", helper)
 
+    def test_installed_packet_smoke_requires_both_kinds_and_two_restored_exchanges(self):
+        helper = (ROOT / "desktop/tests/Invoke-LimitedTokenProcess.ps1").read_text(encoding="utf-8")
+        stages = (ROOT / "desktop/tests/Get-SafeSmokeStages.ps1").read_text(encoding="utf-8")
+        smoke = (ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/InstalledWindowsPacketSmoke.kt").read_text(
+            encoding="utf-8",
+        )
+        self.assertIn("Assert-PacketSmokeStages -Path $env:OZERO_WINDOWS_HEALTHCHECK_STAGE", helper)
+        self.assertIn("foreach ($kind in @('urnetwork', 'fptn'))", stages)
+        self.assertIn("@('device-ready', 'echo-verified', 'routes-restored')", stages)
+        self.assertIn(".Count -ne 2", stages)
+        self.assertIn("repeat(2) { runScenario(scenario, routesBefore, reportStage) }", smoke)
+        self.assertIn("WindowsPacketTunnelKind.URNETWORK", smoke)
+        self.assertIn("WindowsPacketTunnelKind.FPTN", smoke)
+        self.assertIn("fptn-packet-echo-verified", stages)
+
     def test_safe_stage_allowlist_regexes_are_valid_narrow_and_bounded(self):
         sanitizer = (ROOT / "desktop/tests/Get-SafeSmokeStages.ps1").read_text(encoding="utf-8")
         declared_patterns = re.findall(

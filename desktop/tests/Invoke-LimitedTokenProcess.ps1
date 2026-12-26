@@ -538,6 +538,9 @@ try {
         }
         throw "The limited-token Ozero smoke exited with code $($process.ExitCode). Stages: $stages"
     }
+    if ($ArgumentList -eq '--windows-package-smoke') {
+        Assert-PacketSmokeStages -Path $env:OZERO_WINDOWS_HEALTHCHECK_STAGE
+    }
 }
 finally {
     $process.Dispose()

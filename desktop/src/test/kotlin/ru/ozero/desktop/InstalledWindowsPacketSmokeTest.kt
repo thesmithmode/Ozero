@@ -5,6 +5,8 @@ import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
 class InstalledWindowsPacketSmokeTest {
@@ -43,6 +45,38 @@ class InstalledWindowsPacketSmokeTest {
             assertNull(InstalledWindowsPacketSmoke.replyFor(packet, 40_001))
         }
         assertNull(InstalledWindowsPacketSmoke.replyFor(byteArrayOf(0x45), 40_001))
+    }
+
+    @Test
+    fun `FPTN replies target its own service adapter address`() {
+        val request = outbound()
+        byteArrayOf(10, 0, 0, 1).copyInto(request, destinationOffset = 12)
+        assertNull(InstalledWindowsPacketSmoke.replyFor(request, 40_001))
+        val response = checkNotNull(InstalledWindowsPacketSmoke.replyFor(request, 40_001, "10.0.0.1"))
+        assertArrayEquals(byteArrayOf(10, 0, 0, 1), response.copyOfRange(16, 20))
+        assertEquals(0xffff, foldedHeaderSum(response))
+    }
+
+    @Test
+    fun `cleanup tries both leases and preserves both failures`() {
+        val events = mutableListOf<String>()
+        val routeFailure = IllegalStateException("route cleanup")
+        val packetFailure = IllegalStateException("packet cleanup")
+        val failure = assertThrows(IllegalStateException::class.java) {
+            closePacketSmokeLeases(
+                AutoCloseable {
+                    events += "routes"
+                    throw routeFailure
+                },
+                AutoCloseable {
+                    events += "packet"
+                    throw packetFailure
+                },
+            )
+        }
+        assertSame(routeFailure, failure)
+        assertEquals(listOf(packetFailure), failure.suppressed.toList())
+        assertEquals(listOf("routes", "packet"), events)
     }
 
     private fun outbound(): ByteArray {

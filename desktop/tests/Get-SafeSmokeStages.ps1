@@ -1,3 +1,18 @@
+function Assert-PacketSmokeStages {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $file = Get-Item -LiteralPath $Path -ErrorAction Stop
+    if ($file.PSIsContainer -or $file.Length -gt 1048576) { throw 'Packet smoke stage file is invalid.' }
+    $lines = @(Get-Content -LiteralPath $Path -ErrorAction Stop)
+    foreach ($kind in @('urnetwork', 'fptn')) {
+        foreach ($stage in @('device-ready', 'echo-verified', 'routes-restored')) {
+            $expected = "package:$kind-packet-$stage"
+            if (@($lines | Where-Object { $_ -ceq $expected }).Count -ne 2) {
+                throw 'Required Windows packet smoke stages are incomplete.'
+            }
+        }
+    }
+}
+
 function Get-SafeSmokeStages {
     param([Parameter(Mandatory = $true)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return 'no stage marker' }
@@ -31,6 +46,10 @@ function Get-SafeSmokeStages {
         'urnetwork-packet-data-open-started', 'urnetwork-packet-data-open-completed',
         'urnetwork-packet-device-ready', 'urnetwork-packet-echo-verified',
         'urnetwork-packet-routes-restored', 'urnetwork-packet-classifier-resource-verified',
+        'fptn-packet-control-open-started', 'fptn-packet-control-open-completed',
+        'fptn-packet-service-start-requested', 'fptn-packet-service-start-accepted',
+        'fptn-packet-data-open-started', 'fptn-packet-data-open-completed',
+        'fptn-packet-device-ready', 'fptn-packet-echo-verified', 'fptn-packet-routes-restored',
         'warp-synthetic-connect-started', 'warp-synthetic-session-verified',
         'warp-synthetic-cleanup-verified', 'warp-installed-connect-started',
         'warp-installed-connect-verified', 'warp-installed-snapshot-verified',
