@@ -7,6 +7,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URL
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.Base64
 import java.util.concurrent.TimeUnit
@@ -175,7 +176,7 @@ class BundledSingboxLinuxLifecycleTest {
     ) {
         assertThrows(IllegalArgumentException::class.java) { engine.start("{broken") }
         assertTrue(children.isEmpty())
-        assertEmpty(clientDirectory)
+        assertTrue(Files.notExists(clientDirectory, LinkOption.NOFOLLOW_LINKS))
         val first = engine.start(config)
         verifyTraffic(socksPort, http, dns, "original")
         children.single().destroyForcibly()
