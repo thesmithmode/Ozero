@@ -33,6 +33,20 @@ def ipv6_control(kind, source="fe80::1", destination="ff02::2", hop=255, options
 
 
 class UrnetworkFixtureHttpsTest(unittest.TestCase):
+    def test_peer_requires_explicit_client_confirmation_before_stopping_packet_pump(self):
+        for message in (b"V", b"X", b"", None):
+            with self.subTest(message=message):
+                reader, writer = os.pipe()
+                with os.fdopen(reader, "rb") as stream, os.fdopen(writer, "wb") as result:
+                    if message is not None:
+                        result.write(message)
+                        result.close()
+                    if message == b"V":
+                        smoke["await_client_verification"](stream, timeout=0)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "did not confirm"):
+                            smoke["await_client_verification"](stream, timeout=0)
+
     def test_underlay_mtu_carries_a_full_tun_packet_without_fragmentation(self):
         self.assertGreaterEqual(smoke["UNDERLAY_MTU"], smoke["TUN_MTU"] + 20 + 8)
         calls = []

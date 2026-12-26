@@ -285,6 +285,13 @@ def wait_peer_line(relay, expected, timeout):
     require(line == expected, "Fixture peer did not reach the expected stage")
 
 
+def await_client_verification(stream, timeout=35):
+    # A successful sendall only queues the final TLS records on the peer TCP
+    # socket. The packet pump must remain alive until the client has read them.
+    ready = select.select([stream], [], [], timeout)[0]
+    require(ready and stream.read(1) == b"V", "HTTPS client did not confirm the response")
+
+
 def serve(descriptor, uid, event_fd):
     user = pwd.getpwuid(int(uid))
     fd = os.open("/dev/net/tun", os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
@@ -361,6 +368,7 @@ def serve(descriptor, uid, event_fd):
                     write_peer_event(event_fd, "channel_handoff")
                     connection.settimeout(10)
                     https.bridge(connection, channel)
+                await_client_verification(sys.stdin.buffer)
                 require(not failures and all(counts), "Fixture TUN did not carry packets both ways")
                 print("relayed", flush=True)
             finally:
@@ -400,8 +408,9 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
         policy.start_service(stack, client, user.pw_name, "stub", uid)
         peer_events = stack.enter_context(tempfile.TemporaryFile(mode="w+b"))
         relay = subprocess.Popen([*lab.netns(peer), *worker("serve", channel.fileno(), uid, peer_events.fileno())],
-                                 pass_fds=(channel.fileno(), peer_events.fileno()), stdin=subprocess.DEVNULL,
+                                 pass_fds=(channel.fileno(), peer_events.fileno()), stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        stack.callback(relay.stdin.close)
         stack.callback(relay.stdout.close)
         stack.callback(lab.stop_process, relay)
         channel.close()
@@ -484,6 +493,8 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
                 stage = "https_tls"
                 require(client_probe.wait(timeout=30) == 0, "GitHub TLS or HTTPS failed")
                 stage = "https_peer_completion"
+                relay.stdin.write(b"V")
+                relay.stdin.close()
                 relay_exit = relay.wait(timeout=10)
                 relay_result = relay.stdout.readline().strip()
                 if safe_peer_error(relay_result):
