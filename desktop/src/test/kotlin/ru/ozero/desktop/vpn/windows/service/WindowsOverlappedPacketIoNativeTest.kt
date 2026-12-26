@@ -18,18 +18,22 @@ class WindowsOverlappedPacketIoNativeTest {
     fun `both sides can write after both native reads are pending`() {
         val native = JnaWindowsNetworkServiceNativeCalls()
         val name = WString("\\\\.\\pipe\\OzeroPacketTest-${UUID.randomUUID()}")
-        val server = checkNotNull(native.kernelPointer(
-            "CreateNamedPipeW", arrayOf(name, 0x40000003, 0x8, 1, 65_536, 65_536, 0, Pointer.NULL),
-        ))
+        val server = checkNotNull(
+            native.kernelPointer(
+                "CreateNamedPipeW", arrayOf(name, 0x40000003, 0x8, 1, 65_536, 65_536, 0, Pointer.NULL),
+            ),
+        )
         require(Pointer.nativeValue(server) != 0L && Pointer.nativeValue(server) != -1L)
         var client: Pointer? = null
         var serverIo: WindowsOverlappedPacketIo? = null
         var clientIo: WindowsOverlappedPacketIo? = null
         val executor = Executors.newFixedThreadPool(4)
         try {
-            val clientHandle = checkNotNull(native.kernelPointer(
-                "CreateFileW", arrayOf(name, 0xc0000000.toInt(), 0, Pointer.NULL, 3, 0x40000000, Pointer.NULL),
-            ))
+            val clientHandle = checkNotNull(
+                native.kernelPointer(
+                    "CreateFileW", arrayOf(name, 0xc0000000.toInt(), 0, Pointer.NULL, 3, 0x40000000, Pointer.NULL),
+                ),
+            )
             require(Pointer.nativeValue(clientHandle) != 0L && Pointer.nativeValue(clientHandle) != -1L)
             client = clientHandle
             val readsPending = CountDownLatch(2)

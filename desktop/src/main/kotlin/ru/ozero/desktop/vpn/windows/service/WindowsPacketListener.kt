@@ -66,15 +66,7 @@ internal class WindowsPacketListener(
     private fun run() {
         try {
             while (!stopping.get() && pump == null) {
-                val candidate = checkNotNull(session)
-                val accepted = candidate.accept(stopping::get)
-                if (!stopping.get()) {
-                    if (accepted && isAuthorized(candidate)) {
-                        if (!stopping.get()) runAuthorized(candidate)
-                    } else {
-                        retireRejected(candidate)
-                    }
-                }
+                serveCandidate()
             }
         } catch (error: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -87,6 +79,17 @@ internal class WindowsPacketListener(
         } catch (error: Throwable) {
             if (!stopping.get()) failure.complete(error)
         }
+    }
+
+    private fun serveCandidate() {
+        val candidate = checkNotNull(session)
+        val accepted = candidate.accept(stopping::get)
+        if (stopping.get()) return
+        if (!accepted || !isAuthorized(candidate)) {
+            retireRejected(candidate)
+            return
+        }
+        if (!stopping.get()) runAuthorized(candidate)
     }
 
     private fun runAuthorized(candidate: WindowsPacketPipeSession) {

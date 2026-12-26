@@ -81,7 +81,9 @@ class WindowsOverlappedPacketIoTest {
                 1
             }
             "WaitForSingleObject" -> {
-                if (timeout) 258 else {
+                if (timeout) {
+                    258
+                } else {
                     check(completeRead.await(5, TimeUnit.SECONDS))
                     0
                 }

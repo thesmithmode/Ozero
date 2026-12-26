@@ -102,7 +102,9 @@ internal class WindowsOverlappedPacketIo(
             prepare(operation)
             val arguments = arrayOf(handle, operation.buffer, size, operation.count, operation.overlapped)
             val ok = native.kernelInt(name, arguments)
-            if (ok != 0) true else {
+            if (ok != 0) {
+                true
+            } else {
                 val error = native.lastError()
                 if (error != ERROR_IO_PENDING) return errorResult(name == "ReadFile", error)
                 false
