@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -113,51 +112,52 @@ class UrnetworkSettingsScreen360Test {
             "11111111-1111-4111-8111-111111111111", "Germany", "country", "DE",
         )
         setContent {
-            CompositionLocalProvider(LocalDesktopLanguageTag provides "en") {
-                OzeroDesktopTheme {
-                    Box(
-                        Modifier.size(360.dp, 720.dp)
-                            .background(MaterialTheme.colorScheme.background)
-                            .testTag("ur_screen_360"),
-                    ) {
-                        Column {
-                            DesktopHeader("URnetwork") {}
-                            UrnetworkDesktopSettingsScreen(
-                                modifier = Modifier.weight(1f),
-                                termsAccepted = true,
-                                runtimeSupported = true,
-                                connection = UrnetworkDesktopConnection.Snapshot(
-                                    if (connected) UrnetworkDesktopConnection.State.CONNECTED
-                                    else UrnetworkDesktopConnection.State.STOPPED,
-                                    null,
-                                ),
-                                onAcceptTerms = { false },
-                                performance = performance,
-                                onPerformanceChange = {
-                                    performance = it
-                                    true
+            OzeroDesktopTheme(languageTag = "en") {
+                Box(
+                    Modifier.size(360.dp, 720.dp)
+                        .background(MaterialTheme.colorScheme.background)
+                        .testTag("ur_screen_360"),
+                ) {
+                    Column {
+                        DesktopHeader("URnetwork") {}
+                        UrnetworkDesktopSettingsScreen(
+                            modifier = Modifier.weight(1f),
+                            termsAccepted = true,
+                            runtimeSupported = true,
+                            connection = UrnetworkDesktopConnection.Snapshot(
+                                if (connected) {
+                                    UrnetworkDesktopConnection.State.CONNECTED
+                                } else {
+                                    UrnetworkDesktopConnection.State.STOPPED
                                 },
-                                services = UrnetworkDesktopServices(
-                                    selectedLocation = null,
-                                    locations = if (locationsLoaded) {
-                                        listOf(UrnetworkDesktopLocationItem(location, 15))
-                                    } else {
-                                        emptyList()
-                                    },
-                                    locationLoad = UrnetworkServiceLoad.READY,
-                                    balanceLoad = UrnetworkServiceLoad.READY,
-                                    sharedTraffic = UrnetworkDesktopSharedTraffic(0, false),
-                                    sharedTrafficLoad = UrnetworkServiceLoad.READY,
-                                ),
-                                selectedLocation = selection,
-                                locationQuery = query,
-                                onLocationQueryChange = { query = it },
-                                onLocationChange = {
-                                    selection = it
-                                    true
+                                null,
+                            ),
+                            onAcceptTerms = { false },
+                            performance = performance,
+                            onPerformanceChange = {
+                                performance = it
+                                true
+                            },
+                            services = UrnetworkDesktopServices(
+                                selectedLocation = null,
+                                locations = if (locationsLoaded) {
+                                    listOf(UrnetworkDesktopLocationItem(location, 15))
+                                } else {
+                                    emptyList()
                                 },
-                            )
-                        }
+                                locationLoad = UrnetworkServiceLoad.READY,
+                                balanceLoad = UrnetworkServiceLoad.READY,
+                                sharedTraffic = UrnetworkDesktopSharedTraffic(0, false),
+                                sharedTrafficLoad = UrnetworkServiceLoad.READY,
+                            ),
+                            selectedLocation = selection,
+                            locationQuery = query,
+                            onLocationQueryChange = { query = it },
+                            onLocationChange = {
+                                selection = it
+                                true
+                            },
+                        )
                     }
                 }
             }
