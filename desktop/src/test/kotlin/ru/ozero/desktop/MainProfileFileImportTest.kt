@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopSingboxProfileStore
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
@@ -23,10 +24,10 @@ internal class MainProfileFileImportTest : MainOrchestrationFixture() {
         app(SettingsDestination.Singbox) { fixture ->
             fixture.singboxProfileFile = file
             click("Импортировать JSON-профиль")
-            awaitMessage("Импортированный профиль")
+            awaitMessage("Сохранить выбранный профиль")
             fixture.singboxProfileFile = null
             click("Выбрать другой JSON-профиль")
-            onNodeWithText("node0.example").assertExists()
+            onNodeWithText("Сохранить выбранный профиль").assertExists()
             blockWrites(DesktopPaths.current.preferences()) {
                 click("Сохранить выбранный профиль")
                 onNodeWithText("Не удалось сохранить выбор профиля в настройках ПК.").assertExists()
@@ -40,8 +41,7 @@ internal class MainProfileFileImportTest : MainOrchestrationFixture() {
             assertTrue(DesktopSubscriptionStore().load().isEmpty())
         }
         app(SettingsDestination.Singbox) {
-            onNodeWithText("Импортированный профиль").assertExists()
-            onNodeWithText("node0.example").assertExists()
+            assertEquals(json, DesktopSingboxProfileStore().load()?.sourceJson)
             onNodeWithText("Выбор сохранён").assertIsNotEnabled()
         }
     }
@@ -50,7 +50,8 @@ internal class MainProfileFileImportTest : MainOrchestrationFixture() {
     fun `failed JSON replacement keeps the restored subscription available for retry`() {
         val source = cachedSource("Local")
         val selected = source.profiles.first()
-        DesktopSubscriptionStore().save(listOf(source))
+        val store = DesktopSubscriptionStore()
+        store.save(listOf(source))
         val prefs = DesktopPreferencesStore()
         val initial = DesktopUserPreferences(lastEngineId = "singbox", selectedServerId = "sb-${selected.id}")
         prefs.save(initial)
@@ -60,7 +61,11 @@ internal class MainProfileFileImportTest : MainOrchestrationFixture() {
             fixture.singboxProfileFile = invalid
             click("Выбрать другой JSON-профиль")
             awaitMessage("Не удалось прочитать JSON-файл профиля.")
-            onNodeWithText("Сервер из подписки").assertExists()
+            assertEquals(listOf(source), store.load())
+            assertEquals(initial, prefs.load())
+            profileAction(source, selected, "Выбран").assertIsNotEnabled()
+            singboxText(selected.name).assertExists()
+            scrollLazy("profile")
             invalid.writeText("")
             click("Выбрать другой JSON-профиль")
             awaitMessage("The sing-box JSON profile is empty.")
@@ -68,7 +73,7 @@ internal class MainProfileFileImportTest : MainOrchestrationFixture() {
             assertEquals(initial, prefs.load())
             invalid.writeText(selected.profileJson.replace("node0.example", "manual.example"))
             click("Выбрать другой JSON-профиль")
-            awaitMessage("manual.example")
+            awaitMessage("Сохранить выбранный профиль")
             onNodeWithText("The sing-box JSON profile is empty.").assertDoesNotExist()
             assertEquals(initial, prefs.load())
         }

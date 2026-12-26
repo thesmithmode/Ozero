@@ -103,8 +103,11 @@ internal class MainSubscriptionIdentityTest : MainOrchestrationFixture() {
             assertEquals("sb-${selected.id}", prefs.load().selectedServerId)
         }
         app(SettingsDestination.Singbox) {
-            singboxText("Сервер из подписки").assertExists()
+            assertEquals(listOf(source), store.load())
+            assertEquals("sb-${selected.id}", prefs.load().selectedServerId)
             singboxText("Выбор сохранён").assertIsNotEnabled()
+            profileAction(source, selected, "Выбран").assertIsNotEnabled()
+            singboxText(selected.name).assertExists()
         }
     }
 }

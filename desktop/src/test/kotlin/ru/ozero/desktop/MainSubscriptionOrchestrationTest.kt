@@ -105,7 +105,8 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
     @Test
     fun `Auto radio commits the mode and restores it without a fake selected profile`() {
         val group = autoSubscription("first.example", "second.example")
-        DesktopSubscriptionStore().save(listOf(group))
+        val store = DesktopSubscriptionStore()
+        store.save(listOf(group))
         val preferences = DesktopPreferencesStore()
         app(SettingsDestination.Singbox) {
             val auto = locateSingbox(hasTestTag("singbox_auto_mode_item"))
@@ -113,13 +114,16 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
             click(auto)
             auto.assertIsSelected()
             assertTrue(preferences.load().singboxAutoSelect)
-            singboxText("Доступные серверы: 2").assertExists()
+            assertEquals(listOf(group), store.load())
             group.profiles.forEach { profileAction(group, it, "Выбрать").assertExists() }
         }
         app(SettingsDestination.Singbox) {
             locateSingbox(hasTestTag("singbox_auto_mode_item")).assertIsSelected()
-            singboxText("Доступные серверы: 2").assertExists()
+            assertEquals(listOf(group), store.load())
+            group.profiles.forEach { profileAction(group, it, "Выбрать").assertExists() }
             click(profileAction(group, group.profiles.first(), "Выбрать"))
+            assertEquals("sb-${group.profiles.first().id}", preferences.load().selectedServerId)
+            profileAction(group, group.profiles.first(), "Выбран").assertIsNotEnabled()
             locateSingbox(hasTestTag("singbox_auto_mode_item")).assertIsNotSelected()
             assertFalse(preferences.load().singboxAutoSelect)
         }
