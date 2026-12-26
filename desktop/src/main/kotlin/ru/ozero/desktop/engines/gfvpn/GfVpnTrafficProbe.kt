@@ -45,8 +45,11 @@ internal object GfVpnTrafficProbe {
         port: Int,
         credentials: SocksCredentials,
         deadlineNanos: Long,
-        isAlive: () -> Boolean = { true },
-    ): Boolean = verify(port, credentials, endpoints, deadlineNanos = deadlineNanos, isAlive = isAlive)
+        runtimeExit: CompletableFuture<*>,
+        isAlive: () -> Boolean,
+    ): Boolean = verify(
+        port, credentials, endpoints, deadlineNanos = deadlineNanos, runtimeExit = runtimeExit, isAlive = isAlive,
+    )
 
     internal fun verify(
         port: Int,
@@ -54,11 +57,12 @@ internal object GfVpnTrafficProbe {
         targets: List<Endpoint>,
         trust: TestTrust? = null,
         deadlineNanos: Long = Long.MAX_VALUE,
+        runtimeExit: CompletableFuture<*>? = null,
         isAlive: () -> Boolean = { true },
     ): Boolean {
         return targets.any { target ->
             if (Thread.currentThread().isInterrupted) throw InterruptedException("gfVPN probe interrupted")
-            if (!isAlive()) return false
+            if (runtimeExit?.isDone == true || !isAlive()) return false
             val remainingNanos = if (deadlineNanos == Long.MAX_VALUE) {
                 Long.MAX_VALUE
             } else {
@@ -112,7 +116,7 @@ internal object GfVpnTrafficProbe {
                 } else {
                     minOf(timeoutNanos, deadlineNanos - System.nanoTime())
                 }
-                if (budget <= 0) false else fetch(client, target, budget) && isAlive()
+                if (budget <= 0) false else fetch(client, target, budget, runtimeExit) && isAlive()
             } finally {
                 client.connectionPool.evictAll()
                 client.dispatcher.executorService.shutdown()
@@ -120,7 +124,12 @@ internal object GfVpnTrafficProbe {
         }
     }
 
-    private fun fetch(client: OkHttpClient, target: Endpoint, timeoutNanos: Long): Boolean {
+    private fun fetch(
+        client: OkHttpClient,
+        target: Endpoint,
+        timeoutNanos: Long,
+        runtimeExit: CompletableFuture<*>?,
+    ): Boolean {
         val url = target.url.toHttpUrlOrNull() ?: return false
         if (!url.isHttps) return false
         val call = client.newCall(Request.Builder().url(url).header("Connection", "close").get().build())
@@ -145,7 +154,12 @@ internal object GfVpnTrafficProbe {
             }
         })
         return try {
-            result.get(timeoutNanos, TimeUnit.NANOSECONDS)
+            // A dead child cannot carry the current request. Wake the owner now and cancel
+            // its call in finally, without retaining a callback on a long-lived process.
+            val first = runtimeExit?.let { CompletableFuture.anyOf(result, it) } ?: result
+            first.get(timeoutNanos, TimeUnit.NANOSECONDS) == true && runtimeExit?.isDone != true
+        } catch (_: java.util.concurrent.ExecutionException) {
+            false
         } catch (_: TimeoutException) {
             false
         } catch (interrupted: InterruptedException) {

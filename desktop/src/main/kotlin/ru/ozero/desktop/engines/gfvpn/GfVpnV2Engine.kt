@@ -261,8 +261,9 @@ class GfVpnV2Engine(
             lifecycle("SOCKS ready")
             checkStartupNotInterrupted()
             remainingMillis(deadline)
+            val runtimeExit = launched.onExit()
             val verified = trafficProbe?.invoke(port, credentials)
-                ?: GfVpnTrafficProbe.verifyWithin(port, credentials, deadline) { launched.isAlive }
+                ?: GfVpnTrafficProbe.verifyWithin(port, credentials, deadline, runtimeExit) { launched.isAlive }
             checkStartupNotInterrupted()
             remainingMillis(deadline)
             if (!verified || !launched.isAlive) {
@@ -275,7 +276,7 @@ class GfVpnV2Engine(
             return ProxyEngineSession(
                 GfVpnRuntimeConfigs.LOOPBACK,
                 port,
-                onExit = launched.onExit().thenApply { it.exitValue() },
+                onExit = runtimeExit.thenApply { it.exitValue() },
                 socksCredentials = credentials,
             ) {
                 closeOwnedProcess(launched)

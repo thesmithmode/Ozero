@@ -7,6 +7,7 @@ import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.KeyStore
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -314,6 +315,37 @@ class GfVpnTrafficProbeTest {
                 assertTrue(failure.get() is InterruptedException)
                 assertTrue(interrupted.get())
                 assertTrue(proxy.clientClosed.await(2, TimeUnit.SECONDS), "Cancelled HTTPS still owns the SOCKS socket")
+                assertEquals(1, server.requestCount)
+            }
+        }
+    }
+
+    @Test
+    fun `runtime exit interrupts a stalled HTTPS request without waiting for a timeout or fallback`() {
+        val tls = localTls
+        MockWebServer().use { server ->
+            server.useHttps(tls.server.socketFactory, false)
+            server.start(LOOPBACK, 0)
+            LocalSocks(server.port).use { proxy ->
+                val target = GfVpnTrafficProbe.Endpoint(
+                    "https://127.0.0.1:${server.port}/trace", GfVpnTrafficProbe.Format.TRACE,
+                )
+                val trust = GfVpnTrafficProbe.TestTrust(tls.client.socketFactory, tls.manager)
+                val exited = CompletableFuture<Unit>()
+                server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+                val result = CompletableFuture.supplyAsync {
+                    GfVpnTrafficProbe.verify(
+                        proxy.port, SocksCredentials("user", "password"), List(4) { target }, trust,
+                        runtimeExit = exited,
+                    )
+                }
+                try {
+                    assertTrue(server.takeRequest(4, TimeUnit.SECONDS) != null)
+                } finally {
+                    exited.complete(Unit)
+                }
+                assertFalse(result.get(1, TimeUnit.SECONDS))
+                assertTrue(proxy.clientClosed.await(2, TimeUnit.SECONDS))
                 assertEquals(1, server.requestCount)
             }
         }
