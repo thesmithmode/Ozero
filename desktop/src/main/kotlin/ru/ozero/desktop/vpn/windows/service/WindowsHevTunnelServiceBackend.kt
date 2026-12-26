@@ -40,6 +40,35 @@ internal class WindowsHevTunnelServiceBackend(
         awaitWindowsCommand(ProcessBuilder(command).redirectErrorStream(true).start(), 10_000)
     },
 ) : WindowsHevTunnelBackend {
+    /** Stages only the pinned Wintun DLL in the same protected, recoverable service runtime root. */
+    internal fun stagePacketWintun(leaseId: java.util.UUID): WindowsStagedWintun {
+        check(isWindowsHost()) { "Windows packet tunnel backend is available only on Windows" }
+        val runtime = runtimeProvider()
+        require(runtime.platform == HevRuntimePlatform.WINDOWS_X86_64) { "Unsupported Wintun runtime" }
+        val directory = (runtimeRootProvider ?: ::serviceRuntimeRoot)(true).resolve(leaseId.toString())
+        Files.createDirectory(directory)
+        val staged = WindowsStagedWintun(directory.resolve(WINTUN_FILE)) {
+            (treeDeleter ?: ::deleteTree)(directory)
+        }
+        try {
+            (restrictAcl ?: ::restrictDirectoryAcl)(directory)
+            (securePath ?: ::requireSecureDirectory)(directory)
+            val wintun = (resourceReader ?: ::readResource)(WINTUN_RESOURCE, MAX_WINTUN_BYTES)
+            verifySha256(wintun, requireNotNull(runtime.wintunDllSha256), "Wintun runtime")
+            Files.write(staged.dll, wintun, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+            (securePath ?: ::requireSecureDirectory)(directory)
+            return staged
+        } catch (failure: Throwable) {
+            try {
+                staged.close()
+            } catch (cleanupFailure: Throwable) {
+                failure.addSuppressed(cleanupFailure)
+                throw WindowsPacketStartFailure(staged, failure)
+            }
+            throw failure
+        }
+    }
+
     override fun recoverBeforeNetworkRestoration() {
         check(isWindowsHost()) {
             "Windows HEV recovery is available only on Windows"
@@ -313,6 +342,17 @@ internal class WindowsHevTunnelServiceBackend(
         const val MAX_DIAGNOSTIC_CHARS = 4_096
         const val INVALID_FILE_ATTRIBUTES = -1
         const val FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+    }
+}
+
+internal class WindowsStagedWintun(val dll: Path, private val delete: () -> Unit) : AutoCloseable {
+    private var closed = false
+
+    @Synchronized
+    override fun close() {
+        if (closed) return
+        delete()
+        closed = true
     }
 }
 
