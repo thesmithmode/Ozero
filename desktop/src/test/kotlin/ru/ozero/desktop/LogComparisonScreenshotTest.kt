@@ -24,7 +24,7 @@ class LogComparisonScreenshotTest {
             .message
         assertFalse(safe.contains("secret"))
         assertTrue(safe.contains("<redacted-uri>"))
-        setContent { LogComparisonFixture(safe) }
+        setContent { OzeroDesktopTheme { LogComparisonFixture(safe) } }
         val viewport = onNodeWithTag("logs_comparison_viewport").assertIsDisplayed()
         val bounds = viewport.getUnclippedBoundsInRoot()
         assertEquals(360.dp, bounds.right - bounds.left)

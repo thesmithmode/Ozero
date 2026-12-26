@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.app.ui.settings.engines.ByeDpiComparisonFixture
+import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.saveComparisonScreenshot
 
 @OptIn(ExperimentalTestApi::class)
@@ -18,11 +19,13 @@ class ByeDpiComparisonScreenshotTest {
     @Test
     fun bothModesAt360Dp() = runComposeUiTest {
         setContent {
-            ByeDpiComparisonFixture(
-                desktopString("byedpi_mode_title"),
-                desktopString("byedpi_mode_segment_ui"),
-                desktopString("byedpi_mode_segment_cmd"),
-            ) { desktopByeDpiUiLabels(it) }
+            OzeroDesktopTheme {
+                ByeDpiComparisonFixture(
+                    desktopString("byedpi_mode_title"),
+                    desktopString("byedpi_mode_segment_ui"),
+                    desktopString("byedpi_mode_segment_cmd"),
+                ) { desktopByeDpiUiLabels(it) }
+            }
         }
         val viewport = onNodeWithTag("byedpi_comparison_viewport").assertIsDisplayed()
         val bounds = viewport.getUnclippedBoundsInRoot()

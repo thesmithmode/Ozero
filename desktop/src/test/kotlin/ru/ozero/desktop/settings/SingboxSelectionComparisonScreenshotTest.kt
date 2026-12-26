@@ -16,8 +16,9 @@ import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.saveComparisonScreenshot
 import ru.ozero.app.ui.settings.engines.SingboxSelectionComparisonFixture
+import ru.ozero.desktop.OzeroDesktopTheme
+import ru.ozero.desktop.saveComparisonScreenshot
 
 @OptIn(ExperimentalTestApi::class)
 class SingboxSelectionComparisonScreenshotTest {
@@ -25,8 +26,10 @@ class SingboxSelectionComparisonScreenshotTest {
     fun sharedSelectionAt360Dp() = runComposeUiTest {
         val automatic = mutableStateOf(true)
         setContent {
-            Box(Modifier.size(360.dp, 600.dp).testTag("singbox_comparison_viewport")) {
-                SingboxSelectionComparisonFixture(automatic.value) { automatic.value = it }
+            OzeroDesktopTheme {
+                Box(Modifier.size(360.dp, 600.dp).testTag("singbox_comparison_viewport")) {
+                    SingboxSelectionComparisonFixture(automatic.value) { automatic.value = it }
+                }
             }
         }
         val viewport = onNodeWithTag("singbox_comparison_viewport").assertIsDisplayed()

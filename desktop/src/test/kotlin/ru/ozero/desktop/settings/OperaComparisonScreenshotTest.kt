@@ -13,13 +13,14 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.app.ui.settings.engines.OperaComparisonFixture
+import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.saveComparisonScreenshot
 
 @OptIn(ExperimentalTestApi::class)
 class OperaComparisonScreenshotTest {
     @Test
     fun operaChoicesAt360Dp() = runComposeUiTest {
-        setContent { OperaComparisonFixture() }
+        setContent { OzeroDesktopTheme { OperaComparisonFixture() } }
         val viewport = onNodeWithTag("opera_comparison_viewport").assertIsDisplayed()
         val bounds = viewport.getUnclippedBoundsInRoot()
         assertEquals(360.dp, bounds.right - bounds.left)

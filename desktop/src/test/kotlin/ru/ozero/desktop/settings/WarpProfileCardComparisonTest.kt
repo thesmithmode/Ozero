@@ -16,6 +16,7 @@ import ru.ozero.app.ui.WarpEditorComparisonFixture
 import ru.ozero.app.ui.WarpProfileCardComparisonFixture
 import ru.ozero.app.ui.WarpPresetComparisonFixture
 import ru.ozero.app.ui.warpPresetComparisonDraft
+import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.saveComparisonScreenshot
 
 @OptIn(ExperimentalTestApi::class)
@@ -24,7 +25,11 @@ class WarpProfileCardComparisonTest {
     fun profileCardAt360Dp() = runComposeUiTest {
         val selected = mutableStateOf(true)
         val actions = mutableListOf<String>()
-        setContent { WarpProfileCardComparisonFixture(selected, { actions += "edit" }, { actions += "delete" }) }
+        setContent {
+            OzeroDesktopTheme {
+                WarpProfileCardComparisonFixture(selected, { actions += "edit" }, { actions += "delete" })
+            }
+        }
         val viewport = onNodeWithTag("warp_profile_card_360").assertIsDisplayed()
         val size = viewport.getUnclippedBoundsInRoot()
         assertEquals(360.dp, size.right - size.left)
@@ -37,7 +42,7 @@ class WarpProfileCardComparisonTest {
     @Test
     fun presetCardAt360Dp() = runComposeUiTest {
         val draft = mutableStateOf(warpPresetComparisonDraft())
-        setContent { WarpPresetComparisonFixture(draft) }
+        setContent { OzeroDesktopTheme { WarpPresetComparisonFixture(draft) } }
         val viewport = onNodeWithTag("warp_presets_360").assertIsDisplayed()
         val size = viewport.getUnclippedBoundsInRoot()
         assertEquals(360.dp, size.right - size.left)
@@ -49,7 +54,7 @@ class WarpProfileCardComparisonTest {
     @Test
     fun editorFieldsAt360Dp() = runComposeUiTest {
         val draft = mutableStateOf(warpPresetComparisonDraft().copy(privateKey = ""))
-        setContent { WarpEditorComparisonFixture(draft, desktop = true) }
+        setContent { OzeroDesktopTheme { WarpEditorComparisonFixture(draft, desktop = true) } }
         val viewport = onNodeWithTag("warp_editor_360").assertIsDisplayed()
         val size = viewport.getUnclippedBoundsInRoot()
         assertEquals(360.dp, size.right - size.left)

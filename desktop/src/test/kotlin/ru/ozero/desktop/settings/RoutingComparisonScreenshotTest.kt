@@ -21,6 +21,7 @@ import javax.imageio.ImageIO
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.shared.routing.RoutingComparisonFixture
 import ru.ozero.shared.routing.routingComparisonConfig
 import ru.ozero.shared.routingui.DnsProvider
@@ -32,8 +33,10 @@ class RoutingComparisonScreenshotTest {
         val initial = routingComparisonConfig()
         val config = mutableStateOf(initial)
         setContent {
-            Box(Modifier.size(360.dp, 700.dp).testTag("comparison_viewport")) {
-                RoutingComparisonFixture(config.value) { config.value = it }
+            OzeroDesktopTheme {
+                Box(Modifier.size(360.dp, 700.dp).testTag("comparison_viewport")) {
+                    RoutingComparisonFixture(config.value) { config.value = it }
+                }
             }
         }
         val viewport = onNodeWithTag("comparison_viewport").assertIsDisplayed()

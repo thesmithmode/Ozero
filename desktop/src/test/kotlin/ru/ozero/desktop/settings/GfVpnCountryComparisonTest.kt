@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.app.ui.GfVpnCountryComparisonFixture
+import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.saveComparisonScreenshot
 
 @OptIn(ExperimentalTestApi::class)
@@ -19,7 +20,7 @@ class GfVpnCountryComparisonTest {
     @Test
     fun countryListAt360Dp() = runComposeUiTest {
         val selection = mutableStateOf("auto")
-        setContent { GfVpnCountryComparisonFixture(selection) }
+        setContent { OzeroDesktopTheme { GfVpnCountryComparisonFixture(selection) } }
         val viewport = onNodeWithTag("gfvpn_country_360").assertIsDisplayed()
         val size = viewport.getUnclippedBoundsInRoot()
         assertEquals(360.dp, size.right - size.left)

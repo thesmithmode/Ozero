@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.app.ui.GfVpnModeComparisonFixture
+import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.saveComparisonScreenshot
 
 @OptIn(ExperimentalTestApi::class)
@@ -21,8 +22,10 @@ class GfVpnModeComparisonTest {
     fun serverModesAt360Dp() = runComposeUiTest {
         val selection = mutableStateOf("auto")
         setContent {
-            GfVpnModeComparisonFixture(desktopString("gfvpn_country")) {
-                DesktopGfVpnServerModes(selection.value, true) { selection.value = it }
+            OzeroDesktopTheme {
+                GfVpnModeComparisonFixture(desktopString("gfvpn_country")) {
+                    DesktopGfVpnServerModes(selection.value, true) { selection.value = it }
+                }
             }
         }
         val viewport = onNodeWithTag("gfvpn_modes_360").assertIsDisplayed()
