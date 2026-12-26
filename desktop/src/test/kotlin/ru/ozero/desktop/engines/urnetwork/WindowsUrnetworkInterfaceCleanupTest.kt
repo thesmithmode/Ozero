@@ -76,6 +76,18 @@ class WindowsUrnetworkInterfaceCleanupTest {
     }
 
     @Test
+    fun `failed MTU application retains both snapshots and owned addresses for cleanup`() {
+        val commands = RecordingCommands().apply { failNextMtuApply = true }
+        val configurator = WindowsUrnetworkInterfaceConfigurator(commands::run)
+        assertThrows(IllegalStateException::class.java) { configurator.configure(options()) }
+        configurator.cleanup(options())
+        assertTrue(commands.addresses.isEmpty())
+        assertEquals(2, commands.mtuRestoreAttempts)
+        assertEquals(mapOf("IPv4" to 1500, "IPv6" to 1500), commands.mtu)
+        assertTrue(commands.history.filter { "NetIPAddress" in it }.all { "-PolicyStore ActiveStore" in it })
+    }
+
+    @Test
     fun `device lease does not release adapter until interface cleanup succeeds`() {
         var failCleanup = true
         var cleanupAttempts = 0
@@ -110,6 +122,7 @@ class WindowsUrnetworkInterfaceCleanupTest {
         var mtuRestoreAttempts = 0
         var failNextAddressRemoval = false
         var failNextMtuRestore = false
+        var failNextMtuApply = false
 
         fun run(script: String, environment: Map<String, String>): String {
             history += script
@@ -130,6 +143,10 @@ class WindowsUrnetworkInterfaceCleanupTest {
                 "Set-NetIPInterface" in script -> {
                     val family = if ("IPv6" in script) "IPv6" else "IPv4"
                     val requested = environment.getValue("OZERO_TUN_MTU").toInt()
+                    if (requested == 1420 && failNextMtuApply) {
+                        failNextMtuApply = false
+                        throw IllegalStateException("MTU application failed")
+                    }
                     if (requested == 1500) {
                         mtuRestoreAttempts++
                         if (failNextMtuRestore) {
@@ -199,6 +216,8 @@ class WindowsUrnetworkInterfaceCleanupTest {
                 "Remove-NetIPAddress" in script -> "OK"
                 "Set-NetIPInterface" in script -> {
                     assertTrue("-NlMtuBytes" in script)
+                    assertTrue("-PolicyStore ActiveStore" in script)
+                    assertTrue("[0].NlMtu" in script)
                     if ("Original tunnel MTU was not restored" in script) {
                         assertTrue("[0].NlMtu" in script)
                         assertTrue("[uint32]" in script)
@@ -227,6 +246,7 @@ class WindowsUrnetworkInterfaceCleanupTest {
             "OZERO_MTU:IPv4:COUNT" to "INTERFACE_COUNT",
             "OZERO_MTU:IPv4:MISSING" to "MISSING_PROPERTY",
             "OZERO_MTU:IPv4:VALUE:0" to "VALUE",
+            "OZERO_MTU:IPv4:VALUE:575" to "VALUE",
             "OZERO_MTU:IPv4:VALUE:4294967296" to "VALUE",
             "OZERO_MTU:IPv4:VALUE:1500\nOZERO_MTU:IPv4:VALUE:1500" to "MULTIPLE_MARKERS",
         )
@@ -235,6 +255,11 @@ class WindowsUrnetworkInterfaceCleanupTest {
             assertEquals("Windows tunnel interface MTU snapshot is invalid (IPv4:$code)", error.message)
         }
         assertEquals(1500L, parseWindowsTunnelMtuSnapshot("#< CLIXML\nOZERO_MTU:IPv4:VALUE:1500\n", "IPv4"))
+        assertEquals(576L, parseWindowsTunnelMtuSnapshot("OZERO_MTU:IPv4:VALUE:576", "IPv4"))
+        assertEquals(1280L, parseWindowsTunnelMtuSnapshot("OZERO_MTU:IPv6:VALUE:1280", "IPv6"))
+        assertThrows(java.io.IOException::class.java) {
+            parseWindowsTunnelMtuSnapshot("OZERO_MTU:IPv6:VALUE:1279", "IPv6")
+        }
     }
 
     @Test

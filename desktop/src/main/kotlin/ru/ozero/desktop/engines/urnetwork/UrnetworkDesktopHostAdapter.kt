@@ -350,7 +350,7 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
                     adapterGuard +
                     "\u0024index=\u0024adapter.ifIndex; " +
                     "\u0024existing=Get-NetIPAddress -InterfaceIndex \u0024index " +
-                    "-IPAddress \u0024env:OZERO_TUN_ADDRESS -ErrorAction SilentlyContinue; " +
+                    "-IPAddress \u0024env:OZERO_TUN_ADDRESS -PolicyStore ActiveStore -ErrorAction SilentlyContinue; " +
                     "if (\u0024existing) { 'EXISTING' } else { " +
                     "New-NetIPAddress -InterfaceIndex \u0024index -IPAddress \u0024env:OZERO_TUN_ADDRESS " +
                     "-PrefixLength \u0024env:OZERO_TUN_PREFIX -AddressFamily $family " +
@@ -383,7 +383,11 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
                 "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -ErrorAction Stop; " +
                     adapterGuard +
                     "Set-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family " +
-                    "-NlMtuBytes \u0024env:OZERO_TUN_MTU -ErrorAction Stop | Out-Null",
+                    "-NlMtuBytes \u0024env:OZERO_TUN_MTU -PolicyStore ActiveStore -ErrorAction Stop | Out-Null; " +
+                    "\u0024actual=@(Get-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family " +
+                    "-PolicyStore ActiveStore -ErrorAction Stop); " +
+                    "if (\u0024actual.Count -ne 1 -or \u0024null -eq \u0024actual[0].NlMtu) { throw 'Tunnel MTU apply snapshot invalid' }; " +
+                    "if ([uint32]\u0024actual[0].NlMtu -ne [uint32]\u0024env:OZERO_TUN_MTU) { throw 'Tunnel MTU was not applied' }",
                 commonEnvironment + ("OZERO_TUN_MTU" to options.mtu.toString()),
             )
         }
@@ -399,13 +403,13 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
                     "if (\u0024adapter) { " +
                     adapterGuard +
                     "\u0024existing=Get-NetIPAddress -InterfaceIndex \u0024adapter.ifIndex -IPAddress " +
-                    "\u0024env:OZERO_TUN_ADDRESS -ErrorAction SilentlyContinue; " +
+                    "\u0024env:OZERO_TUN_ADDRESS -PolicyStore ActiveStore -ErrorAction SilentlyContinue; " +
                     "if (\u0024existing) { " +
                     "Remove-NetIPAddress -InterfaceIndex \u0024adapter.ifIndex -IPAddress " +
                     "\u0024env:OZERO_TUN_ADDRESS " +
-                    "-Confirm:\u0024false -ErrorAction Stop | Out-Null; " +
+                    "-PolicyStore ActiveStore -Confirm:\u0024false -ErrorAction Stop | Out-Null; " +
                     "if (Get-NetIPAddress -InterfaceIndex \u0024adapter.ifIndex -IPAddress " +
-                    "\u0024env:OZERO_TUN_ADDRESS -ErrorAction SilentlyContinue) { throw 'Owned tunnel address remains configured' } } }; 'OK'",
+                    "\u0024env:OZERO_TUN_ADDRESS -PolicyStore ActiveStore -ErrorAction SilentlyContinue) { throw 'Owned tunnel address remains configured' } } }; 'OK'",
                 environment + ("OZERO_TUN_ADDRESS" to ip),
             )
             ownedAddresses.remove(ip)
@@ -418,7 +422,7 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
                     "if (\u0024adapter) { " +
                     adapterGuard +
                     "Set-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family " +
-                    "-NlMtuBytes \u0024env:OZERO_TUN_MTU -ErrorAction Stop | Out-Null; " +
+                    "-NlMtuBytes \u0024env:OZERO_TUN_MTU -PolicyStore ActiveStore -ErrorAction Stop | Out-Null; " +
                     "\u0024actual=@(Get-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family " +
                     "-PolicyStore ActiveStore -ErrorAction Stop); " +
                     "if (\u0024actual.Count -ne 1 -or \u0024null -eq \u0024actual[0].NlMtu) { throw 'Tunnel MTU restore snapshot invalid' }; " +
@@ -506,7 +510,8 @@ internal fun parseWindowsTunnelMtuSnapshot(output: String, family: String): Long
     if (code != null) throw IOException("Windows tunnel interface MTU snapshot is invalid ($family:$code)")
     val text = matches.single().removePrefix(prefix)
     val value = if (text.startsWith("VALUE:")) text.removePrefix("VALUE:") else ""
-    return value.takeIf { it.matches(Regex("[0-9]{1,10}")) }?.toLongOrNull()?.takeIf { it in 1..0xffff_ffffL }
+    val minimum = if (family == "IPv4") 576L else 1280L
+    return value.takeIf { it.matches(Regex("[0-9]{1,10}")) }?.toLongOrNull()?.takeIf { it in minimum..0xffff_ffffL }
         ?: throw IOException("Windows tunnel interface MTU snapshot is invalid ($family:VALUE)")
 }
 
