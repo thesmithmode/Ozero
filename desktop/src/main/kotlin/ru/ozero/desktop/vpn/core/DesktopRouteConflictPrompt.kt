@@ -23,6 +23,8 @@ internal data class DesktopRouteConflictPrompt(
     val observedRoute: DesktopVpnRouteOwner? = null,
     val observedRouteCount: Int = 0,
     val adapterDescription: String? = null,
+    /** Null for a manual start. Auto resumes at the conflicting engine, even when it is the last one. */
+    val remainingAutoPriority: List<String>? = null,
 ) {
     val canAutomaticallyHandover: Boolean get() =
         handoverManager != DesktopVpnHandoverManager.MANUAL &&

@@ -89,6 +89,7 @@ class KaringHandoverLifecycleTest {
         val commands = mutableListOf<Boolean>()
         var disconnected = false
         var retryFailed = false
+        var restoreFailures = 0
         val handover = KaringHandover(
             linuxPreflight = null,
             snapshot = {
@@ -111,7 +112,7 @@ class KaringHandoverLifecycleTest {
         val failure = DesktopEngineStartOutcome.Failed(true, "retry failed")
         assertEquals(
             failure,
-            handover.start(true, true) {
+            handover.start(true, true, onRestoreFailed = { restoreFailures++ }) {
                 if (starts++ == 0) {
                     conflict
                 } else {
@@ -122,6 +123,7 @@ class KaringHandoverLifecycleTest {
         )
         assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
         assertEquals(listOf(false), commands)
+        assertEquals(1, restoreFailures)
         assertTrue(retryFailed)
     }
 

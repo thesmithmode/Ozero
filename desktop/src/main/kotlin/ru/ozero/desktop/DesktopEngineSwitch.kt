@@ -142,6 +142,7 @@ internal class DesktopEngineSwitch(
         engineId: String,
         sessions: List<Session>,
         owner: Cancellation? = null,
+        allowReplacement: Boolean = true,
         start: suspend () -> DesktopEngineStartOutcome,
     ): DesktopEngineStartOutcome {
         val attempt = owner ?: Cancellation(engineId)
@@ -152,13 +153,19 @@ internal class DesktopEngineSwitch(
             }
             val existing = active
             if (pending != null || existing?.engineId == engineId) return DesktopEngineStartOutcome.Rejected
-            if (existing != null && !existing.isStarting) return DesktopEngineStartOutcome.Rejected
+            if (existing != null && (!allowReplacement || !existing.isStarting)) {
+                return DesktopEngineStartOutcome.Rejected
+            }
             if (!attempt.beginStopping()) return DesktopEngineStartOutcome.Cancelled
             if (existing == null) active = attempt else pending = attempt
             latestAdmittedOwner = owner
             existing
         }
         return try {
+            // Resuming a cleanly stopped Auto attempt does not authorize replacing a newer session.
+            if (!allowReplacement && sessions.any { it.readState() !in setOf(State.STOPPED, State.FAILED) }) {
+                return DesktopEngineStartOutcome.Rejected
+            }
             val stopped = withTimeoutOrNull(timeoutMillis) {
                 if (predecessor != null) {
                     waitForPreviousStart(attempt, predecessor, sessions)

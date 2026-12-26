@@ -514,7 +514,9 @@ internal class KaringHandover(
             preflightOwner = selected
         }
         if (expectedRoute != null && preflightOwner != expectedRoute) {
-            return DesktopEngineStartOutcome.Failed(true, "VPN изменился во время подготовки подключения.")
+            return DesktopEngineStartOutcome.Failed(
+                true, "VPN изменился во время подготовки подключения.", errorCode = "ROUTING_POLICY_UNVERIFIED",
+            )
         }
         val initial = preflight ?: run {
             onStarting()
@@ -866,7 +868,9 @@ internal class KaringHandover(
             restorePause()
             observed = snapshot()
         }
-        if (observed == null || observed.isNotEmpty()) return KaringRestoreResult.SKIPPED
+        // Unknown ownership after a disconnect permits neither a blind reconnect nor an Auto fallback.
+        if (observed == null) return restoreFailed()
+        if (observed.isNotEmpty()) return KaringRestoreResult.SKIPPED
         if (!send(true)) return restoreFailed()
 
         // The scheme handler acknowledges delivery only. Observe the route without

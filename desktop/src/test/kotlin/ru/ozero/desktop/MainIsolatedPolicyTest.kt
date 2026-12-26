@@ -2,7 +2,9 @@ package ru.ozero.desktop
 
 import androidx.compose.runtime.InternalComposeApi
 import androidx.compose.runtime.currentComposer
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.tooling.CompositionData
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
@@ -16,6 +18,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
@@ -28,6 +31,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.fptn.DesktopFptnEgressTarget
@@ -35,12 +40,15 @@ import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.fptn.FptnRunnerSession
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.desktopPolicyRuntimeFakeRunner
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopSessionStatus
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.KaringHandover
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
+import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
 @OptIn(ExperimentalTestApi::class, InternalComposeApi::class)
@@ -247,6 +255,235 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         }
         assertEquals(1, events.count { it == "routes:close" })
         assertEquals(1, events.count { it == "egress:tun" })
+    }
+
+    @ParameterizedTest
+    @EnabledOnOs(OS.LINUX)
+    @ValueSource(
+        strings = [
+            "consent", "manual-retry", "manual-engine", "cancel", "cleanup-pending", "restore-start", "restore-probe",
+            "changed-route", "new-owner", "second-conflict", "last-candidate", "restore-unknown",
+        ],
+    )
+    fun `handover preserves the original engine selection and probe rules`(scenario: String) {
+        saveLocalFptnToken()
+        val events = CopyOnWriteArrayList<String>()
+        val policy = desktopPolicyTestStore()
+        val other = DesktopVpnRouteOwner("tun1", "Other", 8)
+        val runtime = DesktopPolicyRuntime(policy) {
+            if (scenario == "second-conflict" && "probe:warp" in events) {
+                throw LinuxHelperBrokerException(
+                    "Conflict",
+                    errorCode = "ROUTE_CONFLICT",
+                    conflictInterface = other.interfaceName,
+                    conflictOwner = other.displayName,
+                    handoverManager = "systemd-openvpn",
+                )
+            }
+            desktopPolicyRuntimeFakeRunner(home.resolve("policy"), events)
+        }
+        val warp = conflictingWarp(scenario, events)
+        val fixture = DesktopAppTestFixture(
+            home, policy, warpConnection = warp, policyRuntime = runtime, fptnConnection = offlineFptn(events),
+        )
+        val state = fixture.contentState().apply {
+            val slot = localWarpSlot("Offline")
+            warpProfiles = listOf(slot)
+            preferredWarpProfileId = slot.id
+            warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)
+            userPreferences = userPreferences.copy(
+                manualEngineId = "WARP".takeIf { scenario == "manual-engine" },
+                engineAutoPriority = if (scenario == "last-candidate") {
+                    listOf("WARP")
+                } else {
+                    listOf("SINGBOX", "WARP", "URNETWORK", "FPTN")
+                },
+                urNetworkTermsAccepted = false,
+            )
+            takeoverRouteSnapshot = {
+                val replaced = scenario == "second-conflict" && "probe:warp" in events
+                setOf(if (replaced) other else testHandoverRoute)
+            }
+            karingHandover = failingKaringRestore(events, unknownAfterProbe = scenario == "restore-unknown")
+            policyProbe = DesktopPolicyProbe { session ->
+                events += "probe:${session.engineId}"
+                if (scenario == "cancel") check(autoConnectCoordinator.cancel())
+                if (session.engineId == "warp") {
+                    LinuxPolicyProbeResult.Unavailable(
+                        "Unreachable", LinuxPolicyProbeResult.UnavailableKind.PROBE_ENDPOINTS_UNREACHABLE,
+                    )
+                } else {
+                    LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.7", null, null, null))
+                }
+            }
+        }
+        fixture.use {
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                setContent {
+                    state.coroutineScope = rememberCoroutineScope()
+                    state.HandoverPromptDialog()
+                }
+                resolveConflict(state, scenario)
+                assertHandoverResult(state, events, scenario)
+            }
+        }
+    }
+
+    private fun ComposeUiTest.resolveConflict(state: DesktopAppState, scenario: String) {
+        settle()
+        runOnIdle { state.connectDesktopEngine() }
+        awaitState { !state.autoConnectPending && state.handoverPrompt != null }
+        val expected = when (scenario) {
+            "manual-engine" -> null
+            "last-candidate" -> listOf("WARP")
+            else -> listOf("WARP", "URNETWORK", "FPTN")
+        }
+        assertEquals(expected, state.handoverPrompt?.remainingAutoPriority)
+        // The original start owns both the mode and the remaining priority, even after a settings edit.
+        runOnIdle {
+            state.userPreferences = state.userPreferences.copy(
+                manualEngineId = if (scenario == "manual-engine") null else "WARP",
+                engineAutoPriority = listOf("WARP"),
+            )
+            if (scenario == "changed-route") {
+                state.takeoverRouteSnapshot = { setOf(testHandoverRoute.copy(interfaceIndex = 8)) }
+            }
+            if (scenario == "new-owner") {
+                state.switchSessionsByOwner["CONNECTION"] = DesktopEngineSwitch.Session(
+                    readState = { DesktopVpnController.State.VERIFIED },
+                    cancelStart = { error("Unexpected cancellation") },
+                    stop = { error("Unexpected replacement") },
+                )
+            }
+        }
+        val action = if (scenario == "manual-retry") "Повторить" else "Отключить и продолжить"
+        awaitMessage(action)
+        click(action)
+        awaitState { !state.autoConnectPending && !state.handoverRetryInProgress }
+        settle()
+    }
+
+    private fun failingKaringRestore(events: MutableList<String>, unknownAfterProbe: Boolean): KaringHandover {
+        val active = AtomicBoolean(true)
+        return KaringHandover(
+            linuxPreflight = { testHandoverRoute.copy(displayName = "karing").takeIf { active.get() } },
+            snapshot = {
+                when {
+                    active.get() -> setOf(testHandoverRoute)
+                    unknownAfterProbe && "probe:warp" in events -> null
+                    else -> emptySet()
+                }
+            },
+            send = { connect ->
+                events += "karing:$connect"
+                active.set(false)
+                !connect
+            },
+            windows = { false },
+            pause = {},
+            restorePause = {},
+        )
+    }
+
+    private fun conflictingWarp(scenario: String, events: MutableList<String>): DesktopWarpConnection {
+        val attempts = AtomicInteger()
+        val karing = scenario.startsWith("restore-")
+        val conflict = LinuxHelperBrokerException(
+            "Conflict",
+            errorCode = "ROUTE_CONFLICT",
+            conflictInterface = "tun0",
+            conflictOwner = if (karing) "karing" else "Office",
+            handoverManager = when {
+                karing -> "karing"
+                scenario == "manual-retry" -> "manual"
+                else -> "network-manager"
+            },
+        )
+        return DesktopWarpConnection(
+            egressStartupOutcomeProvider = { _, consent ->
+                events += "request:$consent"
+                when {
+                    attempts.incrementAndGet() == 1 -> DesktopWarpConnection.StartupOutcome.Failed(conflict)
+                    scenario == "restore-start" -> DesktopWarpConnection.StartupOutcome.Failed(
+                        java.io.IOException("Offline"),
+                    )
+                    scenario == "cleanup-pending" ->
+                        DesktopWarpConnection.StartupOutcome.Failed(conflict, AutoCloseable { events += "cleanup" })
+                    else -> DesktopWarpConnection.StartupOutcome.Started(
+                        session = AutoCloseable { events += "warp:close" },
+                        interfaceName = "ozero-test",
+                        upstreamHosts = listOf("198.51.100.11"),
+                        peerHandshakeConfirmed = true,
+                    )
+                }
+            },
+        )
+    }
+
+    private fun assertHandoverResult(state: DesktopAppState, events: List<String>, scenario: String) {
+        val runtime = state.policyRuntime
+        val probes = events.filter { it.startsWith("probe:") }
+        val karing = scenario.startsWith("restore-")
+        val helperConsent = scenario != "manual-retry" && !karing
+        val blocked = scenario == "changed-route" || scenario == "new-owner"
+        assertEquals(
+            if (blocked) listOf("request:false") else listOf("request:false", "request:$helperConsent"),
+            events.filter { it.startsWith("request:") },
+        )
+        val expectedCommands = when {
+            scenario == "restore-unknown" -> listOf("karing:false")
+            karing -> listOf("karing:false", "karing:true")
+            else -> emptyList()
+        }
+        assertEquals(expectedCommands, events.filter { it.startsWith("karing:") })
+        when (scenario) {
+            "last-candidate" -> {
+                assertEquals(listOf("probe:warp"), probes)
+                assertNull(runtime.currentPolicySession)
+                assertTrue(state.homeFailureCleanupComplete)
+                assertEquals("Unreachable", state.handoverRetryError)
+            }
+            "changed-route", "new-owner" -> {
+                val expected = if (scenario == "new-owner") "состояние сеанса изменилось" else "VPN изменился"
+                assertTrue(state.handoverRetryError?.contains(expected) == true)
+                assertTrue(probes.isEmpty())
+            }
+            "second-conflict" -> {
+                assertNull(runtime.currentPolicySession)
+                assertEquals(listOf("probe:warp"), probes)
+                assertEquals("tun1", state.handoverPrompt?.interfaceName)
+                assertEquals(listOf("FPTN"), state.handoverPrompt?.remainingAutoPriority)
+            }
+            "restore-start", "restore-probe", "restore-unknown" -> {
+                assertEquals("Не удалось восстановить подключение Karing.", state.handoverRetryError)
+                assertNull(runtime.currentPolicySession)
+                assertEquals(if (scenario == "restore-start") emptyList() else listOf("probe:warp"), probes)
+            }
+            "manual-engine" -> {
+                assertNull(state.handoverPrompt)
+                assertEquals(listOf("probe:warp"), probes)
+                assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+            }
+            "cancel" -> {
+                assertEquals("Подключение отменено.", state.handoverRetryError)
+                assertNull(runtime.currentPolicySession)
+                assertEquals(listOf("probe:warp"), probes)
+            }
+            "cleanup-pending" -> {
+                assertTrue(state.warpConnection.snapshot().sessionPresent)
+                assertTrue(probes.isEmpty())
+                assertNull(runtime.currentPolicySession)
+            }
+            else -> {
+                assertNull(state.handoverPrompt)
+                assertEquals(listOf("probe:warp", "probe:fptn"), probes)
+                assertTrue(events.indexOf("routes:close") in 0 until events.indexOf("warp:close"))
+                assertTrue(events.indexOf("warp:close") < events.indexOf("probe:fptn"))
+                assertEquals("fptn", runtime.currentPolicySession?.engineId)
+                assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
+            }
+        }
     }
 
     private class OfflineProcess : Process() {
