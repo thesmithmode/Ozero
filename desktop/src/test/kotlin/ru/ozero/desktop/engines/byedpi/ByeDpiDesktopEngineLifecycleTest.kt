@@ -17,7 +17,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
-class ByeDpiDesktopEngineLifecycleTest {
+internal class ByeDpiDesktopEngineLifecycleTest : ByeDpiEngineLifecycleFixture() {
     @Test
     fun `production SOCKS readiness probe accepts loopback no-auth handshake`() = withExecutable { executable ->
         val server = ServerSocket()
@@ -105,44 +105,45 @@ class ByeDpiDesktopEngineLifecycleTest {
         }
 
     @Test
-    fun `running simple mode stays owned and restart uses the selected manual command`() = withExecutable { executable ->
-        val children = listOf(
-            FakeManagedProcess(terminateResults = listOf(true)),
-            FakeManagedProcess(terminateResults = listOf(true)),
-        )
-        val remaining = ArrayDeque(children)
-        val launchedArguments = mutableListOf<List<String>>()
-        val engine = engine(
-            executable,
-            ByeDpiProcessLauncher { _, _, arguments ->
-                launchedArguments += arguments.toList()
-                remaining.removeFirst()
-            },
-            isPortTaken = { false },
-        )
-        val simple = DesktopByeDpiSettings(
-            args = "-s7 -An",
-            useUiMode = true,
-            uiSettings = ByeDpiUiSettings.DEFAULT.copy(maxConnections = 256),
-        )
-        val manual = simple.copy(useUiMode = false)
-        val first = engine.start(simple.runtimeConfig())
-        try {
-            assertEquals(simple.effectiveArgs().split(" "), launchedArguments.single())
-            assertThrows(IllegalStateException::class.java) { engine.start(manual.runtimeConfig()) }
-            assertEquals(0, children.first().terminateCalls)
-            assertEquals(ByeDpiDesktopEngine.State.Running(children.first().pid, first.port), engine.state())
-        } finally {
-            first.close()
+    fun `running simple mode stays owned and restart uses the selected manual command`() =
+        withExecutable { executable ->
+            val children = listOf(
+                FakeManagedProcess(terminateResults = listOf(true)),
+                FakeManagedProcess(terminateResults = listOf(true)),
+            )
+            val remaining = ArrayDeque(children)
+            val launchedArguments = mutableListOf<List<String>>()
+            val engine = engine(
+                executable,
+                ByeDpiProcessLauncher { _, _, arguments ->
+                    launchedArguments += arguments.toList()
+                    remaining.removeFirst()
+                },
+                isPortTaken = { false },
+            )
+            val simple = DesktopByeDpiSettings(
+                args = "-s7 -An",
+                useUiMode = true,
+                uiSettings = ByeDpiUiSettings.DEFAULT.copy(maxConnections = 256),
+            )
+            val manual = simple.copy(useUiMode = false)
+            val first = engine.start(simple.runtimeConfig())
+            try {
+                assertEquals(simple.effectiveArgs().split(" "), launchedArguments.single())
+                assertThrows(IllegalStateException::class.java) { engine.start(manual.runtimeConfig()) }
+                assertEquals(0, children.first().terminateCalls)
+                assertEquals(ByeDpiDesktopEngine.State.Running(children.first().pid, first.port), engine.state())
+            } finally {
+                first.close()
+            }
+            engine.start(manual.runtimeConfig()).use { second ->
+                assertEquals(listOf("-s7", "-An"), launchedArguments.last())
+                assertEquals(ByeDpiDesktopEngine.State.Running(children.last().pid, second.port), engine.state())
+            }
+            assertEquals(1, children.first().terminateCalls)
+            assertEquals(1, children.last().terminateCalls)
+            assertEquals(ByeDpiDesktopEngine.State.Stopped, engine.state())
         }
-        engine.start(manual.runtimeConfig()).use { second ->
-            assertEquals(listOf("-s7", "-An"), launchedArguments.last())
-            assertEquals(ByeDpiDesktopEngine.State.Running(children.last().pid, second.port), engine.state())
-        }
-        assertEquals(1, children.first().terminateCalls)
-        assertEquals(1, children.last().terminateCalls)
-        assertEquals(ByeDpiDesktopEngine.State.Stopped, engine.state())
-    }
 
     @Test
     fun `output drain failure terminates launched process and allows restart`() = withExecutable { executable ->
@@ -456,7 +457,9 @@ class ByeDpiDesktopEngineLifecycleTest {
         assertEquals(1, child.terminateCalls)
         assertEquals(ByeDpiDesktopEngine.State.Stopped, engine.stop())
     }
+}
 
+internal class ByeDpiDesktopEnginePortLifecycleTest : ByeDpiEngineLifecycleFixture() {
     @Test
     fun `automatic port selection retries a bind race exactly once`() = withExecutable { executable ->
         val process = FakeManagedProcess(terminateResults = listOf(true))
@@ -641,8 +644,10 @@ class ByeDpiDesktopEngineLifecycleTest {
         assertEquals(1, allocations)
         assertEquals(1, child.terminateCalls)
     }
+}
 
-    private fun engine(
+internal abstract class ByeDpiEngineLifecycleFixture {
+    protected fun engine(
         executable: Path,
         launcher: ByeDpiProcessLauncher,
         startupTimeoutMillis: Long = 1,
@@ -667,14 +672,14 @@ class ByeDpiDesktopEngineLifecycleTest {
         readinessProbe = readinessProbe,
     )
 
-    private fun readyCapabilities() = ByeDpiDesktopCapabilities(
+    protected fun readyCapabilities() = ByeDpiDesktopCapabilities(
         runtimePlatformSupported = true,
         localSocksSupported = true,
         fullTunnelRoutingSupported = true,
         reason = "ready",
     )
 
-    private fun withExecutable(block: (Path) -> Unit) {
+    protected fun withExecutable(block: (Path) -> Unit) {
         val executable = Files.createTempFile("ozero-byedpi-test-", "runtime")
         try {
             if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
@@ -689,7 +694,7 @@ class ByeDpiDesktopEngineLifecycleTest {
         }
     }
 
-    private class FakeManagedProcess(
+    protected class FakeManagedProcess(
         private val terminateResults: List<Boolean>,
         private val signalOnTerminate: Boolean = true,
         private val drainFailure: Throwable? = null,
