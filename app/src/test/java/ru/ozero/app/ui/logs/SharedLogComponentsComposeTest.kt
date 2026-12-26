@@ -139,4 +139,43 @@ class SharedLogComponentsComposeTest {
         compose.onNodeWithTag("clear").assertIsEnabled().performClick()
         assertEquals(listOf("export", "clear", "export", "clear"), actions)
     }
+
+    @Test
+    fun explicitContainersAndPartialFooterTagsKeepControlsIndependent() {
+        val mode = mutableStateOf(false)
+        val actions = mutableListOf<String>()
+        compose.setContent {
+            OzeroTheme {
+                androidx.compose.foundation.layout.Column {
+                    SharedLogFilterRow(
+                        items = listOf(LogFilterOption("error", "Error")),
+                        selected = "error",
+                        colors = colors,
+                        onPick = { actions += it },
+                        modifier = Modifier.testTag("filters"),
+                    )
+                    SharedLogFooter(
+                        state = LogFooterState("2 / 2", "Export", "Clear"),
+                        actions = LogFooterActions({ actions += "export" }, { actions += "clear" }),
+                        colors = colors,
+                        dangerColor = Color.Red,
+                        modifier = Modifier.testTag("footer"),
+                        tags = if (mode.value) {
+                            LogFooterTags(clear = "clear")
+                        } else {
+                            LogFooterTags(export = "export")
+                        },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("filters").assertIsDisplayed()
+        compose.onNodeWithTag("footer").assertIsDisplayed()
+        compose.onNodeWithText("Error").performClick()
+        compose.onNodeWithTag("export").assertIsEnabled().performClick()
+        compose.runOnIdle { mode.value = true }
+        compose.onNodeWithTag("clear").assertIsEnabled().performClick()
+        compose.onNodeWithTag("export").assertDoesNotExist()
+        assertEquals(listOf("error", "export", "clear"), actions)
+    }
 }
