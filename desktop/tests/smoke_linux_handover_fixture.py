@@ -207,11 +207,12 @@ def peer(uid):
 
 class Competitor:
     def __init__(self, executable, underlay="standard"):
-        require(underlay in ("standard", "policy", "fptn"), "Unsupported fixture underlay")
-        self.subnet = "192.0.2.128/30" if underlay == "fptn" else "192.0.2.0/30"
-        self.needs_peer_route = underlay == "policy"
+        require(underlay in ("standard", "policy", "fptn", "bridge"), "Unsupported fixture underlay")
+        self.subnet = "192.0.2.128/30" if underlay in ("fptn", "bridge") else "192.0.2.0/30"
+        self.needs_peer_route = underlay in ("policy", "bridge")
+        self.peer_gateway = "192.0.2.130" if underlay == "bridge" else "192.0.2.2"
         self.peer_route = False
-        source = {"fptn": "192.0.2.129", "policy": "192.0.2.1", "standard": "192.0.2.10"}[underlay]
+        source = {"fptn": "192.0.2.129", "bridge": "192.0.2.129", "policy": "192.0.2.1", "standard": "192.0.2.10"}[underlay]
         self.executable = executable
         self.process = None
         self.rule = False
@@ -240,7 +241,7 @@ class Competitor:
                 require(self.process.poll() is None and time.monotonic() < deadline, "Fixture TUN did not start")
                 time.sleep(0.05)
             if self.needs_peer_route:
-                ip("-4", "route", "add", "203.0.113.27/32", "via", "192.0.2.2", "dev", "lab0")
+                ip("-4", "route", "add", "203.0.113.27/32", "via", self.peer_gateway, "dev", "lab0")
                 self.peer_route = True
             ip("-4", "route", "add", self.subnet, "dev", "lab0", "table", TABLE)
             self.table = True
@@ -262,7 +263,7 @@ class Competitor:
         finally:
             try:
                 if self.peer_route:
-                    ip("-4", "route", "del", "203.0.113.27/32", "via", "192.0.2.2", "dev", "lab0")
+                    ip("-4", "route", "del", "203.0.113.27/32", "via", self.peer_gateway, "dev", "lab0")
                     self.peer_route = False
             finally:
                 if self.process is not None:

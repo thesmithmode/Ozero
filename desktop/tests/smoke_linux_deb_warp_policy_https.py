@@ -79,7 +79,7 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False, dns_fallback=
     global stage
     user = pwd.getpwuid(uid)
     stage = 'setup-network'
-    client, peer = warp.create_pair()
+    client, peer = warp.create_bridge_pair()
     policy.LAB.mkdir()
     namespace = warp.command(*warp.netns(client), '/usr/bin/readlink', '/proc/self/ns/net')
     (policy.LAB / 'client-netns').write_text(namespace)
@@ -92,6 +92,9 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False, dns_fallback=
     private, public = warp.keypair(helper.AWG_PATH)
     peer_private, peer_public = warp.keypair(helper.AWG_PATH)
     config = warp.request(helper, private, peer_public)['profile']
+    original_endpoint = 'Endpoint = ' + warp.ENDPOINT + ':2408'
+    require(config.count(original_endpoint) == 1, 'Unexpected synthetic WARP endpoint')
+    config = config.replace(original_endpoint, 'Endpoint = ' + warp.BRIDGE_ENDPOINT + ':2408')
     profile = policy.LAB / 'warp-fixture.conf'
     profile.write_text(config, encoding='ascii')
     os.chown(profile, 0, user.pw_gid)
@@ -103,10 +106,10 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False, dns_fallback=
     stage = 'setup-direct-block'
     singbox.assert_direct_blocked(client, user.pw_name)
     if dns_fallback:
-        warp.deb.run_ip(client, 'route', 'add', '192.0.2.10/32', 'via', warp.ENDPOINT, 'dev', 'lab0')
+        warp.deb.run_ip(client, 'route', 'add', '192.0.2.10/32', 'via', warp.BRIDGE_ENDPOINT, 'dev', 'lab0')
         fallback_route = json.loads(warp.deb.run_ip(client, '-j', 'route', 'get', '192.0.2.10'))
         require(len(fallback_route) == 1 and fallback_route[0]['dev'] == 'lab0'
-                and fallback_route[0].get('gateway') == warp.ENDPOINT, 'Fixture first peer route is invalid')
+                and fallback_route[0].get('gateway') == warp.BRIDGE_ENDPOINT, 'Fixture first peer route is invalid')
         fallback_entry = json.loads(warp.deb.run_ip(client, '-j', 'route', 'show', 'exact', '192.0.2.10/32'))
         require(len(fallback_entry) == 1, 'Fixture first peer route is ambiguous')
         rules = ('add table inet ozero_warp_fallback_fixture\n'
@@ -140,12 +143,23 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False, dns_fallback=
         with (policy.LAB / 'warp-application.log').open('w+', encoding='utf-8') as log:
             app = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
             stack.callback(warp.stop_process, app)
-            gfvpn.wait_ready(control / 'ready', app)
+            try:
+                gfvpn.wait_ready(control / 'ready', app)
+            except Exception:
+                log.flush()
+                log.seek(0)
+                prefix = 'OZERO_WARP_POLICY_FIXTURE_APP_STAGE='
+                allowed = {'profile', 'egress_start', 'egress_failed', 'egress_active', 'policy_start',
+                           'policy_failed', 'policy_started', 'route_check', 'await_https'}
+                observed = [line.strip()[len(prefix):] for line in log if line.strip().startswith(prefix)]
+                safe_stage = observed[-1] if observed and observed[-1] in allowed else 'not_entered'
+                print(prefix + safe_stage, flush=True)
+                raise
             stage = 'owner'
             identity = owned_warp(uid, client, peer_public)
             if dns_fallback:
                 endpoint = warp.command(*warp.netns(client), helper.AWG_PATH, 'show', identity[3], 'endpoints').split()
-                require(endpoint == [peer_public, '192.0.2.2:2408'], 'WARP did not select the second fixture IP')
+                require(endpoint == [peer_public, warp.BRIDGE_ENDPOINT + ':2408'], 'WARP did not select the second fixture IP')
                 document = json.loads(warp.command(*warp.netns(client), '/usr/sbin/nft', '-j', 'list', 'chain',
                                                    'inet', 'ozero_warp_fallback_fixture', 'output'))
                 counters = [expr['counter']['packets'] for item in document['nftables'] if 'rule' in item
@@ -189,7 +203,7 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False, dns_fallback=
             require(after_route == fallback_entry, 'Fixture first peer route changed during cleanup')
             warp.command(*warp.netns(client), '/usr/sbin/nft', 'delete', 'table', 'inet',
                          'ozero_warp_fallback_fixture')
-            warp.deb.run_ip(client, 'route', 'del', '192.0.2.10/32', 'via', warp.ENDPOINT, 'dev', 'lab0')
+            warp.deb.run_ip(client, 'route', 'del', '192.0.2.10/32', 'via', warp.BRIDGE_ENDPOINT, 'dev', 'lab0')
             require(not json.loads(warp.deb.run_ip(client, '-j', 'route', 'show', 'exact', '192.0.2.10/32')),
                     'Fixture first peer route survived cleanup')
         policy.verify_cleanup(client, calls, state)

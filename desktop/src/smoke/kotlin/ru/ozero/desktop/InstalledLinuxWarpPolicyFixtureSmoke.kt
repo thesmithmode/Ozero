@@ -19,17 +19,18 @@ import ru.ozero.desktop.vpn.routing.UpstreamBypassResolver
 /** Installed production WARP egress and policy TUN against a synthetic private AWG peer. */
 internal object InstalledLinuxWarpPolicyFixtureSmoke {
     fun exercise(dependencies: InstalledLinuxVpnLifecycleSmoke.RunDependencies) {
+        stage("profile")
         val file = Path.of("/run/ozero-policy-lab/warp-fixture.conf")
         check(Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && Files.getOwner(file).name == "root")
         check(!Files.isWritable(file) && Files.size(file) in 1..4096)
         val profile = (DesktopWarpProfile.parse(Files.readString(file)) as? DesktopWarpProfileResult.Parsed)
             ?.profile ?: error("Invalid synthetic WARP profile")
-        check(profile.config.peerEndpoint == "192.0.2.2:2408")
+        check(profile.config.peerEndpoint == "192.0.2.130:2408")
         val fallback = System.getenv("OZERO_INSTALLED_WARP_DNS_FALLBACK_FIXTURE") == "1"
         val resolver = if (fallback) {
             UpstreamBypassResolver(lookup = { host ->
                 check(host == "warp.fixture.test")
-                arrayOf(InetAddress.getByName("192.0.2.10"), InetAddress.getByName("192.0.2.2"))
+                arrayOf(InetAddress.getByName("192.0.2.10"), InetAddress.getByName("192.0.2.130"))
             })
         } else {
             null
@@ -39,10 +40,15 @@ internal object InstalledLinuxWarpPolicyFixtureSmoke {
         } else {
             profile
         }
+        stage("egress_start")
         DesktopWarpConnection(upstreamResolver = resolver).use { connection ->
             val started = connection.connectEgressOnly(selected, "Fixture", ipv6Enabled = false)
                 .get(100, TimeUnit.SECONDS)
-            check(started == DesktopWarpConnection.StartupAttemptResult.Active)
+            if (started != DesktopWarpConnection.StartupAttemptResult.Active) {
+                stage("egress_failed")
+                error("Synthetic WARP egress did not become active")
+            }
+            stage("egress_active")
             val egress = checkNotNull(connection.egressTarget())
             check(egress.peerHandshakeConfirmed && egress.parentHelperLeaseId != null)
             BundledSingboxRuntime.extract().use { bundle ->
@@ -63,15 +69,22 @@ internal object InstalledLinuxWarpPolicyFixtureSmoke {
                         disconnect = { runtime.disconnect().get(60, TimeUnit.SECONDS) },
                         stopped = { runtime.snapshot().state == DesktopVpnController.State.STOPPED },
                     ) {
+                        stage("policy_start")
                         val result = runtime.startTargets(
                             listOf(target), bypassLan = false, ipv6Enabled = false, dnsServerAddress = "1.1.1.1",
                         ).get(100, TimeUnit.SECONDS)
-                        check(result == DesktopProxyConnection.StartOutcome.Started)
+                        if (result != DesktopProxyConnection.StartOutcome.Started) {
+                            stage("policy_failed")
+                            error("Synthetic WARP policy did not start")
+                        }
+                        stage("policy_started")
                         check(runtime.snapshot().liveEngineIds == listOf("warp"))
+                        stage("route_check")
                         InstalledLinuxPolicyTunSmoke.requireRoute(
                             dependencies, "203.0.113.14", RoutePlan.SINGBOX_LINUX_INTERFACE,
                         )
-                        InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, "192.0.2.2", "lab0")
+                        InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, "192.0.2.130", "lab0")
+                        stage("await_https")
                         awaitInstalledHttpsProbe("OZERO_INSTALLED_WARP_FIXTURE_HTTPS", "warp-https-control", "WARP")
                         if (fallback) println("OZERO_INSTALLED_WARP_DNS_FALLBACK_FIXTURE_OK")
                     }
@@ -79,5 +92,9 @@ internal object InstalledLinuxWarpPolicyFixtureSmoke {
             }
         }
         println("OZERO_INSTALLED_WARP_POLICY_FIXTURE_CLEANUP_OK")
+    }
+
+    private fun stage(value: String) {
+        println("OZERO_WARP_POLICY_FIXTURE_APP_STAGE=$value")
     }
 }

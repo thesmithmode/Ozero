@@ -72,6 +72,8 @@ internal object InstalledLinuxPolicyTunSmoke {
                 System.getenv("OZERO_INSTALLED_URNETWORK_FIXTURE_HTTPS_LAB") == "1" ||
                 fptn,
             fptn = fptn,
+            bridgeAddresses = System.getenv("OZERO_INSTALLED_WARP_FIXTURE_HTTPS") == "1" ||
+                System.getenv("OZERO_INSTALLED_URNETWORK_FIXTURE_HTTPS_LAB") == "1",
         )
     }
 
@@ -87,11 +89,12 @@ internal object InstalledLinuxPolicyTunSmoke {
         dependencies: RunDependencies,
         physicalDefault: Boolean = false,
         fptn: Boolean = false,
+        bridgeAddresses: Boolean = false,
     ) {
         check(!fptn || physicalDefault) { "FPTN lab requires its isolated physical peer" }
         validateLinks(dependencies.output("-o", "link", "show"))
-        val expected = if (fptn) "192.0.2.129/30" else "192.0.2.1/30"
-        val peer = if (fptn) FPTN_PEER else PEER
+        val expected = if (fptn || bridgeAddresses) "192.0.2.129/30" else "192.0.2.1/30"
+        val peer = if (fptn || bridgeAddresses) FPTN_PEER else PEER
         val addresses = Regex("\\binet\\s+(\\S+)").findAll(
             dependencies.output("-4", "-o", "addr", "show", "dev", "lab0"),
         ).map { it.groupValues[1] }.toList()
