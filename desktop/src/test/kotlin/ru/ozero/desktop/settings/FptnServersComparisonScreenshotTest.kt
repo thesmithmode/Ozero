@@ -13,11 +13,19 @@ import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.app.ui.FptnServersComparisonFixture
+import ru.ozero.app.ui.settings.engines.fptnCountryFlag
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.saveComparisonScreenshot
 
 @OptIn(ExperimentalTestApi::class)
 class FptnServersComparisonScreenshotTest {
+    @Test
+    fun fptnCountryCodesUseSharedFlags() {
+        assertEquals("🇩🇪", fptnCountryFlag("de"))
+        assertEquals("", fptnCountryFlag(null))
+        assertEquals("", fptnCountryFlag("1!"))
+    }
+
     @Test
     fun sharedFptnServerChoicesAt360Dp() = runComposeUiTest {
         val selected = mutableStateOf("Automatic")

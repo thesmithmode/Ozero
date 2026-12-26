@@ -24,6 +24,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import ru.ozero.commonnet.CountryFlag
+
+/** Preserve the empty flag for absent or invalid country codes on both platforms. */
+internal fun fptnCountryFlag(code: String?): String {
+    val normalized = code?.trim()?.uppercase().orEmpty()
+    return if (normalized.length == 2 && normalized.all { it in 'A'..'Z' }) {
+        CountryFlag.emoji(normalized)
+    } else {
+        ""
+    }
+}
 
 internal data class FptnServerChoice(
     val key: Any,

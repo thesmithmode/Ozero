@@ -109,6 +109,9 @@ class FptnDesktopSettingsScreenTest {
         onNodeWithText("Не удалось прочитать токен FPTN.").assertExists()
         onNodeWithText("Ключ не задан").assertDoesNotExist()
         onNodeWithText("Ключ сохранён").assertDoesNotExist()
+        runOnIdle { importError = null }
+        onNodeWithTag("fptn_server_list").assertHasNoClickAction()
+        onNodeWithText("Введите токен, чтобы увидеть список серверов").assertExists()
         onNodeWithText("Токен хранится локально, чтобы его не приходилось импортировать при каждом запуске.")
             .assertExists()
         onNodeWithText("Импортировать токен").assertIsEnabled()
@@ -124,6 +127,8 @@ class FptnDesktopSettingsScreenTest {
         onNodeWithTag("fptn_server_list").assertExists()
         onNodeWithTag("fptn_bypass_card").assertExists()
         onNodeWithTag("fptn_server_list").performScrollTo().performClick()
+        onNodeWithText("🇺🇸").assertExists()
+        onNodeWithText("primary.example:443").assertDoesNotExist()
         onNodeWithTag("fptn_server_${FptnDesktopServerSelection.serverId(server)}").performClick()
         waitForIdle()
         runOnIdle { assertEquals(server, selectedServer) }
@@ -159,6 +164,34 @@ class FptnDesktopSettingsScreenTest {
         waitForIdle()
         onNodeWithText("Подождите…").assertIsNotEnabled()
         onNodeWithTag("fptn_sni_save").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `duplicate names show endpoint while distinct names do not`() = runComposeUiTest {
+        val first = FptnDesktopServer("Same", "first.example", 443, "first", "DE")
+        val second = FptnDesktopServer("Same", "second.example", 8443, "second", "DE")
+        val unique = FptnDesktopServer("Unique", "unique.example", 443, "third", null)
+        setContent {
+            OzeroDesktopTheme {
+                FptnDesktopSettingsScreen(
+                    servers = listOf(first, second, unique),
+                    selectedServer = first,
+                    sniEditorState = FptnSniEditorUiState(DEFAULT_FPTN_SNI_DOMAIN, DEFAULT_FPTN_SNI_DOMAIN, null),
+                    sniEditorActions = FptnSniEditorUiActions({}, {}, {}),
+                    state = DesktopVpnController.State.STOPPED,
+                    operationPending = false,
+                    failure = null,
+                    onImport = {},
+                    onSelectServer = {},
+                    onConnect = {},
+                    onDisconnect = {},
+                )
+            }
+        }
+        onNodeWithTag("fptn_server_list").performScrollTo().performClick()
+        onNodeWithText("first.example:443").assertExists()
+        onNodeWithText("second.example:8443").assertExists()
+        onNodeWithText("unique.example:443").assertDoesNotExist()
     }
 
     @Test

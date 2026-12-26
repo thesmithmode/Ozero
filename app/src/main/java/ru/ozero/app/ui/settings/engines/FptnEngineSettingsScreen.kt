@@ -436,7 +436,7 @@ private fun FptnAndroidServersCard(
                     FptnServerChoice(
                         key = server,
                         label = server.name,
-                        flag = server.countryCode?.let(::countryFlag).orEmpty(),
+                        flag = fptnCountryFlag(server.countryCode),
                         selected = !autoSelect && selectedServerName == server.name,
                         tag = "fptn_server_${server.name}",
                         onSelect = {
@@ -570,12 +570,4 @@ private fun FptnSwitchRow(
         )
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
-}
-
-private fun countryFlag(code: String): String {
-    if (code.length != 2) return ""
-    val upper = code.uppercase()
-    val first = Character.codePointAt(upper, 0) - 'A'.code + 0x1F1E6
-    val second = Character.codePointAt(upper, 1) - 'A'.code + 0x1F1E6
-    return String(Character.toChars(first)) + String(Character.toChars(second))
 }

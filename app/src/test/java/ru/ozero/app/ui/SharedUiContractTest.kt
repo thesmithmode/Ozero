@@ -37,6 +37,7 @@ import ru.ozero.app.ui.settings.engines.MasqueSettingsViewModel
 import ru.ozero.app.ui.settings.engines.WarpEngineSettingsViewModel
 import ru.ozero.app.ui.settings.engines.WarpMasqueChoice
 import ru.ozero.app.ui.settings.engines.WarpMasqueSettingsScreen
+import ru.ozero.app.ui.settings.engines.fptnCountryFlag
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginewarp.WarpSettingsUiState
@@ -108,6 +109,13 @@ class SharedUiContractTest {
         rule.onNodeWithTag("warp_transport_apply").assertIsEnabled()
         rule.onNodeWithTag("warp_generate_button").performClick()
         assertEquals(1, generated)
+    }
+
+    @Test
+    fun fptnCountryCodesUseSharedFlags() {
+        assertEquals("🇩🇪", fptnCountryFlag("de"))
+        assertEquals("", fptnCountryFlag(null))
+        assertEquals("", fptnCountryFlag("1!"))
     }
 
     @Test

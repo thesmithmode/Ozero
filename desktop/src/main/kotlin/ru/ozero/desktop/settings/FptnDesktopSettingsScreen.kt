@@ -36,6 +36,7 @@ import ru.ozero.app.ui.settings.engines.FptnServerChoices
 import ru.ozero.app.ui.settings.engines.FptnServersCard
 import ru.ozero.app.ui.settings.engines.FptnTokenCard
 import ru.ozero.app.ui.settings.engines.FptnTokenLabels
+import ru.ozero.app.ui.settings.engines.fptnCountryFlag
 import ru.ozero.desktop.SHARED_POLICY_ENGINE_MESSAGE
 import ru.ozero.desktop.engines.fptn.FptnDesktopServer
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -106,6 +107,13 @@ fun FptnDesktopSettingsScreen(
         }
         if (servers.isNotEmpty()) {
             DesktopFptnServersCard(servers, selectedServer, canSelectServer, tokenActions, onSelectServer)
+        } else if (tokenActions.importError == null) {
+            FptnServersCard(
+                hasToken = false,
+                title = desktopString("fptn_section_servers"),
+                currentLabel = desktopString("fptn_no_token"),
+                onOpen = null,
+            )
         }
         tokenActions.connectionError?.takeUnless { it == failure }?.let { StatusCard(it) }
         failure?.let { StatusCard(it) }
@@ -150,6 +158,7 @@ private fun DesktopFptnServersCard(
     var open by remember(enabled, servers) { mutableStateOf(false) }
     val autoLabel = desktopString("fptn_server_auto")
     val selectedLabel = if (actions.autoSelect) autoLabel else selectedServer?.name ?: autoLabel
+    val duplicateNames = remember(servers) { servers.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys }
     FptnServersCard(
         hasToken = true,
         title = desktopString("fptn_section_servers"),
@@ -174,10 +183,10 @@ private fun DesktopFptnServersCard(
                         FptnServerChoice(
                             key = server,
                             label = server.name,
-                            flag = server.countryCode.orEmpty(),
+                            flag = fptnCountryFlag(server.countryCode),
                             selected = !actions.autoSelect && server == selectedServer,
                             tag = "fptn_server_${FptnDesktopServerSelection.serverId(server)}",
-                            detail = "${server.host}:${server.port}",
+                            detail = "${server.host}:${server.port}".takeIf { server.name in duplicateNames },
                             onSelect = {
                                 open = false
                                 onSelect(server)
