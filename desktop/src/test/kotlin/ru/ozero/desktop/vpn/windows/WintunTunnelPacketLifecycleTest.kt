@@ -213,6 +213,35 @@ class WintunTunnelPacketLifecycleTest {
     }
 
     @Test
+    fun `exclusive session retires immediately and retries cleanup in dependency order`(@TempDir root: Path) {
+        val dll = Files.createFile(root.resolve("wintun.dll"))
+        val api = FakeWintunApi().apply {
+            windowsError = 1168
+            endFailure = IllegalStateException("end")
+            closeAdapterFailure = IllegalStateException("adapter")
+            closeLibraryFailure = IllegalStateException("library")
+        }
+        val tunnel = WintunTunnel.createExclusive(dll, WintunConfig(), true) { api }
+        assertThrows(IllegalStateException::class.java) { tunnel.close() }
+        assertThrows(IllegalStateException::class.java) { tunnel.readPacket() }
+        assertEquals(listOf("end-session"), api.calls.drop(3))
+
+        api.endFailure = null
+        assertThrows(IllegalStateException::class.java) { tunnel.close() }
+        assertEquals(listOf("end-session", "end-session", "close-adapter"), api.calls.drop(3))
+
+        api.closeAdapterFailure = null
+        assertThrows(IllegalStateException::class.java) { tunnel.close() }
+        api.closeLibraryFailure = null
+        tunnel.close()
+        tunnel.close()
+        assertEquals(
+            listOf("end-session", "end-session", "close-adapter", "close-adapter", "close-library", "close-library"),
+            api.calls.drop(3),
+        )
+    }
+
+    @Test
     fun `adapter lease retries cleanup while retaining exclusive ownership and never starts a session`() {
         for (existing in listOf(false, true)) {
             val api = FakeWintunApi().apply {

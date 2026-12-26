@@ -57,10 +57,14 @@ class WintunTunnel internal constructor(
     private val adapter: Pointer,
     private val session: Pointer,
     val config: WintunConfig,
+    private val retryCleanup: Boolean = false,
 ) : PacketTunnelDevice {
     override val name: String get() = config.adapterName
     private val closed = AtomicBoolean(false)
     private val apiLock = ReentrantReadWriteLock()
+    private var sessionEnded = false
+    private var adapterClosed = false
+    private var libraryClosed = false
 
     /** Return the next packet without waiting, or null when the receive ring is empty. */
     override fun readPacket(): ByteArray? = apiLock.read {
@@ -86,6 +90,10 @@ class WintunTunnel internal constructor(
 
     override fun close() {
         apiLock.write {
+            if (retryCleanup) {
+                closeRetryably()
+                return@write
+            }
             if (!closed.compareAndSet(false, true)) return@write
             var failure: Throwable? = null
             fun attempt(action: () -> Unit) {
@@ -104,6 +112,23 @@ class WintunTunnel internal constructor(
             attempt { api.closeAdapter(adapter) }
             attempt { api.close() }
             failure?.let { throw it }
+        }
+    }
+
+    private fun closeRetryably() {
+        // Retire the session immediately, even when a later native cleanup step fails.
+        closed.set(true)
+        if (!sessionEnded) {
+            api.endSession(session)
+            sessionEnded = true
+        }
+        if (!adapterClosed) {
+            api.closeAdapter(adapter)
+            adapterClosed = true
+        }
+        if (!libraryClosed) {
+            api.close()
+            libraryClosed = true
         }
     }
 
@@ -143,7 +168,7 @@ class WintunTunnel internal constructor(
                     ?: throw api.failure("Unable to create the service-owned Wintun adapter")
                 val session = api.startSession(adapter, config.packetRingCapacity)
                     ?: throw api.failure("Unable to start the service-owned Wintun session")
-                return WintunTunnel(api, adapter, session, config)
+                return WintunTunnel(api, adapter, session, config, retryCleanup = true)
             } catch (failure: Throwable) {
                 val cleanup = RetryableWintunAdapterCleanup(api, adapter)
                 try {
