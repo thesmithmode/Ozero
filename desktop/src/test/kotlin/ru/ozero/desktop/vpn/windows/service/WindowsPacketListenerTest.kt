@@ -38,6 +38,9 @@ class WindowsPacketListenerTest {
             assertTrue(wrongPid.authenticated)
             assertTrue(retired.authenticated)
             assertTrue(valid.authenticated)
+            assertEquals(0, wrongPid.outputBytes.size())
+            assertEquals(0, retired.outputBytes.size())
+            assertEquals(listOf<Byte>(1), valid.outputBytes.toByteArray().toList())
             assertTrue(wrongLease.released && wrongPid.released && retired.released)
             assertFalse(valid.released)
             assertEquals(2, checks)
@@ -69,6 +72,30 @@ class WindowsPacketListenerTest {
         assertFalse(listener.failure.isDone)
     }
 
+    @Test
+    fun `failed pipe recreation retains its native cleanup for listener close`() {
+        val rejected = Session(owner, UUID.randomUUID())
+        var opens = 0
+        var released = 0
+        val listener = WindowsPacketListener(
+            owner, id, device(),
+            openPipe = {
+                opens++
+                if (opens == 1) {
+                    rejected
+                } else {
+                    throw WindowsPacketListenerStartFailure(AutoCloseable { released++ }, IllegalStateException("open"))
+                }
+            },
+            requireOwner = { _, _ -> error("wrong lease") },
+        )
+        listener.start()
+        assertTrue(listener.failure.get(5, TimeUnit.SECONDS) is WindowsPacketListenerStartFailure)
+        listener.close()
+        assertTrue(rejected.released)
+        assertEquals(1, released)
+    }
+
     private fun device() = WindowsOwnedPacketDevice(
         object : PacketTunnelDevice {
             override val name = "fixture"
@@ -87,9 +114,10 @@ class WindowsPacketListenerTest {
     ) : WindowsPacketPipeSession {
         var authenticated = false
         var released = false
+        val outputBytes = ByteArrayOutputStream()
         override val channel = object : WindowsPacketChannel {
             override val input = DataInputStream(ByteArrayInputStream(byteArrayOf()))
-            override val output = DataOutputStream(ByteArrayOutputStream())
+            override val output = DataOutputStream(outputBytes)
             override fun close() = abort()
         }
         override fun accept(cancelled: () -> Boolean): Boolean = awaitConnection()

@@ -1,0 +1,129 @@
+package ru.ozero.desktop.vpn.windows.service
+
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.routing.RouteConfigurationException
+import ru.ozero.desktop.vpn.routing.RoutePlan
+
+class WindowsPacketBrokerClientTest {
+    @Test
+    fun `packet and route lease share control pipe until routes and data are stopped`() {
+        val events = mutableListOf<String>()
+        val pipe = Pipe(events)
+        val client = WindowsNetworkBrokerClient { pipe }
+        val channel = Channel(events)
+        val packet = client.startPacketSession(WindowsPacketTunnelKind.URNETWORK) { channel }
+        val route = client.activate(plan())
+        assertThrows(IllegalStateException::class.java) { packet.lease.close() }
+        route.close()
+        assertEquals(0, pipe.closes)
+        packet.lease.close()
+        assertEquals(1, pipe.closes)
+        assertEquals(
+            listOf(
+                "start-packet", "start-route", "stop-route", "data-close", "data-release", "stop-packet", "pipe-close",
+            ),
+            events,
+        )
+    }
+
+    @Test
+    fun `failed network startup cleans packet data and confirms packet stop on a new pipe`() {
+        val events = mutableListOf<String>()
+        val original = Pipe(events).apply { failRouteStart = true }
+        val recovery = Pipe(events)
+        val pipes = ArrayDeque(listOf(original, recovery))
+        val client = WindowsNetworkBrokerClient { pipes.removeFirst() }
+        val packet = client.startPacketSession(WindowsPacketTunnelKind.FPTN) { Channel(events) }
+        assertThrows(RouteConfigurationException::class.java) { client.activate(plan()) }
+        packet.lease.close()
+        assertEquals(
+            listOf(
+                "start-packet", "start-route", "pipe-close", "data-close", "data-release", "stop-packet", "pipe-close",
+            ),
+            events,
+        )
+    }
+
+    @Test
+    fun `failed data setup retains cleanup and allows retry without abandoning packet lease`() {
+        val events = mutableListOf<String>()
+        val pipe = Pipe(events)
+        val client = WindowsNetworkBrokerClient { pipe }
+        var attempts = 0
+        val failure = assertThrows(RouteConfigurationException::class.java) {
+            client.startPacketSession(WindowsPacketTunnelKind.FPTN) {
+                throw WindowsPacketStartFailure(AutoCloseable {
+                    attempts++
+                    if (attempts == 1) error("busy")
+                }, IllegalStateException("data"))
+            }
+        }
+        assertNotNull(failure.pendingCleanup)
+        failure.pendingCleanup!!.close()
+        assertEquals(2, attempts)
+        assertEquals(listOf("start-packet", "stop-packet", "pipe-close"), events)
+    }
+
+    private fun plan() = RoutePlan(
+        interfaceName = "ozero-fptn",
+        fwmark = null,
+        tunnelRoutes = listOf("0.0.0.0/0"),
+        bypassRoutes = listOf("198.51.100.8/32"),
+    )
+
+    private class Pipe(private val events: MutableList<String>) : WindowsNetworkBrokerTransport {
+        var closes = 0
+        var failRouteStart = false
+        override fun exchange(request: WindowsNetworkBrokerProtocol.Request) = exchange(request) {}
+        override fun exchange(
+            request: WindowsNetworkBrokerProtocol.Request,
+            onStage: (String) -> Unit,
+        ): WindowsNetworkBrokerProtocol.Response {
+            when (request) {
+                is WindowsNetworkBrokerProtocol.Request.StartPacket -> events += "start-packet"
+                is WindowsNetworkBrokerProtocol.Request.Start -> {
+                    events += "start-route"
+                    if (failRouteStart) error("route failed")
+                }
+                is WindowsNetworkBrokerProtocol.Request.Stop -> events += "stop-route"
+                is WindowsNetworkBrokerProtocol.Request.StopPacket -> events += "stop-packet"
+                else -> error("Unexpected broker request")
+            }
+            return WindowsNetworkBrokerProtocol.Response(request.requestId, ok = true)
+        }
+        override fun close() {
+            closes++
+            events += "pipe-close"
+        }
+    }
+
+    private class Channel(private val events: MutableList<String>) : WindowsPacketClientChannel {
+        private val inbound = PipedInputStream()
+        private val peer = PipedOutputStream(inbound)
+        override val input = DataInputStream(inbound)
+        override val output = DataOutputStream(ByteArrayOutputStream())
+        private var aborted = false
+        private var released = false
+        override fun close() {
+            if (aborted) return
+            peer.close()
+            input.close()
+            events += "data-close"
+            aborted = true
+        }
+        override fun release() {
+            if (!released) {
+                events += "data-release"
+                released = true
+            }
+        }
+    }
+}

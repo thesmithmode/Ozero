@@ -43,6 +43,8 @@ internal class WindowsPacketListener(
 
     @Volatile private var pump: WindowsPacketPump? = null
 
+    @Volatile private var pendingPipeCleanup: AutoCloseable? = null
+
     private var closed = false
     val failure = CompletableFuture<Throwable>()
     private val worker = Thread(::run, "ozero-windows-packet-listener").apply { isDaemon = true }
@@ -79,12 +81,17 @@ internal class WindowsPacketListener(
             if (!stopping.get()) failure.complete(IOException("Packet listener was interrupted"))
         } catch (error: ExecutionException) {
             if (!stopping.get()) failure.complete(IOException("Packet pump failed", error.cause))
+        } catch (error: WindowsPacketListenerStartFailure) {
+            pendingPipeCleanup = error.retained
+            if (!stopping.get()) failure.complete(error)
         } catch (error: Throwable) {
             if (!stopping.get()) failure.complete(error)
         }
     }
 
     private fun runAuthorized(candidate: WindowsPacketPipeSession) {
+        candidate.channel.output.writeByte(1)
+        candidate.channel.output.flush()
         val activePump = WindowsPacketPump(device.tunnel, candidate.channel, device.awaitPacket)
         pump = activePump
         activePump.start()
@@ -127,6 +134,8 @@ internal class WindowsPacketListener(
         pump = null
         synchronized(sessionLock) { session }?.close()
         synchronized(sessionLock) { session = null }
+        pendingPipeCleanup?.close()
+        pendingPipeCleanup = null
         closed = true
     }
 

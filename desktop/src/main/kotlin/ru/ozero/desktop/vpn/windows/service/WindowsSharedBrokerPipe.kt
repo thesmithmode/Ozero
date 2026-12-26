@@ -34,7 +34,9 @@ internal class WindowsSharedBrokerPipe(private val pipe: WindowsBrokerPipe) {
         }
         try {
             synchronized(state) {
-                check(!handle.retiring && !handle.released && !revoked && !pipeClosed) {
+                val handleOpen = !handle.retiring && !handle.released
+                val pipeOpen = !revoked && !pipeClosed
+                check(handleOpen && pipeOpen) {
                     "Windows shared broker connection is unavailable"
                 }
                 active = handle

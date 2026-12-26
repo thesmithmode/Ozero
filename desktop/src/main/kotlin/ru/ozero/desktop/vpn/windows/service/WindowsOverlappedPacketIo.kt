@@ -11,6 +11,7 @@ import java.net.SocketTimeoutException
 internal interface WindowsPacketDuplexIo : AutoCloseable {
     val input: InputStream
     val output: OutputStream
+    fun read(buffer: ByteArray, offset: Int, length: Int, timeoutMillis: Long): Int
     fun cancel()
 }
 
@@ -83,7 +84,7 @@ internal class WindowsOverlappedPacketIo(
         }
     }
 
-    fun read(buffer: ByteArray, offset: Int, length: Int, timeoutMillis: Long): Int {
+    override fun read(buffer: ByteArray, offset: Int, length: Int, timeoutMillis: Long): Int {
         java.util.Objects.checkFromIndexSize(offset, length, buffer.size)
         require(timeoutMillis in 0..INFINITE)
         if (length == 0) return 0

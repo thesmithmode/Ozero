@@ -575,18 +575,10 @@ internal object WindowsNetworkServiceHost {
             val pipe = createNamedPipeForCaller(caller, PACKET_PIPE_NAME)
             try {
                 return PacketPipeSession(caller, pipe)
+            } catch (failure: WindowsPacketStartFailure) {
+                failPacketPipeOpen(failure, pipe, failure.retained, failure.cause ?: failure)
             } catch (failure: Throwable) {
-                val cleanup = AutoCloseable {
-                    (failure as? WindowsPacketStartFailure)?.retained?.close()
-                    check(nativeCalls.kernelInt("CloseHandle", arrayOf(pipe)) != 0) { "Could not close packet pipe" }
-                }
-                try {
-                    cleanup.close()
-                } catch (cleanupFailure: Throwable) {
-                    failure.addSuppressed(cleanupFailure)
-                    throw WindowsPacketListenerStartFailure(cleanup, failure)
-                }
-                throw if (failure is WindowsPacketStartFailure) failure.cause ?: failure else failure
+                failPacketPipeOpen(failure, pipe, null, failure)
             }
         }
 
@@ -943,6 +935,25 @@ internal object WindowsNetworkServiceHost {
         internal class ControlHandler(private val body: (Int) -> Int) : StdCallLibrary.StdCallCallback {
             fun invoke(control: Int, eventType: Int, eventData: Pointer?, context: Pointer?): Int = body(control)
         }
+    }
+
+    private fun WinApi.failPacketPipeOpen(
+        failure: Throwable,
+        pipe: Pointer,
+        pending: AutoCloseable?,
+        cause: Throwable,
+    ): Nothing {
+        val cleanup = AutoCloseable {
+            pending?.close()
+            check(nativeCalls.kernelInt("CloseHandle", arrayOf(pipe)) != 0) { "Could not close packet pipe" }
+        }
+        try {
+            cleanup.close()
+        } catch (cleanupFailure: Throwable) {
+            failure.addSuppressed(cleanupFailure)
+            throw WindowsPacketListenerStartFailure(cleanup, failure)
+        }
+        throw cause
     }
 
     private fun WinApi.createNamedPipeForCaller(caller: WindowsPipeCaller, pipeName: String): Pointer {

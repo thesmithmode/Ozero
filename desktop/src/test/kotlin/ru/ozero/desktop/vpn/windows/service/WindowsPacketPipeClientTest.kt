@@ -46,6 +46,16 @@ class WindowsPacketPipeClientTest {
         assertEquals(2, api.closes)
     }
 
+    @Test
+    fun `packet client rejects a negative authentication acknowledgement`() {
+        val api = Api().apply { readyByte = 0 }
+        assertThrows(IllegalStateException::class.java) {
+            WindowsNetworkBrokerClient.PipeConnection.openPacket(api, UUID.randomUUID(), requireWindows = false)
+        }
+        assertEquals(1, api.cancels)
+        assertEquals(1, api.closes)
+    }
+
     private class Api : WindowsNetworkBrokerClient.Api() {
         private val handle = Pointer.createConstant(123)
         val bytes = ByteArrayOutputStream()
@@ -54,6 +64,7 @@ class WindowsPacketPipeClientTest {
         var failCloseOnce = false
         var closes = 0
         var cancels = 0
+        var readyByte: Byte = 1
 
         override fun waitNamedPipe(name: WString, timeout: Int): Int {
             assertEquals("\\\\.\\pipe\\OzeroNetworkPacket", name.toString())
@@ -80,6 +91,10 @@ class WindowsPacketPipeClientTest {
             return object : WindowsPacketDuplexIo {
                 override val input: InputStream = ByteArrayInputStream(byteArrayOf())
                 override val output: OutputStream = bytes
+                override fun read(buffer: ByteArray, offset: Int, length: Int, timeoutMillis: Long): Int {
+                    buffer[offset] = readyByte
+                    return 1
+                }
                 override fun cancel() {
                     cancels++
                 }
