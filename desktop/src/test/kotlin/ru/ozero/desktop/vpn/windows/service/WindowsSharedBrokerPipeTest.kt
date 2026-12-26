@@ -72,6 +72,68 @@ class WindowsSharedBrokerPipeTest {
         }
     }
 
+    @Test
+    fun `concurrent abort cannot close handle while cancellation is in progress`() {
+        val root = AbortRacePipe()
+        val shared = WindowsSharedBrokerPipe(root)
+        val firstHandle = shared.acquire()
+        val secondHandle = shared.acquire()
+        val request = WindowsNetworkBrokerProtocol.Request.Health(UUID.randomUUID(), UUID.randomUUID())
+        val executor = Executors.newFixedThreadPool(3)
+        try {
+            val call = executor.submit { firstHandle.exchange(request) }
+            assertTrue(root.readEntered.await(5, TimeUnit.SECONDS))
+            val firstAbort = executor.submit { firstHandle.abort() }
+            assertTrue(root.cancelEntered.await(5, TimeUnit.SECONDS))
+            root.releaseRead.countDown()
+            call.get(5, TimeUnit.SECONDS)
+            val secondStarted = CountDownLatch(1)
+            val secondAbort = executor.submit {
+                secondStarted.countDown()
+                secondHandle.abort()
+            }
+            assertTrue(secondStarted.await(5, TimeUnit.SECONDS))
+            assertEquals(0, root.closes)
+            root.releaseCancel.countDown()
+            firstAbort.get(5, TimeUnit.SECONDS)
+            secondAbort.get(5, TimeUnit.SECONDS)
+            assertEquals(1, root.closes)
+            firstHandle.close()
+            secondHandle.close()
+        } finally {
+            root.releaseRead.countDown()
+            root.releaseCancel.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    private class AbortRacePipe : WindowsCancellableBrokerPipe {
+        val readEntered = CountDownLatch(1)
+        val releaseRead = CountDownLatch(1)
+        val cancelEntered = CountDownLatch(1)
+        val releaseCancel = CountDownLatch(1)
+        private val inCancel = AtomicBoolean(false)
+        var closes = 0
+        override fun exchange(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response {
+            readEntered.countDown()
+            check(releaseRead.await(5, TimeUnit.SECONDS))
+            return WindowsNetworkBrokerProtocol.Response(request.requestId, ok = true)
+        }
+        override fun cancelPendingIo() {
+            inCancel.set(true)
+            cancelEntered.countDown()
+            try {
+                check(releaseCancel.await(5, TimeUnit.SECONDS))
+            } finally {
+                inCancel.set(false)
+            }
+        }
+        override fun close() {
+            check(!inCancel.get()) { "Closed handle during cancellation" }
+            closes++
+        }
+    }
+
     private class BlockingPipe : WindowsCancellableBrokerPipe {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
