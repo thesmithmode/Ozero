@@ -811,7 +811,7 @@ class SingboxRunLeaseTest(unittest.TestCase):
             ):
                 with self.subTest(family=family, routes=routes), \
                         mock.patch.object(helper, "query_ip_json", return_value=routes), \
-                        self.assertRaisesRegex(helper.HelperError, "TGWSS relay"):
+                        self.assertRaisesRegex(helper.HelperError, "WARP relay"):
                     helper.require_retained_route_table(
                         family, helper.TGWSS_ROUTE_TABLE, operations, "tgwss_target_route", BRIDGE_INTERFACE,
                     )
@@ -820,7 +820,7 @@ class SingboxRunLeaseTest(unittest.TestCase):
                 6, helper.TGWSS_ROUTE_TABLE, [], "tgwss_target_route", BRIDGE_INTERFACE, active=False,
             )
         with mock.patch.object(helper, "query_ip_json", return_value=[{"dst": "default", "dev": "lab-decoy"}]), \
-                self.assertRaisesRegex(helper.HelperError, "disabled TGWSS relay"):
+                self.assertRaisesRegex(helper.HelperError, "disabled WARP relay"):
             helper.require_retained_route_table(
                 6, helper.TGWSS_ROUTE_TABLE, [], "tgwss_target_route", BRIDGE_INTERFACE, active=False,
             )

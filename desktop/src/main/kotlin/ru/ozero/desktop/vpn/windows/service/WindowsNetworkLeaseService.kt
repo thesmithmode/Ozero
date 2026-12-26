@@ -248,7 +248,7 @@ internal class WindowsNetworkLeaseService(
         caller.requireInteractiveLocal()
         require(plan.fwmark == null) { "Windows network service rejects Linux route plans" }
         require(plan.warpTelegramRoutes.isEmpty()) {
-            "WARP Telegram routes require the typed WARP tunnel service operation"
+            "WARP scoped routes require the typed WARP tunnel service operation"
         }
         check(current == null && !mutationInProgress) { "Another Windows network lease is active" }
         mutationInProgress = true
@@ -736,7 +736,7 @@ internal class WindowsNetworkLeaseService(
         require(interfaceIndex > 0 && localPort in 1..65_535) { "Invalid WARP flow socket identity" }
         val local = RouteInputs.ip(localAddress)
         val remote = RouteInputs.ip(remoteAddress)
-        require(local.family == 4 && remote.family == 4) { "WARP Telegram flow must use IPv4" }
+        require(local.family == 4 && remote.family == 4) { "WARP scoped flow must use IPv4" }
         require(policyPlan.warpTelegramRoutes.any { it.destinationPrefix == "${remote.literal}/32" }) {
             "WARP flow destination is outside the active route lease"
         }

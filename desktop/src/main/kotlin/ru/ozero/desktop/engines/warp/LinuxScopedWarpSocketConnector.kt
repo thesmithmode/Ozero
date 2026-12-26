@@ -20,14 +20,14 @@ internal class LinuxScopedWarpSocketConnector internal constructor(
     )
 
     override fun connect(target: InetSocketAddress, timeoutMillis: Int): WarpTargetSocketConnection {
-        if (closed) throw IOException("Linux WARP Telegram route is closed")
+        if (closed) throw IOException("Linux WARP scoped route is closed")
         if (!isScopedWarpTarget(target)) {
             throw IOException("WARP socket connector only permits allowlisted IPv4 TCP/443")
         }
         val socket = connectSocket(target, timeoutMillis)
         if (closed) {
             runCatching(socket::close)
-            throw IOException("Linux WARP Telegram route closed during connect")
+            throw IOException("Linux WARP scoped route closed during connect")
         }
         return WarpTargetSocketConnection(target, socket)
     }

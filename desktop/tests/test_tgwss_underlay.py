@@ -174,7 +174,7 @@ class TgwssUnderlayTest(unittest.TestCase):
             ), mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule]]):
                 with self.assertRaisesRegex(
                     helper.HelperError,
-                    "existing rule can bypass the Telegram WARP route guard",
+                    "existing rule can bypass the WARP relay route guard",
                 ):
                     helper.validate_tgwss_route_network_state("ozero-warp0")
 
@@ -201,7 +201,7 @@ class TgwssUnderlayTest(unittest.TestCase):
             ), mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule]]):
                 with self.assertRaisesRegex(
                     helper.HelperError,
-                    "An earlier unmarked rule can bypass the Telegram WARP route guard",
+                    "An earlier unmarked rule can bypass the WARP relay route guard",
                 ):
                     helper.validate_tgwss_route_network_state("ozero-warp0")
 
@@ -352,7 +352,7 @@ class TgwssUnderlayTest(unittest.TestCase):
             legacy[:3],
         )
         tampered = dict(state, applied=[dict(operations[0], kind="tunnel_route"), *operations[1:]])
-        with self.assertRaisesRegex(helper.HelperError, "TGWSS underlay route lease is invalid"):
+        with self.assertRaisesRegex(helper.HelperError, "WARP relay route lease is invalid"):
             helper.validate_tgwss_underlay_state(tampered, lease_id)
 
     def test_tgwss_route_stop_releases_the_lease_lock_before_waiting_for_helper(self):

@@ -63,13 +63,13 @@ def tgwss_destination_allowed(host, port, socket_mark=None, scope=None):
 def read_tgwss_socks_request(connection):
     version, command, reserved, address_type = read_socks_exact(connection, 4)
     if version != 5 or reserved != 0:
-        raise HelperError("TGWSS SOCKS request is invalid")
+        raise HelperError("WARP relay SOCKS request is invalid")
     if address_type == 1:
         host = socket.inet_ntop(socket.AF_INET, read_socks_exact(connection, 4))
     elif address_type == 4:
         host = socket.inet_ntop(socket.AF_INET6, read_socks_exact(connection, 16))
     else:
-        raise HelperError("TGWSS SOCKS requires a Telegram IP address")
+        raise HelperError("WARP relay SOCKS requires a numeric IP address")
     port = struct.unpack("!H", read_socks_exact(connection, 2))[0]
     return command, host, port
 
@@ -77,15 +77,15 @@ def read_tgwss_socks_request(connection):
 def tgwss_socks_destination(connection, socket_mark=None, scope=None):
     command, host, port = read_tgwss_socks_request(connection)
     if command != 1:
-        raise HelperError("TGWSS underlay supports SOCKS CONNECT only")
+        raise HelperError("WARP relay supports SOCKS CONNECT only")
     if not tgwss_destination_allowed(host, port, socket_mark, scope):
-        raise HelperError("TGWSS SOCKS destination is not allowed")
+        raise HelperError("WARP relay SOCKS destination is not allowed")
     return host, port
 
 
 def open_tgwss_underlay_socket(host, port, socket_mark, scope=None):
     if not tgwss_destination_allowed(host, port, socket_mark, scope):
-        raise HelperError("TGWSS underlay destination is not allowed")
+        raise HelperError("WARP relay destination is not allowed")
     if scope is not None and scope.full_fallback:
         scope.verify_destination_route(host)
     candidates = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, flags=socket.AI_NUMERICHOST)
@@ -112,7 +112,7 @@ def open_tgwss_underlay_socket(host, port, socket_mark, scope=None):
             raise
     if last_error is not None:
         raise last_error
-    raise OSError("TGWSS destination has no globally routable address")
+    raise OSError("WARP relay destination has no globally routable address")
 
 
 def relay_tgwss_socks_connection(client, token, socket_mark, closing, connections, scope=None):

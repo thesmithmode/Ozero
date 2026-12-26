@@ -2703,7 +2703,7 @@ def validate_tgwss_underlay_state(value, lease_id):
     if isinstance(value, dict) and "linkIndex" in value:
         index = value["linkIndex"]
         if type(index) is not int or not 0 < index <= 2147483647:
-            raise HelperError("The TGWSS underlay route lease is invalid")
+            raise HelperError("The WARP relay route lease is invalid")
         state = validate_tgwss_underlay_state({key: item for key, item in value.items() if key != "linkIndex"}, lease_id)
         state["linkIndex"] = index
         return state
@@ -2711,11 +2711,11 @@ def validate_tgwss_underlay_state(value, lease_id):
         "version", "uuid", "uid", "mode", "phase", "interfaceName", "parentUuid", "pid", "startTicks", "applied",
     }
     if not isinstance(value, dict) or set(value) not in (fields, fields | {"fullFallback", "ipv6Enabled"}):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     full_fallback = value.get("fullFallback", False)
     ipv6_enabled = value.get("ipv6Enabled", False)
     if "fullFallback" in value and (full_fallback is not True or type(ipv6_enabled) is not bool):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     if (
         type(value["version"]) is not int
         or value["version"] != STATE_VERSION
@@ -2725,17 +2725,17 @@ def validate_tgwss_underlay_state(value, lease_id):
         or value["mode"] != "tgwss-warp-egress"
         or value["phase"] not in {"starting", "active", "stopping"}
     ):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     interface_name = validate_interface_name(value["interfaceName"])
     parent_uuid = validate_uuid(value["parentUuid"])
     pid = value["pid"]
     start_ticks = value["startTicks"]
     if pid is not None and (type(pid) is not int or pid <= 1):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     if start_ticks is not None and (type(start_ticks) is not int or start_ticks < 0):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     if (pid is None) != (start_ticks is None):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     expected = planned_tgwss_route_operations(interface_name, full_fallback, ipv6_enabled)
     legacy = [
         operation for operation in expected
@@ -2743,12 +2743,12 @@ def validate_tgwss_underlay_state(value, lease_id):
     ]
     applied = value["applied"]
     if not isinstance(applied, list):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     plans = (expected,) if full_fallback else (expected, legacy)
     if not any(len(applied) <= len(plan) and applied == plan[: len(applied)] for plan in plans):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     if value["phase"] == "active" and (pid is None or applied not in plans):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     return {
         "version": STATE_VERSION,
         "uuid": lease_id,
@@ -2885,7 +2885,7 @@ def find_active_warp_egress_lease(uid):
         ):
             matches.append(state)
     if len(matches) != 1 or not active_interface(matches[0]["interfaceName"]):
-        raise HelperError("An active egress-only WARP interface is required for Telegram WSS")
+        raise HelperError("An active egress-only WARP interface is required for the relay")
     return matches[0]
 
 
@@ -2962,7 +2962,7 @@ def validate_tgwss_route_family(family, full_fallback):
     family_arg = "-" + str(family)
     routes = query_ip_json([family_arg, "route", "show", "table", str(TGWSS_ROUTE_TABLE)], allow_missing=True)
     if not isinstance(routes, list) or routes:
-        raise HelperError("The Telegram WARP route table is already in use")
+        raise HelperError("The WARP relay route table is already in use")
     rules = query_ip_json([family_arg, "rule", "show"])
     if not isinstance(rules, list):
         raise HelperError("Network rules could not be inspected")
@@ -2974,36 +2974,36 @@ def validate_tgwss_route_family(family, full_fallback):
         if priority is None:
             raise HelperError("Network rules could not be inspected")
         if priority == TGWSS_MARK_PRIORITY:
-            raise HelperError("The Telegram WARP route rule priority is already in use")
+            raise HelperError("The WARP relay route rule priority is already in use")
         if priority > TGWSS_MARK_PRIORITY:
             continue
         flags = rule.get("flags", [])
         if not isinstance(flags, list) or ("not" in rule and type(rule["not"]) is not bool):
             raise HelperError("Network rules could not be inspected")
         if rule.get("not") is True or (isinstance(flags, list) and "not" in flags):
-            raise HelperError("An existing rule can bypass the Telegram WARP route guard")
+            raise HelperError("An existing rule can bypass the WARP relay route guard")
         if "fwmark" in rule:
             if rule_matches_tgwss_mark(rule):
-                raise HelperError("An existing rule can bypass the Telegram WARP route guard")
+                raise HelperError("An existing rule can bypass the WARP relay route guard")
             continue
         if is_default_local_rule(rule, priority):
             if not full_fallback and not local_routes_checked:
                 validate_tgwss_local_routes()
                 local_routes_checked = True
             continue
-        raise HelperError("An earlier unmarked rule can bypass the Telegram WARP route guard")
+        raise HelperError("An earlier unmarked rule can bypass the WARP relay route guard")
 
 
 def start_tgwss_underlay_routes(lease_id, uid, parent_lease_id, interface_name, full_fallback=False, ipv6_enabled=False):
     if os.path.lexists(state_path(lease_id)):
-        raise HelperError("A TGWSS underlay route lease with this ID already exists")
+        raise HelperError("A WARP relay route lease with this ID already exists")
     parent = find_active_warp_egress_lease(uid)
     if parent["uuid"] != parent_lease_id or parent["interfaceName"] != interface_name:
-        raise HelperError("The Telegram WARP route lease does not match its active egress target")
+        raise HelperError("The WARP relay route lease does not match its active egress target")
     for active_id in lease_files():
         existing = read_state(active_id)
         if existing is not None and existing["mode"] == "tgwss-warp-egress" and existing["uid"] == uid:
-            raise HelperError("A Telegram WARP underlay route lease is already active")
+            raise HelperError("A WARP relay route lease is already active")
     # Egress-only leases use validated full peer families, not empty system routes.
     # Legacy journals support cleanup but cannot authorize a new Telegram relay.
     families = parent.get("egressFamilies", [])
@@ -3011,7 +3011,7 @@ def start_tgwss_underlay_routes(lease_id, uid, parent_lease_id, interface_name, 
         raise HelperError("The WARP lease has no confirmed full IPv4 peer route; reconnect WARP")
     link_index = tunnel_link_index(parent["interfaceName"])
     if parent.get("linkIndex") != link_index:
-        raise HelperError("The Telegram WARP parent link identity changed")
+        raise HelperError("The WARP relay parent link identity changed")
     if full_fallback:
         if ipv6_enabled and 6 not in families:
             raise HelperError("The WARP lease has no confirmed full IPv6 peer route")
@@ -3021,7 +3021,7 @@ def start_tgwss_underlay_routes(lease_id, uid, parent_lease_id, interface_name, 
     process_id = os.getpid()
     start_ticks = proc_start_ticks(process_id)
     if start_ticks is None:
-        raise HelperError("The TGWSS underlay helper process could not be identified")
+        raise HelperError("The WARP relay helper process could not be identified")
     state = {
         "version": STATE_VERSION,
         "uuid": lease_id,
@@ -3049,7 +3049,7 @@ def start_tgwss_underlay_routes(lease_id, uid, parent_lease_id, interface_name, 
         try:
             rollback_tgwss_underlay_routes(state)
         except HelperError:
-            raise HelperError("TGWSS route setup failed and cleanup must be retried") from None
+            raise HelperError("WARP relay route setup failed and cleanup must be retried") from None
         raise
 
 
@@ -5757,7 +5757,7 @@ def retained_bypass_destination(rule, family):
 def require_retained_route_table(family, table, operations, route_kind, interface_name, active=True,
                                  allow_missing_tunnel_routes=False):
     family_arg = "-" + str(family)
-    label = "policy" if table == ROUTE_TABLE else "TGWSS relay"
+    label = "policy" if table == ROUTE_TABLE else "WARP relay"
     routes = query_ip_json([family_arg, "route", "show", "table", str(table)], allow_missing=True)
     expected_routes = {op["value"] for op in operations if op["kind"] == route_kind and op["family"] == family}
     seen_routes = set()
@@ -9524,7 +9524,7 @@ def stop_lease(lease_id, uid, started_process=None, started_mode=None, start_tic
             if dependent is not None and dependent["mode"] == "singbox-tun" and lease_id in policy_parent_ids(dependent):
                 raise HelperError("The policy TUN must be stopped before its WARP target")
             if dependent is not None and dependent["mode"] == "tgwss-warp-egress" and dependent.get("parentUuid") == lease_id:
-                raise HelperError("Telegram WSS must stop before its WARP target")
+                raise HelperError("The WARP relay must stop before its WARP target")
         if started_process is None:
             cleanup_warp_state(state)
         else:
@@ -9939,13 +9939,13 @@ def tgwss_destination_allowed(host, port, socket_mark=None, scope=None):
 def read_tgwss_socks_request(connection):
     version, command, reserved, address_type = read_socks_exact(connection, 4)
     if version != 5 or reserved != 0:
-        raise HelperError("TGWSS SOCKS request is invalid")
+        raise HelperError("WARP relay SOCKS request is invalid")
     if address_type == 1:
         host = socket.inet_ntop(socket.AF_INET, read_socks_exact(connection, 4))
     elif address_type == 4:
         host = socket.inet_ntop(socket.AF_INET6, read_socks_exact(connection, 16))
     else:
-        raise HelperError("TGWSS SOCKS requires a Telegram IP address")
+        raise HelperError("WARP relay SOCKS requires a numeric IP address")
     port = struct.unpack("!H", read_socks_exact(connection, 2))[0]
     return command, host, port
 
@@ -9953,15 +9953,15 @@ def read_tgwss_socks_request(connection):
 def tgwss_socks_destination(connection, socket_mark=None, scope=None):
     command, host, port = read_tgwss_socks_request(connection)
     if command != 1:
-        raise HelperError("TGWSS underlay supports SOCKS CONNECT only")
+        raise HelperError("WARP relay supports SOCKS CONNECT only")
     if not tgwss_destination_allowed(host, port, socket_mark, scope):
-        raise HelperError("TGWSS SOCKS destination is not allowed")
+        raise HelperError("WARP relay SOCKS destination is not allowed")
     return host, port
 
 
 def open_tgwss_underlay_socket(host, port, socket_mark, scope=None):
     if not tgwss_destination_allowed(host, port, socket_mark, scope):
-        raise HelperError("TGWSS underlay destination is not allowed")
+        raise HelperError("WARP relay destination is not allowed")
     if scope is not None and scope.full_fallback:
         scope.verify_destination_route(host)
     candidates = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, flags=socket.AI_NUMERICHOST)
@@ -9988,7 +9988,7 @@ def open_tgwss_underlay_socket(host, port, socket_mark, scope=None):
             raise
     if last_error is not None:
         raise last_error
-    raise OSError("TGWSS destination has no globally routable address")
+    raise OSError("WARP relay destination has no globally routable address")
 
 
 def relay_tgwss_socks_connection(client, token, socket_mark, closing, connections, scope=None):

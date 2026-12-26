@@ -296,7 +296,7 @@ def retained_bypass_destination(rule, family):
 def require_retained_route_table(family, table, operations, route_kind, interface_name, active=True,
                                  allow_missing_tunnel_routes=False):
     family_arg = "-" + str(family)
-    label = "policy" if table == ROUTE_TABLE else "TGWSS relay"
+    label = "policy" if table == ROUTE_TABLE else "WARP relay"
     routes = query_ip_json([family_arg, "route", "show", "table", str(table)], allow_missing=True)
     expected_routes = {op["value"] for op in operations if op["kind"] == route_kind and op["family"] == family}
     seen_routes = set()

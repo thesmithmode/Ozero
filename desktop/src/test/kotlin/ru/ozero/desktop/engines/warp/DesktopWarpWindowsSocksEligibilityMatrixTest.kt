@@ -63,7 +63,7 @@ class DesktopWarpWindowsSocksEligibilityMatrixTest {
         val foreign = WarpTelegramRoute("Ethernet", "149.154.175.51/32")
         for (routes in listOf(listOf(owned, foreign), listOf(foreign, owned))) {
             val failure = assertThrows(IllegalArgumentException::class.java) { plan(telegramRoutes = routes) }
-            assertEquals("WARP Telegram route list is invalid", failure.message)
+            assertEquals("WARP scoped route list is invalid", failure.message)
 
             // Exercise the eligibility guard if a caller changes a list after validation.
             val mutableRoutes = mutableListOf(owned)

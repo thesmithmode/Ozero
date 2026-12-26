@@ -187,7 +187,7 @@ class WindowsRouteConfigurator internal constructor(
         val fullTunnel = WindowsRouteSafety.isFullTunnel(plan)
         val needsEgressGuard = fullTunnel || plan.bypassLan
         require(plan.warpTelegramRoutes.isEmpty() || needsEgressGuard) {
-            "WARP Telegram routes require the protected full-tunnel route lease"
+            "WARP scoped routes require the protected full-tunnel route lease"
         }
         require(plan.dnsServers.isEmpty() || fullTunnel || plan.bypassLan) {
             "Windows tunnel DNS requires a full-tunnel egress guard"
@@ -210,7 +210,7 @@ class WindowsRouteConfigurator internal constructor(
                 )
             } catch (failure: RouteConfigurationException) {
                 throw RouteConfigurationException(
-                    "The selected WARP Telegram route interface is unavailable or untrusted",
+                    "The selected WARP scoped route interface is unavailable or untrusted",
                     failure,
                 )
             }

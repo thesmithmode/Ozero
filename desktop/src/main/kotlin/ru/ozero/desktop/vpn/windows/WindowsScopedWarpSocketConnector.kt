@@ -20,7 +20,7 @@ internal fun requireWindowsWarpTelegramRouteSelection(
     selected: UpstreamRoute,
 ) {
     require(interfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}"))) {
-        "WARP Telegram route interface is invalid"
+        "WARP scoped route interface is invalid"
     }
     val endpoint = ru.ozero.desktop.vpn.routing.RouteInputs.ip(endpointAddress)
     require(endpoint.family == 4 && isScopedWarpTargetAddress(endpoint.literal, 443)) {
@@ -51,7 +51,7 @@ internal class WindowsScopedWarpSocketConnector(
     internal class Adapter(val name: String, val index: Int, val addresses: Sequence<InetAddress>)
 
     override fun connect(target: InetSocketAddress, timeoutMillis: Int): WarpTargetSocketConnection {
-        val remote = target.address ?: throw IOException("WARP Telegram target must be resolved")
+        val remote = target.address ?: throw IOException("WARP scoped target must be resolved")
         val remoteAddress = remote.hostAddress.substringBefore('%')
         if (remote !is Inet4Address || !isScopedWarpTarget(target)) {
             throw IOException("WARP socket connector only permits allowlisted scoped IPv4 TCP/443")
@@ -94,7 +94,7 @@ internal class WindowsScopedWarpSocketConnector(
             flowLease?.let { lease -> runCatching(lease::close).onFailure(failure::addSuppressed) }
             runCatching(socket::close).onFailure(failure::addSuppressed)
             if (failure is IOException) throw failure
-            throw IOException("The exact WARP Telegram flow could not be connected", failure)
+            throw IOException("The exact WARP scoped flow could not be connected", failure)
         }
     }
 

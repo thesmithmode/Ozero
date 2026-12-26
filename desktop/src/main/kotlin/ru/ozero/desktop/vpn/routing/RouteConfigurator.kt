@@ -101,11 +101,11 @@ data class RoutePlan(
                 warpTelegramRoutes.size &&
                 warpTelegramRoutes.map(WarpTelegramRoute::interfaceName).distinct().size <= 1
         ) {
-            "WARP Telegram route list is invalid"
+            "WARP scoped route list is invalid"
         }
         warpTelegramRoutes.forEach { route ->
             require(route.interfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}"))) {
-                "WARP Telegram routes require a reserved Ozero adapter"
+                "WARP scoped routes require a reserved Ozero adapter"
             }
             val network = RouteInputs.network(route.destinationPrefix)
             require(

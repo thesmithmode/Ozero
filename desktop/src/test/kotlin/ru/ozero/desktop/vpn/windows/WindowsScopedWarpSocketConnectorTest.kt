@@ -19,7 +19,7 @@ class WindowsScopedWarpSocketConnectorTest {
         val connector = WindowsScopedWarpSocketConnector("missing-warp-interface")
         val unresolved = InetSocketAddress.createUnresolved("example.invalid", 443)
         val missing = assertThrows(IOException::class.java) { connector.connect(unresolved, 1000) }
-        assertEquals("WARP Telegram target must be resolved", missing.message)
+        assertEquals("WARP scoped target must be resolved", missing.message)
         val ipv6 = InetSocketAddress(InetAddress.getByName("2001:db8::1"), 443)
         val wrongFamily = assertThrows(IOException::class.java) { connector.connect(ipv6, 1000) }
         assertTrue(wrongFamily.message.orEmpty().contains("allowlisted"))

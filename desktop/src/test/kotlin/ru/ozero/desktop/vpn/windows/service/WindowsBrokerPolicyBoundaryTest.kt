@@ -121,7 +121,7 @@ class WindowsBrokerPolicyBoundaryTest {
         assertEquals(start, protocol.decodeRequest(frame))
         frame[frame.lastIndex] = 65
         val warpFailure = assertThrows(IllegalArgumentException::class.java) { protocol.decodeRequest(frame) }
-        assertEquals("Too many WARP Telegram route entries", warpFailure.message)
+        assertEquals("Too many WARP scoped route entries", warpFailure.message)
         frame[frame.lastIndex - 2] = 1
         frame[frame.lastIndex - 1] = 1
         val planFailure = assertThrows(IllegalArgumentException::class.java) { protocol.decodeRequest(frame) }

@@ -352,7 +352,7 @@ internal object WindowsNetworkBrokerProtocol {
         val dnsServers = readStrings(input)
         val permittedEgressInterfaces = readStrings(input)
         val warpCount = input.readUnsignedByte()
-        require(warpCount <= 64) { "Too many WARP Telegram route entries" }
+        require(warpCount <= 64) { "Too many WARP scoped route entries" }
         val warpRoutes = List(warpCount) { WarpTelegramRoute(readString(input, 64), readString(input, 64)) }
         return RoutePlan(
             interfaceName = interfaceName,

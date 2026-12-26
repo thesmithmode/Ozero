@@ -66,7 +66,7 @@ class HelperTgwssRoutePreflightTest(unittest.TestCase):
 
         with mock.patch.object(helper, "rule_matches_tgwss_mark", return_value=True):
             _, failure, _, _ = self.inspect(routes=[], rules=marked)
-        self.assertIn("bypass the Telegram WARP route guard", str(failure))
+        self.assertIn("bypass the WARP relay route guard", str(failure))
 
     def test_local_rule_is_checked_before_accepting_and_unknown_early_rule_conflicts(self):
         local = [{"priority": 0, "src": "all", "table": "local"}]

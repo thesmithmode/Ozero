@@ -101,7 +101,7 @@ internal object WindowsEgressGuard {
                 "Underlay flow addresses must be canonical numeric literals"
             }
             require(local.family == 4 && remote.family == 4) {
-                "Windows Telegram underlay currently accepts only verified IPv4 endpoints"
+                "Windows underlay currently accepts only verified IPv4 endpoints"
             }
             val localInet = java.net.InetAddress.getByName(local.literal)
             require(
@@ -286,7 +286,7 @@ internal object WindowsEgressGuard {
 
     fun permitWarpTelegramFlow(flow: WarpTelegramFlow): AutoCloseable {
         val lease = activeGuardLease
-            ?: throw WindowsEgressGuardException("A WARP Telegram flow requires an active egress guard")
+            ?: throw WindowsEgressGuardException("A WARP scoped flow requires an active egress guard")
         return lease.permitWarpTelegramFlow(flow)
     }
 
@@ -294,7 +294,7 @@ internal object WindowsEgressGuard {
         val interfaceIndex = activeGuardLease?.underlayInterfaceIndex
             ?: throw WindowsEgressGuardException("A Windows underlay flow requires an active egress guard")
         if (interfaceIndex <= 0) {
-            throw WindowsEgressGuardException("Windows TGWSS requires a verified IPv4 upstream interface")
+            throw WindowsEgressGuardException("Windows underlay requires a verified IPv4 upstream interface")
         }
         return interfaceIndex
     }
@@ -310,7 +310,7 @@ internal object WindowsEgressGuard {
         return FilterSpec(
             UUID.randomUUID(),
             layerTransportOutboundV4,
-            "temporary exact Telegram test block",
+            "temporary exact scoped test block",
             FWP_ACTION_BLOCK,
             FWP_UINT8,
             1,
@@ -364,7 +364,7 @@ internal object WindowsEgressGuard {
             "Too many protected Windows route prefixes"
         }
         require(warpTelegramEndpoints.size <= WindowsEgressGuardLimits.MAX_FILTERS / 2) {
-            "Too many WARP Telegram endpoint routes"
+            "Too many WARP scoped endpoint routes"
         }
         protectedNetworks.forEach { prefix ->
             val network = RouteInputs.network(prefix)
@@ -403,21 +403,21 @@ internal object WindowsEgressGuard {
         val normalizedWarpEndpoints = warpTelegramEndpoints.map { endpoint ->
             val address = RouteInputs.ip(endpoint.address)
             require(address.literal == endpoint.address && address.family == 4) {
-                "WARP Telegram endpoint must be a canonical IPv4 literal"
+                "WARP scoped endpoint must be a canonical IPv4 literal"
             }
             require(isScopedWarpTargetAddress(address.literal, 443)) {
                 "WARP scoped endpoint is outside the allowlist"
             }
             require(endpoint.interfaceIndex > 0) {
-                "WARP Telegram endpoint route must use a valid WARP adapter"
+                "WARP scoped endpoint route must use a valid WARP adapter"
             }
             "${address.literal}:${endpoint.interfaceIndex}"
         }
         require(normalizedWarpEndpoints.size == normalizedWarpEndpoints.distinct().size) {
-            "Duplicate WARP Telegram endpoint/interface route"
+            "Duplicate WARP scoped endpoint/interface route"
         }
         require(warpTelegramEndpoints.map(WarpTelegramEndpoint::interfaceIndex).distinct().size <= 1) {
-            "WARP Telegram endpoints must use one selected adapter"
+            "WARP scoped endpoints must use one selected adapter"
         }
     }
 
@@ -892,7 +892,7 @@ internal object WindowsEgressGuard {
         return FilterSpec(
             UUID.randomUUID(),
             layerTransportOutboundV4,
-            "permit one scoped WARP Telegram TCP flow",
+            "permit one scoped WARP TCP flow",
             FWP_ACTION_PERMIT,
             FWP_UINT8,
             WEIGHT_SCOPED_PERMIT,
@@ -938,9 +938,9 @@ internal object WindowsEgressGuard {
 
     private fun validateWarpTelegramFlow(flow: WarpTelegramFlow, plannedInterfaces: Map<String, Int>) {
         val networkInterface = java.net.NetworkInterface.getByName(flow.interfaceName)
-            ?: throw IllegalArgumentException("WARP Telegram interface does not exist")
+            ?: throw IllegalArgumentException("WARP scoped interface does not exist")
         require(networkInterface.index == flow.interfaceIndex && networkInterface.isUp) {
-            "WARP Telegram flow interface identity changed"
+            "WARP scoped flow interface identity changed"
         }
         val localAddresses = networkInterface.inetAddresses.asSequence().map {
             it.hostAddress.substringBefore('%')
@@ -1163,7 +1163,7 @@ internal object WindowsEgressGuard {
                 engine.addFilters(listOf(buildWarpTelegramFlowPermit(flow)))
             },
             pendingCleanupFailureMessage =
-            "Could not close a failed WARP Telegram WFP session; refusing another socket lease",
+            "Could not close a failed WARP scoped WFP session; refusing another socket lease",
         )
 
         @Synchronized
