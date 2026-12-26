@@ -99,17 +99,14 @@ internal class DesktopPolicyRuntime(
 
     val currentPolicySession: PolicySession? get() = synchronized(lock) { policySession }
 
-    fun ownsVerifiedEvidence(
-        session: PolicySession?, expectedEngineId: String?, result: LinuxPolicyProbeResult?,
-    ): Boolean =
+    val ownsVerifiedEvidence: (PolicySession?, String?, LinuxPolicyProbeResult?) -> Boolean = { session, expected, result ->
         synchronized(lock) {
-            if (session == null || result !is LinuxPolicyProbeResult.Verified) return@synchronized false
-            val sameOwner = policySession === session && session.engineId == expectedEngineId &&
-                engineId == expectedEngineId
+            val sameOwner = policySession === session && policyEvidenceMatches(session, expected, result, engineId)
             val ready = verified && !operationPending && !disconnecting && !shutdown.closed
             val active = runner?.state() == SingboxPolicyTunRunner.State.Active
-            sameOwner && session.probeResult === result && ready && active
+            sameOwner && ready && active
         }
+    }
 
     fun attachProbe(session: PolicySession, job: Job): Boolean {
         val revisions = session.proof.revisions()
@@ -627,14 +624,23 @@ internal class DesktopPolicyRuntime(
     }
 }
 
+private fun policyEvidenceMatches(
+    session: DesktopPolicyRuntime.PolicySession?,
+    expected: String?,
+    result: LinuxPolicyProbeResult?,
+    engineId: String?,
+): Boolean = session != null && result is LinuxPolicyProbeResult.Verified &&
+    session.engineId == expected && engineId == expected && session.probeResult === result
+
+private typealias PolicyStartOutcome = CompletableFuture<DesktopProxyConnection.StartOutcome>
+
 private fun connectPolicyWithOutcome(
     engine: DesktopProxyEngine,
     configJson: String,
     upstreamHosts: List<String>,
     routingEngineId: String,
     additionalTargetFactories: List<PolicyTunTargetFactory>,
-    start: (List<PolicyTunTarget>, List<PolicyTunTargetFactory>) ->
-        CompletableFuture<DesktopProxyConnection.StartOutcome>,
+    start: (List<PolicyTunTarget>, List<PolicyTunTargetFactory>) -> PolicyStartOutcome,
 ): CompletableFuture<DesktopProxyConnection.StartOutcome> {
     val primaryOwner = UnstartedPolicyProxyOwner(engine as? AutoCloseable)
     val proxy = PolicyTunTargetFactory(routingEngineId, primaryOwner) {

@@ -98,7 +98,11 @@ internal class DesktopConnectionEvidence(
     private fun report(subject: String, status: String) {
         val safeEngine = engineId.takeIf { it in engines } ?: "OTHER"
         val policy = policyEngine ?: "none"
-        val path = if (policy == "byedpi-singbox") "chain" else if (policy == "none") "unknown" else "single"
+        val path = when (policy) {
+            "byedpi-singbox" -> "chain"
+            "none" -> "unknown"
+            else -> "single"
+        }
         val identity = "proof run=$run attempt=$attempt step=${++step} engineId=$safeEngine"
         emit("$identity policyEngine=$policy path=$path subject=$subject status=$status")
     }
