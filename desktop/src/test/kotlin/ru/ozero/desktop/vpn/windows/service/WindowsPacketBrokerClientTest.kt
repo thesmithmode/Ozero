@@ -176,17 +176,24 @@ class WindowsPacketBrokerClientTest {
         val client = WindowsNetworkBrokerClient { pipes.removeFirst() }
         val packet = client.startPacketSession(WindowsPacketTunnelKind.FPTN) { Channel(events) }
         val lease = packet.lease as WindowsBrokerPacketLease
-        val executor = Executors.newSingleThreadExecutor()
+        val executor = Executors.newFixedThreadPool(2)
         try {
             val health = executor.submit { lease.healthCheck(2_000) }
             assertTrue(original.entered.await(5, TimeUnit.SECONDS))
+            val activationEntered = CountDownLatch(1)
+            val activation = executor.submit {
+                activationEntered.countDown()
+                client.activate(plan())
+            }
+            assertTrue(activationEntered.await(5, TimeUnit.SECONDS))
             val failure = assertThrows(ExecutionException::class.java) { health.get(8, TimeUnit.SECONDS) }
             assertTrue(failure.cause is TimeoutException)
             assertTrue(original.cancels >= 1)
             assertEquals(1, original.closes)
             assertThrows(IllegalStateException::class.java) { lease.healthCheck(2_000) }
             assertThrows(IllegalStateException::class.java) { lease.borrow() }
-            assertThrows(IllegalStateException::class.java) { client.activate(plan()) }
+            val routeFailure = assertThrows(ExecutionException::class.java) { activation.get(5, TimeUnit.SECONDS) }
+            assertTrue(routeFailure.cause is IllegalStateException)
             assertEquals(1, original.healthRequests)
             packet.lease.close()
             assertEquals(1, recovery.closes)
