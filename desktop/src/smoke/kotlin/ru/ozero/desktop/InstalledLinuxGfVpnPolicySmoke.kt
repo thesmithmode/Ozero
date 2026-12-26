@@ -169,7 +169,8 @@ internal object InstalledLinuxGfVpnPolicySmoke {
                     stopped = { runtime.snapshot().state == DesktopVpnController.State.STOPPED },
                 ) {
                     val outcome = runtime.startTargets(
-                        emptyList(), bypassLan = false, targetFactories = listOf(fixtureTarget(vmessFixture = !trojan, trojanFixture = trojan)),
+                        emptyList(), bypassLan = false,
+                        targetFactories = listOf(fixtureTarget(vmessFixture = !trojan, trojanFixture = trojan)),
                         activeEngineId = GFVPN_ENGINE_ID, ipv6Enabled = false,
                     ).get(100, TimeUnit.SECONDS)
                     check(outcome == DesktopProxyConnection.StartOutcome.Started)
