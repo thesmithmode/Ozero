@@ -150,7 +150,7 @@ internal class LinuxPolicyTunReadiness(
             val value = inspectDns(id)
             val keys = setOf(
                 "leaseId", "routeId", "classifierId", "ifIndex", "pid", "startTicks", "resolver",
-                "guardFingerprint", "guardHandle", "configFingerprint", "nssFingerprint",
+                "guardFingerprint", "guardHandle", "configFingerprint", "nssFingerprint", "parentFingerprint",
             )
             check(value.keys().asSequence().toSet() == keys)
             check(value.getString("leaseId") == id && value.getInt("ifIndex") == index && index > 0)
@@ -159,7 +159,7 @@ internal class LinuxPolicyTunReadiness(
                 val text = value.getString(key)
                 check(UUID.fromString(text).toString() == text)
             }
-            for (key in listOf("guardFingerprint", "configFingerprint")) {
+            for (key in listOf("guardFingerprint", "configFingerprint", "parentFingerprint")) {
                 check(value.getString(key).matches(Regex("[a-f0-9]{64}")))
             }
             check(value.getString("nssFingerprint").let { it == "none" || it.matches(Regex("[a-f0-9]{64}")) })

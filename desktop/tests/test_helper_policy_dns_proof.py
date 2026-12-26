@@ -17,6 +17,7 @@ loader.exec_module(helper)
 DEVICE = '76f8388f-317b-447c-9a9c-145e14858478'
 ROUTE = '65f8388f-317b-447c-9a9c-145e14858478'
 CLASSIFIER = '54f8388f-317b-447c-9a9c-145e14858478'
+PARENT = '43f8388f-317b-447c-9a9c-145e14858478'
 
 
 class StaticSystemDnsProofTest(unittest.TestCase):
@@ -82,6 +83,9 @@ class StaticSystemDnsProofTest(unittest.TestCase):
             with self.assertRaises(helper.HelperError):
                 helper.require_static_dns_packet_path(route, 1000, ['192.168.1.1'])
             nft.stdout = json.dumps({'nftables': [own]}).encode()
+            links.append({'ifname': 'ozero-fptn', 'linkinfo': {'info_kind': 'tun'}})
+            helper.require_static_dns_packet_path(route, 1000, ['192.168.1.1'], ['ozero-fptn'])
+            links.pop()
             links.append({'ifname': 'foreign0', 'linkinfo': {'info_kind': 'wireguard'}})
             with self.assertRaises(helper.HelperError):
                 helper.require_static_dns_packet_path(route, 1000, ['192.168.1.1'])
@@ -97,6 +101,33 @@ class StaticSystemDnsProofTest(unittest.TestCase):
                 mock.patch.object(helper, 'read_state', return_value=state):
             with self.assertRaises(helper.HelperError):
                 helper.find_active_singbox_tun_lease(1000, helper.POLICY_TUN_INTERFACE)
+
+    def test_only_current_parent_interfaces_can_coexist_and_their_identity_is_captured(self):
+        device = {'parentUuid': PARENT}
+        state = {'linkIndex': 7, 'mode': 'fptn-tun'}
+        with mock.patch.object(helper, 'bound_egress_parents', return_value=['ozero-fptn']), \
+                mock.patch.object(helper, 'read_state', return_value=state), \
+                mock.patch.object(helper, 'tunnel_link_index', return_value=7):
+            ids, interfaces, fingerprint = helper.static_dns_parent_identity(device, 1000)
+            self.assertEqual(ids, [PARENT])
+            self.assertEqual(interfaces, ['ozero-fptn'])
+            self.assertEqual(len(fingerprint), 64)
+            state['linkIndex'] = 8
+            with self.assertRaises(helper.HelperError):
+                helper.static_dns_parent_identity(device, 1000)
+
+    def test_dns_route_already_using_a_native_parent_is_not_accepted(self):
+        route = {'plan': {'dnsServers': ['1.1.1.1']}}
+        nft = SimpleNamespace(returncode=0, stdout=json.dumps({'nftables': []}).encode())
+        links = [{'ifname': helper.POLICY_TUN_INTERFACE, 'linkinfo': {'info_kind': 'tun'}},
+                 {'ifname': 'ozero-fptn', 'linkinfo': {'info_kind': 'tun'}}]
+        with mock.patch.object(helper, 'read_resolver_config', return_value=[]), \
+                mock.patch.object(helper, 'run_nft', return_value=nft), \
+                mock.patch.object(helper, 'query_ip_json', side_effect=lambda args: (
+                    links if args == ['-d', 'link', 'show'] else [{'dev': 'ozero-fptn'}]
+                )):
+            with self.assertRaises(helper.HelperError):
+                helper.require_static_dns_packet_path(route, 1000, ['192.168.1.1'], ['ozero-fptn'])
 
     def test_broker_refuses_lost_guard_and_different_or_stopping_owner(self):
         output = io.StringIO()
@@ -117,6 +148,7 @@ class StaticSystemDnsProofTest(unittest.TestCase):
                    mock.patch.object(helper, 'find_policy_route_guard', return_value=route),
                    mock.patch.object(helper, 'ensure_singbox_tun_interface'),
                    mock.patch.object(helper, 'classifier_missing_addresses', return_value=set()),
+                   mock.patch.object(helper, 'static_dns_parent_identity', return_value=([], [], 'd' * 64)),
                    mock.patch.object(helper, 'require_retained_dns_guard'),
                    mock.patch.object(helper, 'nft_dns_redirect_handle', side_effect=guard),
                    mock.patch.object(helper, 'static_dns_proof_configuration',
@@ -139,6 +171,14 @@ class StaticSystemDnsProofTest(unittest.TestCase):
             route['dnsGuardFingerprint'] = 'c' * 64
             broker._policy_dns_worker('request', DEVICE)
             self.assertEqual(json.loads(output.getvalue().splitlines()[-1])['result'], {'status': 'unavailable'})
+            route['dnsGuardFingerprint'] = 'a' * 64
+            with mock.patch.object(helper, 'static_dns_parent_identity',
+                                   return_value=([PARENT], ['ozero-fptn'], 'e' * 64)):
+                broker._policy_dns_worker('request', DEVICE)
+                self.assertEqual(json.loads(output.getvalue().splitlines()[-1])['result'], {'status': 'unavailable'})
+                broker._leases[PARENT] = helper.SessionBrokerLease({}, lambda: None)
+                broker._policy_dns_worker('request', DEVICE)
+                self.assertEqual(json.loads(output.getvalue().splitlines()[-1])['result']['parentFingerprint'], 'e' * 64)
 
     def test_broker_inspection_rejects_client_controlled_payload(self):
         output = io.StringIO()

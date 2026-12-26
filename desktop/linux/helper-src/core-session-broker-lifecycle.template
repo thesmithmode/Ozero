@@ -267,7 +267,8 @@
                     raise HelperError("System DNS proof is unavailable")
                 route = find_policy_route_guard(device, self.uid)
                 classifier = device.get("classifierUuid")
-                ids = (lease_id, route["uuid"], classifier)
+                parents, parent_interfaces, parent_fingerprint = static_dns_parent_identity(device, self.uid)
+                ids = (lease_id, route["uuid"], classifier, *parents)
                 if not classifier or route.get("dnsBackend") != "nftables":
                     raise HelperError("System DNS proof is unavailable")
                 with self._lock:
@@ -284,7 +285,9 @@
                 if handle is None or fingerprints != [route.get("dnsGuardFingerprint")]:
                     raise HelperError("System DNS proof is unavailable")
                 servers, config, module = static_dns_proof_configuration()
-                require_static_dns_packet_path(route, self.uid, servers)
+                require_static_dns_packet_path(route, self.uid, servers, parent_interfaces)
+                if static_dns_parent_identity(device, self.uid) != (parents, parent_interfaces, parent_fingerprint):
+                    raise HelperError("System DNS proof is unavailable")
                 if len(route["plan"]["dnsServers"]) != 1:
                     raise HelperError("System DNS proof is unavailable")
                 pid = owned[2].result.get("pid")
@@ -303,7 +306,8 @@
                 result = {"leaseId": lease_id, "routeId": route["uuid"], "classifierId": classifier,
                           "ifIndex": index, "pid": pid, "startTicks": ticks,
                           "resolver": route["plan"]["dnsServers"][0], "guardFingerprint": fingerprints[0],
-                          "guardHandle": handle, "configFingerprint": config, "nssFingerprint": module}
+                          "guardHandle": handle, "configFingerprint": config, "nssFingerprint": module,
+                          "parentFingerprint": parent_fingerprint}
             self._respond_success(request_id, result)
         except Exception:
             # Never include resolver addresses, host configuration or nft output in diagnostics.

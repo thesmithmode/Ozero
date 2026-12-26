@@ -57,6 +57,42 @@ class LinuxHelperSessionBrokerTest {
     }
 
     @Test
+    fun `cancelling DNS inspection while its frame is being written preserves the broker`() {
+        val process = FakeBrokerProcess()
+        val client = newClient(process)
+        LinuxHelperSessionBroker.installClientForPackageSmoke(client).use {
+            client.use {
+                val id = uuid()
+                val lease = client.start(id, JSONObject().put("mode", "singbox-tun"))
+                process.holdNextWrite()
+                val interrupted = AtomicBoolean(false)
+                val caller = Thread {
+                    try {
+                        LinuxHelperSessionBroker.inspectPolicyDns(id, 2_000)
+                    } catch (_: InterruptedException) {
+                        interrupted.set(true)
+                    }
+                }
+                try {
+                    caller.start()
+                    assertTrue(process.heldWriteEntered.await(2, TimeUnit.SECONDS))
+                    caller.interrupt()
+                    caller.join(2_000)
+                    assertFalse(caller.isAlive)
+                    assertTrue(interrupted.get())
+                    assertEquals(0, process.destroyCalls.get())
+                } finally {
+                    process.releaseHeldWrite()
+                    caller.join(2_000)
+                }
+                assertTrue(process.awaitRequestCount(2, 2_000))
+                lease.close()
+                assertEquals(0, process.destroyCalls.get())
+            }
+        }
+    }
+
+    @Test
     fun `Karing preflight uses a read-only request and preserves helper failures`() {
         val requests = mutableListOf<JSONObject>()
         val process = FakeBrokerProcess(responseOverride = { request ->
@@ -1288,6 +1324,9 @@ class LinuxHelperSessionBrokerTest {
         private val blockedPipeOutput = PipedOutputStream(blockedPipeInput)
         private val releaseBlockedPipeReader = CountDownLatch(1)
         private var blockRequestWrites = false
+        private val holdNextRequestWrite = AtomicBoolean(false)
+        private val heldWriteRelease = CountDownLatch(1)
+        val heldWriteEntered = CountDownLatch(1)
         private val exited = CountDownLatch(1)
         private val exitFuture = CompletableFuture<Process>()
         private val stopFailuresRemaining = AtomicInteger(stopFailureCount)
@@ -1296,6 +1335,10 @@ class LinuxHelperSessionBrokerTest {
         val requestBytes = java.io.ByteArrayOutputStream()
         private val requestOutput = object : OutputStream() {
             override fun write(value: Int) {
+                if (holdNextRequestWrite.compareAndSet(true, false)) {
+                    heldWriteEntered.countDown()
+                    heldWriteRelease.await()
+                }
                 if (blockRequestWrites) {
                     writeEntered.countDown()
                     blockedPipeOutput.write(value)
@@ -1483,6 +1526,12 @@ class LinuxHelperSessionBrokerTest {
             check(blockedPipeInput.available() == 1_024)
             blockRequestWrites = true
         }
+
+        fun holdNextWrite() {
+            check(holdNextRequestWrite.compareAndSet(false, true))
+        }
+
+        fun releaseHeldWrite() = heldWriteRelease.countDown()
 
         fun awaitRequestCount(expectedCount: Int, timeoutMillis: Long): Boolean {
             val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)

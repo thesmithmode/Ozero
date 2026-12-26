@@ -183,6 +183,7 @@ class LinuxPolicyTunReadinessTest {
             .put("ifIndex", 15).put("pid", 123).put("startTicks", 42).put("guardHandle", 7)
             .put("resolver", "1.1.1.1").put("guardFingerprint", "a".repeat(64))
             .put("configFingerprint", "b".repeat(64)).put("nssFingerprint", "none")
+            .put("parentFingerprint", "d".repeat(64))
         val response = """{"status":"nft-ok","ip":"8.8.8.8"}"""
         var calls = 0
         val matching = LinuxPolicyTunReadiness(
@@ -212,6 +213,7 @@ class LinuxPolicyTunReadinessTest {
             "guardFingerprint" to "c".repeat(64),
             "configFingerprint" to "c".repeat(64),
             "nssFingerprint" to "c".repeat(64),
+            "parentFingerprint" to "c".repeat(64),
             "routeId" to "43f8388f-317b-447c-9a9c-145e14858478",
         )) {
             var current = 0

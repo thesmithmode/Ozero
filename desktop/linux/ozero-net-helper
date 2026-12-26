@@ -11744,7 +11744,8 @@ class SessionBroker:
                     raise HelperError("System DNS proof is unavailable")
                 route = find_policy_route_guard(device, self.uid)
                 classifier = device.get("classifierUuid")
-                ids = (lease_id, route["uuid"], classifier)
+                parents, parent_interfaces, parent_fingerprint = static_dns_parent_identity(device, self.uid)
+                ids = (lease_id, route["uuid"], classifier, *parents)
                 if not classifier or route.get("dnsBackend") != "nftables":
                     raise HelperError("System DNS proof is unavailable")
                 with self._lock:
@@ -11761,7 +11762,9 @@ class SessionBroker:
                 if handle is None or fingerprints != [route.get("dnsGuardFingerprint")]:
                     raise HelperError("System DNS proof is unavailable")
                 servers, config, module = static_dns_proof_configuration()
-                require_static_dns_packet_path(route, self.uid, servers)
+                require_static_dns_packet_path(route, self.uid, servers, parent_interfaces)
+                if static_dns_parent_identity(device, self.uid) != (parents, parent_interfaces, parent_fingerprint):
+                    raise HelperError("System DNS proof is unavailable")
                 if len(route["plan"]["dnsServers"]) != 1:
                     raise HelperError("System DNS proof is unavailable")
                 pid = owned[2].result.get("pid")
@@ -11780,7 +11783,8 @@ class SessionBroker:
                 result = {"leaseId": lease_id, "routeId": route["uuid"], "classifierId": classifier,
                           "ifIndex": index, "pid": pid, "startTicks": ticks,
                           "resolver": route["plan"]["dnsServers"][0], "guardFingerprint": fingerprints[0],
-                          "guardHandle": handle, "configFingerprint": config, "nssFingerprint": module}
+                          "guardHandle": handle, "configFingerprint": config, "nssFingerprint": module,
+                          "parentFingerprint": parent_fingerprint}
             self._respond_success(request_id, result)
         except Exception:
             # Never include resolver addresses, host configuration or nft output in diagnostics.
@@ -13154,7 +13158,28 @@ def static_dns_proof_configuration():
     return servers, hashlib.sha256(serialize_json(files)).hexdigest(), module_fingerprint
 
 
-def require_static_dns_packet_path(route_state, uid, servers):
+def static_dns_parent_identity(device, uid):
+    parents = policy_parent_ids(device)
+    interfaces = bound_egress_parents(device, uid)
+    if len(parents) != len(interfaces) or len(set(interfaces)) != len(interfaces):
+        raise HelperError("System DNS proof is unavailable")
+    identities = []
+    for parent_id, interface in zip(parents, interfaces):
+        parent = read_state(parent_id)
+        index = parent.get("linkIndex") if parent else None
+        if type(index) is not int or index <= 0 or tunnel_link_index(interface) != index:
+            raise HelperError("System DNS proof is unavailable")
+        pid = parent.get("pid")
+        ticks = parent.get("startTicks")
+        if parent["mode"] == "warp" and (type(pid) is not int or type(ticks) is not int or
+                                         proc_start_ticks(pid) != ticks):
+            raise HelperError("System DNS proof is unavailable")
+        identities.append({"uuid": parent_id, "interface": interface, "index": index,
+                           "mode": parent["mode"], "pid": pid, "startTicks": ticks})
+    return parents, interfaces, hashlib.sha256(serialize_json(identities)).hexdigest()
+
+
+def require_static_dns_packet_path(route_state, uid, servers, parents=()):
     """Reject unknown LOCAL_OUT hooks or foreign tunnels which can bypass the guard."""
     for path in ("/proc/net/ip_tables_names", "/proc/net/ip6_tables_names"):
         try:
@@ -13183,16 +13208,25 @@ def require_static_dns_packet_path(route_state, uid, servers):
     if not isinstance(links, list):
         raise HelperError("System DNS proof is unavailable")
     tunnel_kinds = {"tun", "wireguard", "amneziawg", "vti", "vti6", "xfrm", "ovpn"}
+    observed = set()
     for link in links:
         if not isinstance(link, dict) or not isinstance(link.get("ifname"), str):
             raise HelperError("System DNS proof is unavailable")
-        if (link.get("ifname") != POLICY_TUN_INTERFACE and
+        observed.add(link["ifname"])
+        if (link.get("ifname") not in {POLICY_TUN_INTERFACE, *parents} and
                 isinstance(link.get("linkinfo"), dict) and link["linkinfo"].get("info_kind") in tunnel_kinds):
             raise HelperError("System DNS proof is unavailable")
+    if not set(parents).issubset(observed):
+        raise HelperError("System DNS proof is unavailable")
     for address in [*servers, *route_state["plan"]["dnsServers"]]:
         rows = query_ip_json(["-4", "route", "get", address, "uid", str(uid)])
         if (not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict)
-                or not isinstance(rows[0].get("dev"), str) or rows[0]["dev"] == "lo"):
+                or not isinstance(rows[0].get("dev"), str) or rows[0]["dev"] == "lo"
+                or rows[0].get("type", "unicast") != "unicast"):
+            raise HelperError("System DNS proof is unavailable")
+        # The DNS guard intentionally bypasses its own redirect for foreign/native
+        # tunnels. A resolver already routed there is not proof of this policy.
+        if rows[0]["dev"] in parents:
             raise HelperError("System DNS proof is unavailable")
         if address in route_state["plan"]["dnsServers"] and rows[0]["dev"] != POLICY_TUN_INTERFACE:
             raise HelperError("System DNS proof is unavailable")
