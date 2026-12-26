@@ -289,7 +289,10 @@ def probe():
                 except (OSError, ValueError):
                     pass
             finish("egress")  # protected traffic proven; system resolver still unverified
-    if network_failures >= 2 and request_attempts == network_failures:
+    # DNS skips, TLS/HTTP errors, and duplicate names are inconclusive: do not
+    # turn them into evidence that every independent HTTPS endpoint is unreachable.
+    if (network_failures >= 2 and request_attempts == network_failures == len(probe_hosts)
+            and len(set(probe_hosts)) == len(probe_hosts)):
         finish("endpoints")
     finish("unavailable")
 

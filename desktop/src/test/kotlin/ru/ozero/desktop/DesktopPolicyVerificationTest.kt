@@ -19,12 +19,15 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopCapabilities
 import ru.ozero.desktop.engines.byedpi.startStandaloneByeDpi
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntimeTestTarget
+import ru.ozero.desktop.engines.singbox.PolicyTunTarget
 import ru.ozero.desktop.engines.singbox.desktopPolicyRuntimeFakeRunner
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -151,6 +154,44 @@ internal class DesktopPolicyVerificationTest : MainOrchestrationFixture() {
                 assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
                 assertEquals(unavailable, session.probeResult)
             }
+        }
+    }
+
+    @ParameterizedTest
+    @EnabledOnOs(OS.LINUX)
+    @ValueSource(strings = ["singbox", "warp", "fptn", "urnetwork", "gfvpn", "opera", "masque", "byedpi"])
+    fun `unreachable bound endpoints release only the captured policy engine`(engine: String) = runBlocking {
+        runtime().use { runtime ->
+            val delegate = DesktopPolicyRuntimeTestTarget(engine, 24001, events)
+            val target = if (engine == "byedpi") {
+                object : PolicyTunTarget by delegate {
+                    override val upstreamHosts = emptyList<String>()
+                    override val linuxByeDpiLeaseId = "11111111-1111-4111-8111-111111111111"
+                }
+            } else {
+                delegate
+            }
+            val started = runtime.startTargets(listOf(target), bypassLan = false).get(5, TimeUnit.SECONDS)
+            assertEquals(DesktopProxyConnection.StartOutcome.Started, started)
+            val session = checkNotNull(runtime.currentPolicySession)
+            val outcome = finalizeDesktopPolicyStart(
+                runtime = runtime,
+                expectedPolicyEngineId = engine,
+                probe = DesktopPolicyProbe {
+                    LinuxPolicyProbeResult.Unavailable(
+                        "Unreachable", LinuxPolicyProbeResult.UnavailableKind.PROBE_ENDPOINTS_UNREACHABLE,
+                    )
+                },
+                advance = { captured, result -> runtime.markVerified(captured, result) },
+                disconnect = { captured ->
+                    assertSame(session, captured)
+                    runtime.disconnectSession(checkNotNull(captured)).await()
+                },
+                onActive = { error("Unreachable HTTPS must not publish success") },
+                retryEndpointFailures = true,
+            )
+            assertTrue(outcome is DesktopEngineStartOutcome.Failed && outcome.cleanupComplete)
+            assertNull(runtime.currentPolicySession)
         }
     }
 

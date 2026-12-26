@@ -328,6 +328,7 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                 if (cancellation.isCancelled) return@connect DesktopEngineStartOutcome.Cancelled
                 var handoverSucceeded = false
                 var handoverCleanupComplete = false
+                var karingReleased = false
                 var takeoverRoutes: Set<DesktopVpnRouteOwner> = emptySet()
                 try {
                     var observed: Set<DesktopVpnRouteOwner>? = null
@@ -387,6 +388,7 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                         expectedRoute = confirmedRoute?.takeIf { karingConsent }?.copy(handoverManager = null)
                             ?: observed?.singleOrNull().takeIf { registrationRequired && karingConsent },
                         onHandoverReleased = {
+                            karingReleased = true
                             progress.evidence.karingReleased(linuxRouteHandover)
                             helperConsent = false
                             val released = confirmedRoute ?: observed?.singleOrNull()
@@ -459,7 +461,8 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                         runtime = policyRuntime,
                         expectedPolicyEngineId = expectedPolicyEngineId,
                         probe = policyProbe,
-                        retryEndpointFailures = autoPriority != null,
+                        // A manual handover must not strand the user after Karing was confirmed gone.
+                        retryEndpointFailures = autoPriority != null || (linuxRouteHandover && karingReleased),
                         onProbeResult = { verificationResult = it },
                         advance = { session, result ->
                             if (engineId == DesktopEngineOption.WARP.name && expectedPolicyEngineId == null) {

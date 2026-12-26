@@ -394,6 +394,20 @@ class LinuxPolicyProbeTest(unittest.TestCase):
         self.context.wrap_socket.side_effect = ssl.SSLCertVerificationError()
         self.probe("unavailable")
 
+    def test_network_failures_with_dns_skip_or_duplicate_host_are_inconclusive(self):
+        self.hosts = ALL_HOSTS
+        self.lookup.side_effect = [
+            socket.gaierror(socket.EAI_AGAIN, "temporary failure"),
+            *[[(2, 1, 6, "", (FAKE, 443))]] * (len(ALL_HOSTS) - 1),
+        ]
+        self.raw.connect.side_effect = ConnectionRefusedError()
+        self.probe("unavailable")
+        self.assertEqual(self.raw.connect.call_count, len(ALL_HOSTS) - 1)
+
+        self.lookup.side_effect = None
+        self.hosts = [HOSTS[0], HOSTS[0]]
+        self.probe("unavailable")
+
     def test_all_services_unreachable_is_inconclusive_not_a_teardown(self):
         self.hosts = ALL_HOSTS
         self.stream.makefile.side_effect = [response(b"no", status=429)] * len(ALL_HOSTS)

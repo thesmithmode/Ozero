@@ -342,6 +342,8 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         strings = [
             "consent", "manual-retry", "manual-engine", "cancel", "cleanup-pending", "restore-start", "restore-probe",
             "changed-route", "new-owner", "second-conflict", "last-candidate", "restore-unknown",
+            "manual-karing-unreachable", "manual-karing-verified", "manual-karing-ambiguous",
+            "manual-karing-partial", "manual-karing-cancel", "manual-karing-cleanup",
         ],
     )
     fun `handover preserves the original engine selection and probe rules`(scenario: String) {
@@ -371,7 +373,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
             preferredWarpProfileId = slot.id
             warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)
             userPreferences = userPreferences.copy(
-                manualEngineId = "WARP".takeIf { scenario == "manual-engine" },
+                manualEngineId = "WARP".takeIf { scenario == "manual-engine" || scenario.startsWith("manual-karing-") },
                 engineAutoPriority = if (scenario == "last-candidate") {
                     listOf("WARP")
                 } else {
@@ -383,14 +385,21 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                 val replaced = scenario == "second-conflict" && "probe:warp" in events
                 setOf(if (replaced) other else testHandoverRoute)
             }
-            karingHandover = failingKaringRestore(events, unknownAfterProbe = scenario == "restore-unknown")
+            karingHandover = failingKaringRestore(
+                events,
+                unknownAfterProbe = scenario == "restore-unknown",
+                restoreSucceeds = scenario.startsWith("manual-karing-"),
+            )
             policyProbe = DesktopPolicyProbe { session ->
                 events += "probe:${session.engineId}"
-                if (scenario == "cancel") check(autoConnectCoordinator.cancel())
-                if (session.engineId == "warp") {
-                    LinuxPolicyProbeResult.Unavailable(
-                        "Unreachable", LinuxPolicyProbeResult.UnavailableKind.PROBE_ENDPOINTS_UNREACHABLE,
-                    )
+                if (scenario == "cancel" || scenario == "manual-karing-cancel") check(autoConnectCoordinator.cancel())
+                if (session.engineId == "warp" && scenario != "manual-karing-verified") {
+                    val kind = when (scenario) {
+                        "manual-karing-ambiguous" -> LinuxPolicyProbeResult.UnavailableKind.REGIONAL_RULE_AMBIGUOUS
+                        "manual-karing-partial" -> LinuxPolicyProbeResult.UnavailableKind.TUNNEL_TRAFFIC_CONFIRMED
+                        else -> LinuxPolicyProbeResult.UnavailableKind.PROBE_ENDPOINTS_UNREACHABLE
+                    }
+                    LinuxPolicyProbeResult.Unavailable("Unreachable", kind)
                 } else {
                     LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.7", null, null, null))
                 }
@@ -414,7 +423,8 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         runOnIdle { state.connectDesktopEngine() }
         awaitState { !state.autoConnectPending && state.handoverPrompt != null }
         val expected = when (scenario) {
-            "manual-engine" -> null
+            "manual-engine", "manual-karing-unreachable", "manual-karing-verified", "manual-karing-ambiguous",
+            "manual-karing-partial", "manual-karing-cancel", "manual-karing-cleanup" -> null
             "last-candidate" -> listOf("WARP")
             else -> listOf("WARP", "URNETWORK", "FPTN")
         }
@@ -422,7 +432,11 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         // The original start owns both the mode and the remaining priority, even after a settings edit.
         runOnIdle {
             state.userPreferences = state.userPreferences.copy(
-                manualEngineId = if (scenario == "manual-engine") null else "WARP",
+                manualEngineId = if (scenario == "manual-engine" || scenario.startsWith("manual-karing-")) {
+                    null
+                } else {
+                    "WARP"
+                },
                 engineAutoPriority = listOf("WARP"),
             )
             if (scenario == "changed-route") {
@@ -443,7 +457,11 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         settle()
     }
 
-    private fun failingKaringRestore(events: MutableList<String>, unknownAfterProbe: Boolean): KaringHandover {
+    private fun failingKaringRestore(
+        events: MutableList<String>,
+        unknownAfterProbe: Boolean,
+        restoreSucceeds: Boolean = false,
+    ): KaringHandover {
         val active = AtomicBoolean(true)
         return KaringHandover(
             linuxPreflight = { testHandoverRoute.copy(displayName = "karing").takeIf { active.get() } },
@@ -456,8 +474,8 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
             },
             send = { connect ->
                 events += "karing:$connect"
-                active.set(false)
-                !connect
+                active.set(connect && restoreSucceeds)
+                !connect || restoreSucceeds
             },
             windows = { false },
             pause = {},
@@ -467,7 +485,8 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
 
     private fun conflictingWarp(scenario: String, events: MutableList<String>): DesktopWarpConnection {
         val attempts = AtomicInteger()
-        val karing = scenario.startsWith("restore-")
+        val cleanupAttempts = AtomicInteger()
+        val karing = scenario.startsWith("restore-") || scenario.startsWith("manual-karing-")
         val conflict = LinuxHelperBrokerException(
             "Conflict",
             errorCode = "ROUTE_CONFLICT",
@@ -490,7 +509,12 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                     scenario == "cleanup-pending" ->
                         DesktopWarpConnection.StartupOutcome.Failed(conflict, AutoCloseable { events += "cleanup" })
                     else -> DesktopWarpConnection.StartupOutcome.Started(
-                        session = AutoCloseable { events += "warp:close" },
+                        session = AutoCloseable {
+                            events += "warp:close"
+                            if (scenario == "manual-karing-cleanup" && cleanupAttempts.incrementAndGet() == 1) {
+                                throw java.io.IOException("cleanup pending")
+                            }
+                        },
                         interfaceName = "ozero-test",
                         upstreamHosts = listOf("198.51.100.11"),
                         peerHandshakeConfirmed = true,
@@ -503,7 +527,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
     private fun assertHandoverResult(state: DesktopAppState, events: List<String>, scenario: String) {
         val runtime = state.policyRuntime
         val probes = events.filter { it.startsWith("probe:") }
-        val karing = scenario.startsWith("restore-")
+        val karing = scenario.startsWith("restore-") || scenario.startsWith("manual-karing-")
         val helperConsent = scenario != "manual-retry" && !karing
         val blocked = scenario == "changed-route" || scenario == "new-owner"
         assertEquals(
@@ -511,7 +535,10 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
             events.filter { it.startsWith("request:") },
         )
         val expectedCommands = when {
-            scenario == "restore-unknown" -> listOf("karing:false")
+            scenario in setOf(
+                "restore-unknown", "manual-karing-verified", "manual-karing-ambiguous", "manual-karing-partial",
+                "manual-karing-cleanup",
+            ) -> listOf("karing:false")
             karing -> listOf("karing:false", "karing:true")
             else -> emptyList()
         }
@@ -538,6 +565,26 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                 assertEquals("Не удалось восстановить подключение Karing.", state.handoverRetryError)
                 assertNull(runtime.currentPolicySession)
                 assertEquals(if (scenario == "restore-start") emptyList() else listOf("probe:warp"), probes)
+            }
+            "manual-karing-unreachable", "manual-karing-cancel" -> {
+                assertEquals(listOf("probe:warp"), probes)
+                assertNull(runtime.currentPolicySession)
+                assertTrue(events.indexOf("routes:close") in 0 until events.indexOf("warp:close"))
+                assertTrue(events.indexOf("warp:close") < events.indexOf("karing:true"))
+            }
+            "manual-karing-cleanup" -> {
+                assertEquals(listOf("probe:warp"), probes)
+                assertTrue(state.warpConnection.snapshot().sessionPresent)
+                assertFalse(state.homeFailureCleanupComplete)
+                assertFalse("karing:true" in events)
+            }
+            "manual-karing-verified" -> {
+                assertEquals(listOf("probe:warp"), probes)
+                assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
+            }
+            "manual-karing-ambiguous", "manual-karing-partial" -> {
+                assertEquals(listOf("probe:warp"), probes)
+                assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
             }
             "manual-engine" -> {
                 assertNull(state.handoverPrompt)
