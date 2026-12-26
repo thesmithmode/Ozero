@@ -7,6 +7,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import com.sun.jna.ptr.PointerByReference
+import org.json.JSONObject
 import ru.ozero.desktop.vpn.core.withCleanupFailure
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 
@@ -18,6 +19,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
     private val packetBridge: UrnetworkPacketTunnelBridge,
     private val packetBridgeFailure: CompletableFuture<Throwable>,
     routeLease: AutoCloseable,
+    private val expectedLocation: UrnetworkDesktopLocationChoice?,
 ) : UrnetworkDesktopRuntimeSession {
     private val running = AtomicBoolean(true)
     private val closed = AtomicBoolean(false)
@@ -40,7 +42,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
         running.get() &&
             !closed.get() &&
             packetBridge.isHealthy() &&
-            hasConnectedProvider(nativeApi, connectController)
+            hasConnectedProvider(nativeApi, connectController, expectedLocation)
 
     @Synchronized
     override fun serviceSnapshot(query: String): UrnetworkDesktopServices? {
@@ -118,7 +120,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
                     failSession(bridgeFailure)
                     return
                 }
-                if (!hasConnectedProvider(nativeApi, connectController)) {
+                if (!hasConnectedProvider(nativeApi, connectController, expectedLocation)) {
                     failSession(IOException("URnetwork connection ended unexpectedly"))
                     return
                 }
@@ -240,10 +242,14 @@ internal class UrnetworkDesktopSdkSession private constructor(
                 connectUrnetworkLocation(api, controller, selectedLocation)
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(START_TIMEOUT_SECONDS)
                 while (System.nanoTime() < deadline) {
+                    if (Thread.currentThread().isInterrupted) throw InterruptedException("URnetwork startup cancelled")
                     pumpFailure.getNow(null)?.let { throw IllegalStateException("URnetwork packet path failed", it) }
-                    if (hasConnectedProvider(api, controller, starting = true)) {
+                    if (hasConnectedProvider(api, controller, selectedLocation, starting = true)) {
                         requireUrnetworkSelectedLocation(api, controller, selectedLocation)
                         check(activeBridge.isHealthy()) { "URnetwork packet bridge is not ready" }
+                        if (Thread.currentThread().isInterrupted) {
+                            throw InterruptedException("URnetwork startup cancelled")
+                        }
                         providerReady.set(true)
                         val session = UrnetworkDesktopSdkSession(
                             api,
@@ -253,6 +259,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
                             activeBridge,
                             pumpFailure,
                             routeLease,
+                            selectedLocation,
                         )
                         activeBridge.takeTunnelOwnership()
                         return session
@@ -299,9 +306,10 @@ internal class UrnetworkDesktopSdkSession private constructor(
             return SequentialStartupCleanup(resources)
         }
 
-        private fun hasConnectedProvider(
+        internal fun hasConnectedProvider(
             api: UrnetworkNativeApi,
             controller: Long,
+            selectedLocation: UrnetworkDesktopLocationChoice?,
             starting: Boolean = false,
         ): Boolean {
             val status = UrnetworkNativeLibrary.takeString(
@@ -309,7 +317,18 @@ internal class UrnetworkDesktopSdkSession private constructor(
                 api.urnet_connect_view_controller_get_connection_status(controller),
             )
             check(!starting || status != "CONNECT_FAILED") { "URnetwork could not establish a provider connection" }
-            return status == "CONNECTED" && api.urnet_connect_view_controller_get_connected(controller) != 0.toByte()
+            val linux = System.getProperty("os.name").orEmpty().startsWith("Linux", ignoreCase = true)
+            if (!linux && status != "CONNECTED") return false
+            if (linux && status != "CONNECTED" && status != "CONNECTING") return false
+            if (api.urnet_connect_view_controller_get_connected(controller) == 0.toByte()) return false
+            if (!linux) return true
+            val expected = JSONObject()
+            if (selectedLocation == null) {
+                expected.put("best_available", true)
+            } else {
+                expected.put("location_id", selectedLocation.id)
+            }
+            return api.urnet_ozero_provider_ready(controller, expected.toString()) != 0.toByte()
         }
 
         private const val DEVICE_DESCRIPTION = "Ozero Desktop"

@@ -540,6 +540,41 @@ func ozeroNewNetworkSpace(
     return hashlib.sha256(patched.encode("utf-8")).hexdigest()
 
 
+def install_linux_provider_snapshot(sources: dict[str, Path], lock: dict) -> str:
+    """Bind the SDK's provider grid to the current controller and destination event."""
+    if lock.get("upstream", {}).get("sdk", {}).get("commit") != "e3e8fb3db456d9d0c4927522c4e64d746409bd36":
+        fail("URnetwork provider snapshot requires the reviewed SDK revision")
+    source = sources["sdk"] / "connect_view_controller.go"
+    patched = source.read_text(encoding="utf-8")
+    replacements = (
+        ("\tgeneration uint64\n\t// providerGridPointList", "\tgeneration uint64\n\tozeroEpoch uint64\n\t// providerGridPointList"),
+        ("\tgeneration uint64\n\n\tsideLength", "\tgeneration uint64\n\tozeroEpoch uint64\n\n\tsideLength"),
+        ("\t\t\tgrid.generation = self.generation\n", "\t\t\tgrid.generation = self.generation\n\t\t\tgrid.ozeroEpoch = self.ozeroEpoch\n"),
+        (
+            "func (self *ConnectViewController) ConnectLocationChanged(location *ConnectLocation) {\n"
+            "\tretainRemoteGrid := false\n\tselectedLocationChanged := false\n\tfunc() {\n"
+            "\t\tself.stateLock.Lock()\n\t\tdefer self.stateLock.Unlock()\n",
+            "func (self *ConnectViewController) ConnectLocationChanged(location *ConnectLocation) {\n"
+            "\tretainRemoteGrid := false\n\tselectedLocationChanged := false\n\tfunc() {\n"
+            "\t\tself.stateLock.Lock()\n\t\tdefer self.stateLock.Unlock()\n\t\tself.ozeroEpoch++\n",
+        ),
+    )
+    for before, after in replacements:
+        if patched.count(before) != 1:
+            fail("Pinned SDK provider snapshot anchors changed")
+        patched = patched.replace(before, after, 1)
+    source.write_text(patched, encoding="utf-8", newline="\n")
+    for name, target in (
+        ("ozero_provider_ready.go", sources["sdk"] / "ozero_provider_ready.go"),
+        ("ozero_provider_ready_test.go", sources["sdk"] / "ozero_provider_ready_test.go"),
+        ("ozero_provider_ready_cgo.go", sources["sdk"] / "cgo" / "ozero_provider_ready_cgo.go"),
+    ):
+        if target.exists():
+            fail("Pinned SDK already contains the Ozero provider snapshot source")
+        shutil.copyfile(Path(__file__).with_name(name), target)
+    return hashlib.sha256(patched.encode("utf-8")).hexdigest()
+
+
 def canonicalize_urnetwork_module_paths(contents: str, *, go_mod: bool) -> str:
     """Rewrite the old SDK paths to match the pinned modules' /v2026 module paths."""
     for old_path, canonical_path in SDK_CANONICAL_MODULE_PATHS.items():
@@ -638,11 +673,13 @@ def run_control_pins_test(go_binary: Path, sdk: Path, temp: Path, env: dict) -> 
     empty.write_text("package sdk\n", encoding="utf-8")
     replacements = {
         str(path.resolve()): str(empty.resolve())
-        for path in sdk.glob("*_test.go") if path.name != "ozero_control_pins_test.go"
+        for path in sdk.glob("*_test.go")
+        if path.name not in {"ozero_control_pins_test.go", "ozero_provider_ready_test.go"}
     }
     overlay = temp / "ozero-sdk-pins-overlay.json"
     overlay.write_text(json.dumps({"Replace": replacements}), encoding="utf-8")
-    run([str(go_binary), "test", "-overlay", str(overlay), "-count=1", "-run", "^TestOzeroControlPins$", "."],
+    run([str(go_binary), "test", "-overlay", str(overlay), "-count=1", "-run",
+         "^TestOzero(ControlPins|ProviderReady)$", "."],
         cwd=sdk, env=env)
 
 
@@ -657,6 +694,16 @@ def verify_control_pins_abi(library: Path, env: dict) -> None:
         "new=lib.urnet_ozero_new_pinned_network_space_manager; "
         "new.argtypes=[ctypes.c_char_p,ctypes.c_char_p]; new.restype=ctypes.c_uint64; "
         "assert new(b'',b'{}') == 0"
+    )
+    run([sys.executable, "-c", probe, str(library)], cwd=library.parent, env=env)
+
+
+def verify_linux_provider_abi(library: Path, env: dict) -> None:
+    probe = (
+        "import ctypes,sys; "
+        "lib=ctypes.CDLL(sys.argv[1]); fn=lib.urnet_ozero_provider_ready; "
+        "fn.argtypes=[ctypes.c_uint64,ctypes.c_char_p]; fn.restype=ctypes.c_bool; "
+        "assert fn(0,b'{}') is False"
     )
     run([sys.executable, "-c", probe, str(library)], cwd=library.parent, env=env)
 
@@ -683,6 +730,7 @@ def build_linux(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Path,
     module_path_patch_sha256 = apply_sdk_module_path_compatibility_patch(sources, lock)
     bootstrap_dns_sha256 = disable_bootstrap_plain_dns(sources, lock)
     control_pins_sha256 = install_control_pins(sources, lock)
+    provider_snapshot_sha256 = install_linux_provider_snapshot(sources, lock)
     match = re.search(r"(?m)^go\s+([0-9]+\.[0-9]+\.[0-9]+)\s*$", go_mod_path.read_text(encoding="utf-8"))
     if match is None or match.group(1) != tools["go"]["version"]:
         fail("Pinned SDK cgo module Go directive does not match the locked Go toolchain")
@@ -718,12 +766,14 @@ def build_linux(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Path,
         fail("Pinned URnetwork SDK build did not produce libURnetworkSdk.so")
     verify_elf_x64(output)
     verify_control_pins_abi(output, env)
+    verify_linux_provider_abi(output, env)
     return output, {
         "go": {"version": tools["go"]["version"], **go_pin},
         "zig": {"version": zig_pin["version"], "url": zig_pin["url"], "sha256": zig_pin["sha256"]},
         "modulePathCompatibilitySha256": module_path_patch_sha256,
         "bootstrapDnsSourceSha256": bootstrap_dns_sha256,
         "controlPinsSourceSha256": control_pins_sha256,
+        "providerSnapshotSourceSha256": provider_snapshot_sha256,
     }
 
 
@@ -875,6 +925,13 @@ def main() -> int:
             "connectGoModSha256": sha256_file(sources["connect"] / "go.mod"),
             "connectSctpGoModSha256": sha256_file(sources["connect"] / "sctp/go.mod"),
         }
+        if target == "linux-x86_64":
+            source_files.update({
+                "urnetworkProviderSnapshotSourceSha256": toolchain["providerSnapshotSourceSha256"],
+                "urnetworkProviderSnapshotSdkSha256": sha256_file(Path(__file__).with_name("ozero_provider_ready.go")),
+                "urnetworkProviderSnapshotCgoSha256": sha256_file(Path(__file__).with_name("ozero_provider_ready_cgo.go")),
+                "urnetworkProviderSnapshotTestSha256": sha256_file(Path(__file__).with_name("ozero_provider_ready_test.go")),
+            })
         if target == "windows-x86_64":
             windows_script = sources["windows-build"] / lock["upstream"]["windowsBuildScript"]["path"]
             source_files["windowsBuildScriptSha256"] = sha256_file(windows_script)

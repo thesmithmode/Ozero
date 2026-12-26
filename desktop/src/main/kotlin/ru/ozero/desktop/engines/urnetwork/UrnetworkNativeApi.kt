@@ -71,6 +71,7 @@ internal interface UrnetworkNativeApi : Library {
     fun urnet_subscription_balance_view_controller_close(controller: Long)
     fun urnet_connect_view_controller_get_connected(controller: Long): Byte
     fun urnet_connect_view_controller_get_connection_status(controller: Long): Pointer?
+    fun urnet_ozero_provider_ready(controller: Long, expectedJson: String): Byte
     fun urnet_connect_view_controller_disconnect(controller: Long)
     fun urnet_connect_view_controller_close(controller: Long)
     fun urnet_device_local_add_receive_packet_batch(
@@ -125,6 +126,11 @@ internal object UrnetworkNativeLibrary {
             libraryPath.toFile().deleteOnExit()
             val api = bind(libraryPath)
             check(api.urnet_abi_version() == ABI_VERSION) { "URnetwork SDK ABI is incompatible" }
+            if (target.fileName == "libURnetworkSdk.so") {
+                val compatible = runCatching { api.urnet_ozero_provider_ready(0L, "{}") == 0.toByte() }
+                    .getOrDefault(false)
+                check(compatible) { "URnetwork SDK provider readiness ABI is incompatible" }
+            }
             Files.createDirectories(java.nio.file.Path.of(storagePath))
             setPrivateDirectoryPermissions(java.nio.file.Path.of(storagePath))
             val logError = PointerByReference()

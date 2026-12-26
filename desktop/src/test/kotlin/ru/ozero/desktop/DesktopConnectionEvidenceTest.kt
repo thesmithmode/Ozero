@@ -12,6 +12,17 @@ internal class DesktopConnectionEvidenceTest {
     private val verified = LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.1", null, null, null))
 
     @Test
+    fun `URnetwork provider readiness alone does not confirm HTTPS`() {
+        val events = mutableListOf<String>()
+        val evidence = DesktopConnectionEvidence("URNETWORK", 5, "run1") { events.add(it) }
+        evidence.policyEngine("urnetwork")
+        evidence.internetResult(true, "urnetwork", true, null)
+        assertTrue(events.single().contains("subject=https status=probe_skipped"))
+        evidence.internetResult(true, "urnetwork", true, verified)
+        assertTrue(events.last().contains("subject=https status=confirmed"))
+    }
+
+    @Test
     fun `all eight selected engines require their own policy owner`() {
         val engines = mapOf(
             "BYEDPI" to "byedpi", "WARP" to "warp", "FPTN" to "fptn", "URNETWORK" to "urnetwork",

@@ -134,6 +134,13 @@ def extract_verified(archive_path, expected_digest, destination, stager=None):
     ):
         require(manifest["buildInputs"]["sourceFiles"][manifest_key] == sha256(stager / filename),
                 "Native control pin input changed")
+    for manifest_key, filename in (
+        ("urnetworkProviderSnapshotSdkSha256", "ozero_provider_ready.go"),
+        ("urnetworkProviderSnapshotCgoSha256", "ozero_provider_ready_cgo.go"),
+        ("urnetworkProviderSnapshotTestSha256", "ozero_provider_ready_test.go"),
+    ):
+        require(manifest["buildInputs"]["sourceFiles"].get(manifest_key) == sha256(stager / filename),
+                "Native provider snapshot input changed")
     binary = root / "libURnetworkSdk.so"
     require(manifest["artifact"] == {"file": binary.name, "sha256": sha256(binary),
                                       "sizeBytes": binary.stat().st_size}, "Native binary mismatch")

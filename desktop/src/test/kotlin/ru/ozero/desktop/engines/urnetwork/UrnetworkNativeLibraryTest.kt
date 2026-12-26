@@ -85,6 +85,7 @@ class UrnetworkNativeLibraryTest {
                 val sdk = api { method, args ->
                     when (method) {
                         "urnet_abi_version" -> if (mode == "abi") 3 else 2
+                        "urnet_ozero_provider_ready" -> 0.toByte()
                         "urnet_set_log_dir" -> {
                             if (mode == "detail") (args!![1] as PointerByReference).value = memory
                             0.toByte()
@@ -119,6 +120,33 @@ class UrnetworkNativeLibraryTest {
                 assertFalse(Files.exists(staged.parent))
             }
         }
+    }
+
+    @Test
+    fun `Linux SDK without provider snapshot fails before creating storage`(@TempDir temp: Path) {
+        val storage = temp.resolve("storage")
+        lateinit var staged: Path
+        val sdk = api { method, _ ->
+            when (method) {
+                "urnet_abi_version" -> 2
+                "urnet_ozero_provider_ready" -> throw UnsatisfiedLinkError("missing native symbol")
+                else -> error("Unexpected call: $method")
+            }
+        }
+        val error = assertThrows(IllegalStateException::class.java) {
+            UrnetworkNativeLibrary.loadOnce(
+                storage.toString(),
+                target = UrnetworkNativeLibrary.target("Linux", "amd64"),
+                openResource = { "fixture".byteInputStream() },
+                bind = {
+                    staged = it
+                    sdk
+                },
+            )
+        }
+        assertEquals("URnetwork SDK provider readiness ABI is incompatible", error.message)
+        assertFalse(Files.exists(storage))
+        assertFalse(Files.exists(staged.parent))
     }
 
     @Test
