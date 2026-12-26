@@ -91,6 +91,7 @@ internal class DesktopAppState(
     val byeDpiCapabilities: ByeDpiDesktopCapabilities = ByeDpiDesktopSupport.currentCapabilities(),
     val routingEditor: DesktopRoutingEditorState = DesktopRoutingEditorState(routingPolicyStore),
     gfVpnControllerFactory: (DesktopGfVpnSettingsStore) -> DesktopGfVpnController = { DesktopGfVpnController(it) },
+    subscriptionClientFactory: () -> DesktopSubscriptionClient = { DesktopSubscriptionClient() },
 ) {
     var karingHandover = defaultKaringHandover
     val takeoverBaseline = MutableStateFlow<DesktopTakeoverBaseline?>(null)
@@ -213,7 +214,7 @@ internal class DesktopAppState(
     var subscriptionError by run {
         mutableStateOf(if (loadedSubscriptionGroups.isFailure) "Не удалось загрузить подписки sing-box." else null)
     }
-    val subscriptionClient = run { DesktopSubscriptionClient() }
+    val subscriptionClient = run { subscriptionClientFactory() }
     var singboxProbeJob: Job? = null
     var singboxProbeReservation: AutoCloseable? = null
     var singboxProbeRunning by mutableStateOf(false)

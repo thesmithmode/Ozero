@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -23,6 +24,9 @@ import ru.ozero.singboxfmt.VLESSBean
 
 internal class MainSubscriptionPersistenceBoundaryTest : MainDesktopActionFixture() {
     private val requests = AtomicInteger()
+    private lateinit var client: DesktopSubscriptionClient
+
+    override fun createSubscriptionClient() = client
 
     @BeforeEach
     fun forbidExternalSubscriptionRequests() {
@@ -30,9 +34,8 @@ internal class MainSubscriptionPersistenceBoundaryTest : MainDesktopActionFixtur
             requests.incrementAndGet()
             throw IOException("Offline subscription action fixture")
         }.build()
-        val field = DesktopAppState::class.java.getDeclaredField("subscriptionClient")
-        field.isAccessible = true
-        field.set(desktop, DesktopSubscriptionClient(client, client))
+        this.client = DesktopSubscriptionClient(client, client)
+        assertSame(this.client, desktop.subscriptionClient)
     }
 
     @Test

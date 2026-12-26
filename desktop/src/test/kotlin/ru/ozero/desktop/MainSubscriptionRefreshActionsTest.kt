@@ -26,6 +26,9 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
     private val other = cachedSource("Other", 1)
     private val requests = CopyOnWriteArrayList<String>()
     private val insecureRequests = CopyOnWriteArrayList<String>()
+    private lateinit var offline: DesktopSubscriptionClient
+
+    override fun createSubscriptionClient() = offline
 
     private var requestEntered = CountDownLatch(1)
 
@@ -54,10 +57,7 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
                 .body(responseBody.toResponseBody())
                 .build()
         }.build()
-        val offline = DesktopSubscriptionClient(transport(false), transport(true))
-        val field = DesktopAppState::class.java.getDeclaredField("subscriptionClient")
-        field.isAccessible = true
-        field.set(desktop, offline)
+        offline = DesktopSubscriptionClient(transport(false), transport(true))
         assertSame(offline, desktop.subscriptionClient)
         desktop.subscriptionGroups = listOf(source, other)
         desktop.subscriptionStore.save(desktop.subscriptionGroups)

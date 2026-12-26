@@ -20,6 +20,7 @@ import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopGfVpnController
 import ru.ozero.desktop.settings.DesktopGfVpnSettingsStore
+import ru.ozero.desktop.settings.DesktopSubscriptionClient
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
@@ -32,6 +33,8 @@ internal abstract class MainDesktopActionFixture : MainOrchestrationFixture() {
     protected open fun createFptnConnection() = FptnDesktopConnection()
 
     protected open fun createGfVpnController(store: DesktopGfVpnSettingsStore) = DesktopGfVpnController(store)
+
+    protected open fun createSubscriptionClient() = DesktopSubscriptionClient()
 
     protected open fun createUrnetworkConnection() =
         UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(home.resolve("urnetwork"), "desktop-test"))
@@ -53,6 +56,7 @@ internal abstract class MainDesktopActionFixture : MainOrchestrationFixture() {
             initialOnboarding = true,
             byeDpiCapabilities = capabilities,
             gfVpnControllerFactory = ::createGfVpnController,
+            subscriptionClientFactory = ::createSubscriptionClient,
         ).apply {
             takeoverRouteSnapshot = { emptySet() }
             karingHandover = offlineKaringHandover()

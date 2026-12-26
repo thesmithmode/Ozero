@@ -18,6 +18,10 @@ import org.junit.jupiter.params.provider.CsvSource
 import ru.ozero.desktop.settings.DesktopSubscriptionClient
 
 internal class DesktopSubscriptionCancellationTest : MainDesktopActionFixture() {
+    private lateinit var client: DesktopSubscriptionClient
+
+    override fun createSubscriptionClient() = client
+
     @ParameterizedTest
     @CsvSource("false, false", "false, true", "true, false", "true, true")
     fun `cancelled refresh preserves the catalog and only releases its own busy marker`(
@@ -37,10 +41,7 @@ internal class DesktopSubscriptionCancellationTest : MainDesktopActionFixture() 
                 .body("invalid replacement".toResponseBody())
                 .build()
         }.build()
-        val client = DesktopSubscriptionClient(transport, transport)
-        val field = DesktopAppState::class.java.getDeclaredField("subscriptionClient")
-        field.isAccessible = true
-        field.set(desktop, client)
+        client = DesktopSubscriptionClient(transport, transport)
         val source = cachedSource("Source")
         val other = cachedSource("Other", 1)
         with(desktop) {
