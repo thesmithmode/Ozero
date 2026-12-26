@@ -338,6 +338,16 @@ private fun DesktopAppState.homeRetryCleanupComplete(): Boolean {
         fptnSnapshot.state == DesktopVpnController.State.STOPPED &&
         byeDpiState == DesktopVpnController.State.STOPPED &&
         !warpSessionBusy
+    if (homeCancelledAttempt && noPendingOperation && othersStopped) {
+        val livePolicy = policyRuntime.snapshot()
+        val liveUrnetwork = urNetworkConnection.snapshot()
+        val policyIdle = !livePolicy.operationPending && !livePolicy.disconnecting
+        val policyReleasedNow = livePolicy.engineId == null && livePolicy.reservedEngineIds.isEmpty()
+        val policyStopped = livePolicy.state == DesktopVpnController.State.STOPPED && policyIdle && policyReleasedNow
+        val urnetworkStopped = liveUrnetwork.state == UrnetworkDesktopConnection.State.STOPPED &&
+            !liveUrnetwork.cleanupPending
+        if (policyStopped && urnetworkStopped) return true
+    }
     if (!policyReleased || !noPendingOperation || !othersStopped) return false
     return (homeFailureCleanupComplete || homeDismissedFailure) &&
         !urNetworkSnapshot.cleanupPending &&
@@ -420,6 +430,9 @@ internal fun DesktopAppState.homeModel(
         showCancelConnect = homeShowsCancel(access),
         progress = connectProgress,
         failureCleanupComplete = cleanupComplete,
+        policyGuidance = (policyResult as? LinuxPolicyProbeResult.Unavailable)?.takeIf {
+            it.kind == LinuxPolicyProbeResult.UnavailableKind.REGIONAL_RULE_AMBIGUOUS
+        }?.message,
     )
 }
 

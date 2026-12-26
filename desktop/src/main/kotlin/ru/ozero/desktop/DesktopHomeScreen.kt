@@ -122,6 +122,16 @@ internal fun HomePage(
                         profileError, connectionSnapshot.errorMessage, warpSnapshot.errorMessage,
                     ).isNotEmpty(),
                 )
+                model.policyGuidance?.let { guidance ->
+                    val message = if (russian) {
+                        guidance
+                    } else {
+                        "A regional Direct rule may route the check outside the tunnel. In " +
+                            "${desktopString("desktop_route_title")}, add a domain rule for ipapi.co above it " +
+                            "with the action ${desktopString("desktop_route_auto")}."
+                    }
+                    Text(message, style = MaterialTheme.typography.bodySmall)
+                }
                 if (browse != null) {
                     TextButton(
                         onClick = { askCatalog = true },
@@ -317,6 +327,7 @@ internal class DesktopHomePageModel(
     val showCancelConnect: Boolean,
     val failureCleanupComplete: Boolean = false,
     val progress: DesktopConnectProgress? = null,
+    val policyGuidance: String? = null,
 )
 
 internal class DesktopHomePageConnection(

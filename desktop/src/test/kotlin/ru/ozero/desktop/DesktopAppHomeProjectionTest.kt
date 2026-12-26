@@ -10,9 +10,27 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
+import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 
 internal class DesktopAppHomeProjectionTest : MainDesktopActionFixture() {
+    @Test
+    fun `regional probe guidance is exposed without inventing a connection failure`() {
+        with(desktop) {
+            val result = LinuxPolicyProbeResult.Unavailable(
+                "Маршрутизация: ipapi.co — Текущий движок",
+                LinuxPolicyProbeResult.UnavailableKind.REGIONAL_RULE_AMBIGUOUS,
+            )
+            val model = homeModel(DesktopHomeAccess.Unconfirmed, result)
+            assertEquals(result.message, model.policyGuidance)
+            assertNull(model.profileError)
+            assertNull(homeModel(DesktopHomeAccess.Unconfirmed, result.copy(
+                kind = LinuxPolicyProbeResult.UnavailableKind.CHECKER_UNAVAILABLE,
+            )).policyGuidance)
+        }
+    }
+
     @Test
     fun `failed home selection keeps the running engine and retry saves before switching`() {
         val store = DesktopPreferencesStore()
@@ -311,6 +329,22 @@ internal class DesktopAppHomeProjectionTest : MainDesktopActionFixture() {
             homeDismissedFailure = false
             warpConnectionSnapshot = warpConnectionSnapshot.copy(state = DesktopWarpConnection.State.STOPPED)
             assertNull(homeModel(DesktopHomeAccess.Standard, null).session.warpSnapshot.errorMessage)
+        }
+    }
+
+    @Test
+    fun `first click after cancelled URnetwork cleanup uses live ownership rather than a stale failure`() {
+        with(desktop) {
+            userPreferences = userPreferences.copy(manualEngineId = "URNETWORK")
+            urNetworkSnapshot = urNetworkSnapshot.copy(
+                state = UrnetworkDesktopConnection.State.FAILED, cleanupPending = true,
+            )
+            proxyConnectionSnapshot = proxyConnectionSnapshot.copy(reservedEngineIds = listOf("urnetwork"))
+            finishDesktopConnect(DesktopAutoConnectCoordinator.Result.Cancelled, null, "URNETWORK", listOf("URNETWORK"))
+            assertEquals(UrnetworkDesktopConnection.State.STOPPED, urNetworkConnection.snapshot().state)
+            assertEquals(State.STOPPED, policyRuntime.snapshot().state)
+            val model = homeModel(DesktopHomeAccess.Standard, null)
+            assertEquals(DesktopPowerAction.START, model.powerAction())
         }
     }
 

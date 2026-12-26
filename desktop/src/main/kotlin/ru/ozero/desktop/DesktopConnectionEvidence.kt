@@ -67,7 +67,8 @@ internal class DesktopConnectionEvidence(
             result is LinuxPolicyProbeResult.Unavailable -> when (result.kind) {
                 LinuxPolicyProbeResult.UnavailableKind.TUNNEL_TRAFFIC_CONFIRMED -> "dns_unverified"
                 LinuxPolicyProbeResult.UnavailableKind.PROBE_ENDPOINTS_UNREACHABLE -> "endpoints_unreachable"
-                LinuxPolicyProbeResult.UnavailableKind.CHECKER_UNAVAILABLE -> "probe_unavailable"
+                LinuxPolicyProbeResult.UnavailableKind.CHECKER_UNAVAILABLE,
+                LinuxPolicyProbeResult.UnavailableKind.REGIONAL_RULE_AMBIGUOUS -> "probe_unavailable"
             }
             result !is LinuxPolicyProbeResult.Verified -> "probe_skipped"
             !ownsVerifiedEvidence -> "owner_unverified"

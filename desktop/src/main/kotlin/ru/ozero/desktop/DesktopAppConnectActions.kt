@@ -849,6 +849,7 @@ private fun DesktopAppState.desktopConnectAction(
         return@connectDesktopEngine
     }
     homeFailureCleanupComplete = false
+    homeCancelledAttempt = false
     val setupMessage = manualEngineId?.let { readiness?.setupMessage(it) }
     if (setupMessage != null) {
         profileError = setupMessage
@@ -938,6 +939,7 @@ internal fun DesktopAppState.finishDesktopConnect(
     } else if (failure != null) {
         recordDesktopFailure(component, "connect phase=SELECTION outcome=failed code=SELECTION_FAILED", failure)
     }
+    homeCancelledAttempt = isStartCancellation(failure) || result == DesktopAutoConnectCoordinator.Result.Cancelled
     homeFailureCleanupComplete = failure == null &&
         (result as? DesktopAutoConnectCoordinator.Result.Exhausted)?.cleanupComplete == true
     if (resumeQueuedHomeSwitch(result, failure)) return

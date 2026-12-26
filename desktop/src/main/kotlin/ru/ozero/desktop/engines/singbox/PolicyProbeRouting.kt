@@ -8,6 +8,10 @@ import ru.ozero.shared.routing.RoutingRulePreviewResult
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupActionKind
+import ru.ozero.shared.routingui.RoutingRegionSelection
+
+internal const val REGION_PROBE_BLOCK = "health-region-direct"
+internal const val REGION_PROBE_HOST = "ipapi.co"
 
 /** Project the effective groups onto the fixed public HTTPS endpoints, not onto arbitrary user traffic. */
 internal fun publicHealthProbePolicy(routing: RoutingConfig, engineId: String): DesktopRoutingPolicy {
@@ -16,10 +20,22 @@ internal fun publicHealthProbePolicy(routing: RoutingConfig, engineId: String): 
         emptyList()
     } else {
         listOf(
-            DesktopRoutingRule("health-exclusions", 0, true, domains = denied, action = DesktopRoutingAction.BLOCK),
+            DesktopRoutingRule(
+                if (routing.regionBlocksProbe(engineId, denied)) REGION_PROBE_BLOCK else "health-exclusions",
+                0, true, domains = denied, action = DesktopRoutingAction.BLOCK,
+            ),
         )
     }
     return DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, exclusions)
+}
+
+private fun RoutingConfig.regionBlocksProbe(engineId: String, denied: List<String>): Boolean {
+    if (denied.size != PROBE_HOSTS.size || REGION_PROBE_HOST !in denied) return false
+    val region = RoutingRegionSelection.selectedCountry(this) ?: return false
+    val regionId = RoutingRegionSelection.GROUP_ID_PREFIX + region
+    val group = groups.singleOrNull { it.id == regionId } ?: return false
+    if (group.action.kind != RoutingGroupActionKind.DIRECT) return false
+    return copy(groups = groups.filterNot { it.id == regionId }).permitsPublicHealthProbe(REGION_PROBE_HOST, engineId)
 }
 
 private fun RoutingConfig.permitsPublicHealthProbe(host: String, engineId: String): Boolean {

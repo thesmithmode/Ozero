@@ -225,6 +225,20 @@ class UrnetworkDesktopAuthBootstrapperTest {
     }
 
     @Test
+    fun `auth transport failure releases native handles without guest registration`() {
+        val native = FakeNative(loginError = "connection timeout; private endpoint")
+        val error = assertThrows(IllegalStateException::class.java) {
+            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(termsAccepted = true)
+        }
+        assertEquals("AuthTransportException", error.javaClass.simpleName)
+        assertEquals("URnetwork auth: action=login category=timeout", error.message)
+        assertTrue(native.createArgs.isEmpty())
+        assertEquals(listOf(2L), native.closedSpaces)
+        assertEquals(listOf(1L), native.closedManagers)
+        assertEquals(1, native.freeMemoryCalls)
+    }
+
+    @Test
     fun `failed guest fallback reports both causes`() {
         val native = FakeNative(
             loginError = "400 Bad Request: invalid wallet address",

@@ -6,6 +6,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONException
 import org.json.JSONObject
 import ru.ozero.desktop.DesktopIpInfo
+import ru.ozero.desktop.engines.singbox.REGION_PROBE_BLOCK
+import ru.ozero.desktop.engines.singbox.REGION_PROBE_HOST
 import ru.ozero.desktop.engines.singbox.SingboxPolicyTunConfig
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingMatchMode
@@ -21,7 +23,9 @@ internal sealed interface LinuxPolicyProbeResult {
     }
 
     data class Failed(val message: String) : LinuxPolicyProbeResult
-    enum class UnavailableKind { CHECKER_UNAVAILABLE, TUNNEL_TRAFFIC_CONFIRMED, PROBE_ENDPOINTS_UNREACHABLE }
+    enum class UnavailableKind {
+        CHECKER_UNAVAILABLE, TUNNEL_TRAFFIC_CONFIRMED, PROBE_ENDPOINTS_UNREACHABLE, REGIONAL_RULE_AMBIGUOUS,
+    }
 
     data class Unavailable(
         val message: String,
@@ -41,7 +45,19 @@ internal class LinuxPolicyTunReadiness(
     ): LinuxPolicyProbeResult {
         val endpoints = HOSTS.filter { policy.allowsProbe(it, engineId) }
         if (endpoints.isEmpty()) {
-            return LinuxPolicyProbeResult.Unavailable("Правила маршрутизации не позволяют проверить доступ в интернет.")
+            val blockedByRegion = policy.rules.any { it.id == REGION_PROBE_BLOCK }
+            val reason = if (blockedByRegion) {
+                "Региональное правило может направить проверку напрямую. В разделе «Маршрутизация» " +
+                    "добавьте выше него правило для домена $REGION_PROBE_HOST с действием «Текущий движок»."
+            } else {
+                "Правила маршрутизации не позволяют проверить доступ в интернет."
+            }
+            val kind = if (blockedByRegion) {
+                LinuxPolicyProbeResult.UnavailableKind.REGIONAL_RULE_AMBIGUOUS
+            } else {
+                LinuxPolicyProbeResult.UnavailableKind.CHECKER_UNAVAILABLE
+            }
+            return LinuxPolicyProbeResult.Unavailable(reason, kind)
         }
         val program = probeProgram() ?: return unavailable()
         val command = listOf(

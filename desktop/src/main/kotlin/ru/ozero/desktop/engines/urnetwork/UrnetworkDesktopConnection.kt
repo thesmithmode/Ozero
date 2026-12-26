@@ -148,6 +148,8 @@ internal class UrnetworkDesktopConnection(
         val egress = egressTarget
         if (active == null && egress == null && pendingStartupCleanup == null) {
             verified = false
+            failureMessage = null
+            diagnosticFailure = null
             state.set(State.STOPPED)
             return
         }
@@ -274,7 +276,7 @@ internal class UrnetworkDesktopConnection(
                 val cancelled = cancelConnectRequested && pendingStartupCleanup == null
                 diagnosticFailure = failure.takeUnless { cancelled }
                 failureMessage = if (cancelled) null else failure.message ?: "URnetwork egress preparation failed"
-                state.set(if (pendingStartupCleanup == null) State.STOPPED else State.FAILED)
+                state.set(if (cancelled) State.STOPPED else State.FAILED)
             }
             throw failure
         }

@@ -501,7 +501,7 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
             )
             val connection = UrnetworkDesktopConnection(host)
             val denied = assertThrows(IllegalArgumentException::class.java) { connection.prepareEgressTarget(false) }
-            assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
+            assertEquals(UrnetworkDesktopConnection.State.FAILED, connection.snapshot().state)
             assertSame(denied, connection.snapshot().diagnosticFailure)
             assertEquals(false, connection.snapshot().cleanupPending)
             assertEquals(0, requests(process).size)

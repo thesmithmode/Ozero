@@ -4,6 +4,7 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopLiveTraffic
+import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 @OptIn(ExperimentalTestApi::class)
@@ -26,6 +28,24 @@ class DesktopHomeErrorCardTest {
         onNodeWithText("Подробнее").assertDoesNotExist()
         onNodeWithText("Скрыть").assertDoesNotExist()
         onNodeWithText("Connection error").assertDoesNotExist()
+    }
+
+    @Test
+    fun `regional probe guidance remains visible`() = runComposeUiTest {
+        val guidance = "Маршрутизация: добавьте ipapi.co с действием Текущий движок"
+        setContent { HomeErrorPage(HomeErrorPageFixture(policyGuidance = guidance)) }
+        onNodeWithText(guidance).assertIsDisplayed()
+    }
+
+    @Test
+    fun `regional probe guidance names the English routing controls`() = runComposeUiTest {
+        setContent {
+            CompositionLocalProvider(LocalDesktopLanguageTag provides "en") {
+                HomeErrorPage(HomeErrorPageFixture(policyGuidance = "regional guidance"))
+            }
+        }
+        onNodeWithText("domain rule for ipapi.co", substring = true).assertIsDisplayed()
+        onNodeWithText("Current engine", substring = true).assertIsDisplayed()
     }
 
     @Test
@@ -45,6 +65,7 @@ class DesktopHomeErrorCardTest {
 
 private data class HomeErrorPageFixture(
     val profileError: String? = null,
+    val policyGuidance: String? = null,
     val connectionError: String? = null,
     val manualEngineId: String? = null,
     val engineAutoPriority: List<String> = listOf("WARP", "SINGBOX"),
@@ -64,6 +85,7 @@ private fun HomeErrorPage(
                 homeScrollState = homeScrollState,
                 model = DesktopHomePageModel(
                     profileError = fixture.profileError,
+                    policyGuidance = fixture.policyGuidance,
                     session = DesktopHomePageSession(
                         connection = DesktopHomePageConnection(
                             snapshot = SingboxDesktopConnection.Snapshot(

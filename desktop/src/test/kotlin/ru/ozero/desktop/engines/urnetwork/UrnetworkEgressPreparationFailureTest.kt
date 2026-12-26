@@ -68,10 +68,17 @@ class UrnetworkEgressPreparationFailureTest {
         val directory = Files.createTempDirectory("ozero-urnetwork-prepare-retry-")
         val failure = IOException("preparation failed")
         var attempts = 0
-        val connection = UrnetworkDesktopConnection(
+        lateinit var connection: UrnetworkDesktopConnection
+        connection = UrnetworkDesktopConnection(
             UrnetworkDesktopHostAdapter(directory, "test"),
             prepareTarget = { _, _ ->
                 attempts++
+                if (attempts == 2) {
+                    val duringRetry = connection.snapshot()
+                    assertEquals(UrnetworkDesktopConnection.State.STARTING, duringRetry.state)
+                    assertEquals(null, duringRetry.failure)
+                    assertEquals(null, duringRetry.diagnosticFailure)
+                }
                 throw failure
             },
         )
@@ -80,9 +87,14 @@ class UrnetworkEgressPreparationFailureTest {
                 val thrown = assertThrows(IOException::class.java) { connection.prepareEgressTarget(true) }
                 assertSame(failure, thrown)
                 assertFalse(connection.snapshot().cleanupPending)
-                assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
+                assertEquals(UrnetworkDesktopConnection.State.FAILED, connection.snapshot().state)
+                assertSame(failure, connection.snapshot().diagnosticFailure)
             }
             assertEquals(2, attempts)
+            connection.disconnect()
+            assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
+            assertEquals(null, connection.snapshot().failure)
+            assertEquals(null, connection.snapshot().diagnosticFailure)
         } finally {
             connection.stopAndClose()
             directory.toFile().deleteRecursively()
