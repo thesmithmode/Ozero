@@ -220,6 +220,38 @@ class GfVpnTrafficProbeTest {
     }
 
     @Test
+    fun `exited runtime stops fallback and cannot confirm a successful response`() {
+        val tls = localTls
+        for (firstResponse in listOf(
+            MockResponse().setResponseCode(503),
+            MockResponse().setBody("ip=8.8.8.8\nts=1700000000\ncolo=AMS\n"),
+        )) {
+            MockWebServer().use { server ->
+                server.useHttps(tls.server.socketFactory, false)
+                server.start(LOOPBACK, 0)
+                LocalSocks(server.port).use { proxy ->
+                    val target = GfVpnTrafficProbe.Endpoint(
+                        "https://127.0.0.1:${server.port}/trace", GfVpnTrafficProbe.Format.TRACE,
+                    )
+                    val trust = GfVpnTrafficProbe.TestTrust(tls.client.socketFactory, tls.manager)
+                    val credentials = SocksCredentials("user", "password")
+                    server.enqueue(firstResponse)
+                    server.enqueue(MockResponse().setBody("ip=8.8.8.8\nts=1700000000\ncolo=AMS\n"))
+
+                    assertFalse(
+                        GfVpnTrafficProbe.verify(proxy.port, credentials, listOf(target, target), trust) {
+                            server.requestCount == 0
+                        },
+                    )
+                    assertEquals(1, server.requestCount)
+                    assertTrue(GfVpnTrafficProbe.verify(proxy.port, credentials, listOf(target), trust) { true })
+                    assertEquals(2, server.requestCount)
+                }
+            }
+        }
+    }
+
+    @Test
     fun `failed HTTP responses are skipped and a valid trace stops further probes`() {
         val tls = localTls
         MockWebServer().use { server ->

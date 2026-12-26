@@ -262,7 +262,7 @@ class GfVpnV2Engine(
             checkStartupNotInterrupted()
             remainingMillis(deadline)
             val verified = trafficProbe?.invoke(port, credentials)
-                ?: GfVpnTrafficProbe.verifyWithin(port, credentials, deadline)
+                ?: GfVpnTrafficProbe.verifyWithin(port, credentials, deadline) { launched.isAlive }
             checkStartupNotInterrupted()
             remainingMillis(deadline)
             if (!verified || !launched.isAlive) {

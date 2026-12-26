@@ -41,8 +41,12 @@ internal object GfVpnTrafficProbe {
 
     fun verify(port: Int, credentials: SocksCredentials): Boolean = verify(port, credentials, endpoints)
 
-    internal fun verifyWithin(port: Int, credentials: SocksCredentials, deadlineNanos: Long): Boolean =
-        verify(port, credentials, endpoints, deadlineNanos = deadlineNanos)
+    internal fun verifyWithin(
+        port: Int,
+        credentials: SocksCredentials,
+        deadlineNanos: Long,
+        isAlive: () -> Boolean = { true },
+    ): Boolean = verify(port, credentials, endpoints, deadlineNanos = deadlineNanos, isAlive = isAlive)
 
     internal fun verify(
         port: Int,
@@ -50,9 +54,11 @@ internal object GfVpnTrafficProbe {
         targets: List<Endpoint>,
         trust: TestTrust? = null,
         deadlineNanos: Long = Long.MAX_VALUE,
+        isAlive: () -> Boolean = { true },
     ): Boolean {
         return targets.any { target ->
             if (Thread.currentThread().isInterrupted) throw InterruptedException("gfVPN probe interrupted")
+            if (!isAlive()) return false
             val remainingNanos = if (deadlineNanos == Long.MAX_VALUE) {
                 Long.MAX_VALUE
             } else {
@@ -106,7 +112,7 @@ internal object GfVpnTrafficProbe {
                 } else {
                     minOf(timeoutNanos, deadlineNanos - System.nanoTime())
                 }
-                if (budget <= 0) false else fetch(client, target, budget)
+                if (budget <= 0) false else fetch(client, target, budget) && isAlive()
             } finally {
                 client.connectionPool.evictAll()
                 client.dispatcher.executorService.shutdown()
