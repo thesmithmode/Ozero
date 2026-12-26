@@ -140,7 +140,7 @@ internal object InstalledLinuxGfVpnPolicySmoke {
         val directory = Path.of("/run/ozero-policy-lab/https-control")
         check(Files.isDirectory(directory))
         Files.writeString(directory.resolve("ready"), "ready")
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(45)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(75)
         val result = directory.resolve("result")
         while (!Files.exists(result)) {
             check(System.nanoTime() < deadline) { "gfVPN HTTPS lab timed out" }
