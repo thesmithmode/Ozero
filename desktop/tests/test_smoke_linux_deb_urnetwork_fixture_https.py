@@ -1,8 +1,14 @@
+import contextlib
+import io
+import json
+import os
 import runpy
 import socket
 import struct
+import tempfile
 from pathlib import Path
 import unittest
+from unittest import mock
 
 
 smoke = runpy.run_path(str(Path(__file__).with_name("smoke_linux_deb_urnetwork_fixture_https.py")))
@@ -27,6 +33,66 @@ def ipv6_control(kind, source="fe80::1", destination="ff02::2", hop=255, options
 
 
 class UrnetworkFixtureHttpsTest(unittest.TestCase):
+    def test_underlay_mtu_carries_a_full_tun_packet_without_fragmentation(self):
+        self.assertGreaterEqual(smoke["UNDERLAY_MTU"], smoke["TUN_MTU"] + 20 + 8)
+        calls = []
+
+        def run_ip(namespace, *arguments):
+            calls.append((namespace, arguments))
+            if arguments[:3] == ("-j", "link", "show"):
+                return json.dumps([{"ifname": arguments[-1], "mtu": smoke["UNDERLAY_MTU"]}])
+            return ""
+
+        with mock.patch.object(smoke["lab"].deb, "run_ip", side_effect=run_ip):
+            smoke["prepare_underlay_mtu"]("client", "peer")
+        self.assertEqual(
+            [
+                ("client", ("link", "set", "dev", "lab0", "mtu", "1600")),
+                ("client", ("-j", "link", "show", "dev", "lab0")),
+                ("peer", ("link", "set", "dev", "lab1", "mtu", "1600")),
+                ("peer", ("-j", "link", "show", "dev", "lab1")),
+            ], calls,
+        )
+        validate = smoke["require_link_mtu"]
+        validate('[{"ifname":"lab0","mtu":1600}]', "lab0", 1528, exact=1600)
+        for document in (
+            '[{"ifname":"lab0","mtu":1527}]',
+            '[{"ifname":"lab0","mtu":true}]',
+            '[{"ifname":"lab1","mtu":1600}]',
+            '[]',
+        ):
+            with self.subTest(document=document), self.assertRaises(RuntimeError):
+                validate(document, "lab0", 1528, exact=1600)
+
+    def test_safe_client_progress_requires_in_order_known_stages(self):
+        stage = smoke["safe_client_stage"]
+        self.assertEqual("not_started", stage(""))
+        self.assertEqual("connect", stage("connect\n"))
+        self.assertEqual("tls", stage("connect\ntls\n"))
+        self.assertEqual("http", stage("connect\ntls\nhttp\n"))
+        for data in ("http\n", "connect\nconnect\n", "connect\nprivate.example\n", "x" * 1025):
+            self.assertEqual("invalid", stage(data))
+
+    def test_peer_diagnostics_use_unlinked_fd_and_only_safe_categories(self):
+        event = smoke["write_peer_event"]
+        events = smoke["safe_peer_events"]
+        output = io.StringIO()
+        with tempfile.TemporaryFile(mode="w+b") as stream:
+            event(stream.fileno(), "channel_address")
+            event(stream.fileno(), "OZERO_URNETWORK_FIXTURE_PUMP_ERROR=unexpected_ipv4")
+            event(stream.fileno(), "secret.example")
+            cursor = os.lseek(stream.fileno(), 0, os.SEEK_CUR)
+            with contextlib.redirect_stdout(output):
+                smoke["report_peer_events"](stream, "OZERO_URNETWORK_FIXTURE_PUMP_ERROR=unexpected_ipv4\n")
+            self.assertEqual(cursor, os.lseek(stream.fileno(), 0, os.SEEK_CUR))
+        lines = output.getvalue().splitlines()
+        self.assertEqual([
+            "OZERO_URNETWORK_FIXTURE_PEER_STAGE=channel_address",
+            "OZERO_URNETWORK_FIXTURE_PUMP_ERROR=unexpected_ipv4",
+        ], lines)
+        self.assertEqual([], events("x" * 4097))
+        event(-1, "channel_handoff")  # diagnostic I/O failure must not fail the transport
+
     def test_helper_location_is_strictly_allowlisted(self):
         safe = smoke["safe_helper_location"]
         self.assertTrue(safe("validate_singbox_parent_lease:123"))

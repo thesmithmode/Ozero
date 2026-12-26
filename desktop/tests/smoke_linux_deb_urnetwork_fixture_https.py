@@ -20,6 +20,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 from types import SimpleNamespace
 
@@ -34,7 +35,11 @@ TUNNEL_ADDRESS = "10.88.0.2"
 PEER_TUN = "urnet-fixture"
 TABLE = "ozero_urnet_fixture"
 PORT = 19443
+TUN_MTU = 1500
+OUTER_IPV4_UDP_BYTES = 20 + 8
+UNDERLAY_MTU = 1600
 stage = "setup"
+restoration = "not_verified"
 
 
 HELPER_DIAGNOSTIC_FUNCTIONS = {
@@ -70,6 +75,23 @@ def rules():
  }}
 }}
 '''
+
+
+def require_link_mtu(document, name, minimum, exact=None):
+    links = json.loads(document)
+    require(isinstance(links, list) and len(links) == 1 and links[0].get("ifname") == name,
+            "Fixture link identity unavailable")
+    mtu = links[0].get("mtu")
+    require(type(mtu) is int and mtu >= minimum and (exact is None or mtu == exact),
+            "Fixture link MTU is unsuitable")
+
+
+def prepare_underlay_mtu(client, peer):
+    # UDP carries a complete 1500-byte IP packet; leave room for IPv4 and UDP headers.
+    for namespace, interface in ((client, "lab0"), (peer, "lab1")):
+        lab.deb.run_ip(namespace, "link", "set", "dev", interface, "mtu", str(UNDERLAY_MTU))
+        require_link_mtu(lab.deb.run_ip(namespace, "-j", "link", "show", "dev", interface),
+                         interface, TUN_MTU + OUTER_IPV4_UDP_BYTES, exact=UNDERLAY_MTU)
 
 
 def direct_count(client):
@@ -200,6 +222,58 @@ def safe_peer_error(line):
     return line.startswith(prefix) and line[len(prefix):] in reasons
 
 
+PEER_STAGES = {"channel_address", "channel_handoff"}
+CLIENT_STAGES = ("connect", "tls", "http")
+
+
+def write_peer_event(descriptor, event):
+    try:
+        os.write(int(descriptor), (event + "\n").encode("ascii"))
+    except OSError:
+        # Diagnostics must never stop the fixture transport.
+        return
+
+
+def safe_peer_events(text):
+    if len(text) > 4096:
+        return []
+    return [line for line in text.splitlines()
+            if line in PEER_STAGES or safe_peer_error(line)]
+
+
+def report_peer_events(stream, relay_output=""):
+    try:
+        data = os.pread(stream.fileno(), 4097, 0).decode("ascii", errors="strict")
+    except (OSError, UnicodeError, ValueError):
+        data = ""
+    events = list(dict.fromkeys(safe_peer_events(data) + safe_peer_events(relay_output)))
+    for event in events:
+        if event in PEER_STAGES:
+            print("OZERO_URNETWORK_FIXTURE_PEER_STAGE=" + event, flush=True)
+        else:
+            print(event, flush=True)
+
+
+def safe_client_stage(text):
+    if len(text) > 1024:
+        return "invalid"
+    lines = text.splitlines()
+    if not lines:
+        return "not_started"
+    if tuple(lines) != CLIENT_STAGES[:len(lines)]:
+        return "invalid"
+    return lines[-1]
+
+
+def report_client_stage(stream):
+    try:
+        stream.seek(0)
+        result = safe_client_stage(stream.read(1025))
+    except (OSError, ValueError):
+        result = "unavailable"
+    print("OZERO_URNETWORK_FIXTURE_CLIENT_STAGE=" + result, flush=True)
+
+
 def wait_peer_line(relay, expected, timeout):
     readable = select.select([relay.stdout], [], [], timeout)[0]
     line = relay.stdout.readline().strip() if readable else ""
@@ -211,14 +285,16 @@ def wait_peer_line(relay, expected, timeout):
     require(line == expected, "Fixture peer did not reach the expected stage")
 
 
-def serve(descriptor, uid):
+def serve(descriptor, uid, event_fd):
     user = pwd.getpwuid(int(uid))
     fd = os.open("/dev/net/tun", os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
     with os.fdopen(fd, "r+b", buffering=0) as tun, https.inherited_channel(descriptor) as channel:
         fcntl.ioctl(tun.fileno(), 0x400454CA, struct.pack("16sH", PEER_TUN.encode(), 0x1001))
         lab.command("/usr/sbin/sysctl", "-q", "-w", f"net.ipv6.conf.{PEER_TUN}.disable_ipv6=1")
         lab.command(lab.deb.IP, "address", "add", "10.88.0.1/32", "dev", PEER_TUN)
-        lab.command(lab.deb.IP, "link", "set", PEER_TUN, "up")
+        lab.command(lab.deb.IP, "link", "set", "dev", PEER_TUN, "mtu", str(TUN_MTU), "up")
+        require_link_mtu(lab.command(lab.deb.IP, "-j", "link", "show", "dev", PEER_TUN),
+                         PEER_TUN, TUN_MTU, exact=TUN_MTU)
         lab.command(lab.deb.IP, "route", "add", TUNNEL_ADDRESS + "/32", "dev", PEER_TUN)
         lab.command(lab.deb.IP, "address", "add", DESTINATION + "/32", "dev", "lo")
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as packets, socket.socket() as listener:
@@ -263,8 +339,12 @@ def serve(descriptor, uid):
                             counts[1] += 1
                 except Exception as failure:
                     reason = failure.reason if isinstance(failure, FixturePacketError) else "io_error"
-                    print("OZERO_URNETWORK_FIXTURE_PUMP_ERROR=" + reason, flush=True)
-                    failures.append(failure)
+                    event = "OZERO_URNETWORK_FIXTURE_PUMP_ERROR=" + reason
+                    try:
+                        write_peer_event(event_fd, event)
+                    finally:
+                        print(event, flush=True)
+                        failures.append(failure)
 
             thread = threading.Thread(target=pump, daemon=True)
             thread.start()
@@ -276,7 +356,9 @@ def serve(descriptor, uid):
                     print("accepted", flush=True)
                     channel.settimeout(15)
                     proxy.read_egress_address(channel)
+                    write_peer_event(event_fd, "channel_address")
                     channel.sendall(b"H")
+                    write_peer_event(event_fd, "channel_handoff")
                     connection.settimeout(10)
                     https.bridge(connection, channel)
                 require(not failures and all(counts), "Fixture TUN did not carry packets both ways")
@@ -289,9 +371,11 @@ def serve(descriptor, uid):
 
 
 def exercise(uid, launcher, channel, gate, handover_fixture=False):
-    global stage
+    global stage, restoration
     user = pwd.getpwuid(uid)
     client, peer = lab.create_bridge_pair()
+    stage = "underlay_mtu"
+    prepare_underlay_mtu(client, peer)
     policy.LAB.mkdir()
     namespace = lab.command(*lab.netns(client), "/usr/bin/readlink", "/proc/self/ns/net")
     (policy.LAB / "client-netns").write_text(namespace)
@@ -314,8 +398,9 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
             handover = fixture_module.Fixture(stack, client, peer, uid, "urnetwork")
         stage = "fixture_peer"
         policy.start_service(stack, client, user.pw_name, "stub", uid)
-        relay = subprocess.Popen([*lab.netns(peer), *worker("serve", channel.fileno(), uid)],
-                                 pass_fds=(channel.fileno(),), stdin=subprocess.DEVNULL,
+        peer_events = stack.enter_context(tempfile.TemporaryFile(mode="w+b"))
+        relay = subprocess.Popen([*lab.netns(peer), *worker("serve", channel.fileno(), uid, peer_events.fileno())],
+                                 pass_fds=(channel.fileno(), peer_events.fileno()), stdin=subprocess.DEVNULL,
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         stack.callback(relay.stdout.close)
         stack.callback(lab.stop_process, relay)
@@ -378,32 +463,46 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
                         print(line, flush=True)
                 raise
             stage = "owner_and_route"
+            require_link_mtu(lab.deb.run_ip(client, "-j", "link", "show", "dev", "ozero-urnet"),
+                             "ozero-urnet", TUN_MTU, exact=TUN_MTU)
             identity = lease_identity(uid)
             route = json.loads(lab.deb.run_ip(client, "-j", "route", "get", DESTINATION, "uid", str(uid)))
             require(len(route) == 1 and route[0]["dev"] == policy.TUN, "HTTPS bypassed the Policy TUN")
             classifier_before = tunnel_counters(client, policy.TUN)
             urnet_before = tunnel_counters(client, "ozero-urnet")
             direct_before = direct_count(client)
+            client_log = stack.enter_context(tempfile.TemporaryFile(mode="w+", encoding="ascii", errors="replace"))
             client_probe = subprocess.Popen(probe.client_command(client, user.pw_name, "client_https", DESTINATION),
-                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                            stdout=client_log, stderr=subprocess.DEVNULL)
             stack.callback(lab.stop_process, client_probe)
-            stage = "https_listener"
-            wait_peer_line(relay, "accepted", 10)
-            stage = "https_tls"
-            gate.sendall(b"G")
-            gate.close()
-            require(client_probe.wait(timeout=30) == 0, "GitHub TLS or HTTPS failed")
-            relay_exit = relay.wait(timeout=10)
-            relay_result = relay.stdout.readline().strip()
-            if safe_peer_error(relay_result):
-                print(relay_result, flush=True)
-            require(relay_exit == 0 and relay_result == "relayed", "Fixture HTTPS relay did not complete")
-            local_control = relay.stdout.readline().strip()
-            prefix = "OZERO_URNETWORK_FIXTURE_LOCAL_IPV6_DROPPED="
-            count = local_control.removeprefix(prefix)
-            require(local_control.startswith(prefix) and count.isascii() and count.isdigit() and len(count) <= 9,
-                    "Invalid local IPv6 control counter")
-            print(prefix + count, flush=True)
+            try:
+                stage = "https_listener"
+                wait_peer_line(relay, "accepted", 10)
+                stage = "https_gate"
+                gate.sendall(b"G")
+                gate.close()
+                stage = "https_tls"
+                require(client_probe.wait(timeout=30) == 0, "GitHub TLS or HTTPS failed")
+                stage = "https_peer_completion"
+                relay_exit = relay.wait(timeout=10)
+                relay_result = relay.stdout.readline().strip()
+                if safe_peer_error(relay_result):
+                    print(relay_result, flush=True)
+                require(relay_exit == 0 and relay_result == "relayed", "Fixture HTTPS relay did not complete")
+                local_control = relay.stdout.readline().strip()
+                prefix = "OZERO_URNETWORK_FIXTURE_LOCAL_IPV6_DROPPED="
+                count = local_control.removeprefix(prefix)
+                require(local_control.startswith(prefix) and count.isascii() and count.isdigit() and len(count) <= 9,
+                        "Invalid local IPv6 control counter")
+                print(prefix + count, flush=True)
+            except Exception:
+                lab.stop_process(client_probe)
+                lab.stop_process(relay)
+                report_client_stage(client_log)
+                report_peer_events(peer_events, relay.stdout.read(4097))
+                raise
+            report_client_stage(client_log)
+            report_peer_events(peer_events)
             stage = "https_tunnel_counters"
             for name, before in ((policy.TUN, classifier_before), ("ozero-urnet", urnet_before)):
                 after = tunnel_counters(client, name)
@@ -442,6 +541,8 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
         assert_direct_blocked(client, user.pw_name)
         lab.deb.run_ip(client, "route", "delete", DESTINATION + "/32", "via", lab.BRIDGE_ENDPOINT, "dev", "lab0")
         lab.command(*lab.netns(client), "/usr/sbin/nft", "delete", "table", "inet", TABLE)
+        restoration = "verified"
+    print("OZERO_URNETWORK_FIXTURE_RESTORATION=" + restoration, flush=True)
     print("OZERO_INSTALLED_URNETWORK_PACKET_FIXTURE_TUN_HTTPS_OK", flush=True)
 
 
@@ -452,11 +553,13 @@ def isolated(uid, launcher, handover_fixture, descriptors):
             policy.isolated(uid, launcher, descriptors[:-2],
                             scenario=lambda owner, app: exercise(owner, app, channel, gate, handover_fixture == "1"))
         except Exception:
+            print("OZERO_URNETWORK_FIXTURE_RESTORATION=" + restoration, flush=True)
             print("OZERO_URNETWORK_FIXTURE_FAILED stage=" + stage, flush=True)
             sys.exit(1)
 
 
 def main():
+    global stage
     parser = argparse.ArgumentParser()
     parser.add_argument("--owner-uid", type=int, required=True)
     parser.add_argument("--launcher", required=True)
@@ -468,6 +571,7 @@ def main():
     try:
         with open(os.devnull, "w", encoding="ascii") as sink:
             os.dup2(sink.fileno(), 2)
+            stage = "supervisor"
             proxy.launch_delayed(args.owner_uid, SCRIPT, launcher, "1" if args.handover_fixture else "0")
     finally:
         os.dup2(saved_stderr, 2)
