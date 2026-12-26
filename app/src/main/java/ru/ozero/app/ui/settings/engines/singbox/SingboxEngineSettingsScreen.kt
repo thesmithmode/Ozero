@@ -71,6 +71,7 @@ import ru.ozero.app.R
 import ru.ozero.app.ui.settings.engines.SingboxAutoSelectionRow
 import ru.ozero.app.ui.settings.engines.SingboxChainHeading
 import ru.ozero.app.ui.settings.engines.SingboxProfileSelectionRow
+import ru.ozero.app.ui.settings.engines.SingboxConfirmDialog
 import ru.ozero.app.ui.settings.engines.SingboxSubscriptionHeader
 import ru.ozero.app.util.InputTooLargeException
 import ru.ozero.app.util.readTextBounded
@@ -190,42 +191,26 @@ private fun SingboxSettingsContent(
 ) {
     var pendingDeleteGroup by remember { mutableStateOf<SubscriptionGroup?>(null) }
     if (state.pendingInsecureRefreshGroupId != null) {
-        AlertDialog(
-            onDismissRequest = { viewModel.onConfirmInsecureRefresh(false) },
-            title = { Text(stringResource(R.string.singbox_insecure_retry_title)) },
-            text = { Text(stringResource(R.string.singbox_insecure_retry_message)) },
-            confirmButton = {
-                TextButton(onClick = { viewModel.onConfirmInsecureRefresh(true) }) {
-                    Text(stringResource(R.string.singbox_insecure_retry_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { viewModel.onConfirmInsecureRefresh(false) }) {
-                    Text(stringResource(R.string.singbox_cancel))
-                }
-            },
+        SingboxConfirmDialog(
+            title = stringResource(R.string.singbox_insecure_retry_title),
+            message = stringResource(R.string.singbox_insecure_retry_message),
+            confirmLabel = stringResource(R.string.singbox_insecure_retry_confirm),
+            cancelLabel = stringResource(R.string.singbox_cancel),
+            onConfirm = { viewModel.onConfirmInsecureRefresh(true) },
+            onDismiss = { viewModel.onConfirmInsecureRefresh(false) },
         )
     }
     pendingDeleteGroup?.let { group ->
-        AlertDialog(
-            onDismissRequest = { pendingDeleteGroup = null },
-            title = { Text(stringResource(R.string.singbox_group_delete_confirm_title)) },
-            text = { Text(stringResource(R.string.singbox_group_delete_confirm_message, group.name)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingDeleteGroup = null
-                        viewModel.onDeleteGroup(group)
-                    },
-                ) {
-                    Text(stringResource(R.string.singbox_group_delete))
-                }
+        SingboxConfirmDialog(
+            title = stringResource(R.string.singbox_group_delete_confirm_title),
+            message = stringResource(R.string.singbox_group_delete_confirm_message, group.name),
+            confirmLabel = stringResource(R.string.singbox_group_delete),
+            cancelLabel = stringResource(R.string.singbox_cancel),
+            onConfirm = {
+                pendingDeleteGroup = null
+                viewModel.onDeleteGroup(group)
             },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteGroup = null }) {
-                    Text(stringResource(R.string.singbox_cancel))
-                }
-            },
+            onDismiss = { pendingDeleteGroup = null },
         )
     }
     Column(

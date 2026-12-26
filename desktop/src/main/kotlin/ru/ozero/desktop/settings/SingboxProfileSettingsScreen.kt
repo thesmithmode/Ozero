@@ -52,6 +52,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import ru.ozero.app.ui.settings.engines.SingboxAutoSelectionRow
 import ru.ozero.app.ui.settings.engines.SingboxChainHeading
 import ru.ozero.app.ui.settings.engines.SingboxProfileSelectionRow
+import ru.ozero.app.ui.settings.engines.SingboxConfirmDialog
 import ru.ozero.app.ui.settings.engines.SingboxSubscriptionHeader
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
@@ -828,56 +829,38 @@ private fun SubscriptionDialogs(
 ) {
     editor.pendingRemoveId?.let { id ->
         val group = subscriptions.firstOrNull { it.id == id }
-        AlertDialog(
-            onDismissRequest = { editor.pendingRemoveId = null },
-            title = { Text("Удалить подписку?") },
-            text = {
-                Text(
-                    if (group == null) {
-                        "Источник больше не доступен."
-                    } else {
-                        "Будут удалены источник «${group.name}» и его сохранённые серверы."
-                    },
-                )
+        SingboxConfirmDialog(
+            title = "Удалить подписку?",
+            message = if (group == null) {
+                "Источник больше не доступен."
+            } else {
+                "Будут удалены источник «${group.name}» и его сохранённые серверы."
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (enabled && group != null) actions.onRemoveSubscription(id)
-                        editor.pendingRemoveId = null
-                    },
-                    enabled = enabled && group != null,
-                ) { Text("Удалить") }
+            confirmLabel = "Удалить",
+            cancelLabel = "Отмена",
+            onConfirm = {
+                if (enabled && group != null) actions.onRemoveSubscription(id)
+                editor.pendingRemoveId = null
             },
-            dismissButton = {
-                TextButton(onClick = { editor.pendingRemoveId = null }) { Text("Отмена") }
-            },
+            onDismiss = { editor.pendingRemoveId = null },
+            confirmEnabled = enabled && group != null,
         )
     }
     editor.pendingInsecureRetry?.let { source ->
         // A refresh or restore can replace the source under the same ID while the dialog is open.
         val canRetry = enabled && source in subscriptions
-        AlertDialog(
-            onDismissRequest = { editor.pendingInsecureRetry = null },
-            title = { Text("Отключить проверку TLS?") },
-            text = {
-                Text(
-                    "Сертификат источника не прошёл проверку. Продолжайте только если доверяете этому URL. " +
-                        "Трафик к серверу подписки может быть подменён.",
-                )
+        SingboxConfirmDialog(
+            title = "Отключить проверку TLS?",
+            message = "Сертификат источника не прошёл проверку. Продолжайте только если доверяете этому URL. " +
+                "Трафик к серверу подписки может быть подменён.",
+            confirmLabel = "Доверять и повторить",
+            cancelLabel = "Отмена",
+            onConfirm = {
+                actions.onAllowInsecureTlsRetry(source)
+                editor.pendingInsecureRetry = null
             },
-            confirmButton = {
-                TextButton(
-                    enabled = canRetry,
-                    onClick = {
-                        actions.onAllowInsecureTlsRetry(source)
-                        editor.pendingInsecureRetry = null
-                    },
-                ) {
-                    Text("Доверять и повторить")
-                }
-            },
-            dismissButton = { TextButton(onClick = { editor.pendingInsecureRetry = null }) { Text("Отмена") } },
+            onDismiss = { editor.pendingInsecureRetry = null },
+            confirmEnabled = canRetry,
         )
     }
 }
