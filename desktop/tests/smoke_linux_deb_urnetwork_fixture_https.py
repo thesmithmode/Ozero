@@ -173,6 +173,9 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
     (policy.LAB / "client-netns").write_text(namespace)
     environment = policy.isolated_native_workspace_environment(user, "policy-ordinary")
     calls, state = policy.install_private_resolver()
+    # This gateway exists only inside the lab; the peer itself has no default route.
+    require(not lab.deb.run_ip(peer, "route", "show", "default"), "Fixture peer has an external route")
+    lab.deb.run_ip(client, "route", "add", "default", "via", lab.ENDPOINT, "dev", "lab0")
     lab.deb.run_ip(client, "route", "add", DESTINATION + "/32", "via", lab.ENDPOINT, "dev", "lab0")
     lab.command(*lab.netns(client), "/usr/sbin/nft", "-f", "-", data=rules())
     control = policy.LAB / "urnetwork-fixture-https-control"
@@ -217,9 +220,24 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
                 allowed = {"entry", "lab_validation", "tun_lease", "tun_open", "metadata", "target", "bundle",
                            "policy_start", "policy_started", "policy_rejected", "policy_cancelled", "policy_failed",
                            "fixture_session", "fixture_bridge_ready", "route_check", "await_https"}
-                observed = [line.strip()[len(prefix):] for line in log if line.startswith(prefix)]
+                lines = [line.strip() for line in log]
+                observed = [line[len(prefix):] for line in lines if line.startswith(prefix)]
                 safe_stage = observed[-1] if observed and observed[-1] in allowed else "not_entered"
                 print("OZERO_URNETWORK_FIXTURE_APP_LAST_STAGE=" + safe_stage, flush=True)
+                print("OZERO_URNETWORK_FIXTURE_SESSION_ENTERED=" + str("fixture_session" in observed).lower(), flush=True)
+                print("OZERO_URNETWORK_FIXTURE_BRIDGE_READY=" + str("fixture_bridge_ready" in observed).lower(), flush=True)
+                detail_prefix = "OZERO_URNETWORK_FIXTURE_FAILURE="
+                allowed_codes = {"NONE", "OTHER", "ROUTE_CONFLICT", "ROUTE_SETUP_FAILED", "TUN_UNAVAILABLE",
+                                 "ENGINE_START_FAILED", "ROUTING_POLICY_UNVERIFIED", "RESOLVER_UNAVAILABLE",
+                                 "SESSION_ACTIVE", "STALE_SESSION", "INSTALLATION_INVALID", "HELPER_FAILED"}
+                allowed_categories = {"none", "helper", "route", "argument", "io", "other"}
+                for line in lines:
+                    if not line.startswith(detail_prefix):
+                        continue
+                    parts = line[len(detail_prefix):].split(":")
+                    if (len(parts) == 3 and parts[0] in allowed_codes and parts[1] in allowed_categories
+                            and parts[2] in {"true", "false"}):
+                        print(line, flush=True)
                 raise
             stage = "owner_and_route"
             identity = lease_identity(uid)

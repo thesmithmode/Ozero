@@ -23,7 +23,9 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkPacketTunnelBridge
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
+import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.linux.LinuxTunDevice
+import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.LinuxRouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
@@ -86,6 +88,7 @@ internal object InstalledLinuxUrnetworkPacketFixtureSmoke {
                             is DesktopProxyConnection.StartOutcome.Failed -> "policy_failed"
                         },
                     )
+                    if (result is DesktopProxyConnection.StartOutcome.Failed) reportFailure(result)
                     check(result == DesktopProxyConnection.StartOutcome.Started)
                     check(runtime.snapshot().state == DesktopVpnController.State.ACTIVE_UNVERIFIED)
                     stage("route_check")
@@ -103,6 +106,27 @@ internal object InstalledLinuxUrnetworkPacketFixtureSmoke {
             }
         }
         println("OZERO_INSTALLED_URNETWORK_PACKET_FIXTURE_CLEANUP_OK")
+    }
+
+    private fun reportFailure(result: DesktopProxyConnection.StartOutcome.Failed) {
+        val causes = generateSequence(result.failure) { it.cause }.take(8).toList()
+        val helper = causes.filterIsInstance<LinuxHelperBrokerException>().firstOrNull()
+        val allowed = setOf(
+            "ROUTE_CONFLICT", "ROUTE_SETUP_FAILED", "TUN_UNAVAILABLE", "ENGINE_START_FAILED",
+            "ROUTING_POLICY_UNVERIFIED", "RESOLVER_UNAVAILABLE", "SESSION_ACTIVE", "STALE_SESSION",
+            "INSTALLATION_INVALID", "HELPER_FAILED",
+        )
+        val code = helper?.errorCode?.let { if (it in allowed) it else "OTHER" } ?: "NONE"
+        val category = when {
+            helper != null -> "helper"
+            causes.any { it is RouteConfigurationException } -> "route"
+            causes.any { it is IllegalArgumentException } -> "argument"
+            causes.any { it is java.io.IOException } -> "io"
+            causes.isEmpty() -> "none"
+            else -> "other"
+        }
+        println("OZERO_URNETWORK_FIXTURE_FAILURE=$code:$category:${result.cleanupComplete}")
+        System.out.flush()
     }
 
     private fun stage(name: String) {
