@@ -5,6 +5,7 @@ import ru.ozero.app.ui.components.chartNiceMax
 import ru.ozero.app.ui.components.chartTimeAgo
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class DesktopLiveTrafficTest {
@@ -15,14 +16,39 @@ class DesktopLiveTrafficTest {
         assertEquals(0.0, first.rxBps)
         assertEquals(1_000L, first.sessionStartMs)
         assertTrue(first.hasTrafficSample)
+        assertFalse(first.hasSpeedSample)
         val second = history.record(2_000, 2_048, 1_024)
         assertEquals(2_048.0, second.rxBps)
         assertEquals(1_024.0, second.txBps)
         assertEquals(1, second.samples.size)
+        assertTrue(second.hasSpeedSample)
         val reset = history.record(3_000, 10, 10)
         assertEquals(0.0, reset.rxBps)
         assertEquals(1, reset.samples.size)
+        assertFalse(reset.hasSpeedSample)
         assertEquals(DesktopLiveTraffic.EMPTY, history.reset())
+    }
+
+    @Test
+    fun `live baseline and counter rollback preserve totals until a valid delta`() {
+        val history = DesktopSpeedHistory()
+        val first = history.recordLive(1_000, 100, 50)
+        assertTrue(first.hasTrafficSample)
+        assertFalse(first.hasSpeedSample)
+        assertEquals(100L, first.rxBytes)
+        val zero = history.recordLive(2_000, 100, 50)
+        assertTrue(zero.hasSpeedSample)
+        assertEquals(0.0, zero.rxBps)
+        val rollback = history.recordLive(3_000, 10, 5)
+        assertTrue(rollback.hasTrafficSample)
+        assertFalse(rollback.hasSpeedSample)
+        assertEquals(10L, rollback.rxBytes)
+        assertTrue(rollback.samples.isEmpty())
+        val recovered = history.recordLive(4_000, 30, 15)
+        assertTrue(recovered.hasSpeedSample)
+        assertEquals(20.0, recovered.rxBps)
+        history.reset()
+        assertFalse(history.recordLive(5_000, 500, 300).hasSpeedSample)
     }
 
     @Test

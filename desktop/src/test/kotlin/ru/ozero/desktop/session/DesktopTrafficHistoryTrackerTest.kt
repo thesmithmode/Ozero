@@ -233,11 +233,15 @@ class DesktopTrafficHistoryTrackerTest {
         val warpStart = requireNotNull(firstWarp.liveTraffic)
         assertEquals(3_000L, warpStart.sessionStartMs)
         assertTrue(warpStart.samples.isEmpty())
+        assertTrue(warpStart.hasTrafficSample)
+        assertFalse(warpStart.hasSpeedSample)
         assertEquals(0.0, warpStart.rxBps)
         counters("ozero", 700, 800)
         val linuxRestart = requireNotNull(tracker.observe(linux, 4_000).liveTraffic)
         assertEquals(4_000L, linuxRestart.sessionStartMs)
         assertTrue(linuxRestart.samples.isEmpty())
+        assertTrue(linuxRestart.hasTrafficSample)
+        assertFalse(linuxRestart.hasSpeedSample)
         assertEquals(0L, linuxRestart.rxBytes)
     }
 

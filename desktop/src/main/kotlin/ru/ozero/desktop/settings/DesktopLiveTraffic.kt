@@ -16,6 +16,7 @@ data class DesktopLiveTraffic(
     val txBytes: Long = 0L,
     val sessionStartMs: Long = 0L,
     val hasTrafficSample: Boolean = false,
+    val hasSpeedSample: Boolean = hasTrafficSample,
 ) {
     companion object {
         val EMPTY = DesktopLiveTraffic()
@@ -57,7 +58,8 @@ class DesktopSpeedHistory(private val maxSamples: Int = MAX_SAMPLES) {
         var txBps = 0.0
         val elapsed = nowMs - lastTs
         val countersMonotonic = rxBytes >= lastRx && txBytes >= lastTx
-        if (hasPrevious && elapsed > 0L && countersMonotonic) {
+        val hasSpeedSample = hasPrevious && elapsed > 0L && countersMonotonic
+        if (hasSpeedSample) {
             rxBps = (rxBytes - lastRx) * 1000.0 / elapsed
             txBps = (txBytes - lastTx) * 1000.0 / elapsed
             recordSample(nowMs, elapsed, rxBytes - lastRx, txBytes - lastTx)
@@ -76,6 +78,7 @@ class DesktopSpeedHistory(private val maxSamples: Int = MAX_SAMPLES) {
             txBytes = txBytes,
             sessionStartMs = startMs,
             hasTrafficSample = true,
+            hasSpeedSample = hasSpeedSample,
         )
         return current
     }

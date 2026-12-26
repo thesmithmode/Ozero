@@ -50,7 +50,9 @@ class DesktopLiveTrafficCardTest {
         onNodeWithText("↓ 1.0 MB").assertDoesNotExist()
         onNodeWithText("Время: 00:00").assertDoesNotExist()
         periods.last().performClick().assertIsSelected()
-        runOnIdle { traffic.value = traffic.value.copy(hasTrafficSample = true, sessionStartMs = 0L) }
+        runOnIdle {
+            traffic.value = traffic.value.copy(hasTrafficSample = true, hasSpeedSample = true, sessionStartMs = 0L)
+        }
         onNodeWithText("Счётчики трафика недоступны").assertDoesNotExist()
         onNodeWithText("↓ 4.0 KB/s  ↑ 0 B/s").assertExists()
         onNodeWithText("↓ 1.0 MB").assertExists()
@@ -93,6 +95,39 @@ class DesktopLiveTrafficCardTest {
         assertTrue(onAllNodesWithText("↓ 0 B").fetchSemanticsNodes().isEmpty())
         assertTrue(onAllNodesWithText("↑ 0 B").fetchSemanticsNodes().isEmpty())
         assertTrue(onAllNodesWithText("Время: 00:00").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `idle chart retains zero speeds and totals`() = runComposeUiTest {
+        setContent { OzeroDesktopTheme { DesktopLiveTrafficCard(DesktopLiveTraffic.EMPTY, showIdleChart = true) } }
+        onNodeWithText("↓ 0 B/s  ↑ 0 B/s").assertExists()
+        onNodeWithText("↓ 0 B").assertExists()
+        onNodeWithText("↑ 0 B").assertExists()
+        assertTrue(onAllNodesWithText("—").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `baseline shows totals and time while speed and axis await a delta`() = runComposeUiTest {
+        val history = DesktopSpeedHistory()
+        val now = System.currentTimeMillis() - 3_600_000L
+        val traffic = mutableStateOf(history.recordLive(now, 1_048_576, 2_048))
+        setContent {
+            Box(Modifier.size(900.dp, 300.dp)) {
+                OzeroDesktopTheme { DesktopLiveTrafficCard(traffic.value) }
+            }
+        }
+        onNodeWithText("↓ —  ↑ —").assertExists()
+        onNodeWithText("↓ 1.0 MB").assertExists()
+        onNodeWithText("↑ 2.0 KB").assertExists()
+        onNodeWithText("Время: 1:", substring = true).assertExists()
+        assertEquals(3, onAllNodesWithText("—").fetchSemanticsNodes().size)
+        runOnIdle { traffic.value = history.recordLive(now + 1_000, 1_048_576, 2_048) }
+        onNodeWithText("↓ 0 B/s  ↑ 0 B/s").assertExists()
+        assertTrue(onAllNodesWithText("—").fetchSemanticsNodes().isEmpty())
+        runOnIdle { traffic.value = history.recordLive(now + 2_000, 100, 50) }
+        onNodeWithText("↓ —  ↑ —").assertExists()
+        onNodeWithText("↓ 100 B").assertExists()
+        assertEquals(3, onAllNodesWithText("—").fetchSemanticsNodes().size)
     }
 
     @Test

@@ -23,6 +23,8 @@ internal fun DesktopLiveTrafficCard(
 ) {
     val measured = if (traffic.hasTrafficSample) traffic else DesktopLiveTraffic.EMPTY
     val available = traffic.hasTrafficSample || showIdleChart
+    val speedAvailable = (traffic.hasTrafficSample && traffic.hasSpeedSample) ||
+        (!traffic.hasTrafficSample && showIdleChart)
     val trafficState = rememberHomeTrafficState(measured.sessionStartMs)
     val sessionMs = trafficState.sessionDurationMs(measured.sessionStartMs)
     val selectedTf = trafficState.timeframe
@@ -31,8 +33,8 @@ internal fun DesktopLiveTrafficCard(
     }
     val card = modifier.fillMaxWidth().testTag(DESKTOP_TRAFFIC_CARD_TAG)
     TrafficCard(
-        rxSpeed = if (available) formatTrafficSpeed(measured.rxBps) else "—",
-        txSpeed = if (available) formatTrafficSpeed(measured.txBps) else "—",
+        rxSpeed = if (speedAvailable) formatTrafficSpeed(measured.rxBps) else "—",
+        txSpeed = if (speedAvailable) formatTrafficSpeed(measured.txBps) else "—",
         uptime = if (available) desktopString("stats_uptime", formatSessionDuration(sessionMs)) else "—",
         rxTotal = if (available) formatTrafficTotal(measured.rxBytes) else "—",
         txTotal = if (available) formatTrafficTotal(measured.txBytes) else "—",
@@ -42,7 +44,7 @@ internal fun DesktopLiveTrafficCard(
         compact = compact,
         modifier = card,
         chartTag = "desktop_traffic_chart",
-        chartDataAvailable = available,
+        chartDataAvailable = speedAvailable,
     ) { row ->
         TrafficPeriods(
             options = TrafficTimeframe.entries,
