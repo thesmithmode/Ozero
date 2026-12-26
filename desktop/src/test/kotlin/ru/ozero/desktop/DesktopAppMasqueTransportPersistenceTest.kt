@@ -5,12 +5,15 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -28,6 +31,7 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.masque.MasqueProfile
 import ru.ozero.desktop.engines.masque.MasqueTransport
+import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopMasqueProfileStore
 import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.settings.DesktopPaths
@@ -53,6 +57,61 @@ class DesktopAppMasqueTransportPersistenceTest {
     @AfterEach
     fun restoreUserHome() {
         originalHome?.let { System.setProperty("user.home", it) }
+    }
+
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    fun `transport draft is discarded and explicit apply persists in Auto`() {
+        val store = DesktopPreferencesStore()
+        store.save(DesktopUserPreferences(manualEngineId = null, warpTransportId = "WARP"))
+
+        DesktopAppTestFixture(home).use { fixture ->
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                val scroll = ScrollState(0)
+                setContent { fixture.Content(settingsScrollState = scroll) }
+                settle()
+                openMasqueSettings(scroll)
+                onNodeWithTag("warp_transport_apply").assertIsEnabled()
+                assertEquals("WARP", store.load().warpTransportId)
+                onNodeWithContentDescription("Назад").assertIsDisplayed().performClick()
+                settle()
+                assertEquals("WARP", store.load().warpTransportId)
+
+                scrollSettingsPageToTarget(scroll, DesktopSettingsNavTestTags.WARP)
+                onNodeWithTag(DesktopSettingsNavTestTags.WARP).performClick()
+                settle()
+                onNodeWithTag("warp_transport_awg").assertIsSelected()
+                onNodeWithTag("warp_transport_apply").assertIsNotEnabled()
+                onNodeWithTag("warp_transport_masque").performClick()
+                settle()
+                onNodeWithTag("warp_transport_apply").assertIsEnabled().performClick()
+                settle()
+                onNodeWithTag("warp_transport_apply").assertIsNotEnabled()
+                assertEquals(null, store.load().manualEngineId)
+                assertEquals("MASQUE", store.load().warpTransportId)
+                onNodeWithContentDescription("Назад").assertIsDisplayed().performClick()
+                settle()
+                onAllNodesWithText("Главная").filterToOne(hasClickAction()).assertIsDisplayed().performClick()
+                settle()
+                onNodeWithText("Отключено").assertIsDisplayed()
+            }
+        }
+
+        DesktopAppTestFixture(home).use { fixture ->
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                val scroll = ScrollState(0)
+                setContent { fixture.Content(settingsScrollState = scroll) }
+                settle()
+                openWarpSettings(scroll)
+                onNodeWithTag("warp_transport_masque").assertIsDisplayed().assertIsSelected()
+                onNodeWithTag("warp_transport_apply").assertIsNotEnabled()
+                val saved = store.load()
+                assertEquals(null, saved.manualEngineId)
+                assertEquals(DesktopEngineOption.MASQUE.name, saved.effectiveManualEngineId("WARP"))
+            }
+        }
     }
 
     @Test
@@ -135,7 +194,7 @@ class DesktopAppMasqueTransportPersistenceTest {
         }
     }
 
-    private fun ComposeUiTest.openMasqueSettings(settingsScroll: ScrollState) {
+    private fun ComposeUiTest.openWarpSettings(settingsScroll: ScrollState) {
         onAllNodesWithText("Настройки").filterToOne(hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
@@ -143,6 +202,10 @@ class DesktopAppMasqueTransportPersistenceTest {
         onNodeWithTag(DesktopSettingsNavTestTags.WARP).assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
+    }
+
+    private fun ComposeUiTest.openMasqueSettings(settingsScroll: ScrollState) {
+        openWarpSettings(settingsScroll)
         onNodeWithTag("warp_transport_masque").performClick()
         settle()
         onNodeWithTag("warp_transport_masque").assertIsSelected()
