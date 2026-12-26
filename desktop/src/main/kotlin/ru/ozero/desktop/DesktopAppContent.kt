@@ -21,6 +21,7 @@ import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.settings.allowsQuickStart
 import ru.ozero.desktop.settings.resolveDesktopWarpProfile
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
@@ -289,7 +290,8 @@ private fun DesktopAppState.homePageActions(access: DesktopHomeAccess) = Desktop
     onDisconnectOther = { disconnectHomeOther() },
     onOpenManualEngineSettings = navigationState::openHomeEngineSettings,
     onBrowseGfVpn = if (canBrowseEmptyGfVpn()) {
-        {
+        browse@{
+            if (!mayBrowseGfVpnFromHome(access)) return@browse
             profileError = null
             navigationState.openHomeEngineSettings(DesktopEngineOption.GFVPN.name)
             loadGfVpnCyberportalPacks()
@@ -302,8 +304,14 @@ private fun DesktopAppState.homePageActions(access: DesktopHomeAccess) = Desktop
 private fun DesktopAppState.canBrowseEmptyGfVpn(): Boolean {
     if (userPreferences.manualEngineId != DesktopEngineOption.GFVPN.name || desktopBackupRestoring) return false
     if (gfVpnBusy || gfVpnOperationPending || gfVpnAutoRefreshPending) return false
-    return gfVpnController.supported && loadedGfVpnSettings.isSuccess && !hasGfVpnStartInput(gfVpnSettings, gfVpnNodes)
+    if (!gfVpnController.supported || !loadedGfVpnSettings.isSuccess) return false
+    return gfVpnSettings.allowsQuickStart() && !hasGfVpnStartInput(gfVpnSettings, gfVpnNodes)
 }
+
+private fun DesktopAppState.mayBrowseGfVpnFromHome(access: DesktopHomeAccess): Boolean =
+    canBrowseEmptyGfVpn() &&
+        navigationState.selectedTabState.value == DesktopTab.Home &&
+        homeModel(access, null).powerAction() == DesktopPowerAction.START
 
 private fun DesktopHomeOtherSession.visibleOnHome(
     dismissedFailure: Boolean,

@@ -79,7 +79,10 @@ internal fun HomePage(
     homeScrollState: ScrollState = LocalDesktopAppUiOverrides.current.homeScrollState ?: rememberScrollState(),
     dock: @Composable (Boolean) -> Unit = {},
 ) {
-    val browse = actions.onBrowseGfVpn
+    val browse = actions.onBrowseGfVpn.takeIf {
+        model.controls.manualEngineId == DesktopEngineOption.GFVPN.name &&
+            model.powerAction() == DesktopPowerAction.START
+    }
     var askCatalog by remember(browse != null) { mutableStateOf(false) }
     val russian = LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)
     if (browse != null && askCatalog) {
@@ -93,7 +96,9 @@ internal fun HomePage(
             },
         )
     }
-    val onConnectAttempt = actions.onConnect
+    val onConnectAttempt = {
+        if (browse != null) askCatalog = true else actions.onConnect()
+    }
     val profileError = model.profileError
     val connection = model.session.connection
     val connectionSnapshot = connection.snapshot
