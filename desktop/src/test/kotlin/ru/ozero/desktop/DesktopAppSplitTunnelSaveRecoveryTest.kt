@@ -5,8 +5,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotSelected
-import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.onAllNodesWithText
@@ -30,7 +30,6 @@ import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.settings.DESKTOP_SPLIT_TUNNEL_SCROLL_TAG
 import ru.ozero.desktop.settings.DesktopUserPreferences
-import ru.ozero.shared.routingui.SplitTunnelContentTags
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopAppSplitTunnelSaveRecoveryTest {
@@ -64,8 +63,7 @@ class DesktopAppSplitTunnelSaveRecoveryTest {
         )
         val settingsFile = DesktopPaths.current.preferences()
         val displacedSettingsFile = settingsFile.resolveSibling("${settingsFile.fileName}.saved")
-        val allModeTag = SplitTunnelContentTags.MODE_SEGMENT_PREFIX + "all"
-        val bypassLanTag = SplitTunnelContentTags.MODE_SEGMENT_PREFIX + "bypass_lan"
+        val bypassLanTag = "split_tunnel_bypass_lan"
 
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
@@ -74,7 +72,7 @@ class DesktopAppSplitTunnelSaveRecoveryTest {
                 setContent { fixture.Content(splitTunnelScrollState = splitTunnelScroll) }
                 settle()
                 openSplitTunnel()
-                onNodeWithTag(allModeTag).assertIsSelected()
+                onNodeWithTag(bypassLanTag).assertIsOff()
 
                 Files.move(settingsFile, displacedSettingsFile)
                 try {
@@ -85,8 +83,7 @@ class DesktopAppSplitTunnelSaveRecoveryTest {
                     val saveError = onNodeWithText("Не удалось сохранить режим раздельного туннелирования.")
                     scrollToTarget(splitTunnelScroll, DESKTOP_SPLIT_TUNNEL_SCROLL_TAG, saveError)
                     saveError.assertIsDisplayed()
-                    onNodeWithTag(allModeTag).assertIsSelected()
-                    onNodeWithTag(bypassLanTag).assertIsNotSelected()
+                    onNodeWithTag(bypassLanTag).assertIsOff()
                     assertEquals(
                         DesktopSplitTunnelMode.ALL,
                         DesktopPreferencesStore(displacedSettingsFile).load().splitTunnelMode,
@@ -99,7 +96,7 @@ class DesktopAppSplitTunnelSaveRecoveryTest {
                     scrollToTarget(splitTunnelScroll, DESKTOP_SPLIT_TUNNEL_SCROLL_TAG, bypassLanOption)
                     bypassLanOption.performClick()
                     settle()
-                    onNodeWithTag(bypassLanTag).assertIsSelected()
+                    onNodeWithTag(bypassLanTag).assertIsOn()
                     assertEquals(
                         0,
                         onAllNodesWithText("Не удалось сохранить режим раздельного туннелирования.")
@@ -123,7 +120,7 @@ class DesktopAppSplitTunnelSaveRecoveryTest {
                 setContent { fixture.Content(splitTunnelScrollState = splitTunnelScroll) }
                 settle()
                 openSplitTunnel()
-                onNodeWithTag(bypassLanTag).assertIsSelected()
+                onNodeWithTag(bypassLanTag).assertIsOn()
                 assertEquals(DesktopSplitTunnelMode.BYPASS_LAN, preferencesStore.load().splitTunnelMode)
             }
         }

@@ -1,9 +1,8 @@
 package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertIsNotSelected
-import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -21,7 +20,6 @@ import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.settings.DesktopUserPreferences
-import ru.ozero.shared.routingui.SplitTunnelContentTags
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopAppSplitTunnelPreferenceTest {
@@ -60,17 +58,12 @@ class DesktopAppSplitTunnelPreferenceTest {
                 setContent { fixture.Content() }
                 settle()
                 openSplitTunnel()
-                onNodeWithTag(SplitTunnelContentTags.MODE_SEGMENT_PREFIX + "all").assertIsSelected()
-                onNodeWithTag(SplitTunnelContentTags.MODE_SEGMENT_PREFIX + "bypass_lan").performClick()
+                onNodeWithTag("split_tunnel_bypass_lan").assertIsOff()
+                onNodeWithTag("split_tunnel_bypass_lan").performClick()
                 settle()
 
-                onNodeWithTag(SplitTunnelContentTags.MODE_SEGMENT_PREFIX + "bypass_lan").assertIsSelected()
-                onNodeWithTag(SplitTunnelContentTags.MODE_SEGMENT_PREFIX + "all").assertIsNotSelected()
+                onNodeWithTag("split_tunnel_bypass_lan").assertIsOn()
                 assertEquals(DesktopSplitTunnelMode.BYPASS_LAN, preferencesStore.load().splitTunnelMode)
-                onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertTextEquals(
-                    "Локальные и специальные адреса обходят туннель. " +
-                        "Для остальных действуют правила и маршрут по умолчанию.",
-                )
             }
         }
 
@@ -81,12 +74,7 @@ class DesktopAppSplitTunnelPreferenceTest {
                 settle()
                 openSplitTunnel()
 
-                onNodeWithTag(SplitTunnelContentTags.MODE_SEGMENT_PREFIX + "bypass_lan").assertIsSelected()
-                onNodeWithTag(SplitTunnelContentTags.MODE_SEGMENT_PREFIX + "all").assertIsNotSelected()
-                onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertTextEquals(
-                    "Локальные и специальные адреса обходят туннель. " +
-                        "Для остальных действуют правила и маршрут по умолчанию.",
-                )
+                onNodeWithTag("split_tunnel_bypass_lan").assertIsOn()
             }
         }
     }

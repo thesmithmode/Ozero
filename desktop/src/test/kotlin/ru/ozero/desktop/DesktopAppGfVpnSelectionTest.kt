@@ -88,7 +88,7 @@ class DesktopAppGfVpnSelectionTest {
                     val autoTag = DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "auto"
                     val choiceTag = DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + node.key
                     if (pass == 0) {
-                        scrollGfVpnToKey("fastest")
+                        scrollGfVpnToKey("gfvpn-overview")
                         onNodeWithTag(autoTag).assertIsSelected()
                     }
                     if (country == null) {
