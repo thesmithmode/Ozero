@@ -211,7 +211,7 @@ class UrnetworkAuthRecoveryMatrixTest {
     @Test
     fun `invalid client replies never publish a session or surface server details`() {
         val responses = listOf(
-            null to "URnetwork client authentication returned no response",
+            null to "URnetwork auth: action=client category=invalid_response",
             """{"error":{"detail":"private"}}""" to "URnetwork auth: action=client category=rejected",
             """{"by_client_jwt":" "}""" to "URnetwork client authentication returned no credential",
         )
@@ -311,6 +311,70 @@ class UrnetworkAuthRecoveryMatrixTest {
         assertEquals(listOf("wallet"), native.byJwts)
         assertEquals(1, native.loginArgs.size)
         verifyProof(native.loginArgs.single().getJSONObject("wallet_auth"), 2)
+    }
+
+    @Test
+    fun `client auth timeout ignores a late credential and allows a fresh request`() {
+        val native = FakeNative(loginResult = LOGIN)
+        var staleCallback: AuthCallback? = null
+        var staleToken: Pointer? = null
+        val api = object : UrnetworkNativeApi by native.api {
+            override fun urnet_api_auth_network_client(
+                api: Long,
+                argsJson: String,
+                callback: AuthCallback,
+                userData: Pointer?,
+            ) {
+                if (staleCallback == null) {
+                    staleCallback = callback
+                    staleToken = checkNotNull(userData)
+                    return
+                }
+                assertSame(staleCallback, callback)
+                assertNotEquals(staleToken, userData)
+                callback.invoke(staleToken, """{"by_client_jwt":"stale"}""", null)
+                callback.invoke(userData, """{"by_client_jwt":"fresh"}""", null)
+            }
+        }
+        val failure = assertThrows(IllegalStateException::class.java) {
+            UrnetworkDesktopAuthBootstrapper(api, storage, "1.0", authTimeoutMillis = 10).bootstrap(true)
+        }
+        assertEquals("URnetwork auth: action=client category=timeout", failure.message)
+        assertTrue(native.createArgs.isEmpty())
+        assertReleased(native)
+        assertEquals("fresh", start(api).config.clientJwtForRuntime())
+    }
+
+    @Test
+    fun `interrupting pending client auth releases its owners and ignores its late callback`() {
+        val native = FakeNative(loginResult = LOGIN)
+        val entered = CountDownLatch(1)
+        val pending = AtomicReference<() -> Unit>()
+        val failure = AtomicReference<Throwable>()
+        val api = object : UrnetworkNativeApi by native.api {
+            override fun urnet_api_auth_network_client(
+                api: Long,
+                argsJson: String,
+                callback: AuthCallback,
+                userData: Pointer?,
+            ) {
+                pending.set { callback.invoke(userData, """{"by_client_jwt":"late"}""", null) }
+                entered.countDown()
+            }
+        }
+        val worker = thread(isDaemon = true) { runCatching { start(api) }.onFailure(failure::set) }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+        } finally {
+            worker.interrupt()
+            worker.join(5_000)
+            pending.get()?.invoke()
+        }
+        assertFalse(worker.isAlive)
+        assertTrue(failure.get() is InterruptedException)
+        assertTrue(native.createArgs.isEmpty())
+        assertReleased(native)
+        assertEquals("client-jwt", start(FakeNative(loginResult = LOGIN).api).config.clientJwtForRuntime())
     }
 
     @Test

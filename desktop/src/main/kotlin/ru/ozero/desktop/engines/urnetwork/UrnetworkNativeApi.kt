@@ -38,7 +38,7 @@ internal interface UrnetworkNativeApi : Library {
     fun urnet_api_auth_login(api: Long, argsJson: String, callback: AuthCallback, userData: Pointer?)
     fun urnet_api_network_create(api: Long, argsJson: String, callback: AuthCallback, userData: Pointer?)
     fun urnet_api_set_by_jwt(api: Long, byJwt: String)
-    fun urnet_api_auth_network_client_sync(api: Long, argsJson: String, error: PointerByReference): Pointer?
+    fun urnet_api_auth_network_client(api: Long, argsJson: String, callback: AuthCallback, userData: Pointer?)
     fun urnet_new_device_local_with_defaults(
         space: Long,
         clientJwt: String,

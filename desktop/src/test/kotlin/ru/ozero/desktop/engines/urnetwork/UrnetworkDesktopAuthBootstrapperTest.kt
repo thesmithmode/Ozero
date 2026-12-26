@@ -110,9 +110,9 @@ class UrnetworkDesktopAuthBootstrapperTest {
                     byJwts += args[1] as String
                     null
                 }
-                "urnet_api_auth_network_client_sync" -> {
-                    if (clientError != null) (args[2] as com.sun.jna.ptr.PointerByReference).value = text(clientError)
-                    clientResult?.let(::text)
+                "urnet_api_auth_network_client" -> {
+                    (args[2] as UrnetworkNativeApi.AuthCallback).invoke(args[3] as Pointer?, clientResult, clientError)
+                    null
                 }
                 "urnet_new_id" -> text("instance-1")
                 "urnet_release" -> {

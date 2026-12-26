@@ -20,7 +20,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONObject
-import com.sun.jna.ptr.PointerByReference
 import ru.ozero.desktop.settings.DesktopPrivateFiles
 import ru.ozero.desktop.settings.setOwnerOnlyAcl
 
@@ -219,23 +218,17 @@ internal class UrnetworkDesktopAuthBootstrapper(
     }
 
     private fun acquireClientJwt(api: Long): String {
-        val error = PointerByReference()
-        val responsePointer = nativeApi.urnet_api_auth_network_client_sync(
-            api,
-            JSONObject()
-                .put("description", DEVICE_DESCRIPTION)
-                .put("device_spec", DEVICE_SPEC)
-                .toString(),
-            error,
-        )
-        val errorMessage = UrnetworkNativeLibrary.takeString(nativeApi, error.value)
-        if (errorMessage != null) {
-            throw IllegalStateException(
-                classifyUrnetworkAuthFailure(UrnetworkAuthAction.CLIENT, errorMessage).safeMessage(),
+        val response = callAuth(UrnetworkAuthAction.CLIENT) { callback, context ->
+            nativeApi.urnet_api_auth_network_client(
+                api,
+                JSONObject()
+                    .put("description", DEVICE_DESCRIPTION)
+                    .put("device_spec", DEVICE_SPEC)
+                    .toString(),
+                callback,
+                context,
             )
         }
-        val response = UrnetworkNativeLibrary.takeString(nativeApi, responsePointer)
-            ?: throw IllegalStateException("URnetwork client authentication returned no response")
         return parseClientCredential(response)
     }
 
