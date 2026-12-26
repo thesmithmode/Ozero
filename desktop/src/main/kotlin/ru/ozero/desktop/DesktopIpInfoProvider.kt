@@ -51,8 +51,11 @@ internal class DesktopIpInfoProvider(
                     null
                 }
             }
-            if (info != null) Result.success(info)
-            else Result.failure(lastFailure.get() ?: IOException("No IP information endpoint succeeded"))
+            if (info != null) {
+                Result.success(info)
+            } else {
+                Result.failure(lastFailure.get() ?: IOException("No IP information endpoint succeeded"))
+            }
         }
     } ?: Result.failure(IOException("IP information lookup timed out"))
 
