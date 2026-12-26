@@ -98,6 +98,32 @@ class InstalledWindowIconEvidenceTest(unittest.TestCase):
         self.assertFalse(icon["check_net_wm_icon"](data + [3]))
         self.assertIsNone(icon["net_wm_icon_frames"]([64, 64, 0xff102539]))
 
+    def test_artwork_diagnostic_reports_existing_criteria(self):
+        frames = icon["net_wm_icon_frames"](record(24, artwork(24)))
+        self.assertEqual(
+            ["OZERO_MINT_EWMH_ICON_FRAME width=24 height=24 area=576 "
+             "dark=529 white=47 left=16 right=16 lower=15 reason=ok"],
+            icon["ozero_icon_diagnostic_lines"](frames),
+        )
+        self.assertEqual(1, len(icon["ozero_icon_matches"](frames)))
+
+    def test_solid_icon_diagnostic_reports_failed_criteria(self):
+        frames = icon["net_wm_icon_frames"](record(24, [0xff102539] * 576))
+        self.assertEqual(
+            ["OZERO_MINT_EWMH_ICON_FRAME width=24 height=24 area=576 "
+             "dark=576 white=0 left=0 right=0 lower=0 reason=white,left,right,lower"],
+            icon["ozero_icon_diagnostic_lines"](frames),
+        )
+        self.assertEqual([], icon["ozero_icon_matches"](frames))
+
+    def test_damaged_icon_diagnostic_never_reports_partial_pixels(self):
+        frames = icon["net_wm_icon_frames"](record(24, artwork(24)) + [3])
+        self.assertEqual(
+            ["OZERO_MINT_EWMH_ICON_FRAME reason=invalid_property"],
+            icon["ozero_icon_diagnostic_lines"](frames),
+        )
+        self.assertEqual([], icon["ozero_icon_matches"](frames))
+
     def test_malformed_or_truncated_property_fails_closed(self):
         self.assertEqual([], icon["ozero_net_wm_icons"]([64, 64, 0xff102539]))
         self.assertEqual([], icon["ozero_net_wm_icons"]([0, 64]))

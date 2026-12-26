@@ -105,10 +105,10 @@ def check_net_wm_icon(data):
     return has_contrasting_icon(net_wm_icon_frames(data))
 
 
-def ozero_icon_metrics(pixels, width, height):
-    """Return aggregate artwork evidence; never return pixels or display contents."""
-    if width != height or width < 24 or len(pixels) != width * height:
-        return None
+def ozero_icon_diagnostic(pixels, width, height):
+    """Return aggregate counts and failed criteria, never pixel values."""
+    if width <= 0 or height <= 0:
+        return (0, 0, 0, 0, 0), ["dimensions"]
     dark = white = left = right = lower = 0
     for index, pixel in enumerate(pixels):
         if pixel >> 24 < 240:
@@ -124,11 +124,41 @@ def ozero_icon_metrics(pixels, width, height):
             if height * 68 <= y * 100 < height * 90:
                 lower += 1
     area = width * height
-    if dark * 100 < area * 12 or white * 100 < area * 3:
-        return None
-    if min(left, right, lower) < max(2, area // 400):
-        return None
-    return dark, white, left, right, lower
+    failures = []
+    if width != height or width < 24 or len(pixels) != area:
+        failures.append("dimensions")
+    if dark * 100 < area * 12:
+        failures.append("dark")
+    if white * 100 < area * 3:
+        failures.append("white")
+    threshold = max(2, area // 400)
+    for name, count in (("left", left), ("right", right), ("lower", lower)):
+        if count < threshold:
+            failures.append(name)
+    return (dark, white, left, right, lower), failures
+
+
+def ozero_icon_metrics(pixels, width, height):
+    """Return aggregate artwork evidence; never return pixels or display contents."""
+    metrics, failures = ozero_icon_diagnostic(pixels, width, height)
+    return None if failures else metrics
+
+
+def ozero_icon_diagnostic_lines(frames):
+    if frames is None:
+        return ["OZERO_MINT_EWMH_ICON_FRAME reason=invalid_property"]
+    if not frames:
+        return ["OZERO_MINT_EWMH_ICON_FRAME reason=empty_property"]
+    lines = []
+    for width, height, pixels in frames:
+        metrics, failures = ozero_icon_diagnostic(pixels, width, height)
+        dark, white, left, right, lower = metrics
+        lines.append(
+            f"OZERO_MINT_EWMH_ICON_FRAME width={width} height={height} area={width * height} "
+            f"dark={dark} white={white} left={left} right={right} lower={lower} "
+            f"reason={','.join(failures) if failures else 'ok'}"
+        )
+    return lines
 
 
 def ozero_icon_matches(frames):
@@ -301,6 +331,8 @@ def verify_window_icon(window_id, expected_pid):
             safe_sizes = ",".join(f"{width}x{height}" for width, height in observed[:16]) or "none"
             print("OZERO_MINT_EWMH_ICON_DIAG entries=" + str(len(dimensions or [])) +
                   " sizes=" + safe_sizes + " artwork_sizes=" + str(len(sizes)), flush=True)
+            for line in ozero_icon_diagnostic_lines(frames):
+                print(line, flush=True)
             assert len(sizes) >= 2 and sizes[-1] >= 64, "Missing Ozero artwork at multiple sizes"
             largest = max(matches, key=lambda entry: entry[0])
             area = largest[0] * largest[0]

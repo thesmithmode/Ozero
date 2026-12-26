@@ -25,7 +25,11 @@ class DesktopShutdownContractTest(unittest.TestCase):
         main = MAIN_FILE.read_text(encoding="utf-8")
         controller = CONTROLLER_FILE.read_text(encoding="utf-8")
         self.assertIn("state.value = DesktopShutdownUiState.FAILED", controller)
-        self.assertIn("shutdown::requestShutdown, shutdown::leaveWithLeaseWarning", main)
+        self.assertRegex(
+            main,
+            r"DesktopShutdownDialog\(\s*shutdownState\.value\s*,\s*"
+            r"shutdown::requestShutdown\s*,\s*shutdown::leaveWithLeaseWarning\s*,?\s*\)",
+        )
         self.assertIn("executor.shutdownNow()", controller)
         self.assertIn('Text("Останавливаю подключения")', main)
         self.assertIn('Text("Повторить остановку")', main)
