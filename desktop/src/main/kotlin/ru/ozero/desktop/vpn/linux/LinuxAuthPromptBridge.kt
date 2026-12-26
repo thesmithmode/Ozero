@@ -9,20 +9,63 @@ internal object LinuxAuthPromptBridge {
     var prompt: ((LinuxAuthPrompt?) -> Unit)? = null
     private var active: LinuxAuthPrompt? = null
 
-    @Synchronized
+    private val pending = ArrayDeque<() -> Unit>()
+    private var delivering = false
+
     fun show(request: LinuxAuthPrompt) {
-        active?.dismiss()
-        active = request
-        val handler = prompt
-        if (handler == null) request.cancel() else handler(request)
+        val shouldDeliver = synchronized(this) {
+            if (active === request) return
+            val previous = active
+            active = request
+            val handler = prompt
+            enqueue {
+                runCatching { previous?.cancel() }
+                if (handler == null) {
+                    request.cancel()
+                } else {
+                    try {
+                        handler(request)
+                    } catch (_: Throwable) {
+                        request.cancel()
+                    }
+                }
+            }
+        }
+        if (shouldDeliver) deliverPending()
     }
 
-    @Synchronized
     fun dismiss(request: LinuxAuthPrompt?) {
-        if (request == null || active !== request) return
-        request.dismiss()
-        active = null
-        prompt?.invoke(null)
+        val shouldDeliver = synchronized(this) {
+            if (request == null || active !== request) return
+            request.dismiss()
+            active = null
+            val handler = prompt
+            enqueue { handler?.invoke(null) }
+        }
+        if (shouldDeliver) deliverPending()
+    }
+
+    // Called under the monitor; callbacks are drained in order without holding it.
+    private fun enqueue(action: () -> Unit): Boolean {
+        pending.addLast(action)
+        if (delivering) return false
+        delivering = true
+        return true
+    }
+
+    private fun deliverPending() {
+        while (true) {
+            val action = synchronized(this) {
+                if (pending.isEmpty()) {
+                    delivering = false
+                    null
+                } else {
+                    pending.removeFirst()
+                }
+            } ?: break
+            // Delivery may be drained by a different caller; failures must not escape to it.
+            runCatching { action() }
+        }
     }
 }
 
