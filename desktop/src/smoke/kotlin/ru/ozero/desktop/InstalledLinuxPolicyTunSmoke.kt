@@ -68,6 +68,7 @@ internal object InstalledLinuxPolicyTunSmoke {
             dependencies,
             physicalDefault = System.getenv("OZERO_INSTALLED_POLICY_GROUPS") == "1" ||
                 System.getenv("OZERO_INSTALLED_POLICY_GFVPN_SECONDARY") == "1" ||
+                System.getenv("OZERO_INSTALLED_POLICY_BYEDPI") == "1" ||
                 fptn,
             fptn = fptn,
         )
@@ -133,6 +134,10 @@ internal object InstalledLinuxPolicyTunSmoke {
     }
 
     fun exercise(dependencies: RunDependencies) {
+        if (System.getenv("OZERO_INSTALLED_POLICY_BYEDPI") == "1") {
+            InstalledLinuxByeDpiPolicySmoke.exercise(dependencies)
+            return
+        }
         if (System.getenv("OZERO_INSTALLED_POLICY_FPTN") == "1") {
             InstalledLinuxFptnPolicySmoke.exercise(dependencies)
             return
@@ -232,6 +237,7 @@ internal object InstalledLinuxPolicyTunSmoke {
         println("OZERO_POLICY_IPV6_REQUEST_STARTED")
         check(request(IPV6, SERVICE_PORT) == "policy-ipv6")
         println("OZERO_POLICY_IPV6_OK")
+        awaitInstalledHttpsProbe("OZERO_INSTALLED_SINGBOX_HTTPS_LAB", "singbox-https-control", "sing-box")
         println("OZERO_POLICY_DOMAIN_REQUEST_STARTED")
         check(request(fakeIp, SERVICE_PORT) == "policy-domain")
         println("OZERO_POLICY_DOMAIN_OK")
