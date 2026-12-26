@@ -11,9 +11,11 @@ import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -137,6 +139,7 @@ class DesktopSettingsScreenStateMatrixTest {
         labels.forEach { (nextState, label) ->
             runOnIdle { state = nextState }
             waitForIdle()
+            onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasTestTag("urnetwork_runtime_card"))
             onNodeWithText("Сеанс: $label").assertIsDisplayed()
             val failureText = onNodeWithText("Ошибка. Подробности смотрите в журнале.")
             if (nextState == UrnetworkDesktopConnection.State.FAILED) {
@@ -146,6 +149,7 @@ class DesktopSettingsScreenStateMatrixTest {
             }
             onNodeWithText("private runtime detail").assertDoesNotExist()
         }
+        onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasTestTag("urnetwork_terms_card"))
         onNodeWithText("Условия подтверждены.").assertIsDisplayed()
         onNodeWithText("Просмотреть и принять").assertDoesNotExist()
     }

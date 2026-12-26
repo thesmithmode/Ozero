@@ -6,9 +6,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -73,6 +76,7 @@ class DesktopSessionContentTest {
                 }
             }
         }
+        onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasTestTag("urnetwork_runtime_card"))
         onNodeWithText("Сеанс: Проверка подключения…").assertIsDisplayed()
         runOnIdle {
             state = UrnetworkDesktopConnection.State.VERIFIED

@@ -42,6 +42,7 @@ internal object DesktopStrings {
             val value = it[languageTag] ?: it.getValue("en")
             return if (args.isEmpty()) value else String.format(Locale.forLanguageTag(languageTag), value, *args)
         }
+        desktopUrnetworkLabels[name]?.let { labels -> return labels[languageTag] ?: labels.getValue("en") }
         routingRegionLabels[name]?.let { labels -> return labels[languageTag] ?: labels.getValue("en") }
         val raw = qualifiers(languageTag).firstNotNullOfOrNull { table(it)[name] }
             ?: error("Android string resource is missing: $name")

@@ -14,6 +14,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
@@ -180,6 +181,7 @@ class UrnetworkDesktopSettingsScreenTest {
         }
 
         onNodeWithText("URnetwork").assertDoesNotExist()
+        onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasTestTag("urnetwork_runtime_card"))
         onNodeWithText("Встроенный runtime доступен на Windows и Linux x64.").assertExists()
         onNodeWithText("Сеанс: подключён, сквозной трафик не подтверждён")
             .assertExists()
@@ -187,6 +189,33 @@ class UrnetworkDesktopSettingsScreenTest {
             "Предоставление трафика и история пока недоступны."
         onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasText(limitation))
         onNodeWithText(limitation).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `IP check remains disabled until terms are accepted`() = runComposeUiTest {
+        val opened = mutableListOf<String>()
+        val handler = object : UriHandler {
+            override fun openUri(uri: String) { opened += uri }
+        }
+        setContent {
+            CompositionLocalProvider(LocalUriHandler provides handler) {
+                OzeroDesktopTheme {
+                    Box(Modifier.size(460.dp, 760.dp)) {
+                        UrnetworkDesktopSettingsScreen(
+                            termsAccepted = false,
+                            runtimeSupported = true,
+                            connection = UrnetworkDesktopConnection.Snapshot(
+                                UrnetworkDesktopConnection.State.STOPPED, null,
+                            ),
+                            onAcceptTerms = { false },
+                        )
+                    }
+                }
+            }
+        }
+        onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasTestTag("urnetwork_check_ip"))
+        onNodeWithTag("urnetwork_check_ip").assertIsNotEnabled()
+        runOnIdle { assertEquals(emptyList<String>(), opened) }
     }
 
     @Test
@@ -233,7 +262,7 @@ class UrnetworkDesktopSettingsScreenTest {
             assertEquals(listOf("https://ur.io/ip"), opened)
             connection = UrnetworkDesktopConnection.State.STOPPED
         }
-        scroll.performScrollToNode(hasText("Подключитесь к URnetwork, чтобы получить данные."))
+        scroll.performScrollToNode(hasText("Нет данных"))
         onNodeWithTag("urnetwork_shared_traffic_value").assertDoesNotExist()
     }
 

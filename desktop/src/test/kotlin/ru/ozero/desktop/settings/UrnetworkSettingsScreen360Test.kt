@@ -2,8 +2,10 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -27,12 +29,14 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.app.ui.UrnetworkLocationsComparisonFixture
 import ru.ozero.app.ui.UrnetworkSettingsComparisonFixture
+import ru.ozero.desktop.DesktopHeader
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationChoice
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationItem
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopPerformanceSettings
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopServices
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopSharedTraffic
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopWindow
 import ru.ozero.desktop.engines.urnetwork.UrnetworkServiceLoad
 import ru.ozero.desktop.saveComparisonScreenshot
@@ -80,7 +84,10 @@ class UrnetworkSettingsScreen360Test {
                         connection = UrnetworkDesktopConnection.Snapshot(
                             UrnetworkDesktopConnection.State.STOPPED, null,
                         ),
-                        onAcceptTerms = { accepted++; true },
+                        onAcceptTerms = {
+                            accepted++
+                            true
+                        },
                     )
                 }
             }
@@ -101,47 +108,57 @@ class UrnetworkSettingsScreen360Test {
         var query by mutableStateOf("")
         var selection by mutableStateOf<UrnetworkDesktopLocationChoice?>(null)
         var performance by mutableStateOf(UrnetworkDesktopPerformanceSettings())
+        var locationsLoaded by mutableStateOf(false)
         val location = UrnetworkDesktopLocationChoice(
             "11111111-1111-4111-8111-111111111111", "Germany", "country", "DE",
         )
         setContent {
-            OzeroDesktopTheme {
-                // Repaint the gaps between cards when the connected list removes the offline row.
-                Box(
-                    Modifier.size(360.dp, 720.dp)
-                        .background(MaterialTheme.colorScheme.background)
-                        .testTag("ur_screen_360"),
-                ) {
-                    UrnetworkDesktopSettingsScreen(
-                        termsAccepted = true,
-                        runtimeSupported = true,
-                        connection = UrnetworkDesktopConnection.Snapshot(
-                            if (connected) {
-                                UrnetworkDesktopConnection.State.VERIFIED
-                            } else {
-                                UrnetworkDesktopConnection.State.STOPPED
-                            },
-                            null,
-                        ),
-                        onAcceptTerms = { false },
-                        performance = performance,
-                        onPerformanceChange = {
-                            performance = it
-                            true
-                        },
-                        services = UrnetworkDesktopServices(
-                            selectedLocation = null,
-                            locations = listOf(UrnetworkDesktopLocationItem(location, 15)),
-                            locationLoad = UrnetworkServiceLoad.READY,
-                        ),
-                        selectedLocation = selection,
-                        locationQuery = query,
-                        onLocationQueryChange = { query = it },
-                        onLocationChange = {
-                            selection = it
-                            true
-                        },
-                    )
+            CompositionLocalProvider(LocalDesktopLanguageTag provides "en") {
+                OzeroDesktopTheme {
+                    Box(
+                        Modifier.size(360.dp, 720.dp)
+                            .background(MaterialTheme.colorScheme.background)
+                            .testTag("ur_screen_360"),
+                    ) {
+                        Column {
+                            DesktopHeader("URnetwork") {}
+                            UrnetworkDesktopSettingsScreen(
+                                modifier = Modifier.weight(1f),
+                                termsAccepted = true,
+                                runtimeSupported = true,
+                                connection = UrnetworkDesktopConnection.Snapshot(
+                                    if (connected) UrnetworkDesktopConnection.State.CONNECTED
+                                    else UrnetworkDesktopConnection.State.STOPPED,
+                                    null,
+                                ),
+                                onAcceptTerms = { false },
+                                performance = performance,
+                                onPerformanceChange = {
+                                    performance = it
+                                    true
+                                },
+                                services = UrnetworkDesktopServices(
+                                    selectedLocation = null,
+                                    locations = if (locationsLoaded) {
+                                        listOf(UrnetworkDesktopLocationItem(location, 15))
+                                    } else {
+                                        emptyList()
+                                    },
+                                    locationLoad = UrnetworkServiceLoad.READY,
+                                    balanceLoad = UrnetworkServiceLoad.READY,
+                                    sharedTraffic = UrnetworkDesktopSharedTraffic(0, false),
+                                    sharedTrafficLoad = UrnetworkServiceLoad.READY,
+                                ),
+                                selectedLocation = selection,
+                                locationQuery = query,
+                                onLocationQueryChange = { query = it },
+                                onLocationChange = {
+                                    selection = it
+                                    true
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -150,7 +167,7 @@ class UrnetworkSettingsScreen360Test {
         assertEquals(360.dp, bounds.right - bounds.left)
         assertEquals(720.dp, bounds.bottom - bounds.top)
         val scroll = onNodeWithTag("urnetwork_desktop_settings")
-        val title = onNodeWithText(DesktopStrings.get("urnetwork_balance_title", "ru"))
+        val title = onNodeWithText(DesktopStrings.get("urnetwork_balance_title", "en"))
         fun showFirstCard() {
             scroll.performScrollToIndex(0)
             waitForIdle()
@@ -160,8 +177,8 @@ class UrnetworkSettingsScreen360Test {
         }
         showFirstCard()
         val titleTop = title.getUnclippedBoundsInRoot().top
-        onNodeWithText(DesktopStrings.get("urnetwork_balance_empty", "ru")).assertIsDisplayed()
-        val connectFirst = onNodeWithText(DesktopStrings.get("urnetwork_location_connect_first", "ru"))
+        onNodeWithText(DesktopStrings.get("urnetwork_balance_empty", "en")).assertIsDisplayed()
+        val connectFirst = onNodeWithText(DesktopStrings.get("urnetwork_location_connect_first", "en"))
         connectFirst.assertIsDisplayed()
         saveComparisonScreenshot(viewport, "urnetwork-offline-360.png")
         scroll.performScrollToNode(hasTestTag("urnetwork-mode-quality"))
@@ -170,12 +187,16 @@ class UrnetworkSettingsScreen360Test {
         runOnIdle { assertEquals(UrnetworkDesktopWindow.QUALITY, performance.window) }
         scroll.performScrollToNode(hasTestTag("urnetwork_check_ip"))
         onNodeWithTag("urnetwork_check_ip").performScrollTo().assertIsDisplayed()
-        runOnIdle { connected = true }
+        runOnIdle {
+            performance = UrnetworkDesktopPerformanceSettings()
+            connected = true
+        }
         showFirstCard()
         assertEquals(titleTop, title.getUnclippedBoundsInRoot().top)
-        onNodeWithText("Загрузка баланса…").assertIsDisplayed()
+        onNodeWithText(DesktopStrings.get("urnetwork_balance_empty", "en")).assertIsDisplayed()
         connectFirst.assertDoesNotExist()
         saveComparisonScreenshot(viewport, "urnetwork-ready-360.png")
+        runOnIdle { locationsLoaded = true }
         scroll.performScrollToNode(hasTestTag("urnetwork-location-search"))
         onNodeWithTag("urnetwork-location-search").assertIsDisplayed().performTextInput("Germany")
         runOnIdle { assertEquals("Germany", query) }

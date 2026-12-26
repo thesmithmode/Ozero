@@ -45,7 +45,7 @@ import ru.ozero.engineurnetwork.UrnetworkProvideNetworkMode
 import ru.ozero.engineurnetwork.UrnetworkWindowType
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class, qualifiers = "w360dp-h800dp-mdpi")
+@Config(sdk = [34], application = Application::class, qualifiers = "en-w360dp-h800dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class UrnetworkSettingsScreen360Test {
     @get:Rule val rule = createComposeRule()
@@ -91,7 +91,7 @@ class UrnetworkSettingsScreen360Test {
         every { settings.insufficientBalance } returns MutableStateFlow(false)
         every { settings.windowType } returns MutableStateFlow(UrnetworkWindowType.AUTO)
         every { settings.fixedIpSize } returns MutableStateFlow(false)
-        every { settings.allowDirect } returns MutableStateFlow(true)
+        every { settings.allowDirect } returns MutableStateFlow(false)
         every { settings.provideNetworkMode } returns MutableStateFlow(UrnetworkProvideNetworkMode.WIFI)
         every { settings.balanceState } returns MutableStateFlow(UrnetworkBalanceState.INITIAL)
         every { settings.sharedTrafficBytes } returns MutableStateFlow(0L)

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -17,6 +18,7 @@ import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +66,12 @@ internal fun UrnetworkDesktopSettingsScreen(
 ) {
     var showTerms by remember { mutableStateOf(false) }
     var locationSaveError by remember { mutableStateOf<String?>(null) }
+    var previousTerms by remember { mutableStateOf(termsAccepted) }
+    val listState = rememberLazyListState()
+    LaunchedEffect(termsAccepted) {
+        if (termsAccepted && !previousTerms) listState.scrollToItem(0)
+        previousTerms = termsAccepted
+    }
     val connected = connection.state in setOf(
         UrnetworkDesktopConnection.State.CONNECTED, UrnetworkDesktopConnection.State.VERIFIED,
     )
@@ -74,12 +82,29 @@ internal fun UrnetworkDesktopSettingsScreen(
         locationSaveError = if (onLocationChange(it)) null else it?.id ?: "auto"
     }
 
+    val needsRuntimeAttention = !runtimeSupported || connection.failure != null ||
+        connection.state == UrnetworkDesktopConnection.State.FAILED
     LazyColumn(
         modifier = modifier.fillMaxWidth().testTag("urnetwork_desktop_settings"),
+        state = listState,
         contentPadding = PaddingValues(16.dp),
     ) {
+        if (!termsAccepted) {
+            item("terms") {
+                Box(Modifier.padding(bottom = 12.dp).testTag("urnetwork_terms_card")) {
+                    UrnetworkTermsCard(false) { showTerms = true }
+                }
+            }
+        }
+        if (needsRuntimeAttention) {
+            item("runtime") {
+                Box(Modifier.padding(bottom = 12.dp).testTag("urnetwork_runtime_card")) {
+                    UrnetworkRuntimeCard(connection, runtimeSupported)
+                }
+            }
+        }
         item("balance") {
-            Box(Modifier.padding(bottom = 12.dp)) { UrnetworkDesktopBalanceCard(visibleServices, connected) }
+            Box(Modifier.padding(bottom = 12.dp)) { UrnetworkDesktopBalanceCard(visibleServices, locationAvailable) }
         }
         if (!locationAvailable) {
             item("connect-first") {
@@ -88,32 +113,17 @@ internal fun UrnetworkDesktopSettingsScreen(
                 }
             }
         }
-        item("runtime") {
-            Box(Modifier.padding(bottom = 12.dp)) { UrnetworkRuntimeCard(connection, runtimeSupported) }
-        }
-        item("terms") {
-            Box(Modifier.padding(bottom = 12.dp)) { UrnetworkTermsCard(termsAccepted) { showTerms = true } }
-        }
         item("settings") {
             UrnetworkSettingsCard(
-                traffic = { UrnetworkSharedTrafficSection(visibleServices, connected) },
+                traffic = { UrnetworkSharedTrafficSection(visibleServices, locationAvailable) },
                 mode = {
                     UrnetworkPerformanceControls(
                         performance = performance ?: UrnetworkDesktopPerformanceSettings(),
                         enabled = canChoose,
                         onChange = onPerformanceChange,
                     )
-                    Text(
-                        if (connection.state == UrnetworkDesktopConnection.State.STOPPED) {
-                            "Настройки применяются перед следующим подключением."
-                        } else {
-                            "Изменения вступят в силу после переподключения."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 },
-                checkIp = { UrnetworkCheckIpSection() },
+                checkIp = { UrnetworkCheckIpSection(enabled = termsAccepted && runtimeSupported) },
             )
         }
         item("location") {
@@ -125,6 +135,20 @@ internal fun UrnetworkDesktopSettingsScreen(
         if (visibleServices?.locationLoad == UrnetworkServiceLoad.READY) {
             items(visibleServices.locations, key = { it.location.id }) { item ->
                 UrnetworkLocationRow(item, selectedLocation, canChoose, locationSaveError == item.location.id, choose)
+            }
+        }
+        if (!needsRuntimeAttention) {
+            item("runtime") {
+                Box(Modifier.padding(top = 12.dp).testTag("urnetwork_runtime_card")) {
+                    UrnetworkRuntimeCard(connection, runtimeSupported)
+                }
+            }
+        }
+        if (termsAccepted) {
+            item("terms") {
+                Box(Modifier.padding(top = 12.dp).testTag("urnetwork_terms_card")) {
+                    UrnetworkTermsCard(true) { showTerms = true }
+                }
             }
         }
     }
@@ -150,44 +174,39 @@ private fun UrnetworkSharedTrafficSection(services: UrnetworkDesktopServices?, c
                     )
                     if (traffic.stale) {
                         Text(
-                            "Данные не обновлены. Показано последнее значение.",
+                            desktopString("ur_traffic_stale"),
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
                 }
                 !connected -> Text(
-                    "Подключитесь к URnetwork, чтобы получить данные.", style = MaterialTheme.typography.bodySmall,
+                    desktopString("ur_traffic_unavailable"), style = MaterialTheme.typography.bodySmall,
                 )
                 services?.sharedTrafficLoad == UrnetworkServiceLoad.ERROR -> Text(
-                    "Не удалось получить статистику.", style = MaterialTheme.typography.bodySmall,
+                    desktopString("ur_traffic_error"), style = MaterialTheme.typography.bodySmall,
                 )
-                else -> Text("Загружаем статистику…", style = MaterialTheme.typography.bodySmall)
+                else -> Text(desktopString("ur_traffic_loading"), style = MaterialTheme.typography.bodySmall)
             }
-            Text(
-                "Неоплаченный трафик по данным сервиса, не локальный трафик ПК. " +
-                    "Предоставление трафика и история пока недоступны.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         },
     )
 }
 
 @Composable
-private fun UrnetworkCheckIpSection() {
+private fun UrnetworkCheckIpSection(enabled: Boolean) {
     val uriHandler = LocalUriHandler.current
     var error by remember { mutableStateOf(false) }
     UrnetworkCheckIpRow(
         label = desktopString("urnetwork_check_ip"),
         onClick = { error = runCatching { uriHandler.openUri("https://ur.io/ip") }.isFailure },
         modifier = Modifier.testTag("urnetwork_check_ip"),
+        enabled = enabled,
     )
     Text(
-        "Страница показывает IP браузера; его маршрут может отличаться от маршрута URnetwork.",
+        desktopString("ur_ip_warning"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    if (error) Text("Не удалось открыть страницу.", color = MaterialTheme.colorScheme.error)
+    if (error) Text(desktopString("ur_open_failed"), color = MaterialTheme.colorScheme.error)
 }
 
 @Composable
@@ -195,29 +214,37 @@ private fun UrnetworkRuntimeCard(
     connection: UrnetworkDesktopConnection.Snapshot,
     runtimeSupported: Boolean,
 ) {
-    DesktopUrnetworkInfoCard("Состояние встроенного компонента") {
+    DesktopUrnetworkInfoCard(desktopString("ur_runtime_title")) {
         Text(
             if (runtimeSupported) {
-                "Встроенный runtime доступен на Windows и Linux x64."
+                desktopString("ur_runtime_ok")
             } else {
-                "Встроенный runtime поддерживает только Windows и Linux x64; " +
-                    "на этой системе он недоступен."
+                desktopString("ur_runtime_unsupported")
             },
         )
-        Text("Сеанс: ${connectionLabel(connection, LocalDesktopSessionStatus.current)}")
+        val session = connectionLabel(connection, LocalDesktopSessionStatus.current, LocalDesktopLanguageTag.current)
+        Text("${desktopString("ur_session")}: $session")
+        Text(desktopString("ur_traffic_explanation"), style = MaterialTheme.typography.bodySmall)
+        Text(desktopString("ur_fixed_hint"), style = MaterialTheme.typography.bodySmall)
+        val applyLabel = if (connection.state == UrnetworkDesktopConnection.State.STOPPED) {
+            "ur_apply_next"
+        } else {
+            "ur_reconnect"
+        }
+        Text(desktopString(applyLabel), style = MaterialTheme.typography.bodySmall)
         if (connection.failure != null) {
-            Text("Ошибка. Подробности смотрите в журнале.", color = MaterialTheme.colorScheme.error)
+            Text(desktopString("ur_runtime_failed"), color = MaterialTheme.colorScheme.error)
         }
     }
 }
 
 @Composable
 private fun UrnetworkTermsCard(termsAccepted: Boolean, onReview: () -> Unit) {
-    DesktopUrnetworkInfoCard("Условия сервиса") {
-        Text(if (termsAccepted) "Условия подтверждены." else "Условия ещё не подтверждены.")
+    DesktopUrnetworkInfoCard(desktopString("ur_terms_title")) {
+        Text(if (termsAccepted) desktopString("ur_terms_accepted") else desktopString("ur_terms_missing"))
         if (!termsAccepted) {
             Button(onClick = onReview, modifier = Modifier.testTag("urnetwork_review_terms")) {
-                Text("Просмотреть и принять")
+                Text(desktopString("ur_terms_review"))
             }
         }
     }
@@ -245,10 +272,10 @@ private fun UrnetworkLocationHeader(
             )
         }
         Text(
-            "При следующем подключении: " +
-                (selectedLocation?.name ?: desktopString("urnetwork_location_best_available"))
+            desktopString("ur_location_next") + ": " +
+                (selectedLocation?.name ?: desktopString("urnetwork_location_best_available")),
         )
-        services?.selectedLocation?.let { Text("Сейчас выбран: ${it.name}") }
+        services?.selectedLocation?.let { Text("${desktopString("ur_location_current")}: ${it.name}") }
         UrnetworkLocationListItem(
             name = desktopString("urnetwork_location_best_available"),
             flag = "",
@@ -260,15 +287,15 @@ private fun UrnetworkLocationHeader(
         )
         if (connected) {
             when (services?.locationLoad) {
-                null, UrnetworkServiceLoad.LOADING -> Text("Загрузка регионов…")
+                null, UrnetworkServiceLoad.LOADING -> Text(desktopString("ur_location_loading"))
                 UrnetworkServiceLoad.ERROR -> Text(
-                    "Не удалось загрузить регионы.",
+                    desktopString("ur_location_error"),
                     color = MaterialTheme.colorScheme.error,
                 )
-                UrnetworkServiceLoad.READY -> if (services.locations.isEmpty()) Text("Регионы не найдены.")
+                UrnetworkServiceLoad.READY -> if (services.locations.isEmpty()) Text(desktopString("ur_location_empty"))
             }
         }
-        if (saveError) Text("Не удалось сохранить регион.", color = MaterialTheme.colorScheme.error)
+        if (saveError) Text(desktopString("ur_location_save_failed"), color = MaterialTheme.colorScheme.error)
     }
 }
 
@@ -293,7 +320,7 @@ private fun UrnetworkLocationRow(
             onClick = { choose(location) },
             modifier = Modifier.testTag("urnetwork-location-" + location.id),
         )
-        if (saveError) Text("Не удалось сохранить регион.", color = MaterialTheme.colorScheme.error)
+        if (saveError) Text(desktopString("ur_location_save_failed"), color = MaterialTheme.colorScheme.error)
     }
 }
 
@@ -319,12 +346,13 @@ private fun UrnetworkDesktopBalanceCard(services: UrnetworkDesktopServices?, con
                     availableValue = formatTrafficTotal(balance.available),
                     dailyValue = formatTrafficTotal(balance.start),
                 )
-                if (balance.stale) Text("Последние данные: обновление не удалось.")
+                if (balance.stale) Text(desktopString("ur_balance_stale"))
             }
             services?.balanceLoad == UrnetworkServiceLoad.ERROR -> Text(
-                "Не удалось получить баланс.", color = MaterialTheme.colorScheme.error,
+                desktopString("ur_balance_error"), color = MaterialTheme.colorScheme.error,
             )
-            connected -> Text("Загрузка баланса…")
+            connected && services?.balanceLoad != UrnetworkServiceLoad.READY ->
+                Text(desktopString("ur_balance_loading"))
             else -> Text(
                 desktopString("urnetwork_balance_empty"),
                 style = MaterialTheme.typography.bodySmall,
@@ -370,25 +398,21 @@ private fun UrnetworkPerformanceControls(
             if (allow) confirmDirect = true else save(performance.copy(allowDirect = false))
         },
     )
-    Text(
-        "Один peer вместо пула. При включении в режиме «Авто» будет выбран режим «Веб».",
-        style = MaterialTheme.typography.bodySmall,
-    )
-    if (saveError) Text("Не удалось сохранить настройки режима.", color = MaterialTheme.colorScheme.error)
+    if (saveError) Text(desktopString("ur_mode_save_failed"), color = MaterialTheme.colorScheme.error)
     if (confirmDirect) {
         AlertDialog(
             onDismissRequest = { confirmDirect = false },
-            title = { Text("Разрешить прямой IP?") },
-            text = { Text("При отключении усиленной анонимизации провайдер URnetwork может увидеть ваш исходный IP.") },
+            title = { Text(desktopString("ur_direct_title")) },
+            text = { Text(desktopString("ur_direct_warning")) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDirect = false
                     if (enabled) save(performance.copy(allowDirect = true))
                 }, enabled = enabled, modifier = Modifier.testTag("urnetwork_allow_direct_confirm")) {
-                    Text("Разрешить")
+                    Text(desktopString("ur_allow"))
                 }
             },
-            dismissButton = { TextButton(onClick = { confirmDirect = false }) { Text("Отмена") } },
+            dismissButton = { TextButton(onClick = { confirmDirect = false }) { Text(desktopString("ur_cancel")) } },
         )
     }
 }
@@ -398,18 +422,16 @@ internal fun UrnetworkTermsDialog(onAcceptTerms: () -> Boolean, onDismiss: () ->
     var saveError by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = { onDismiss() },
-        title = { Text("Условия URnetwork") },
+        title = { Text(desktopString("ur_terms_dialog")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "URnetwork использует отдельную учётную запись " +
-                        "и сетевой компонент. " +
-                        "Продолжая, вы принимаете условия URnetwork.",
+                    desktopString("ur_terms_description"),
                 )
                 Text(desktopString("urnetwork_consent_warning_body"))
                 if (saveError) {
                     Text(
-                        "Не удалось сохранить подтверждение условий.",
+                        desktopString("ur_terms_save_failed"),
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
@@ -423,11 +445,11 @@ internal fun UrnetworkTermsDialog(onAcceptTerms: () -> Boolean, onDismiss: () ->
                 },
                 modifier = Modifier.testTag("urnetwork_accept_terms"),
             ) {
-                Text("Принять")
+                Text(desktopString("ur_accept"))
             }
         },
         dismissButton = {
-            TextButton(onClick = { onDismiss() }) { Text("Отмена") }
+            TextButton(onClick = { onDismiss() }) { Text(desktopString("ur_cancel")) }
         },
     )
 }
@@ -456,13 +478,30 @@ private fun DesktopUrnetworkInfoCard(title: String?, content: @Composable () -> 
 private fun connectionLabel(
     snapshot: UrnetworkDesktopConnection.Snapshot,
     sessionStatus: String?,
-): String = when (snapshot.state) {
-    UrnetworkDesktopConnection.State.STOPPED -> "отключён"
-    UrnetworkDesktopConnection.State.STARTING -> "подключение"
-    UrnetworkDesktopConnection.State.CONNECTED ->
-        if (sessionStatus != null) "Проверка подключения…" else "подключён, сквозной трафик не подтверждён"
-    UrnetworkDesktopConnection.State.VERIFIED ->
-        sessionStatus ?: "подключён, сквозной трафик подтверждён"
-    UrnetworkDesktopConnection.State.STOPPING -> "отключение"
-    UrnetworkDesktopConnection.State.FAILED -> "ошибка"
+    languageTag: String,
+): String {
+    fun label(key: String) = DesktopStrings.get(key, languageTag)
+    return when (snapshot.state) {
+        UrnetworkDesktopConnection.State.STOPPED -> label("ur_state_stopped")
+        UrnetworkDesktopConnection.State.STARTING -> label("ur_state_starting")
+        UrnetworkDesktopConnection.State.CONNECTED ->
+            if (sessionStatus != null) label("ur_state_checking") else label("ur_state_unverified")
+        UrnetworkDesktopConnection.State.VERIFIED -> sessionStatus?.let { localizedSessionStatus(it, languageTag) }
+            ?: label("ur_state_verified")
+        UrnetworkDesktopConnection.State.STOPPING -> label("ur_state_stopping")
+        UrnetworkDesktopConnection.State.FAILED -> label("ur_state_failed")
+    }
+}
+
+private fun localizedSessionStatus(status: String, languageTag: String): String {
+    val key = when (status) {
+        "Интернет проверен при запуске" -> "ur_status_confirmed"
+        "Ошибка соединения" -> "ur_status_failed"
+        "Восстановление: проверка сети…" -> "ur_status_recovering"
+        "Проверка подключения…" -> "ur_state_checking"
+        "Доступ в интернет не подтверждён" -> "ur_status_unconfirmed"
+        "Локальный режим · без внешнего VPN" -> "ur_status_local"
+        else -> return status
+    }
+    return DesktopStrings.get(key, languageTag)
 }

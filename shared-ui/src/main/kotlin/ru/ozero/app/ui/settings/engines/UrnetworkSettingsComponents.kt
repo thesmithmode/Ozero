@@ -225,9 +225,14 @@ fun UrnetworkSectionDivider() {
 }
 
 @Composable
-fun UrnetworkCheckIpRow(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun UrnetworkCheckIpRow(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
     Row(
-        modifier = modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp),
+        modifier = modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
