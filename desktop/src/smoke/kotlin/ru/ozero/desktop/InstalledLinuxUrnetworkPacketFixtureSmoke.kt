@@ -34,15 +34,20 @@ internal object InstalledLinuxUrnetworkPacketFixtureSmoke {
     private const val DESTINATION = "203.0.113.20"
 
     fun exercise(dependencies: RunDependencies) {
+        stage("entry")
         check(System.getenv("OZERO_INSTALLED_URNETWORK_FIXTURE_HTTPS_LAB") == "1")
+        stage("lab_validation")
         InstalledLinuxPolicyTunSmoke.requireIsolatedLab(dependencies)
+        stage("tun_lease")
         val lease = LinuxRouteConfigurator().createUrnetworkTunLease(URNETWORK_TUN_ADDRESSES, URNETWORK_MTU)
+        stage("tun_open")
         val tunnel = try {
             LinuxTunDevice.open("ozero-urnet")
         } catch (failure: Throwable) {
             lease.close()
             throw failure
         }
+        stage("metadata")
         val metadata = UrnetworkDesktopEgressMetadata(
             interfaceName = tunnel.name,
             addresses = URNETWORK_TUN_ADDRESSES,
@@ -53,10 +58,13 @@ internal object InstalledLinuxUrnetworkPacketFixtureSmoke {
             ),
             parentHelperLeaseId = lease.leaseId,
         )
+        stage("target")
         val egress = UrnetworkDesktopEgressTarget(metadata, tunnel, lease) { device, tunLease ->
-            FixtureSession(device, checkNotNull(tunLease))
+            stage("fixture_session")
+            FixtureSession(device, checkNotNull(tunLease)).also { stage("fixture_bridge_ready") }
         }
         val target = PolicyTunTargetBridge.fromUrnetwork("urnetwork", egress, egress)
+        stage("bundle")
         BundledSingboxRuntime.extract().use { bundle ->
             val store = InstalledLinuxPolicyTunSmoke.createLabPolicyStore(
                 bundle.runtimeDirectory.resolve("urnetwork-fixture-policy.json"),
@@ -66,15 +74,26 @@ internal object InstalledLinuxUrnetworkPacketFixtureSmoke {
                     disconnect = { runtime.disconnect().get(60, TimeUnit.SECONDS) },
                     stopped = { runtime.snapshot().state == DesktopVpnController.State.STOPPED },
                 ) {
+                    stage("policy_start")
                     val result = runtime.startTargets(
                         listOf(target), bypassLan = false, ipv6Enabled = false, dnsServerAddress = "1.1.1.1",
                     ).get(100, TimeUnit.SECONDS)
+                    stage(
+                        when (result) {
+                            DesktopProxyConnection.StartOutcome.Started -> "policy_started"
+                            DesktopProxyConnection.StartOutcome.Rejected -> "policy_rejected"
+                            DesktopProxyConnection.StartOutcome.Cancelled -> "policy_cancelled"
+                            is DesktopProxyConnection.StartOutcome.Failed -> "policy_failed"
+                        },
+                    )
                     check(result == DesktopProxyConnection.StartOutcome.Started)
                     check(runtime.snapshot().state == DesktopVpnController.State.ACTIVE_UNVERIFIED)
+                    stage("route_check")
                     InstalledLinuxPolicyTunSmoke.requireRoute(
                         dependencies, DESTINATION, RoutePlan.SINGBOX_LINUX_INTERFACE,
                     )
                     InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, PEER, "lab0")
+                    stage("await_https")
                     awaitInstalledHttpsProbe(
                         "OZERO_INSTALLED_URNETWORK_FIXTURE_HTTPS_LAB",
                         "urnetwork-fixture-https-control",
@@ -84,6 +103,11 @@ internal object InstalledLinuxUrnetworkPacketFixtureSmoke {
             }
         }
         println("OZERO_INSTALLED_URNETWORK_PACKET_FIXTURE_CLEANUP_OK")
+    }
+
+    private fun stage(name: String) {
+        println("OZERO_URNETWORK_FIXTURE_APP_STAGE=$name")
+        System.out.flush()
     }
 
     private class FixtureSession(device: PacketTunnelDevice, private val lease: AutoCloseable) :

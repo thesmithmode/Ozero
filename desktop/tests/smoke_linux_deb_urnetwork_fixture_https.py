@@ -202,7 +202,19 @@ def exercise(uid, launcher, channel, gate):
                        "--linux-installed-vpn-smoke"]
             app = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
             stack.callback(lab.stop_process, app)
-            probe.wait_ready(control / "ready", app)
+            try:
+                probe.wait_ready(control / "ready", app)
+            except Exception:
+                log.flush()
+                log.seek(0)
+                prefix = "OZERO_URNETWORK_FIXTURE_APP_STAGE="
+                allowed = {"entry", "lab_validation", "tun_lease", "tun_open", "metadata", "target", "bundle",
+                           "policy_start", "policy_started", "policy_rejected", "policy_cancelled", "policy_failed",
+                           "fixture_session", "fixture_bridge_ready", "route_check", "await_https"}
+                observed = [line.strip()[len(prefix):] for line in log if line.startswith(prefix)]
+                safe_stage = observed[-1] if observed and observed[-1] in allowed else "not_entered"
+                print("OZERO_URNETWORK_FIXTURE_APP_LAST_STAGE=" + safe_stage, flush=True)
+                raise
             stage = "owner_and_route"
             identity = lease_identity(uid)
             route = json.loads(lab.deb.run_ip(client, "-j", "route", "get", DESTINATION, "uid", str(uid)))
