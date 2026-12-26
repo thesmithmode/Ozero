@@ -63,6 +63,7 @@ internal class DesktopPolicyRuntime(
         val dnsServerAddress: String,
         internal val proof: PolicyRevisionProof = PolicyRevisionProof(emptyList(), true),
         val ipv4Only: Boolean = false,
+        internal val windowsLeaseVerifier: (() -> String)? = null,
     ) {
         data class Evidence(val generation: Long, val result: LinuxPolicyProbeResult?)
 
@@ -380,7 +381,11 @@ internal class DesktopPolicyRuntime(
                 requireCurrentRouting(policyStore, routing)
                 val startedRunner = runnerFactory()
                 activeRunner = startedRunner
-                val policy = stored.legacy ?: publicHealthProbePolicy(routing, liveTargets.first().engineId)
+                val policy = stored.legacy ?: publicHealthProbePolicy(
+                    routing,
+                    liveTargets.first().engineId,
+                    requireProtectedDns = System.getProperty("os.name").startsWith("Windows", ignoreCase = true),
+                )
                 val config = SingboxPolicyTunConfig.build(
                     routing,
                     liveTargets.first(),
@@ -395,6 +400,7 @@ internal class DesktopPolicyRuntime(
                     config, liveTargets, bypassLan, consentHandover, ipv6Enabled, handoverIdentity,
                 )
                 checkRoutingUnchanged(policyStore, result, routing)
+                val windowsLeaseVerifier = startedRunner.captureWindowsLeaseVerifier()
                 synchronized(lock) {
                     if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")
                     if (result == SingboxPolicyTunRunner.State.Active || startedRunner.hasPendingCleanup()) {
@@ -407,6 +413,7 @@ internal class DesktopPolicyRuntime(
                                 dnsServerAddress,
                                 policyRevisionProof(liveTargets, activeEngineId),
                                 !checkNotNull(startedRunner.effectiveIpv6Enabled) && ipv6Enabled,
+                                windowsLeaseVerifier,
                             )
                             localProxyEndpointFor(liveTargets.firstOrNull())
                         } else {

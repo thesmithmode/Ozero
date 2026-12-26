@@ -93,7 +93,7 @@ internal class WindowsTunTrafficSampler(
     }
 }
 
-private object WindowsIpHelperCounters {
+internal object WindowsIpHelperCounters {
     private interface AliasToLuidApi : StdCallLibrary {
         fun convertInterfaceAliasToLuid(interfaceAlias: WString, interfaceLuid: LongByReference): Int
     }

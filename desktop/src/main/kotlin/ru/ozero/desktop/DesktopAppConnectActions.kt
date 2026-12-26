@@ -525,17 +525,25 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                             )
                         },
                         onActive = active@{ result ->
-                            if (result != null || expectedPolicyEngineId == null) {
+                            val effectiveResult = if (
+                                engineId == DesktopEngineOption.WARP.name && expectedPolicyEngineId == null &&
+                                System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+                            ) {
+                                verifyStandaloneWindowsWarp(cancellation, metadataRequestGeneration) ?: result
+                            } else {
+                                result
+                            }
+                            if (effectiveResult != null || expectedPolicyEngineId == null) {
                                 recordDesktopEvent(
-                                    if (result is LinuxPolicyProbeResult.Unavailable) {
+                                    if (effectiveResult is LinuxPolicyProbeResult.Unavailable) {
                                         DesktopLogStore.Level.WARN
                                     } else {
                                         DesktopLogStore.Level.INFO
                                     },
                                     engineId,
-                                    when (result) {
+                                    when (effectiveResult) {
                                         is LinuxPolicyProbeResult.Verified -> "Доступ в интернет проверен."
-                                        is LinuxPolicyProbeResult.Unavailable -> result.message
+                                        is LinuxPolicyProbeResult.Unavailable -> effectiveResult.message
                                         else -> if (engineId == DesktopEngineOption.WARP.name) {
                                             "WARP подключён; доступ в интернет пока не проверен."
                                         } else if (engineId == DesktopEngineOption.BYEDPI.name && systemVpn) {

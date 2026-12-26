@@ -12,6 +12,7 @@ import ru.ozero.desktop.vpn.routing.AvailableRoutingRuleSetFiles
 import ru.ozero.desktop.vpn.routing.DesktopRoutingEngineOutbound
 import ru.ozero.desktop.vpn.routing.RoutingConfigSingboxCompiler
 import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.shared.routingui.RoutingDnsMode
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
@@ -26,6 +27,27 @@ class PolicyProbeRoutingTest {
         RoutingGroup(id, id, true, action, sources)
     private fun allowed(config: RoutingConfig) = PROBE_HOSTS.filter {
         publicHealthProbePolicy(config, active).allowsProbe(it, active)
+    }
+
+    @Test
+    fun `Windows probe excludes domains whose DNS uses Direct`() {
+        val rule = group("dns-direct", RoutingGroupAction.Auto, RoutingGroupSources(domains = listOf(a)))
+            .copy(dnsMode = RoutingDnsMode.DIRECT)
+        val config = RoutingConfig(groups = listOf(rule), privateDirect = false)
+        val windows = publicHealthProbePolicy(config, active, requireProtectedDns = true)
+        assertEquals(PROBE_HOSTS - a, PROBE_HOSTS.filter { windows.allowsProbe(it, active) })
+        assertEquals(PROBE_HOSTS, allowed(config))
+    }
+
+    @Test
+    fun `Windows final Direct remains unverified without an explicit engine rule`() {
+        val config = RoutingConfig(finalAction = RoutingGroupAction.Direct)
+        val windows = publicHealthProbePolicy(config, active, requireProtectedDns = true)
+        assertTrue(PROBE_HOSTS.none { windows.allowsProbe(it, active) })
+        assertEquals(PROBE_HOSTS, allowed(config))
+        val explicit = group("selected", RoutingGroupAction.engine(active), RoutingGroupSources(domains = listOf(a)))
+        val selected = publicHealthProbePolicy(config.copy(groups = listOf(explicit)), active, true)
+        assertEquals(listOf(a), PROBE_HOSTS.filter { selected.allowsProbe(it, active) })
     }
 
     @Test

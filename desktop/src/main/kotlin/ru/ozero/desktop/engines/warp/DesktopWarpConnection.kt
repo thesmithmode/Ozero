@@ -2,6 +2,7 @@ package ru.ozero.desktop.engines.warp
 
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
+import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
 import ru.ozero.desktop.vpn.linux.linuxHelperInstallHint
 import ru.ozero.desktop.vpn.linux.LinuxWarpRelayStartupFailure
@@ -74,6 +75,7 @@ class DesktopWarpConnection internal constructor(
             val onExit: CompletionStage<Int>? = null,
             val routedSocksAllowed: Boolean = false,
             val routedSocksIpv4Only: Boolean = false,
+            val dnsServers: List<String> = emptyList(),
         ) : StartupOutcome
 
         data class Failed(
@@ -190,6 +192,42 @@ class DesktopWarpConnection internal constructor(
         if (state != State.ACTIVE_UNVERIFIED || operation != null || physicalNetworkChanged) return@synchronized false
         state = State.VERIFIED
         publishSnapshot()
+        true
+    }
+
+    internal data class WindowsProbeLease(
+        val generation: Long,
+        val interfaceName: String,
+        val dnsServers: List<String>,
+        val verify: () -> String,
+    )
+
+    private var activeProbeDnsServers: List<String> = emptyList()
+
+    internal fun windowsProbeLease(): WindowsProbeLease? = synchronized(lock) {
+        if (state != State.ACTIVE_UNVERIFIED || operation != null || physicalNetworkChanged || egressOnlySession) {
+            return@synchronized null
+        }
+        val active = session as? WindowsNetworkBrokerClient.WindowsWarpBrokerSession ?: return@synchronized null
+        if (activeProbeDnsServers.isEmpty()) return@synchronized null
+        WindowsProbeLease(generation, active.interfaceName, activeProbeDnsServers.toList(), active::verifyWarpLease)
+    }
+
+    internal fun completeWindowsProbe(generation: Long, result: LinuxPolicyProbeResult): Boolean = synchronized(lock) {
+        if (this.generation != generation || state != State.ACTIVE_UNVERIFIED || operation != null ||
+            physicalNetworkChanged || egressOnlySession
+        ) return@synchronized false
+        state = if (result is LinuxPolicyProbeResult.Verified) State.VERIFIED else State.ACTIVE_UNVERIFIED
+        errorMessage = (result as? LinuxPolicyProbeResult.Unavailable)?.message
+        publishSnapshot()
+        true
+    }
+
+    internal fun withCurrentWindowsVerifiedProbe(generation: Long, action: () -> Unit): Boolean = synchronized(lock) {
+        if (this.generation != generation || state != State.VERIFIED || operation != null || physicalNetworkChanged) {
+            return@synchronized false
+        }
+        action()
         true
     }
 
@@ -385,6 +423,7 @@ class DesktopWarpConnection internal constructor(
             activeEgressTarget = null
             activeProfileName = profileName
             physicalNetworkChanged = false
+            activeProbeDnsServers = emptyList()
             egressOnlySession = egressOnly
             val sessionGeneration = ++generation
             publishSnapshot()
@@ -556,6 +595,7 @@ class DesktopWarpConnection internal constructor(
     ): StartupAttemptResult = synchronized(lock) {
         if (!ownsConnect(sessionGeneration)) return@synchronized previous
         session = outcome.session
+        activeProbeDnsServers = outcome.dnsServers.toList()
         routedSocksAllowed = outcome.routedSocksAllowed
         routedSocksIpv4Only = outcome.routedSocksIpv4Only
         peerHandshakeConfirmed = outcome.peerHandshakeConfirmed
@@ -691,6 +731,7 @@ class DesktopWarpConnection internal constructor(
                 interfaceName = (active as? WindowsNetworkBrokerClient.WindowsWarpBrokerSession)?.interfaceName
                     ?: resolved.interfaceName,
                 upstreamHosts = resolved.upstreamHosts,
+                dnsServers = resolved.config.dnsServers,
                 peerHandshakeConfirmed = linuxSession?.peerHandshakeConfirmed ?: false,
                 onExit = linuxSession?.onExit,
                 routedSocksAllowed = if (linux) {

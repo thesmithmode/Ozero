@@ -20,6 +20,7 @@ internal class DesktopInternetVerifier(
     private val client: OkHttpClient = defaultClient(),
     private val endpoints: List<String> = DEFAULT_ENDPOINTS,
     private val timeoutMillis: Long = 20_000L,
+    private val resultAddressAllowed: (String) -> Boolean = ::isGlobalAddress,
 ) {
     suspend fun verify(policy: DesktopRoutingPolicy, engineId: String): LinuxPolicyProbeResult {
         val allowed = endpoints.filter { policy.allowsProbe(it.toHttpUrl().host, engineId) }
@@ -53,13 +54,13 @@ internal class DesktopInternetVerifier(
             val bytes = response.body?.byteStream()?.readNBytes(MAX_BYTES + 1) ?: return null
             if (bytes.size > MAX_BYTES) return null
             val text = bytes.toString(Charsets.UTF_8)
-            return if (endpoint.endsWith(TRACE_PATH)) parseTrace(text) else parseJson(text)
+            return if (endpoint.endsWith(TRACE_PATH)) parseTrace(text, resultAddressAllowed) else parseJson(text)
         }
     }
 
     private fun parseJson(text: String): DesktopIpInfo? {
         val value = runCatching { JSONObject(text) }.getOrNull() ?: return null
-        val ip = value.optString("ip").takeIf(::isGlobalAddress) ?: return null
+        val ip = value.optString("ip").takeIf(resultAddressAllowed) ?: return null
         return DesktopIpInfo(
             ip = ip,
             country = value.text("country_name") ?: value.text("country"),
@@ -73,11 +74,14 @@ internal class DesktopInternetVerifier(
         .takeIf { it.isNotEmpty() && it != "null" && it.length <= MAX_TEXT && it.all { char -> !char.isISOControl() } }
 
     companion object {
-        internal fun parseTrace(text: String): DesktopIpInfo? {
+        internal fun parseTrace(
+            text: String,
+            addressAllowed: (String) -> Boolean = ::isGlobalAddress,
+        ): DesktopIpInfo? {
             val fields = text.lineSequence()
                 .filter { '=' in it }
                 .associate { it.substringBefore('=') to it.substringAfter('=').trim() }
-            val ip = fields["ip"]?.takeIf(::isGlobalAddress) ?: return null
+            val ip = fields["ip"]?.takeIf(addressAllowed) ?: return null
             return DesktopIpInfo(ip = ip, country = null, countryCode = countryCode(fields["loc"]), city = null)
         }
 

@@ -16,14 +16,53 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
+import ru.ozero.desktop.DesktopIpInfo
+import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.linux.LinuxHelperReady
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
+import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 
 class DesktopWarpConnectionStartupAttemptTest {
+    @Test
+    fun `Windows proof cannot verify a replacement WARP generation`() {
+        val connection = DesktopWarpConnection(
+            startupOutcomeProvider = { _, _ ->
+                DesktopWarpConnection.StartupOutcome.Started(
+                    WindowsNetworkBrokerClient.WindowsWarpBrokerSession(
+                        "ozero-warp0", AutoCloseable {}, verifyLease = { "ozero-warp0" },
+                    ),
+                    dnsServers = listOf("1.1.1.1", "2606:4700:4700::1111"),
+                )
+            },
+        )
+        val verified = LinuxPolicyProbeResult.Verified(DesktopIpInfo("8.8.8.8", null, null, null))
+        try {
+            assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, connection.connect(profile(), "one").get())
+            val first = checkNotNull(connection.windowsProbeLease())
+            assertEquals(listOf("1.1.1.1", "2606:4700:4700::1111"), first.dnsServers)
+            assertTrue(connection.completeWindowsProbe(first.generation, LinuxPolicyProbeResult.Unavailable("No proof")))
+            assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, connection.snapshot().state)
+            connection.disconnect()
+            awaitSnapshot(connection) { it.state == DesktopWarpConnection.State.STOPPED && !it.operationPending }
+            assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, connection.connect(profile(), "two").get())
+            val second = checkNotNull(connection.windowsProbeLease())
+            assertFalse(connection.completeWindowsProbe(first.generation, verified))
+            assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, connection.snapshot().state)
+            assertTrue(connection.completeWindowsProbe(second.generation, verified))
+            assertEquals(DesktopWarpConnection.State.VERIFIED, connection.snapshot().state)
+            connection.disconnect()
+            awaitSnapshot(connection) { it.state == DesktopWarpConnection.State.STOPPED && !it.operationPending }
+            assertFalse(connection.withCurrentWindowsVerifiedProbe(second.generation) { error("stale proof") })
+            assertFalse(connection.completeWindowsProbe(second.generation, verified))
+        } finally {
+            connection.stopAndClose()
+        }
+    }
+
     @Test
     fun `Windows IPv4-only full tunnel does not activate a retired SOCKS route`() {
         val config = profile().config.copy(
