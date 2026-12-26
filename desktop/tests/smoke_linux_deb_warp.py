@@ -131,6 +131,12 @@ def handshake(namespace, awg, interface, expected_key):
     return int(fields[1])
 
 
+def require_client_peer_routes(client, awg, expected_key):
+    # A handshake can still succeed when an addconf update clears AllowedIPs.
+    fields = command(*netns(client), awg, "show", CLIENT, "allowed-ips").split()
+    require(fields == [expected_key, "0.0.0.0/0"], "WARP peer routes changed during keepalive setup")
+
+
 def require_handshake_timeout(failed, elapsed, timeout):
     require(failed.get("ok") is False and failed.get("error_code") == "WARP_HANDSHAKE_TIMEOUT"
             and elapsed >= timeout, "Incorrect peer key did not reach handshake timeout")
@@ -291,6 +297,7 @@ def exercise(uid, helper):
             require(handshake(client, helper.AWG_PATH, CLIENT, peer_public) > 0,
                     "Idle full-tunnel peer had no handshake")
             require(handshake(peer, helper.AWG_PATH, PEER, public) > 0, "No full-tunnel peer handshake")
+            require_client_peer_routes(client, helper.AWG_PATH, peer_public)
             keepalive = command(*netns(client), helper.AWG_PATH, "show", CLIENT, "persistent-keepalive").split()
             require(len(keepalive) == 2 and keepalive[0] == peer_public and keepalive[1] in {"off", "0"},
                     "Full-tunnel startup changed the saved zero keepalive interval")
@@ -308,6 +315,7 @@ def exercise(uid, helper):
             active = broker.request("start", bridge_lease, bridge, timeout=100)
             require_ready(active)
             require(handshake(client, helper.AWG_PATH, CLIENT, peer_public) > 0, "Idle egress-only peer had no handshake")
+            require_client_peer_routes(client, helper.AWG_PATH, peer_public)
             keepalive = command(*netns(client), helper.AWG_PATH, "show", CLIENT, "persistent-keepalive").split()
             require(len(keepalive) == 2 and keepalive[0] == peer_public and keepalive[1] in {"off", "0"},
                     "WARP startup changed the saved keepalive interval")
@@ -321,6 +329,7 @@ def exercise(uid, helper):
                 require_ready(active)
                 deb.assert_network_state(client, clean=False)
                 require(handshake(client, helper.AWG_PATH, CLIENT, peer_public) > 0, "No client handshake")
+                require_client_peer_routes(client, helper.AWG_PATH, peer_public)
                 dns = active_dns(deb.read_dns_calls(calls)[offset:], json.loads(dns_state.read_text()))
                 verify_traffic(client, peer, directory, dns)
                 require(handshake(peer, helper.AWG_PATH, PEER, public) > 0, "No peer handshake")

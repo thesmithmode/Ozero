@@ -260,7 +260,8 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
                 helper.start_warp_lease(self.lease_id, 1000, 1000, request)
                 initial = profile.replace("PersistentKeepalive = 37", "PersistentKeepalive = 0")
                 helper.configure_awg.assert_called_once_with(name, initial, process, None)
-                self.assertEqual([mock.call(name, peer, update) for update in expected_updates], interval.call_args_list)
+                self.assertEqual([mock.call(name, (peer, "0.0.0.0/0"), update) for update in expected_updates],
+                                 interval.call_args_list)
                 admission = ["preflight", "routes"] + ([] if egress_only else ["dns"])
                 self.assertEqual([*admission, *expected_updates[:1], "verify", *expected_updates[1:]], events)
                 helper.verify_warp_handshake.assert_called_once_with(
@@ -274,7 +275,7 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
         for egress_only in (False, True):
             request = warp_request(egress_only=egress_only)
             name = request["interfaceName"]
-            profile = request["profile"] + f"[Peer]\nPublicKey = {peer}\nPersistentKeepalive = 37\n"
+            profile = request["profile"] + f"[Peer]\nPublicKey = {peer}\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 37\n"
             request["profile"] = profile
             process = mock.Mock(pid=4242)
             with (
@@ -312,7 +313,7 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
         name = request["interfaceName"]
         request["plan"].update(bridgeRouteTables=[], tunnelRoutes=["0.0.0.0/0", "::/0"], bypassRoutes=[])
         peer = helper.base64.b64encode(bytes(range(32))).decode("ascii")
-        request["profile"] += f"[Peer]\nPublicKey = {peer}\nPersistentKeepalive = 37\n"
+        request["profile"] += f"[Peer]\nPublicKey = {peer}\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 37\n"
         apply_routes = helper.apply_warp_routes
         process = mock.Mock(pid=4242)
         with (
@@ -330,7 +331,7 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
         ):
             with self.assertRaisesRegex(helper.HelperError, "keepalive failed"):
                 helper.start_warp_lease(self.lease_id, 1000, 1000, request)
-            interval.assert_called_once_with(name, peer, 37)
+            interval.assert_called_once_with(name, (peer, "0.0.0.0/0"), 37)
             helper.verify_warp_handshake.assert_not_called()
             self.assertTrue(add.called)
             self.assertEqual([call.args[0] for call in reversed(add.call_args_list)],
@@ -345,7 +346,7 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
     def test_cancelled_handover_and_failed_keepalive_reap_child_and_restore_previous_vpn(self):
         request = warp_request(egress_only=True, consent_handover=True)
         peer = helper.base64.b64encode(bytes(range(32))).decode("ascii")
-        request["profile"] += f"[Peer]\nPublicKey = {peer}\nPersistentKeepalive = 37\n"
+        request["profile"] += f"[Peer]\nPublicKey = {peer}\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 37\n"
 
         def handover(*args, **kwargs):
             self.record_handoff(*args, **kwargs)
@@ -372,7 +373,7 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
                 if cancel:
                     interval.assert_not_called()
                 else:
-                    interval.assert_called_once_with(request["interfaceName"], peer, 37)
+                    interval.assert_called_once_with(request["interfaceName"], (peer, "0.0.0.0/0"), 37)
                 helper.verify_warp_handshake.assert_not_called()
                 process.wait.assert_called_once_with(timeout=helper.AWG_STOP_TIMEOUT_SECONDS)
                 restore.assert_called_once()
@@ -384,7 +385,7 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
         request = warp_request(egress_only=True)
         name = request["interfaceName"]
         peer = helper.base64.b64encode(bytes(range(32))).decode("ascii")
-        request["profile"] += f"[Peer]\nPublicKey = {peer}\nPersistentKeepalive = 0\n"
+        request["profile"] += f"[Peer]\nPublicKey = {peer}\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 0\n"
         check_tun = helper.ensure_tun_interface
         for change, message in (("exit", "process exited"), ("replace", "link identity changed"),
                                 ("address", "addresses do not match"), ("mtu", "interface is not ready"),
@@ -395,7 +396,7 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
             addresses = [{"local": "10.64.0.2"}]
 
             def reset(interface, key, seconds):
-                self.assertEqual((name, peer), (interface, key))
+                self.assertEqual((name, (peer, "0.0.0.0/0")), (interface, key))
                 if seconds == 0:
                     if change == "exit":
                         process.poll.return_value = 1
@@ -428,7 +429,8 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(helper.HelperError, message):
                     helper.start_warp_lease(self.lease_id, 1000, 1000, request, cancelled)
-                self.assertEqual([mock.call(name, peer, 25), mock.call(name, peer, 0)], interval.call_args_list)
+                self.assertEqual([mock.call(name, (peer, "0.0.0.0/0"), seconds) for seconds in (25, 0)],
+                                 interval.call_args_list)
                 self.assertNotIn("active", [state["phase"] for state in writes])
                 process.wait.assert_called_once_with(timeout=helper.AWG_STOP_TIMEOUT_SECONDS)
                 remove.assert_called_once_with(self.lease_id)

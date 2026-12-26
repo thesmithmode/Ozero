@@ -14,6 +14,18 @@ helper = SimpleNamespace(**runpy.run_path(str(Path(__file__).resolve().parents[1
 
 
 class WarpLabTest(unittest.TestCase):
+    def test_client_peer_routes_reject_missing_changed_and_additional_prefixes_without_logging_keys(self):
+        command = mock.Mock(return_value="peer-key\t0.0.0.0/0")
+        with mock.patch.dict(smoke.require_client_peer_routes.__globals__, command=command):
+            smoke.require_client_peer_routes("lab", "awg", "peer-key")
+            command.assert_called_once_with(*smoke.netns("lab"), "awg", "show", smoke.CLIENT, "allowed-ips")
+            for invalid in ("", "peer-key\t(none)", "other-key\t0.0.0.0/0", "peer-key\t0.0.0.0/1",
+                            "peer-key\t0.0.0.0/0 ::/0", "peer-key\t0.0.0.0/0\nother-key\t(none)"):
+                command.return_value = invalid
+                with self.assertRaisesRegex(RuntimeError, "peer routes") as failure:
+                    smoke.require_client_peer_routes("lab", "awg", "peer-key")
+                self.assertNotIn("-key", str(failure.exception))
+
     def test_request_is_accepted_by_the_shipped_validator_and_owns_only_local_endpoint_bypass(self):
         private, public = [base64.b64encode(secrets.token_bytes(32)).decode("ascii") for _ in range(2)]
         payload = smoke.request(helper, private, public)

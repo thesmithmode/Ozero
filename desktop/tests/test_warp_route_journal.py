@@ -18,20 +18,25 @@ class WarpRouteJournalTest(unittest.TestCase):
     def setUp(self):
         pin_systemd_resolved_dns_backend(self, helper)
 
-    def test_only_an_idle_egress_peer_is_primed_and_only_the_interval_is_updated(self):
+    def test_keepalive_updates_preserve_the_exact_validated_peer_routes_without_exposing_keys(self):
         public = base64.b64encode(bytes(range(32))).decode("ascii")
         profile = "[Interface]\nPrivateKey = unused-test-value\n[Peer]\nPublicKey = " + public
-        disabled = profile + "\nPersistentKeepalive = 0\n"
+        allowed = "0.0.0.0/0, ::/1, 8000::/1"
+        disabled = profile + "\nAllowedIPs = " + allowed + "\nPersistentKeepalive = 0\n"
         self.assertIsNone(helper.startup_handshake_peer(profile + "\nPersistentKeepalive = 10\n"))
-        self.assertEqual(public, helper.startup_handshake_peer(disabled))
-        with self.assertRaises(helper.HelperError):
-            helper.startup_handshake_peer("[Peer]\nPublicKey = invalid\nPersistentKeepalive = 0\n")
+        peer = helper.startup_handshake_peer(disabled)
+        self.assertEqual((public, allowed), peer)
+        for invalid in (disabled.replace(public, "invalid"), disabled.replace(allowed, ""),
+                        profile + "\nPersistentKeepalive = 0\n", disabled + "AllowedIPs = ::/0\n",
+                        disabled + "PublicKey = " + public + "\n"):
+            with self.assertRaises(helper.HelperError):
+                helper.startup_handshake_peer(invalid)
         with mock.patch.object(helper.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
-            for seconds in (25, 0):
-                helper.set_egress_handshake_interval("ozero0", public, seconds)
+            for seconds in (25, 0, 37):
+                helper.set_egress_handshake_interval("ozero0", peer, seconds)
                 self.assertEqual([helper.AWG_PATH, "addconf", "ozero0", "/dev/stdin"], run.call_args.args[0])
-                self.assertEqual(("[Peer]\nPublicKey = " + public + "\nPersistentKeepalive = " + str(seconds) +
-                                  "\n").encode("ascii"), run.call_args.kwargs["input"])
+                expected = f"[Peer]\nPublicKey = {public}\nAllowedIPs = {allowed}\nPersistentKeepalive = {seconds}\n"
+                self.assertEqual(expected.encode("ascii"), run.call_args.kwargs["input"])
         for failure in (OSError(), helper.subprocess.TimeoutExpired("awg", 1), mock.Mock(returncode=1)):
             with self.subTest(failure=type(failure).__name__), mock.patch.object(helper.subprocess, "run") as run:
                 if isinstance(failure, Exception):
@@ -39,7 +44,7 @@ class WarpRouteJournalTest(unittest.TestCase):
                 else:
                     run.return_value = failure
                 with self.assertRaisesRegex(helper.HelperError, "startup keepalive"):
-                    helper.set_egress_handshake_interval("ozero0", public, 0)
+                    helper.set_egress_handshake_interval("ozero0", peer, 0)
 
     def test_each_operation_is_persisted_before_it_is_applied(self):
         operations = [{"kind": "first"}, {"kind": "second"}]

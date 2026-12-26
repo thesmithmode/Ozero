@@ -8461,18 +8461,20 @@ def startup_handshake_peer(profile):
     # Covers an idle peer and a configured interval deferred until route admission.
     if "PersistentKeepalive = 0" not in profile.splitlines():
         return None
-    for line in profile.splitlines():
-        if line.startswith("PublicKey = "):
-            peer = line.removeprefix("PublicKey = ")
-            if valid_wg_key(peer):
-                return peer
+    lines = profile.splitlines()
+    keys = [line.removeprefix("PublicKey = ") for line in lines if line.startswith("PublicKey = ")]
+    routes = [line.removeprefix("AllowedIPs = ") for line in lines if line.startswith("AllowedIPs = ")]
+    if len(keys) == 1 and valid_wg_key(keys[0]) and len(routes) == 1 and routes[0]:
+        return keys[0], routes[0]
     raise HelperError("The WARP handshake peer is invalid")
 
 
-def set_egress_handshake_interval(interface_name, peer, seconds):
-    # addconf updates this field on the existing peer without replacing it or resetting its handshake.
-    # Keep the public identifier off the process command line and never surface config/tool output.
-    fragment = "[Peer]\nPublicKey = " + peer + "\nPersistentKeepalive = " + str(seconds) + "\n"
+def set_egress_handshake_interval(interface_name, handshake_peer, seconds):
+    # amneziawg-tools ee0f0a9 (src/config.c) sets WGPEER_REPLACE_ALLOWEDIPS
+    # for every [Peer], even for addconf. Replay the validated peer prefixes
+    # on both updates. The host route plan can be empty for egress-only WARP.
+    peer, allowed_ips = handshake_peer
+    fragment = f"[Peer]\nPublicKey = {peer}\nAllowedIPs = {allowed_ips}\nPersistentKeepalive = {seconds}\n"
     try:
         result = subprocess.run(
             [AWG_PATH, "addconf", interface_name, "/dev/stdin"],
