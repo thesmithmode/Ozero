@@ -61,6 +61,7 @@ internal class DnsPinnedFailoverTest {
             client.dispatcher.executorService.shutdownNow()
         }
     }
+
     @Test
     fun `WARP underlay receives each pinned target without bypassing its socket factory`() {
         val attempted = mutableListOf<String>()
@@ -81,5 +82,4 @@ internal class DnsPinnedFailoverTest {
             client.dispatcher.executorService.shutdownNow()
         }
     }
-
 }
