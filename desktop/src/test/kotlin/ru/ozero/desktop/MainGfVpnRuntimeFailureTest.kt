@@ -30,7 +30,9 @@ internal class MainGfVpnRuntimeFailureTest : MainDesktopActionFixture() {
         val resolve: (List<String>) -> Map<String, List<String>> = { hosts ->
             hosts.associateWith { listOf("192.0.2.2") }
         }
-        return DesktopGfVpnController(store = store, runtime = { runtime }, resolveIpv4 = resolve, resolveDual = resolve)
+        return DesktopGfVpnController(
+            store = store, runtime = { runtime }, resolveIpv4 = resolve, resolveDual = resolve,
+        )
     }
 
     @Test
@@ -40,7 +42,9 @@ internal class MainGfVpnRuntimeFailureTest : MainDesktopActionFixture() {
             repeat(2) {
                 val result = startGfVpnEngine(false).get(5, TimeUnit.SECONDS)
                 assertTrue(result is DesktopEngineStartOutcome.Failed)
-                assertEquals("Не удалось подготовить runtime gfVPN.", (result as DesktopEngineStartOutcome.Failed).message)
+                assertEquals(
+                    "Не удалось подготовить runtime gfVPN.", (result as DesktopEngineStartOutcome.Failed).message,
+                )
                 assertTrue(result.cleanupComplete)
                 assertNull(policyRuntime.currentPolicySession)
             }
