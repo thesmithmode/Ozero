@@ -76,7 +76,7 @@ def check_dns(index, host):
             finish("unavailable")
         for server in nameservers:
             ipaddress.ip_address(server)
-        return False
+        return None
     link = "Link " + str(index) + " (" + device + "):"
     servers = query("/usr/bin/resolvectl", "dns", device).split()
     if servers != link.split() + [resolver]:
@@ -92,7 +92,9 @@ def check_dns(index, host):
             if not suffix or host == suffix or host.endswith("." + suffix):
                 finish("unavailable")
     route(resolver)
-    return True
+    # Preserve the exact resolver configuration and normalized link-domain view;
+    # systemd may reorder link rows without changing their meaning.
+    return tuple(lines), tuple(servers), tuple(sorted(row.strip() for row in domains))
 
 
 def skip_dns_name(packet, offset):
@@ -281,7 +283,9 @@ def probe():
             if identity() != owner:
                 finish("route")
             if system_dns_verified:
-                finish("ok", **info)
+                if check_dns(owner[0], host) == system_dns_verified and identity() == owner:
+                    finish("ok", **info)
+                finish("egress")
             if static_verified:
                 try:
                     if static_snapshot(owner) == servers:

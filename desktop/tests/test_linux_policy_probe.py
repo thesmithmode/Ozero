@@ -106,6 +106,27 @@ class LinuxPolicyProbeTest(unittest.TestCase):
         self.context.wrap_socket.assert_called_once_with(self.raw, server_hostname=HOSTS[0])
         self.assertIn(b"GET /json/ HTTP/1.1\r\nHost: ipapi.co\r\n", self.stream.sendall.call_args.args[0])
 
+    def test_system_dns_is_rechecked_after_https_without_a_second_dns_query(self):
+        for change, status in (
+            (lambda: setattr(self, "resolv", "nameserver 192.168.1.1\n"), "egress"),
+            (lambda: setattr(self, "resolv", "nameserver 127.0.0.54\n"), "egress"),
+            (lambda: setattr(self, "dns", PREFIX + "9.9.9.9"), "dns"),
+            (lambda: setattr(self, "domains", PREFIX + "~.\nLink 7 (foreign): ~co"), "unavailable"),
+            (lambda: setattr(self, "alias", "Ozero sing-box 00000000-0000-4000-8000-000000000001"), "route"),
+        ):
+            with self.subTest(status=status):
+                self.resolv = "nameserver 127.0.0.53\n"
+                self.dns = PREFIX + DNS
+                self.domains = f"Global:\nLink 2 (eth0): lan\n{PREFIX}~."
+                self.alias = ALIAS
+                self.lookup.reset_mock()
+                def received_response(*_args, **_kwargs):
+                    change()
+                    return response({"ip": "8.8.8.8"})
+                self.stream.makefile.side_effect = received_response
+                self.probe(status)
+                self.lookup.assert_called_once_with("ipapi.co.", 443, socket.AF_INET, socket.SOCK_STREAM)
+
     def test_ip_lookup_uses_a_fixed_non_usrmerge_candidate_when_usr_sbin_is_missing(self):
         self.ip_path = "/bin/ip"
         with patch("pathlib.Path.is_file", autospec=True, side_effect=lambda path: str(path) == "/bin/ip"), \
