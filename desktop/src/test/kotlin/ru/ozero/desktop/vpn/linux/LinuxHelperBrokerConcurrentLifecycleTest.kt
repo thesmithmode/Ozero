@@ -1,10 +1,12 @@
 package ru.ozero.desktop.vpn.linux
 
 import java.util.UUID
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -15,6 +17,51 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
 
 class LinuxHelperBrokerConcurrentLifecycleTest {
+    @Test
+    fun `WARP cancellation after client lookup releases the unsent start and preserves other leases`() {
+        val process = FakeBrokerProcess()
+        val cancelRequested = AtomicBoolean()
+        val otherId = uuid()
+        val warpId = uuid()
+        val payload = object : JSONObject() {
+            override fun optString(key: String): String {
+                // The facade has selected a broker, but the client has yet to register this lease.
+                cancelRequested.set(true)
+                assertFalse(LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("warp")))
+                return super.optString(key)
+            }
+        }.put("mode", "warp")
+        LinuxHelperSessionBrokerClient(launchBroker = { process }, expectedUid = { 1000L }).use { client ->
+            LinuxHelperSessionBroker.installClientForPackageSmoke(client).use {
+                val active = client.start(otherId, JSONObject().put("mode", "hev"))
+                val pendingCleanup = mutableListOf<String>()
+                val failure = assertThrows(LinuxHelperBrokerException::class.java) {
+                    LinuxHelperSessionBroker.startCancellable(warpId, payload, 2_000, cancelRequested) {
+                        pendingCleanup += it
+                    }
+                }
+                assertTrue(failure.cause is CancellationException)
+                assertTrue(failure.helperDidNotRun)
+                assertFalse(failure.discardBroker)
+                assertTrue(pendingCleanup.isEmpty())
+                assertFalse(active.exitSignal.isDone)
+                assertFalse(client.cancelPendingStarts(setOf("warp")))
+                assertEquals(listOf("start" to otherId), frames(process))
+
+                cancelRequested.set(false)
+                LinuxHelperSessionBroker.startCancellable(
+                    warpId, JSONObject().put("mode", "warp"), 2_000, cancelRequested,
+                ) { pendingCleanup += it }
+                LinuxHelperSessionBroker.stop(warpId, 2_000)
+                active.stop()
+                assertEquals(
+                    listOf("start" to otherId, "start" to warpId, "stop" to warpId, "stop" to otherId),
+                    frames(process),
+                )
+            }
+        }
+    }
+
     @Test
     fun `failed preparation releases only its registration even when notification fails`() {
         val process = FakeBrokerProcess()

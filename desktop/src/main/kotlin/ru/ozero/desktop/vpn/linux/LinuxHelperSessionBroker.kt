@@ -106,6 +106,17 @@ internal class LinuxHelperBrokerException(
     val residualRule: LinuxResidualRoutingRule? = null,
 ) : IOException(message, cause)
 
+private fun cancelledBeforeAuthorization() = LinuxHelperBrokerException(
+    "Linux helper start was cancelled before authorization; no lease was created",
+    CancellationException("Linux helper start was cancelled"),
+    helperDidNotRun = true,
+    discardBroker = false,
+)
+
+private fun checkStartCancellation(cancelRequested: AtomicBoolean?) {
+    if (cancelRequested?.get() == true) throw cancelledBeforeAuthorization()
+}
+
 internal data class LinuxResidualRoutingRule(val family: Int, val priority: Long)
 
 internal data class LinuxHelperFailureDetails(
@@ -783,11 +794,22 @@ internal class LinuxHelperSessionBrokerClient(
         payload: JSONObject,
         timeoutMillis: Long = defaultRequestTimeoutMillis,
         onCleanupFailed: (String) -> Unit = {},
+    ): LinuxHelperSessionLease = startCancellable(leaseId, payload, timeoutMillis, null, onCleanupFailed)
+
+    fun startCancellable(
+        leaseId: String,
+        payload: JSONObject,
+        timeoutMillis: Long,
+        cancelRequested: AtomicBoolean?,
+        onCleanupFailed: (String) -> Unit,
     ): LinuxHelperSessionLease {
         validateLinuxHelperLeaseId(leaseId)
         require(timeoutMillis > 0)
         val leaseState = LeaseState(payload.optString("mode"))
         synchronized(stateLock) {
+            // A cancellation before registration sees no lease. Later cancellations use the
+            // same lock in markPendingStartsCancelled and will see the registered start.
+            checkStartCancellation(cancelRequested)
             checkAvailable()
             require(leases.putIfAbsent(leaseId, leaseState) == null) { "Linux helper lease is already registered" }
         }
@@ -1020,12 +1042,7 @@ internal class LinuxHelperSessionBrokerClient(
                 if (state.startRequestSent) {
                     leasesToStop += leaseId
                 } else {
-                    state.cancellationFailure = LinuxHelperBrokerException(
-                        "Linux helper start was cancelled before authorization; no lease was created",
-                        CancellationException("Linux helper start was cancelled"),
-                        helperDidNotRun = true,
-                        discardBroker = false,
-                    )
+                    state.cancellationFailure = cancelledBeforeAuthorization()
                     cancelledBeforeRequest += state
                 }
             }
@@ -1847,16 +1864,25 @@ internal object LinuxHelperSessionBroker {
         payload: JSONObject,
         timeoutMillis: Long = 120_000,
         onCleanupFailed: (String) -> Unit = {},
+    ): LinuxHelperSessionLease = startCancellable(leaseId, payload, timeoutMillis, null, onCleanupFailed)
+
+    fun startCancellable(
+        leaseId: String,
+        payload: JSONObject,
+        timeoutMillis: Long,
+        cancelRequested: AtomicBoolean?,
+        onCleanupFailed: (String) -> Unit,
     ): LinuxHelperSessionLease {
         validateLinuxHelperLeaseId(leaseId)
         require(timeoutMillis > 0)
         synchronized(recoveryLock) {
-            recoverOrphanedLeases(timeoutMillis)
+            checkStartCancellation(cancelRequested)
+            recoveryRegistry.recoverOrphaned { orphanId -> stopOrphanedLease(orphanId, timeoutMillis) }
             recoveryRegistry.track(leaseId)
         }
         val active = getClient()
         return try {
-            active.start(leaseId, payload, timeoutMillis, onCleanupFailed)
+            active.startCancellable(leaseId, payload, timeoutMillis, cancelRequested, onCleanupFailed)
         } catch (failure: Throwable) {
             if (failure is LinuxHelperBrokerException && failure.helperDidNotRun) {
                 recoveryRegistry.stopped(leaseId)
@@ -2009,12 +2035,6 @@ internal object LinuxHelperSessionBroker {
         val replacement = getClient()
         replacement.stopOrphanedLease(leaseId, timeoutMillis, recoveryRegistry.isYielding(leaseId))
         recoveryRegistry.stopped(leaseId)
-    }
-
-    private fun recoverOrphanedLeases(timeoutMillis: Long) {
-        recoveryRegistry.recoverOrphaned { leaseId ->
-            stopOrphanedLease(leaseId, timeoutMillis)
-        }
     }
 
     private fun discardClient(expected: LinuxHelperSessionBrokerClient) {

@@ -5,6 +5,7 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.CompletionStage
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Owns a root-supervised AmneziaWG userspace tunnel through the installed network helper. */
 internal interface LinuxWarpSessionStarting {
@@ -22,6 +23,13 @@ internal class LinuxWarpSessionProvider(
     private val stopLease: (String, Long) -> Unit,
 ) : LinuxWarpSessionStarting {
     constructor() : this(LinuxHelperSessionBroker::start, LinuxHelperSessionBroker::stop)
+
+    constructor(cancelRequested: AtomicBoolean) : this(
+        startLease = { id, payload, timeout, cleanup ->
+            LinuxHelperSessionBroker.startCancellable(id, payload, timeout, cancelRequested, cleanup)
+        },
+        stopLease = LinuxHelperSessionBroker::stop,
+    )
 
     private val pendingCleanupLock = Any()
     private val pendingCleanupLeaseIds = linkedSetOf<String>()

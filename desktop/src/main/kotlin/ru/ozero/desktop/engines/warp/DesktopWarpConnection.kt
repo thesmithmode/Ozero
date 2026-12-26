@@ -23,6 +23,7 @@ import java.util.concurrent.Future
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,7 +35,7 @@ class DesktopWarpConnection internal constructor(
     private val egressStartupOutcomeProvider: ((DesktopWarpProfile, Boolean) -> StartupOutcome)? = null,
     private val windowsStartupStageReporter: (String) -> Unit = {},
     private val linuxScopedConnectorFactory: ((String, String) -> WarpTargetSocketConnector)? = null,
-    private val linuxWarpSessionProviderFactory: () -> LinuxWarpSessionStarting =
+    private val linuxWarpSessionProviderFactory: (AtomicBoolean) -> LinuxWarpSessionStarting =
         ::LinuxWarpSessionProvider,
     private val windowsWarpSessionStarter:
     ((String, Boolean, Boolean, (String) -> Unit) -> WindowsNetworkBrokerClient.WindowsWarpBrokerSession)? = null,
@@ -113,8 +114,7 @@ class DesktopWarpConnection internal constructor(
     @Volatile
     private var operation: Operation? = null
 
-    @Volatile
-    private var cancelConnectRequested = false
+    private val cancelConnectRequested = AtomicBoolean()
 
     private var connectPublicationStarted = false
 
@@ -374,7 +374,7 @@ class DesktopWarpConnection internal constructor(
             }
             val startupResult = CompletableFuture<StartupAttemptResult>()
             operation = Operation.CONNECT
-            cancelConnectRequested = false
+            cancelConnectRequested.set(false)
             connectPublicationStarted = false
             state = State.STARTING
             errorMessage = null
@@ -396,10 +396,10 @@ class DesktopWarpConnection internal constructor(
                     val shouldCancelPublication = synchronized(lock) {
                         val currentAttempt = ownsConnect(sessionGeneration) &&
                             !connectPublicationStarted
-                        if (currentAttempt && !cancelConnectRequested) {
+                        if (currentAttempt && !cancelConnectRequested.get()) {
                             connectPublicationStarted = true
                         }
-                        currentAttempt && cancelConnectRequested
+                        currentAttempt && cancelConnectRequested.get()
                     }
                     result = if (shouldCancelPublication) {
                         cancelPublication(sessionGeneration, startupOutcome, result)
@@ -412,7 +412,7 @@ class DesktopWarpConnection internal constructor(
                     synchronized(lock) {
                         if (ownsConnect(sessionGeneration)) {
                             operation = null
-                            cancelConnectRequested = false
+                            cancelConnectRequested.set(false)
                             connectPublicationStarted = false
                             publishSnapshot()
                         }
@@ -626,7 +626,7 @@ class DesktopWarpConnection internal constructor(
             if (operation != Operation.CONNECT || state != State.STARTING || connectPublicationStarted) {
                 return@synchronized false
             }
-            cancelConnectRequested = true
+            cancelConnectRequested.set(true)
             true
         }
         if (accepted) LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("warp", "routes"))
@@ -654,9 +654,9 @@ class DesktopWarpConnection internal constructor(
             val runtimeProfile = ru.ozero.enginewarp.WarpIniBuilder.build(resolved.config)
             reportWindowsStartupStage("runtime-config-built")
             val active = when (platform) {
-                HostPlatform.LINUX -> linuxWarpSessionProviderFactory().also {
+                HostPlatform.LINUX -> linuxWarpSessionProviderFactory(cancelConnectRequested).also {
                     // A stop during endpoint resolution has no pending broker lease to cancel yet.
-                    if (cancelConnectRequested) {
+                    if (cancelConnectRequested.get()) {
                         return StartupOutcome.Failed(CancellationException("Linux WARP startup was cancelled"))
                     }
                     linuxProvider = it

@@ -23,14 +23,12 @@ class DesktopWarpPlatformStartupMatrixTest {
         val originalOs = System.getProperty("os.name")
         val originalArch = System.getProperty("os.arch")
         var starts = 0
-        var cancelBeforeStart = true
+        val cancellations = mutableListOf<Boolean>()
         lateinit var connection: DesktopWarpConnection
         connection = DesktopWarpConnection(
-            linuxWarpSessionProviderFactory = {
-                if (cancelBeforeStart) {
-                    cancelBeforeStart = false
-                    check(connection.cancelConnect())
-                }
+            linuxWarpSessionProviderFactory = { cancelRequested ->
+                if (cancellations.isEmpty()) check(connection.cancelConnect())
+                cancellations += cancelRequested.get()
                 object : LinuxWarpSessionStarting {
                     override fun takePendingCleanupSession(): AutoCloseable? = null
                     override fun start(configIni: String, routePlan: RoutePlan, dnsServers: List<String>) =
@@ -43,11 +41,13 @@ class DesktopWarpPlatformStartupMatrixTest {
             System.setProperty("os.arch", "amd64")
             val cancelled = connection.connectEgressOnly(profile(), "Cancelled", consentHandover = true)
             assertEquals(DesktopWarpConnection.StartupAttemptResult.Cancelled, cancelled.get(2, TimeUnit.SECONDS))
+            assertEquals(listOf(true), cancellations)
             assertEquals(0, starts)
             assertFalse(connection.snapshot().sessionPresent)
             assertNull(connection.egressTarget())
             val retry = connection.connectEgressOnly(profile(), "Retry")
             assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, retry.get(2, TimeUnit.SECONDS))
+            assertEquals(listOf(true, false), cancellations)
             assertEquals(1, starts)
         } finally {
             restoreProperty("os.name", originalOs)

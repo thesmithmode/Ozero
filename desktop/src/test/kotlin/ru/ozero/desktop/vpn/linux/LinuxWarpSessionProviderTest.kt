@@ -1,9 +1,11 @@
 package ru.ozero.desktop.vpn.linux
 
 import java.io.IOException
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -15,6 +17,40 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class LinuxWarpSessionProviderTest {
+    @Test
+    fun `cancellation while encoding WARP DNS skips authorization and cleanup`() {
+        assumeLinuxX64()
+        val cancelRequested = AtomicBoolean()
+        val cancellingDns = object : AbstractList<String>() {
+            override val size = 1
+            override fun get(index: Int): String {
+                cancelRequested.set(true)
+                return dnsServers[index]
+            }
+        }
+        var launches = 0
+        LinuxHelperSessionBrokerClient(
+            launchBroker = {
+                launches++
+                LinuxHelperSessionBrokerTest.FakeBrokerProcess()
+            },
+            expectedUid = { 1000L },
+        ).use { client ->
+            LinuxHelperSessionBroker.installClientForPackageSmoke(client).use {
+                val provider = LinuxWarpSessionProvider(cancelRequested)
+                val failure = assertThrows(LinuxHelperBrokerException::class.java) {
+                    provider.start(profile, plan(), cancellingDns)
+                }
+                assertTrue(failure.cause is CancellationException)
+                assertTrue(failure.helperDidNotRun)
+                assertFalse(failure.discardBroker)
+                assertFalse(provider.cancelPendingStart())
+                assertEquals(null, provider.takePendingCleanupSession())
+                assertEquals(0, launches)
+            }
+        }
+    }
+
     @Test
     fun `real Linux session leaves response reader free during exit cleanup`() {
         val reader = Executors.newSingleThreadExecutor()
