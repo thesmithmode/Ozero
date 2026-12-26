@@ -95,6 +95,8 @@ internal class DesktopConnectionEvidenceTest {
         val evidence = DesktopConnectionEvidence("private-engine", 4, "run1") { events.add(it) }
         evidence.policyEngine("warp")
         evidence.internetResult(true, "warp", true, verified)
+        evidence.karingReleased(true)
+        evidence.karingRestore(KaringRestoreResult.RESTORED)
         assertTrue(events.single().contains("engineId=OTHER"))
         assertTrue(events.single().contains("status=engine_mismatch"))
         assertFalse(events.single().contains("private"))

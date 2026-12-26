@@ -23,7 +23,7 @@ internal class DesktopConnectionEvidence(
 
     @Synchronized
     fun karingReleased(linux: Boolean) {
-        if (linux && handover != "confirmed") {
+        if (linux && engineId in engines && handover != "confirmed") {
             handover = "confirmed"
             report("karing", "confirmed")
         }
@@ -40,7 +40,7 @@ internal class DesktopConnectionEvidence(
     @Synchronized
     fun karingRestore(result: KaringRestoreResult) {
         when (result) {
-            KaringRestoreResult.RESTORED -> {
+            KaringRestoreResult.RESTORED -> if (engineId in engines) {
                 restore = "confirmed"
                 report("restore", "confirmed")
             }
