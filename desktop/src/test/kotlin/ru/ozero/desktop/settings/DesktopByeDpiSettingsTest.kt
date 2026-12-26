@@ -117,6 +117,32 @@ class DesktopByeDpiSettingsTest {
     }
 
     @Test
+    fun `invalid simple-mode numbers never replace stored command or inactive UI state`() {
+        val path = directory.resolve("byedpi-numbers.json")
+        val store = DesktopByeDpiSettingsStore(path)
+        val previous = DesktopByeDpiSettings(args = "-s7 -An", useUiMode = false)
+        store.save(previous)
+        val original = Files.readString(path)
+        val defaults = ByeDpiUiSettings.DEFAULT
+        val invalid = listOf(
+            defaults.copy(maxConnections = -1),
+            defaults.copy(bufferSize = -1),
+            defaults.copy(defaultTtl = -1),
+            defaults.copy(fakeTtl = -1),
+            defaults.copy(udpFakeCount = -1),
+        )
+        for (settings in invalid) {
+            for (selected in listOf(false, true)) {
+                assertThrows(IllegalArgumentException::class.java) {
+                    store.save(previous.copy(useUiMode = selected, uiSettings = settings))
+                }
+                assertEquals(original, Files.readString(path))
+                assertEquals(previous, store.load())
+            }
+        }
+    }
+
+    @Test
     fun rejectsUnsupportedArgumentsAndInvalidHostsBeforeRuntime() {
         assertThrows(IllegalArgumentException::class.java) {
             DesktopByeDpiSettings(args = "--daemon").runtimeConfig()

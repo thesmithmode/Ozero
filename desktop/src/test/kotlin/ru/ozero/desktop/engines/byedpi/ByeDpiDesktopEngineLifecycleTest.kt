@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.settings.DesktopByeDpiSettings
+import ru.ozero.enginescore.settings.ByeDpiUiSettings
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -101,6 +103,46 @@ class ByeDpiDesktopEngineLifecycleTest {
                 server.close()
             }
         }
+
+    @Test
+    fun `running simple mode stays owned and restart uses the selected manual command`() = withExecutable { executable ->
+        val children = listOf(
+            FakeManagedProcess(terminateResults = listOf(true)),
+            FakeManagedProcess(terminateResults = listOf(true)),
+        )
+        val remaining = ArrayDeque(children)
+        val launchedArguments = mutableListOf<List<String>>()
+        val engine = engine(
+            executable,
+            ByeDpiProcessLauncher { _, _, arguments ->
+                launchedArguments += arguments.toList()
+                remaining.removeFirst()
+            },
+            isPortTaken = { false },
+        )
+        val simple = DesktopByeDpiSettings(
+            args = "-s7 -An",
+            useUiMode = true,
+            uiSettings = ByeDpiUiSettings.DEFAULT.copy(maxConnections = 256),
+        )
+        val manual = simple.copy(useUiMode = false)
+        val first = engine.start(simple.runtimeConfig())
+        try {
+            assertEquals(simple.effectiveArgs().split(" "), launchedArguments.single())
+            assertThrows(IllegalStateException::class.java) { engine.start(manual.runtimeConfig()) }
+            assertEquals(0, children.first().terminateCalls)
+            assertEquals(ByeDpiDesktopEngine.State.Running(children.first().pid, first.port), engine.state())
+        } finally {
+            first.close()
+        }
+        engine.start(manual.runtimeConfig()).use { second ->
+            assertEquals(listOf("-s7", "-An"), launchedArguments.last())
+            assertEquals(ByeDpiDesktopEngine.State.Running(children.last().pid, second.port), engine.state())
+        }
+        assertEquals(1, children.first().terminateCalls)
+        assertEquals(1, children.last().terminateCalls)
+        assertEquals(ByeDpiDesktopEngine.State.Stopped, engine.state())
+    }
 
     @Test
     fun `output drain failure terminates launched process and allows restart`() = withExecutable { executable ->
