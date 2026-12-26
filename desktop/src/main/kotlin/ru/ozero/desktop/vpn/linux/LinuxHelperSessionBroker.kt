@@ -1,6 +1,5 @@
 package ru.ozero.desktop.vpn.linux
 
-import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
@@ -158,7 +157,7 @@ internal class LinuxHelperSessionBrokerClient(
         }.getOrThrow()
         try {
             val result = request("start", leaseId, prepared, timeoutMillis, leaseState)
-            val metadata = parseReady(result)
+            val metadata = parseLinuxHelperReady(result)
             synchronized(stateLock) { leaseState.startPending = false }
             if (leaseState.exitSignal.isDone) {
                 throw LinuxHelperBrokerException("Linux helper lease exited during startup")
@@ -213,7 +212,9 @@ internal class LinuxHelperSessionBrokerClient(
             LeaseState(previous.mode).also { leases[leaseId] = it }
         }
         try {
-            val metadata = parseReady(request("restart-singbox", leaseId, null, timeoutMillis, replacement))
+            val metadata = parseLinuxHelperReady(
+                request("restart-singbox", leaseId, null, timeoutMillis, replacement),
+            )
             synchronized(stateLock) { replacement.startPending = false }
             check(!replacement.exitSignal.isDone) { "The recovered classifier exited during startup" }
             return LinuxHelperSessionLease(leaseId, metadata, replacement.exitSignal) { stop(leaseId, it) }
@@ -717,7 +718,7 @@ internal class LinuxHelperSessionBrokerClient(
         val launched = process ?: return
         try {
             while (true) {
-                val line = readBoundedLine(launched.inputStream, MAX_FRAME_BYTES)
+                val line = readLinuxHelperBoundedLine(launched.inputStream, MAX_FRAME_BYTES)
                 val frame = try {
                     parseHelperFrame(line)
                 } catch (invalid: Throwable) {
@@ -855,41 +856,6 @@ internal class LinuxHelperSessionBrokerClient(
         val result = frame.optJSONObject("result")
             ?: throw LinuxHelperBrokerException("Linux helper returned an invalid operation result")
         responseFuture.complete(Response(requestId, result))
-    }
-
-    private fun parseReady(result: JSONObject): LinuxHelperReady {
-        if (result.keys().asSequence().any { it !in READY_METADATA_FIELDS }) {
-            throw LinuxHelperBrokerException("Linux helper returned unexpected readiness metadata")
-        }
-        val readyValue = if (result.has("ready")) {
-            result.opt("ready") as? String
-                ?: throw LinuxHelperBrokerException("Linux helper returned invalid readiness metadata")
-        } else {
-            null
-        }
-        val pid = if (result.has("pid")) {
-            result.integer("pid")?.takeIf { it > 0 }
-                ?: throw LinuxHelperBrokerException("Linux helper returned an invalid process identity")
-        } else {
-            null
-        }
-        val port = if (result.has("port")) {
-            result.integer("port")?.takeIf { it in 1L..MAX_PORT }?.toInt()
-                ?: throw LinuxHelperBrokerException("Linux helper returned an invalid port")
-        } else {
-            null
-        }
-        val encodedToken = if (result.has("token")) {
-            result.opt("token") as? String
-                ?: throw LinuxHelperBrokerException("Linux helper returned invalid session credentials")
-        } else {
-            null
-        }
-        val token = encodedToken?.let {
-            LinuxHelperRelayToken.decodeAndClear(it.toByteArray(Charsets.US_ASCII))
-                ?: throw LinuxHelperBrokerException("Linux helper returned invalid session credentials")
-        }
-        return LinuxHelperReady(readyValue, pid, port, token)
     }
 
     private fun failBroker(failureCause: Throwable, recordDiagnostic: Boolean = true) {
@@ -1058,7 +1024,6 @@ internal class LinuxHelperSessionBrokerClient(
         const val PROTOCOL_VERSION = 1
         const val MAX_FRAME_BYTES = 1_048_576
         const val MAX_ERROR_CHARS = 512
-        const val MAX_PORT = 65_535
         val AUTH_AGENT_EXIT_CODES = 80..86
         const val PKEXEC_AUTHORIZATION_DENIED = 126
         const val PKEXEC_ERROR = 127
@@ -1067,33 +1032,12 @@ internal class LinuxHelperSessionBrokerClient(
         const val MAX_REQUEST_WRITE_TIMEOUT_MILLIS = 5_000L
         const val CLEANUP_TIMEOUT_MILLIS = 120_000L
         const val MAX_DIAGNOSTIC_FRAME_BYTES = 8_192
-        val READY_METADATA_FIELDS = setOf("ready", "pid", "port", "token")
 
         fun isAuthorizationExit(exitCode: Int): Boolean =
             exitCode in AUTH_AGENT_EXIT_CODES ||
                 exitCode == PKEXEC_AUTHORIZATION_DENIED ||
                 exitCode == PKEXEC_ERROR
 
-        fun readBoundedLine(input: InputStream, maxBytes: Int): String {
-            val bytes = ByteArrayOutputStream()
-            while (true) {
-                val value = input.read()
-                if (value < 0) throw EOFException("Linux helper session broker closed its output")
-                if (value == '\n'.code) {
-                    val line = bytes.toByteArray()
-                    val length = if (line.lastOrNull() == '\r'.code.toByte()) line.size - 1 else line.size
-                    return try {
-                        line.decodeToString(endIndex = length, throwOnInvalidSequence = true)
-                    } catch (invalid: java.nio.charset.CharacterCodingException) {
-                        throw LinuxHelperBrokerException("Linux helper returned an invalid protocol frame", invalid)
-                    }
-                }
-                if (bytes.size() >= maxBytes) {
-                    throw LinuxHelperBrokerException("Linux helper frame exceeded its size limit")
-                }
-                bytes.write(value)
-            }
-        }
     }
 }
 
