@@ -116,4 +116,26 @@ class WindowsDirectPolicyConfigTest {
             if (previous == null) System.clearProperty("os.name") else System.setProperty("os.name", previous)
         }
     }
+
+    @Test
+    fun `nested outbound references cannot bypass endpoint admission`() {
+        val previous = System.setProperty("os.name", "Windows 11")
+        try {
+            val source = JSONObject(SingboxPolicyTunConfig.build(RoutingConfig(privateDirect = false), target))
+            val outbounds = source.getJSONArray("outbounds")
+            val engine = (0 until outbounds.length()).map { outbounds.getJSONObject(it) }
+                .single { it.getString("tag") == "engine" }
+            engine.put("outbounds", org.json.JSONArray().put("direct"))
+            assertThrows(IllegalArgumentException::class.java) {
+                SingboxPolicyTunConfig.parse(source.toString(), target)
+            }
+            val admitted = SingboxPolicyTunConfig.parse(source.toString(), target, allowWindowsDirect = true)
+            assertTrue(admitted.requiresWindowsDirect)
+            assertThrows(IllegalArgumentException::class.java) {
+                admitted.windowsHevSourceJson(22000, SocksCredentials("user", "password"))
+            }
+        } finally {
+            if (previous == null) System.clearProperty("os.name") else System.setProperty("os.name", previous)
+        }
+    }
 }

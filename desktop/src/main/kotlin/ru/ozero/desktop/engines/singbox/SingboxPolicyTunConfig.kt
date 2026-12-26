@@ -565,7 +565,7 @@ internal class SingboxPolicyTunConfig private constructor(
             require(protectedResolver) {
                 "Real-DNS resolution must use the active protected engine, never physical direct egress."
             }
-            val requiresDirect = hasDirectRoute(route) || hasDirectDns(dns)
+            val requiresDirect = hasDirectRoute(route) || hasDirectRoute(outbounds) || hasDirectDns(dns)
             require(!isWindowsHost() || allowWindowsDirect || !requiresDirect) {
                 "Direct routing is unavailable on Windows while the full-tunnel kill switch is active. Remove Direct rules or use a tunnel action."
             }
@@ -1054,6 +1054,9 @@ private fun hasDirectRoute(value: Any?, depth: Int = 0): Boolean = when {
     depth >= 32 && (value is JSONObject || value is JSONArray) -> true
     value is JSONObject -> value.keys().asSequence().any { key ->
         (key in setOf("final", "outbound", "detour") && value.opt(key) == "direct") ||
+            (key == "outbounds" && value.optJSONArray(key)?.let { entries ->
+                (0 until entries.length()).any { entries.opt(it) == "direct" }
+            } == true) ||
             hasDirectRoute(value.opt(key), depth + 1)
     }
     value is JSONArray -> (0 until value.length()).any { hasDirectRoute(value.opt(it), depth + 1) }
