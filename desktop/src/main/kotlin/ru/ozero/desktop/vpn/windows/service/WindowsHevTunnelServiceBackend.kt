@@ -41,20 +41,28 @@ internal class WindowsHevTunnelServiceBackend(
     },
 ) : WindowsHevTunnelBackend {
     /** Stages only the pinned Wintun DLL in the same protected, recoverable service runtime root. */
-    internal fun stagePacketWintun(leaseId: java.util.UUID): WindowsStagedWintun {
+    internal fun stagePacketWintun(
+        leaseId: java.util.UUID,
+        onStage: (WindowsPacketStartupStage) -> Unit = {},
+    ): WindowsStagedWintun {
+        fun report(stage: WindowsPacketStartupStage) { runCatching { onStage(stage) } }
         check(isWindowsHost()) { "Windows packet tunnel backend is available only on Windows" }
         val runtime = runtimeProvider()
         require(runtime.platform == HevRuntimePlatform.WINDOWS_X86_64) { "Unsupported Wintun runtime" }
         val directory = (runtimeRootProvider ?: ::serviceRuntimeRoot)(true).resolve(leaseId.toString())
         Files.createDirectory(directory)
+        report(WindowsPacketStartupStage.PACKET_RUNTIME_DIRECTORY_CREATED)
         val staged = WindowsStagedWintun(directory.resolve(WINTUN_FILE)) {
             (treeDeleter ?: ::deleteTree)(directory)
         }
         try {
             (restrictAcl ?: ::restrictDirectoryAcl)(directory)
             (securePath ?: ::requireSecureDirectory)(directory)
+            report(WindowsPacketStartupStage.PACKET_RUNTIME_PROTECTED)
             val wintun = (resourceReader ?: ::readResource)(WINTUN_RESOURCE, MAX_WINTUN_BYTES)
+            report(WindowsPacketStartupStage.PACKET_RUNTIME_READ)
             verifySha256(wintun, requireNotNull(runtime.wintunDllSha256), "Wintun runtime")
+            report(WindowsPacketStartupStage.PACKET_RUNTIME_HASH_VERIFIED)
             Files.write(staged.dll, wintun, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
             (securePath ?: ::requireSecureDirectory)(directory)
             return staged

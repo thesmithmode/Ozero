@@ -28,6 +28,19 @@ class WindowsPacketTunnelServiceBackendTest {
             assertEquals(expected.addresses, fixture.options?.addresses)
             assertEquals(123, fixture.configuredIndex)
             assertEquals(listOf("stage", "open", "configure", "listen"), calls)
+            assertEquals(
+                listOf(
+                    WindowsPacketStartupStage.PACKET_RUNTIME_STARTED,
+                    WindowsPacketStartupStage.PACKET_RUNTIME_READY,
+                    WindowsPacketStartupStage.PACKET_ADAPTER_STARTED,
+                    WindowsPacketStartupStage.PACKET_ADAPTER_READY,
+                    WindowsPacketStartupStage.PACKET_CONFIG_STARTED,
+                    WindowsPacketStartupStage.PACKET_CONFIG_READY,
+                    WindowsPacketStartupStage.PACKET_LISTENER_STARTED,
+                    WindowsPacketStartupStage.PACKET_LISTENER_READY,
+                ),
+                fixture.stages,
+            )
             resource.close()
             resource.close()
             assertEquals(
@@ -47,6 +60,7 @@ class WindowsPacketTunnelServiceBackendTest {
             fixture.backend.start(caller, leaseId, WindowsPacketTunnelKind.FPTN)
         }
         assertSame(fixture.configureFailure, failure.cause)
+        assertEquals(WindowsPacketStartupStage.PACKET_CONFIG_STARTED, fixture.stages.last())
         assertEquals(listOf("stage", "open", "configure", "cleanup"), calls)
         fixture.cleanupFailure = null
         failure.retained.close()
@@ -86,6 +100,7 @@ class WindowsPacketTunnelServiceBackendTest {
     )
 
     private inner class Fixture(private val calls: MutableList<String>) {
+        val stages = mutableListOf<WindowsPacketStartupStage>()
         var options: TunnelOptions? = null
         var configuredIndex = 0
         var configureFailure: Throwable? = null
@@ -131,6 +146,7 @@ class WindowsPacketTunnelServiceBackendTest {
                 listenerFailure?.let { throw it }
                 AutoCloseable { calls += "listener" }
             },
+            onStage = { stages.add(it) },
         )
     }
 }

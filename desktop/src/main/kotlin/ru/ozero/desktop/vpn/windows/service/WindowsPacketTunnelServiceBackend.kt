@@ -22,6 +22,21 @@ internal class WindowsOwnedPacketDevice(
 internal class WindowsPacketListenerStartFailure(val retained: AutoCloseable, cause: Throwable) :
     IllegalStateException("Packet listener startup cleanup is incomplete", cause)
 
+internal enum class WindowsPacketStartupStage {
+    PACKET_RUNTIME_STARTED,
+    PACKET_RUNTIME_DIRECTORY_CREATED,
+    PACKET_RUNTIME_PROTECTED,
+    PACKET_RUNTIME_READ,
+    PACKET_RUNTIME_HASH_VERIFIED,
+    PACKET_RUNTIME_READY,
+    PACKET_ADAPTER_STARTED,
+    PACKET_ADAPTER_READY,
+    PACKET_CONFIG_STARTED,
+    PACKET_CONFIG_READY,
+    PACKET_LISTENER_STARTED,
+    PACKET_LISTENER_READY,
+}
+
 /** Composes the protected DLL, exclusive adapter, fixed interface settings and data listener. */
 internal class WindowsPacketTunnelServiceBackend(
     private val stage: (UUID) -> WindowsStagedWintun,
@@ -45,20 +60,29 @@ internal class WindowsPacketTunnelServiceBackend(
     private val configurator: (Int) -> WindowsTunnelConfigurator = { index ->
         WindowsUrnetworkInterfaceConfigurator(expectedInterfaceIndex = index)
     },
+    private val onStage: (WindowsPacketStartupStage) -> Unit = {},
 ) : WindowsPacketTunnelBackend {
     override fun start(caller: WindowsPipeCaller, leaseId: UUID, kind: WindowsPacketTunnelKind): AutoCloseable {
         caller.requireInteractiveLocal()
         val options = options(kind)
+        report(WindowsPacketStartupStage.PACKET_RUNTIME_STARTED)
         val runtime = stage(leaseId)
+        report(WindowsPacketStartupStage.PACKET_RUNTIME_READY)
         var device: WindowsOwnedPacketDevice? = null
         var owner: WindowsPacketTunnelResource? = null
         try {
+            report(WindowsPacketStartupStage.PACKET_ADAPTER_STARTED)
             device = open(runtime.dll, options)
+            report(WindowsPacketStartupStage.PACKET_ADAPTER_READY)
             val configuration = configurator(device.interfaceIndex)
             val resource = WindowsPacketTunnelResource(runtime, device.tunnel, configuration, options)
             owner = resource
+            report(WindowsPacketStartupStage.PACKET_CONFIG_STARTED)
             configuration.configure(options)
+            report(WindowsPacketStartupStage.PACKET_CONFIG_READY)
+            report(WindowsPacketStartupStage.PACKET_LISTENER_STARTED)
             resource.listener = listen(caller, leaseId, device)
+            report(WindowsPacketStartupStage.PACKET_LISTENER_READY)
             return resource
         } catch (failure: WindowsPacketListenerStartFailure) {
             val cleanup = checkNotNull(owner)
@@ -71,6 +95,10 @@ internal class WindowsPacketTunnelServiceBackend(
             val cleanup = owner ?: WindowsPacketTunnelResource(runtime, device?.tunnel, null, options)
             failStart(failure, cleanup)
         }
+    }
+
+    private fun report(stage: WindowsPacketStartupStage) {
+        runCatching { onStage(stage) }
     }
 
     private fun failStart(failure: Throwable, cleanup: WindowsPacketTunnelResource): Nothing {

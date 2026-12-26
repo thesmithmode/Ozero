@@ -482,7 +482,7 @@ internal object WindowsNetworkServiceHost {
             )
             lateinit var packetRegistry: WindowsPacketLeaseRegistry
             val packetBackend = WindowsPacketTunnelServiceBackend(
-                stage = hevBackend::stagePacketWintun,
+                stage = { id -> hevBackend.stagePacketWintun(id) { journal.recordStartupStage(it.name) } },
                 listen = { caller, leaseId, device ->
                     WindowsPacketListener(
                         caller, leaseId, device,
@@ -490,6 +490,7 @@ internal object WindowsNetworkServiceHost {
                         requireOwner = { owner, id -> packetRegistry.requireOwner(owner, id) },
                     ).also { it.start() }
                 },
+                onStage = { journal.recordStartupStage(it.name) },
             )
             packetRegistry = WindowsPacketLeaseRegistry(packetBackend)
             val leases = WindowsNetworkLeaseService(

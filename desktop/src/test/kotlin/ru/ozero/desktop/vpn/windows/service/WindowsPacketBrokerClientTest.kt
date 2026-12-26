@@ -14,6 +14,24 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class WindowsPacketBrokerClientTest {
     @Test
+    fun `packet startup reports fixed stages without changing the lease`() {
+        val events = mutableListOf<String>()
+        val stages = mutableListOf<String>()
+        val client = WindowsNetworkBrokerClient { Pipe(events) }
+        val packet = client.startPacketSession(WindowsPacketTunnelKind.FPTN, onStage = { stages.add(it) }) {
+            Channel(events)
+        }
+        packet.lease.close()
+        assertEquals(
+            listOf(
+                "control-open-started", "control-open-completed", "service-start-requested",
+                "service-start-accepted", "data-open-started", "data-open-completed", "device-ready",
+            ),
+            stages,
+        )
+    }
+
+    @Test
     fun `packet and route lease share control pipe until routes and data are stopped`() {
         val events = mutableListOf<String>()
         val pipe = Pipe(events)

@@ -287,6 +287,7 @@ class WindowsNetworkBrokerClient internal constructor(
 
     internal fun startPacketSession(
         kind: WindowsPacketTunnelKind,
+        onStage: (String) -> Unit = {},
         openData: (UUID) -> WindowsPacketClientChannel = { id -> PipeConnection.openPacket(id) },
     ): WindowsBrokerPacketSession {
         synchronized(this) {
@@ -298,7 +299,7 @@ class WindowsNetworkBrokerClient internal constructor(
             packetStarting = true
         }
         try {
-            return startPacketSessionReserved(kind, openData)
+            return startPacketSessionReserved(kind, onStage, openData)
         } finally {
             synchronized(this) { packetStarting = false }
         }
@@ -306,10 +307,14 @@ class WindowsNetworkBrokerClient internal constructor(
 
     private fun startPacketSessionReserved(
         kind: WindowsPacketTunnelKind,
+        onStage: (String) -> Unit,
         openData: (UUID) -> WindowsPacketClientChannel,
     ): WindowsBrokerPacketSession {
+        fun report(stage: String) { runCatching { onStage(stage) } }
         val id = UUID.randomUUID()
+        report("control-open-started")
         val shared = WindowsSharedBrokerPipe(pipeFactory {})
+        report("control-open-completed")
         val lease = WindowsBrokerPacketLease(
             id, shared, shared.acquire(), reconnect = { pipeFactory {} },
             routeInUse = { activeLease != null || networkStarting },
@@ -319,8 +324,12 @@ class WindowsNetworkBrokerClient internal constructor(
         var device: WindowsBrokerPacketDevice? = null
         var channel: WindowsPacketClientChannel? = null
         try {
+            report("service-start-requested")
             lease.start(kind)
+            report("service-start-accepted")
+            report("data-open-started")
             val activeChannel = openData(id)
+            report("data-open-completed")
             channel = activeChannel
             val name = when (kind) {
                 WindowsPacketTunnelKind.FPTN -> "ozero-fptn"
@@ -330,6 +339,7 @@ class WindowsNetworkBrokerClient internal constructor(
             device = activeDevice
             lease.attachData(activeDevice)
             activeDevice.start()
+            report("device-ready")
             return WindowsBrokerPacketSession(activeDevice, lease)
         } catch (failure: Throwable) {
             val dataCleanup = device ?: channel?.let { data ->

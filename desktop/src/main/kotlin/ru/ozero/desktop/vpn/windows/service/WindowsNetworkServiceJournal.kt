@@ -747,7 +747,7 @@ internal class WindowsNetworkServiceJournal private constructor(
         private const val MAX_DIAGNOSTIC_STACK_FRAMES = 12
         private const val MAX_DIAGNOSTIC_CAUSES = 4
         private const val DIAGNOSTIC_RATE_LIMIT_MILLIS = 30_000L
-        private val STARTUP_STAGES = setOf(
+        private val STARTUP_STAGES = WindowsPacketStartupStage.entries.map { it.name }.toSet() + setOf(
             "SERVICE_STARTING",
             "HEV_RECOVERY_BEGIN",
             "HEV_RECOVERY_COMPLETE",

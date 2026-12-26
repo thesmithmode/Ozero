@@ -23,7 +23,10 @@ internal object InstalledWindowsPacketSmoke {
         val routesBefore = DesktopWindowsPackageSmoke.routeSnapshot(prefixes)
         check(routesBefore.isEmpty()) { "Packet smoke routes already exist" }
         repeat(2) {
-            val session = WindowsNetworkBrokerClient.shared.startPacketSession(WindowsPacketTunnelKind.URNETWORK)
+            val session = WindowsNetworkBrokerClient.shared.startPacketSession(
+                WindowsPacketTunnelKind.URNETWORK,
+                onStage = { reportStage("package:urnetwork-packet-$it") },
+            )
             var routes: AutoCloseable? = null
             try {
                 routes = WindowsNetworkBrokerClient.shared.activate(
