@@ -194,55 +194,34 @@ internal fun DesktopRoutingScreen(
             editingError = null
         }
         RoutingRegionSection(state, regionLanguageTag)
-        SectionCard(desktopString("desktop_route_groups")) {
-            val groups = state.config.groups
-            RoutingGroupsHeading(groups.isEmpty())
-            RoutingGroupList(groups) { item ->
-                val group = item.group
-                GroupRow(
-                    group = group,
-                    priority = item.index + 1,
-                    canMoveUp = item.canMoveUp,
-                    canMoveDown = item.canMoveDown,
-                    showDetails = item.showDetails,
-                    directAllowed = state.directAllowed,
-                    showDirectWarning = editing?.original?.id != group.id ||
-                        editingError != DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE,
-                    onToggle = { state.setEnabled(group.id, it) },
-                    onMove = { state.move(group.id, it) },
-                    onEdit = {
-                        if (creating || editing?.original != group) {
-                            creating = false
-                            editing = DesktopRoutingGroupDraft(group)
-                            editingError = null
-                        }
-                        editorOpenRequest++
-                    },
-                    onRemove = {
-                        state.remove(group.id)
-                        if (editing?.original?.id == group.id && state.config.groups.none { it.id == group.id }) {
-                            editing = null
-                            editingError = null
-                        }
-                    },
-                )
-            }
-            Button(
-                onClick = {
-                    state.newDraft()?.let { draft ->
-                        creating = true
-                        editing = draft
-                        editingError = null
-                        editorOpenRequest++
-                    }
-                },
-                enabled = state.canAddGroup,
-                modifier = Modifier.testTag(DesktopRoutingScreenTags.ADD_GROUP),
-            ) {
-                val label = desktopString("desktop_route_add")
-                Text(if (state.canAddGroup) label else "$label (${groups.size}/${RoutingModelRules.MAX_GROUPS})")
-            }
-        }
+        RoutingGroupSection(
+            state = state,
+            editing = editing,
+            editingError = editingError,
+            onEdit = { group ->
+                if (creating || editing?.original != group) {
+                    creating = false
+                    editing = DesktopRoutingGroupDraft(group)
+                    editingError = null
+                }
+                editorOpenRequest++
+            },
+            onRemove = { group ->
+                state.remove(group.id)
+                if (editing?.original?.id == group.id && state.config.groups.none { it.id == group.id }) {
+                    editing = null
+                    editingError = null
+                }
+            },
+            onCreate = {
+                state.newDraft()?.let { draft ->
+                    creating = true
+                    editing = draft
+                    editingError = null
+                    editorOpenRequest++
+                }
+            },
+        )
         editing?.let { draft ->
             GroupEditor(
                 draft = draft,
@@ -285,6 +264,46 @@ internal fun DesktopRoutingScreen(
             style = MaterialTheme.typography.bodySmall,
             color = OzeroDesktopPalette.Text2,
         )
+    }
+}
+
+@Composable
+private fun RoutingGroupSection(
+    state: DesktopRoutingEditorState,
+    editing: DesktopRoutingGroupDraft?,
+    editingError: String?,
+    onEdit: (RoutingGroup) -> Unit,
+    onRemove: (RoutingGroup) -> Unit,
+    onCreate: () -> Unit,
+) {
+    SectionCard(desktopString("desktop_route_groups")) {
+        val groups = state.config.groups
+        RoutingGroupsHeading(groups.isEmpty())
+        RoutingGroupList(groups) { item ->
+            val group = item.group
+            GroupRow(
+                group = group,
+                priority = item.index + 1,
+                canMoveUp = item.canMoveUp,
+                canMoveDown = item.canMoveDown,
+                showDetails = item.showDetails,
+                directAllowed = state.directAllowed,
+                showDirectWarning = editing?.original?.id != group.id ||
+                    editingError != DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE,
+                onToggle = { state.setEnabled(group.id, it) },
+                onMove = { state.move(group.id, it) },
+                onEdit = { onEdit(group) },
+                onRemove = { onRemove(group) },
+            )
+        }
+        Button(
+            onClick = onCreate,
+            enabled = state.canAddGroup,
+            modifier = Modifier.testTag(DesktopRoutingScreenTags.ADD_GROUP),
+        ) {
+            val label = desktopString("desktop_route_add")
+            Text(if (state.canAddGroup) label else "$label (${groups.size}/${RoutingModelRules.MAX_GROUPS})")
+        }
     }
 }
 

@@ -35,9 +35,13 @@ internal object KaringLinuxScheme {
             },
             launch = { token, _ ->
                 val associationUnchanged = {
-                    linuxHandler() == "karing.desktop" && KaringScheme.readDesktop("karing.desktop")?.let {
-                        KaringLinuxDesktop.candidate(it)?.token == token
-                    } == true
+                    if (linuxHandler() != "karing.desktop") {
+                        false
+                    } else {
+                        KaringScheme.readDesktop("karing.desktop")?.let {
+                            KaringLinuxDesktop.candidate(it)?.token == token
+                        } == true
+                    }
                 }
                 if (connect) {
                     KaringLinuxReceiver.reconnect(token, guard = associationUnchanged)

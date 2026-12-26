@@ -15,6 +15,7 @@ import androidx.compose.ui.test.runComposeUiTest
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -68,7 +69,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         val events = CopyOnWriteArrayList<String>()
         val policy = desktopPolicyTestStore()
         val runtime = DesktopPolicyRuntime(policy) { desktopPolicyRuntimeFakeRunner(home.resolve("policy"), events) }
-        val fptn = offlineFptn(events)
+        val fptn = offlineFptn(home, events)
         val calls = AtomicInteger()
         val release = CountDownLatch(1)
         val cancelled = CompletableFuture<Boolean>()
@@ -157,7 +158,9 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         val events = CopyOnWriteArrayList<String>()
         val policy = desktopPolicyTestStore()
         val runtime = DesktopPolicyRuntime(policy) { desktopPolicyRuntimeFakeRunner(home.resolve("policy"), events) }
-        val fixture = DesktopAppTestFixture(home, policy, policyRuntime = runtime, fptnConnection = offlineFptn(events))
+        val fixture = DesktopAppTestFixture(
+            home, policy, policyRuntime = runtime, fptnConnection = offlineFptn(home, events),
+        )
         val requests = AtomicInteger()
         val probes = AtomicInteger()
         val finished = AtomicBoolean(false)
@@ -226,29 +229,6 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         assertEquals(1, events.count { it == "egress:tun" })
     }
 
-    private fun offlineFptn(events: MutableList<String>): FptnDesktopConnection {
-        val fptn = FptnDesktopConnection.forTesting(
-            tunInterfaceExists = { true },
-            resolveServerIpv4 = { "192.0.2.3" },
-            runnerStarter = { _, _, _, _, mode ->
-                check(mode == FptnDesktopConnection.RoutingMode.EGRESS_ONLY)
-                val process = OfflineProcess()
-                FptnRunnerSession(
-                    process, "".reader().buffered(), process.outputStream,
-                    AutoCloseable { events += "egress:routes" },
-                    AutoCloseable { events += "egress:tun" },
-                    Files.createTempDirectory(home, "bridge"),
-                    DesktopFptnEgressTarget(
-                        RoutePlan.FPTN_WINDOWS_INTERFACE, listOf("10.0.0.2/32"), 1400,
-                        listOf("192.0.2.3"), null, CompletableFuture.completedFuture(Unit),
-                        CompletableFuture(), process::isAlive, { true },
-                    ),
-                )
-            },
-        )
-        return fptn
-    }
-
     @ParameterizedTest
     @ValueSource(strings = ["verified", "unavailable", "failed", "cancelled"])
     fun `Auto waits for Linux route evidence and never starts a second metadata request`(expected: String) {
@@ -257,7 +237,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         val events = CopyOnWriteArrayList<String>()
         val policy = desktopPolicyTestStore()
         val runtime = DesktopPolicyRuntime(policy) { desktopPolicyRuntimeFakeRunner(home.resolve("policy"), events) }
-        val fptn = offlineFptn(events)
+        val fptn = offlineFptn(home, events)
         val probes = AtomicInteger()
         val lookups = AtomicInteger()
         val answer = CompletableDeferred<LinuxPolicyProbeResult>()
@@ -338,7 +318,10 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         assertEquals(1, events.count { it == "routes:close" })
         assertEquals(1, events.count { it == "egress:tun" })
     }
+}
 
+@OptIn(ExperimentalTestApi::class, InternalComposeApi::class)
+internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
     @ParameterizedTest
     @EnabledOnOs(OS.LINUX)
     @ValueSource(
@@ -370,7 +353,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         }
         val warp = conflictingWarp(scenario, events)
         val fixture = DesktopAppTestFixture(
-            home, policy, warpConnection = warp, policyRuntime = runtime, fptnConnection = offlineFptn(events),
+            home, policy, warpConnection = warp, policyRuntime = runtime, fptnConnection = offlineFptn(home, events),
         )
         val state = fixture.contentState().apply {
             val slot = localWarpSlot("Offline")
@@ -663,25 +646,48 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
             }
         }
     }
+}
 
-    private class OfflineProcess : Process() {
-        private val exit = CompletableFuture<Process>()
-        override fun getOutputStream() = ByteArrayOutputStream()
-        override fun getInputStream(): InputStream = InputStream.nullInputStream()
-        override fun getErrorStream(): InputStream = InputStream.nullInputStream()
-        override fun onExit() = exit
-        override fun isAlive() = !exit.isDone
-        override fun destroy() {
-            exit.complete(this)
-        }
-        override fun exitValue(): Int = if (isAlive) throw IllegalThreadStateException() else 0
-        override fun waitFor(): Int {
-            destroy()
-            return 0
-        }
-        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
-            destroy()
-            return true
-        }
+private fun offlineFptn(home: Path, events: MutableList<String>): FptnDesktopConnection {
+    val fptn = FptnDesktopConnection.forTesting(
+        tunInterfaceExists = { true },
+        resolveServerIpv4 = { "192.0.2.3" },
+        runnerStarter = { _, _, _, _, mode ->
+            check(mode == FptnDesktopConnection.RoutingMode.EGRESS_ONLY)
+            val process = OfflineProcess()
+            FptnRunnerSession(
+                process, "".reader().buffered(), process.outputStream,
+                AutoCloseable { events += "egress:routes" },
+                AutoCloseable { events += "egress:tun" },
+                Files.createTempDirectory(home, "bridge"),
+                DesktopFptnEgressTarget(
+                    RoutePlan.FPTN_WINDOWS_INTERFACE, listOf("10.0.0.2/32"), 1400,
+                    listOf("192.0.2.3"), null, CompletableFuture.completedFuture(Unit),
+                    CompletableFuture(), process::isAlive, { true },
+                ),
+            )
+        },
+    )
+    return fptn
+}
+
+private class OfflineProcess : Process() {
+    private val exit = CompletableFuture<Process>()
+    override fun getOutputStream() = ByteArrayOutputStream()
+    override fun getInputStream(): InputStream = InputStream.nullInputStream()
+    override fun getErrorStream(): InputStream = InputStream.nullInputStream()
+    override fun onExit() = exit
+    override fun isAlive() = !exit.isDone
+    override fun destroy() {
+        exit.complete(this)
+    }
+    override fun exitValue(): Int = if (isAlive) throw IllegalThreadStateException() else 0
+    override fun waitFor(): Int {
+        destroy()
+        return 0
+    }
+    override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+        destroy()
+        return true
     }
 }

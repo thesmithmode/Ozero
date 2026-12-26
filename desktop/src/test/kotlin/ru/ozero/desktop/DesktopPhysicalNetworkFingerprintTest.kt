@@ -67,6 +67,7 @@ class DesktopPhysicalNetworkFingerprintTest {
         assertTrue(guard.sessionChanged(6, null))
         assertTrue(guard.networkChanged(6, listOf("now available")))
     }
+
     @Test
     fun `address-only change invalidates the current session and a new session starts with a fresh baseline`() =
         runBlocking {
@@ -89,5 +90,4 @@ class DesktopPhysicalNetworkFingerprintTest {
             observer.recheck()
             assertEquals(listOf(7L), invalidated)
         }
-
 }

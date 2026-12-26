@@ -82,7 +82,8 @@ internal fun UrnetworkDesktopSettingsScreen(
         locationSaveError = if (onLocationChange(it)) null else it?.id ?: "auto"
     }
 
-    val needsRuntimeAttention = !runtimeSupported || connection.failure != null ||
+    val needsRuntimeAttention = !runtimeSupported ||
+        connection.failure != null ||
         connection.state == UrnetworkDesktopConnection.State.FAILED
     LazyColumn(
         modifier = modifier.fillMaxWidth().testTag("urnetwork_desktop_settings"),

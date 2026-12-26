@@ -195,7 +195,9 @@ class UrnetworkDesktopSettingsScreenTest {
     fun `IP check remains disabled until terms are accepted`() = runComposeUiTest {
         val opened = mutableListOf<String>()
         val handler = object : UriHandler {
-            override fun openUri(uri: String) { opened += uri }
+            override fun openUri(uri: String) {
+                opened += uri
+            }
         }
         setContent {
             CompositionLocalProvider(LocalUriHandler provides handler) {
