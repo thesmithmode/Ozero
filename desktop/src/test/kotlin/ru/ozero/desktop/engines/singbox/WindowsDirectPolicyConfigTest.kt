@@ -76,15 +76,63 @@ class WindowsDirectPolicyConfigTest {
             val dns = (0 until servers.length()).map { servers.getJSONObject(it) }
                 .single { it.getString("tag") == SingboxPolicyTunConfig.DIRECT_DNS_TAG }
             assertEquals("direct", dns.getString("detour"))
-            assertEquals(
-                JSONObject(canonical).getJSONObject("route").toString(),
-                transformed.getJSONObject("route").toString(),
-            )
+            val originalRules = JSONObject(canonical).getJSONObject("route").getJSONArray("rules")
+            val rules = transformed.getJSONObject("route").getJSONArray("rules")
+            val directRuleIndex = (0 until rules.length()).single {
+                rules.getJSONObject(it).optString("outbound") == "direct"
+            }
+            val resolution = rules.getJSONObject(directRuleIndex - 1)
+            assertEquals("resolve", resolution.getString("action"))
+            assertEquals("example.org", resolution.getJSONArray("domain").getString(0))
+            assertFalse(resolution.has("server"))
+            val unchanged = (0 until rules.length()).filter { it != directRuleIndex - 1 }
+                .map { rules.getJSONObject(it).toString() }
+            assertEquals((0 until originalRules.length()).map { originalRules.getJSONObject(it).toString() }, unchanged)
             assertFalse(endpoint.toString().contains("fixture-password"))
             assertThrows(IllegalArgumentException::class.java) { WindowsDirectSocksEndpoint(0, credentials) }
             assertThrows(IllegalArgumentException::class.java) {
                 SingboxPolicyTunConfig.parse(transformed.toString(), target, allowWindowsDirect = true)
             }
+        } finally {
+            if (previous == null) System.clearProperty("os.name") else System.setProperty("os.name", previous)
+        }
+    }
+
+    @Test
+    fun `Windows Direct resolution keeps earlier routes and uses existing global resolution`() {
+        val previous = System.setProperty("os.name", "Windows 11")
+        try {
+            val block = RoutingGroup(
+                "block", "Block", true, RoutingGroupAction.Block,
+                RoutingGroupSources(domains = listOf("blocked.example")),
+            )
+            val direct = RoutingGroup(
+                "direct", "Direct", true, RoutingGroupAction.Direct,
+                RoutingGroupSources(domains = listOf("direct.example")), dnsMode = RoutingDnsMode.TUNNEL,
+            )
+            val credentials = SocksCredentials("fixture-user", "fixture-password")
+            val endpoint = WindowsDirectSocksEndpoint(22001, credentials)
+            fun rules(config: RoutingConfig): org.json.JSONArray {
+                val source = SingboxPolicyTunConfig.build(config, target, allowWindowsDirect = true)
+                val parsed = SingboxPolicyTunConfig.parse(source, target, allowWindowsDirect = true)
+                return JSONObject(parsed.windowsHevSourceJson(22000, credentials, endpoint))
+                    .getJSONObject("route").getJSONArray("rules")
+            }
+            val normal = rules(RoutingConfig(groups = listOf(block, direct), privateDirect = false))
+            val blockIndex = (0 until normal.length()).single { normal.getJSONObject(it).optString("outbound") == "block" }
+            val directIndex = (0 until normal.length()).single { normal.getJSONObject(it).optString("outbound") == "direct" }
+            assertTrue(blockIndex < directIndex - 1)
+            val resolve = normal.getJSONObject(directIndex - 1)
+            assertEquals("resolve", resolve.getString("action"))
+            assertEquals("direct.example", resolve.getJSONArray("domain").getString(0))
+            assertFalse(resolve.has("server"))
+
+            val ip = block.copy(sources = RoutingGroupSources(ipCidrs = listOf("203.0.113.0/24")))
+            val globallyResolved = rules(RoutingConfig(groups = listOf(ip, direct), privateDirect = false))
+            val resolutions = (0 until globallyResolved.length()).map { globallyResolved.getJSONObject(it) }
+                .filter { it.optString("action") == "resolve" }
+            assertEquals(1, resolutions.size)
+            assertEquals(SingboxPolicyTunConfig.ENGINE_DNS_TAG, resolutions.single().getString("server"))
         } finally {
             if (previous == null) System.clearProperty("os.name") else System.setProperty("os.name", previous)
         }

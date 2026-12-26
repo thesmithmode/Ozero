@@ -1040,6 +1040,7 @@ private fun applyWindowsDirectEndpoint(root: JSONObject, endpoint: WindowsDirect
             .put("server_port", endpoint.port).put("version", "5")
             .put("username", endpoint.credentials.username).put("password", endpoint.credentials.password),
     )
+    addWindowsDirectResolution(root.getJSONObject("route"))
     val servers = root.getJSONObject("dns").getJSONArray("servers")
     for (position in 0 until servers.length()) {
         val server = servers.getJSONObject(position)
@@ -1048,6 +1049,37 @@ private fun applyWindowsDirectEndpoint(root: JSONObject, endpoint: WindowsDirect
             server.put("detour", "direct")
         }
     }
+}
+
+/** Resolve only after a Direct selector matched, using the validated policy DNS rules. */
+private fun addWindowsDirectResolution(route: JSONObject) {
+    val rules = route.getJSONArray("rules")
+    val hasGlobalResolution = (0 until rules.length()).any { index ->
+        val rule = rules.getJSONObject(index)
+        rule.optString("action") == "resolve" && rule.keySet() == setOf("action", "server")
+    }
+    if (hasGlobalResolution) return
+    val result = JSONArray()
+    var hasFinalDirectRule = false
+    for (index in 0 until rules.length()) {
+        val rule = rules.getJSONObject(index)
+        if (rule.optString("action") == "route" && rule.optString("outbound") == "direct") {
+            require(!rule.has("server")) { "A Direct route cannot select a DNS transport." }
+            // Resolver follows DNS rules. FakeIP is skipped by sing-box Lookup and dns.final is protected.
+            val resolve = JSONObject(rule.toString())
+            resolve.remove("outbound")
+            resolve.remove("preferred_by")
+            resolve.put("action", "resolve")
+            result.put(resolve)
+            if (rule.keySet() == setOf("action", "outbound")) hasFinalDirectRule = true
+        }
+        result.put(rule)
+    }
+    if (route.optString("final") == "direct" && !hasFinalDirectRule) {
+        result.put(JSONObject().put("action", "resolve"))
+    }
+    require(result.length() <= MAX_LINUX_POLICY_RULES) { "Windows Direct routing exceeds the policy rule limit." }
+    route.put("rules", result)
 }
 
 private fun hasDirectRoute(value: Any?, depth: Int = 0): Boolean = when {
