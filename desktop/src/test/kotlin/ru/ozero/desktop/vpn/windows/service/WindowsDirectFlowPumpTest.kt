@@ -1,5 +1,6 @@
 package ru.ozero.desktop.vpn.windows.service
 
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.PipedInputStream
@@ -96,12 +97,41 @@ class WindowsDirectFlowPumpTest {
         assertTrue(socket.stopped.get())
     }
 
+    @Test
+    @Timeout(15)
+    fun `UDP received after loss of ownership is not forwarded to the client`() {
+        val clientInput = PipedInputStream()
+        val inputWriter = PipedOutputStream(clientInput)
+        val sent = ByteArrayOutputStream()
+        val channel = object : WindowsPacketChannel {
+            override val input = DataInputStream(clientInput)
+            override val output = DataOutputStream(sent)
+            override fun close() {
+                input.close()
+                output.close()
+            }
+        }
+        val allowed = AtomicBoolean(true)
+        val socket = FakeSocket().apply { afterReceive = { allowed.set(false) } }
+        val pump = WindowsDirectFlowPump(socket, channel, WindowsDirectTransport.UDP, allowed::get)
+        try {
+            pump.start()
+            socket.incoming.put(byteArrayOf(4, 5, 6))
+            assertThrows(java.util.concurrent.ExecutionException::class.java) { pump.awaitFinished(5_000) }
+            assertEquals(0, sent.size())
+        } finally {
+            pump.close()
+            inputWriter.close()
+        }
+    }
+
     private class FakeSocket : WindowsDirectDuplexSocket {
         override val flow = WindowsEgressGuard.DirectFlow(1, "192.168.1.5", 1234, "8.8.8.8", 53, 17)
         val incoming = ArrayBlockingQueue<ByteArray>(2)
         val sent = ArrayBlockingQueue<ByteArray>(2)
         val stopped = AtomicBoolean(false)
         val writeClosed = java.util.concurrent.CountDownLatch(1)
+        var afterReceive: () -> Unit = {}
         override fun connect() = Unit
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
             val bytes = incoming.take()
@@ -115,6 +145,7 @@ class WindowsDirectFlowPumpTest {
         override fun receiveDatagram(buffer: ByteArray): Int {
             val bytes = incoming.take()
             bytes.copyInto(buffer)
+            afterReceive()
             return bytes.size
         }
         override fun sendDatagram(buffer: ByteArray, length: Int) {
