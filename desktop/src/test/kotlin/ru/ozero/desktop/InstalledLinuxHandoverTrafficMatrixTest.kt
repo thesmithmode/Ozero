@@ -121,7 +121,7 @@ class InstalledLinuxHandoverTrafficMatrixTest {
     fun `every traffic witness is required in both handover cycles`() {
         val success = Lab(0)
         runBlocking { InstalledLinuxHandoverScenario(success).runScenarios() }
-        assertEquals(10, success.requestCount)
+        assertEquals(11, success.requestCount)
         assertEquals(2, success.starts)
         assertEquals(2, success.stops)
         assertEquals(1, success.yields)

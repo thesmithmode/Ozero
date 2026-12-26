@@ -179,11 +179,11 @@ internal class DesktopConfirmedHandoverRetryTest : MainDesktopActionFixture() {
     }
 
     @Test
-    fun `cancelling a matching retry restores the confirmed VPN`() {
+    fun `cancelling a matching retry leaves the disconnected VPN stopped`() {
         configureRetry(original, cancelOnDisconnect = true)
         val result = desktop.retryDesktopHandover(prompt).get(5, TimeUnit.SECONDS)
         assertEquals(DesktopEngineStartOutcome.Cancelled, result)
-        assertTrue(routeActive.get())
+        assertFalse(routeActive.get())
         assertTrue(dispatched.get())
     }
 

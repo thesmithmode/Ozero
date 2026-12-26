@@ -498,7 +498,7 @@ class KaringHandoverTest {
     fun `another start cannot enter while handover is owned`() = runBlocking {
         val commands = mutableListOf<Boolean>()
         val handover = KaringHandover(
-            linuxPreflight = null,
+            linuxPreflight = { karing.takeIf { commands.isEmpty() } },
             snapshot = { if (commands.isEmpty()) setOf(karing) else emptySet() },
             send = {
                 commands += it
@@ -511,6 +511,7 @@ class KaringHandoverTest {
             DesktopEngineStartOutcome.Started,
             handover.start(true, true) { DesktopEngineStartOutcome.Started },
         )
+        assertEquals(listOf(false), commands)
         assertEquals(
             DesktopEngineStartOutcome.Rejected,
             async { handover.start(true, true) { error("Unexpected startup") } }.await(),

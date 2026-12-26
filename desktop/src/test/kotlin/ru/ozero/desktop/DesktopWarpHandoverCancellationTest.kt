@@ -63,7 +63,7 @@ internal class DesktopWarpHandoverCancellationTest : MainDesktopActionFixture() 
 
     @ParameterizedTest
     @ValueSource(strings = ["no-lease", "released", "retained"])
-    fun `cancellation during WARP startup restores Karing only after proven cleanup`(cleanup: String) {
+    fun `cancellation during WARP startup keeps Karing stopped for every cleanup result`(cleanup: String) {
         configureHandover()
         val prompt = DesktopRouteConflictPrompt(
             "WARP", route.interfaceName, "karing", DesktopVpnHandoverManager.KARING,
@@ -89,7 +89,7 @@ internal class DesktopWarpHandoverCancellationTest : MainDesktopActionFixture() 
         } else {
             assertEquals(DesktopEngineStartOutcome.Cancelled, result)
             val closed = if (cleanup == "released") listOf("cleanup") else emptyList()
-            assertEquals(listOf("disconnect", "warp") + closed + "restore", events.toList())
+            assertEquals(listOf("disconnect", "warp") + closed, events.toList())
         }
     }
 

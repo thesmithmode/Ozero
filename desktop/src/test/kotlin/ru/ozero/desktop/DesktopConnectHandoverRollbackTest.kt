@@ -74,31 +74,28 @@ internal class DesktopConnectHandoverRollbackTest : MainDesktopActionFixture() {
 
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
-    fun `failed egress restores Karing only after complete cleanup`(leasePending: Boolean) {
+    fun `failed egress never restarts Karing regardless of cleanup status`(leasePending: Boolean) {
         pendingCleanup = leasePending
         configureHandover()
         val result = desktop.startDesktopEngineAttempt("WARP", true).get(5, TimeUnit.SECONDS)
         assertTrue(result is DesktopEngineStartOutcome.Failed)
         assertEquals(!leasePending, (result as DesktopEngineStartOutcome.Failed).cleanupComplete)
-        assertEquals(!leasePending, routeActive.get())
-        assertEquals(
-            if (leasePending) listOf("disconnect", "start") else listOf("disconnect", "start", "connect"),
-            events.toList(),
-        )
+        assertFalse(routeActive.get())
+        assertEquals(listOf("disconnect", "start"), events.toList())
         assertNull(desktop.policyRuntime.currentPolicySession)
         assertFalse(cancelKaringHandover("WARP"))
         assertStartupPath()
     }
 
     @Test
-    fun `cancellation after disconnect restores Karing without starting egress`() {
+    fun `cancellation after disconnect starts neither Karing nor egress`() {
         configureHandover { check(cancelKaringHandover("WARP")) }
         assertEquals(
             DesktopEngineStartOutcome.Cancelled,
             desktop.startDesktopEngineAttempt("WARP", true).get(5, TimeUnit.SECONDS),
         )
-        assertEquals(listOf("disconnect", "connect"), events.toList())
-        assertTrue(routeActive.get())
+        assertEquals(listOf("disconnect"), events.toList())
+        assertFalse(routeActive.get())
         assertNull(desktop.policyRuntime.currentPolicySession)
         assertFalse(cancelKaringHandover("WARP"))
     }

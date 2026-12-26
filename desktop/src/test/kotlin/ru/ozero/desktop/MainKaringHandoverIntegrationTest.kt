@@ -159,7 +159,7 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
     }
 
     @Test
-    fun `manual tunnel waits for consecutive release observations and restores Karing after safe failure`() {
+    fun `manual tunnel waits for consecutive releases and leaves Karing stopped on failure`() {
         saveLocalFptnToken()
         val state = state()
         val observations = AtomicInteger()
@@ -198,7 +198,7 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
             assertEquals(
                 listOf(
                     "observe:0", "verify", "verify", "observe:1", "disconnect", "observe:2", "observe:3",
-                    "observe:4", "observe:5", "start", "observe:6", "connect", "observe:7", "verify",
+                    "observe:4", "observe:5", "start",
                 ),
                 events.toList(),
             )
@@ -209,7 +209,7 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
     }
 
     @Test
-    fun `cancellation after dispatch restores Karing without starting the tunnel`() {
+    fun `cancellation after dispatch leaves Karing stopped without starting the tunnel`() {
         saveLocalFptnToken()
         val state = state()
         val observations = AtomicInteger()
@@ -236,7 +236,7 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
                 DesktopEngineStartOutcome.Cancelled,
                 state.startDesktopEngineAttempt("FPTN", true).get(5, TimeUnit.SECONDS),
             )
-            assertEquals(listOf("disconnect", "connect"), events.toList())
+            assertEquals(listOf("disconnect"), events.toList())
             assertNull(state.policyRuntime.currentPolicySession)
             assertFalse(cancelKaringHandover("FPTN"))
         } finally {
@@ -245,7 +245,7 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
     }
 
     @Test
-    fun `failed Karing restoration is reported and a later handover can retry`() {
+    fun `only the user can bring Karing back before a later handover`() {
         saveLocalFptnToken()
         val state = state()
         val routeActive = AtomicBoolean(true)
@@ -273,16 +273,16 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
                 state.diagnosticQueue.awaitPending()
                 state.desktopLogStore.readRecent().count { "WARN [Karing]" in it }
             }
-            assertEquals(1, warnings())
+            assertEquals(0, warnings())
 
             // The user reconnects Karing before retrying the requested tunnel.
             routeActive.set(true)
             assertEquals(failure, state.startDesktopEngineAttempt("FPTN", true).get(5, TimeUnit.SECONDS))
-            assertTrue(routeActive.get())
-            assertEquals(2, restoreAttempts.get())
-            assertEquals(1, warnings())
+            assertFalse(routeActive.get())
+            assertEquals(0, restoreAttempts.get())
+            assertEquals(0, warnings())
             assertEquals(
-                listOf("disconnect", "start", "connect", "disconnect", "start", "connect"),
+                listOf("disconnect", "start", "disconnect", "start"),
                 events.toList(),
             )
             assertNull(state.policyRuntime.currentPolicySession)

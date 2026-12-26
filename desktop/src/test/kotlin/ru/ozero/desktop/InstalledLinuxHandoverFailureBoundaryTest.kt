@@ -86,15 +86,15 @@ class InstalledLinuxHandoverFailureBoundaryTest {
     }
 
     @Test
-    fun `takeover dispatch and route failures restore only after stopping the owned tunnel`() {
+    fun `failed external takeover stops the owned tunnel without a second connect request`() {
         for (base in listOf(ports().apply { failConnectCommand = 3 }, ports().apply { dropConnectCommand = 3 })) {
             assertThrows(IllegalStateException::class.java) {
                 runBlocking { InstalledLinuxHandoverScenario(base).runScenarios() }
             }
             assertFalse("yield" in base.events)
             assertEquals(2, base.events.count { it == "stop" })
-            assertEquals(4, base.events.count { it == "foreign-start" })
-            assertEquals("foreign0", base.owner?.interfaceName)
+            assertEquals(3, base.events.count { it == "foreign-start" })
+            assertEquals(null, base.owner)
             assertFalse(base.active)
         }
     }
@@ -145,7 +145,7 @@ class InstalledLinuxHandoverFailureBoundaryTest {
     }
 
     @Test
-    fun `cleanup restoration failure remains suppressed behind the traffic failure`() {
+    fun `a traffic failure never dispatches a restore that could mask it`() {
         for (base in listOf(
             ports().apply {
                 failDns = true
@@ -160,10 +160,9 @@ class InstalledLinuxHandoverFailureBoundaryTest {
                 runBlocking { InstalledLinuxHandoverScenario(base).runScenarios() }
             }
             assertEquals("DNS failed", failure.message)
-            assertEquals(1, failure.suppressed.size)
-            assertTrue(failure.suppressed.single() is IllegalStateException)
+            assertTrue(failure.suppressed.isEmpty())
             assertEquals(1, base.events.count { it == "stop" })
-            assertEquals(1, base.events.count { it == "foreign-start" })
+            assertFalse("foreign-start" in base.events)
             assertEquals(null, base.owner)
             assertFalse(base.active)
         }
