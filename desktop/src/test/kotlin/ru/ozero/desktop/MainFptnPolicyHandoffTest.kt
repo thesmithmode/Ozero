@@ -120,7 +120,7 @@ internal class MainFptnPolicyHandoffTest : MainOrchestrationFixture() {
         savePolicy("masque", "opera", "singbox")
         // Reject ownership before any of the secondary target factories can run.
         assertTrue(runtime.stopAndClose())
-        verifyFailure("Другое переключение уже выполняется.")
+        verifyFailure("Протокол не запустился: состояние сеанса изменилось.")
     }
 
     @Test
@@ -151,7 +151,7 @@ internal class MainFptnPolicyHandoffTest : MainOrchestrationFixture() {
         val fixture = DesktopAppTestFixture(home, policy, policyRuntime = runtime, fptnConnection = fptn)
         app(fixture = fixture) {
             click(onNodeWithContentDescription("Подключить VPN"))
-            awaitMessage(message)
+            assertHomeFailure(message)
             assertEquals(DesktopVpnController.State.STOPPED, fptn.snapshot().state)
             assertFalse(fptn.snapshot().operationPending)
         }

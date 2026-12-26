@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.runtime.InternalComposeApi
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.tooling.CompositionData
@@ -17,6 +18,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -175,6 +178,7 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
             awaitState { connection.snapshot().state == DesktopWarpConnection.State.FAILED }
             onNodeWithText(title).assertDoesNotExist()
             assertTrue(connection.snapshot().sessionPresent)
+            awaitState { onAllNodesWithContentDescription("Отключить VPN").fetchSemanticsNodes().size == 1 }
             click(onNodeWithContentDescription("Отключить VPN"))
             awaitState { connection.snapshot().state == DesktopWarpConnection.State.STOPPED }
             assertFalse(connection.snapshot().sessionPresent)
@@ -326,6 +330,12 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
                 mainClock.autoAdvance = false
                 setContent {
                     state.coroutineScope = rememberCoroutineScope()
+                    // Deliver only the WARP event. The periodic aggregate tick has not
+                    // yet published the policy proxy when the user asks to disconnect.
+                    LaunchedEffect(state.connectionMonitor) {
+                        launch(Dispatchers.Default) { state.connectionMonitor.collectWarpState() }
+                        state.connectionMonitor.snapshots.collect { state.warpConnectionSnapshot = it.warp }
+                    }
                     state.DesktopAppContent()
                 }
                 settle()
@@ -349,6 +359,7 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
                     settle()
                     click(onNodeWithContentDescription("Назад"))
                 }
+                awaitState { onAllNodesWithContentDescription("Отключить VPN").fetchSemanticsNodes().size == 1 }
                 click(onNodeWithContentDescription("Отключить VPN"))
                 assertNull(runtime.currentPolicySession)
                 awaitState { runtime.snapshot().state == DesktopVpnController.State.STOPPED }
@@ -383,9 +394,9 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
                 assertFalse(fixture.logStore.readRecent().any { "Доступ в интернет проверен." in it })
                 return@withWarp
             }
-            awaitMessage(
-                "Подключение было остановлено до завершения запуска. Проверьте журнал и повторите подключение.",
-            )
+            val failure = "Подключение было остановлено до завершения запуска. " +
+                "Проверьте журнал и повторите подключение."
+            assertHomeFailure(failure, appState)
             assertEquals(DesktopWarpConnection.State.STOPPED, connection.snapshot().state)
             assertNull(runtime.currentPolicySession)
             assertTrue(fixture.logStore.readRecent().any { "Active VPN session verification failed" in it })
@@ -400,7 +411,7 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
         assertTrue(connection.stopAndClose())
         withWarp {
             click(onNodeWithContentDescription("Подключить VPN"))
-            awaitMessage("Другое переключение уже выполняется.")
+            assertHomeFailure("Протокол не запустился: состояние сеанса изменилось.", appState)
             assertNull(runtime.currentPolicySession)
             assertTrue(events.isEmpty())
         }

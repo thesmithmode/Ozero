@@ -5,6 +5,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -67,7 +68,7 @@ internal class MainSingboxHandoverRevalidationTest : MainDesktopActionFixture() 
     }
 
     @Test
-    fun `chain removed after disconnect fails before launch and restores the verified owner`() = runBlocking {
+    fun `chain removed after disconnect fails without restarting either VPN`() = runBlocking {
         val source = cachedSource("Chain")
         val group = source.copy(
             profiles = source.profiles.mapIndexed { index, server ->
@@ -121,8 +122,8 @@ internal class MainSingboxHandoverRevalidationTest : MainDesktopActionFixture() 
                 ),
                 result,
             )
-            assertEquals(listOf("disconnect", "restore"), events.toList())
-            assertTrue(active.get())
+            assertEquals(listOf("disconnect"), events.toList())
+            assertFalse(active.get())
             assertNull(policyRuntime.currentPolicySession)
             assertEquals(listOf(wrapper.id), userPreferences.singboxChainProfileIds)
         }

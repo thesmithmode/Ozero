@@ -197,7 +197,8 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                 }
                 click(onNodeWithContentDescription("Подключить VPN"))
                 awaitState { probes.get() == 1 }
-                awaitMessage("Проверка подключения…")
+                awaitMessage("Подключение…")
+                onNodeWithText("Проверка подключения…").assertDoesNotExist()
                 assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
                 val info = DesktopIpInfo("192.0.2.2", "Test", "DE", null)
                 when (expected) {
@@ -217,7 +218,15 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                         DesktopVpnController.State.ACTIVE_UNVERIFIED
                     }
                     assertEquals(wanted, runtime.snapshot().state)
-                    awaitMessage(if (expected == "retrieved") "192.0.2.2" else "Доступ в интернет не подтверждён")
+                    when (expected) {
+                        "retrieved" -> awaitMessage("192.0.2.2")
+                        "superseded" -> {
+                            awaitMessage("Переподключение…")
+                            onNodeWithText("192.0.2.2").assertDoesNotExist()
+                        }
+                        else -> awaitMessage("Подключение…")
+                    }
+                    onNodeWithText("Доступ в интернет не подтверждён").assertDoesNotExist()
                     click(onNodeWithContentDescription("Отключить VPN"))
                 }
                 awaitState { runtime.snapshot().state == DesktopVpnController.State.STOPPED && finished.get() }
@@ -271,7 +280,8 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                 }
                 click(onNodeWithContentDescription("Подключить VPN"))
                 awaitState { probes.get() == 1 }
-                awaitMessage("Проверка подключения…")
+                awaitMessage("Подключение…")
+                onNodeWithText("Проверка подключения…").assertDoesNotExist()
                 settle()
                 assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
                 onNodeWithText("Подключено").assertDoesNotExist()
@@ -287,8 +297,10 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                     }
                     "unavailable" -> {
                         answer.complete(LinuxPolicyProbeResult.Unavailable("Сервис временно недоступен."))
-                        awaitMessage("Доступ в интернет не подтверждён")
+                        awaitState { runtime.currentPolicySession?.probeResult is LinuxPolicyProbeResult.Unavailable }
                         settle()
+                        onNodeWithText("Подключение…").assertExists()
+                        onNodeWithText("Доступ в интернет не подтверждён").assertDoesNotExist()
                         onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertTextEquals("FPTN")
                         onNodeWithText("Подключено").assertDoesNotExist()
                         assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
@@ -374,10 +386,10 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
                 val replaced = scenario == "second-conflict" && "probe:warp" in events
                 setOf(if (replaced) other else testHandoverRoute)
             }
-            karingHandover = failingKaringRestore(
+            karingHandover = isolatedKaringHandover(
                 events,
                 unknownAfterProbe = scenario == "restore-unknown",
-                restoreSucceeds = scenario.startsWith("manual-karing-"),
+                karingOwner = scenario.startsWith("restore-") || scenario.startsWith("manual-karing-"),
             )
             policyProbe = DesktopPolicyProbe { session ->
                 events += "probe:${session.engineId}"
@@ -442,12 +454,11 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
             identified && proofComplete && terminal && cancellationRecorded
         }
         val related = log.readRecent().filter { "attempt=$attempt " in it && "run=$run " in it }
+        assertTrue(related.any { "subject=restore status=finish_skipped" in it })
         if (expected == "completed") {
             assertTrue(related.any { "subject=https status=confirmed" in it })
-            assertTrue(related.any { "subject=restore status=finish_skipped" in it })
         } else {
             assertTrue(related.none { "subject=https status=confirmed" in it })
-            assertTrue(related.any { "subject=restore status=confirmed" in it })
             if (expected == "cancelled") {
                 assertTrue(related.any { "outcome=cancel_requested" in it })
             }
@@ -462,7 +473,14 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
         events: List<String>,
     ) {
         settle()
-        runOnIdle { state.connectDesktopEngine() }
+        // An unattended start has no implicit Karing consent. Only the prompt grants it.
+        runOnIdle {
+            if (scenario.startsWith("manual-karing-")) {
+                state.autoConnectDesktopEngine()
+            } else {
+                state.connectDesktopEngine()
+            }
+        }
         awaitState { !state.autoConnectPending && state.handoverPrompt != null }
         val expected = when (scenario) {
             "manual-engine", "manual-karing-unreachable", "manual-karing-verified", "manual-karing-ambiguous",
@@ -493,6 +511,7 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
                 )
             }
         }
+        assertTrue(events.none { it.startsWith("karing:") })
         val action = if (scenario == "manual-retry") "Повторить" else "Отключить и продолжить"
         awaitMessage(action)
         click(action)
@@ -517,7 +536,7 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
                     state.handoverRetryInProgress = false
                 }
                 probeRelease.complete(Unit)
-                awaitState { "karing:true" in events }
+                awaitState { "warp:close" in events && state.handoverActiveControl == null }
                 settle()
                 assertSame(replacement, state.handoverPrompt)
             } finally {
@@ -528,14 +547,14 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
         settle()
     }
 
-    private fun failingKaringRestore(
+    private fun isolatedKaringHandover(
         events: MutableList<String>,
         unknownAfterProbe: Boolean,
-        restoreSucceeds: Boolean = false,
+        karingOwner: Boolean,
     ): KaringHandover {
         val active = AtomicBoolean(true)
         return KaringHandover(
-            linuxPreflight = { testHandoverRoute.copy(displayName = "karing").takeIf { active.get() } },
+            linuxPreflight = { testHandoverRoute.copy(displayName = "karing").takeIf { karingOwner && active.get() } },
             snapshot = {
                 when {
                     active.get() -> setOf(testHandoverRoute)
@@ -545,8 +564,8 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
             },
             send = { connect ->
                 events += "karing:$connect"
-                active.set(connect && restoreSucceeds)
-                !connect || restoreSucceeds
+                active.set(connect)
+                true
             },
             windows = { false },
             pause = {},
@@ -604,14 +623,7 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
             if (blocked) listOf("request:false") else listOf("request:false", "request:$helperConsent"),
             events.filter { it.startsWith("request:") },
         )
-        val expectedCommands = when {
-            scenario in setOf(
-                "restore-unknown", "manual-karing-verified", "manual-karing-ambiguous", "manual-karing-partial",
-                "manual-karing-cleanup",
-            ) -> listOf("karing:false")
-            karing -> listOf("karing:false", "karing:true")
-            else -> emptyList()
-        }
+        val expectedCommands = if (karing) listOf("karing:false") else emptyList()
         assertEquals(expectedCommands, events.filter { it.startsWith("karing:") })
         when (scenario) {
             "last-candidate" -> {
@@ -632,15 +644,20 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
                 assertEquals(listOf("FPTN"), state.handoverPrompt?.remainingAutoPriority)
             }
             "restore-start", "restore-probe", "restore-unknown" -> {
-                assertEquals("Не удалось восстановить подключение Karing.", state.handoverRetryError)
-                assertNull(runtime.currentPolicySession)
-                assertEquals(if (scenario == "restore-start") emptyList() else listOf("probe:warp"), probes)
+                assertNull(state.handoverRetryError)
+                assertEquals("fptn", runtime.currentPolicySession?.engineId)
+                val expected = if (scenario == "restore-start") {
+                    listOf("probe:fptn")
+                } else {
+                    listOf("probe:warp", "probe:fptn")
+                }
+                assertEquals(expected, probes)
             }
             "manual-karing-unreachable", "manual-karing-cancel" -> {
                 assertEquals(listOf("probe:warp"), probes)
                 assertNull(runtime.currentPolicySession)
                 assertTrue(events.indexOf("routes:close") in 0 until events.indexOf("warp:close"))
-                assertTrue(events.indexOf("warp:close") < events.indexOf("karing:true"))
+                assertEquals(1, events.count { it == "warp:close" })
             }
             "manual-karing-prompt-replaced" -> {
                 assertEquals("tun-replacement", state.handoverPrompt?.interfaceName)

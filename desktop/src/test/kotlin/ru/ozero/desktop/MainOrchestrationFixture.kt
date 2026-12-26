@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
@@ -27,6 +28,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Timeout
@@ -48,6 +50,8 @@ internal abstract class MainOrchestrationFixture {
 
     private var originalHome: String? = null
     private var activeLazyState: LazyListState? = null
+    protected lateinit var currentAppState: DesktopAppState
+        private set
 
     @BeforeEach
     fun isolateHome() {
@@ -90,7 +94,8 @@ internal abstract class MainOrchestrationFixture {
                             fixture.Content(singboxSettingsScrollState = lazyState)
                         }
                         settle()
-                        sessionJob = runOnIdle { data.rememberedAppState().coroutineScope.coroutineContext.job }
+                        currentAppState = runOnIdle { data.rememberedAppState() }
+                        sessionJob = currentAppState.coroutineScope.coroutineContext.job
                         scenario(fixture)
                     }
                 }
@@ -113,7 +118,7 @@ internal abstract class MainOrchestrationFixture {
     }
 
     protected fun ComposeUiTest.awaitState(condition: () -> Boolean) {
-        waitUntil(timeoutMillis = 10_000) {
+        awaitUi(timeoutMillis = 10_000) {
             mainClock.advanceTimeBy(100)
             condition()
         }
@@ -121,6 +126,15 @@ internal abstract class MainOrchestrationFixture {
 
     protected fun ComposeUiTest.awaitMessage(text: String) {
         awaitState { onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    protected fun ComposeUiTest.assertHomeFailure(reason: String, state: DesktopAppState = currentAppState) {
+        awaitState { !state.autoConnectPending && state.profileError != null }
+        val failure = checkNotNull(state.profileError)
+        assertEquals(reason, failure.removePrefix("Не удалось подключиться: "))
+        awaitMessage("Ошибка")
+        onNodeWithText(failure).assertDoesNotExist()
+        onNodeWithText(reason).assertDoesNotExist()
     }
 
     protected fun ComposeUiTest.confirmBackupImport() {

@@ -134,13 +134,15 @@ internal class MainOfflineStartupTest : MainOrchestrationFixture() {
             assertEquals(policy, store.load())
             assertEquals(migrated, store.loadConfig())
             connect()
-            awaitMessage("Исправьте ошибки правил маршрутизации перед подключением.")
+            val policyFailure = "Исправьте ошибки правил маршрутизации перед подключением."
+            assertHomeFailure(policyFailure)
             assertEquals(0, starts.get())
             navigate(DesktopTab.SplitTunnel)
             click("Блокировать")
             assertEquals(migrated.copy(finalAction = RoutingGroupAction.Block), store.loadConfig())
             connect()
-            awaitMessage("Не удалось подключить FPTN. Проверьте настройки и повторите попытку.")
+            val startupFailure = "Не удалось подключить FPTN. Проверьте настройки и повторите попытку."
+            assertHomeFailure(startupFailure)
             assertEquals(1, starts.get())
         }
     }

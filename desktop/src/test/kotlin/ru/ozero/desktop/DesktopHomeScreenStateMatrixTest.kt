@@ -224,7 +224,7 @@ class DesktopHomeScreenStateMatrixTest {
     }
 
     @Test
-    fun `Opera startup keeps a steady disc while progress and cancellation stay visible`() = runComposeUiTest {
+    fun `Opera startup pulses the halo and keeps cancellation accessible`() = runComposeUiTest {
         mainClock.autoAdvance = false
         val attempt = DesktopConnectProgress("OPERA", { _, _, _ -> }, { _, _, _ -> })
         var active by mutableStateOf(true)
@@ -246,18 +246,29 @@ class DesktopHomeScreenStateMatrixTest {
         }
 
         mainClock.advanceTimeBy(500)
-        onNodeWithText("Opera Proxy · Подготовка подключения").assertIsDisplayed()
+        onNodeWithText("Подключение…").assertIsDisplayed()
+        onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertTextEquals("Auto")
+        onNodeWithText("Opera Proxy · Подготовка подключения").assertDoesNotExist()
+        assertEquals(DesktopConnectPhase.PREPARING, attempt.phase)
         runOnIdle { attempt.advance(DesktopConnectPhase.STARTING) }
         mainClock.advanceTimeBy(500)
-        onNodeWithText("Opera Proxy · Запускаем движок").assertIsDisplayed()
+        onNodeWithText("Подключение…").assertIsDisplayed()
+        onNodeWithText("Opera Proxy · Запускаем движок").assertDoesNotExist()
+        assertEquals(DesktopConnectPhase.STARTING, attempt.phase)
         val before = discPixels()
-        mainClock.advanceTimeBy(1_100)
+        // The shared connecting halo reverses after 2,200 ms. Compare at an
+        // intermediate frame, then require the exact same image after one period.
+        mainClock.advanceTimeBy(1_104)
+        assertTrue(!before.contentEquals(discPixels()))
+        mainClock.advanceTimeBy(3_296)
         assertArrayEquals(before, discPixels())
         mainClock.advanceTimeBy(9_000)
-        onNodeWithText("Для отмены нажмите", substring = true).assertIsDisplayed()
+        onNodeWithText("Для отмены нажмите", substring = true).assertDoesNotExist()
+        onNodeWithContentDescription("Отменить подключение").assertIsDisplayed()
         onNodeWithContentDescription("Отменить подключение").performClick()
         mainClock.advanceTimeBy(500)
-        onNodeWithText("Отменяем подключение…").assertIsDisplayed()
+        assertTrue(attempt.cancelling)
+        onNodeWithText("Отменяем подключение…").assertDoesNotExist()
         runOnIdle { active = false }
         mainClock.advanceTimeBy(500)
         onNodeWithTag("desktop-connect-progress").assertDoesNotExist()

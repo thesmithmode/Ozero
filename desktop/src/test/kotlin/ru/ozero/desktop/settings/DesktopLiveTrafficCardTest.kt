@@ -108,6 +108,7 @@ class DesktopLiveTrafficCardTest {
 
     @Test
     fun `baseline shows totals and time while speed and axis await a delta`() = runComposeUiTest {
+        mainClock.autoAdvance = false
         val history = DesktopSpeedHistory()
         val now = System.currentTimeMillis() - 3_600_000L
         val traffic = mutableStateOf(history.recordLive(now, 1_048_576, 2_048))
@@ -116,15 +117,18 @@ class DesktopLiveTrafficCardTest {
                 OzeroDesktopTheme { DesktopLiveTrafficCard(traffic.value) }
             }
         }
+        mainClock.advanceTimeBy(1_100)
         onNodeWithText("↓ —  ↑ —").assertExists()
         onNodeWithText("↓ 1.0 MB").assertExists()
         onNodeWithText("↑ 2.0 KB").assertExists()
         onNodeWithText("Время: 1:", substring = true).assertExists()
         assertEquals(3, onAllNodesWithText("—").fetchSemanticsNodes().size)
         runOnIdle { traffic.value = history.recordLive(now + 1_000, 1_048_576, 2_048) }
+        mainClock.advanceTimeBy(1_000)
         onNodeWithText("↓ 0 B/s  ↑ 0 B/s").assertExists()
         assertTrue(onAllNodesWithText("—").fetchSemanticsNodes().isEmpty())
         runOnIdle { traffic.value = history.recordLive(now + 2_000, 100, 50) }
+        mainClock.advanceTimeBy(1_100)
         onNodeWithText("↓ —  ↑ —").assertExists()
         onNodeWithText("↓ 100 B").assertExists()
         assertEquals(3, onAllNodesWithText("—").fetchSemanticsNodes().size)

@@ -20,13 +20,15 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 @OptIn(ExperimentalTestApi::class)
 class DesktopSessionContentTest {
     @Test
-    fun `standalone ByeDPI and checked chains expose separate labels without disabling disconnect`() =
+    fun `standalone ByeDPI and checked chains provide distinct status without duplicating it in settings`() =
         runComposeUiTest {
             var access by mutableStateOf(DesktopHomeAccess.Local)
+            var sessionStatus: String? = null
             var stops = 0
             setContent {
                 OzeroDesktopTheme {
                     DesktopSessionContent(access, checkPolicy = true) {
+                        sessionStatus = LocalDesktopSessionStatus.current
                         ByeDpiDesktopSettingsScreen(
                             available = true,
                             unavailableReason = "",
@@ -43,16 +45,19 @@ class DesktopSessionContentTest {
                     }
                 }
             }
-            onNodeWithText("Локальный режим · без внешнего VPN").assertIsDisplayed()
+            runOnIdle { assertEquals("Локальный режим · без внешнего VPN", sessionStatus) }
+            onNodeWithText("Локальный режим · без внешнего VPN").assertDoesNotExist()
             onNodeWithText("Подключено").assertDoesNotExist()
             runOnIdle { access = DesktopHomeAccess.Unconfirmed }
-            onNodeWithText("Доступ в интернет не подтверждён").assertIsDisplayed()
+            runOnIdle { assertEquals("Доступ в интернет не подтверждён", sessionStatus) }
+            onNodeWithText("Доступ в интернет не подтверждён").assertDoesNotExist()
             onNodeWithText("Отключить ByeDPI").assertDoesNotExist()
             runOnIdle {
                 assertEquals(0, stops)
                 access = DesktopHomeAccess.Confirmed
             }
-            onNodeWithText("Интернет проверен при запуске").assertIsDisplayed()
+            runOnIdle { assertEquals("Интернет проверен при запуске", sessionStatus) }
+            onNodeWithText("Интернет проверен при запуске").assertDoesNotExist()
         }
 
     @Test
