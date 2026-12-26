@@ -13,12 +13,14 @@ import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.app.ui.settings.engines.SingboxConfirmDialog
 import ru.ozero.app.ui.settings.engines.SingboxSelectionComparisonFixture
+import ru.ozero.app.ui.settings.engines.SingboxSubscriptionFieldsComparisonFixture
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.saveComparisonScreenshot
 
@@ -49,6 +51,20 @@ class SingboxSelectionComparisonScreenshotTest {
         assertEquals(0, confirmed)
         onNodeWithText("Remove").performClick()
         assertEquals(1, confirmed)
+    }
+
+    @Test
+    fun sharedSubscriptionFieldsAt360Dp() = runComposeUiTest {
+        val name = mutableStateOf("")
+        val url = mutableStateOf("")
+        setContent { SingboxSubscriptionFieldsComparisonFixture(name, url) }
+        val viewport = onNodeWithTag("singbox_fields_viewport").assertIsDisplayed()
+        assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().right - viewport.getUnclippedBoundsInRoot().left)
+        saveComparisonScreenshot(viewport, "singbox-subscription-fields-360.png")
+        onNodeWithTag("singbox_fixture_name").performTextInput("Example")
+        onNodeWithTag("singbox_fixture_url").performTextInput("https://example.org/sub")
+        assertEquals("Example", name.value)
+        assertEquals("https://example.org/sub", url.value)
     }
 
     @Test

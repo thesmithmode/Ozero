@@ -72,6 +72,8 @@ import ru.ozero.app.ui.settings.engines.SingboxAutoSelectionRow
 import ru.ozero.app.ui.settings.engines.SingboxChainHeading
 import ru.ozero.app.ui.settings.engines.SingboxProfileSelectionRow
 import ru.ozero.app.ui.settings.engines.SingboxConfirmDialog
+import ru.ozero.app.ui.settings.engines.SingboxSubscriptionFieldLabels
+import ru.ozero.app.ui.settings.engines.SingboxSubscriptionFields
 import ru.ozero.app.ui.settings.engines.SingboxSubscriptionHeader
 import ru.ozero.app.util.InputTooLargeException
 import ru.ozero.app.util.readTextBounded
@@ -641,42 +643,23 @@ private fun AddGroupDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.singbox_add_group_title)) },
         text = {
-            Column {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = onNameChanged,
-                    label = { Text(stringResource(R.string.singbox_group_name_hint)) },
-                    placeholder = { Text(stringResource(R.string.singbox_group_name_auto_hint)) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("singbox_add_group_name"),
-                    singleLine = true,
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = onUrlChanged,
-                    label = { Text(stringResource(R.string.singbox_group_url_hint)) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("singbox_add_group_url"),
-                    singleLine = true,
-                    isError = error != null,
-                    supportingText = if (error != null) {
-                        {
-                            Text(
-                                if (error == "invalid_url") {
-                                    stringResource(R.string.singbox_refresh_error_invalid_url)
-                                } else {
-                                    stringResource(R.string.singbox_add_error_empty_fields)
-                                },
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                )
-            }
+            SingboxSubscriptionFields(
+                name = name,
+                url = url,
+                labels = SingboxSubscriptionFieldLabels(
+                    name = stringResource(R.string.singbox_group_name_hint),
+                    url = stringResource(R.string.singbox_group_url_hint),
+                    namePlaceholder = stringResource(R.string.singbox_group_name_auto_hint),
+                ),
+                onNameChange = onNameChanged,
+                onUrlChange = onUrlChanged,
+                urlError = error?.let {
+                    if (it == "invalid_url") stringResource(R.string.singbox_refresh_error_invalid_url)
+                    else stringResource(R.string.singbox_add_error_empty_fields)
+                },
+                nameTag = "singbox_add_group_name",
+                urlTag = "singbox_add_group_url",
+            )
         },
         confirmButton = {
             TextButton(

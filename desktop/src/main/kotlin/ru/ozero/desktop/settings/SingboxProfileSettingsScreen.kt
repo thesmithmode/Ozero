@@ -53,6 +53,8 @@ import ru.ozero.app.ui.settings.engines.SingboxAutoSelectionRow
 import ru.ozero.app.ui.settings.engines.SingboxChainHeading
 import ru.ozero.app.ui.settings.engines.SingboxProfileSelectionRow
 import ru.ozero.app.ui.settings.engines.SingboxConfirmDialog
+import ru.ozero.app.ui.settings.engines.SingboxSubscriptionFieldLabels
+import ru.ozero.app.ui.settings.engines.SingboxSubscriptionFields
 import ru.ozero.app.ui.settings.engines.SingboxSubscriptionHeader
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
@@ -554,21 +556,14 @@ private fun SubscriptionEditorFields(
     val sourceUnchanged = source?.let { original ->
         subscriptions.any { it.id == original.id && it.name == original.name && it.url == original.url }
     } ?: true
-    OutlinedTextField(
-        value = editor.name,
-        onValueChange = { editor.name = it.take(128) },
-        enabled = enabled,
-        label = { Text("Название") },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
-    )
-    OutlinedTextField(
-        value = editor.url,
-        onValueChange = { editor.url = it.take(4096) },
-        enabled = enabled && source?.local != true,
-        label = { Text("URL подписки") },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
+    SingboxSubscriptionFields(
+        name = editor.name,
+        url = editor.url,
+        labels = SingboxSubscriptionFieldLabels(name = "Название", url = "URL подписки"),
+        onNameChange = { editor.name = it.take(128) },
+        onUrlChange = { editor.url = it.take(4096) },
+        nameEnabled = enabled,
+        urlEnabled = enabled && source?.local != true,
     )
     Button(
         onClick = {

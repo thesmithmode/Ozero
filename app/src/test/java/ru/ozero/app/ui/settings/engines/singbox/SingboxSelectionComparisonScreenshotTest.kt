@@ -17,6 +17,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -29,6 +30,7 @@ import org.robolectric.shadows.ShadowDialog
 import ru.ozero.app.ui.saveComparisonScreenshot
 import ru.ozero.app.ui.settings.engines.SingboxConfirmDialog
 import ru.ozero.app.ui.settings.engines.SingboxSelectionComparisonFixture
+import ru.ozero.app.ui.settings.engines.SingboxSubscriptionFieldsComparisonFixture
 import ru.ozero.app.ui.theme.OzeroTheme
 
 @RunWith(RobolectricTestRunner::class)
@@ -74,6 +76,26 @@ class SingboxSelectionComparisonScreenshotTest {
         }
         compose.onNodeWithText("Remove").performClick()
         compose.runOnIdle { assertEquals(1, confirmed) }
+    }
+
+    @Test
+    fun sharedSubscriptionFieldsAt360Dp() {
+        val name = mutableStateOf("")
+        val url = mutableStateOf("")
+        compose.setContent {
+            view = LocalView.current
+            SingboxSubscriptionFieldsComparisonFixture(name, url)
+        }
+        val viewport = compose.onNodeWithTag("singbox_fields_viewport").assertIsDisplayed()
+        assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().right - viewport.getUnclippedBoundsInRoot().left)
+        val bounds = viewport.fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-subscription-fields-360.png") }
+        compose.onNodeWithTag("singbox_fixture_name").performTextInput("Example")
+        compose.onNodeWithTag("singbox_fixture_url").performTextInput("https://example.org/sub")
+        compose.runOnIdle {
+            assertEquals("Example", name.value)
+            assertEquals("https://example.org/sub", url.value)
+        }
     }
 
     @Test
