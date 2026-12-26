@@ -87,6 +87,11 @@ class AggregateTest(unittest.TestCase):
         report.with_suffix(".json").write_text(json.dumps(payload))
         return coverage.add_python_lines(report, self.lines, self.branches)
 
+    def test_every_helper_source_is_in_the_coverage_inventory(self):
+        directory = Path(coverage.CORE).parent
+        self.assertEqual(set(coverage.CORE_SOURCES), {str(p) for p in directory.glob("*.template")})
+        self.assertEqual(set(coverage.PYTHON_MODULES), {str(p) for p in directory.glob("*.py")})
+
     def test_complementary_arcs_and_lines_count_once(self):
         self.make_reports()
         self.assertEqual(self.aggregate(), set(coverage.PYTHON_TARGETS))
@@ -273,19 +278,23 @@ class AggregateTest(unittest.TestCase):
             windows_thread_dump.capture(report, {"11", "12"})
         self.assertEqual(report.read_text().strip(), "Thread dump unavailable: OSError")
 
-    def test_go_requires_both_sources_and_complete_branch_pairs(self):
+    def test_go_requires_all_production_sources_and_complete_branch_pairs(self):
         report = self.root / "go.json"
         files = [
             {"path": path, "lines": {"6": True}, "branches": {"6:5:true": True, "6:5:false": False}}
             for path in coverage.GO_TARGETS
         ]
-        report.write_text(json.dumps({"complete": True, "files": files[:1]}))
-        with self.assertRaisesRegex(ValueError, "missing Go"):
-            coverage.add_go_lines(report, self.lines, self.branches)
+        self.assertIn("desktop/scripts/native/masque/ready-hook/main.go", coverage.GO_TARGETS)
+        for index, source in enumerate(coverage.GO_TARGETS):
+            incomplete = files[:index] + files[index + 1:]
+            report.write_text(json.dumps({"complete": True, "files": incomplete}))
+            with self.subTest(missing=source), self.assertRaisesRegex(ValueError, "missing Go"):
+                coverage.add_go_lines(report, self.lines, self.branches)
         report.write_text(json.dumps({"complete": True, "files": files}))
         coverage.add_go_lines(report, self.lines, self.branches)
-        self.assertEqual(len(self.lines), 2)
-        self.assertEqual(self.branches[coverage.GO_TARGETS[0], 6], [(1, 2)])
+        self.assertEqual(set(self.lines), {(source, 6) for source in coverage.GO_TARGETS})
+        for source in coverage.GO_TARGETS:
+            self.assertEqual(self.branches[source, 6], [(1, 2)])
         for metadata in ({"complete": False}, {}):
             with self.subTest(metadata=metadata):
                 report.write_text(json.dumps({**metadata, "files": files}))
@@ -373,7 +382,7 @@ class AggregateTest(unittest.TestCase):
     def test_fptn_requires_all_production_sources_and_branch_reports(self):
         for group, root in coverage.FPTN_ROOTS.items():
             sources = sorted(root.rglob("*.cpp"))
-            self.assertEqual(len(sources), 7 if group == "fptn-android" else 2)
+            self.assertEqual(len(sources), 7 if group == "fptn-android" else 3)
             reports = [self.gcov(path.stem, str(path), [0, 1]) for path in sources]
             with self.assertRaisesRegex(ValueError, sources[-1].name):
                 coverage.add_native_reports(group, reports[:-1], defaultdict(list), defaultdict(list))

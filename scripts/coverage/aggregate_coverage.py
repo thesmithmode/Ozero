@@ -50,6 +50,7 @@ CORE_PARTS = tuple(
         "request-and-broker-manifests",
         "route-leases",
         "route-conflict-inspection",
+        "vpn-handover-network-manager",
         "vpn-handover",
         "route-plan",
         "route-observation-and-state",
@@ -60,10 +61,11 @@ CORE_PARTS = tuple(
         "warp-lease",
         "process-launch",
         "lease-supervision",
-        "tgwss-relay",
+        "warp-relay",
         "session-broker",
         "session-broker-lifecycle",
         "session-start",
+        "session-classifier-dns",
         "session-start-leases",
     )
 )
@@ -94,13 +96,14 @@ FPTN_ROOTS = {
 FPTN_INLINE_HEADERS = {
     "censorship_strategy.h", "jni_boundary.h", "wrapper_websocket_client.h",
 }
-FPTN_DESKTOP_INLINE_HEADERS = {"ozero_linux_owned_tun_device.h"}
+FPTN_DESKTOP_INLINE_HEADERS = {"ozero_linux_owned_tun_device.h", "ozero_windows_packet_tun_device.h"}
 WINDOWS_SHARDS = json.loads(Path(__file__).with_name("windows_shards.json").read_text(encoding="utf-8"))
 INSTALLED_LINUX_SCENARIOS = (
     "fptn",
     "ipv6-block",
     "policy-gfvpn",
     "policy-groups",
+    "policy-direct-nft",
     "policy-ordinary",
     "fptn-fixture",
     "fptn-handover",

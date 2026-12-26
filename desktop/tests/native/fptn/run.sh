@@ -23,5 +23,11 @@ python3 "$tests/runner.py" ./runner
 g++ "${flags[@]}" --coverage -fprofile-abs-path -fprofile-update=atomic -c "$tests/owned_tun.cpp"
 g++ --coverage owned_tun.o -o owned_tun
 timeout 15 ./owned_tun
-gcov --json-format --branch-probabilities fptn_host_api.gcno fptn_host_runner.gcno owned_tun.gcno > gcov.log
-cp fptn_host_{api,runner}.gcov.json.gz owned_tun.gcov.json.gz "$1/"
+# Run the same packet fixture as Windows staging, with a POSIX socket adapter.
+g++ "${flags[@]}" -I"$tests/winsock" --coverage -fprofile-abs-path -fprofile-update=atomic \
+  -c "$overlay/windows_packet_fixture.cpp"
+g++ --coverage windows_packet_fixture.o -lcrypto -o windows_packet_fixture
+python3 "$tests/packet_fixture.py" ./windows_packet_fixture
+gcov --json-format --branch-probabilities fptn_host_api.gcno fptn_host_runner.gcno \
+  owned_tun.gcno windows_packet_fixture.gcno > gcov.log
+cp fptn_host_{api,runner}.gcov.json.gz owned_tun.gcov.json.gz windows_packet_fixture.gcov.json.gz "$1/"
