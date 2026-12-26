@@ -93,7 +93,10 @@ internal fun DesktopAppState.startGfVpnEngine(
                         cancellation = attempt,
                     )
                 },
-                onFailure = { failedBeforeStart("Не удалось подготовить runtime gfVPN.") },
+                onFailure = { failure ->
+                    recordDesktopFailure("gfVPN", "Runtime preparation failed", failure)
+                    failedBeforeStart("Не удалось подготовить runtime gfVPN.")
+                },
             )
         },
         failure = { failure ->
