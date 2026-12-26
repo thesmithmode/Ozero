@@ -88,6 +88,15 @@ class WindowsDirectPolicyConfigTest {
             val unchanged = (0 until rules.length()).filter { it != directRuleIndex - 1 }
                 .map { rules.getJSONObject(it).toString() }
             assertEquals((0 until originalRules.length()).map { originalRules.getJSONObject(it).toString() }, unchanged)
+            val unsafeRoute = JSONObject(canonical)
+            val unsafeRules = unsafeRoute.getJSONObject("route").getJSONArray("rules")
+            val unsafeDirect = (0 until unsafeRules.length()).map(unsafeRules::getJSONObject)
+                .single { it.optString("outbound") == "direct" }
+            unsafeDirect.put("server", "ozero-fakeip")
+            val unsafe = SingboxPolicyTunConfig.parse(unsafeRoute.toString(), target, allowWindowsDirect = true)
+            assertThrows(IllegalArgumentException::class.java) {
+                unsafe.windowsHevSourceJson(22000, credentials, endpoint)
+            }
             assertFalse(endpoint.toString().contains("fixture-password"))
             assertThrows(IllegalArgumentException::class.java) { WindowsDirectSocksEndpoint(0, credentials) }
             assertThrows(IllegalArgumentException::class.java) {
