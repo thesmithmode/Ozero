@@ -25,9 +25,9 @@ import ru.ozero.enginesingbox.RoutedProbeResult
 
 @Composable
 internal fun singboxProbeLabel(profileId: String, probe: SingboxProbePresentation): String {
-    if (profileId in probe.pending) return "Проверка…"
+    if (profileId in probe.pending) return desktopSingboxText("Проверка…", "Testing…")
     val result = probe.results[profileId] ?: return desktopString("singbox_latency_untested")
-    result.latencyMs?.let { return "$it мс" }
+    result.latencyMs?.let { return desktopSingboxText("$it мс", "$it ms") }
     return desktopString(
         when {
             result.unsupported -> "singbox_latency_unsupported"
@@ -88,8 +88,8 @@ internal fun SingboxProbeControls(
         ) {
             Text(
                 when {
-                    probe.cleanupPending -> "Повторить остановку"
-                    probe.running -> "Отменить тест"
+                    probe.cleanupPending -> desktopSingboxText("Повторить остановку", "Retry stopping")
+                    probe.running -> desktopSingboxText("Отменить тест", "Cancel test")
                     else -> desktopString("singbox_ping_all_button")
                 }
             )

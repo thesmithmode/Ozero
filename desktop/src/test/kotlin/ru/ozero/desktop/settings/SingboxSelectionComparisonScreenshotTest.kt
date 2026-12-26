@@ -1,8 +1,11 @@
 package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -22,6 +25,8 @@ import ru.ozero.app.ui.settings.engines.SingboxChainComparisonFixture
 import ru.ozero.app.ui.settings.engines.SingboxConfirmDialog
 import ru.ozero.app.ui.settings.engines.SingboxSelectionComparisonFixture
 import ru.ozero.app.ui.settings.engines.SingboxSubscriptionFieldsComparisonFixture
+import ru.ozero.desktop.DesktopHeader
+import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -97,28 +102,37 @@ class SingboxSelectionComparisonScreenshotTest {
         )
         setContent {
             OzeroDesktopTheme(languageTag = "en") {
-                Box(Modifier.size(360.dp, 720.dp)) {
-                    SingboxProfileSettingsScreen(
-                        profile = null,
-                        profileId = null,
-                        savedProfileId = null,
-                        importError = null,
-                        preferencesError = null,
-                        connectionSnapshot = SingboxDesktopConnection.Snapshot(
-                            DesktopVpnController.State.STOPPED, false, false, null,
-                        ),
-                        subscriptionState = SingboxSubscriptionState(subscriptions = listOf(group)),
-                        selection = SingboxSubscriptionSelection(
-                            selectedSubscriptionProfileId = "primary",
-                            chainProfileIds = listOf("berlin", "tokyo"),
-                        ),
-                        onImport = {},
-                        onSaveSelection = {},
-                    )
+                Surface(
+                    modifier = Modifier.size(360.dp, 720.dp).testTag("singbox_desktop_screen"),
+                    color = OzeroDesktopPalette.Bg0,
+                ) {
+                    Column(Modifier.fillMaxSize()) {
+                        DesktopHeader(title = desktopString("settings_singbox_title"), onBack = {})
+                        SingboxProfileSettingsScreen(
+                            modifier = Modifier.weight(1f),
+                            profile = null,
+                            profileId = null,
+                            savedProfileId = null,
+                            importError = null,
+                            preferencesError = null,
+                            connectionSnapshot = SingboxDesktopConnection.Snapshot(
+                                DesktopVpnController.State.STOPPED, false, false, null,
+                            ),
+                            subscriptionState = SingboxSubscriptionState(subscriptions = listOf(group)),
+                            selection = SingboxSubscriptionSelection(
+                                selectedSubscriptionProfileId = "primary",
+                                chainProfileIds = listOf("berlin", "tokyo"),
+                            ),
+                            onImport = {},
+                            onSaveSelection = {},
+                        )
+                    }
                 }
             }
         }
-        val viewport = onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).assertIsDisplayed()
+        val viewport = onNodeWithTag("singbox_desktop_screen").assertIsDisplayed()
+        onNodeWithText("Sing-box").assertIsDisplayed()
+        onNodeWithText("Fixture subscription").assertIsDisplayed()
         onNodeWithText("Berlin").assertIsDisplayed()
         onNodeWithTag("desktop-singbox-chain-berlin-down").assertIsDisplayed()
         saveComparisonScreenshot(viewport, "singbox-desktop-screen-360.png")

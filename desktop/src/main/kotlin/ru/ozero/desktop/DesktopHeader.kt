@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import ru.ozero.desktop.settings.desktopString
 
 @Composable
 internal fun DesktopHeader(title: String, onBack: () -> Unit) {
@@ -29,7 +30,7 @@ internal fun DesktopHeader(title: String, onBack: () -> Unit) {
         IconButton(onClick = onBack) {
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "Назад",
+                contentDescription = desktopString("settings_back"),
                 tint = MaterialTheme.colorScheme.onSurface,
             )
         }
