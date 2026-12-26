@@ -1865,7 +1865,6 @@ internal object LinuxHelperSessionBroker {
     private val recoveryRegistry = LinuxHelperLeaseRecoveryRegistry()
     private val shutdownHookInstalled = AtomicBoolean(false)
 
-
     @Volatile
     private var client: LinuxHelperSessionBrokerClient? = null
 
