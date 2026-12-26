@@ -75,4 +75,30 @@ class DesktopLogPrivacyRegressionTest {
         assertTrue(sanitized.contains("failure 503"))
         assertFalse(sanitized.contains(secret))
     }
+
+    @Test
+    fun `quoted proxy credentials and whitespace in FPTN tokens are redacted in every log path`() {
+        val path = directory.resolve("desktop.log")
+        val proxy = "trojan://a'demo@[2001:db8::1]:443"
+        val token = "fptnb: \u2003YW Jj ZA = ="
+        val message = "$proxy $token; FPTN: startup failed; retry=3"
+        Files.writeString(path, "$message\n")
+        val store = DesktopLogStore(path)
+        store.append(DesktopLogStore.Level.WARN, "Engine", message)
+        store.appendCaughtFailure("Engine", "request failed", IOException(message))
+        store.appendFailure("Engine", "startup failed", IOException(message))
+        val outputs = listOf(
+            Files.readString(path).substringAfter('\n'),
+            store.readRecent().joinToString("\n"),
+            DesktopLogStore.sanitizeNetworkOutput(message),
+        )
+        outputs.forEach { output ->
+            listOf("a'demo", "2001:db8::1", "YW", "Jj", "ZA").forEach { secret ->
+                assertFalse(output.contains(secret), secret)
+            }
+            assertTrue(output.contains("<redacted-uri>"))
+            assertTrue(output.contains("FPTN: startup failed"))
+            assertTrue(output.contains("retry=3"))
+        }
+    }
 }
