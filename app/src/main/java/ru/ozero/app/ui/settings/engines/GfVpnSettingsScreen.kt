@@ -101,7 +101,9 @@ fun GfVpnSettingsScreen(
                 GfVpnSettingsOverview(
                     labels = GfVpnOverviewLabels(
                         summary = stringResource(R.string.gfvpn_summary),
-                        availability = stringResource(if (available) R.string.gfvpn_installed else R.string.gfvpn_missing),
+                        availability = stringResource(
+                            if (available) R.string.gfvpn_installed else R.string.gfvpn_missing,
+                        ),
                         editingWarning = stringResource(R.string.gfvpn_disconnect_to_edit).takeUnless { editable },
                         splitTunnel = stringResource(R.string.settings_split_tunnel_title),
                     ),
