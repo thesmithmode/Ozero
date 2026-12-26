@@ -13,7 +13,7 @@ policy, lab, require = handover.policy, handover.lab, handover.require
 
 class Fixture:
     def __init__(self, stack, client, uid, engine):
-        require(engine in ('gfvpn', 'singbox'), 'Unexpected fixture handover engine')
+        require(engine in ('gfvpn', 'singbox', 'fptn'), 'Unexpected fixture handover engine')
         self.engine = engine
         self.attempt = str(uuid.uuid4())
         user = pwd.getpwuid(uid)
@@ -24,7 +24,8 @@ class Fixture:
             os.chown(directory, uid, user.pw_gid)
             directory.chmod(0o700)
         script = str(Path(__file__).with_name('smoke_linux_handover_fixture.py').resolve())
-        handover.start(stack, [*lab.netns(client), *handover.RUN, script, 'supervisor', str(executable)],
+        handover.start(stack, [*lab.netns(client), *handover.RUN, script, 'supervisor', str(executable),
+                               'fptn' if engine == 'fptn' else 'standard'],
                        'supervisor')
         ui = handover.start(stack, [*lab.netns(client), '/usr/bin/setpriv', '--reuid', str(uid),
                                     '--regid', str(user.pw_gid), '--clear-groups', str(handler)], 'handler')

@@ -137,6 +137,7 @@ internal object InstalledLinuxPolicyTunSmoke {
     fun exercise(dependencies: RunDependencies) {
         if (System.getenv("OZERO_INSTALLED_FIXTURE_HANDOVER") == "1") {
             val engine = when {
+                System.getenv("OZERO_INSTALLED_POLICY_FPTN") == "1" -> "fptn"
                 System.getenv("OZERO_INSTALLED_POLICY_GFVPN_SECONDARY") == "1" -> "gfvpn"
                 System.getenv("OZERO_INSTALLED_SINGBOX_HTTPS_LAB") == "1" -> "singbox"
                 else -> error("Unsupported fixture handover engine")

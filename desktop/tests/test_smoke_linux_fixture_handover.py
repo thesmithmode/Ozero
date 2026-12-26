@@ -1,4 +1,6 @@
+import json
 import runpy
+import tempfile
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -7,6 +9,8 @@ from unittest.mock import patch
 module = runpy.run_path(str(Path(__file__).with_name('smoke_linux_fixture_handover.py')))
 Fixture = module['Fixture']
 HANDOVER = Fixture.verify.__globals__['handover']
+fixture_module = runpy.run_path(str(Path(__file__).with_name('smoke_linux_handover_fixture.py')))
+Competitor = fixture_module['Competitor']
 
 
 class FixtureHandoverReportTest(unittest.TestCase):
@@ -20,6 +24,18 @@ class FixtureHandoverReportTest(unittest.TestCase):
             *[f'OZERO_FIXTURE_HANDOVER_{stage} engine=gfvpn attempt={self.fixture.attempt}'
               for stage in ('RELEASED', 'RESTORED', 'CLEANUP')],
         ]
+
+    def test_fptn_underlay_uses_its_assigned_source_and_subnet(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'runtime').mkdir()
+            with patch.dict(Competitor.__init__.__globals__, {'ROOT': root}):
+                competitor = Competitor('/fixture/karingService', 'fptn')
+                config = json.loads((root / 'runtime/config.json').read_text())
+                self.assertEqual('192.0.2.128/30', competitor.subnet)
+                self.assertEqual('192.0.2.129', config['outbounds'][0]['inet4_bind_address'])
+                with self.assertRaises(RuntimeError):
+                    Competitor('/fixture/karingService', 'unknown')
 
     def test_accepts_only_ordered_stages_for_the_same_engine_and_attempt(self):
         with patch.object(HANDOVER, 'wait_fixture_idle') as idle:

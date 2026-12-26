@@ -464,6 +464,8 @@ def kill_exact_child(namespace, uid, launcher):
 
 def run_installed(client, peer, launcher, user, runtime_environment, https_probe=None):
     extra_environment = ["OZERO_INSTALLED_FPTN_HTTPS_LAB=1"] if https_probe is not None else []
+    if https_probe is not None and https_probe.handover is not None:
+        extra_environment.extend(https_probe.handover.environment)
     process = subprocess.Popen(
         [*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--", "/usr/bin/env",
          "HOME=" + user.pw_dir, *runtime_environment, "OZERO_INSTALLED_POLICY_LAB=1", "OZERO_INSTALLED_POLICY_FPTN=1",
@@ -532,6 +534,8 @@ def run_installed(client, peer, launcher, user, runtime_environment, https_probe
     }.items():
         require(observed.count(marker) == count, "Missing installed FPTN proof: " + marker)
     verify_cycle_stages(observed)
+    if https_probe is not None and https_probe.handover is not None:
+        https_probe.handover.verify("\n".join(observed))
     require(killed and proofs == 2, "Installed FPTN native ownership or interruption proof is incomplete")
     require(https_probe is None or https_done, "Missing FPTN HTTPS probe")
     addresses = [str(ipaddress.IPv4Address(line.split("=", 1)[1])) for line in observed

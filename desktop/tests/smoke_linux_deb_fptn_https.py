@@ -103,8 +103,12 @@ def assert_direct_blocked(client, peer, user):
 
 
 class HttpsProbe:
-    def __init__(self, uid, client, peer, stack, channel, gate):
+    def __init__(self, uid, client, peer, stack, channel, gate, handover_fixture=False):
         self.client, self.peer = client, peer
+        self.handover = None
+        if handover_fixture:
+            fixture = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("smoke_linux_fixture_handover.py"))))
+            self.handover = fixture.Fixture(stack, client, uid, "fptn")
         self.user = pwd.getpwuid(uid)
         self.gate = gate
         self.control = policy.LAB / "fptn-https-control"
@@ -158,11 +162,11 @@ class HttpsProbe:
         lab.command(*lab.netns(self.peer), "/usr/sbin/nft", "delete", "table", "inet", TABLE)
 
 
-def isolated(uid, launcher, server, passwd, descriptors):
+def isolated(uid, launcher, server, passwd, handover_fixture, descriptors):
     require(len(descriptors) == len(lab.NS_TYPES) + 2, "Missing isolated HTTPS channels")
     with https.inherited_channel(descriptors[-2]) as channel, https.inherited_channel(descriptors[-1]) as gate:
         def prepare(owner, client, peer, stack):
-            return HttpsProbe(owner, client, peer, stack, channel, gate)
+            return HttpsProbe(owner, client, peer, stack, channel, gate, handover_fixture == "1")
         scenario = functools.partial(fptn.exercise, server=server, passwd=passwd, prepare_https=prepare)
         policy.isolated(uid, launcher, descriptors[:-2], scenario=scenario)
 
@@ -173,13 +177,15 @@ def main():
     parser.add_argument("--launcher", required=True)
     parser.add_argument("--server", required=True)
     parser.add_argument("--passwd", required=True)
+    parser.add_argument("--handover-fixture", action="store_true")
     args = parser.parse_args()
     require(os.geteuid() == 0 and args.owner_uid > 0, "Requires root with an unprivileged caller")
     launcher, server, passwd = (Path(value).resolve(strict=True) for value in
                                  (args.launcher, args.server, args.passwd))
     require(launcher.name == "Ozero" and server.name == "fptn-server" and passwd.name == "fptn-passwd",
             "Expected installed application and pinned upstream fixture")
-    proxy_https.launch_delayed(args.owner_uid, SCRIPT, launcher, server, passwd)
+    proxy_https.launch_delayed(args.owner_uid, SCRIPT, launcher, server, passwd,
+                               "1" if args.handover_fixture else "0")
 
 
 if __name__ == "__main__":

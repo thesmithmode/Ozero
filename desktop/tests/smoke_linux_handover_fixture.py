@@ -206,7 +206,10 @@ def peer(uid):
 
 
 class Competitor:
-    def __init__(self, executable):
+    def __init__(self, executable, underlay="standard"):
+        require(underlay in ("standard", "fptn"), "Unsupported fixture underlay")
+        self.subnet = "192.0.2.128/30" if underlay == "fptn" else "192.0.2.0/30"
+        source = "192.0.2.129" if underlay == "fptn" else "192.0.2.10"
         self.executable = executable
         self.process = None
         self.rule = False
@@ -217,7 +220,7 @@ class Competitor:
             "inbounds": [{"type": "tun", "tag": "fixture-tun", "interface_name": DEVICE,
                           "address": ["172.31.240.1/30"], "auto_route": False, "stack": "system"}],
             "outbounds": [{"type": "direct", "tag": "direct", "bind_interface": "lab0",
-                           "inet4_bind_address": "192.0.2.10"}],
+                           "inet4_bind_address": source}],
             "route": {"final": "direct", "default_interface": "lab0"},
         }))
 
@@ -234,7 +237,7 @@ class Competitor:
                     break
                 require(self.process.poll() is None and time.monotonic() < deadline, "Fixture TUN did not start")
                 time.sleep(0.05)
-            ip("-4", "route", "add", "192.0.2.0/30", "dev", "lab0", "table", TABLE)
+            ip("-4", "route", "add", self.subnet, "dev", "lab0", "table", TABLE)
             self.table = True
             ip("-4", "route", "add", "default", "dev", DEVICE, "table", TABLE)
             ip("-4", "rule", "add", "priority", PREF, "lookup", TABLE)
@@ -261,8 +264,8 @@ class Competitor:
                         "Fixture left a TUN device")
 
 
-def supervisor(executable):
-    competitor = Competitor(executable)
+def supervisor(executable, underlay="standard"):
+    competitor = Competitor(executable, underlay)
     path = ROOT / "control.sock"
     def terminate(_signal, _frame):
         raise SystemExit(0)
@@ -300,7 +303,7 @@ if __name__ == "__main__":
     if sys.argv[1] == "peer":
         peer(int(sys.argv[2]))
     elif sys.argv[1] == "supervisor":
-        supervisor(sys.argv[2])
+        supervisor(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "standard")
     elif sys.argv[1] == "resolver":
         resolver(int(sys.argv[2]))
     else:
