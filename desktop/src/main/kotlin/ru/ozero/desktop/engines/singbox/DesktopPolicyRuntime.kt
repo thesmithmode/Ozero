@@ -634,7 +634,8 @@ private fun policyEvidenceMatches(
     return session.engineId == expected && engineId == expected && session.probeResult === result
 }
 
-internal typealias PolicyEvidenceCheck = (DesktopPolicyRuntime.PolicySession?, String?, LinuxPolicyProbeResult?) -> Boolean
+internal typealias PolicyEvidenceCheck =
+    (DesktopPolicyRuntime.PolicySession?, String?, LinuxPolicyProbeResult?) -> Boolean
 
 private typealias PolicyStartOutcome = CompletableFuture<DesktopProxyConnection.StartOutcome>
 
