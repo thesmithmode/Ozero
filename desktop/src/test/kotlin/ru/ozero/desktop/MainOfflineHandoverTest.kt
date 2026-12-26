@@ -3,6 +3,7 @@ package ru.ozero.desktop
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -104,7 +105,8 @@ internal class MainOfflineHandoverTest : MainOrchestrationFixture() {
                         click("Отключить и продолжить")
                     }
                     awaitState { attempts.get() == 3 }
-                    onNodeWithText(decline).assertIsNotEnabled()
+                    onNodeWithText(decline).assertDoesNotExist()
+                    onNodeWithText("Отменить подключение").assertIsEnabled()
                     onNode(hasText("Подключение…") and hasClickAction()).assertIsNotEnabled()
                 } finally {
                     release.countDown()
