@@ -209,6 +209,8 @@ class Competitor:
     def __init__(self, executable, underlay="standard"):
         require(underlay in ("standard", "policy", "fptn"), "Unsupported fixture underlay")
         self.subnet = "192.0.2.128/30" if underlay == "fptn" else "192.0.2.0/30"
+        self.needs_peer_route = underlay == "policy"
+        self.peer_route = False
         source = {"fptn": "192.0.2.129", "policy": "192.0.2.1", "standard": "192.0.2.10"}[underlay]
         self.executable = executable
         self.process = None
@@ -237,6 +239,9 @@ class Competitor:
                     break
                 require(self.process.poll() is None and time.monotonic() < deadline, "Fixture TUN did not start")
                 time.sleep(0.05)
+            if self.needs_peer_route:
+                ip("-4", "route", "add", "203.0.113.27/32", "via", "192.0.2.2", "dev", "lab0")
+                self.peer_route = True
             ip("-4", "route", "add", self.subnet, "dev", "lab0", "table", TABLE)
             self.table = True
             ip("-4", "route", "add", "default", "dev", DEVICE, "table", TABLE)
@@ -255,13 +260,18 @@ class Competitor:
                 ip("-4", "route", "flush", "table", TABLE)
                 self.table = False
         finally:
-            if self.process is not None:
-                if self.process.poll() is None:
-                    self.process.terminate()
-                self.process.wait(timeout=10)
-                self.process = None
-                require(ip("link", "show", "dev", DEVICE, check=False).returncode != 0,
-                        "Fixture left a TUN device")
+            try:
+                if self.peer_route:
+                    ip("-4", "route", "del", "203.0.113.27/32", "via", "192.0.2.2", "dev", "lab0")
+                    self.peer_route = False
+            finally:
+                if self.process is not None:
+                    if self.process.poll() is None:
+                        self.process.terminate()
+                    self.process.wait(timeout=10)
+                    self.process = None
+                    require(ip("link", "show", "dev", DEVICE, check=False).returncode != 0,
+                            "Fixture left a TUN device")
 
 
 def supervisor(executable, underlay="standard"):
@@ -288,7 +298,8 @@ def supervisor(executable, underlay="standard"):
                         elif command == b"disconnect\n":
                             competitor.disconnect()
                         elif command == b"idle\n":
-                            require(competitor.process is None and not competitor.rule and not competitor.table,
+                            require(competitor.process is None and not competitor.rule and not competitor.table
+                                    and not competitor.peer_route,
                                     "Fixture is still active")
                         else:
                             raise RuntimeError("Unknown fixture command")
