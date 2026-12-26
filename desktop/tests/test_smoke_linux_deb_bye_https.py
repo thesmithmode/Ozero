@@ -16,6 +16,18 @@ def tcp_row(remote='147100CB:01BB', state='01', inode='12345'):
 
 
 class ByeDpiHttpsLabTests(unittest.TestCase):
+    def test_mark_rule_requires_exact_value_mask_table_and_no_inversion(self):
+        parse = lambda value: int(str(value), 0) if value is not None else None
+        helper = {'route_rule_priority': lambda rule: rule.get('priority'),
+                  'MARK_PRIORITY': 10001, 'parse_rule_integer': parse}
+        matches = smoke['marked_rule_matches']
+        rule = {'priority': 10001, 'src': 'all', 'fwmark': '0x1b6', 'table': 254}
+        self.assertTrue(matches(rule, helper, 438))
+        for changes in ({'fwmask': '0xffff'}, {'fwmark': '0x1b7'}, {'table': 253}, {'not': True},
+                        {'fwmark': '0x1b6/0xffff'}):
+            with self.subTest(changes=changes):
+                self.assertFalse(matches({**rule, **changes}, helper, 438))
+
     def test_only_expected_connection_owned_by_the_marked_process_counts(self):
         parse = smoke['peer_socket_owned']
         self.assertTrue(parse('header\n' + tcp_row(), {'12345'}))

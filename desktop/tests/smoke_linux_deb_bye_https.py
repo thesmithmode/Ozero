@@ -29,6 +29,7 @@ TABLE = 'ozero_bye_https_lab'
 SCRIPT = str(Path(__file__).resolve())
 RUN = policy.RUN
 stage = 'setup'
+diagnostic_context = {}
 
 
 def worker(action, *args):
@@ -58,7 +59,7 @@ def direct_blocked():
 
 def client_https():
     unprivileged()
-    https.check_https(DESTINATION)
+    https.check_https(DESTINATION, progress=lambda current: print(current, flush=True))
 
 
 def serve(descriptor, uid):
@@ -102,6 +103,84 @@ def rules(mark):
  }}
 }}
 '''
+
+
+def peer_rules():
+    return f'''table inet {TABLE} {{
+ counter inbound {{ }}
+ chain input {{
+  type filter hook input priority -10; policy accept;
+  iifname "lab1" ip daddr {DESTINATION} tcp dport 443 counter name inbound
+ }}
+}}
+'''
+
+
+def peer_packets(peer):
+    output = lab.command(*lab.netns(peer), '/usr/sbin/nft', '-j', 'list', 'table', 'inet', TABLE)
+    entries = json.loads(output)['nftables']
+    values = [item['counter']['packets'] for item in entries if 'counter' in item and
+              item['counter'].get('family') == 'inet' and item['counter'].get('table') == TABLE and
+              item['counter'].get('name') == 'inbound']
+    require(len(values) == 1 and type(values[0]) is int and values[0] >= 0, 'Invalid peer counter')
+    return values[0]
+
+
+def marked_rule_matches(rule, helper, mark):
+    allowed = {'priority', 'pref', 'src', 'fwmark', 'fwmask', 'table', 'lookup'}
+    if not isinstance(rule, dict) or set(rule) - allowed or rule.get('src', 'all') != 'all':
+        return False
+    if helper['route_rule_priority'](rule) != helper['MARK_PRIORITY']:
+        return False
+    value = rule.get('fwmark')
+    inline_mask = None
+    if isinstance(value, str) and '/' in value:
+        value, inline_mask = value.split('/', 1)
+    mask = rule.get('fwmask', inline_mask if inline_mask is not None else '0xffffffff')
+    parse = helper['parse_rule_integer']
+    table = rule.get('table', rule.get('lookup'))
+    return (parse(value) == mark and parse(mask) == 0xffffffff and
+            (inline_mask is None or parse(inline_mask) == 0xffffffff) and
+            (table == 'main' or parse(table) == 254))
+
+
+def require_mark_rule(client, helper, mark):
+    ruleset = json.loads(lab.deb.run_ip(client, '-N', '-j', '-4', 'rule', 'show'))
+    require(sum(marked_rule_matches(rule, helper, mark) for rule in ruleset) == 1,
+            'The exact full-mask marked routing rule is missing')
+
+
+def diagnose_failure():
+    """Only fixed labels and small kernel flags are emitted, never addresses or logs."""
+    client, peer = diagnostic_context.get('client'), diagnostic_context.get('peer')
+    if not client or not peer:
+        return
+    try:
+        now = counters(client)
+        before = diagnostic_context.get('counters', now)
+        peer_before = diagnostic_context.get('peer_packets', 0)
+        print('OZERO_BYEDPI_HTTPS_COUNTERS marked=' + str(int(now['marked'] > before['marked'])) +
+              ' unmarked=' + str(int(now['unmarked'] > before['unmarked'])) +
+              ' peer=' + str(int(peer_packets(peer) > peer_before)), flush=True)
+    except Exception:
+        print('OZERO_BYEDPI_HTTPS_COUNTERS unavailable', flush=True)
+    for label, namespace, interface in (('client', client, 'lab0'), ('peer', peer, 'lab1')):
+        try:
+            values = lab.command(*lab.netns(namespace), '/usr/sbin/sysctl', '-n',
+                                 'net.ipv4.conf.all.rp_filter', f'net.ipv4.conf.{interface}.rp_filter',
+                                 'net.ipv4.conf.all.src_valid_mark',
+                                 f'net.ipv4.conf.{interface}.src_valid_mark').split()
+            require(len(values) == 4 and all(value in ('0', '1', '2') for value in values),
+                    'Invalid reverse path settings')
+            print('OZERO_BYEDPI_HTTPS_RPF ' + label + '=' + ','.join(values), flush=True)
+        except Exception:
+            print('OZERO_BYEDPI_HTTPS_RPF ' + label + '=unavailable', flush=True)
+    try:
+        steps = (policy.LAB / 'byedpi-https-progress').read_text(encoding='ascii').splitlines()
+        current = steps[-1] if steps and steps[-1] in ('connect', 'tls', 'http') else 'none'
+        print('OZERO_BYEDPI_HTTPS_CLIENT=' + current, flush=True)
+    except OSError:
+        print('OZERO_BYEDPI_HTTPS_CLIENT=unavailable', flush=True)
 
 
 def counters(client):
@@ -210,6 +289,7 @@ def exercise(uid, launcher, channel, gate):
     user = pwd.getpwuid(uid)
     stage = 'topology'
     client, peer = lab.create_pair()
+    diagnostic_context.update(client=client, peer=peer)
     policy.LAB.mkdir()
     namespace = lab.command(*lab.netns(client), '/usr/bin/readlink', '/proc/self/ns/net')
     (policy.LAB / 'client-netns').write_text(namespace)
@@ -221,6 +301,7 @@ def exercise(uid, launcher, channel, gate):
     mark = helper['FWMARK']
     require(mark == 438, 'Unexpected installed marked egress value')
     lab.command(*lab.netns(client), '/usr/sbin/nft', '-f', '-', data=rules(mark))
+    lab.command(*lab.netns(peer), '/usr/sbin/nft', '-f', '-', data=peer_rules())
     control, home = policy.LAB / 'byedpi-https-control', policy.LAB / 'home'
     for directory in (control, home):
         directory.mkdir(mode=0o700)
@@ -252,21 +333,35 @@ def exercise(uid, launcher, channel, gate):
             identity = lease_identity(uid, client)
             route = json.loads(lab.deb.run_ip(client, '-j', 'route', 'get', DESTINATION, 'uid', str(uid)))
             require(len(route) == 1 and route[0]['dev'] == policy.TUN, 'HTTPS route bypasses policy TUN')
+            stage = 'marked-route'
+            require_mark_rule(client, helper, mark)
+            marked = json.loads(lab.deb.run_ip(client, '-N', '-j', '-4', 'route', 'get', DESTINATION,
+                                               'mark', str(mark), 'uid', str(uid)))
+            require(len(marked) == 1 and marked[0].get('dev') == 'lab0' and
+                    marked[0].get('type', 'unicast') == 'unicast', 'Marked route does not reach the isolated peer')
             before = counters(client)
+            diagnostic_context.update(counters=before, peer_packets=peer_packets(peer))
             tunnel_before = proxy_https.tunnel_counters(lab, client, policy.TUN)
-            stage = 'https'
+            stage = 'relay-accept'
+            progress = stack.enter_context((policy.LAB / 'byedpi-https-progress').open('w', encoding='ascii'))
             probe = subprocess.Popen(client_command(client, user.pw_name, 'client_https'),
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                     stdout=progress, stderr=subprocess.DEVNULL)
             stack.callback(lab.stop_process, probe)
             require(select.select([relay.stdout], [], [], 10)[0] and relay.stdout.readline() == 'accepted\n',
                     'HTTPS relay did not observe a connection')
+            stage = 'peer-owner'
             require_owned_peer_socket(identity)
+            stage = 'owner-recheck'
             require(lease_identity(uid, client) == identity, 'The ByeDPI policy owner changed')
+            stage = 'egress-start'
             gate.sendall(b'G')
             gate.close()
+            stage = 'client-tls-http'
             require(probe.wait(timeout=30) == 0, 'HTTPS probe failed')
+            stage = 'relay-completion'
             require(relay.wait(timeout=10) == 0 and relay.stdout.readline() == 'relayed\n',
                     'HTTPS relay did not complete')
+            stage = 'traffic-counters'
             after = counters(client)
             tunnel_after = proxy_https.tunnel_counters(lab, client, policy.TUN)
             require(all(end > start for start, end in zip(tunnel_before, tunnel_after)),
@@ -300,6 +395,7 @@ def isolated(uid, launcher, descriptors):
                             scenario=lambda owner, app: exercise(owner, app, channel, gate))
         except Exception:
             print('OZERO_BYEDPI_HTTPS_FAILED stage=' + stage, flush=True)
+            diagnose_failure()
             sys.exit(1)
 
 
