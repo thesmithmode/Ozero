@@ -768,15 +768,25 @@ internal fun engineStartError(
     rejected: String = fallback,
     cancelled: String? = null,
 ): String? {
-    if (failure != null) return if (isStartCancellation(failure)) cancelled else failure.message ?: exceptionFallback
-    return when (result) {
-        DesktopEngineStartOutcome.Started -> null
-        DesktopEngineStartOutcome.Cancelled -> cancelled
-        DesktopEngineStartOutcome.Rejected -> rejected
-        is DesktopEngineStartOutcome.Failed -> result.message
-        null -> fallback
+    val message = if (failure != null) {
+        if (isStartCancellation(failure)) cancelled else failure.message ?: exceptionFallback
+    } else {
+        when (result) {
+            DesktopEngineStartOutcome.Started -> null
+            DesktopEngineStartOutcome.Cancelled -> cancelled
+            DesktopEngineStartOutcome.Rejected -> rejected
+            is DesktopEngineStartOutcome.Failed -> result.message
+            null -> fallback
+        }
     }
+    return message?.let(::safeEngineStartMessage)?.ifBlank { fallback }
 }
+
+private fun safeEngineStartMessage(message: String): String = DesktopLogStore.sanitizeForDisplay(message)
+    .replace(Regex("(?i)\\b[a-z][a-z0-9+.-]*://[^\\s\"'<>]+"), "<redacted-url>")
+    .replace(Regex("\\s+"), " ")
+    .trim()
+    .take(300)
 
 internal val DesktopAppState.connectGfVpn: () -> Unit get() = connect@{
     if (gfVpnOperationPending || gfVpnBusy || gfVpnAutoRefreshPending) return@connect

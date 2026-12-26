@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
+import java.util.concurrent.CompletableFuture
 import javax.swing.SwingUtilities
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopRouteConflictPrompt
@@ -84,10 +85,12 @@ private fun DesktopAppState.retryHandoverPrompt(
     attempt.control = control
     attempt.cancelRequested = false
     // Consent requires both the action shown and the current policy to authorize handover.
-    val retry = if (automatic && canAutomaticallyHandover(prompt)) {
-        retryDesktopHandover(prompt, control)
-    } else {
-        retryDesktopManualHandover(prompt, control)
+    val retry = safeHandoverRetry {
+        if (automatic && canAutomaticallyHandover(prompt)) {
+            retryDesktopHandover(prompt, control)
+        } else {
+            retryDesktopManualHandover(prompt, control)
+        }
     }
     retry.whenComplete { result, failure ->
         SwingUtilities.invokeLater {
@@ -105,6 +108,14 @@ private fun DesktopAppState.retryHandoverPrompt(
             )
         }
     }
+}
+
+internal fun safeHandoverRetry(
+    start: () -> CompletableFuture<DesktopEngineStartOutcome>,
+): CompletableFuture<DesktopEngineStartOutcome> = try {
+    start()
+} catch (failure: Exception) {
+    CompletableFuture.failedFuture(failure)
 }
 
 private fun DesktopAppState.cancelHandoverPrompt(prompt: DesktopRouteConflictPrompt, attempt: HandoverDialogAttempt) {
