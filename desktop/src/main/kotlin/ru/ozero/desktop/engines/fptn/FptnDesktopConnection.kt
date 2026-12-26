@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.update
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopExecutableWorkspace
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.linuxHelperInstallHint
 import ru.ozero.desktop.vpn.routing.PlatformRouteConfigurator
@@ -18,7 +19,6 @@ import ru.ozero.desktop.vpn.routing.DesktopLanRoutePolicy
 import ru.ozero.desktop.vpn.routing.LinuxHelperLease
 import ru.ozero.desktop.vpn.routing.LinuxRouteConfigurator
 import ru.ozero.desktop.vpn.routing.RouteInputs
-import ru.ozero.desktop.vpn.windows.service.WindowsBrokerPacketSession
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 import ru.ozero.desktop.vpn.windows.service.WindowsPacketTunnelKind
 import java.io.BufferedReader
@@ -44,6 +44,10 @@ class FptnDesktopConnection private constructor(
     private val runnerStarter: (
         (FptnDesktopToken, FptnDesktopServer, String, Boolean, RoutingMode) -> FptnRunnerSession
     )?,
+    private val windowsTunnelFactory: () -> WindowsFptnTunnel = ::startWindowsFptnTunnel,
+    private val windowsRelayFactory: (PacketTunnelDevice, Process) -> WindowsFptnRelay = { device, child ->
+        WindowsFptnPacketRelay.start(device, child)
+    },
 ) : AutoCloseable {
     constructor(
         routeConfigurator: PlatformRouteConfigurator = PlatformRouteConfigurator(),
@@ -469,12 +473,12 @@ class FptnDesktopConnection private constructor(
         var process: Process? = null
         var routeLease: AutoCloseable? = null
         var tunLease: AutoCloseable? = null
-        var windowsSession: WindowsBrokerPacketSession? = null
+        var windowsSession: WindowsFptnTunnel? = null
         var windowsCleanup: WindowsFptnPacketCleanup? = null
         try {
             if (isWindows()) {
                 val session = try {
-                    WindowsNetworkBrokerClient.shared.startPacketSession(WindowsPacketTunnelKind.FPTN)
+                    windowsTunnelFactory()
                 } catch (failure: RouteConfigurationException) {
                     tunLease = failure.pendingCleanup
                     pendingTunLease = tunLease
@@ -497,7 +501,7 @@ class FptnDesktopConnection private constructor(
             checkConnectCancellation()
             val child = launchRunnerProcessForTesting?.invoke(workspace) ?: launchRunnerProcess(workspace)
             process = child
-            val relay = windowsSession?.let { WindowsFptnPacketRelay.start(it.device, child) }
+            val relay = windowsSession?.let { windowsRelayFactory(it.device, child) }
             windowsCleanup?.relay = relay
             ru.ozero.desktop.settings.DesktopEngineOutputLogger("FPTN").drain(child.errorStream)
             writeFptnStartupRequest(child, token, server, serverIpv4, sni, relay)
@@ -729,6 +733,16 @@ class FptnDesktopConnection private constructor(
             routeConfigurator, tunInterfaceExists, resolveServerIpv4, launchRunnerProcessForTesting, runnerStarter,
         )
 
+        internal fun forWindowsPacketTesting(
+            tunInterfaceExists: () -> Boolean,
+            resolveServerIpv4: (String) -> String,
+            launch: (Path) -> Process,
+            tunnelFactory: () -> WindowsFptnTunnel,
+            relayFactory: (PacketTunnelDevice, Process) -> WindowsFptnRelay,
+        ) = FptnDesktopConnection(
+            PlatformRouteConfigurator(), tunInterfaceExists, resolveServerIpv4, launch, null, tunnelFactory, relayFactory,
+        )
+
         private val FPTN_TUN_SYSFS_PATH = Path.of("/sys/class/net/ozero-fptn")
         private val NO_ROUTE_LEASE = AutoCloseable {}
     }
@@ -740,7 +754,7 @@ private fun writeFptnStartupRequest(
     server: FptnDesktopServer,
     serverIpv4: String,
     sni: String,
-    relay: WindowsFptnPacketRelay?,
+    relay: WindowsFptnRelay?,
 ) {
     val request = JSONObject()
         .put("version", 1)
@@ -1070,8 +1084,15 @@ internal data class FptnRunnerSession(
     }
 }
 
+internal data class WindowsFptnTunnel(val device: PacketTunnelDevice, val lease: AutoCloseable)
+
+private fun startWindowsFptnTunnel(): WindowsFptnTunnel {
+    val session = WindowsNetworkBrokerClient.shared.startPacketSession(WindowsPacketTunnelKind.FPTN)
+    return WindowsFptnTunnel(session.device, session.lease)
+}
+
 private class WindowsFptnPacketCleanup(private val lease: AutoCloseable) : AutoCloseable {
-    var relay: WindowsFptnPacketRelay? = null
+    var relay: WindowsFptnRelay? = null
     private var leaseClosed = false
 
     @Synchronized

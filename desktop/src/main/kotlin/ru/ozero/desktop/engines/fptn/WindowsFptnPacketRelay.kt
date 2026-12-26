@@ -17,6 +17,12 @@ import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 import ru.ozero.desktop.vpn.windows.service.WindowsPacketChannel
 import ru.ozero.desktop.vpn.windows.service.WindowsPacketPump
 
+internal interface WindowsFptnRelay : AutoCloseable {
+    val port: Int
+    val failure: CompletableFuture<Throwable>
+    fun secretHex(): String
+}
+
 /** Relays one authenticated FPTN child to the UI's service-owned packet session. */
 internal class WindowsFptnPacketRelay private constructor(
     private val device: PacketTunnelDevice,
@@ -24,9 +30,9 @@ internal class WindowsFptnPacketRelay private constructor(
     private val server: ServerSocket,
     private val ownsSocket: (Socket, Long) -> Boolean,
     private val secret: ByteArray,
-) : AutoCloseable {
-    val port: Int get() = server.localPort
-    val failure = CompletableFuture<Throwable>()
+) : WindowsFptnRelay {
+    override val port: Int get() = server.localPort
+    override val failure = CompletableFuture<Throwable>()
     private val stopping = AtomicBoolean(false)
     private val socketLock = Any()
 
@@ -38,7 +44,7 @@ internal class WindowsFptnPacketRelay private constructor(
     private val worker = Thread(::serve, "ozero-fptn-windows-packet-relay").apply { isDaemon = true }
 
     /** The one-time secret is sent only in the already established FPTN stdin request. */
-    fun secretHex(): String = secret.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    override fun secretHex(): String = secret.joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
     private fun serve() {
         try {
