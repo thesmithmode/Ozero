@@ -68,7 +68,7 @@ class LinuxHelperSessionBrokerTest {
                 val interrupted = AtomicBoolean(false)
                 val caller = Thread {
                     try {
-                        LinuxHelperSessionBroker.inspectPolicyDns(id, 2_000)
+                        LinuxHelperSessionBroker.dnsInspection.inspect(id, 2_000)
                     } catch (_: InterruptedException) {
                         interrupted.set(true)
                     }

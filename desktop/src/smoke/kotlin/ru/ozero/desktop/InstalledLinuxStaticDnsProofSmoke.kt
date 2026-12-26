@@ -33,7 +33,7 @@ internal object InstalledLinuxStaticDnsProofSmoke {
                     val alias = Files.readString(Path.of("/sys/class/net/ozero-sbox/ifalias")).trim()
                     check(alias.startsWith("Ozero sing-box "))
                     val id = alias.removePrefix("Ozero sing-box ")
-                    val before = LinuxHelperSessionBroker.inspectPolicyDns(id, 10_000)
+                    val before = LinuxHelperSessionBroker.dnsInspection.inspect(id, 10_000)
                     check(before.getString("leaseId") == id && before.getString("resolver") == "1.1.1.1")
                     InstalledLinuxPolicyTunSmoke.requireRoute(
                         dependencies, "1.1.1.1", RoutePlan.SINGBOX_LINUX_INTERFACE,
@@ -41,7 +41,7 @@ internal object InstalledLinuxStaticDnsProofSmoke {
                     awaitInstalledHttpsProbe(
                         "OZERO_INSTALLED_STATIC_DNS_PROOF_LAB", "static-dns-control", "Static DNS",
                     )
-                    val after = LinuxHelperSessionBroker.inspectPolicyDns(id, 10_000)
+                    val after = LinuxHelperSessionBroker.dnsInspection.inspect(id, 10_000)
                     check(before.similar(after)) { "The installed DNS proof owner changed" }
                 } finally {
                     check(runtime.disconnect().get(60, TimeUnit.SECONDS))

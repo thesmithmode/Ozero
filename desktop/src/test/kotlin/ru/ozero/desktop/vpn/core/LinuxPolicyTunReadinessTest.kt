@@ -192,7 +192,10 @@ class LinuxPolicyTunReadinessTest {
                 ProbeProcess(response)
             },
             deviceIdentity = { id to 15 },
-            inspectDns = { calls++; receipt() },
+            inspectDns = {
+                calls++
+                receipt()
+            },
         )
         assertTrue(matching.verify(policy, "warp", "1.1.1.1") is LinuxPolicyProbeResult.Verified)
         assertEquals(2, calls)
@@ -204,8 +207,10 @@ class LinuxPolicyTunReadinessTest {
             inspectDns = { if (calls++ == 0) receipt() else receipt().put("guardHandle", 8) },
         )
         val result = replaced.verify(policy, "warp", "1.1.1.1")
-        assertTrue(result is LinuxPolicyProbeResult.Unavailable &&
-            result.kind == LinuxPolicyProbeResult.UnavailableKind.TUNNEL_TRAFFIC_CONFIRMED)
+        assertTrue(
+            result is LinuxPolicyProbeResult.Unavailable &&
+                result.kind == LinuxPolicyProbeResult.UnavailableKind.TUNNEL_TRAFFIC_CONFIRMED,
+        )
         for ((key, changed) in mapOf(
             "ifIndex" to 16,
             "pid" to 124,
@@ -223,8 +228,10 @@ class LinuxPolicyTunReadinessTest {
                 inspectDns = { if (current++ == 0) receipt() else receipt().put(key, changed) },
             )
             val stale = changedOwner.verify(policy, "warp", "1.1.1.1")
-            assertTrue(stale is LinuxPolicyProbeResult.Unavailable &&
-                stale.kind == LinuxPolicyProbeResult.UnavailableKind.TUNNEL_TRAFFIC_CONFIRMED)
+            assertTrue(
+                stale is LinuxPolicyProbeResult.Unavailable &&
+                    stale.kind == LinuxPolicyProbeResult.UnavailableKind.TUNNEL_TRAFFIC_CONFIRMED,
+            )
         }
         val unowned = LinuxPolicyTunReadiness(
             launch = { ProbeProcess(response) },

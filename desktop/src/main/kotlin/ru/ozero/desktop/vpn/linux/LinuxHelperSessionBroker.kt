@@ -8,13 +8,11 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Base64
 import java.util.UUID
-import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Semaphore
-import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -1866,11 +1864,7 @@ internal object LinuxHelperSessionBroker {
     private val recoveryLock = Any()
     private val recoveryRegistry = LinuxHelperLeaseRecoveryRegistry()
     private val shutdownHookInstalled = AtomicBoolean(false)
-    private val dnsInspectionExecutor = ThreadPoolExecutor(
-        1, 1, 0, TimeUnit.MILLISECONDS, ArrayBlockingQueue(1),
-        { task -> Thread(task, "ozero-linux-dns-inspection").apply { isDaemon = true } },
-        ThreadPoolExecutor.AbortPolicy(),
-    )
+
 
     @Volatile
     private var client: LinuxHelperSessionBrokerClient? = null
@@ -1884,23 +1878,7 @@ internal object LinuxHelperSessionBroker {
 
     fun karingPreflight(): JSONObject = getClient().karingPreflight()
 
-    fun inspectPolicyDns(leaseId: String, timeoutMillis: Long): JSONObject {
-        // Inspection is only meaningful for the already authorized broker and its live lease.
-        val active = checkNotNull(client) { "The owned Linux helper is unavailable" }
-        // A cancelled UI probe must not interrupt a partially written broker frame.
-        // A bounded daemon finishes any in-flight read-only request independently.
-        val future = dnsInspectionExecutor.submit<JSONObject> { active.inspectPolicyDns(leaseId, timeoutMillis) }
-        try {
-            return future.get(timeoutMillis, TimeUnit.MILLISECONDS)
-        } catch (interrupted: InterruptedException) {
-            Thread.currentThread().interrupt()
-            throw interrupted
-        } catch (failed: ExecutionException) {
-            throw failed.cause ?: failed
-        } finally {
-            future.cancel(false)
-        }
-    }
+    val dnsInspection = LinuxHelperDnsInspection { client }
 
     fun start(
         leaseId: String,

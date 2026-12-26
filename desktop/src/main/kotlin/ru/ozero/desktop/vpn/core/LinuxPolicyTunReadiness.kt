@@ -46,7 +46,7 @@ internal class LinuxPolicyTunReadiness(
     private val timeoutMillis: Long = 20_000L,
     private val probeProgram: () -> String? = { LINUX_POLICY_PROBE },
     private val deviceIdentity: () -> Pair<String, Int>? = ::policyDeviceIdentity,
-    private val inspectDns: (String) -> JSONObject = { LinuxHelperSessionBroker.inspectPolicyDns(it, 3_000) },
+    private val inspectDns: (String) -> JSONObject = { LinuxHelperSessionBroker.dnsInspection.inspect(it, 3_000) },
 ) {
     suspend fun verify(
         policy: DesktopRoutingPolicy,
