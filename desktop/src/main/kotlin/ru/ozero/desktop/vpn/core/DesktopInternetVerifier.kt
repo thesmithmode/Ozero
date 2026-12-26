@@ -1,12 +1,13 @@
 package ru.ozero.desktop.vpn.core
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONObject
 import ru.ozero.desktop.DesktopIpInfo
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
@@ -28,34 +29,36 @@ internal class DesktopInternetVerifier(
             return LinuxPolicyProbeResult.Unavailable("Правила маршрутизации не позволяют проверить доступ в интернет.")
         }
         return withTimeoutOrNull(timeoutMillis) {
-            for (endpoint in allowed) {
-                val info = try {
-                    runInterruptible(Dispatchers.IO) { fetch(endpoint) }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
+            firstProbeResponse(allowed) { endpoint ->
+                try {
+                    fetch(endpoint)
                 } catch (_: IOException) {
                     null
                 }
-                if (info != null) return@withTimeoutOrNull LinuxPolicyProbeResult.Verified(info)
-            }
-            null
+            }?.let { LinuxPolicyProbeResult.Verified(it) }
         } ?: LinuxPolicyProbeResult.Unavailable(UNAVAILABLE)
     }
 
-    private fun fetch(endpoint: String): DesktopIpInfo? {
+    private suspend fun fetch(endpoint: String): DesktopIpInfo? = withContext(Dispatchers.IO) {
         val request = Request.Builder()
             .url(endpoint)
             .header("Accept", "application/json")
             .header("User-Agent", USER_AGENT)
             .get()
             .build()
-        client.newCall(request).execute().use { response ->
-            if (response.code != HTTP_OK) return null
-            val bytes = response.body?.byteStream()?.readNBytes(MAX_BYTES + 1) ?: return null
-            if (bytes.size > MAX_BYTES) return null
-            val text = bytes.toString(Charsets.UTF_8)
-            return if (endpoint.endsWith(TRACE_PATH)) parseTrace(text, resultAddressAllowed) else parseJson(text)
+        val call = client.newCall(request)
+        suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { call.cancel() }
+            continuation.resumeWith(runCatching { call.execute().use { parseResponse(endpoint, it) } })
         }
+    }
+
+    private fun parseResponse(endpoint: String, response: Response): DesktopIpInfo? {
+        if (response.code != HTTP_OK) return null
+        val bytes = response.body?.byteStream()?.readNBytes(MAX_BYTES + 1) ?: return null
+        if (bytes.size > MAX_BYTES) return null
+        val text = bytes.toString(Charsets.UTF_8)
+        return if (endpoint.endsWith(TRACE_PATH)) parseTrace(text, resultAddressAllowed) else parseJson(text)
     }
 
     private fun parseJson(text: String): DesktopIpInfo? {

@@ -8,6 +8,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -122,6 +123,26 @@ class DesktopIpInfoProviderTest {
         assertTrue(result.isFailure)
         assertEquals("No IP information endpoint succeeded", result.exceptionOrNull()?.message)
         assertNull(result.getOrNull())
+    }
+
+    @Test
+    fun `a stalled primary does not consume the entire metadata budget`() = runBlocking {
+        val cancelled = CountDownLatch(1)
+        val client = OkHttpClient.Builder().eventListener(object : EventListener() {
+            override fun canceled(call: okhttp3.Call) {
+                cancelled.countDown()
+            }
+        }).build()
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            server.enqueue(MockResponse().setBody("""{"ip":"203.0.113.8"}"""))
+            server.start()
+            val urls = listOf("/primary", "/fallback").map { server.url(it).toString() }
+            val fetched = withTimeout(5_000) { DesktopIpInfoProvider(client, urls).fetch() }
+            assertEquals("203.0.113.8", fetched.getOrThrow().ip)
+            assertEquals(0L, cancelled.count)
+            assertEquals(2, server.requestCount)
+        }
     }
 
     @Test

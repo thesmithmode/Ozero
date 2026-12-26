@@ -5,6 +5,7 @@ import java.net.InetAddress
 import java.net.Proxy
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -16,6 +17,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import org.json.JSONObject
+import ru.ozero.desktop.vpn.core.firstProbeResponse
 
 internal data class DesktopIpInfo(
     val ip: String,
@@ -38,17 +40,19 @@ internal class DesktopIpInfoProvider(
 ) {
     suspend fun fetch(): Result<DesktopIpInfo> = withTimeoutOrNull(FETCH_TIMEOUT_MILLIS) {
         withContext(Dispatchers.IO) {
-            var lastFailure: Throwable? = null
-            for (endpoint in endpoints) {
+            val lastFailure = AtomicReference<Exception?>()
+            val info = firstProbeResponse(endpoints) { endpoint ->
                 try {
-                    return@withContext Result.success(fetchFrom(endpoint))
+                    fetchFrom(endpoint)
                 } catch (failure: CancellationException) {
                     throw failure
                 } catch (failure: Exception) {
-                    lastFailure = failure
+                    lastFailure.set(failure)
+                    null
                 }
             }
-            Result.failure(lastFailure ?: IOException("No IP information endpoint succeeded"))
+            if (info != null) Result.success(info)
+            else Result.failure(lastFailure.get() ?: IOException("No IP information endpoint succeeded"))
         }
     } ?: Result.failure(IOException("IP information lookup timed out"))
 
