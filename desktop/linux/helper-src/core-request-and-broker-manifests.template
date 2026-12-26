@@ -77,9 +77,9 @@ def run_ip(arguments, allow_missing=False):
     ):
         return b"[]"
     if (
-        len(arguments) == 7 and arguments[:4] == ["-j", "-6", "route", "get"]
-        and arguments[4] in {"2606:4700:4700::1111", "2620:fe::fe"}
-        and arguments[5] == "uid" and re.fullmatch(r"(?:0|[1-9][0-9]{0,9})", arguments[6]) is not None
+        arguments[:-3] in (["-j", "-6", "route", "get"], ["-j", "-N", "-6", "route", "get"])
+        and arguments[-3] in {"2606:4700:4700::1111", "2620:fe::fe"}
+        and arguments[-2] == "uid" and re.fullmatch(r"(?:0|[1-9][0-9]{0,9})", arguments[-1]) is not None
         and result.returncode == 2 and result.stdout in MISSING_JSON_ROUTE_TABLE_STDOUT
         and result.stderr == b"RTNETLINK answers: Network is unreachable\n"
     ):

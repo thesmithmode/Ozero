@@ -39,6 +39,8 @@ class KaringPreflightTest(unittest.TestCase):
         def query(arguments):
             if arguments == ["-d", "link", "show"]:
                 return links
+            self.assertEqual("-N", arguments[0])
+            arguments = arguments[1:]
             if arguments[1:3] == ["route", "show"]:
                 return routes if arguments[0] == "-4" else list(routes6)
             if arguments[1:3] == ["rule", "show"]:
@@ -96,6 +98,19 @@ class KaringPreflightTest(unittest.TestCase):
         self.assertEqual(({}, 0), self.observe(
             [{"dev": "eth0", "dst": "default"}], {}, [],
         ))
+
+    def test_only_exact_unmarked_ipv6_probes_can_report_an_absent_route(self):
+        result = SimpleNamespace(returncode=2, stdout=b"", stderr=b"RTNETLINK answers: Network is unreachable\n")
+        with mock.patch.object(helper.subprocess, "run", return_value=result):
+            for options in (["-j"], ["-j", "-N"]):
+                for address in ("2606:4700:4700::1111", "2620:fe::fe"):
+                    command = [*options, "-6", "route", "get", address]
+                    with self.assertRaises(helper.UnreachableIpv6Observation):
+                        helper.run_ip([*command, "uid", "1000"])
+                    for tail in (["mark", "0x2023", "uid", "1000"], ["uid", "-1"], ["oif", "tun0"]):
+                        with self.assertRaises(helper.HelperError) as failure:
+                            helper.run_ip([*command, *tail])
+                        self.assertNotIsInstance(failure.exception, helper.UnreachableIpv6Observation)
 
     def test_executable_identity_is_required(self):
         owner = (123, 1000, "karingService", 42)

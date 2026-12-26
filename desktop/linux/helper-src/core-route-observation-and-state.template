@@ -106,8 +106,8 @@ def observed_route_table(table):
     number = routing_number(table)
     if number is not None:
         return number
-    if isinstance(table, str) and table:
-        return IP_ROUTE_TABLE_IDS.get(table, table)
+    if isinstance(table, str) and table in IP_ROUTE_TABLE_IDS:
+        return IP_ROUTE_TABLE_IDS[table]
     raise HelperError("The local route table could not be inspected")
 
 
@@ -150,7 +150,10 @@ def selected_full_tunnel_devices(uid, exclude_ozero=False):
         (4, ("1.1.1.1", "149.112.112.112")),
         (6, ("2606:4700:4700::1111", "2620:fe::fe")),
     ):
-        routes = query_ip_json(["-" + str(family), "route", "show", "table", "all"])
+        # iproute2 renders custom table IDs as rt_tables names unless -N is
+        # used consistently across the route dump, policy rules and both probes.
+        options = ["-N", "-" + str(family)]
+        routes = query_ip_json([*options, "route", "show", "table", "all"])
         if not isinstance(routes, list):
             raise HelperError("The local route table could not be inspected")
         prefixes = {}
@@ -170,7 +173,7 @@ def selected_full_tunnel_devices(uid, exclude_ozero=False):
         missing_ipv6 = 0
         for destination in destinations:
             try:
-                lookup = query_ip_json(["-" + str(family), "route", "get", destination, "uid", str(uid)])
+                lookup = query_ip_json([*options, "route", "get", destination, "uid", str(uid)])
             except UnreachableIpv6Observation:
                 if family != 6:
                     raise
@@ -194,7 +197,7 @@ def selected_full_tunnel_devices(uid, exclude_ozero=False):
         # tunnel handles traffic. Always inspect marked ownership below.
         # sing-tun can redirect local traffic in nftables before its marked
         # policy lookup. An ordinary route get then still selects the uplink.
-        rules = query_ip_json(["-" + str(family), "rule", "show"])
+        rules = query_ip_json([*options, "rule", "show"])
         marked_tables = redirect_mark_tables(rules)
         marked_routes = {(device, table) for device, table in full_routes if table in marked_tables}
         if not marked_routes:
@@ -202,7 +205,7 @@ def selected_full_tunnel_devices(uid, exclude_ozero=False):
         marked_selected = set()
         for destination in destinations:
             lookup = query_ip_json([
-                "-" + str(family), "route", "get", destination, "mark", "0x2023", "uid", str(uid),
+                *options, "route", "get", destination, "mark", "0x2023", "uid", str(uid),
             ])
             if not isinstance(lookup, list) or not lookup or any(
                 not isinstance(row, dict) or not isinstance(row.get("dev"), str)

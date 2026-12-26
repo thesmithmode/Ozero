@@ -26,11 +26,11 @@ class LiveVpnRestoreTest(unittest.TestCase):
                 {"ifname": name, "flags": ["UP"], "linkinfo": {"info_kind": "tun"}}
                 for name in ("tun1", "tailscale0")
             ],
-            ("-4", "route", "show", "table", "all"): routes,
-            ("-6", "route", "show", "table", "all"): [],
-            ("-4", "route", "get", "1.1.1.1", "uid", "1000"): [{"dev": "tun1", "table": first_table}],
-            ("-4", "route", "get", "149.112.112.112", "uid", "1000"): [{"dev": "tun1", "table": second_table}],
-            ("-4", "rule", "show"): [],
+            ("-N", "-4", "route", "show", "table", "all"): routes,
+            ("-N", "-6", "route", "show", "table", "all"): [],
+            ("-N", "-4", "route", "get", "1.1.1.1", "uid", "1000"): [{"dev": "tun1", "table": first_table}],
+            ("-N", "-4", "route", "get", "149.112.112.112", "uid", "1000"): [{"dev": "tun1", "table": second_table}],
+            ("-N", "-4", "rule", "show"): [],
         }
         return mock.patch.object(helper, "query_ip_json", side_effect=lambda args: answers[tuple(args)])
 
@@ -46,11 +46,15 @@ class LiveVpnRestoreTest(unittest.TestCase):
                 self.assertEqual(set(), helper.selected_full_tunnel_devices(1000))
 
     def test_equivalent_route_table_ids_match_both_probes(self):
-        for tables in (("main", 254, "254", "0xfe"), (2022, "2022", "0x7e6", 2022), ("work",) * 4):
+        for tables in (("main", 254, "254", "0xfe"), (2022, "2022", "0x7e6", 2022)):
             routes = [dict(route, table=table) for route, table in zip(IPV4_QUARTERS, tables)]
             with self.subTest(tables=tables), self.ipv4_snapshot(routes, tables[0], tables[-1]):
                 self.assertEqual({"tun1"}, helper.selected_full_tunnel_devices(1000))
         with self.ipv4_snapshot(IPV4_QUARTERS, second_table=None):
+            with self.assertRaisesRegex(helper.HelperError, "route table could not be inspected"):
+                helper.selected_full_tunnel_devices(1000)
+        # An unresolved alias after -N cannot establish numeric ownership.
+        with self.ipv4_snapshot([dict(row, table="work") for row in IPV4_QUARTERS], "work", "work"):
             with self.assertRaisesRegex(helper.HelperError, "route table could not be inspected"):
                 helper.selected_full_tunnel_devices(1000)
 
@@ -91,7 +95,7 @@ class LiveVpnRestoreTest(unittest.TestCase):
                     self.assertEqual([connection], state["handoffConnections"])
                     remove.assert_not_called()
                 for address in ("1.1.1.1", "149.112.112.112"):
-                    query.assert_any_call(["-4", "route", "get", address, "uid", "1000"])
+                    query.assert_any_call(["-N", "-4", "route", "get", address, "uid", "1000"])
                 properties.assert_not_called()
                 systemctl.assert_not_called()
                 if phase != "active":
@@ -110,6 +114,8 @@ class LiveVpnRestoreTest(unittest.TestCase):
             def query(arguments):
                 if arguments == ["-d", "link", "show"]:
                     return links
+                self.assertEqual("-N", arguments[0])
+                arguments = arguments[1:]
                 if arguments[1:3] == ["route", "show"]:
                     return routes if arguments[0] == "-4" else []
                 if arguments[1:3] == ["rule", "show"]:
@@ -311,6 +317,8 @@ class LiveVpnRestoreTest(unittest.TestCase):
         def query(arguments):
             if arguments == ["-d", "link", "show"]:
                 return links
+            self.assertEqual("-N", arguments[0])
+            arguments = arguments[1:]
             if arguments[1:3] == ["route", "show"]:
                 return [{"dev": "wg7" if arguments[0] == "-4" else "tun8", "dst": "default"}]
             if arguments[1:3] == ["rule", "show"]:

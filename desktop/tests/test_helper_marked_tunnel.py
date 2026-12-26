@@ -32,6 +32,8 @@ class MarkedTunnelTest(unittest.TestCase):
             if arguments == ["-d", "link", "show"]:
                 return [{"ifname": "tun0", "flags": ["UP"], "linkinfo": {"info_kind": "tun"}},
                         {"ifname": "tun1", "flags": ["UP"], "linkinfo": {"info_kind": "tun"}}]
+            self.assertEqual("-N", arguments[0])
+            arguments = arguments[1:]
             family = arguments[0]
             if arguments[1:3] == ["route", "show"]:
                 if family == "-6":
@@ -105,6 +107,65 @@ class MarkedTunnelTest(unittest.TestCase):
         with self.assertRaisesRegex(helper.HelperError, "ambiguous"):
             self.observe(marked=ambiguous, authoritative=True)
         self.assertEqual(({}, 0), self.observe(marked=ambiguous))
+
+    def test_named_policy_table_blocks_awg_restore_for_ordinary_and_marked_quarters(self):
+        connection = {"unit": "awg-quick@awg0.service", "device": "awg0"}
+        prefixes = ("0.0.0.0/2", "64.0.0.0/2", "128.0.0.0/2", "192.0.0.0/2")
+        nft = SimpleNamespace(returncode=0, stdout=json.dumps({"nftables": [{"chain": CHAIN}, {"rule": MARK}]}).encode())
+
+        def run_ip(arguments, allow_missing=False):
+            self.assertFalse(allow_missing)
+            self.assertEqual("-j", arguments[0])
+            if arguments[1:] == ["-d", "link", "show"]:
+                return b'[{"ifname":"tun0","flags":["UP"],"linkinfo":{"info_kind":"tun"}}]'
+            numeric = arguments[1] == "-N"
+            table = "2022" if numeric else "vpnwork"
+            args = arguments[2:] if numeric else arguments[1:]
+            if args == ["-6", "route", "show", "table", "all"]:
+                return b"[]"
+            if args == ["-4", "route", "show", "table", "all"]:
+                rows = [{"dev": "tun0", "table": table, "dst": dst} for dst in prefixes]
+            elif args == ["-4", "rule", "show"]:
+                rows = [dict(RULE, table=table)] if redirect else []
+            else:
+                self.assertEqual(["-4", "route", "get"], args[:3])
+                self.assertEqual(["uid", "1000"], args[-2:])
+                mark = args[4:-2]
+                self.assertIn(mark, ([], ["mark", "0x2023"]))
+                probes.append((args[3], bool(mark), numeric))
+                rows = [{"dev": "eth0"}] if redirect and not mark else [{"dev": "tun0", "table": table}]
+            return json.dumps(rows).encode()
+
+        for redirect in (False, True):
+            probes = []
+            state = {"uuid": "lease", "uid": 1000, "phase": "starting", "applied": [],
+                     "handoffConnections": [connection.copy()]}
+            with (
+                self.subTest(redirect=redirect),
+                mock.patch.object(helper, "run_ip", side_effect=run_ip),
+                mock.patch.object(helper, "run_nft", return_value=nft) as inspect,
+                mock.patch.object(helper, "vpn_unit_properties") as properties,
+                mock.patch.object(helper, "run_systemctl") as systemctl,
+                mock.patch.object(helper, "write_state"),
+                mock.patch.object(helper, "remove_state") as remove,
+            ):
+                with self.assertRaisesRegex(helper.HelperError, "blocked by an active tunnel"):
+                    helper.rollback_routes(state)
+                modes = (False, True) if redirect else (False,)
+                self.assertEqual([(address, marked, True) for marked in modes
+                                  for address in ("1.1.1.1", "149.112.112.112")], probes)
+                self.assertEqual(int(redirect), inspect.call_count)
+                self.assertEqual([connection], state["handoffConnections"])
+                properties.assert_not_called()
+                systemctl.assert_not_called()
+                remove.assert_not_called()
+
+    def test_unresolved_redirect_rule_after_numeric_query_fails_closed(self):
+        with self.assertRaisesRegex(helper.HelperError, "route table could not be inspected"):
+            self.observe(rule=dict(RULE, table="vpnwork"), authoritative=True)
+        for reserved in ("main", "local", "default", "253", "254", "255"):
+            with self.subTest(table=reserved):
+                self.assertEqual(({}, 0), self.observe(rule=dict(RULE, table=reserved)))
 
     def test_other_family_owner_blocks_handover(self):
         ipv6 = [{"dev": "tun1", "dst": "default", "table": 2024}]

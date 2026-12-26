@@ -372,8 +372,8 @@ def redirect_mark_tables(rules):
             continue
         if routing_number(rule.get("fwmask", 0xFFFFFFFF)) != 0xFFFFFFFF:
             continue
-        table = routing_number(rule.get("table"))
-        if table is not None and table not in {0, 253, 254, 255}:
+        table = observed_route_table(rule.get("table"))
+        if table not in {0, 253, 254, 255}:
             tables.add(table)
     return tables
 
