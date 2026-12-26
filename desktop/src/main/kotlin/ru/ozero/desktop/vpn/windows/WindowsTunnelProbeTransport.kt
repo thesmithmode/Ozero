@@ -59,7 +59,10 @@ internal class WindowsTunnelProbeTransport(
         val sockets = BoundSockets(path.source, address)
         val pool = ConnectionPool(0, 1, TimeUnit.SECONDS)
         val client = OkHttpClient.Builder()
-            .dns(Dns { name -> if (name == host) listOf(address) else throw java.net.UnknownHostException() })
+            .dns(object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> =
+                    if (hostname == host) listOf(address) else throw java.net.UnknownHostException()
+            })
             .socketFactory(sockets)
             .proxy(Proxy.NO_PROXY)
             .connectionPool(pool)
