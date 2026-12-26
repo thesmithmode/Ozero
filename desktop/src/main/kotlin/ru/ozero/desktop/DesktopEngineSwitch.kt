@@ -143,6 +143,10 @@ internal class DesktopEngineSwitch(
 
     fun cancelAttempt(engineId: String): Boolean? = synchronized(lock) { cancellations[engineId]?.cancel() }
 
+    internal fun isCurrentAttemptCancelled(engineId: String): Boolean = synchronized(lock) {
+        cancellations[engineId]?.isCancelled == true
+    }
+
     /** Cancel only this caller's attempt, never its predecessor or a queued or replacement start. */
     fun cancelAttempt(owner: Cancellation, cancelRunningOwner: () -> Unit): Boolean = synchronized(lock) {
         if (cancellations[owner.engineId] !== owner) return false

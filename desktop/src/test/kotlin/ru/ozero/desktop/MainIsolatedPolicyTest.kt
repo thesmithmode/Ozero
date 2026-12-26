@@ -401,7 +401,10 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                     probeEntered.set(true)
                     withContext(NonCancellable) { probeRelease.await() }
                 }
-                if (session.engineId == "warp" && scenario != "manual-karing-verified") {
+                if (session.engineId == "warp" && scenario !in setOf(
+                        "manual-karing-verified", "manual-karing-cancel", "cancel",
+                    )
+                ) {
                     val kind = when (scenario) {
                         "manual-karing-ambiguous" -> LinuxPolicyProbeResult.UnavailableKind.REGIONAL_RULE_AMBIGUOUS
                         "manual-karing-partial" -> LinuxPolicyProbeResult.UnavailableKind.TUNNEL_TRAFFIC_CONFIRMED
@@ -476,6 +479,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                 awaitMessage("Отмена…")
                 onNodeWithText("Отмена…").assertIsNotEnabled()
                 assertTrue(state.handoverRetryInProgress)
+                awaitState { state.engineSwitch.isCurrentAttemptCancelled("WARP") }
             } finally {
                 probeRelease.complete(Unit)
             }
