@@ -21,6 +21,8 @@ class LinuxAuthPromptBridgeTest {
             cleared = it
         }
         val password = charArrayOf('t', 'e', 's', 't')
+        prompt.submit(charArrayOf())
+        assertEquals(0, calls)
         prompt.submit(password)
         prompt.cancel()
         assertEquals(1, calls)

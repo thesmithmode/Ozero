@@ -141,8 +141,17 @@ internal object LinuxEmbeddedAuthLauncher {
                 active = request
                 LinuxAuthPromptBridge.show(request)
             }
+        } catch (_: EOFException) {
+            // The agent closes its channel before returning pkexec's exit status.
+            LinuxAuthPromptBridge.dismiss(active)
+            try {
+                process.waitFor(500, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+            stopCancelledLaunch(process)
         } catch (_: Exception) {
-            if (process.isAlive) process.destroy()
+            stopCancelledLaunch(process)
         } finally {
             deadline.cancel(false)
             LinuxAuthPromptBridge.dismiss(active)

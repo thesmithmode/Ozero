@@ -144,6 +144,13 @@ class LinuxEmbeddedAuthLauncherTest {
     }
 
     @Test
+    fun `closed auth channel cannot leave a stalled process running`() {
+        val process = start("stalled")
+        assertTrue(process.waitFor(8, TimeUnit.SECONDS))
+        assertTrue(process.exitValue() != 0)
+    }
+
+    @Test
     fun `invalid handshake does not display a prompt`() {
         val prompts = AtomicInteger()
         LinuxAuthPromptBridge.prompt = { if (it != null) prompts.incrementAndGet() }
@@ -171,6 +178,10 @@ class LinuxEmbeddedAuthLauncherTest {
             s.settimeout(5)
             s.connect(path)
             s.sendall(((('0' * 64) if sys.argv[1] == 'invalid' else secret) + '\n').encode())
+            if sys.argv[1] == 'stalled':
+                s.close()
+                time.sleep(20)
+                sys.exit(0)
             if sys.argv[1] == 'invalid':
                 time.sleep(1)
                 sys.exit(0)
@@ -182,6 +193,9 @@ class LinuxEmbeddedAuthLauncherTest {
             assert f.readline() == b'A b2s=\n'
             s.sendall(b'X\nQ 0 UGFzc3dvcmQ6   QXV0aG9yaXplIGFuZCByZW1lbWJlcg==\n')
             assert f.readline() == b'C\n'
+            f.close()
+            s.close()
+            time.sleep(0.05)
         """.trimIndent()
     }
 }
