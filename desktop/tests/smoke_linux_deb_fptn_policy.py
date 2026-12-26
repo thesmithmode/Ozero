@@ -535,7 +535,7 @@ def run_installed(client, peer, launcher, user, runtime_environment, https_probe
         require(observed.count(marker) == count, "Missing installed FPTN proof: " + marker)
     verify_cycle_stages(observed)
     if https_probe is not None and https_probe.handover is not None:
-        https_probe.handover.verify("\n".join(observed))
+        https_probe.handover.verify("\n".join(observed), echo=False)
     require(killed and proofs == 2, "Installed FPTN native ownership or interruption proof is incomplete")
     require(https_probe is None or https_done, "Missing FPTN HTTPS probe")
     addresses = [str(ipaddress.IPv4Address(line.split("=", 1)[1])) for line in observed

@@ -120,7 +120,7 @@ class HttpsFixture:
                 output.seek(0)
                 text = output.read()
                 if self.handover:
-                    self.handover.verify(text)
+                    self.handover.verify(text, echo=False)
                 return subprocess.CompletedProcess(command, process.returncode, text)
             finally:
                 lab.stop_process(process)

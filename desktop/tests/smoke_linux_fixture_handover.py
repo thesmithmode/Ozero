@@ -57,7 +57,7 @@ class Fixture:
             'OZERO_INSTALLED_FIXTURE_HANDOVER=1',
         ]
 
-    def verify(self, output):
+    def verify(self, output, echo=True):
         lines = output.splitlines()
         prefix = f'OZERO_FIXTURE_HANDOVER_OWNER_REJECTED engine={self.engine} attempt='
         rejected = [line for line in lines if line.startswith(prefix)]
@@ -71,8 +71,9 @@ class Fixture:
         ]
         require(all(lines.count(stage) == 1 for stage in stages), 'Missing fixture handover stage')
         require([line for line in lines if line in stages] == stages, 'Fixture handover order changed')
-        for stage in stages:
-            print(stage, flush=True)
+        if echo:
+            for stage in stages:
+                print(stage, flush=True)
         handover.wait_fixture_idle()
         require(self.peer.wait(timeout=10) == 0 and self.peer.stdout.read().splitlines() == ['served', 'served'],
                 'Fixture peer did not observe both tunnel probes')

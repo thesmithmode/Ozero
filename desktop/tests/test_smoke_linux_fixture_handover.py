@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import runpy
 import tempfile
@@ -43,6 +45,16 @@ class FixtureHandoverReportTest(unittest.TestCase):
                 self.assertEqual('192.0.2.1', config['outbounds'][0]['inet4_bind_address'])
                 with self.assertRaises(RuntimeError):
                     Competitor('/fixture/karingService', 'unknown')
+
+    def test_verify_can_avoid_echo_when_caller_already_prints_the_original_stages(self):
+        output = io.StringIO()
+        with patch.object(HANDOVER, 'wait_fixture_idle') as idle, contextlib.redirect_stdout(output):
+            self.fixture.verify('\n'.join(self.lines), echo=False)
+        idle.assert_called_once()
+        self.fixture.peer.wait.assert_called_once()
+        self.assertEqual('', output.getvalue())
+        with patch.object(HANDOVER, 'wait_fixture_idle'), self.assertRaises(RuntimeError):
+            self.fixture.verify('\n'.join(self.lines[:-1]), echo=False)
 
     def test_accepts_only_ordered_stages_for_the_same_engine_and_attempt(self):
         with patch.object(HANDOVER, 'wait_fixture_idle') as idle:
