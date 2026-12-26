@@ -101,4 +101,36 @@ class DesktopLogPrivacyRegressionTest {
             assertTrue(output.contains("retry=3"))
         }
     }
+    @Test
+    fun `FPTN spanning URI or cookie boundaries cannot leave token fragments or adjacent secrets`() {
+        val file = directory.resolve("crossing.log")
+        val store = DesktopLogStore(file)
+        val inputs = listOf(
+            "https://example.invalid/private?token=fptn:QUJD REVGR0hJ SktMTU5P UFFSU1RV",
+            "Cookie: session=fptnb:QUJD\r\n REVGR0hJ SktMTU5P UFFSU1RV; password=demo-pass",
+            "https://example.invalid/private?token=fptn:QUJD REVGR0hJ Bearer _demo_value",
+            "https://example.invalid/private?token=fptn:QUJD REVGR0hJ password=demo-pass",
+            "https://example.invalid/private?token=fptn:QUJD REVGR0hJ fptnb:SktMTU5P UFFSU1RV",
+            "fptn:QUJD REVGR0hJ trojan://a'quoted-secret@host.invalid:443",
+        )
+        val secrets = listOf("QUJD", "REVGR0hJ", "SktMTU5P", "UFFSU1RV", "demo-pass", "_demo_value", "quoted-secret")
+        for (input in inputs) {
+            val outputs = listOf(
+                DesktopLogStore.sanitizeForDisplay(input),
+                DesktopLogStore.sanitizeNetworkOutput(input),
+            )
+            outputs.forEach { output -> secrets.forEach { assertFalse(output.contains(it)) } }
+            val network = DesktopLogStore.sanitizeNetworkOutput(input)
+            assertFalse(network.contains("private?"))
+            if (input.startsWith("https://")) {
+                assertTrue(network.startsWith("https srv#"))
+            }
+            store.appendFailure("test", "failure", IOException(input))
+            store.appendCaughtFailure("test", "failure", IOException(input))
+        }
+        for (output in listOf(Files.readString(file), store.readRecent().joinToString("\n"))) {
+            secrets.forEach { assertFalse(output.contains(it)) }
+            assertFalse(output.contains("private?"))
+        }
+    }
 }

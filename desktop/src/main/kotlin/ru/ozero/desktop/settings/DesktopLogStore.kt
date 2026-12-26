@@ -210,8 +210,64 @@ class DesktopLogStore(
                     "\\.([^()]+)(\\()",
             )
 
+        private data class RedactionSpan(val start: Int, val end: Int, val flags: Int)
+
+        // Mask a whole overlapping group before a URI or cookie parser can discard an FPTN prefix.
+        private fun maskFptnCrossingBoundaries(value: String): String {
+            if (!value.contains("fptn", ignoreCase = true)) {
+                return value
+            }
+            val spans = buildList<RedactionSpan> {
+                fun collect(pattern: Regex, flags: Int) {
+                    pattern.findAll(value).forEach { add(RedactionSpan(it.range.first, it.range.last + 1, flags)) }
+                }
+                collect(FPTN_TOKEN, 1)
+                collect(EXCEPTION_URI, 2)
+                collect(PROXY_URI, 2)
+                collect(COOKIE_HEADER, 2)
+                collect(SENSITIVE_ASSIGNMENT, 0)
+                collect(BEARER_TOKEN, 0)
+            }.sortedBy { it.start }
+            if (spans.isEmpty()) return value
+            val output = StringBuilder(value.length)
+            var start = spans.first().start
+            var end = spans.first().end
+            var flags = spans.first().flags
+            var written = 0
+            fun appendGroup() {
+                output.append(value, written, start)
+                if (flags == 3) {
+                    val proxy = PROXY_URI.find(value, start)?.takeIf { it.range.first == start }
+                    val uri = EXCEPTION_URI.find(value, start)?.takeIf { it.range.first == start }
+                    val replacement = if (proxy == null && uri != null) {
+                        uriServerIdentifier(uri.value)
+                    } else {
+                        "<redacted-uri>"
+                    }
+                    output.append(replacement)
+                } else {
+                    output.append(value, start, end)
+                }
+                written = end
+            }
+            for (span in spans.drop(1)) {
+                if (span.start < end) {
+                    end = maxOf(end, span.end)
+                    flags = flags or span.flags
+                } else {
+                    appendGroup()
+                    start = span.start
+                    end = span.end
+                    flags = span.flags
+                }
+            }
+            appendGroup()
+            output.append(value, written, value.length)
+            return output.toString()
+        }
+
         private fun maskCredentials(value: String, restrictUris: Boolean): String {
-            val prepared = value
+            val prepared = maskFptnCrossingBoundaries(value)
                 .replace(COOKIE_HEADER, "\$1=<redacted>")
                 .replace(CONTROL_CHARACTERS, " ")
                 .replace(PROXY_URI, "<redacted-uri>")
