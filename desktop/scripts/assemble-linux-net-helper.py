@@ -35,6 +35,7 @@ CORE_PARTS = (
     "core-session-broker.template",
     "core-session-broker-lifecycle.template",
     "core-session-start.template",
+    "core-session-classifier-dns.template",
     "core-session-start-leases.template",
 )
 PYTHON_MODULES = (
