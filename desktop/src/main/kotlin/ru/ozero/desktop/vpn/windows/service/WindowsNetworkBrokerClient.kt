@@ -124,14 +124,26 @@ class WindowsNetworkBrokerClient internal constructor(
     constructor() : this(true, WindowsSystemBrokerHandover, { onStage -> PipeConnection.open(onStage) })
 
     @Volatile private var activeLease: BrokerLease? = null
+
     @Volatile private var activePacket: WindowsBrokerPacketLease? = null
+
     @Volatile private var packetStarting = false
+
     @Volatile private var networkStarting = false
 
+    @Volatile private var packetRetiring = false
+
     override fun activate(plan: RoutePlan): AutoCloseable {
-        if (activeLease != null) return activateRoutes(plan)
-        return withPacketStartupCleanup {
-            withNativeHandover(plan.consentHandover, plan.egressOnly) { activateRoutes(plan) }
+        if (activeLease != null) return attachRoutes(plan)
+        require(plan.fwmark == null) { "Windows network broker rejects Linux route plans" }
+        require(plan.warpTelegramRoutes.isEmpty()) {
+            "WARP route targets require an active typed WARP egress lease"
+        }
+        val borrowed = reserveNetworkConnection()
+        return withReservedPacketCleanup(borrowed) { consume ->
+            withNativeHandover(plan.consentHandover, plan.egressOnly) {
+                activateRoutes(plan, borrowed, consume)
+            }
         }
     }
 
@@ -146,28 +158,31 @@ class WindowsNetworkBrokerClient internal constructor(
         start()
     }
 
-    private fun activateRoutes(plan: RoutePlan): AutoCloseable {
+    private fun attachRoutes(plan: RoutePlan): AutoCloseable {
         require(plan.fwmark == null) { "Windows network broker rejects Linux route plans" }
-        val existing = activeLease
-        if (existing != null) {
-            require(existing.warpEgressOnly) { "A policy route cannot attach to this Windows service lease" }
-            require(plan.warpTelegramRoutes.isNotEmpty()) {
-                "Only a WARP policy route plan can attach to the active WARP egress lease"
-            }
-            return existing.attachWarpPolicy(plan)
+        val existing = synchronized(this) {
+            if (networkStarting) throw RouteConfigurationException("Windows network service is already in use")
+            checkNotNull(activeLease) { "The Windows service lease is no longer active" }
         }
+        require(existing.warpEgressOnly) { "A policy route cannot attach to this Windows service lease" }
+        require(plan.warpTelegramRoutes.isNotEmpty()) {
+            "Only a WARP policy route plan can attach to the active WARP egress lease"
+        }
+        return existing.attachWarpPolicy(plan)
+    }
+
+    private fun activateRoutes(
+        plan: RoutePlan,
+        borrowed: WindowsBrokerPipe?,
+        consume: () -> Unit,
+    ): AutoCloseable {
+        require(plan.fwmark == null) { "Windows network broker rejects Linux route plans" }
         require(plan.warpTelegramRoutes.isEmpty()) {
             "WARP route targets require an active typed WARP egress lease"
         }
-        val borrowed = reserveNetworkConnection()
-        val connection = try {
-            borrowed ?: pipeFactory {}
-        } catch (failure: Throwable) {
-            finishNetworkStart()
-            throw failure
-        }
+        consume()
+        val connection = borrowed ?: pipeFactory {}
         val leaseId = UUID.randomUUID()
-        var reservationFinished = false
         try {
             connection.exchange(
                 WindowsNetworkBrokerProtocol.Request.Start(UUID.randomUUID(), leaseId, plan),
@@ -180,23 +195,19 @@ class WindowsNetworkBrokerClient internal constructor(
             }
         } catch (failure: Throwable) {
             retireFailedPipe(connection, failure)
-            val packet = if (borrowed == null) null else activePacket
-            packet?.retire()
-            finishNetworkStart()
-            reservationFinished = true
-            val pending = rollbackPacketAfterNetworkFailure(packet, failure)
             throw RouteConfigurationException(
-                "Windows network service could not activate the route lease", failure, pending,
+                "Windows network service could not activate the route lease", failure,
             )
-        } finally {
-            if (!reservationFinished) finishNetworkStart()
         }
     }
 
     @Synchronized
-    private fun reserveNetworkConnection(): WindowsBrokerPipe? {
-        check(!packetStarting && !networkStarting) { "Windows network service startup is already in progress" }
-        check(activeLease == null) { "A Windows network service lease is already connected" }
+    private fun reserveNetworkConnection(allowPacket: Boolean = true): WindowsBrokerPipe? {
+        if (packetStarting || networkStarting || packetRetiring || activeLease != null ||
+            (!allowPacket && activePacket != null)
+        ) {
+            throw RouteConfigurationException("Windows network service is already in use")
+        }
         networkStarting = true
         return try {
             activePacket?.borrow()
@@ -226,6 +237,35 @@ class WindowsNetworkBrokerClient internal constructor(
                 }
             }
             throw failure
+        }
+    }
+
+    private fun <T> withReservedPacketCleanup(
+        borrowed: WindowsBrokerPipe?,
+        action: (() -> Unit) -> T,
+    ): T {
+        var retiring = false
+        try {
+            return withPacketStartupCleanup {
+                var consumed = false
+                try {
+                    action { consumed = true }
+                } catch (failure: Throwable) {
+                    if (borrowed != null) {
+                        synchronized(this) { packetRetiring = true }
+                        retiring = true
+                        activePacket?.retire()
+                    }
+                    if (!consumed && borrowed != null) {
+                        runCatching(borrowed::close).onFailure(failure::addSuppressed)
+                    }
+                    throw failure
+                } finally {
+                    finishNetworkStart()
+                }
+            }
+        } finally {
+            if (retiring) synchronized(this) { packetRetiring = false }
         }
     }
 
@@ -329,6 +369,7 @@ class WindowsNetworkBrokerClient internal constructor(
         consentHandover: Boolean,
         onStage: (String) -> Unit = {},
     ): WindowsWarpBrokerSession {
+        reserveNetworkConnection(allowPacket = false)
         var brokerStarted = false
         try {
             runCatching { onStage("native-handover-started") }
@@ -340,6 +381,8 @@ class WindowsNetworkBrokerClient internal constructor(
         } catch (failure: Throwable) {
             if (!brokerStarted) runCatching { onStage("native-handover-failed") }
             throw failure
+        } finally {
+            finishNetworkStart()
         }
     }
 
@@ -349,23 +392,9 @@ class WindowsNetworkBrokerClient internal constructor(
         egressOnly: Boolean,
         onStage: (String) -> Unit,
     ): WindowsWarpBrokerSession {
-        val borrowed = reserveNetworkConnection()
-        if (borrowed != null) {
-            try {
-                borrowed.close()
-            } finally {
-                finishNetworkStart()
-            }
-            throw RouteConfigurationException("Windows WARP cannot share a packet tunnel lease")
-        }
         val reportStage: (String) -> Unit = { stage -> runCatching { onStage(stage) } }
         reportStage("broker-pipe-open-started")
-        val connection = try {
-            pipeFactory { stage -> reportStage(safePipeOpenStage(stage)) }
-        } catch (failure: Throwable) {
-            finishNetworkStart()
-            throw failure
-        }
+        val connection = pipeFactory { stage -> reportStage(safePipeOpenStage(stage)) }
         reportStage("broker-pipe-open-completed")
         val leaseId = UUID.randomUUID()
         try {
@@ -392,30 +421,24 @@ class WindowsNetworkBrokerClient internal constructor(
             reportStage("broker-start-client-failed")
             connection.close()
             throw RouteConfigurationException("Windows network service could not start the WARP tunnel", failure)
-        } finally {
-            finishNetworkStart()
         }
     }
 
     internal fun startHevSession(request: WindowsNetworkBrokerProtocol.Request.StartHev): HevProcessHandle {
-        return withPacketStartupCleanup {
+        val borrowed = reserveNetworkConnection()
+        return withReservedPacketCleanup(borrowed) { consume ->
             withNativeHandover(consent = false, egressOnly = false) {
-                startHevSessionAfterNativeHandover(request)
+                consume()
+                startHevSessionAfterNativeHandover(request, borrowed)
             }
         }
     }
 
     private fun startHevSessionAfterNativeHandover(
         request: WindowsNetworkBrokerProtocol.Request.StartHev,
+        borrowed: WindowsBrokerPipe?,
     ): HevProcessHandle {
-        val borrowed = reserveNetworkConnection()
-        val connection = try {
-            borrowed ?: pipeFactory {}
-        } catch (failure: Throwable) {
-            finishNetworkStart()
-            throw failure
-        }
-        var reservationFinished = false
+        val connection = borrowed ?: pipeFactory {}
         try {
             connection.exchange(request)
             val lease = BrokerLease(this, connection, request.leaseId)
@@ -426,14 +449,7 @@ class WindowsNetworkBrokerClient internal constructor(
             return BrokerHevProcessHandle(lease)
         } catch (failure: Throwable) {
             retireFailedPipe(connection, failure)
-            val packet = if (borrowed == null) null else activePacket
-            packet?.retire()
-            finishNetworkStart()
-            reservationFinished = true
-            val pending = rollbackPacketAfterNetworkFailure(packet, failure)
-            throw RouteConfigurationException("Windows network service could not start HEV", failure, pending)
-        } finally {
-            if (!reservationFinished) finishNetworkStart()
+            throw RouteConfigurationException("Windows network service could not start HEV", failure)
         }
     }
 
