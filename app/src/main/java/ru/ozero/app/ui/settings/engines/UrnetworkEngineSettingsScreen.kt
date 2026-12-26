@@ -87,7 +87,9 @@ fun UrnetworkEngineSettingsScreen(
                     modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
                     banner = if (insufficientBalance) ({ InsufficientBalanceBanner() }) else null,
                     balance = { UrnetworkBalanceCard(state = balanceState) },
-                    connectFirst = { UrnetworkConnectFirstCard(stringResource(R.string.urnetwork_location_connect_first)) },
+                    connectFirst = {
+                        UrnetworkConnectFirstCard(stringResource(R.string.urnetwork_location_connect_first))
+                    },
                     settings = {
                         SettingsCard(
                             windowType = windowType,

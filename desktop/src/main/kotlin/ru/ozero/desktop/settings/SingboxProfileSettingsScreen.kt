@@ -482,9 +482,10 @@ private fun isMissingSelectedProfile(
     subscriptionState: SingboxSubscriptionState,
 ): Boolean {
     val hasSelection = savedProfileId != null || selection.selectedSubscriptionProfileId != null
-    return !selection.automaticSelected && hasSelection && subscriptionState.subscriptions.none { group ->
-        group.profiles.any { it.id == selection.selectedSubscriptionProfileId }
-    }
+    return !selection.automaticSelected && hasSelection &&
+        subscriptionState.subscriptions.none { group ->
+            group.profiles.any { it.id == selection.selectedSubscriptionProfileId }
+        }
 }
 
 internal const val DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG = "desktop-singbox-settings-scroll"

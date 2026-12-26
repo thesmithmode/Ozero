@@ -137,7 +137,7 @@ fun SingboxAdvancedSettingsScreen(
                         .fillMaxWidth()
                         .testTag("singbox_adv_ping_all"),
                 ) {
-                        Text(stringResource(R.string.singbox_ping_all_button))
+                    Text(stringResource(R.string.singbox_ping_all_button))
                 }
                 Spacer(Modifier.height(8.dp))
                 Button(

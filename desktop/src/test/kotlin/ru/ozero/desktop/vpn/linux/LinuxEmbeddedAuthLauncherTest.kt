@@ -81,6 +81,6 @@ class LinuxEmbeddedAuthLauncherTest {
             assert f.readline() == b'A b2s=\n'
             s.sendall(b'X\nQ 0 UGFzc3dvcmQ6   QXV0aG9yaXplIGFuZCByZW1lbWJlcg==\n')
             assert f.readline() == b'C\n'
-            """.trimIndent()
+        """.trimIndent()
     }
 }

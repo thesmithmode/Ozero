@@ -268,7 +268,6 @@ private fun TimeframeRow(
     StatsPeriods(TrafficTimeframe.entries, current, onSelect) { stringResource(it.labelRes) }
 }
 
-
 @Composable
 private fun SummaryRow(summary: TrafficSummary) {
     StatsSummary(

@@ -87,7 +87,8 @@ class WarpMasqueNavigationComposeTest {
         every { masque.state } returns masqueState
         every { settings.uiState } returns saved
         every { settings.onWarpTransportSelect(any()) } answers {
-            saved.value = SettingsUiState.Content(SettingsModel(manualEngine = EngineId.WARP, warpTransport = firstArg()))
+            saved.value =
+                SettingsUiState.Content(SettingsModel(manualEngine = EngineId.WARP, warpTransport = firstArg()))
         }
         var open by mutableStateOf(true)
         compose.setContent {

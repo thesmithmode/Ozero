@@ -60,7 +60,7 @@ private class UiGuard(private val factory: KtPsiFactory) {
             !(
                 path == "${DESKTOP}ru/ozero/desktop/LinuxAuthOverlay.kt" &&
                     function.name == "LinuxAuthOverlayContent"
-            ) &&
+                ) &&
                 function.annotationEntries.any { it.shortName?.asString() == "Composable" } &&
                 children<KtCallExpression>(function).any { it.calleeExpression?.text in layoutCalls }
         }.mapNotNull { it.name }
@@ -166,8 +166,8 @@ private class UiGuard(private val factory: KtPsiFactory) {
                                     (
                                         name in imports ||
                                             (name == targetName && file.packageFqName.asString() == targetPackage)
-                                    )
-                            )
+                                        )
+                                )
                     }
                 }
         }.map { "missing shared connection: ${it.path}:${it.host} -> ${it.target}" }

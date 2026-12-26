@@ -547,7 +547,10 @@ private fun DesktopAppState.DesktopHomeSessionContent(
                                 onClick = { singboxAdvanced = true },
                                 modifier = Modifier.testTag("singbox_advanced_settings_button"),
                             ) {
-                                Icon(Icons.Filled.Settings, contentDescription = desktopString("singbox_advanced_title"))
+                                Icon(
+                                    Icons.Filled.Settings,
+                                    contentDescription = desktopString("singbox_advanced_title"),
+                                )
                             }
                         }
                         if (gfVpnPage && !gfVpnAdvanced) {

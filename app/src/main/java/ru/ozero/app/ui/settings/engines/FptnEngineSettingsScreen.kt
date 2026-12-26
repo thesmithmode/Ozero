@@ -82,16 +82,7 @@ fun FptnEngineSettingsScreen(
     Scaffold(
         modifier = Modifier.testTag("fptn_settings"),
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.fptn_settings_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-                    }
-                },
-            )
-        },
+        topBar = { FptnSettingsTopBar(onBack) },
     ) { padding ->
         FptnSettingsContent(
             modifier = Modifier.padding(padding),
@@ -164,8 +155,8 @@ fun FptnEngineSettingsScreen(
                 )
             },
             footer = {
-                    ExperimentalSettingsButton { experimentalVisible = true }
-                    Spacer(modifier = Modifier.height(16.dp))
+                ExperimentalSettingsButton { experimentalVisible = true }
+                Spacer(modifier = Modifier.height(16.dp))
             },
         )
     }
@@ -183,6 +174,19 @@ fun FptnEngineSettingsScreen(
             onDismiss = { experimentalVisible = false },
         )
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FptnSettingsTopBar(onBack: () -> Unit) {
+    TopAppBar(
+        title = { Text(stringResource(R.string.fptn_settings_title)) },
+        navigationIcon = {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+            }
+        },
+    )
 }
 
 @Composable

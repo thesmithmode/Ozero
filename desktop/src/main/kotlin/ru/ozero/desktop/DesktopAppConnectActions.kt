@@ -375,7 +375,8 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                     val karingConsent = desktopConsentAfterRegistration(
                         consentHandover || selection.allowVerifiedKaring,
                         registrationRequired, routesBeforeRegistration, observed,
-                    ) && (confirmedRoute == null || confirmedRoute.handoverManager == "karing")
+                    ) &&
+                        (confirmedRoute == null || confirmedRoute.handoverManager == "karing")
                     var helperConsent = effectiveConsent &&
                         (
                             !systemVpn ||

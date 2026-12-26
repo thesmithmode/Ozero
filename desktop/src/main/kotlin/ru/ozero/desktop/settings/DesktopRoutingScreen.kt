@@ -176,9 +176,7 @@ internal fun DesktopRoutingScreen(
     var editorOpenRequest by remember { mutableStateOf(0) }
     RevealRoutingEditor(editorOpenRequest, editing, editorNameField)
     Column(
-        modifier = modifier.fillMaxSize().verticalScroll(
-            scrollState,
-        ).padding(16.dp).testTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG),
+        modifier = modifier.routingScreenScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         val editingExisting = editing != null && !creating
@@ -211,9 +209,7 @@ internal fun DesktopRoutingScreen(
                 editingError = null
             }
         }
-        if (!editingExisting) {
-            RoutingRegionSection(state, regionLanguageTag)
-        }
+        if (!editingExisting) RoutingRegionSection(state, regionLanguageTag)
         if (!editingExisting || editingGroupsExpanded) {
             RoutingGroupSection(
                 state = state,
@@ -286,6 +282,10 @@ internal fun DesktopRoutingScreen(
     }
 }
 
+private fun Modifier.routingScreenScroll(scrollState: ScrollState): Modifier =
+    fillMaxSize().verticalScroll(scrollState).padding(16.dp).testTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG)
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RevealRoutingEditor(
     editorOpenRequest: Int,
