@@ -6,7 +6,7 @@ WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/desktop.yml"
 
 
 class DebianParallelContract(unittest.TestCase):
-    def test_fast_compression_is_limited_to_pc_dot_and_pull_request_validation(self):
+    def test_fast_compression_is_limited_to_pc_dot_codex_and_pull_request_validation(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         build = workflow.split("\n  linux-deb-build:\n", 1)[1].split("\n  linux-deb:", 1)[0]
         step = build.split("      - name: Repack Linux package with root-owned network helper\n", 1)[1]
@@ -14,7 +14,7 @@ class DebianParallelContract(unittest.TestCase):
         self.assertIn(
             "OZERO_DEB_FAST_COMPRESSION: ${{ inputs.desktop-ref == '' && "
             "(github.event_name == 'pull_request' || (github.event_name == 'push' && "
-            "(github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot'))) && '1' || '0' }}",
+            "(github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex'))) && '1' || '0' }}",
             step,
         )
         self.assertIn("run: bash desktop/scripts/package/repack-linux-deb.sh", step)
@@ -37,14 +37,14 @@ class DebianParallelContract(unittest.TestCase):
                 self.assertIn("sha256sum", consumer)
         self.assertIn("linux-deb-build", job("desktop-final-gate"))
 
-    def test_mint_and_debian_first_launch_run_for_explicit_pc_and_dot_candidates(self):
+    def test_mint_and_debian_first_launch_run_for_explicit_pc_dot_and_codex_candidates(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         for name in ("linux-mint-xia-userspace", "debian-trixie-first-launch"):
             with self.subTest(name=name):
                 job = re.split(r"\n  [^ \n]", workflow.split(f"\n  {name}:\n", 1)[1], maxsplit=1)[0]
                 self.assertIn("always() && !cancelled() && needs.linux-deb-build.result == 'success'", job)
                 self.assertIn("github.event_name == 'push'", job)
-                self.assertIn("(github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot')", job)
+                self.assertIn("(github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')", job)
                 self.assertIn("contains(github.event.head_commit.message, '[mint22]')", job)
                 self.assertIn("github.event_name == 'pull_request'", job)
                 self.assertIn("github.event.pull_request.base.ref == 'PC'", job)

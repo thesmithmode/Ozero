@@ -29,6 +29,7 @@ class InstalledLinuxCoverageTest(unittest.TestCase):
             self.assertEqual(set(cov.required_scenarios()), cov.BASE_SCENARIOS)
         for environment in (
             {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/PC"},
+            {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/codex"},
             {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_BASE_REF": "PC"},
         ):
             with patch.dict(os.environ, environment, clear=True):

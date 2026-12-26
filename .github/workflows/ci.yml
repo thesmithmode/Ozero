@@ -95,6 +95,7 @@ jobs:
               context.ref === 'refs/heads/PC' ||
               context.ref === 'refs/heads/PC-grok-bot' ||
               context.ref === 'refs/heads/dot' ||
+              context.ref === 'refs/heads/codex' ||
               (context.eventName === 'pull_request' && context.payload.pull_request?.base?.ref === 'PC');
             const runCi =
               isPcValidation ||

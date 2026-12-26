@@ -6,7 +6,7 @@ set -Eeuo pipefail
 repo="${GITHUB_REPOSITORY:?}"
 run="$(gh api "repos/$repo/actions/runs/$SOURCE_RUN_ID")"
 branch="${SOURCE_BRANCH:-PC}"
-[[ "$branch" == PC || "$branch" == dot ]]
+[[ "$branch" == PC || "$branch" == dot || "$branch" == codex ]]
 jq -e --arg repo "$repo" --arg sha "$SOURCE_SHA" --arg branch "$branch" '
   .repository.full_name == $repo and .head_repository.full_name == $repo and
   .event == "push" and .head_branch == $branch and .head_sha == $sha and

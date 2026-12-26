@@ -10,6 +10,7 @@ on:
       - PC
       - PC-grok-bot
       - dot
+      - codex
     tags:
       - 'deb-build/*'
   pull_request:
@@ -40,7 +41,7 @@ env:
 
 jobs:
   android-ci:
-    if: github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')
+    if: github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
@@ -48,7 +49,7 @@ jobs:
       actions: read
 
   repository-native-coverage:
-    if: github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')
+    if: github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')
     uses: ./.github/workflows/coverage-only.yml
     permissions:
       contents: read
@@ -111,7 +112,7 @@ jobs:
         if: always()
         run: printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > coverage-origin.txt
       - name: Upload Python coverage
-        if: always() && github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')
+        if: always() && github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-python
@@ -692,7 +693,7 @@ jobs:
         if: always()
         run: printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > coverage-origin.txt
       - name: Upload repository Desktop coverage
-        if: always() && github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')
+        if: always() && github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-desktop
@@ -1668,7 +1669,7 @@ jobs:
     if: >-
       always() && !cancelled() && (
       (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
-      (github.event_name == 'push' && (github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
       (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
     timeout-minutes: 10
     permissions:
@@ -1853,7 +1854,7 @@ jobs:
         run: bash .github/scripts/gradle-retry.sh ./gradlew -p desktop packageDistributionForCurrentOS --build-cache --init-script ../.github/scripts/linux-kotlin-cache.init.gradle
       - name: Repack Linux package with root-owned network helper
         env:
-          OZERO_DEB_FAST_COMPRESSION: ${{ inputs.desktop-ref == '' && (github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot'))) && '1' || '0' }}
+          OZERO_DEB_FAST_COMPRESSION: ${{ inputs.desktop-ref == '' && (github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex'))) && '1' || '0' }}
         run: bash desktop/scripts/package/repack-linux-deb.sh
       - name: Stage and checksum the repacked Debian candidate
         shell: bash
@@ -2171,7 +2172,7 @@ jobs:
       - name: Verify GitHub HTTPS through installed sing-box policy TUN and fixture peer
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
-          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 7
         shell: bash
@@ -2188,7 +2189,7 @@ jobs:
       - name: Verify synthetic VPN handover and sing-box policy TUN HTTPS
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
-          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 9
         run: |
@@ -2213,7 +2214,7 @@ jobs:
       - name: Verify GitHub HTTPS through installed URnetwork packet fixture and policy TUN
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
-          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 8
         shell: bash
@@ -2229,7 +2230,7 @@ jobs:
       - name: Verify synthetic VPN handover and URnetwork packet fixture policy TUN HTTPS
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
-          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 8
         shell: bash
@@ -2245,7 +2246,7 @@ jobs:
       - name: Verify GitHub HTTPS through installed ByeDPI policy TUN and fixture peer
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
-          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 8
         shell: bash
@@ -2261,7 +2262,7 @@ jobs:
       - name: Verify synthetic VPN handover and ByeDPI policy TUN HTTPS
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
-          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 8
         shell: bash
@@ -2299,7 +2300,7 @@ jobs:
       - name: Verify GitHub HTTPS through installed FPTN policy and native TUN fixture
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
-          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 12
         shell: bash
@@ -2326,7 +2327,7 @@ jobs:
       - name: Verify synthetic VPN handover and FPTN policy TUN HTTPS
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
-          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 12
         shell: bash
@@ -2416,7 +2417,7 @@ jobs:
       - name: Verify public HTTPS through installed Opera native SOCKS and fixture peer
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
-          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 4
         shell: bash
@@ -2429,7 +2430,7 @@ jobs:
       - name: Verify public HTTPS through installed Opera policy TUN and fixture peer
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
-          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 8
         shell: bash
@@ -2445,7 +2446,7 @@ jobs:
       - name: Verify installed Opera automatic retry and policy TUN HTTPS
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
-          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 8
         shell: bash
@@ -2461,7 +2462,7 @@ jobs:
       - name: Verify synthetic VPN handover and Opera policy TUN HTTPS
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
-          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 8
         shell: bash
@@ -2478,7 +2479,7 @@ jobs:
         id: masque-https-peer
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
-          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 5
         shell: bash
@@ -2571,7 +2572,7 @@ jobs:
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
           (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
-          (github.event_name == 'push' && (github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 6
         run: |
@@ -2580,7 +2581,7 @@ jobs:
       - name: Verify GitHub HTTPS through installed gfVPN policy TUN
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
-          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 6
         run: |
@@ -2594,7 +2595,7 @@ jobs:
       - name: Verify installed WARP policy TUN HTTPS through AWG fixture
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
-          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 9
         run: |
@@ -2608,7 +2609,7 @@ jobs:
       - name: Verify WARP uses the second fixture DNS address after a missed handshake
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
-          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 9
         run: |
@@ -2619,7 +2620,7 @@ jobs:
       - name: Verify synthetic VPN handover and WARP policy TUN HTTPS through AWG fixture
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
-          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 9
         run: |
@@ -2633,7 +2634,7 @@ jobs:
       - name: Verify synthetic VPN handover and gfVPN policy TUN HTTPS
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
-          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 7
         run: |
@@ -2647,7 +2648,7 @@ jobs:
       - name: Diagnose public gfVPN catalog and CP-001 parsing
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
-          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         continue-on-error: true
         timeout-minutes: 2
@@ -2659,7 +2660,7 @@ jobs:
       - name: Verify installed single gfVPN VMess WS TLS fixture policy HTTPS
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
-          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 7
         run: |
@@ -2670,7 +2671,7 @@ jobs:
       - name: Verify installed single gfVPN Trojan TLS fixture policy HTTPS
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
-          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 7
         shell: bash
@@ -2684,7 +2685,7 @@ jobs:
       - name: Verify installed single gfVPN Hysteria2 TLS fixture policy HTTPS
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
-          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 7
         shell: bash
@@ -2698,7 +2699,7 @@ jobs:
       - name: Verify synthetic VPN handover and single gfVPN VMess policy HTTPS
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
-          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 7
         run: |
@@ -2709,7 +2710,7 @@ jobs:
       - name: Verify GitHub HTTPS through installed gfVPN VMess WS TLS fixture policy TUN
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
-          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
         timeout-minutes: 6
         run: |
@@ -2894,7 +2895,7 @@ jobs:
       always() &&
       !cancelled() &&
       github.event_name == 'push' &&
-      (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot') &&
+      (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex') &&
       needs.linux-deb-build.result == 'success'
     uses: ./.github/workflows/desktop-acceptance.yml
     with:
@@ -2913,7 +2914,7 @@ jobs:
       needs.linux-deb-build.outputs.candidate_artifact_id != '' &&
       (
         (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
-        (github.event_name == 'push' && (github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+        (github.event_name == 'push' && (github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
         (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC')
       )
     timeout-minutes: 30
@@ -3013,7 +3014,7 @@ jobs:
       always() && !cancelled() && needs.linux-deb-build.result == 'success' &&
       (
         (github.event_name == 'push' &&
-          (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot') &&
+          (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex') &&
           contains(github.event.head_commit.message, '[mint22]')) ||
         (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
@@ -3066,7 +3067,7 @@ jobs:
       always() && !cancelled() && needs.linux-deb-build.result == 'success' &&
       (
         (github.event_name == 'push' &&
-          (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot') &&
+          (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex') &&
           contains(github.event.head_commit.message, '[mint22]')) ||
         (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
@@ -4020,7 +4021,7 @@ jobs:
       !cancelled() &&
       (
         (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
-        (github.event_name == 'push' && (github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+        (github.event_name == 'push' && (github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) ||
         (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC') ||
         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/PC') ||
         (github.event_name == 'workflow_call' && inputs.desktop-ref != '')
@@ -4087,7 +4088,7 @@ jobs:
           ANDROID_RESULT: ${{ needs.android-ci.result }}
           REPOSITORY_NATIVE_RESULT: ${{ needs.repository-native-coverage.result }}
           WHOLE_REPOSITORY_RESULT: ${{ needs.whole-repository-coverage.result }}
-          REPOSITORY_COVERAGE_REQUIRED: ${{ github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot') }}
+          REPOSITORY_COVERAGE_REQUIRED: ${{ github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex') }}
           HELPER_RESULT: ${{ needs.desktop-linux-helper-tests.result }}
           COVERAGE_SCOPE_RESULT: ${{ needs.desktop-coverage-scope.result }}
           KOTLIN_COVERAGE_RESULT: ${{ needs.desktop-kotlin-coverage.result }}
@@ -4106,8 +4107,8 @@ jobs:
           DEBIAN_DISTRO_RESULT: ${{ needs.linux-deb-distro-matrix.result }}
           DEBIAN_REPLAY_RESULT: ${{ needs.linux-deb-replay.result }}
           DEBIAN_ACCEPTANCE_RESULT: ${{ needs.linux-deb-acceptance.result }}
-          DEBIAN_ACCEPTANCE_REQUIRED: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot') }}
-          WARP_HTTPS_REQUIRED: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC') }}
+          DEBIAN_ACCEPTANCE_REQUIRED: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex') }}
+          WARP_HTTPS_REQUIRED: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC') }}
           WINDOWS_ROUTING_RESULT: ${{ needs.windows-routing-smokes.result }}
           WINDOWS_FUNCTIONAL_RESULT: ${{ needs.windows-functional-smokes.result }}
           WINDOWS_TESTS_RESULT: ${{ needs.windows-tests.result }}
@@ -4115,8 +4116,8 @@ jobs:
           WINDOWS_PACKAGE_RESULT: ${{ needs.windows-package.result }}
           WINDOWS_AGGREGATE_RESULT: ${{ needs.windows-exe.result }}
           COVERAGE_REPORT_RESULT: ${{ steps.coverage_report.outcome }}
-          ENGINE_CONTRACT_REQUIRED: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot')) || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC') }}
-          DEBIAN_REPLAY_REQUIRED: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot')) || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC') }}
+          ENGINE_CONTRACT_REQUIRED: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC') }}
+          DEBIAN_REPLAY_REQUIRED: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')) || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC') }}
         shell: bash
         run: |
           set -euo pipefail
@@ -4207,7 +4208,7 @@ jobs:
     name: Whole-repository line and branch coverage summary
     if: >-
       always() && !cancelled() && github.event_name == 'push' && inputs.desktop-ref == '' &&
-      (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')
+      (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot' || github.ref == 'refs/heads/codex')
     needs: [android-ci, repository-native-coverage, desktop-kotlin-coverage, desktop-linux-helper-tests]
     permissions:
       contents: read

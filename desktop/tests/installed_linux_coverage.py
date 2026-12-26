@@ -74,7 +74,7 @@ def required_scenarios():
     """Match the workflow conditions that actually execute the HTTPS fixtures."""
     event = os.environ.get("GITHUB_EVENT_NAME")
     ref = os.environ.get("GITHUB_REF")
-    full = (event == "push" and ref in {"refs/heads/PC", "refs/heads/PC-grok-bot", "refs/heads/dot"}) or (
+    full = (event == "push" and ref in {"refs/heads/PC", "refs/heads/PC-grok-bot", "refs/heads/dot", "refs/heads/codex"}) or (
         event == "pull_request" and os.environ.get("GITHUB_BASE_REF") == "PC"
     )
     return SCENARIOS if full else {name: SCENARIOS[name] for name in SCENARIOS if name in BASE_SCENARIOS}
