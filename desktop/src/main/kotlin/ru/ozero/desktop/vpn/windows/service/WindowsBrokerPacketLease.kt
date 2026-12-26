@@ -1,6 +1,9 @@
 package ru.ozero.desktop.vpn.windows.service
 
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
 
 internal class WindowsBrokerPacketSession(
     val device: WindowsBrokerPacketDevice,
@@ -41,12 +44,34 @@ internal class WindowsBrokerPacketLease(
     }
 
     @Synchronized
-    fun healthCheck() {
+    fun healthCheck(timeoutMillis: Long = 5_000) {
         check(!closing && !closed) { "Windows packet lease is closing" }
+        require(timeoutMillis in 1..5_000) { "Windows packet health timeout is invalid" }
         try {
-            connection.exchange(WindowsNetworkBrokerProtocol.Request.Health(UUID.randomUUID(), leaseId))
+            val pipe = connection
+            val request = WindowsNetworkBrokerProtocol.Request.Health(UUID.randomUUID(), leaseId)
+            val result = CompletableFuture<WindowsNetworkBrokerProtocol.Response>()
+            Thread({
+                try {
+                    result.complete(pipe.exchange(request))
+                } catch (failure: Throwable) {
+                    result.completeExceptionally(failure)
+                }
+            }, "ozero-windows-packet-health").apply {
+                isDaemon = true
+                start()
+            }
+            try {
+                result.get(timeoutMillis, TimeUnit.MILLISECONDS)
+            } catch (failure: ExecutionException) {
+                throw failure.cause ?: failure
+            }
         } catch (failure: Throwable) {
-            retireBroken(failure)
+            try {
+                retireBroken(failure)
+            } finally {
+                if (failure is InterruptedException) Thread.currentThread().interrupt()
+            }
             throw failure
         }
     }

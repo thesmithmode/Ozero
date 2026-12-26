@@ -5,9 +5,15 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.RoutePlan
@@ -161,6 +167,32 @@ class WindowsPacketBrokerClientTest {
         assertEquals(2, pipe.closes)
     }
 
+    @Test
+    fun `stalled packet health cancels the shared pipe and stop reconnects for cleanup`() {
+        val events = mutableListOf<String>()
+        val original = StalledHealthPipe(events)
+        val recovery = Pipe(events)
+        val pipes = ArrayDeque<WindowsNetworkBrokerTransport>(listOf(original, recovery))
+        val client = WindowsNetworkBrokerClient { pipes.removeFirst() }
+        val packet = client.startPacketSession(WindowsPacketTunnelKind.FPTN) { Channel(events) }
+        val lease = packet.lease as WindowsBrokerPacketLease
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val health = executor.submit { lease.healthCheck(2_000) }
+            assertTrue(original.entered.await(5, TimeUnit.SECONDS))
+            val failure = assertThrows(ExecutionException::class.java) { health.get(8, TimeUnit.SECONDS) }
+            assertTrue(failure.cause is TimeoutException)
+            assertTrue(original.cancels >= 1)
+            assertEquals(1, original.closes)
+            packet.lease.close()
+            assertEquals(1, recovery.closes)
+            assertEquals(1, events.count { it == "stop-packet" })
+        } finally {
+            original.release.countDown()
+            executor.shutdownNow()
+        }
+    }
+
     private fun plan() = RoutePlan(
         interfaceName = "ozero-fptn",
         fwmark = null,
@@ -197,6 +229,38 @@ class WindowsPacketBrokerClientTest {
             closes++
             events += "pipe-close"
             if (failClose) error("control close failed")
+        }
+    }
+
+    private class StalledHealthPipe(private val events: MutableList<String>) :
+        WindowsNetworkBrokerTransport, WindowsCancellableBrokerPipe {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        var cancels = 0
+        var closes = 0
+
+        override fun exchange(request: WindowsNetworkBrokerProtocol.Request) = exchange(request) {}
+
+        override fun exchange(
+            request: WindowsNetworkBrokerProtocol.Request,
+            onStage: (String) -> Unit,
+        ): WindowsNetworkBrokerProtocol.Response {
+            if (request is WindowsNetworkBrokerProtocol.Request.Health) {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                error("health cancelled")
+            }
+            events += "start-packet"
+            return WindowsNetworkBrokerProtocol.Response(request.requestId, ok = true)
+        }
+
+        override fun cancelPendingIo() {
+            cancels++
+            release.countDown()
+        }
+
+        override fun close() {
+            closes++
         }
     }
 
