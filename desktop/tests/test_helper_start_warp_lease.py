@@ -225,10 +225,13 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
             self.assertEqual([mock.call(timeout=helper.AWG_STOP_TIMEOUT_SECONDS)] * 2, process.wait.call_args_list)
             remove.assert_called_once_with(self.lease_id)
 
-    def test_handover_defers_configured_keepalive_until_the_new_route_is_selected(self):
+    def test_startup_defers_configured_keepalive_until_the_new_route_is_selected(self):
         peer = helper.base64.b64encode(bytes(range(32))).decode("ascii")
-        for consent, seconds, expected_updates in ((True, 37, [37]), (False, 37, []), (True, 0, [25, 0])):
-            request = warp_request(egress_only=True, consent_handover=consent)
+        for consent, egress_only, seconds, expected_updates in (
+            (True, True, 37, [37]), (False, True, 37, [37]), (False, False, 37, [37]),
+            (True, True, 0, [25, 0]), (False, False, 0, [25, 0]),
+        ):
+            request = warp_request(egress_only=egress_only, consent_handover=consent)
             name = request["interfaceName"]
             profile = request["profile"] + (
                 f"[Peer]\nPublicKey = {peer}\nAllowedIPs = 0.0.0.0/0\n"
@@ -244,24 +247,100 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
                 clock.return_value = 102
 
             with (
-                self.subTest(consent=consent, seconds=seconds),
+                self.subTest(consent=consent, egress_only=egress_only, seconds=seconds),
                 self.prepared_start(request, process) as (writes, _),
                 mock.patch.object(helper.time, "time", return_value=100) as clock,
                 mock.patch.object(helper, "validate_route_network_state", side_effect=handover),
                 mock.patch.object(helper, "set_egress_handshake_interval",
                                   side_effect=lambda *args: events.append(args[-1])) as interval,
             ):
+                helper.apply_warp_routes.side_effect = lambda *_: events.append("routes")
+                helper.apply_warp_dns.side_effect = lambda *_: events.append("dns")
                 helper.verify_warp_handshake.side_effect = lambda *_: events.append("verify")
                 helper.start_warp_lease(self.lease_id, 1000, 1000, request)
-                initial = profile.replace("PersistentKeepalive = 37", "PersistentKeepalive = 0") if consent else profile
+                initial = profile.replace("PersistentKeepalive = 37", "PersistentKeepalive = 0")
                 helper.configure_awg.assert_called_once_with(name, initial, process, None)
                 self.assertEqual([mock.call(name, peer, update) for update in expected_updates], interval.call_args_list)
-                self.assertEqual(["preflight", *expected_updates[:1], "verify", *expected_updates[1:]], events)
+                admission = ["preflight", "routes"] + ([] if egress_only else ["dns"])
+                self.assertEqual([*admission, *expected_updates[:1], "verify", *expected_updates[1:]], events)
                 helper.verify_warp_handshake.assert_called_once_with(
-                    name, process, None, profile, 102 if consent and seconds else 100,
+                    name, process, None, profile, 102 if seconds else 100,
                 )
                 self.assertEqual(profile, request["profile"])
                 self.assertEqual("active", writes[-1]["phase"])
+
+    def test_conflict_without_consent_never_enables_keepalive_or_disconnects_the_other_vpn(self):
+        peer = helper.base64.b64encode(bytes(range(32))).decode("ascii")
+        for egress_only in (False, True):
+            request = warp_request(egress_only=egress_only)
+            name = request["interfaceName"]
+            profile = request["profile"] + f"[Peer]\nPublicKey = {peer}\nPersistentKeepalive = 37\n"
+            request["profile"] = profile
+            process = mock.Mock(pid=4242)
+            with (
+                self.subTest(egress_only=egress_only),
+                self.prepared_start(request, process, cleanup=helper.cleanup_warp_state) as (writes, _),
+                mock.patch.object(helper.os.path, "exists", return_value=True),
+                mock.patch.object(helper, "query_ip_json", return_value=[]),
+                mock.patch.object(helper, "describe_main_route_conflict", return_value=("main", "tun0", "openvpn")),
+                mock.patch.object(helper, "recognize_vpn_handover",
+                                  return_value=("network-manager", ("vpn-id", "vpn"), None, None)),
+                mock.patch.object(helper, "disconnect_network_manager_vpn") as disconnect,
+                mock.patch.object(helper, "set_egress_handshake_interval") as interval,
+                mock.patch.object(helper, "terminate_owned_process"),
+                mock.patch.object(helper, "remove_awg_socket"),
+                mock.patch.object(helper, "remove_state") as remove,
+            ):
+                with self.assertRaises(helper.RouteConflictError):
+                    helper.start_warp_lease(self.lease_id, 1000, 1000, request)
+                initial = profile.replace("PersistentKeepalive = 37", "PersistentKeepalive = 0")
+                helper.configure_awg.assert_called_once_with(name, initial, process, None)
+                helper.run_ip.assert_any_call(["link", "set", "dev", name, "up"])
+                disconnect.assert_not_called()
+                helper.apply_warp_routes.assert_not_called()
+                helper.apply_warp_dns.assert_not_called()
+                interval.assert_not_called()
+                helper.verify_warp_handshake.assert_not_called()
+                process.wait.assert_called_once_with(timeout=helper.AWG_STOP_TIMEOUT_SECONDS)
+                remove.assert_called_once_with(self.lease_id)
+                self.assertEqual([], writes[-1]["handoffConnections"])
+                self.assertNotIn("active", [entry["phase"] for entry in writes])
+                self.assertEqual(profile, request["profile"])
+
+    def test_keepalive_failure_without_handover_rolls_back_full_routes_and_dns(self):
+        request = warp_request()
+        name = request["interfaceName"]
+        request["plan"].update(bridgeRouteTables=[], tunnelRoutes=["0.0.0.0/0", "::/0"], bypassRoutes=[])
+        peer = helper.base64.b64encode(bytes(range(32))).decode("ascii")
+        request["profile"] += f"[Peer]\nPublicKey = {peer}\nPersistentKeepalive = 37\n"
+        apply_routes = helper.apply_warp_routes
+        process = mock.Mock(pid=4242)
+        with (
+            self.prepared_start(request, process, cleanup=helper.cleanup_warp_state) as (writes, _),
+            mock.patch.object(helper, "validate_route_network_state", return_value=False),
+            mock.patch.object(helper, "apply_warp_routes", apply_routes),
+            mock.patch.object(helper, "add_route_operation") as add,
+            mock.patch.object(helper, "remove_route_operation") as undo,
+            mock.patch.object(helper, "revert_warp_dns") as revert,
+            mock.patch.object(helper, "set_egress_handshake_interval",
+                              side_effect=helper.HelperError("keepalive failed")) as interval,
+            mock.patch.object(helper, "terminate_owned_process"),
+            mock.patch.object(helper, "remove_awg_socket"),
+            mock.patch.object(helper, "remove_state") as remove,
+        ):
+            with self.assertRaisesRegex(helper.HelperError, "keepalive failed"):
+                helper.start_warp_lease(self.lease_id, 1000, 1000, request)
+            interval.assert_called_once_with(name, peer, 37)
+            helper.verify_warp_handshake.assert_not_called()
+            self.assertTrue(add.called)
+            self.assertEqual([call.args[0] for call in reversed(add.call_args_list)],
+                             [call.args[0] for call in undo.call_args_list])
+            revert.assert_called_once_with(name, "resolved", 42, self.lease_id)
+            self.assertFalse(writes[-1]["dnsApplied"])
+            self.assertEqual([], writes[-1]["applied"])
+            process.wait.assert_called_once_with(timeout=helper.AWG_STOP_TIMEOUT_SECONDS)
+            remove.assert_called_once_with(self.lease_id)
+            self.assertNotIn("active", [entry["phase"] for entry in writes])
 
     def test_cancelled_handover_and_failed_keepalive_reap_child_and_restore_previous_vpn(self):
         request = warp_request(egress_only=True, consent_handover=True)

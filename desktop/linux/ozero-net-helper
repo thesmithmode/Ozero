@@ -8444,10 +8444,10 @@ def has_warp_peer_handshake(interface_name, expected_peer=None, not_before=0):
     return False
 
 
-def warp_handover_profile(profile):
+def warp_startup_profile(profile):
     # Pinned amneziawg-go 08fe3d33 sends an immediate keepalive on link UP
-    # (device/device.go). Defer it until the previous VPN has relinquished
-    # its routes. device/uapi.go sends immediately on the zero-to-N update.
+    # (device/device.go). A conflicting VPN can appear before route validation
+    # even without handover consent. device/uapi.go sends on the zero-to-N update.
     match = re.search(r"(?m)^PersistentKeepalive = ([1-9][0-9]{0,4})$", profile)
     if match is None:
         return profile, None
@@ -8455,7 +8455,7 @@ def warp_handover_profile(profile):
 
 
 def startup_handshake_peer(profile):
-    # Covers an idle peer and a configured interval deferred until VPN handover.
+    # Covers an idle peer and a configured interval deferred until route admission.
     if "PersistentKeepalive = 0" not in profile.splitlines():
         return None
     for line in profile.splitlines():
@@ -8581,9 +8581,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
         if not wait_for_warp_process_privileges(process, start_ticks, uid, gid, cancel_event):
             raise HelperError("AmneziaWG startup could not be verified")
 
-        initial_profile, deferred_keepalive = request["profile"], None
-        if request.get("consentHandover", False):
-            initial_profile, deferred_keepalive = warp_handover_profile(initial_profile)
+        initial_profile, deferred_keepalive = warp_startup_profile(request["profile"])
         configured_at = int(time.time())
         configure_awg(interface_name, initial_profile, process, cancel_event)
         run_ip(["link", "set", "dev", interface_name, "mtu", str(plan["mtu"])])
@@ -8632,8 +8630,8 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
                 # before any further startup work, and refuse later foreign edits.
                 state["dnsGuardFingerprint"] = fingerprint
                 write_state(state)
-        # Neither a bridge before policy creation nor an idle full tunnel can be assumed
-        # to send user traffic. Temporarily trigger the exact configured peer handshake.
+        # Enable the configured interval only after route admission. Idle peers
+        # need a temporary trigger even when no user traffic is available.
         check_cancelled()
         handshake_peer = startup_handshake_peer(initial_profile)
         if handshake_peer is not None:
