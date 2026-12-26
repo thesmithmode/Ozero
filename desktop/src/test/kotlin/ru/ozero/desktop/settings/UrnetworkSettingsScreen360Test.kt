@@ -84,8 +84,8 @@ class UrnetworkSettingsScreen360Test {
         val bounds = viewport.getUnclippedBoundsInRoot()
         assertEquals(360.dp, bounds.right - bounds.left)
         assertEquals(720.dp, bounds.bottom - bounds.top)
-        onNodeWithText(desktopString("urnetwork_balance_empty")).assertIsDisplayed()
-        onNodeWithText(desktopString("urnetwork_location_connect_first")).assertIsDisplayed()
+        onNodeWithText(DesktopStrings.get("urnetwork_balance_empty", "ru")).assertIsDisplayed()
+        onNodeWithText(DesktopStrings.get("urnetwork_location_connect_first", "ru")).assertIsDisplayed()
         saveComparisonScreenshot(viewport, "urnetwork-offline-360.png")
         val scroll = onNodeWithTag("urnetwork_desktop_settings")
         scroll.performScrollToNode(hasTestTag("urnetwork-mode-quality"))
@@ -94,7 +94,7 @@ class UrnetworkSettingsScreen360Test {
         runOnIdle { assertEquals(UrnetworkDesktopWindow.QUALITY, performance.window) }
         scroll.performScrollToNode(hasTestTag("urnetwork_check_ip"))
         onNodeWithTag("urnetwork_check_ip").performScrollTo().assertIsDisplayed()
-        scroll.performScrollToNode(hasText(desktopString("urnetwork_balance_title")))
+        scroll.performScrollToNode(hasText(DesktopStrings.get("urnetwork_balance_title", "ru")))
         runOnIdle { connected = true }
         waitForIdle()
         saveComparisonScreenshot(viewport, "urnetwork-ready-360.png")
