@@ -60,10 +60,13 @@ class WindowsPacketBrokerClientTest {
         var attempts = 0
         val failure = assertThrows(RouteConfigurationException::class.java) {
             client.startPacketSession(WindowsPacketTunnelKind.FPTN) {
-                throw WindowsPacketStartFailure(AutoCloseable {
-                    attempts++
-                    if (attempts == 1) error("busy")
-                }, IllegalStateException("data"))
+                throw WindowsPacketStartFailure(
+                    AutoCloseable {
+                        attempts++
+                        if (attempts == 1) error("busy")
+                    },
+                    IllegalStateException("data"),
+                )
             }
         }
         assertNotNull(failure.pendingCleanup)
