@@ -12,7 +12,9 @@ class WindowsPolicySocksSocketOwnershipTableTest {
         table.setInt(0, 2)
         row(table, 0, 10001, 10002, 123)
         row(table, 1, 10002, 10001, 456)
-        fun matches() = WindowsPolicySocksSocketOwnership.matchesTcpTable(table, table.size().toInt(), 10001, 123, 10002, 456)
+        fun matches() = WindowsPolicySocksSocketOwnership.matchesTcpTable(
+            table, table.size().toInt(), 10001, 123, 10002, 456,
+        )
         assertTrue(matches())
         table.setInt(4 + 24L + 20, 999)
         assertFalse(matches())
@@ -30,24 +32,20 @@ class WindowsPolicySocksSocketOwnershipTableTest {
         table.setInt(0, 2)
         row(table, 0, 10001, 10002, 123)
         row(table, 1, 10002, 10001, 456)
+        fun matches(clientPid: Long = 123, continuing: Boolean = false) =
+            WindowsPolicySocksSocketOwnership.matchesTcpTable(
+                table, table.size().toInt(), 10001, clientPid, 10002, 456, continuing,
+            )
         table.setInt(4, 6)
         table.setInt(4 + 24L, 8)
-        assertFalse(WindowsPolicySocksSocketOwnership.matchesTcpTable(table, table.size().toInt(), 10001, 123, 10002, 456))
-        assertTrue(
-            WindowsPolicySocksSocketOwnership.matchesTcpTable(table, table.size().toInt(), 10001, 123, 10002, 456, true),
-        )
-        assertFalse(
-            WindowsPolicySocksSocketOwnership.matchesTcpTable(table, table.size().toInt(), 10001, 999, 10002, 456, true),
-        )
+        assertFalse(matches())
+        assertTrue(matches(continuing = true))
+        assertFalse(matches(clientPid = 999, continuing = true))
         table.setInt(4, 8)
         table.setInt(4 + 24L, 7)
-        assertTrue(
-            WindowsPolicySocksSocketOwnership.matchesTcpTable(table, table.size().toInt(), 10001, 123, 10002, 456, true),
-        )
+        assertTrue(matches(continuing = true))
         table.setInt(4 + 24L, 10)
-        assertFalse(
-            WindowsPolicySocksSocketOwnership.matchesTcpTable(table, table.size().toInt(), 10001, 123, 10002, 456, true),
-        )
+        assertFalse(matches(continuing = true))
     }
 
     private fun row(table: Memory, index: Int, local: Int, remote: Int, pid: Int) {

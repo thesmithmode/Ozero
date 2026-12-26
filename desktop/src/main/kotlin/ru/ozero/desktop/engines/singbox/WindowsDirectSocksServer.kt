@@ -232,7 +232,11 @@ internal class WindowsDirectSocksServer(
     }
 
     private fun connect(connection: Connection, address: InetAddress, port: Int) {
-        val (socket, input, output, current, identity) = connection
+        val socket = connection.socket
+        val input = connection.input
+        val output = connection.output
+        val current = connection.current
+        val identity = connection.identity
         val destination = DirectDestination(
             RouteInputs.ip(address.hostAddress).literal,
             port,
@@ -281,7 +285,11 @@ internal class WindowsDirectSocksServer(
     }
 
     private fun associate(connection: Connection, address: InetAddress, port: Int) {
-        val (socket, input, output, current, identity) = connection
+        val socket = connection.socket
+        val input = connection.input
+        val output = connection.output
+        val current = connection.current
+        val identity = connection.identity
         if (!address.isAnyLocalAddress && address != LOOPBACK) return
         val datagram = DatagramSocket(InetSocketAddress(LOOPBACK, 0))
         if (!register(datagram)) {
@@ -326,7 +334,10 @@ internal class WindowsDirectSocksServer(
         try {
             while (active.get()) {
                 val request = readDatagram(association, requestedPort, source) ?: continue
-                val (peer, address, port, payload) = request
+                val peer = request.peer
+                val address = request.address
+                val port = request.port
+                val payload = request.payload
                 if (source == null) source = peer
                 val destination = DirectDestination(
                     RouteInputs.ip(address.hostAddress).literal,
@@ -368,7 +379,9 @@ internal class WindowsDirectSocksServer(
         val peer = packet.socketAddress as? InetSocketAddress ?: return null
         if (peer.address != LOOPBACK || (requestedPort != 0 && peer.port != requestedPort)) return null
         if (source != null && source != peer) return null
-        if (!ownsUdp(peer.port, association.current.pid) || !ownsConnection(association.current, association.identity)) {
+        val udpOwnerMatches = ownsUdp(peer.port, association.current.pid)
+        val controlOwnerMatches = ownsConnection(association.current, association.identity)
+        if (!udpOwnerMatches || !controlOwnerMatches) {
             if (source != null) association.active.set(false)
             return null
         }
@@ -413,7 +426,10 @@ internal class WindowsDirectSocksServer(
         destination: DirectDestination,
         flow: WindowsDirectClientFlow,
     ) {
-        val (socket, current, identity, active) = association
+        val socket = association.socket
+        val current = association.current
+        val identity = association.identity
+        val active = association.active
         val thread = spawnThread("ozero-direct-socks-udp-return") {
             try {
                 while (active.get()) {
@@ -569,6 +585,5 @@ internal class WindowsDirectSocksServer(
         const val HALF_CLOSE_TIMEOUT_MS = 30_000L
         const val CLOSE_TIMEOUT_MS = 5_000L
         val LOOPBACK: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
-
     }
 }

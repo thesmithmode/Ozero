@@ -48,8 +48,11 @@ internal class WindowsPolicyDirectSession(
         val direct = broker.directBroker
         server.activate(processId) { identity, destination ->
             direct.open(identity, destination).also {
-                if (destination.transport == WindowsDirectTransport.TCP) tcpFlows.incrementAndGet()
-                else udpFlows.incrementAndGet()
+                if (destination.transport == WindowsDirectTransport.TCP) {
+                    tcpFlows.incrementAndGet()
+                } else {
+                    udpFlows.incrementAndGet()
+                }
             }
         }
     }

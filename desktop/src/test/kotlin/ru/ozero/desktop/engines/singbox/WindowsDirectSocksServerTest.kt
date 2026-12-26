@@ -173,56 +173,7 @@ class WindowsDirectSocksServerTest {
                 output.flush()
                 val udpPort = assertReply(input)
                 DatagramSocket(InetSocketAddress(loopback, 0)).use { udp ->
-                    udp.soTimeout = 500
-                    val target = InetSocketAddress(loopback, udpPort)
-                    val valid = byteArrayOf(0, 0, 0, 1, 8, 8, 4, 4, 0, 53, 42)
-                    udp.send(DatagramPacket(valid, valid.size, target))
-                    assertThrows(java.net.SocketTimeoutException::class.java) {
-                        udp.receive(DatagramPacket(ByteArray(128), 128))
-                    }
-                    assertTrue(calls.isEmpty())
-                    allowUdp.set(true)
-                    val fragment = valid.clone().apply { this[2] = 1 }
-                    udp.send(DatagramPacket(fragment, fragment.size, target))
-                    assertThrows(java.net.SocketTimeoutException::class.java) {
-                        udp.receive(DatagramPacket(ByteArray(128), 128))
-                    }
-                    assertTrue(calls.isEmpty())
-                    val domain = byteArrayOf(0, 0, 0, 3, 1, 120, 0, 53, 42)
-                    udp.send(DatagramPacket(domain, domain.size, target))
-                    assertThrows(java.net.SocketTimeoutException::class.java) {
-                        udp.receive(DatagramPacket(ByteArray(128), 128))
-                    }
-                    assertTrue(calls.isEmpty())
-                    udp.send(DatagramPacket(valid, valid.size, target))
-                    val reply = DatagramPacket(ByteArray(128), 128)
-                    udp.soTimeout = 3_000
-                    udp.receive(reply)
-                    assertArrayEquals(valid, reply.data.copyOf(reply.length))
-                    assertEquals(1, calls.size)
-                    assertEquals(udp.localPort, calls.single().first.classifierUdpPort)
-                    assertEquals(WindowsDirectTransport.UDP, calls.single().second.transport)
-                    val empty = valid.copyOf(valid.size - 1)
-                    udp.send(DatagramPacket(empty, empty.size, target))
-                    val emptyReply = DatagramPacket(ByteArray(128), 128)
-                    udp.receive(emptyReply)
-                    assertArrayEquals(empty, emptyReply.data.copyOf(emptyReply.length))
-                    assertEquals(1, calls.size)
-                    DatagramSocket(InetSocketAddress(loopback, 0)).use { other ->
-                        other.soTimeout = 500
-                        other.send(DatagramPacket(valid, valid.size, target))
-                        assertThrows(java.net.SocketTimeoutException::class.java) {
-                            other.receive(DatagramPacket(ByteArray(128), 128))
-                        }
-                    }
-                    val ipv6 = byteArrayOf(0, 0, 0, 4, 0x20, 1, 0x0d, -72) +
-                        ByteArray(11) + byteArrayOf(1, 0, 53, 42)
-                    udp.send(DatagramPacket(ipv6, ipv6.size, target))
-                    val ipv6Reply = DatagramPacket(ByteArray(128), 128)
-                    udp.receive(ipv6Reply)
-                    assertArrayEquals(ipv6, ipv6Reply.data.copyOf(ipv6Reply.length))
-                    assertEquals("2001:db8::1", calls.last().second.address)
-                    assertEquals(2, calls.size)
+                    checkUdpFlow(udp, InetSocketAddress(loopback, udpPort), calls, allowUdp)
                 }
             }
         } finally {
@@ -452,10 +403,14 @@ class WindowsDirectSocksServerTest {
         val endpoint = server.start()
         server.activate(123) { _, _ ->
             requested.countDown()
-            throw RouteConfigurationException("failed", null, AutoCloseable {
-                if (!mayClose.get()) throw IOException("still open")
-                closed.set(true)
-            })
+            throw RouteConfigurationException(
+                "failed",
+                null,
+                AutoCloseable {
+                    if (!mayClose.get()) throw IOException("still open")
+                    closed.set(true)
+                },
+            )
         }
         Socket(loopback, endpoint.port).use { socket ->
             socket.soTimeout = 3_000
@@ -492,6 +447,61 @@ class WindowsDirectSocksServerTest {
         output.flush()
         assertEquals(1, input.readUnsignedByte())
         assertEquals(0, input.readUnsignedByte())
+    }
+
+    private fun checkUdpFlow(
+        udp: DatagramSocket,
+        target: InetSocketAddress,
+        calls: CopyOnWriteArrayList<Pair<DirectIdentity, DirectDestination>>,
+        allowUdp: AtomicBoolean,
+    ) {
+        udp.soTimeout = 500
+        val valid = byteArrayOf(0, 0, 0, 1, 8, 8, 4, 4, 0, 53, 42)
+        udp.send(DatagramPacket(valid, valid.size, target))
+        assertNoDatagram(udp)
+        assertTrue(calls.isEmpty())
+        allowUdp.set(true)
+        val fragment = valid.clone().apply { this[2] = 1 }
+        udp.send(DatagramPacket(fragment, fragment.size, target))
+        assertNoDatagram(udp)
+        assertTrue(calls.isEmpty())
+        val domain = byteArrayOf(0, 0, 0, 3, 1, 120, 0, 53, 42)
+        udp.send(DatagramPacket(domain, domain.size, target))
+        assertNoDatagram(udp)
+        assertTrue(calls.isEmpty())
+        udp.send(DatagramPacket(valid, valid.size, target))
+        val reply = DatagramPacket(ByteArray(128), 128)
+        udp.soTimeout = 3_000
+        udp.receive(reply)
+        assertArrayEquals(valid, reply.data.copyOf(reply.length))
+        assertEquals(1, calls.size)
+        assertEquals(udp.localPort, calls.single().first.classifierUdpPort)
+        assertEquals(WindowsDirectTransport.UDP, calls.single().second.transport)
+        val empty = valid.copyOf(valid.size - 1)
+        udp.send(DatagramPacket(empty, empty.size, target))
+        val emptyReply = DatagramPacket(ByteArray(128), 128)
+        udp.receive(emptyReply)
+        assertArrayEquals(empty, emptyReply.data.copyOf(emptyReply.length))
+        assertEquals(1, calls.size)
+        DatagramSocket(InetSocketAddress(loopback, 0)).use { other ->
+            other.soTimeout = 500
+            other.send(DatagramPacket(valid, valid.size, target))
+            assertNoDatagram(other)
+        }
+        val ipv6 = byteArrayOf(0, 0, 0, 4, 0x20, 1, 0x0d, -72) +
+            ByteArray(11) + byteArrayOf(1, 0, 53, 42)
+        udp.send(DatagramPacket(ipv6, ipv6.size, target))
+        val ipv6Reply = DatagramPacket(ByteArray(128), 128)
+        udp.receive(ipv6Reply)
+        assertArrayEquals(ipv6, ipv6Reply.data.copyOf(ipv6Reply.length))
+        assertEquals("2001:db8::1", calls.last().second.address)
+        assertEquals(2, calls.size)
+    }
+
+    private fun assertNoDatagram(socket: DatagramSocket) {
+        assertThrows(java.net.SocketTimeoutException::class.java) {
+            socket.receive(DatagramPacket(ByteArray(128), 128))
+        }
     }
 
     private fun assertDisconnected(input: DataInputStream) {

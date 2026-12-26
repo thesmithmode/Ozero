@@ -101,9 +101,12 @@ internal object WindowsPolicySocksSocketOwnership {
     ): Boolean {
         if (!System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) return false
         if (clientPid <= 0 || expectedServerPid <= 0) return false
-        if (!ProcessHandle.of(clientPid).map { it.isAlive }.orElse(false) ||
+        if (
+            !ProcessHandle.of(clientPid).map { it.isAlive }.orElse(false) ||
             !ProcessHandle.of(expectedServerPid).map { it.isAlive }.orElse(false)
-        ) return false
+        ) {
+            return false
+        }
         if (clientPort !in 1..65_535 || serverPort !in 1..65_535) return false
         return readMatchingPair(clientPort, clientPid, serverPort, expectedServerPid, allowHalfClosed)
     }
