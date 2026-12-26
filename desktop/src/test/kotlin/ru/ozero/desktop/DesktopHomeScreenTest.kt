@@ -15,6 +15,9 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertTopPositionInRootIsEqualTo
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -27,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.app.ui.MainScreenTestTags
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopLiveTraffic
@@ -106,7 +110,11 @@ class DesktopHomeScreenTest {
             val scrollbar = onNodeWithTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG).getUnclippedBoundsInRoot()
             assertTrue(scrollbar.bottom <= onNodeWithTag("bottom_dock").getUnclippedBoundsInRoot().top)
             state.value = DesktopVpnController.State.VERIFIED
-            onNodeWithText("Счётчики трафика недоступны").assertIsDisplayed()
+            onNodeWithText("Счётчики трафика недоступны").assertDoesNotExist()
+            onAllNodes(
+                hasText("—") and hasAnyAncestor(hasTestTag(MainScreenTestTags.TRAFFIC_CHART_Y_AXIS)),
+                useUnmergedTree = true,
+            ).assertCountEquals(3)
             onNodeWithText("↓ 0 B/s  ↑ 0 B/s").assertDoesNotExist()
         }
 
@@ -116,7 +124,12 @@ class DesktopHomeScreenTest {
         setContent { home(state = state.value, compact = true) }
         onNodeWithTag("desktop_traffic_chart").assertExists()
         onNodeWithTag("desktop_traffic_periods").assertExists()
-        onNodeWithText("Счётчики трафика недоступны").assertExists()
+        onAllNodes(
+            hasText("—") and hasAnyAncestor(hasTestTag(MainScreenTestTags.TRAFFIC_CHART_Y_AXIS)),
+            useUnmergedTree = true,
+        ).assertCountEquals(3)
+        onNodeWithText("now", useUnmergedTree = true).assertExists()
+        onNodeWithText("Счётчики трафика недоступны").assertDoesNotExist()
         onNodeWithText("↓ 0 B/s  ↑ 0 B/s").assertDoesNotExist()
         runOnIdle {
             state.value = DesktopVpnController.State.STOPPED
@@ -124,7 +137,12 @@ class DesktopHomeScreenTest {
         }
         onNodeWithTag("desktop_traffic_chart").assertExists()
         onNodeWithTag("desktop_traffic_periods").assertExists()
-        onNodeWithText("Счётчики трафика недоступны").assertExists()
+        onAllNodes(
+            hasText("—") and hasAnyAncestor(hasTestTag(MainScreenTestTags.TRAFFIC_CHART_Y_AXIS)),
+            useUnmergedTree = true,
+        ).assertCountEquals(3)
+        onNodeWithText("now", useUnmergedTree = true).assertExists()
+        onNodeWithText("Счётчики трафика недоступны").assertDoesNotExist()
         onNodeWithText("↓ 0 B/s  ↑ 0 B/s").assertDoesNotExist()
     }
 

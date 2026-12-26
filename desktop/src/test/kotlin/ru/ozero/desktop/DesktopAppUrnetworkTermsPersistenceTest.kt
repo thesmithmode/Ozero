@@ -2,16 +2,15 @@ package ru.ozero.desktop
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
@@ -86,7 +85,7 @@ class DesktopAppUrnetworkTermsPersistenceTest {
                     Files.move(displacedSettingsFile, settingsFile)
                     onNodeWithTag("urnetwork_accept_terms").performSemanticsAction(SemanticsActions.OnClick)
                     settle()
-                    onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasTestTag("urnetwork_terms_card"))
+                    scrollToTerms()
                     onNodeWithText("Условия подтверждены.").assertIsDisplayed()
                     assertEquals(0, onAllNodesWithText("Просмотреть и принять").fetchSemanticsNodes().size)
                     assertTrue(
@@ -111,7 +110,7 @@ class DesktopAppUrnetworkTermsPersistenceTest {
                 setContent { fixture.Content(settingsScrollState = settingsScroll) }
                 settle()
                 openUrnetworkSettings(settingsScroll)
-                onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasTestTag("urnetwork_terms_card"))
+                scrollToTerms()
                 onNodeWithText("Условия подтверждены.").assertIsDisplayed()
                 assertEquals(0, onAllNodesWithText("Просмотреть и принять").fetchSemanticsNodes().size)
                 assertTrue(preferencesStore.load().urNetworkTermsAccepted)
@@ -127,6 +126,16 @@ class DesktopAppUrnetworkTermsPersistenceTest {
         onNodeWithTag(DesktopSettingsNavTestTags.URNETWORK).assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
+    }
+
+    private fun ComposeUiTest.scrollToTerms() {
+        val list = onNodeWithTag("urnetwork_desktop_settings")
+        val indexForKey = list.fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
+        val index = runOnIdle { indexForKey("terms") }
+        assertTrue(index >= 0, "Missing URnetwork terms card")
+        list.performSemanticsAction(SemanticsActions.ScrollToIndex) { scroll -> assertTrue(scroll(index)) }
+        settle()
+        onNodeWithTag("urnetwork_terms_card").assertIsDisplayed()
     }
 
     private fun ComposeUiTest.settle() {
