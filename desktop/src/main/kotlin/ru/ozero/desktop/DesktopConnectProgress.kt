@@ -3,6 +3,7 @@ package ru.ozero.desktop
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -28,6 +29,13 @@ internal class DesktopConnectProgress(
     private val attempt = attemptSequence.incrementAndGet()
     private val started = System.nanoTime()
     val engine = desktopEngineLogLabel(engineId)
+    val evidence = DesktopConnectionEvidence(engineId, attempt, processRunId) { message ->
+        try {
+            event(DesktopLogStore.Level.INFO, engine, message)
+        } catch (loggingFailure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("Connection", "Record connection proof", loggingFailure)
+        }
+    }
     var phase by mutableStateOf(DesktopConnectPhase.PREPARING)
         private set
 
@@ -58,6 +66,7 @@ internal class DesktopConnectProgress(
     }
 
     private fun finish(result: DesktopEngineStartOutcome?, failure: Throwable?) {
+        evidence.finish()
         when {
             isStartCancellation(failure) || result == DesktopEngineStartOutcome.Cancelled -> report("cancelled")
             failure != null -> report("failed", safeCode(linuxHelperFailureDetails(failure)?.errorCode), failure)
@@ -71,7 +80,7 @@ internal class DesktopConnectProgress(
     private fun report(outcome: String, code: String? = null, failure: Throwable? = null) {
         val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
         val detail = code?.let { " code=$it" } ?: ""
-        val message = "connect phase=$phase outcome=$outcome$detail attempt=$attempt elapsedMs=$elapsed"
+        val message = "connect phase=$phase outcome=$outcome$detail attempt=$attempt run=$processRunId elapsedMs=$elapsed"
         try {
             if (failure == null) {
                 val warn = outcome == "failed" || outcome == "rejected"
@@ -86,6 +95,7 @@ internal class DesktopConnectProgress(
 }
 
 private val attemptSequence = AtomicLong()
+private val processRunId = UUID.randomUUID().toString().replace("-", "").take(12)
 
 // Do not put arbitrary helper response text, profile names or endpoints in phase events.
 // Keep the complete code= field below the log sanitizer's opaque-token threshold.

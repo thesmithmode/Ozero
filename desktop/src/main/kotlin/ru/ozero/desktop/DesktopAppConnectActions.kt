@@ -205,6 +205,7 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
             var restoreFailed = false
             val onRestoreFailed = {
                 restoreFailed = true
+                progress.evidence.karingRestoreFailed()
                 recordDesktopEvent(DesktopLogStore.Level.WARN, "Karing", KARING_RESTORE_FAILURE)
             }
             val outcome = engineSwitch.connect(
@@ -219,6 +220,7 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                 }
                 connectProgress = progress
                 val expectedPolicyEngineId = desktopPolicyEngineIdForAttempt(engineId)
+                progress.evidence.policyEngine(expectedPolicyEngineId)
                 val systemVpn = requiresDesktopSystemVpn(
                     engineId,
                     expectedPolicyEngineId,
@@ -385,6 +387,7 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                         expectedRoute = confirmedRoute?.takeIf { karingConsent }?.copy(handoverManager = null)
                             ?: observed?.singleOrNull().takeIf { registrationRequired && karingConsent },
                         onHandoverReleased = {
+                            progress.evidence.karingReleased(linuxRouteHandover)
                             helperConsent = false
                             val released = confirmedRoute ?: observed?.singleOrNull()
                             if (released != null) {
@@ -398,6 +401,7 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                                 ?: expectedPolicyEngineId?.let { karingPolicySetupFailure(it) }
                         },
                         onRestoreFailed = onRestoreFailed,
+                        onRestoreResult = progress.evidence::karingRestore,
                     ) {
                         val start = if (cancellation.isCancelled) {
                             cancellation.confirmCancelledStartupCleanup()
@@ -449,11 +453,14 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                     }
 
                     var ownedCleanupComplete = false
+                    val verificationSession = policyRuntime.currentPolicySession
+                    var verificationResult: LinuxPolicyProbeResult? = null
                     val finalized = finalizeDesktopPolicyStart(
                         runtime = policyRuntime,
                         expectedPolicyEngineId = expectedPolicyEngineId,
                         probe = policyProbe,
                         retryEndpointFailures = autoPriority != null,
+                        onProbeResult = { verificationResult = it },
                         advance = { session, result ->
                             if (engineId == DesktopEngineOption.WARP.name && expectedPolicyEngineId == null) {
                                 val snapshot = warpConnection.snapshot()
@@ -550,6 +557,11 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                         },
                     )
                     handoverCleanupComplete = desktopHandoverCleanupComplete(finalized, ownedCleanupComplete)
+                    if (finalized !is DesktopEngineStartOutcome.Started) {
+                        progress.evidence.internetResult(
+                            linuxRouteHandover, expectedPolicyEngineId, false, verificationResult,
+                        )
+                    }
                     if (finalized == DesktopEngineStartOutcome.Cancelled) return@connect finalized
                     if (finalized is DesktopEngineStartOutcome.Failed && finalized.errorCode == "EGRESS_UNREACHABLE") {
                         recordDesktopEvent(DesktopLogStore.Level.WARN, engineId, finalized.message)
@@ -581,10 +593,19 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                             DesktopEngineStartOutcome.Failed(false, "Не удалось очистить отменённое подключение.")
                         }
                     }
+                    progress.evidence.internetResult(
+                        linux = linuxRouteHandover,
+                        expectedPolicyEngineId = expectedPolicyEngineId,
+                        ownsVerifiedEvidence = policyRuntime.ownsVerifiedEvidence(
+                            verificationSession, expectedPolicyEngineId, verificationResult,
+                        ),
+                        result = verificationResult,
+                    )
                     handoverSucceeded = true
                     finalized
                 } finally {
                     val restore = finishKaringHandover(handoverSucceeded, handoverCleanupComplete, karingHandover)
+                    progress.evidence.karingRestore(restore)
                     if (restore == KaringRestoreResult.FAILED) onRestoreFailed()
                 }
             }

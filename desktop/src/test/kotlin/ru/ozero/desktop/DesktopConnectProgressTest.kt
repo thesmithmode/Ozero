@@ -80,8 +80,13 @@ internal class DesktopConnectProgressTest {
         attempt().trace { CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled) }
         attempt().trace { CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected) }
 
-        val lines = logs.readRecent()
-        val attempts = lines.map { it.substringAfter("attempt=").substringBefore(" elapsedMs=") }
+        val allLines = logs.readRecent()
+        val lines = allLines.filter { "connect phase=" in it }
+        val proofLines = allLines.filter { " proof run=" in it }
+        assertEquals(12, proofLines.size)
+        assertTrue(proofLines.all { "engineId=OPERA policyEngine=none path=unknown" in it })
+        assertEquals(4, proofLines.map { it.substringAfter("attempt=").substringBefore(' ') }.distinct().size)
+        val attempts = lines.map { it.substringAfter("attempt=").substringBefore(' ') }
         assertEquals(4, attempts.distinct().size)
         assertTrue(lines.all { it.substringAfter("elapsedMs=").toLong() >= 0 })
         assertEquals(2, lines.count { "outcome=cancelled" in it })

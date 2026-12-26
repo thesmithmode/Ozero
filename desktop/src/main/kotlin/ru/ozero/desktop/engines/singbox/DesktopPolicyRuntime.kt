@@ -100,6 +100,14 @@ internal class DesktopPolicyRuntime(
     val currentPolicySession: PolicySession?
         get() = synchronized(lock) { policySession }
 
+    fun ownsVerifiedEvidence(session: PolicySession?, expectedEngineId: String?, result: LinuxPolicyProbeResult?): Boolean =
+        synchronized(lock) {
+            session != null && result is LinuxPolicyProbeResult.Verified && policySession === session &&
+                session.probeResult === result && session.engineId == expectedEngineId && engineId == expectedEngineId &&
+                verified && !operationPending && !disconnecting && !shutdown.closed &&
+                runner?.state() == SingboxPolicyTunRunner.State.Active
+        }
+
     fun attachProbe(session: PolicySession, job: Job): Boolean {
         val revisions = session.proof.revisions()
         return synchronized(lock) {
@@ -258,22 +266,14 @@ internal class DesktopPolicyRuntime(
         handoverIdentity: LinuxRouteHandoverIdentity? = null,
         onCancelledCleanup: () -> Unit = {},
     ): CompletableFuture<DesktopProxyConnection.StartOutcome> {
-        val primaryOwner = UnstartedPolicyProxyOwner(engine as? AutoCloseable)
-        val proxy = PolicyTunTargetFactory(routingEngineId, primaryOwner) {
-            primaryOwner.transfer()
-            PolicyTunTargetProxy.startOwned(engine, configJson, upstreamHosts, routingEngineId)
+        return connectPolicyWithOutcome(
+            engine, configJson, upstreamHosts, routingEngineId, additionalTargetFactories,
+        ) { targets, factories ->
+            startTargets(
+                targets, bypassLan, factories, routingEngineId, consentHandover,
+                ipv6Enabled, dnsServerAddress, handoverIdentity, onCancelledCleanup,
+            )
         }
-        return startTargets(
-            targets = emptyList(),
-            bypassLan = bypassLan,
-            targetFactories = listOf(proxy) + additionalTargetFactories,
-            activeEngineId = routingEngineId,
-            consentHandover = consentHandover,
-            ipv6Enabled = ipv6Enabled,
-            dnsServerAddress = dnsServerAddress,
-            handoverIdentity = handoverIdentity,
-            onCancelledCleanup = onCancelledCleanup,
-        )
     }
 
     fun startTargets(
@@ -626,6 +626,22 @@ internal class DesktopPolicyRuntime(
     override fun close() {
         stopAndClose()
     }
+}
+
+private fun connectPolicyWithOutcome(
+    engine: DesktopProxyEngine,
+    configJson: String,
+    upstreamHosts: List<String>,
+    routingEngineId: String,
+    additionalTargetFactories: List<PolicyTunTargetFactory>,
+    start: (List<PolicyTunTarget>, List<PolicyTunTargetFactory>) -> CompletableFuture<DesktopProxyConnection.StartOutcome>,
+): CompletableFuture<DesktopProxyConnection.StartOutcome> {
+    val primaryOwner = UnstartedPolicyProxyOwner(engine as? AutoCloseable)
+    val proxy = PolicyTunTargetFactory(routingEngineId, primaryOwner) {
+        primaryOwner.transfer()
+        PolicyTunTargetProxy.startOwned(engine, configJson, upstreamHosts, routingEngineId)
+    }
+    return start(emptyList(), listOf(proxy) + additionalTargetFactories)
 }
 
 private fun policyRuntimeSnapshot(

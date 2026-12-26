@@ -58,6 +58,7 @@ class KaringHandoverLifecycleTest {
         var disconnected = false
         var cancelled = false
         var starts = 0
+        val restoration = mutableListOf<KaringRestoreResult>()
         val handover = KaringHandover(
             linuxPreflight = null,
             snapshot = { if (disconnected) emptySet() else setOf(route) },
@@ -74,6 +75,7 @@ class KaringHandoverLifecycleTest {
             true, true,
             isCancelled = { cancelled },
             onStarting = { if (starts == 1) cancelled = true },
+            onRestoreResult = { restoration.add(it) },
         ) {
             starts++
             conflict
@@ -81,6 +83,7 @@ class KaringHandoverLifecycleTest {
         assertEquals(DesktopEngineStartOutcome.Cancelled, result)
         assertEquals(1, starts)
         assertEquals(listOf(false, true), commands)
+        assertEquals(listOf(KaringRestoreResult.RESTORED), restoration)
         assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
     }
 

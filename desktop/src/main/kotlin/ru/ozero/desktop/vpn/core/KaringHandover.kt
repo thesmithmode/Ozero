@@ -504,6 +504,7 @@ internal class KaringHandover(
         validateBeforeHandover: () -> String? = { null },
         expectedRoute: DesktopVpnRouteOwner? = null,
         retryCancelledWithoutStart: () -> Boolean = { false },
+        onRestoreResult: (KaringRestoreResult) -> Unit = {},
         start: suspend () -> DesktopEngineStartOutcome,
     ): DesktopEngineStartOutcome {
         startGuard(isCancelled)?.let { return it }
@@ -537,7 +538,7 @@ internal class KaringHandover(
         if (blocked != null) return blocked
         return performHandover(
             failure, preflightRoutes, preflightOwner, isCancelled, onRestoreFailed, onStarting,
-            onHandoverReleased, validateBeforeHandover, retryCancelledWithoutStart, start,
+            onHandoverReleased, validateBeforeHandover, retryCancelledWithoutStart, onRestoreResult, start,
         )
     }
 
@@ -737,6 +738,7 @@ internal class KaringHandover(
         onHandoverReleased: () -> Unit,
         validateBeforeHandover: () -> String?,
         retryCancelledWithoutStart: () -> Boolean,
+        onRestoreResult: (KaringRestoreResult) -> Unit,
         start: suspend () -> DesktopEngineStartOutcome,
     ): DesktopEngineStartOutcome {
         val job = currentCoroutineContext()[Job] ?: return failure
@@ -768,7 +770,7 @@ internal class KaringHandover(
                 failure, progress, isCancelled, onStarting, onHandoverReleased, validateBeforeHandover, start,
             )
         } finally {
-            releaseHandover(job, progress, failure, onRestoreFailed, retryCancelledWithoutStart)
+            releaseHandover(job, progress, failure, onRestoreFailed, retryCancelledWithoutStart, onRestoreResult)
         }
     }
 
@@ -813,6 +815,7 @@ internal class KaringHandover(
         failure: DesktopEngineStartOutcome.Failed,
         onRestoreFailed: () -> Unit,
         retryCancelledWithoutStart: () -> Boolean,
+        onRestoreResult: (KaringRestoreResult) -> Unit,
     ) {
         if (progress.retryResult == DesktopEngineStartOutcome.Started) return
         if (!progress.dispatched) {
@@ -823,7 +826,13 @@ internal class KaringHandover(
             (progress.retryResult as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true ||
             (progress.retryResult == DesktopEngineStartOutcome.Cancelled && retryCancelledWithoutStart())
         val pending = failure.conflictInterface.takeIf { !progress.retryInvoked }
-        if (finishOwned(job, false, cleaned, pending) == KaringRestoreResult.FAILED) onRestoreFailed()
+        val restored = finishOwned(job, false, cleaned, pending)
+        try {
+            onRestoreResult(restored)
+        } catch (_: Exception) {
+            // Diagnostics must not alter cleanup or the original outcome.
+        }
+        if (restored == KaringRestoreResult.FAILED) onRestoreFailed()
     }
 
     suspend fun finish(success: Boolean, cleanupComplete: Boolean): KaringRestoreResult {
@@ -973,6 +982,7 @@ internal suspend fun startWithKaringHandover(
     validateBeforeHandover: () -> String? = { null },
     expectedRoute: DesktopVpnRouteOwner? = null,
     retryCancelledWithoutStart: () -> Boolean = { false },
+    onRestoreResult: (KaringRestoreResult) -> Unit = {},
     start: suspend () -> DesktopEngineStartOutcome,
 ): DesktopEngineStartOutcome {
     val attempt = KaringCancellationRegistry.Attempt(engineId)
@@ -988,6 +998,7 @@ internal suspend fun startWithKaringHandover(
             validateBeforeHandover = validateBeforeHandover,
             expectedRoute = expectedRoute,
             retryCancelledWithoutStart = retryCancelledWithoutStart,
+            onRestoreResult = onRestoreResult,
             start = start,
         )
     } finally {

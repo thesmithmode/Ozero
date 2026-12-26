@@ -71,6 +71,7 @@ internal suspend fun finalizeDesktopPolicyStart(
     disconnect: suspend (PolicySession?) -> Boolean,
     onActive: suspend (LinuxPolicyProbeResult?) -> Unit,
     retryEndpointFailures: Boolean = false,
+    onProbeResult: (LinuxPolicyProbeResult?) -> Unit = {},
 ): DesktopEngineStartOutcome {
     val session = runtime.currentPolicySession
     if (expectedPolicyEngineId != null && !expectedPolicyEngineId.equals(session?.engineId, ignoreCase = true)) {
@@ -94,6 +95,7 @@ internal suspend fun finalizeDesktopPolicyStart(
     } else {
         null
     }
+    onProbeResult(result)
     if (runtime.currentPolicySession !== session) return DesktopEngineStartOutcome.Cancelled
     if (session.rejectedRealityWithoutTraffic(result)) {
         return DesktopEngineStartOutcome.Failed(

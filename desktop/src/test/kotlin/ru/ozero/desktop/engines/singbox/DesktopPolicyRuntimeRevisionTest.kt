@@ -45,10 +45,15 @@ class DesktopPolicyRuntimeRevisionTest {
             assertFalse(runtime.attachProbe(first, Job()))
             startup.complete()
             assertTrue(runtime.markVerified(first, result))
+            assertTrue(runtime.ownsVerifiedEvidence(first, "masque", result))
+            assertFalse(runtime.ownsVerifiedEvidence(first, "warp", result))
+            assertFalse(runtime.ownsVerifiedEvidence(first, "masque", result.copy()))
             assertFalse(runtime.attachProbe(first, Job()))
             assertTrue(runtime.disconnectSession(first).get(5, TimeUnit.SECONDS))
 
             val second = runtime.start { "second" }
+            assertFalse(runtime.ownsVerifiedEvidence(first, "masque", result))
+            assertFalse(runtime.ownsVerifiedEvidence(second, "masque", result))
             assertFalse(runtime.attachProbe(first, Job()))
             assertFalse(runtime.markVerified(first, result))
             assertFalse(runtime.recheck(first, Job()))
