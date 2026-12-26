@@ -17,6 +17,11 @@ import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopByeDpiSettingsEditor
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
+internal data class ByeDpiConnectionPresentation(
+    val sharedPolicy: Boolean = false,
+    val unconfirmed: Boolean = false,
+)
+
 @Composable
 internal fun ByeDpiDesktopSettingsScreen(
     modifier: Modifier = Modifier,
@@ -31,9 +36,8 @@ internal fun ByeDpiDesktopSettingsScreen(
     onSaveSettings: (DesktopByeDpiSettings) -> Unit,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
-    sharedPolicy: Boolean = false,
+    presentation: ByeDpiConnectionPresentation = ByeDpiConnectionPresentation(),
     onOpenStrategy: (() -> Unit)? = null,
-    connectionUnconfirmed: Boolean = false,
 ) {
     Column(
         modifier = modifier
@@ -62,7 +66,7 @@ internal fun ByeDpiDesktopSettingsScreen(
             text = when (state) {
                 DesktopVpnController.State.STOPPED -> "Отключено"
                 DesktopVpnController.State.STARTING -> "Подключение…"
-                DesktopVpnController.State.ACTIVE_UNVERIFIED -> if (connectionUnconfirmed && !operationPending) {
+                DesktopVpnController.State.ACTIVE_UNVERIFIED -> if (presentation.unconfirmed && !operationPending) {
                     "Доступ в интернет не подтверждён"
                 } else {
                     "Проверка подключения…"
@@ -80,7 +84,7 @@ internal fun ByeDpiDesktopSettingsScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (sharedPolicy) {
+        if (presentation.sharedPolicy) {
             InfoCard(SHARED_POLICY_ENGINE_MESSAGE)
         } else if (state == DesktopVpnController.State.STOPPED) {
             Button(

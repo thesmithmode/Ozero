@@ -410,11 +410,13 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
         byeDpiOperationPending || proxyConnectionSnapshot.operationPending || byeDpiStrategyBlocksConnection,
         settings = byeDpiSettings,
         settingsError = byeDpiSettingsError,
-        sharedPolicy = shared,
-        connectionUnconfirmed = desktopHomeAccess(
-            proxyConnectionSnapshot, byeDpiState, policyProbe != null,
-            policyRuntime.currentPolicySession?.probeResult, connecting = autoConnectPending,
-        ) == DesktopHomeAccess.Unconfirmed,
+        presentation = ByeDpiConnectionPresentation(
+            sharedPolicy = shared,
+            unconfirmed = desktopHomeAccess(
+                proxyConnectionSnapshot, byeDpiState, policyProbe != null,
+                policyRuntime.currentPolicySession?.probeResult, connecting = autoConnectPending,
+            ) == DesktopHomeAccess.Unconfirmed,
+        ),
         onOpenStrategy = if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             { strategyOpen = true }
         } else {

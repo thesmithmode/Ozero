@@ -90,7 +90,7 @@ class DesktopByeDpiSettingsScreenUiTest {
                     onSaveSettings = {},
                     onConnect = {},
                     onDisconnect = {},
-                    connectionUnconfirmed = true,
+                    presentation = ByeDpiConnectionPresentation(unconfirmed = true),
                 )
             }
         }
