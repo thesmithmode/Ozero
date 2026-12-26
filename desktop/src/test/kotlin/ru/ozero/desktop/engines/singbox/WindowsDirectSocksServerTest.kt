@@ -13,6 +13,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketException
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -346,6 +347,56 @@ class WindowsDirectSocksServerTest {
             }
         } finally {
             unblock.countDown()
+            server.close()
+        }
+    }
+
+    @Test
+    fun `close awaits a flow that returns while shutdown is in progress`() {
+        val entered = CountDownLatch(1)
+        val cancelled = CountDownLatch(1)
+        val allowReturn = CountDownLatch(1)
+        val closing = CountDownLatch(1)
+        val allowClose = CountDownLatch(1)
+        val server = server()
+        val endpoint = server.start()
+        server.activate(123) { _, _ ->
+            entered.countDown()
+            try {
+                allowReturn.await()
+            } catch (_: InterruptedException) {
+                cancelled.countDown()
+                allowReturn.await()
+            }
+            object : WindowsDirectClientFlow {
+                override val input = DataInputStream(ByteArrayInputStream(byteArrayOf()))
+                override val output = DataOutputStream(ByteArrayOutputStream())
+                override fun close() {
+                    closing.countDown()
+                    allowClose.await()
+                }
+            }
+        }
+        try {
+            Socket(loopback, endpoint.port).use { socket ->
+                socket.soTimeout = 3_000
+                val input = DataInputStream(socket.getInputStream())
+                val output = DataOutputStream(socket.getOutputStream())
+                authenticate(input, output, endpoint)
+                output.write(byteArrayOf(5, 1, 0, 1, 8, 8, 8, 8, 1, -69))
+                output.flush()
+                assertTrue(entered.await(3, TimeUnit.SECONDS))
+                val stopped = CompletableFuture.runAsync { server.close() }
+                assertTrue(cancelled.await(3, TimeUnit.SECONDS))
+                allowReturn.countDown()
+                assertTrue(closing.await(3, TimeUnit.SECONDS))
+                assertFalse(stopped.isDone)
+                allowClose.countDown()
+                stopped.get(3, TimeUnit.SECONDS)
+            }
+        } finally {
+            allowReturn.countDown()
+            allowClose.countDown()
             server.close()
         }
     }
