@@ -11,8 +11,84 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CancellationException
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class DesktopLoopbackPortsTest {
+    @Test
+    fun `parallel starts skip reserved ports without blocking each other`() {
+        val entered = CyclicBarrier(2)
+        val release = CyclicBarrier(2)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val first = executor.submit<Int> {
+                DesktopLoopbackPorts.withFreshPort(allocate = { 41_001 }) { port ->
+                    entered.await(5, TimeUnit.SECONDS)
+                    release.await(5, TimeUnit.SECONDS)
+                    port
+                }
+            }
+            entered.await(5, TimeUnit.SECONDS)
+            val candidates = ArrayDeque(listOf(41_001, 41_002))
+            val second = DesktopLoopbackPorts.withFreshPort(allocate = candidates::removeFirst) { port ->
+                release.await(5, TimeUnit.SECONDS)
+                port
+            }
+            assertEquals(41_002, second)
+            assertEquals(41_001, first.get(5, TimeUnit.SECONDS))
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `failed or cancelled start releases its reservation`() {
+        for (failure in listOf(IllegalStateException("failed"), CancellationException("cancelled"))) {
+            val thrown = assertThrows(failure.javaClass) {
+                DesktopLoopbackPorts.withFreshPort(allocate = { 41_003 }, isTaken = { false }) { throw failure }
+            }
+            assertSame(failure, thrown)
+            assertEquals(41_003, DesktopLoopbackPorts.withFreshPort(allocate = { 41_003 }) { it })
+        }
+        assertThrows(AssertionError::class.java) {
+            DesktopLoopbackPorts.withFreshPort(allocate = { 41_003 }) { throw AssertionError("failed") }
+        }
+        assertEquals(41_003, DesktopLoopbackPorts.withFreshPort(allocate = { 41_003 }) { it })
+    }
+
+    @Test
+    fun `reservation collisions exhaust the budget and respect interruption`() {
+        DesktopLoopbackPorts.withFreshPort(allocate = { 41_004 }) {
+            var allocations = 0
+            var starts = 0
+            assertThrows(IllegalStateException::class.java) {
+                DesktopLoopbackPorts.withFreshPort(attempts = 2, allocate = {
+                    allocations++
+                    41_004
+                }) {
+                    starts++
+                }
+            }
+            assertEquals(2, allocations)
+            assertEquals(0, starts)
+            allocations = 0
+            try {
+                assertThrows(InterruptedException::class.java) {
+                    DesktopLoopbackPorts.withFreshPort(allocate = {
+                        allocations++
+                        Thread.currentThread().interrupt()
+                        41_004
+                    }) { error("reserved port was started") }
+                }
+                assertEquals(1, allocations)
+                assertTrue(Thread.currentThread().isInterrupted)
+            } finally {
+                Thread.interrupted()
+            }
+        }
+    }
+
     @Test
     fun `allocated port is free on loopback and detected once another process binds it`() {
         val port = DesktopLoopbackPorts.allocate()

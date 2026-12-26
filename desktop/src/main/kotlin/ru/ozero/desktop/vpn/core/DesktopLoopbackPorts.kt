@@ -5,11 +5,13 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.util.concurrent.CancellationException
+import java.util.concurrent.ConcurrentHashMap
 
 /** A child process binds its own port, so a freed ephemeral port can be taken first; retry only that race. */
 internal object DesktopLoopbackPorts {
     private const val LOOPBACK = "127.0.0.1"
     const val DEFAULT_ATTEMPTS = 3
+    private val startingPorts = ConcurrentHashMap.newKeySet<Int>()
 
     fun allocate(): Int = ServerSocket().use { socket ->
         socket.reuseAddress = false
@@ -36,7 +38,15 @@ internal object DesktopLoopbackPorts {
         require(attempts > 0) { "At least one port attempt is required" }
         var attempt = 1
         while (true) {
+            if (attempt > 1 && Thread.currentThread().isInterrupted) {
+                throw InterruptedException("Interrupted while selecting a loopback port")
+            }
             val port = allocate()
+            if (!startingPorts.add(port)) {
+                if (attempt >= attempts) throw IllegalStateException("No unreserved loopback port available")
+                attempt++
+                continue
+            }
             try {
                 return start(port)
             } catch (interrupted: InterruptedException) {
@@ -46,6 +56,8 @@ internal object DesktopLoopbackPorts {
             } catch (failure: Exception) {
                 if (attempt >= attempts || Thread.currentThread().isInterrupted) throw failure
                 if (!isTaken(port) || Thread.currentThread().isInterrupted) throw failure
+            } finally {
+                startingPorts.remove(port)
             }
             attempt++
         }
