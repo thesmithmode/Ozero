@@ -155,6 +155,43 @@ class WindowsBrokerHealthProbeTest {
         assertEquals(0, handle.onExit.toCompletableFuture().get(5, TimeUnit.SECONDS))
     }
 
+    @Test
+    fun `HEV exit callback cannot deadlock concurrent close holding the proxy lock`() {
+        val pipe = object : WindowsBrokerPipe {
+            override fun exchange(request: WindowsNetworkBrokerProtocol.Request) =
+                WindowsNetworkBrokerProtocol.Response(request.requestId, true)
+            override fun close() = Unit
+        }
+        val lease = WindowsNetworkBrokerClient.BrokerLease(WindowsNetworkBrokerClient(), pipe, UUID.randomUUID())
+        val handle = WindowsNetworkBrokerClient.BrokerHevProcessHandle(lease)
+        val proxyLock = Any()
+        val closeEntered = CountDownLatch(1)
+        val callbackEntered = CountDownLatch(1)
+        handle.onExit.whenComplete { _, _ ->
+            callbackEntered.countDown()
+            synchronized(proxyLock) { Unit }
+        }
+        val executor = Executors.newFixedThreadPool(2) { action ->
+            Thread(action, "hev-close-race-test").apply { isDaemon = true }
+        }
+        try {
+            val close = executor.submit {
+                synchronized(proxyLock) {
+                    closeEntered.countDown()
+                    check(callbackEntered.await(5, TimeUnit.SECONDS))
+                    handle.close()
+                }
+            }
+            assertTrue(closeEntered.await(5, TimeUnit.SECONDS))
+            val failure = executor.submit { handle.recordHealthFailure(IllegalStateException("poll failed")) }
+            close.get(5, TimeUnit.SECONDS)
+            failure.get(5, TimeUnit.SECONDS)
+            assertThrows(ExecutionException::class.java) { handle.onExit.toCompletableFuture().get() }
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
     private class BlockingHealthPipe : WindowsCancellableBrokerPipe {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)

@@ -775,6 +775,7 @@ class WindowsNetworkBrokerClient internal constructor(
         private val exit = CompletableFuture<Int>()
         private val stateLock = Any()
         private var stopping = false
+        private var outcomeClaimed = false
         private val poller = Executors.newSingleThreadScheduledExecutor { task ->
             Thread(task, "ozero-windows-hev-status").apply { isDaemon = true }
         }
@@ -788,29 +789,31 @@ class WindowsNetworkBrokerClient internal constructor(
         override val ownsRoutePlan: Boolean = true
 
         private fun pollExit() {
-            synchronized(stateLock) { if (stopping || exit.isDone) return }
+            synchronized(stateLock) { if (stopping || outcomeClaimed) return }
             try {
                 val status = lease.healthCheck().processExitCode
-                if (status != null) {
-                    synchronized(stateLock) {
-                        if (!stopping) {
-                            exit.complete(status)
-                            poll.cancel(false)
-                            poller.shutdown()
-                        }
-                    }
+                if (status != null && claimPollOutcome()) {
+                    poll.cancel(false)
+                    poller.shutdown()
+                    exit.complete(status)
                 }
             } catch (failure: Throwable) {
                 recordHealthFailure(failure)
             }
         }
 
-        internal fun recordHealthFailure(failure: Throwable) = synchronized(stateLock) {
-            if (!stopping) {
-                exit.completeExceptionally(failure)
+        internal fun recordHealthFailure(failure: Throwable) {
+            if (claimPollOutcome()) {
                 poll.cancel(false)
                 poller.shutdown()
+                exit.completeExceptionally(failure)
             }
+        }
+
+        private fun claimPollOutcome(): Boolean = synchronized(stateLock) {
+            if (stopping || outcomeClaimed) return@synchronized false
+            outcomeClaimed = true
+            true
         }
 
         override fun isAlive(): Boolean = !exit.isDone && lease.healthCheck().processExitCode == null
@@ -844,7 +847,13 @@ class WindowsNetworkBrokerClient internal constructor(
             poll.cancel(false)
             poller.shutdown()
             lease.close()
-            synchronized(stateLock) { exit.complete(0) }
+            val publish = synchronized(stateLock) {
+                if (outcomeClaimed) false else {
+                    outcomeClaimed = true
+                    true
+                }
+            }
+            if (publish) exit.complete(0)
         }
     }
 
