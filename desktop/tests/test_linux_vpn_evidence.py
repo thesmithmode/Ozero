@@ -51,6 +51,12 @@ class EvidenceTests(unittest.TestCase):
         lines = success()
         self.assertEqual({'WARP'}, evidence.evaluate([lines[2], lines[4], lines[0], lines[3], lines[1]]))
 
+    def test_warp_can_return_to_preparing_after_route_registration(self):
+        lines = success()
+        routes = phase().replace('phase=PREPARING', 'phase=ROUTES')
+        lines[1:1] = [routes, phase()]
+        self.assertEqual({'WARP'}, evidence.evaluate(lines))
+
     def test_different_attempts_or_runs_cannot_be_combined(self):
         lines = success()
         for replacement in (
@@ -107,8 +113,30 @@ class EvidenceTests(unittest.TestCase):
                record('connect phase=PREPARING outcome=begin attempt=1 elapsedMs=1', 'WARP')]
         current = success(run='a123456789ab')
         current += [phase('failed', run='b123456789ab')]
-        self.assertEqual({'WARP'}, evidence.evaluate(old + current))
-        self.assertEqual(('a123456789ab', 1), evidence.summarize(old + current)['WARP'][0])
+        self.assertEqual(set(), evidence.evaluate(old + current))
+        self.assertEqual({'WARP'}, evidence.evaluate(old + current, 'a123456789ab'))
+        self.assertEqual(('a123456789ab', 1), evidence.summarize(old + current, 'a123456789ab')['WARP'][0])
+
+    def test_later_attempt_failure_is_not_hidden_with_or_without_run_filter(self):
+        lines = success() + [phase(attempt=2), phase('failed', attempt=2)]
+        self.assertEqual(set(), evidence.evaluate(lines))
+        self.assertEqual(set(), evidence.evaluate(lines, 'a123456789ab'))
+        self.assertEqual({'WARP'}, evidence.evaluate(success(), 'a123456789ab'))
+        self.assertEqual(set(), evidence.evaluate(success(), 'b123456789ab'))
+        # Step delivery may be reordered; attempt numbering still identifies the later one.
+        self.assertEqual(set(), evidence.evaluate(lines[-2:] + lines[:-2]))
+        overlapping = (success(run='a123456789ab') + success(run='b123456789ab') +
+                       [phase(attempt=2), phase('failed', attempt=2)])
+        self.assertEqual(set(), evidence.evaluate(overlapping))
+
+    def test_later_unscoped_manual_preflight_block_does_not_hide_behind_success(self):
+        blocked = record('connect_blocked reason=engine_not_configured engine=WARP; private detail', 'WARP', 'WARN')
+        lines = success() + [blocked]
+        self.assertEqual(set(), evidence.evaluate(lines))
+        self.assertEqual('позже отклонено до проверки', evidence.summarize(lines)['WARP'][1])
+        # A block without a run ID cannot be assigned to the explicitly selected run.
+        self.assertEqual({'WARP'}, evidence.evaluate(lines, 'a123456789ab'))
+        self.assertEqual({'WARP'}, evidence.evaluate([blocked] + success()))
 
     def test_phase_component_verification_and_safe_failure_code(self):
         lines = success()
@@ -166,6 +194,24 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(2, result.returncode)
             self.assertNotIn('PRIVATE_SAMPLE_VALUE', result.stdout + result.stderr)
             self.assertNotIn(str(log), result.stdout + result.stderr)
+
+    def test_cli_run_filter_selects_an_explicit_run_without_cross_run_stitching(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / 'desktop.log'
+            lines = success() + [phase(run='b123456789ab'), phase('failed', run='b123456789ab')]
+            log.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+            command = [sys.executable, str(SCRIPT), '--file', str(log)]
+            latest = subprocess.run(command, capture_output=True, text=True, check=False)
+            self.assertEqual(1, latest.returncode)
+            self.assertNotIn('WARP: подтверждено', latest.stdout)
+            selected = subprocess.run(command + ['--run', 'a123456789ab'],
+                                      capture_output=True, text=True, check=False)
+            self.assertEqual(1, selected.returncode)
+            self.assertIn('WARP: подтверждено run=a123456789ab attempt=1', selected.stdout)
+            invalid = subprocess.run(command + ['--run', 'private-invalid'],
+                                     capture_output=True, text=True, check=False)
+            self.assertEqual(2, invalid.returncode)
+            self.assertNotIn('private-invalid', invalid.stdout + invalid.stderr)
 
     def test_unreadable_or_nonregular_input_is_not_silently_accepted(self):
         with tempfile.TemporaryDirectory() as directory:
