@@ -80,6 +80,17 @@ class SettingsRepositoryTest {
     }
 
     @Test
+    fun `first manual MASQUE choice survives Auto and invalid transport updates`() = runTest {
+        repository.setManualEngine(EngineId.MASQUE)
+        assertEquals(EngineId.MASQUE.name, dataStore.data.first()[SettingsKeys.WARP_TRANSPORT])
+        repository.setManualEngine(null)
+        assertFailsWith<IllegalArgumentException> { repository.setWarpTransport(EngineId.FPTN) }
+        val saved = repository.settings.first()
+        assertNull(saved.manualEngine)
+        assertEquals(EngineId.MASQUE, saved.warpTransport)
+    }
+
+    @Test
     fun `transport preference persists without changing manual or Auto selection`() = runTest {
         repository.setManualEngine(EngineId.WARP)
         repository.setWarpTransport(EngineId.MASQUE)
