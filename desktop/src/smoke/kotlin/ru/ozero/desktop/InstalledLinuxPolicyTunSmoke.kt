@@ -69,6 +69,7 @@ internal object InstalledLinuxPolicyTunSmoke {
             physicalDefault = System.getenv("OZERO_INSTALLED_POLICY_GROUPS") == "1" ||
                 System.getenv("OZERO_INSTALLED_POLICY_GFVPN_SECONDARY") == "1" ||
                 System.getenv("OZERO_INSTALLED_POLICY_BYEDPI") == "1" ||
+                System.getenv("OZERO_INSTALLED_URNETWORK_FIXTURE_HTTPS_LAB") == "1" ||
                 fptn,
             fptn = fptn,
         )
