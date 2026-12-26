@@ -11,7 +11,11 @@ private object InstalledPackageChecks : DesktopPackageChecks {
     }
     override fun linuxVpn() = InstalledLinuxVpnLifecycleSmoke.run()
     override fun linuxHandover() = InstalledLinuxVpnHandoverSmoke.run()
-    override fun linuxGfVpn(): Boolean = InstalledLinuxGfVpnSmoke.run()
+    override fun linuxGfVpn(): Boolean = if (System.getenv("OZERO_INSTALLED_GFVPN_PUBLIC_CATALOG") == "1") {
+        InstalledLinuxGfVpnPublicCatalogSmoke.run()
+    } else {
+        InstalledLinuxGfVpnSmoke.run()
+    }
     override fun windowsPackage(report: (String) -> Unit) = DesktopWindowsPackageSmoke.run(report)
 }
 
