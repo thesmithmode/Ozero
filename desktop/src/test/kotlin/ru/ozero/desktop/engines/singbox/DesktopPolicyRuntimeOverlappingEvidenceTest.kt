@@ -109,6 +109,10 @@ class DesktopPolicyRuntimeOverlappingEvidenceTest {
 
             runtime.networkChanged()
             startup.complete()
+            assertFalse(runtime.recheck(session))
+            val early = Job()
+            assertFalse(runtime.recheck(session, early))
+            early.cancel()
             assertTrue(runtime.markVerified(session, verified))
             assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
 

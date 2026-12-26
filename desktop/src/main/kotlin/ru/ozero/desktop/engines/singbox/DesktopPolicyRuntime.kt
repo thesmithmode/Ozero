@@ -257,6 +257,7 @@ internal class DesktopPolicyRuntime(
                 }
                 expected.evidence = PolicySession.Evidence(++proofGeneration, proofResult)
             } else {
+                checkNotNull(policySession).proof.started = true
                 verified = true
             }
             classifierRecovery.recordProofValidity(
@@ -716,7 +717,9 @@ private fun policyRuntimeSnapshot(
 
 /** Session-local proof state; callers serialize decisions with the runtime lock. */
 private fun DesktopPolicyRuntime.PolicySession.claimRecheck(revisions: List<String?>, job: Job?): Boolean {
-    if (probe?.isCompleted == false) return false
+    // The startup job may already have returned while its caller is still accepting
+    // the evidence. A recheck must not overwrite that job's generation or revisions.
+    if (!proof.started || probe?.isCompleted == false) return false
     val now = System.nanoTime()
     val networkNow = PolicyTime.now()
     val revisionClaimable = proof.claimable(now, revisions)

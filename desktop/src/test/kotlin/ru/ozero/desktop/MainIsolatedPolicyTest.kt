@@ -166,10 +166,11 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         val probes = AtomicInteger()
         val finished = AtomicBoolean(false)
         val answer = CompletableDeferred<LinuxPolicyProbeResult>()
+        val recheck = CompletableDeferred<LinuxPolicyProbeResult>()
         val probe = DesktopPolicyProbe {
-            probes.incrementAndGet()
+            val result = if (probes.incrementAndGet() == 1) answer else recheck
             try {
-                answer.await()
+                result.await()
             } finally {
                 finished.set(true)
             }
@@ -222,6 +223,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                         "retrieved" -> awaitMessage("192.0.2.2")
                         "superseded" -> {
                             awaitMessage("Переподключение…")
+                            assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
                             onNodeWithText("192.0.2.2").assertDoesNotExist()
                         }
                         else -> awaitMessage("Подключение…")
