@@ -6,7 +6,7 @@ import java.util.UUID
 internal enum class WindowsPacketTunnelKind { FPTN, URNETWORK }
 
 internal fun interface WindowsPacketTunnelBackend {
-    /** A returned lease owns the device, data listener and all of their cleanup. */
+    /** Starts a listener without waiting for a data client; the lease owns all cleanup. */
     fun start(caller: WindowsPipeCaller, leaseId: UUID, kind: WindowsPacketTunnelKind): AutoCloseable
 }
 
@@ -28,19 +28,42 @@ internal class WindowsPacketLeaseRegistry(private val backend: WindowsPacketTunn
         val ready: Boolean = true,
         var disconnected: Boolean = false,
         var closing: Boolean = false,
+        var retiring: Boolean = false,
     )
 
     private var active: Lease? = null
+    private var starting = false
+    private var startingCaller: WindowsPipeCaller? = null
+    private var disconnectedDuringStart = false
 
-    @Synchronized
     fun start(caller: WindowsPipeCaller, leaseId: UUID, kind: WindowsPacketTunnelKind) {
         caller.requireInteractiveLocal()
-        check(active == null) { "A Windows packet tunnel is already owned" }
+        synchronized(this) {
+            check(active == null && !starting) { "A Windows packet tunnel is already owned" }
+            starting = true
+            startingCaller = caller
+            disconnectedDuringStart = false
+        }
         try {
-            active = Lease(caller, leaseId, backend.start(caller, leaseId, kind))
+            val resource = backend.start(caller, leaseId, kind)
+            val disconnected = synchronized(this) {
+                active = Lease(caller, leaseId, resource, disconnected = disconnectedDuringStart)
+                disconnectedDuringStart
+            }
+            if (disconnected) {
+                retryDisconnected()
+                throw IllegalStateException("Packet tunnel owner disconnected during startup")
+            }
         } catch (failure: WindowsPacketStartFailure) {
-            active = Lease(caller, leaseId, failure.retained, ready = false)
+            synchronized(this) {
+                active = Lease(caller, leaseId, failure.retained, ready = false, disconnected = disconnectedDuringStart)
+            }
             throw failure
+        } finally {
+            synchronized(this) {
+                starting = false
+                startingCaller = null
+            }
         }
     }
 
@@ -48,7 +71,7 @@ internal class WindowsPacketLeaseRegistry(private val backend: WindowsPacketTunn
     fun requireOwner(caller: WindowsPipeCaller, leaseId: UUID) {
         caller.requireInteractiveLocal()
         val lease = checkNotNull(active) { "No Windows packet tunnel is owned" }
-        require(lease.ready && !lease.disconnected && !lease.closing && lease.caller == caller && lease.id == leaseId) {
+        require(lease.ready && !lease.disconnected && !lease.retiring && lease.caller == caller && lease.id == leaseId) {
             "Packet tunnel does not belong to this control-pipe process"
         }
     }
@@ -56,7 +79,10 @@ internal class WindowsPacketLeaseRegistry(private val backend: WindowsPacketTunn
     fun stop(caller: WindowsPipeCaller, leaseId: UUID) {
         caller.requireInteractiveLocal()
         val lease = synchronized(this) {
-            val current = active ?: return
+            val current = active ?: run {
+                check(!starting) { "Packet tunnel startup is still in progress" }
+                return
+            }
             require(current.caller == caller && current.id == leaseId) { "Packet tunnel lease ownership mismatch" }
             claimClose(current)
         }
@@ -65,7 +91,10 @@ internal class WindowsPacketLeaseRegistry(private val backend: WindowsPacketTunn
 
     fun disconnect(caller: WindowsPipeCaller) {
         val lease = synchronized(this) {
-            val current = active ?: return
+            val current = active ?: run {
+                if (startingCaller == caller) disconnectedDuringStart = true
+                return
+            }
             if (current.caller != caller) return
             current.disconnected = true
             claimClose(current)
@@ -79,13 +108,17 @@ internal class WindowsPacketLeaseRegistry(private val backend: WindowsPacketTunn
     }
 
     fun shutdown() {
-        val lease = synchronized(this) { active?.let(::claimClose) } ?: return
+        val lease = synchronized(this) {
+            check(!starting) { "Packet tunnel startup is still in progress" }
+            active?.let(::claimClose)
+        } ?: return
         close(lease)
     }
 
     private fun claimClose(lease: Lease): Lease {
         check(!lease.closing) { "Packet tunnel cleanup is already in progress" }
         lease.closing = true
+        lease.retiring = true
         return lease
     }
 
