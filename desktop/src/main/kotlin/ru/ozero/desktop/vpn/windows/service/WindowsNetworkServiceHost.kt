@@ -519,6 +519,7 @@ internal object WindowsNetworkServiceHost {
             val classifierRegistry = WindowsDirectClassifierRegistry(
                 stage = classifierStager::stage,
                 register = WindowsDirectClassifierIdentity()::register,
+                recordFailure = journal::recordFailure,
             )
             val leases = WindowsNetworkLeaseService(
                 configurator,

@@ -96,20 +96,30 @@ internal object InstalledWindowsDirectSmoke {
     // Keep the CI log restricted to fixed categories. Raw exception text may contain a path or endpoint.
     internal fun failureCategory(state: SingboxPolicyTunRunner.State.Failed?): String {
         val failure = state?.failure
-        return when (failure?.message ?: state?.message) {
-            "Classifier service request failed" -> "classifier-rpc"
-            "Classifier service preparation failed" -> "classifier-prepare"
-            "Classifier service preparation timed out" -> "classifier-timeout"
-            "Windows broker is already in use" -> "broker-busy"
-            "The Windows policy SOCKS listener did not match the sing-box process." -> "listener"
-            "sing-box or an engine target exited before protected routes were installed." -> "early-exit"
-            else -> when (failure) {
-                is IllegalArgumentException -> "configuration"
-                is ru.ozero.desktop.vpn.routing.RouteConfigurationException -> "routes"
-                is java.io.IOException -> "io"
-                else -> "startup"
-            }
+        // Broker failures cross the route configurator inside a typed wrapper.
+        val cause = generateSequence(failure) { it.cause }.take(8)
+        val category = cause.mapNotNull { stageForMessage(it.message) }.lastOrNull()
+        return category ?: stageForMessage(state?.message) ?: when (failure) {
+            is IllegalArgumentException -> "configuration"
+            is ru.ozero.desktop.vpn.routing.RouteConfigurationException -> "routes"
+            is java.io.IOException -> "io"
+            else -> "startup"
         }
+    }
+
+    private fun stageForMessage(message: String?): String? = when (message) {
+        "Classifier service request failed" -> "classifier-rpc"
+        "Classifier service request was rejected" -> "classifier-rejected"
+        "Classifier service preparation failed" -> "classifier-prepare"
+        "Classifier service preparation timed out" -> "classifier-timeout"
+        "Classifier service state is invalid" -> "classifier-state"
+        "Windows classifier preparation failed" -> "classifier-start"
+        "Windows classifier cleanup is incomplete" -> "classifier-cleanup"
+        "Windows network service could not start HEV" -> "hev-start"
+        "Windows broker is already in use" -> "broker-busy"
+        "The Windows policy SOCKS listener did not match the sing-box process." -> "listener"
+        "sing-box or an engine target exited before protected routes were installed." -> "early-exit"
+        else -> null
     }
 
     private fun verifyDns() {

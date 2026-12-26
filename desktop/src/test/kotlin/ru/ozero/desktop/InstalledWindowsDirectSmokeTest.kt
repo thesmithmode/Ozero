@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxPolicyTunRunner
+import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 
 class InstalledWindowsDirectSmokeTest {
     @Test
@@ -15,6 +16,17 @@ class InstalledWindowsDirectSmokeTest {
         assertEquals("classifier-prepare", category(IllegalStateException("Classifier service preparation failed")))
         assertEquals("classifier-rpc", category(IllegalStateException("Classifier service request failed")))
         assertEquals("broker-busy", category(IllegalStateException("Windows broker is already in use")))
+        val service = IllegalStateException(
+            "Classifier service preparation failed",
+            java.io.IOException("private path"),
+        )
+        assertEquals("classifier-prepare", category(RouteConfigurationException("private wrapper", service)))
+        assertEquals("classifier-start", category(RouteConfigurationException("Windows classifier preparation failed")))
+        assertEquals("hev-start", category(RouteConfigurationException("Windows network service could not start HEV")))
+        val first = IllegalStateException("private endpoint")
+        val cycle = IllegalStateException("private command", first)
+        first.initCause(cycle)
+        assertEquals("routes", category(RouteConfigurationException("private wrapper", cycle)))
         assertEquals("configuration", category(IllegalArgumentException("private config")))
         assertEquals("io", category(java.io.IOException("endpoint")))
         assertEquals("startup", category(IllegalStateException("private profile")))

@@ -16,6 +16,7 @@ internal enum class WindowsDirectClassifierState(val wireCode: Int) {
 internal class WindowsDirectClassifierRegistry(
     private val stage: (WindowsPipeCaller, UUID) -> WindowsStagedClassifierRuntime,
     private val register: (WindowsPipeCaller, Long, Path) -> WindowsDirectClassifierIdentity.Ticket,
+    private val recordFailure: (String, Throwable) -> Unit = { _, _ -> },
     private val runtimeInUse: (Path) -> Boolean = ::classifierRuntimeInUse,
 ) {
     private class Entry(val caller: WindowsPipeCaller, val id: UUID) {
@@ -68,6 +69,7 @@ internal class WindowsDirectClassifierRegistry(
                 entry.state = WindowsDirectClassifierState.READY
             }
         } catch (failure: Throwable) {
+            reportFailure("CLASSIFIER_STAGE", failure)
             synchronized(this) {
                 entry.cleanup = (failure as? WindowsDirectRuntimeStartFailure)?.retained
                 entry.state = WindowsDirectClassifierState.FAILED
@@ -103,6 +105,7 @@ internal class WindowsDirectClassifierRegistry(
 
     private fun registerEntry(entry: Entry, childPid: Long, executable: Path) {
         val result = runCatching { register(entry.caller, childPid, executable) }
+        result.onFailure { reportFailure("CLASSIFIER_REGISTER", it) }
         synchronized(this) {
             result.onSuccess {
                 entry.ticket = it
@@ -112,6 +115,20 @@ internal class WindowsDirectClassifierRegistry(
                     entry.pendingProcess = (it as? WindowsDirectProcessCleanupFailure)?.retained
                     entry.state = WindowsDirectClassifierState.FAILED
                 }
+        }
+    }
+
+    private fun reportFailure(category: String, failure: Throwable) {
+        // Only trusted source locations belong in the service diagnostic artifact.
+        // Keep diagnostic I/O outside the registry lock and preserve cleanup on journal errors.
+        runCatching {
+            val frames = generateSequence(failure) { it.cause }.take(8)
+                .flatMap { it.stackTrace.asSequence() }
+                .filter { it.className.startsWith("ru.ozero.desktop.") }
+                .take(24)
+            val diagnostic = IllegalStateException(category)
+            diagnostic.stackTrace = frames.toList().toTypedArray()
+            recordFailure(category, diagnostic)
         }
     }
 
