@@ -53,6 +53,8 @@ internal suspend fun DesktopAppState.prepareGfVpnHandoverRefresh(
                 DesktopEngineStartOutcome.Failed(true, "Не удалось сохранить выбранные пакеты Cyberportal.")
             else -> {
                 gfVpnStartInputs = gfVpnAttemptInputs()
+                gfVpnPreHandoverRefresh = refresh
+                gfVpnAutoRefreshError = refresh.errors.takeIf { it.isNotEmpty() }?.joinToString("; ")
                 null
             }
         }

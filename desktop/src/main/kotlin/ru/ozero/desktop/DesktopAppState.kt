@@ -22,6 +22,7 @@ import kotlinx.coroutines.sync.Mutex
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopCapabilities
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopSupport
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
+import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshResult
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.gfvpn.GfVpnCyberportalPack
 import ru.ozero.desktop.engines.opera.OperaDesktopServerListState
@@ -243,6 +244,7 @@ internal class DesktopAppState(
         mutableStateOf(loadedGfVpnSettings.getOrDefault(GfVpnV2Settings()))
     }
     val gfVpnStartGeneration = AtomicLong()
+    var gfVpnPreHandoverRefresh: GfVpnRefreshResult? = null
     var gfVpnStartInputs: GfVpnAttemptInputs? = null
     var gfVpnStartOwner by mutableStateOf<DesktopEngineSwitch.Cancellation?>(null)
     var gfVpnStartCancelling by mutableStateOf(false)

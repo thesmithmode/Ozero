@@ -67,6 +67,7 @@ internal fun DesktopAppState.startGfVpnEngine(
     val bypassLan = inputs.bypassLan
     val attempt = cancellation ?: DesktopEngineSwitch.Cancellation(DesktopEngineOption.GFVPN.name)
     val startGeneration = gfVpnStartGeneration.get()
+    val preloaded = gfVpnPreHandoverRefresh.takeIf { cancellation != null && gfVpnStartOwner === cancellation }
     val publishRefresh: (GfVpnRefreshResult) -> Unit = { initial ->
         SwingUtilities.invokeLater {
             if (!attempt.isCancelled && gfVpnStartGeneration.get() == startGeneration) {
@@ -76,7 +77,7 @@ internal fun DesktopAppState.startGfVpnEngine(
     }
     return prepareGfVpnStart(
         attempt = attempt,
-        prepare = { gfVpnController.prepareStart(settings, ipv6Enabled) },
+        prepare = { gfVpnController.prepareStart(settings, ipv6Enabled, preloaded) },
         start = start@{ plan ->
             if (desktopBackupRestoring || gfVpnAttemptInputs() != inputs) {
                 return@start failedBeforeStart("Настройки gfVPN изменились. Повторите подключение.")

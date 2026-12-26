@@ -192,6 +192,7 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
     }
     if (engineId == DesktopEngineOption.GFVPN.name) {
         gfVpnStartGeneration.incrementAndGet()
+        gfVpnPreHandoverRefresh = null
         gfVpnStartInputs = gfVpnAttemptInputs()
         gfVpnStartOwner = cancellation
         gfVpnStartCancelling = false
@@ -654,6 +655,7 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
         if (warpCancellation != null) warpFirstConnectCancellation.compareAndSet(warpCancellation, null)
         if (gfVpnStartOwner === cancellation) {
             gfVpnStartOwner = null
+            gfVpnPreHandoverRefresh = null
             gfVpnStartInputs = null
             gfVpnStartCancelling = false
         }

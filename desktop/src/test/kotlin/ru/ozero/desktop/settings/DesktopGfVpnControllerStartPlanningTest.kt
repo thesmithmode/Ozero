@@ -42,6 +42,7 @@ class DesktopGfVpnControllerStartPlanningTest {
         store: DesktopGfVpnSettingsStore = DesktopGfVpnSettingsStore(dir.resolve("gfvpn.json")),
         subscription: String? = fast,
         os: String = "Linux",
+        ipv4Address: String = "192.0.2.1",
         onFetch: (String) -> Unit = {},
     ) = DesktopGfVpnController(
         store = store,
@@ -67,7 +68,7 @@ class DesktopGfVpnControllerStartPlanningTest {
         resolveIpv4 = { hosts ->
             hosts.mapNotNull { host ->
                 when (host) {
-                    "fast.example" -> host to listOf("192.0.2.1")
+                    "fast.example" -> host to listOf(ipv4Address)
                     "slow.example" -> host to listOf("192.0.2.2")
                     else -> null
                 }
@@ -107,6 +108,38 @@ class DesktopGfVpnControllerStartPlanningTest {
     fun failedFirstCyberportalRefreshDoesNotAuthorizeHandover() {
         val settings = GfVpnV2Settings(subscriptionUrls = listOf("https://warp-gen.cyb-portal.org/CP-001"))
         assertTrue(controller(subscription = null).initialCyberportalRefresh(settings, true).isFailure)
+    }
+
+    @Test
+    fun partialCyberportalRefreshRetainsWarningsAndIsNotRepeatedAfterHandover() {
+        val urls = (1..3).map { "https://warp-gen.cyb-portal.org/CP-00$it" }
+        val requested = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val controller = controller(ipv4Address = "8.8.8.8", onFetch = { url ->
+            requested += url
+            if (!url.endsWith("CP-001")) throw IOException("offline")
+        })
+        val original = GfVpnV2Settings(subscriptionUrls = urls)
+        val refresh = checkNotNull(controller.initialCyberportalRefresh(original, false).getOrThrow())
+        assertTrue(refresh.errors.isNotEmpty())
+        assertTrue(refresh.settings.lastRefreshIncomplete)
+        assertEquals(urls.toSet(), requested.toSet())
+        val plan = controller.prepareStart(refresh.settings, false, refresh).getOrThrow()
+        assertEquals(listOf("8.8.8.8"), plan.upstreamHosts)
+        assertEquals(3, requested.size)
+        assertTrue(controller.prepareStart(original, false, refresh).isFailure)
+    }
+
+    @Test
+    fun unavailableOrIncompatibleCyberportalPacksCannotReleaseKaring() {
+        val urls = (1..3).map { "https://warp-gen.cyb-portal.org/CP-00$it" }
+        val settings = GfVpnV2Settings(subscriptionUrls = urls)
+        assertTrue(controller(subscription = null).initialCyberportalRefresh(settings, false).isFailure)
+        val ipv6Only = "trojan://fixture@[2001:db8::1]:443?security=tls#Node"
+        assertTrue(controller(subscription = ipv6Only).initialCyberportalRefresh(settings, false).isFailure)
+        assertTrue(controller(os = "Unsupported").initialCyberportalRefresh(settings, false).isFailure)
+        assertTrue(
+            controller().initialCyberportalRefresh(settings.copy(selection = "country:NL"), false).isFailure,
+        )
     }
 
     @Test

@@ -89,9 +89,7 @@ class DesktopGfVpnController(
     ): Result<GfVpnRefreshResult?> = runCatching {
         if (!settings.needsCyberportalHandoverRefresh()) return@runCatching null
         val refresh = refreshBeforeStart(settings, ipv6Enabled)
-        check(refresh.errors.isEmpty() && catalog.startNodes(refresh.settings).isNotEmpty()) {
-            "Не удалось загрузить выбранные пакеты Cyberportal до отключения Karing."
-        }
+        resolveStart(refresh.settings, supportedRuntime(), ipv6Enabled)
         refresh
     }
 
@@ -156,10 +154,12 @@ class DesktopGfVpnController(
     fun prepareStart(
         settings: GfVpnV2Settings,
         ipv6Enabled: Boolean = true,
+        preloadedRefresh: GfVpnRefreshResult? = null,
     ): Result<DesktopGfVpnStartPlan> = runCatching {
         checkStartCancelled()
+        require(preloadedRefresh == null || preloadedRefresh.settings == settings)
         val bundled = supportedRuntime()
-        val initialRefresh = if (needsInitialRefresh(settings, catalog.startNodes(settings))) {
+        val initialRefresh = preloadedRefresh ?: if (needsInitialRefresh(settings, catalog.startNodes(settings))) {
             refreshBeforeStart(settings, ipv6Enabled)
         } else {
             null
