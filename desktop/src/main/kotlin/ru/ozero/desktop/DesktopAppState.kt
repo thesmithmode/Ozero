@@ -146,6 +146,9 @@ internal class DesktopAppState(
     var onboarding by run { mutableStateOf(initialOnboarding) }
     val preferencesStore = run { DesktopPreferencesStore() }
     val gfVpnHomeInputRevision = AtomicLong()
+    val progressOwner = AtomicReference<Pair<DesktopEngineSwitch.Cancellation, DesktopConnectProgress>?>(null)
+    val operaAttemptGeneration = AtomicLong()
+    val operaAttemptLock = Any()
     private val userPreferencesState = mutableStateOf(
         runCatching {
             if (initialOnboarding) preferencesStore.load() else preferencesStore.loadMigratingLegacySetup()
@@ -154,8 +157,12 @@ internal class DesktopAppState(
     var userPreferences: DesktopUserPreferences
         get() = userPreferencesState.value
         set(value) {
-            if (userPreferencesState.value != value) gfVpnHomeInputRevision.incrementAndGet()
-            userPreferencesState.value = value
+            synchronized(operaAttemptLock) {
+                val old = userPreferencesState.value
+                if (old != value) gfVpnHomeInputRevision.incrementAndGet()
+                if (old.operaAttemptInputs() != value.operaAttemptInputs()) operaAttemptGeneration.incrementAndGet()
+                userPreferencesState.value = value
+            }
         }
     var settingsDestination by navigationState.settingsDestinationState
     val singboxProfileStore = DesktopSingboxProfileStore()
@@ -164,7 +171,12 @@ internal class DesktopAppState(
     var profileError by run { mutableStateOf<String?>(null) }
     var homeDismissedFailure by run { mutableStateOf(false) }
     var handoverPrompt by run { mutableStateOf<DesktopRouteConflictPrompt?>(null) }
+
+    @Volatile
+    var handoverActiveControl: DesktopHandoverRetryControl? = null
+
     var handoverRetryGuard: Pair<DesktopRouteConflictPrompt, DesktopEngineSwitch.RetryGuard>? = null
+    var handoverOperaGuard: Pair<DesktopRouteConflictPrompt, OperaAttemptGuard>? = null
     var handoverRetryInProgress by run { mutableStateOf(false) }
     var handoverRetryError by run { mutableStateOf<String?>(null) }
     val subscriptionStore = run { DesktopSubscriptionStore() }
@@ -255,6 +267,7 @@ internal class DesktopAppState(
     var gfVpnPreHandoverRefresh: GfVpnRefreshResult? = null
     var gfVpnStartInputs: GfVpnAttemptInputs? = null
     var gfVpnStartOwner by mutableStateOf<DesktopEngineSwitch.Cancellation?>(null)
+    val operaAttemptInputsByOwner = mutableMapOf<DesktopEngineSwitch.Cancellation, OperaAttemptInputs>()
     var gfVpnStartCancelling by mutableStateOf(false)
     var gfVpnLatencies by run { mutableStateOf<Map<String, Long?>>(emptyMap()) }
     var gfVpnBusy by run { mutableStateOf(false) }

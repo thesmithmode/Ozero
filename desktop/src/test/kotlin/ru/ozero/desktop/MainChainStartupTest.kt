@@ -92,7 +92,9 @@ internal class MainChainStartupTest : MainDesktopActionFixture() {
             assertEquals(generation, desktopIpMetadataRequestGeneration.get())
             assertNull(activeEngineId)
             awaitUi {
-                desktopLogStore.readRecent().any { "connect_blocked reason=engine_not_configured engine=SINGBOX" in it }
+                desktopLogStore.readRecent().any {
+                    "connect_blocked reason=engine_not_configured engine=SINGBOX run=$desktopConnectionRunId" in it
+                }
             }
         }
     }

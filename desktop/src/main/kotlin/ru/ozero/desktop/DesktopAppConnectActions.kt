@@ -123,11 +123,13 @@ internal fun desktopObservedHandoverPrompt(
 }
 
 private const val HANDOVER_ROUTE_CHANGED = "VPN изменился или его маршрут не удалось определить. Повторите подключение."
+internal const val OPERA_ATTEMPT_CHANGED = "Настройки Opera изменились во время подключения. Повторите подключение."
 
 private class DesktopSelection(
     val autoPriority: List<String>? = null,
     val resumed: Boolean = false,
     val retryGuard: DesktopEngineSwitch.RetryGuard? = null,
+    val operaGuard: OperaAttemptGuard? = null,
 )
 
 private fun handoverRouteChanged(autoPriority: List<String>?) = DesktopEngineStartOutcome.Failed(
@@ -183,6 +185,7 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
         // Do not treat a failed catalogue read as first use and silently replace the user's profiles.
         return@attempt failedBeforeStart(WARP_CATALOG_RECOVERY)
     }
+    val operaGuard = if (operaUsedByAttempt(engineId)) selection.operaGuard ?: captureOperaAttempt() else null
     val cancellation = engineSwitch.registerCancellation(engineId)
         ?: return@attempt CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
     val warpCancellation = AtomicBoolean(false).takeIf { engineId == DesktopEngineOption.WARP.name }
@@ -196,6 +199,9 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
         gfVpnStartInputs = gfVpnAttemptInputs()
         gfVpnStartOwner = cancellation
         gfVpnStartCancelling = false
+    }
+    if (operaGuard != null) {
+        synchronized(operaAttemptLock) { operaAttemptInputsByOwner[cancellation] = operaGuard.inputs }
     }
     onRegistered(cancellation)
     val resumed = selection.resumed
@@ -226,6 +232,7 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                     initialMetadataGeneration
                 }
                 connectProgress = progress
+                progressOwner.set(cancellation to progress)
                 val expectedPolicyEngineId = desktopPolicyEngineIdForAttempt(engineId)
                 progress.evidence.policyEngine(expectedPolicyEngineId)
                 val systemVpn = requiresDesktopSystemVpn(
@@ -406,10 +413,11 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                         isCancelled = { cancellation.isCancelled },
                         retryCancelledWithoutStart = { cancellation.cancelledStartupCleaned },
                         validateBeforeHandover = {
-                            if (engineId == DesktopEngineOption.GFVPN.name && gfVpnAttemptInputsChanged(cancellation)) {
-                                "Настройки gfVPN изменились. Повторите подключение."
-                            } else {
-                                karingStartupSetupFailure(engineId)
+                            when {
+                                operaGuard != null && operaAttemptChanged(operaGuard) -> OPERA_ATTEMPT_CHANGED
+                                engineId == DesktopEngineOption.GFVPN.name && gfVpnAttemptInputsChanged(cancellation) ->
+                                    "Настройки gfVPN изменились. Повторите подключение."
+                                else -> karingStartupSetupFailure(engineId)
                                     ?: expectedPolicyEngineId?.let { karingPolicySetupFailure(it) }
                             }
                         },
@@ -426,10 +434,13 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                         val start = if (cancellation.isCancelled) {
                             cancellation.confirmCancelledStartupCleanup()
                             null
+                        } else if (operaGuard != null && operaAttemptChanged(operaGuard)) {
+                            failedBeforeStart(OPERA_ATTEMPT_CHANGED)
                         } else {
                             progress.advance(DesktopConnectPhase.STARTING)
                             startIdleDesktopEngineAttempt(
                                 engineId, helperConsent, currentWarpProfile, cancellation, linuxHandoverIdentity,
+                                operaInputs = operaGuard?.inputs,
                             )
                         }
                         if (start != null && cancellation.isCancelled) cancelDesktopEngineOwner(engineId)
@@ -664,6 +675,9 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
             }
         }
     }.whenComplete { _, _ ->
+        progressOwner.get()?.takeIf { it.first === cancellation && it.second === progress }?.let {
+            progressOwner.compareAndSet(it, null)
+        }
         if (connectProgress === progress) connectProgress = null
         // Cancellation can happen before the coroutine starts. Release ownership on future completion.
         if (warpCancellation != null) warpFirstConnectCancellation.compareAndSet(warpCancellation, null)
@@ -673,12 +687,13 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
             gfVpnStartInputs = null
             gfVpnStartCancelling = false
         }
+        synchronized(operaAttemptLock) { operaAttemptInputsByOwner.remove(cancellation) }
         engineSwitch.releaseCancellation(cancellation)
     }.whenComplete { result, _ ->
         val failedOutcome = result as? DesktopEngineStartOutcome.Failed
         if (failedOutcome != null) {
             desktopObservedHandoverPrompt(engineId, failedOutcome, initialRoute.get(), autoPriority)?.let {
-                queueDesktopHandoverPrompt(cancellation, it)
+                queueDesktopHandoverPrompt(cancellation, it, selection.operaGuard ?: operaGuard)
             }
         }
     }
@@ -687,10 +702,12 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
 internal fun DesktopAppState.queueDesktopHandoverPrompt(
     owner: DesktopEngineSwitch.Cancellation,
     prompt: DesktopRouteConflictPrompt,
+    operaGuard: OperaAttemptGuard? = null,
 ) {
     SwingUtilities.invokeLater {
         engineSwitch.ifLatestAttempt(owner) {
             handoverRetryGuard = prompt to engineSwitch.retryGuard(owner, switchSessions)
+            handoverOperaGuard = operaGuard?.let { prompt to it }
             handoverPrompt = prompt
             handoverRetryError = null
             handoverRetryInProgress = false
@@ -719,6 +736,10 @@ private fun DesktopAppState.retryDesktopSelection(
     control: DesktopHandoverRetryControl?,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val guard = handoverRetryGuard?.takeIf { it.first == prompt }?.second
+    val operaGuard = handoverOperaGuard?.takeIf { it.first === prompt }?.second
+    if (operaGuard != null && operaUsedByAttempt(prompt.engineId) && operaAttemptChanged(operaGuard)) {
+        return failedBeforeStart(OPERA_ATTEMPT_CHANGED)
+    }
     val priority = prompt.remainingAutoPriority
     val mismatchedEngine = priority != null && priority.firstOrNull() != prompt.engineId
     if (autoConnectPending || desktopBackupRestoring || mismatchedEngine) {
@@ -726,21 +747,20 @@ private fun DesktopAppState.retryDesktopSelection(
     }
     if (priority == null) {
         val owner = AtomicReference<DesktopEngineSwitch.Cancellation?>()
-        control?.bind {
-            owner.get()?.let { token ->
-                engineSwitch.cancelAttempt(token) {
-                    cancelKaringHandover(token.engineId)
-                    cancelDesktopEngineOwner(token.engineId)
-                }
-            } == true
+        control?.let { retryControl ->
+            retryControl.bind {
+                owner.get()?.let { token ->
+                    cancelHandoverOwnedAttempt(token, prompt, retryControl)
+                } == true
+            }
         }
         return startRegisteredDesktopAttempt(
             prompt.engineId, confirmedRoute != null, confirmedRoute,
-            DesktopSelection(resumed = true, retryGuard = guard),
+            DesktopSelection(resumed = true, retryGuard = guard, operaGuard = operaGuard),
         ) { owner.set(it) }
     }
     homeFailureCleanupComplete = false
-    return startDesktopSelection(priority, null, prompt, confirmedRoute, guard) { attempt ->
+    return startDesktopSelection(priority, null, prompt, confirmedRoute, guard, operaGuard, control) { attempt ->
         control?.bind { autoConnectCoordinator.cancel(attempt) }
     }.thenApply { result ->
         when (result) {
@@ -752,6 +772,21 @@ private fun DesktopAppState.retryDesktopSelection(
             DesktopAutoConnectCoordinator.Result.AlreadyRunning -> DesktopEngineStartOutcome.Rejected
         }
     }
+}
+
+internal fun DesktopAppState.cancelHandoverOwnedAttempt(
+    owner: DesktopEngineSwitch.Cancellation,
+    prompt: DesktopRouteConflictPrompt,
+    control: DesktopHandoverRetryControl,
+): Boolean {
+    if (handoverPrompt !== prompt || handoverActiveControl !== control) return false
+    val progress = progressOwner.get()?.takeIf { it.first === owner && connectProgress === it.second }?.second
+    val cancelled = engineSwitch.cancelAttempt(owner) {
+        cancelKaringHandover(owner.engineId)
+        cancelDesktopEngineOwner(owner.engineId)
+    }
+    if (cancelled) progress?.requestCancellation()
+    return cancelled
 }
 
 internal val DesktopAppState.startDesktopEngine: (String) -> CompletableFuture<DesktopEngineStartOutcome> get() = {
@@ -922,7 +957,8 @@ private fun DesktopAppState.desktopConnectAction(
         recordDesktopEvent(
             DesktopLogStore.Level.WARN,
             desktopEngineLogLabel(manualEngineId),
-            "connect_blocked reason=engine_not_configured engine=$manualEngineId; $setupMessage",
+            "connect_blocked reason=engine_not_configured engine=$manualEngineId run=$desktopConnectionRunId; " +
+                setupMessage,
         )
         return@connectDesktopEngine
     }
@@ -932,7 +968,8 @@ private fun DesktopAppState.desktopConnectAction(
             recordDesktopEvent(
                 DesktopLogStore.Level.WARN,
                 desktopEngineLogLabel(manualEngineId),
-                "connect_blocked reason=unsupported_warp_routing engine=$manualEngineId; $failure",
+                "connect_blocked reason=unsupported_warp_routing engine=$manualEngineId run=$desktopConnectionRunId; " +
+                    failure,
             )
             return@connectDesktopEngine
         }
@@ -948,9 +985,14 @@ private fun DesktopAppState.startDesktopSelection(
     retryPrompt: DesktopRouteConflictPrompt? = null,
     confirmedRoute: DesktopVpnRouteOwner? = null,
     retryGuard: DesktopEngineSwitch.RetryGuard? = null,
+    retryOperaGuard: OperaAttemptGuard? = null,
+    retryControl: DesktopHandoverRetryControl? = null,
     onCoordinatorAttempt: (CompletableFuture<DesktopAutoConnectCoordinator.Result>) -> Unit = {},
 ): CompletableFuture<DesktopAutoConnectCoordinator.Result> {
-    val selection = DesktopSelection(priority.takeIf { manualEngineId == null }, retryPrompt != null, retryGuard)
+    val operaGuard = retryOperaGuard ?: captureOperaAttempt()
+    val selection = DesktopSelection(
+        priority.takeIf { manualEngineId == null }, retryPrompt != null, retryGuard, operaGuard,
+    )
     val owner = AtomicReference<DesktopEngineSwitch.Cancellation?>()
     autoConnectPending = true
     profileError = null
@@ -980,9 +1022,13 @@ private fun DesktopAppState.startDesktopSelection(
         },
         cancelEngine = { engineId ->
             owner.get()?.takeIf { it.engineId == engineId }?.let { token ->
-                engineSwitch.cancelAttempt(token) {
-                    cancelKaringHandover(engineId)
-                    cancelDesktopEngineOwner(engineId)
+                if (retryPrompt != null && retryControl != null) {
+                    cancelHandoverOwnedAttempt(token, retryPrompt, retryControl)
+                } else {
+                    engineSwitch.cancelAttempt(token) {
+                        cancelKaringHandover(engineId)
+                        cancelDesktopEngineOwner(engineId)
+                    }
                 }
             } == true
         },

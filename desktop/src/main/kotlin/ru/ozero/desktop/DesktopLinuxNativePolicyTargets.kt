@@ -49,6 +49,7 @@ internal fun DesktopAppState.startLinuxNativePolicy(
             requiredPolicyEngineIds(active), emptySet(), ipv6, consentHandover,
             warpSlot = if (active == "warp") warpSlot else selectedWarpProfile,
             handoverIdentity = handoverIdentity,
+            cancellation = cancellation,
         ).sortedBy { if (it.engineId == active) 0 else 1 }
     } catch (failure: Exception) {
         return failedBeforeStart(failure.message ?: "Не удалось подготовить правила маршрутизации.")

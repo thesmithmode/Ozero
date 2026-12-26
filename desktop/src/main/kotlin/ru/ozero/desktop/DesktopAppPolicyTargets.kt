@@ -23,14 +23,16 @@ import ru.ozero.desktop.vpn.routing.LinuxRouteHandoverIdentity
 import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
 
 /** Null address is Android's native auto-selection, not missing configuration. */
-internal fun DesktopAppState.operaPolicyInput(): OperaPolicyInput {
-    val preferences = userPreferences
+internal fun DesktopAppState.operaPolicyInput(): OperaPolicyInput =
+    operaPolicyInput(userPreferences.operaAttemptInputs())
+
+internal fun operaPolicyInput(preferences: OperaAttemptInputs): OperaPolicyInput {
     val config = org.json.JSONObject()
-        .put("region", preferences.operaRegion)
-        .put("selection", preferences.operaSelection)
-        .put("serverAddress", preferences.operaServerAddress)
+        .put("region", preferences.region)
+        .put("selection", preferences.selection)
+        .put("serverAddress", preferences.serverAddress)
         .toString()
-    val hosts = preferences.operaServerAddress?.let {
+    val hosts = preferences.serverAddress?.let {
         listOf(ru.ozero.desktop.engines.opera.OperaServerAddress.parse(it).ipv4)
     }.orEmpty()
     // In automatic mode the *running* pinned native process supplies the one
@@ -124,6 +126,7 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
     warpSlot: ru.ozero.desktop.settings.DesktopWarpProfileSlot? = selectedWarpProfile,
     nativePolicyGroupId: String? = null,
     handoverIdentity: LinuxRouteHandoverIdentity? = null,
+    cancellation: DesktopEngineSwitch.Cancellation? = null,
 ): List<PolicyTunTargetFactory> {
     val configured = configuredProxyEngineIds(warpSlot)
     val needed = DesktopPolicyEnginePlan.additionalTargetIds(
@@ -173,7 +176,7 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
             add(byeDpiChainPolicyFactory(selected, byeDpiSettings.runtimeConfig(), ipv6Enabled))
         }
         if ("opera" in needed) {
-            val opera = operaPolicyInput()
+            val opera = operaPolicyInput(operaInputsForOwner(cancellation) ?: userPreferences.operaAttemptInputs())
             add(
                 PolicyTunTargetFactory("opera") {
                     PolicyTunTargetProxy.startOwned(
@@ -253,6 +256,7 @@ internal fun DesktopAppState.connectPolicyProxyEngine(
             ipv6Enabled,
             consentHandover = consentHandover,
             handoverIdentity = handoverIdentity,
+            cancellation = cancellation,
         )
     } catch (failure: Throwable) {
         val closed = closeUnusedResources(resources)
@@ -329,6 +333,7 @@ internal fun DesktopAppState.startPolicyTargets(
             requiredPolicyEngineIds(activeEngineId),
             targets.map(PolicyTunTarget::engineId).toSet(),
             ipv6Enabled,
+            cancellation = cancellation,
         )
     } catch (failure: Throwable) {
         val cleaned = closeUnusedResources(targets)

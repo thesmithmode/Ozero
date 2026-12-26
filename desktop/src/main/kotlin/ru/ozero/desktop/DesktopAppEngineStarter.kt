@@ -235,6 +235,7 @@ internal fun DesktopAppState.startIdleDesktopEngineAttempt(
     warpProfileForAttempt: DesktopWarpProfileSlot?,
     cancellation: DesktopEngineSwitch.Cancellation?,
     handoverRoute: DesktopVpnRouteOwner? = null,
+    operaInputs: OperaAttemptInputs? = null,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val handoverFailure = if (consentHandover && requiresManualPolicyHandover(engineId, handoverRoute)) {
         "Правила маршрутизации изменились. Отключите конфликтующий VPN вручную и повторите подключение."
@@ -257,7 +258,9 @@ internal fun DesktopAppState.startIdleDesktopEngineAttempt(
             engineId, consentHandover, warpProfileForAttempt, cancellation, handoverIdentity,
         )
     }
-    return startSingleDesktopEngine(engineId, consentHandover, warpProfileForAttempt, cancellation, handoverRoute)
+    return startSingleDesktopEngine(
+        engineId, consentHandover, warpProfileForAttempt, cancellation, handoverRoute, operaInputs,
+    )
 }
 
 private fun DesktopAppState.startSingleDesktopEngine(
@@ -266,6 +269,7 @@ private fun DesktopAppState.startSingleDesktopEngine(
     warpProfileForAttempt: DesktopWarpProfileSlot?,
     cancellation: DesktopEngineSwitch.Cancellation?,
     handoverRoute: DesktopVpnRouteOwner?,
+    operaInputs: OperaAttemptInputs?,
 ): CompletableFuture<DesktopEngineStartOutcome> = when (engineId) {
     DesktopEngineOption.URNETWORK.name -> startUrnetworkEngine(consentHandover, cancellation)
     DesktopEngineOption.WARP.name ->
@@ -297,14 +301,15 @@ private fun DesktopAppState.startSingleDesktopEngine(
     DesktopEngineOption.SINGBOX.name -> startConfiguredSingbox(consentHandover, handoverRoute, cancellation)
     DesktopEngineOption.FPTN.name -> startFptnEngine(consentHandover, cancellation)
     DesktopEngineOption.OPERA.name -> {
-        val opera = operaPolicyInput()
+        val inputs = operaInputs ?: userPreferences.operaAttemptInputs()
+        val opera = operaPolicyInput(inputs)
         connectProxyEngine(
             DesktopProxyEngineFactory.OPERA_ID,
             opera.configJson,
             opera.upstreamHosts,
-            userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+            inputs.bypassLan,
             consentHandover,
-            userPreferences.ipv6Enabled,
+            inputs.ipv6Enabled,
             handoverIdentity = handoverRoute?.let(::desktopLinuxHandoverIdentity),
             cancellation = cancellation,
         )
@@ -617,6 +622,7 @@ private fun DesktopAppState.startConfiguredByeDpiChain(
             userPreferences.ipv6Enabled,
             consentHandover = consentHandover,
             handoverIdentity = handoverRoute?.let(::desktopLinuxHandoverIdentity),
+            cancellation = cancellation,
         )
     }.getOrElse {
         return failedBeforeStart(it.message ?: "Правила требуют недоступный target.")

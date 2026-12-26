@@ -569,14 +569,7 @@ private fun DesktopAppState.AppSettingsOpera(modifier: Modifier) {
             val updated = userPreferences.copy(engineAutoPriority = priority)
             savePreferenceChange(updated, "Не удалось сохранить Auto-приоритет Opera.")
         },
-        onSave = { region, selection, address ->
-            val updatedPreferences = userPreferences.copy(
-                operaRegion = region,
-                operaSelection = selection,
-                operaServerAddress = address,
-            )
-            savePreferenceChange(updatedPreferences, "Не удалось сохранить настройки Opera Proxy.")
-        },
+        onSave = { region, selection, address -> saveOperaSettings(region, selection, address) },
     )
 }
 

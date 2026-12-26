@@ -33,7 +33,10 @@ internal fun DesktopAppState.HandoverPromptDialog() {
         val attempt = remember(prompt) { HandoverDialogAttempt() }
         val automatic = canAutomaticallyHandover(prompt)
         fun dismiss() {
-            if (handoverPrompt === prompt && !handoverRetryInProgress) handoverPrompt = null
+            if (handoverPrompt === prompt && !handoverRetryInProgress) {
+                handoverPrompt = null
+                handoverOperaGuard = null
+            }
         }
         AlertDialog(
             onDismissRequest = ::dismiss,
@@ -83,6 +86,7 @@ private fun DesktopAppState.retryHandoverPrompt(
     handoverRetryError = null
     val control = DesktopHandoverRetryControl()
     attempt.control = control
+    handoverActiveControl = control
     attempt.cancelRequested = false
     // Consent requires both the action shown and the current policy to authorize handover.
     val retry = safeHandoverRetry {
@@ -94,11 +98,15 @@ private fun DesktopAppState.retryHandoverPrompt(
     }
     retry.whenComplete { result, failure ->
         SwingUtilities.invokeLater {
+            if (handoverActiveControl === control) handoverActiveControl = null
             if (handoverPrompt !== prompt || attempt.control !== control) return@invokeLater
             attempt.gate.finish()
             attempt.control = null
             handoverRetryInProgress = false
-            if (result == DesktopEngineStartOutcome.Started) handoverPrompt = null
+            if (result == DesktopEngineStartOutcome.Started) {
+                handoverPrompt = null
+                handoverOperaGuard = null
+            }
             handoverRetryError = engineStartError(
                 result,
                 failure,

@@ -438,7 +438,8 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
             val proofComplete = related.any { "subject=https " in it } &&
                 related.any { "subject=restore " in it }
             val terminal = related.any { "connect phase=" in it && "outcome=$expected" in it }
-            identified && proofComplete && terminal
+            val cancellationRecorded = expected != "cancelled" || related.any { "outcome=cancel_requested" in it }
+            identified && proofComplete && terminal && cancellationRecorded
         }
         val related = log.readRecent().filter { "attempt=$attempt " in it && "run=$run " in it }
         if (expected == "completed") {
