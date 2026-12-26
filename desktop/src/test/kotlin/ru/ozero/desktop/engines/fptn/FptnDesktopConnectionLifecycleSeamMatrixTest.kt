@@ -274,6 +274,51 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
     }
 
     @Test
+    fun `restart after unexpected exit owns a fresh runner and leases`() {
+        val first = FakeRunnerFixture()
+        val second = FakeRunnerFixture()
+        val starts = AtomicInteger()
+        val connection = FptnDesktopConnection.forTesting(
+            tunInterfaceExists = { true },
+            runnerStarter = { _, _, _, _, _ ->
+                when (starts.getAndIncrement()) {
+                    0 -> first.session
+                    1 -> second.session
+                    else -> error("unexpected FPTN start")
+                }
+            },
+        )
+        try {
+            assertEquals(
+                FptnDesktopConnection.StartAttemptResult.ACTIVE,
+                connection.connectAsync(token, server, "example.org").get(2, TimeUnit.SECONDS),
+            )
+            first.process.exit(17)
+            awaitState(connection, DesktopVpnController.State.STOPPED)
+            assertEquals(1, first.routeCloseCount.get())
+            assertEquals(1, first.tunCloseCount.get())
+            assertFalse(Files.exists(first.workspace))
+
+            assertEquals(
+                FptnDesktopConnection.StartAttemptResult.ACTIVE,
+                connection.connectAsync(token, server, "example.org").get(2, TimeUnit.SECONDS),
+            )
+            assertEquals(2, starts.get())
+            assertTrue(second.process.isAlive)
+            assertEquals(0, second.routeCloseCount.get())
+            assertEquals(0, second.tunCloseCount.get())
+            assertTrue(connection.disconnectAndWait())
+            assertEquals(1, first.routeCloseCount.get())
+            assertEquals(1, first.tunCloseCount.get())
+            assertEquals(1, second.routeCloseCount.get())
+            assertEquals(1, second.tunCloseCount.get())
+            assertFalse(Files.exists(second.workspace))
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
     fun `egress remains hidden until the process observer is installed and vanishes on interface loss`() {
         val fixture = FakeRunnerFixture(includeEgressTarget = true)
         val connection = connection(fixture)
