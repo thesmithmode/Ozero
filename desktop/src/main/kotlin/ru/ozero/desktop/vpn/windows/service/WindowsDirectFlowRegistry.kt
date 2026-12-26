@@ -6,7 +6,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Retains failed flow cleanup and revokes admission before any route or WFP teardown. */
 internal class WindowsDirectFlowRegistry(
     private val openPipe: (WindowsPipeCaller, UUID) -> WindowsPacketPipeSession,
-    private val openSocket: (String, Int, WindowsDirectTransport) -> WindowsDirectDuplexSocket = WindowsDirectSocket::open,
+    private val openSocket: (String, Int, WindowsDirectTransport) -> WindowsDirectDuplexSocket =
+        WindowsDirectSocket::open,
     private val permit: () -> WindowsDirectPermit = { WindowsDirectWfpPermit() },
 ) {
     private class Entry(val caller: WindowsPipeCaller, val routeId: UUID, val id: UUID) {
@@ -126,7 +127,11 @@ internal fun closeWindowsDirectFlows(close: List<() -> Unit>) {
         try {
             action()
         } catch (error: Throwable) {
-            if (failure == null) failure = error else if (failure !== error) failure?.addSuppressed(error)
+            if (failure == null) {
+                failure = error
+            } else if (failure !== error) {
+                failure?.addSuppressed(error)
+            }
         }
     }
     failure?.let { throw it }

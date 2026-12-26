@@ -562,11 +562,13 @@ internal object WindowsNetworkBrokerProtocol {
     }
 
     private fun validateDirectRequest(request: Request.StartDirect) {
-        require(request.leaseId != request.classifierId && request.flowId != request.leaseId &&
-            request.flowId != request.classifierId
+        require(
+            request.leaseId != request.classifierId && request.flowId != request.leaseId &&
+                request.flowId != request.classifierId,
         ) { "Direct identities must be distinct" }
-        require(request.identity.uiPort in 1..65_535 && request.identity.classifierPort in 1..65_535 &&
-            request.destination.port in 1..65_535
+        require(
+            request.identity.uiPort in 1..65_535 && request.identity.classifierPort in 1..65_535 &&
+                request.destination.port in 1..65_535,
         ) { "Direct socket port is invalid" }
         require(
             if (request.destination.transport == WindowsDirectTransport.UDP) {
@@ -576,7 +578,9 @@ internal object WindowsNetworkBrokerProtocol {
             },
         ) { "Direct datagram identity is invalid" }
         val destination = RouteInputs.ip(request.destination.address)
-        require(destination.literal == request.destination.address) { "Direct destination is not a canonical IP literal" }
+        require(destination.literal == request.destination.address) {
+            "Direct destination is not a canonical IP literal"
+        }
     }
 
     private fun writeStrings(out: DataOutputStream, values: List<String>) {

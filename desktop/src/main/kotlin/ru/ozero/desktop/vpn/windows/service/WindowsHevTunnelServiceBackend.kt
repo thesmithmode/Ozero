@@ -43,7 +43,7 @@ internal class WindowsHevTunnelServiceBackend(
 ) : WindowsHevTunnelBackend {
     private val classifierSecurity = WindowsClassifierRuntimeSecurity(
         environment, ::requireSecureDirectory,
-    ) { executable, directory, message, args -> runIcacls(executable, directory, message, *args) }
+    ) { executable, directory, message, args -> runIcacls(executable, directory, message, args.toList()) }
 
     /** Stages only the pinned Wintun DLL in the same protected, recoverable service runtime root. */
     internal fun stagePacketWintun(
@@ -306,21 +306,18 @@ internal class WindowsHevTunnelServiceBackend(
         requireSecureDirectory(directory)
         val systemRoot = environment("SystemRoot") ?: throw IOException("SystemRoot is unavailable.")
         val icacls = Path.of(systemRoot, "System32", "icacls.exe")
-        runIcacls(icacls, directory, "Could not reset HEV service runtime ACL", "/reset")
+        runIcacls(icacls, directory, "Could not reset HEV service runtime ACL", listOf("/reset"))
         runIcacls(
             icacls,
             directory,
             "Could not protect HEV service runtime ACL",
-            "/inheritance:r",
-            "/grant:r",
-            "*S-1-5-18:(OI)(CI)F",
-            "*S-1-5-32-544:(OI)(CI)F",
+            listOf("/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"),
         )
-        runIcacls(icacls, directory, "HEV service runtime ACL verification failed", "/verify")
+        runIcacls(icacls, directory, "HEV service runtime ACL verification failed", listOf("/verify"))
     }
 
-    private fun runIcacls(icacls: Path, directory: Path, failureMessage: String, vararg arguments: String) {
-        val result = executeAcl(listOf(icacls.toString(), directory.toAbsolutePath().toString(), *arguments))
+    private fun runIcacls(icacls: Path, directory: Path, failureMessage: String, arguments: List<String>) {
+        val result = executeAcl(listOf(icacls.toString(), directory.toAbsolutePath().toString()) + arguments)
         check(result.completed && result.terminated && result.exitCode == 0) {
             when {
                 !result.terminated -> "$failureMessage: process remained alive after forced termination"

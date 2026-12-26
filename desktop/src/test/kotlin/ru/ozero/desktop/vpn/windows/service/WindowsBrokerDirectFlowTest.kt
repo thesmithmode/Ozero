@@ -32,7 +32,10 @@ class WindowsBrokerDirectFlowTest {
         assertThrows(IOException::class.java) { flow.close() }
         assertEquals(listOf("data-cancel", "data-release"), events)
         flow.close()
-        assertEquals(listOf("data-cancel", "data-release", "data-cancel", "data-release", "stop", "control-close"), events)
+        assertEquals(
+            listOf("data-cancel", "data-release", "data-cancel", "data-release", "stop", "control-close"),
+            events,
+        )
     }
 
     @Test

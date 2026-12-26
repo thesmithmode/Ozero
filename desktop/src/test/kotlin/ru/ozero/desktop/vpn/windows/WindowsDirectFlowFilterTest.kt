@@ -22,22 +22,26 @@ class WindowsDirectFlowFilterTest {
                 filter.conditions.map { it.fieldKey.toString() }.toSet(),
             )
             assertEquals(
-                1234L, filter.conditions.single {
+                1234L,
+                filter.conditions.single {
                     it.fieldKey.toString() == "4cd62a49-59c3-4969-b7f3-bda5d32890a4"
                 }.value.pointer!!.getLong(0),
             )
             assertEquals(
-                50_000, filter.conditions.single {
+                50_000,
+                filter.conditions.single {
                     it.fieldKey.toString() == "0c1ba1af-5765-453f-af22-a8f791ac775b"
                 }.value.uint16.toInt() and 0xffff,
             )
             assertEquals(
-                port, filter.conditions.single {
+                port,
+                filter.conditions.single {
                     it.fieldKey.toString() == "c35a604d-d22b-4e1a-91b4-68f674ee674b"
                 }.value.uint16.toInt() and 0xffff,
             )
             assertEquals(
-                protocol, filter.conditions.single {
+                protocol,
+                filter.conditions.single {
                     it.fieldKey.toString() == "3971ef2b-623e-4f9a-8cb1-6e79b806b9a7"
                 }.value.uint8.toInt() and 0xff,
             )
@@ -67,7 +71,8 @@ class WindowsDirectFlowFilterTest {
         assertEquals("e1735bde-013f-4655-b351-a49e15762df0", filter.layer.toString())
         assertEquals(6, filter.conditions.size)
         assertEquals(
-            1234L, filter.conditions.single {
+            1234L,
+            filter.conditions.single {
                 it.fieldKey.toString() == "4cd62a49-59c3-4969-b7f3-bda5d32890a4"
             }.value.pointer!!.getLong(0),
         )

@@ -252,7 +252,11 @@ internal class SingboxPolicyTunRunner(
             // unsuccessful classifier start, retaining the owner if any step fails.
             failStartup("URnetwork egress startup failed.", rejected.cause)
         } catch (failure: Exception) {
-            val pendingCleanup = if (preparingDirect) null else (failure as? RouteConfigurationException)?.pendingCleanup
+            val pendingCleanup = if (preparingDirect) {
+                null
+            } else {
+                (failure as? RouteConfigurationException)?.pendingCleanup
+            }
             if (pendingCleanup != null) routeLease = pendingCleanup
             val routeFailure = routeLease != null
             val message = if (routeFailure) {
@@ -301,7 +305,9 @@ internal class SingboxPolicyTunRunner(
         try {
             windowsPolicyHev?.releaseDirect()
         } catch (failure: Exception) {
-            return@withLock failedState("The protected classifier runtime could not be released; retry cleanup.", failure)
+            return@withLock failedState(
+                "The protected classifier runtime could not be released; retry cleanup.", failure,
+            )
         }
         try {
             deviceLease?.close()

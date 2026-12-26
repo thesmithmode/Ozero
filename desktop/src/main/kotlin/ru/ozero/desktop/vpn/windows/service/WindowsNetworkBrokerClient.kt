@@ -634,7 +634,9 @@ class WindowsNetworkBrokerClient internal constructor(
         }
 
         fun verify(kind: WindowsVerifiedLeaseKind, expectedInterfaceName: String): String {
-            check(verificationInFlight.compareAndSet(false, true)) { "Windows lease verification is already in progress" }
+            check(verificationInFlight.compareAndSet(false, true)) {
+                "Windows lease verification is already in progress"
+            }
             val pipe = connection
             val result = CompletableFuture<String>()
             try {

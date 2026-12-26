@@ -280,7 +280,9 @@ internal object WindowsNetworkServiceHost {
                         .state(authenticatedCaller, request.leaseId).wireCode
                 }
                 is WindowsNetworkBrokerProtocol.Request.RegisterClassifier ->
-                    checkNotNull(leases.directOperations).register(authenticatedCaller, request.leaseId, request.processId)
+                    checkNotNull(leases.directOperations).register(
+                        authenticatedCaller, request.leaseId, request.processId,
+                    )
                 is WindowsNetworkBrokerProtocol.Request.StopClassifier ->
                     checkNotNull(leases.directOperations).stopClassifier(authenticatedCaller, request.leaseId)
                 is WindowsNetworkBrokerProtocol.Request.StartDirect ->

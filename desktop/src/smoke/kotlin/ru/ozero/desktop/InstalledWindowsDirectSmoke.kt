@@ -74,7 +74,9 @@ internal object InstalledWindowsDirectSmoke {
                 "Windows Direct runtime cleanup is incomplete"
             }
             target.close()
-            check(DesktopWindowsPackageSmoke.routeSnapshot(prefixes) == before) { "Windows Direct routes were not restored" }
+            check(DesktopWindowsPackageSmoke.routeSnapshot(prefixes) == before) {
+                "Windows Direct routes were not restored"
+            }
         }
         result.exceptionOrNull()?.let { failure ->
             stopped.exceptionOrNull()?.let(failure::addSuppressed)

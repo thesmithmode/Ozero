@@ -23,10 +23,13 @@ internal class WindowsDirectFlow(
     private val finished = CompletableFuture<Unit>()
     private val startupFinished = CountDownLatch(1)
     private val closeLock = Any()
+
     @Volatile private var deadline: ScheduledFuture<*>? = null
 
     @Volatile private var socket: WindowsDirectDuplexSocket? = null
+
     @Volatile private var lease: AutoCloseable? = null
+
     @Volatile private var pump: WindowsDirectFlowPump? = null
     private var closed = false
 

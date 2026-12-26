@@ -17,7 +17,9 @@ internal interface WindowsDirectClientFlow : AutoCloseable {
 internal class WindowsDirectBroker(
     private val routeId: UUID,
     private val classifier: WindowsBrokerClassifierLease,
-    private val openData: (UUID) -> WindowsPacketClientChannel = { WindowsNetworkBrokerClient.PipeConnection.openDirect(it) },
+    private val openData: (UUID) -> WindowsPacketClientChannel = {
+        WindowsNetworkBrokerClient.PipeConnection.openDirect(it)
+    },
 ) {
     fun open(
         identity: WindowsNetworkBrokerProtocol.DirectIdentity,
@@ -139,6 +141,14 @@ private fun boundedDirectRequest(pipe: WindowsBrokerPipe, request: WindowsNetwor
         runCatching { (pipe as? WindowsAbortableBrokerPipe)?.abort() }.onFailure(failure::addSuppressed)
         throw IllegalStateException("Direct broker request failed", failure)
     }
+    verifyDirectResponse(pipe, request, response)
+}
+
+private fun verifyDirectResponse(
+    pipe: WindowsBrokerPipe,
+    request: WindowsNetworkBrokerProtocol.Request,
+    response: WindowsNetworkBrokerProtocol.Response,
+) {
     if (response.requestId != request.requestId) {
         val failure = IllegalStateException("Direct broker response identity is invalid")
         runCatching { (pipe as? WindowsAbortableBrokerPipe)?.abort() }.onFailure(failure::addSuppressed)

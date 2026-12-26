@@ -6,6 +6,7 @@ import java.util.concurrent.CompletionStage
 /** Selects a service-protected image before starting; a running child is never replaced. */
 internal class WindowsSelectablePolicyProcess(initialExecutable: Path) : PolicyTunProcess {
     private val defaultExecutable = initialExecutable
+
     @Volatile private var delegate: PolicyTunProcess = create(initialExecutable)
 
     @Synchronized
