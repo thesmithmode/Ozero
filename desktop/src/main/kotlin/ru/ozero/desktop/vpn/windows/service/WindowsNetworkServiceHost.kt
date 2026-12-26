@@ -177,6 +177,7 @@ internal object WindowsServiceHandlerRegistration {
 internal object WindowsNetworkServiceHost {
     private const val SERVICE_NAME = "OzeroNetworkBroker"
     private const val PIPE_NAME = "\\\\.\\pipe\\OzeroNetworkBroker"
+    private const val PACKET_PIPE_NAME = "\\\\.\\pipe\\OzeroNetworkPacket"
     private const val SERVICE_STOPPED = 1
     private const val SERVICE_START_PENDING = 2
     private const val SERVICE_RUNNING = 4
@@ -401,28 +402,8 @@ internal object WindowsNetworkServiceHost {
         private val activePipe: Pointer? get() = activePipeGuard.current
         private val pipeIo: WindowsNetworkServicePipeIo = pipeIoOverride ?: object : WindowsNetworkServicePipeIo {
             override fun activeConsoleCaller() = this@WinApi.activeConsoleCaller()
-            override fun createPipeForCaller(caller: WindowsPipeCaller): Pointer {
-                val descriptorOut = Memory(Native.POINTER_SIZE.toLong())
-                val pipeSddl = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;${caller.userSid})"
-                val sddl = Memory((pipeSddl.length + 1L) * Native.WCHAR_SIZE)
-                sddl.setWideString(0, pipeSddl)
-                check(
-                    nativeCalls.advapiInt(
-                        "ConvertStringSecurityDescriptorToSecurityDescriptorW",
-                        arrayOf(sddl, 1, descriptorOut, Pointer.NULL),
-                    ) != 0
-                ) {
-                    "Could not create the local interactive pipe security descriptor"
-                }
-                val descriptor = descriptorOut.getPointer(0)
-                val layout = WindowsProcessLayout(Native.POINTER_SIZE)
-                val attributes = Memory(layout.securitySize)
-                attributes.clear()
-                attributes.setInt(0, attributes.size().toInt())
-                attributes.setPointer(layout.descriptorOffset, descriptor)
-                attributes.setInt(layout.inheritOffset, 0)
-                return createPipe(descriptor, attributes)
-            }
+            override fun createPipeForCaller(caller: WindowsPipeCaller): Pointer =
+                createNamedPipeForCaller(caller, PIPE_NAME)
             override fun awaitClient(pipe: Pointer) = awaitPipeClient(pipe)
             override fun clientProcessId(pipe: Pointer) = namedPipeClientProcessId(pipe)
             override fun authenticate(pipe: Pointer, caller: WindowsPipeCaller, pid: Int) =
@@ -570,12 +551,12 @@ internal object WindowsNetworkServiceHost {
         }
 
         /** Creates the endpoint and releases its temporary security descriptor on every outcome. */
-        internal fun createPipe(descriptor: Pointer, attributes: Memory): Pointer {
+        internal fun createPipe(descriptor: Pointer, attributes: Memory, pipeName: String = PIPE_NAME): Pointer {
             val pipe = try {
                 nativeCalls.kernelPointer(
                     "CreateNamedPipeW",
                     arrayOf(
-                        WString(PIPE_NAME), PIPE_ACCESS_DUPLEX, PIPE_REJECT_REMOTE_CLIENTS or PIPE_NOWAIT,
+                        WString(pipeName), PIPE_ACCESS_DUPLEX, PIPE_REJECT_REMOTE_CLIENTS or PIPE_NOWAIT,
                         1, WindowsNetworkBrokerProtocol.MAX_FRAME_BYTES + 4,
                         WindowsNetworkBrokerProtocol.MAX_FRAME_BYTES + 4, 0, attributes,
                     ),
@@ -585,6 +566,110 @@ internal object WindowsNetworkServiceHost {
             }
             check(pipe != null && Pointer.nativeValue(pipe) != -1L) { "Could not create the local broker pipe" }
             return pipe
+        }
+
+        private fun createNamedPipeForCaller(caller: WindowsPipeCaller, pipeName: String): Pointer {
+            caller.requireInteractiveLocal()
+            require(pipeName == PIPE_NAME || pipeName == PACKET_PIPE_NAME) { "Unsupported service pipe" }
+            val descriptorOut = Memory(Native.POINTER_SIZE.toLong())
+            val pipeSddl = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;${caller.userSid})"
+            val sddl = Memory((pipeSddl.length + 1L) * Native.WCHAR_SIZE)
+            sddl.setWideString(0, pipeSddl)
+            check(
+                nativeCalls.advapiInt(
+                    "ConvertStringSecurityDescriptorToSecurityDescriptorW",
+                    arrayOf(sddl, 1, descriptorOut, Pointer.NULL),
+                ) != 0
+            ) { "Could not create the local interactive pipe security descriptor" }
+            val descriptor = descriptorOut.getPointer(0)
+            val layout = WindowsProcessLayout(Native.POINTER_SIZE)
+            val attributes = Memory(layout.securitySize)
+            attributes.clear()
+            attributes.setInt(0, attributes.size().toInt())
+            attributes.setPointer(layout.descriptorOffset, descriptor)
+            attributes.setInt(layout.inheritOffset, 0)
+            return createPipe(descriptor, attributes, pipeName)
+        }
+
+        internal fun openPacketPipe(caller: WindowsPipeCaller): WindowsPacketPipeSession =
+            PacketPipeSession(caller, createNamedPipeForCaller(caller, PACKET_PIPE_NAME))
+
+        private inner class PacketPipeSession(
+            private val expected: WindowsPipeCaller,
+            private val pipe: Pointer,
+        ) : WindowsPacketPipeSession {
+            private var aborted = false
+            private var closed = false
+            private val input = DataInputStream(pipeInputStream(pipe))
+            private val output = DataOutputStream(pipeOutputStream(pipe))
+
+            override val channel = object : WindowsPacketChannel {
+                override val input = this@PacketPipeSession.input
+                override val output = this@PacketPipeSession.output
+                override fun close() = abort()
+            }
+
+            override fun accept(cancelled: () -> Boolean): Boolean {
+                while (!cancelled() && !stopRequested.get()) {
+                    if (nativeCalls.kernelInt("ConnectNamedPipe", arrayOf(pipe, Pointer.NULL)) != 0) return true
+                    when (nativeCalls.lastError()) {
+                        ERROR_PIPE_CONNECTED -> return true
+                        ERROR_PIPE_LISTENING -> Thread.sleep(25)
+                        else -> return false
+                    }
+                }
+                return false
+            }
+
+            override fun readLeaseId(cancelled: () -> Boolean): java.util.UUID? {
+                val started = System.nanoTime()
+                val available = Memory(4)
+                while (!cancelled() && !stopRequested.get()) {
+                    available.clear()
+                    if (nativeCalls.kernelInt(
+                            "PeekNamedPipe", arrayOf(pipe, Pointer.NULL, 0, Pointer.NULL, available, Pointer.NULL),
+                        ) == 0
+                    ) return null
+                    if (available.getInt(0) >= 16) {
+                        val mode = Memory(4).also { it.setInt(0, PIPE_WAIT) }
+                        check(nativeCalls.kernelInt("SetNamedPipeHandleState", arrayOf(pipe, mode, null, null)) != 0) {
+                            "Could not set packet pipe blocking mode"
+                        }
+                        return java.util.UUID(input.readLong(), input.readLong())
+                    }
+                    if (System.nanoTime() - started >= java.util.concurrent.TimeUnit.SECONDS.toNanos(5)) return null
+                    Thread.sleep(10)
+                }
+                return null
+            }
+
+            override fun authenticate(): WindowsPipeCaller {
+                val pid = namedPipeClientProcessId(pipe)
+                require(pid == expected.processId) { "Packet pipe process does not own the control lease" }
+                return authenticateCaller(pipe, expected, pid)
+            }
+
+            @Synchronized
+            override fun abort() {
+                if (aborted || closed) return
+                val cancelled = nativeCalls.kernelInt("CancelIoEx", arrayOf(pipe, Pointer.NULL)) != 0
+                val cancelError = if (cancelled) 0 else nativeCalls.lastError()
+                check(cancelled || cancelError == 1168) { "Could not cancel packet pipe I/O" }
+                val disconnected = nativeCalls.kernelInt("DisconnectNamedPipe", arrayOf(pipe)) != 0
+                val disconnectError = if (disconnected) 0 else nativeCalls.lastError()
+                check(disconnected || disconnectError in setOf(ERROR_PIPE_NOT_CONNECTED, ERROR_NO_DATA, ERROR_BROKEN_PIPE)) {
+                    "Could not disconnect packet pipe"
+                }
+                aborted = true
+            }
+
+            @Synchronized
+            override fun close() {
+                if (closed) return
+                abort()
+                check(nativeCalls.kernelInt("CloseHandle", arrayOf(pipe)) != 0) { "Could not close packet pipe" }
+                closed = true
+            }
         }
 
         internal fun serveOnePipe(leases: WindowsNetworkBrokerOperations, journal: WindowsNetworkServiceJournal) {
