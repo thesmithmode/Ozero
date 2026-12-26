@@ -99,7 +99,7 @@ internal class DesktopPolicyRuntime(
 
     val currentPolicySession: PolicySession? get() = synchronized(lock) { policySession }
 
-    val ownsVerifiedEvidence: PolicyEvidenceCheck = { session, expected, result ->
+    val ownsVerifiedEvidence: EvidenceCheck = { session, expected, result ->
         synchronized(lock) {
             val sameOwner = policySession === session && policyEvidenceMatches(session, expected, result, engineId)
             val ready = verified && !operationPending && !disconnecting && !shutdown.closed
@@ -634,8 +634,7 @@ private fun policyEvidenceMatches(
     return session.engineId == expected && engineId == expected && session.probeResult === result
 }
 
-internal typealias PolicyEvidenceCheck =
-    (DesktopPolicyRuntime.PolicySession?, String?, LinuxPolicyProbeResult?) -> Boolean
+internal typealias EvidenceCheck = (DesktopPolicyRuntime.PolicySession?, String?, LinuxPolicyProbeResult?) -> Boolean
 
 private typealias PolicyStartOutcome = CompletableFuture<DesktopProxyConnection.StartOutcome>
 
