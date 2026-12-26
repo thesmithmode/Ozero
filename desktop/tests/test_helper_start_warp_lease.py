@@ -225,6 +225,59 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
             self.assertEqual([mock.call(timeout=helper.AWG_STOP_TIMEOUT_SECONDS)] * 2, process.wait.call_args_list)
             remove.assert_called_once_with(self.lease_id)
 
+    def test_idle_egress_revalidates_tun_and_child_after_keepalive_reset(self):
+        request = warp_request(egress_only=True)
+        name = request["interfaceName"]
+        peer = helper.base64.b64encode(bytes(range(32))).decode("ascii")
+        request["profile"] += f"[Peer]\nPublicKey = {peer}\nPersistentKeepalive = 0\n"
+        check_tun = helper.ensure_tun_interface
+        for change, message in (("exit", "process exited"), ("replace", "link identity changed"),
+                                ("address", "addresses do not match"), ("mtu", "interface is not ready"),
+                                ("cancel", "startup was cancelled")):
+            process = mock.Mock(pid=4242)
+            cancelled = threading.Event()
+            link = {"flags": ["UP"], "mtu": 1280, "linkinfo": {"info_kind": "tun"}}
+            addresses = [{"local": "10.64.0.2"}]
+
+            def reset(interface, key, seconds):
+                self.assertEqual((name, peer), (interface, key))
+                if seconds == 0:
+                    if change == "exit":
+                        process.poll.return_value = 1
+                    elif change == "replace":
+                        link_index.return_value = 43
+                    elif change == "address":
+                        addresses.clear()
+                    elif change == "mtu":
+                        link["mtu"] = 1400
+
+            def query(arguments):
+                if arguments == ["-d", "link", "show", "dev", name]:
+                    return [link]
+                self.assertEqual(["address", "show", "dev", name], arguments)
+                if change == "cancel":
+                    cancelled.set()
+                return [{"addr_info": addresses}]
+
+            with (
+                self.subTest(change=change),
+                self.prepared_start(request, process, cleanup=helper.cleanup_warp_state) as (writes, _),
+                mock.patch.object(helper, "validate_route_network_state"),
+                mock.patch.object(helper, "set_egress_handshake_interval", side_effect=reset) as interval,
+                mock.patch.object(helper, "ensure_tun_interface", check_tun),
+                mock.patch.object(helper.socket, "if_nametoindex", return_value=42) as link_index,
+                mock.patch.object(helper, "query_ip_json", side_effect=query),
+                mock.patch.object(helper, "terminate_owned_process"),
+                mock.patch.object(helper, "remove_awg_socket"),
+                mock.patch.object(helper, "remove_state") as remove,
+            ):
+                with self.assertRaisesRegex(helper.HelperError, message):
+                    helper.start_warp_lease(self.lease_id, 1000, 1000, request, cancelled)
+                self.assertEqual([mock.call(name, peer, 25), mock.call(name, peer, 0)], interval.call_args_list)
+                self.assertNotIn("active", [state["phase"] for state in writes])
+                process.wait.assert_called_once_with(timeout=helper.AWG_STOP_TIMEOUT_SECONDS)
+                remove.assert_called_once_with(self.lease_id)
+
     def test_cancellation_during_route_or_handshake_never_publishes_active_session(self):
         apply_routes = helper.apply_warp_routes
         for stage in ("route", "handshake"):
@@ -333,6 +386,7 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
 
     def prepared_start(self, request, process, cleanup=None):
         stack = contextlib.ExitStack()
+        process.poll.return_value = None
         directory = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         (directory / "resolv.conf").write_text("nameserver 127.0.0.53\n")
         (directory / "nsswitch.conf").write_text("hosts: files dns\n")
@@ -374,6 +428,7 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
         stack.enter_context(mock.patch.object(helper, "configure_awg"))
         stack.enter_context(mock.patch.object(helper, "run_ip"))
         stack.enter_context(mock.patch.object(helper, "active_interface", return_value=True))
+        stack.enter_context(mock.patch.object(helper, "ensure_tun_interface"))
         stack.enter_context(mock.patch.object(helper, "apply_warp_routes"))
         stack.enter_context(mock.patch.object(helper, "apply_warp_dns"))
         stack.enter_context(mock.patch.object(helper, "verify_warp_handshake"))

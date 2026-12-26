@@ -193,9 +193,14 @@ def has_warp_peer_handshake(interface_name, expected_peer=None, not_before=0):
         or len(result.stderr) > MAX_PROC_OUTPUT_BYTES
     ):
         return False
-    for line in result.stdout.decode("utf-8", "replace").splitlines():
+    lines = result.stdout.decode("utf-8", "replace").splitlines()
+    # A validated WARP profile has exactly one peer. A second peer means the
+    # runtime no longer matches the configuration whose handshake we need.
+    if expected_peer is not None and len(lines) != 1:
+        return False
+    for line in lines:
         fields = line.split()
-        if len(fields) != 2:
+        if len(fields) != 2 or not re.fullmatch(r"[0-9]{1,20}", fields[1]):
             continue
         try:
             peer_key = base64.b64decode(fields[0], validate=True)
@@ -272,6 +277,10 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
     def check_cancelled():
         if STOP_REQUESTED or (cancel_event is not None and cancel_event.is_set()):
             raise HelperError("WARP startup was cancelled")
+
+    def require_original_link():
+        if not tunnel_link_matches(interface_name, state["linkIndex"]):
+            raise HelperError("The tunnel link identity changed")
 
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A WARP lease with this ID already exists")
@@ -365,8 +374,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
 
         if not plan["egressOnly"]:
             state["dnsBackend"] = warp_dns_backend()
-            if not tunnel_link_matches(interface_name, state.get("linkIndex")):
-                raise HelperError("The tunnel link identity changed")
+            require_original_link()
             state["dnsApplied"] = True
             write_state(state)
             try:
@@ -384,12 +392,22 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
                 write_state(state)
         # Neither a bridge before policy creation nor an idle full tunnel can be assumed
         # to send user traffic. Temporarily trigger the exact configured peer handshake.
+        check_cancelled()
         handshake_peer = startup_handshake_peer(request["profile"])
         if handshake_peer is not None:
+            require_original_link()
             set_egress_handshake_interval(interface_name, handshake_peer, 25)
         verify_warp_handshake(interface_name, process, cancel_event, request["profile"], configured_at)
         if handshake_peer is not None:
+            require_original_link()
             set_egress_handshake_interval(interface_name, handshake_peer, 0)
+        check_cancelled()
+        # A handshake proves peer contact, not that the original TUN survived
+        # the wait and keepalive reset with its configured MTU and addresses.
+        ensure_tun_interface(interface_name, plan)
+        require_original_link()
+        if process.poll() is not None:
+            raise HelperError("The AmneziaWG process exited after peer handshake")
         check_cancelled()
         state["phase"] = "active"
         write_state(state)

@@ -223,6 +223,7 @@ class HelperWarpLeaseCoverageTest(unittest.TestCase):
                          active=True, route_preflight=None, dns_backend="nftables"):
         listener = mock.Mock()
         process = mock.Mock(pid=42)
+        process.poll.return_value = None
         snapshots = []
         fingerprint = "a" * 64 if dns_backend == "nftables" else None
         with contextlib.ExitStack() as stack:
@@ -244,6 +245,7 @@ class HelperWarpLeaseCoverageTest(unittest.TestCase):
             configure = stack.enter_context(mock.patch.object(helper, "configure_awg"))
             run_ip = stack.enter_context(mock.patch.object(helper, "run_ip"))
             stack.enter_context(mock.patch.object(helper, "active_interface", return_value=active))
+            stack.enter_context(mock.patch.object(helper, "ensure_tun_interface"))
             validate_routes = stack.enter_context(mock.patch.object(
                 helper, "validate_route_network_state", side_effect=route_preflight,
             ))

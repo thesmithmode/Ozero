@@ -186,6 +186,17 @@ class WarpHandshakeTest(unittest.TestCase):
                     mock.patch.object(helper.subprocess, "run", return_value=reply):
                 self.assertEqual(ready, helper.has_warp_peer_handshake("ozero123456789", expected, 100))
 
+    def test_current_peer_requires_one_unambiguous_runtime_record(self):
+        expected = bytes(range(32))
+        peer = base64.b64encode(expected)
+        current = peer + b"\t101\n"
+        other = base64.b64encode(b"X" * 32) + b"\t0\n"
+        for output in (current + other, other + current, current * 2, current + b"invalid\n",
+                       peer + b"\t1_01\n", peer + b"\t+101\n"):
+            result = mock.Mock(returncode=0, stdout=output, stderr=b"")
+            with self.subTest(output=output), mock.patch.object(helper.subprocess, "run", return_value=result):
+                self.assertFalse(helper.has_warp_peer_handshake("ozero123456789", expected, 100))
+
     def test_cancel_or_exit_during_successful_query_cannot_publish_ready(self):
         peer = base64.b64encode(bytes(range(32))).decode("ascii")
         for cancelled in (True, False):

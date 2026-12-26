@@ -358,6 +358,7 @@ class ResolvedGuardedDispatchTests(unittest.TestCase):
                                 (helper.ResolverInspectionError("foreign VPN"), False)):
             with self.subTest(accepted=accepted), contextlib.ExitStack() as stack:
                 process = mock.Mock(pid=42)
+                process.poll.return_value = None
                 stack.enter_context(mock.patch.object(helper.os.path, "lexists", return_value=False))
                 stack.enter_context(mock.patch.object(helper, "STOP_REQUESTED", False))
                 stack.enter_context(mock.patch.object(helper, "lease_files", return_value=[]))
@@ -370,6 +371,7 @@ class ResolvedGuardedDispatchTests(unittest.TestCase):
                 for name in ("chmod", "set_inheritable", "close"):
                     stack.enter_context(mock.patch.object(helper.os, name))
                 stack.enter_context(mock.patch.object(helper, "start_warp_process", return_value=(process, 12)))
+                stack.enter_context(mock.patch.object(helper, "ensure_tun_interface"))
                 stack.enter_context(mock.patch.object(helper, "wait_for_warp_process_privileges", return_value=True))
                 stack.enter_context(mock.patch.object(helper, "active_interface", return_value=True))
                 stack.enter_context(mock.patch.object(helper, "tunnel_link_matches", return_value=True))

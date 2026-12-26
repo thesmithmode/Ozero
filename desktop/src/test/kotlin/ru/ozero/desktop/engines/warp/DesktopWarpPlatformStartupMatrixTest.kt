@@ -19,6 +19,44 @@ import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 
 class DesktopWarpPlatformStartupMatrixTest {
     @Test
+    fun `Linux cancellation before lease dispatch skips handover and allows a clean retry`() {
+        val originalOs = System.getProperty("os.name")
+        val originalArch = System.getProperty("os.arch")
+        var starts = 0
+        var cancelBeforeStart = true
+        lateinit var connection: DesktopWarpConnection
+        connection = DesktopWarpConnection(
+            linuxWarpSessionProviderFactory = {
+                if (cancelBeforeStart) {
+                    cancelBeforeStart = false
+                    check(connection.cancelConnect())
+                }
+                object : LinuxWarpSessionStarting {
+                    override fun takePendingCleanupSession(): AutoCloseable? = null
+                    override fun start(configIni: String, routePlan: RoutePlan, dnsServers: List<String>) =
+                        linuxSession(CompletableFuture()).also { starts++ }
+                }
+            },
+        )
+        try {
+            System.setProperty("os.name", "Linux")
+            System.setProperty("os.arch", "amd64")
+            val cancelled = connection.connectEgressOnly(profile(), "Cancelled", consentHandover = true)
+            assertEquals(DesktopWarpConnection.StartupAttemptResult.Cancelled, cancelled.get(2, TimeUnit.SECONDS))
+            assertEquals(0, starts)
+            assertFalse(connection.snapshot().sessionPresent)
+            assertNull(connection.egressTarget())
+            val retry = connection.connectEgressOnly(profile(), "Retry")
+            assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, retry.get(2, TimeUnit.SECONDS))
+            assertEquals(1, starts)
+        } finally {
+            restoreProperty("os.name", originalOs)
+            restoreProperty("os.arch", originalArch)
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
     fun `both platforms restrict routed SOCKS to IPv4 without a complete IPv6 route`() {
         val originalOs = System.getProperty("os.name")
         val originalArch = System.getProperty("os.arch")

@@ -15,6 +15,7 @@ import ru.ozero.desktop.vpn.routing.LinuxRouteHandoverIdentity
 import ru.ozero.desktop.vpn.routing.WindowsRouteSafety
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 import ru.ozero.desktop.vpn.windows.WindowsScopedWarpSocketConnector
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.Executors
@@ -654,6 +655,10 @@ class DesktopWarpConnection internal constructor(
             reportWindowsStartupStage("runtime-config-built")
             val active = when (platform) {
                 HostPlatform.LINUX -> linuxWarpSessionProviderFactory().also {
+                    // A stop during endpoint resolution has no pending broker lease to cancel yet.
+                    if (cancelConnectRequested) {
+                        return StartupOutcome.Failed(CancellationException("Linux WARP startup was cancelled"))
+                    }
                     linuxProvider = it
                 }.start(
                     configIni = runtimeProfile,
