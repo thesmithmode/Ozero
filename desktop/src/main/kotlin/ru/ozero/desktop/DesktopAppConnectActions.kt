@@ -771,6 +771,12 @@ private fun DesktopAppState.desktopConnectAction(
         )
         return@connectDesktopEngine
     }
+    if (manualEngineId == DesktopEngineOption.WARP.name) {
+        windowsWarpRoutingFailure(manualEngineId, selectedWarpProfile)?.let { failure ->
+            profileError = failure
+            return@connectDesktopEngine
+        }
+    }
     if (!confirmManualEngineTerms(manualEngineId, userInitiated)) return@connectDesktopEngine
     val priority = manualEngineId?.let(::listOf) ?: userPreferences.engineAutoPriority
     val owner = AtomicReference<DesktopEngineSwitch.Cancellation?>()
