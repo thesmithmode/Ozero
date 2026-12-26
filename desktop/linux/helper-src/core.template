@@ -389,10 +389,21 @@ def trusted_authorization_directory(component, info):
 
 
 def open_authorization_directory(create=False):
+    return open_authorization_path(("etc", "polkit-1", "rules.d"), create)
+
+
+def open_legacy_authorization_directory():
+    try:
+        return open_authorization_path(("etc", "polkit-1", "localauthority", "50-local.d"))
+    except FileNotFoundError:
+        return None
+
+
+def open_authorization_path(components, create=False):
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     fd = os.open("/", flags)
     try:
-        for component in ("etc", "polkit-1", "rules.d"):
+        for component in components:
             if create and component == "rules.d":
                 try:
                     os.mkdir(component, 0o755, dir_fd=fd)
@@ -422,6 +433,49 @@ def read_authorization_rule(directory, name):
         return data
 
 
+def legacy_authorization_required():
+    # Ubuntu 22.04 ships Local Authority (0.105), which ignores rules.d.
+    # A newer authority may still have localauthority directories from an
+    # upgrade. Never enable a second backend on directory presence alone.
+    program = "/usr/bin/pkaction"
+    if not os.path.exists(program):
+        return False
+    validate_installed_file(program, executable=True)
+    try:
+        version = subprocess.run([program, "--version"], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"}, cwd="/", timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        raise HelperError("Cannot identify the authorization backend") from None
+    return version.returncode == 0 and version.stdout.strip() == b"pkaction version 0.105"
+
+
+def legacy_authorization_rule(uid, username):
+    # Local Authority matches the canonical *name*, without a UID predicate.
+    # Index by that name and verify the recorded UID on every helper entry,
+    # including after an upgrade. The .rules file provides the reverse check.
+    authorization_rule_text(uid, username)
+    name = "49-ozero-vpn-" + hashlib.sha256(username.encode("ascii")).hexdigest() + ".pkla"
+    data = (
+        "# Ozero VPN authorization v1 uid=" + str(uid) + "\n"
+        "[Ozero VPN session]\n"
+        "Identity=unix-user:" + username + "\n"
+        "Action=org.ozero.vpn.session.v2\n"
+        "ResultAny=no\nResultInactive=no\nResultActive=yes\n"
+    )
+    return name, data.encode("ascii")
+
+
+def authorization_installed(directory, name, data):
+    try:
+        existing = read_authorization_rule(directory, name)
+    except FileNotFoundError:
+        return False
+    if existing != data:
+        raise HelperError("Authorization rule already exists with different contents")
+    return True
+
+
 def install_user_authorization(uid):
     name = authorization_rule_name(uid)
     try:
@@ -431,17 +485,29 @@ def install_user_authorization(uid):
     if account.pw_uid != uid:
         raise HelperError("Invalid authorization account")
     data = authorization_rule_text(uid, account.pw_name).encode("ascii")
-    directory = open_authorization_directory(create=True)
+    legacy = open_legacy_authorization_directory()
+    try:
+        publish_legacy = False
+        if legacy is not None:
+            legacy_name, legacy_data = legacy_authorization_rule(uid, account.pw_name)
+            if not authorization_installed(legacy, legacy_name, legacy_data):
+                publish_legacy = legacy_authorization_required()
+        directory = open_authorization_directory(create=True)
+        try:
+            if not authorization_installed(directory, name, data):
+                publish_authorization_rule(directory, name, data)
+        finally:
+            os.close(directory)
+        if publish_legacy:
+            publish_authorization_rule(legacy, legacy_name, legacy_data)
+    finally:
+        if legacy is not None:
+            os.close(legacy)
+
+
+def publish_authorization_rule(directory, name, data):
     temporary = None
     try:
-        try:
-            existing = read_authorization_rule(directory, name)
-        except FileNotFoundError:
-            existing = None
-        if existing is not None:
-            if existing != data:
-                raise HelperError("Authorization rule already exists with different contents")
-            return
         temporary = ".ozero-vpn-" + secrets.token_hex(16)
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
                      0o644, dir_fd=directory)
@@ -457,12 +523,38 @@ def install_user_authorization(uid):
     finally:
         if temporary is not None:
             os.unlink(temporary, dir_fd=directory)
+
+
+def revoke_legacy_authorizations(uid):
+    directory = open_legacy_authorization_directory()
+    if directory is None:
+        return
+    try:
+        for name in os.listdir(directory):
+            if not re.fullmatch(r"49-ozero-vpn-[0-9a-f]{64}\.pkla", name):
+                continue
+            try:
+                data = read_authorization_rule(directory, name)
+            except FileNotFoundError:
+                continue
+            match = re.match(rb"# Ozero VPN authorization v1 uid=([1-9][0-9]{0,9})\n"
+                             rb"\[Ozero VPN session\]\nIdentity=unix-user:([^\n]+)\n", data)
+            if not match or not match[2].isascii():
+                raise HelperError("Unrecognized authorization rule")
+            owner = int(match[1])
+            if legacy_authorization_rule(owner, match[2].decode("ascii")) != (name, data):
+                raise HelperError("Unrecognized authorization rule")
+            if uid is None or owner == uid:
+                os.unlink(name, dir_fd=directory)
+        os.fsync(directory)
+    finally:
         os.close(directory)
 
 
 def revoke_user_authorizations(uid=None):
     if uid is not None:
         authorization_rule_name(uid)
+    revoke_legacy_authorizations(uid)
     try:
         directory = open_authorization_directory()
     except FileNotFoundError:
