@@ -102,10 +102,10 @@ internal class DesktopPolicyRuntime(
 
     fun ownsVerifiedEvidence(session: PolicySession?, expectedEngineId: String?, result: LinuxPolicyProbeResult?): Boolean =
         synchronized(lock) {
-            session != null && result is LinuxPolicyProbeResult.Verified && policySession === session &&
-                session.probeResult === result && session.engineId == expectedEngineId && engineId == expectedEngineId &&
-                verified && !operationPending && !disconnecting && !shutdown.closed &&
-                runner?.state() == SingboxPolicyTunRunner.State.Active
+            if (session == null || result !is LinuxPolicyProbeResult.Verified) return@synchronized false
+            val sameOwner = policySession === session && session.engineId == expectedEngineId && engineId == expectedEngineId
+            val ready = verified && !operationPending && !disconnecting && !shutdown.closed
+            sameOwner && session.probeResult === result && ready && runner?.state() == SingboxPolicyTunRunner.State.Active
         }
 
     fun attachProbe(session: PolicySession, job: Job): Boolean {
@@ -128,7 +128,8 @@ internal class DesktopPolicyRuntime(
         // Network/wake events invalidate stability even when the classifier is
         // already Failed. No wall-clock gap can rearm an exhausted budget.
         classifierRecovery.invalidateHealth()
-        if (shutdown.closed || disconnecting || runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized
+        val inactive = runner?.state() != SingboxPolicyTunRunner.State.Active
+        if (shutdown.closed || disconnecting || inactive) return@synchronized
         session.networkProof.changed(PolicyTime.now())
         if (verified) {
             verified = false
@@ -292,12 +293,9 @@ internal class DesktopPolicyRuntime(
             ?: targets.firstOrNull()?.engineId
             ?: targetFactories.firstOrNull()?.engineId
         synchronized(lock) {
-            if (shutdown.closed ||
-                operationPending ||
-                runner != null ||
-                pendingTargets.isNotEmpty() ||
-                (targets.isEmpty() && targetFactories.isEmpty())
-            ) {
+            val busy = shutdown.closed || operationPending || runner != null || pendingTargets.isNotEmpty()
+            val noTargets = targets.isEmpty() && targetFactories.isEmpty()
+            if (busy || noTargets) {
                 outcome.complete(DesktopProxyConnection.StartOutcome.Rejected)
                 return outcome
             }
