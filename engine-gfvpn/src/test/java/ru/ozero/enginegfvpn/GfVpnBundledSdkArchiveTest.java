@@ -211,7 +211,13 @@ public class GfVpnBundledSdkArchiveTest {
             for (String[] entry : entries) {
                 ZipEntry inputEntry = bundle.getEntry(entry[0]);
                 assertTrue("Missing pinned entry: " + entry[0], inputEntry != null);
-                output.putNextEntry(new ZipEntry("assets/gfvpn-sdk/" + entry[1]));
+                // Stored assets can be mapped by AssetManager instead of inflated into heap.
+                ZipEntry assetEntry = new ZipEntry("assets/gfvpn-sdk/" + entry[1]);
+                assetEntry.setMethod(ZipEntry.STORED);
+                assetEntry.setSize(inputEntry.getSize());
+                assetEntry.setCompressedSize(inputEntry.getSize());
+                assetEntry.setCrc(inputEntry.getCrc());
+                output.putNextEntry(assetEntry);
                 try (java.io.InputStream input = bundle.getInputStream(inputEntry)) {
                     input.transferTo(output);
                 }
