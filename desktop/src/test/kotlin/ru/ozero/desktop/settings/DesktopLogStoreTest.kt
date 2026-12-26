@@ -156,6 +156,49 @@ class DesktopLogStoreTest {
     }
 
     @Test
+    fun `FPTN diagnostic prefixes cannot expose adjacent credentials in any log path`() {
+        val file = directory.resolve("desktop.log")
+        val store = DesktopLogStore(file, fixedClock())
+        val samples = listOf(
+            "FPTN: login failed password=demo-pass",
+            "FPTN: request failed Authorization: Basic demo-basic",
+            "FPTN:  request failed, token=demo-token; https://example.invalid/path",
+            "FPTN: QUJD REVGR0hJ SktMTU5P UFFSU1RV password=demo-next",
+            "token=fptnb: QUJD REVGR0hJ SktMTU5P UFFSU1RV; retry=3",
+            "token=fptn:QUJD REVGR0hJ password=demo-pass",
+            "Bearer fptn:QUJD REVGR0hJ SktMTU5P UFFSU1RV",
+            "Authorization: Bearer fptn:QUJD REVGR0hJ SktMTU5P UFFSU1RV password=demo-next",
+            "FPTN: login failed password\u000b=\u000bdemo-pass",
+            "fptnb:QUJDREVGR0hJSktMTU5PUFFSU1RV vless://secret@example.invalid:443",
+            "token=fptn:QUJD REVGR0hJ SktMTU5P UFFSU1RV vless://secret@example.invalid:443",
+        )
+        val secrets = listOf("demo-pass", "demo-basic", "demo-token", "demo-next", "QUJD", "secret@")
+        for (sample in samples) {
+            val display = DesktopLogStore.sanitizeForDisplay(sample)
+            val network = DesktopLogStore.sanitizeNetworkOutput(sample)
+            store.append(DesktopLogStore.Level.ERROR, sample, sample)
+            store.appendFailure("FPTN", sample, IllegalStateException(sample))
+            store.appendCaughtFailure("FPTN", "failure", IOException(sample))
+            listOf(display, network).forEach { output ->
+                secrets.forEach { secret -> assertFalse(output.contains(secret)) }
+            }
+        }
+        val disk = Files.readString(file)
+        val visible = store.readRecent().joinToString("\n")
+        secrets.forEach { secret ->
+            assertFalse(disk.contains(secret))
+            assertFalse(visible.contains(secret))
+        }
+        assertTrue(disk.contains("<redacted>"))
+        assertTrue(disk.contains("<redacted-uri>"))
+
+        val legacy = directory.resolve("legacy.log")
+        Files.writeString(legacy, samples.joinToString("\n"))
+        val sanitizedLegacy = DesktopLogStore(legacy, fixedClock()).readRecent().joinToString("\n")
+        secrets.forEach { secret -> assertFalse(sanitizedLegacy.contains(secret)) }
+    }
+
+    @Test
     fun `append keeps opaque UUID shaped values redacted`() {
         val store = DesktopLogStore(directory.resolve("desktop.log"), fixedClock())
         val opaqueValue = "12345678-1234-1234-1234-123456789abc"
