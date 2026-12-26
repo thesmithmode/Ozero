@@ -177,7 +177,6 @@ jobs:
         timeout-minutes: 5
         with:
           ref: ${{ inputs.desktop-ref || github.sha }}
-          fetch-depth: 0
       - uses: ./.github/actions/record-desktop-validation-sha
         with:
           block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}

@@ -105,6 +105,14 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertNotIn("refs/tags/deb-build/", coverage_scope)
         self.assertIn('echo "required=true" >> "$GITHUB_OUTPUT"', coverage_scope)
 
+    def test_coverage_scope_uses_shallow_checkout_and_deb_version_keeps_history(self):
+        workflow = ".github/workflows/desktop.yml"
+        scope = job_block(workflow, "desktop-coverage-scope")
+        self.assertIn("uses: actions/checkout@", scope)
+        self.assertIn("ref: ${{ inputs.desktop-ref || github.sha }}", scope)
+        self.assertNotIn("fetch-depth:", scope)
+        self.assertIn("fetch-depth: 0", job_block(workflow, "linux-deb-build"))
+
     def test_desktop_validation_runs_once_for_a_pc_pull_request(self):
         for workflow_path in (
             ".github/workflows/ci.yml",
