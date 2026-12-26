@@ -68,6 +68,8 @@ internal object InstalledLinuxPolicyGroupsSmoke {
                         check(runtime.snapshot().state == DesktopVpnController.State.ACTIVE_UNVERIFIED)
                         val before = tunBytes()
                         verifyProcessSelectors(dependencies, clients, blockFirst)
+                        requireFakeIp(query("overlap.ozero.test", DIRECT_DNS))
+                        println("OZERO_POLICY_UNMARKED_DIRECT_DNS_OK")
                         verifyGroups(
                             object : GroupTraffic {
                                 override fun route(address: String, device: String) =
@@ -254,9 +256,9 @@ internal object InstalledLinuxPolicyGroupsSmoke {
         println("OZERO_POLICY_GROUP_ORDER_OK=$order")
     }
 
-    private fun query(host: String): String = DatagramSocket().use { socket ->
+    private fun query(host: String, destination: String = "1.1.1.1"): String = DatagramSocket().use { socket ->
         socket.soTimeout = 8_000
-        socket.connect(InetSocketAddress("1.1.1.1", 53))
+        socket.connect(InetSocketAddress(destination, 53))
         val query = DnsMessage.query(host, 1, DNS_ID)
         socket.send(DatagramPacket(query, query.size))
         val reply = DatagramPacket(ByteArray(4096), 4096)

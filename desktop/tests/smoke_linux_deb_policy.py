@@ -647,6 +647,8 @@ def exercise(uid, launcher, groups=False, gfvpn=False, prepare_https=None, cover
                 require(marker in result.stdout.splitlines(), "Missing policy group/process marker: " + marker)
             require(result.stdout.splitlines().count("OZERO_POLICY_TUN_BIDIRECTIONAL_BYTES_OK") == 2,
                     "Both rule-order cycles must carry traffic in both TUN directions")
+            require(result.stdout.splitlines().count("OZERO_POLICY_UNMARKED_DIRECT_DNS_OK") == 2,
+                    "Both rule-order cycles must check unmarked DNS to the direct resolver")
         elif gfvpn:
             for marker in ("OZERO_GFVPN_SECONDARY_TRAFFIC_OK", "OZERO_GFVPN_SECONDARY_CLEANUP_OK",
                            "OZERO_SINGBOX_AUTOMATIC_EGRESS_OK", "OZERO_POLICY_PROCESS_ENGINE_PRECEDENCE_OK"):
