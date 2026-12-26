@@ -187,6 +187,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                 }
                 click(onNodeWithContentDescription("Подключить VPN"))
                 awaitState { probes.get() == 1 }
+                awaitMessage("Проверка подключения…")
                 assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
                 val info = DesktopIpInfo("192.0.2.2", "Test", "DE", null)
                 when (expected) {
