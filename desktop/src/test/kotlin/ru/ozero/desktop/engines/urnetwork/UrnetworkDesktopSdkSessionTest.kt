@@ -4,6 +4,7 @@ import com.sun.jna.Memory
 import com.sun.jna.Pointer
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.jupiter.api.Assertions.assertArrayEquals
@@ -59,6 +60,44 @@ class UrnetworkDesktopSdkSessionTest {
         assertThrows(IllegalStateException::class.java) {
             UrnetworkDesktopSdkSession.hasConnectedProvider(api, 4L, selected, starting = true)
         }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `short provider rotations keep the bridge alive without issuing a readiness proof during the gap`() {
+        val calls = mutableListOf<String>()
+        val gap = CountDownLatch(1)
+        val recovered = CountDownLatch(1)
+        val client = Thread.currentThread()
+        var sample = 0
+        val api = nativeApi(calls) { name, _ ->
+            if (name != "urnet_ozero_provider_ready") return@nativeApi null
+            if (Thread.currentThread() === client) {
+                return@nativeApi if (recovered.count == 0L) 1.toByte() else 0.toByte()
+            }
+            when (++sample) {
+                1 -> {
+                    gap.countDown()
+                    0.toByte()
+                }
+                2, 4, 5 -> 0.toByte()
+                3 -> 1.toByte()
+                else -> {
+                    recovered.countDown()
+                    1.toByte()
+                }
+            }
+        }
+        val bridge = UrnetworkPacketTunnelBridge(TestTunnel(), TestPacketPort())
+        newSession(api, bootstrap(), bridge, calls, bridge.start()).use {
+            assertTrue(gap.await(2, TimeUnit.SECONDS))
+            assertFalse(it.isReady())
+            assertTrue(recovered.await(4, TimeUnit.SECONDS))
+            assertTrue(it.isReady())
+            assertTrue(bridge.isHealthy())
+            assertFalse(it.exitSignal().isDone)
+        }
+        assertEquals("route.close", calls.last())
     }
 
     @Test
@@ -237,20 +276,7 @@ class UrnetworkDesktopSdkSessionTest {
         pump: CompletableFuture<Throwable> = CompletableFuture(),
         lease: AutoCloseable = AutoCloseable { calls += "route.close" },
     ): UrnetworkDesktopSdkSession {
-        val constructor = UrnetworkDesktopSdkSession::class.java.declaredConstructors.single {
-            it.parameterCount == 8
-        }
-        constructor.isAccessible = true
-        return constructor.newInstance(
-            api,
-            bootstrap,
-            3L,
-            4L,
-            bridge,
-            pump,
-            lease,
-            null,
-        ) as UrnetworkDesktopSdkSession
+        return UrnetworkDesktopSdkSession(api, bootstrap, 3L, 4L, bridge, pump, lease, null)
     }
 
     private fun nativeApi(

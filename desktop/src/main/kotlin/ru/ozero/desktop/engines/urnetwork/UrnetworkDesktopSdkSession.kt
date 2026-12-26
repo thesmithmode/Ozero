@@ -12,7 +12,7 @@ import org.json.JSONObject
 import ru.ozero.desktop.vpn.core.withCleanupFailure
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 
-internal class UrnetworkDesktopSdkSession private constructor(
+internal class UrnetworkDesktopSdkSession(
     private val nativeApi: UrnetworkNativeApi,
     private val bootstrap: UrnetworkDesktopAuthBootstrapper.BootstrapResult,
     deviceHandle: Long,
@@ -113,7 +113,10 @@ internal class UrnetworkDesktopSdkSession private constructor(
         if (failure != null) throw IllegalStateException("URnetwork session cleanup failed", failure)
     }
 
+    private enum class ProviderState { READY, NO_ACTIVE_POINT, DISCONNECTED }
+
     private fun monitorSession() {
+        var missingSnapshots = 0
         while (running.get()) {
             try {
                 val bridgeFailure = packetBridgeFailure.getNow(null)
@@ -121,7 +124,14 @@ internal class UrnetworkDesktopSdkSession private constructor(
                     failSession(bridgeFailure)
                     return
                 }
-                if (!hasConnectedProvider(nativeApi, connectController, expectedLocation)) {
+                // Reconciliation can briefly remove the last active point. Only tolerate
+                // this for an already-open session, never for startup or a new HTTPS proof.
+                when (providerState(nativeApi, connectController, expectedLocation)) {
+                    ProviderState.READY -> missingSnapshots = 0
+                    ProviderState.NO_ACTIVE_POINT -> missingSnapshots++
+                    ProviderState.DISCONNECTED -> missingSnapshots = MAX_MISSING_SNAPSHOTS
+                }
+                if (missingSnapshots >= MAX_MISSING_SNAPSHOTS) {
                     failSession(IOException("URnetwork connection ended unexpectedly"))
                     return
                 }
@@ -160,6 +170,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
     }
 
     companion object {
+        private const val MAX_MISSING_SNAPSHOTS = 4
         private const val MONITOR_INTERVAL_MILLIS = 250L
         private const val MONITOR_STOP_TIMEOUT_MILLIS = 2_000L
 
@@ -300,24 +311,36 @@ internal class UrnetworkDesktopSdkSession private constructor(
             controller: Long,
             selectedLocation: UrnetworkDesktopLocationChoice?,
             starting: Boolean = false,
-        ): Boolean {
+        ): Boolean = providerState(api, controller, selectedLocation, starting) == ProviderState.READY
+
+        private fun providerState(
+            api: UrnetworkNativeApi,
+            controller: Long,
+            selectedLocation: UrnetworkDesktopLocationChoice?,
+            starting: Boolean = false,
+        ): ProviderState {
             val status = UrnetworkNativeLibrary.takeString(
                 api,
                 api.urnet_connect_view_controller_get_connection_status(controller),
             )
             check(!starting || status != "CONNECT_FAILED") { "URnetwork could not establish a provider connection" }
             val linux = System.getProperty("os.name").orEmpty().startsWith("Linux", ignoreCase = true)
-            if (!linux && status != "CONNECTED") return false
-            if (linux && status != "CONNECTED" && status != "CONNECTING") return false
-            if (api.urnet_connect_view_controller_get_connected(controller) == 0.toByte()) return false
-            if (!linux) return true
+            if (status != "CONNECTED" && !(linux && status == "CONNECTING")) return ProviderState.DISCONNECTED
+            if (api.urnet_connect_view_controller_get_connected(controller) == 0.toByte()) {
+                return ProviderState.DISCONNECTED
+            }
+            if (!linux) return ProviderState.READY
             val expected = JSONObject()
             if (selectedLocation == null) {
                 expected.put("best_available", true)
             } else {
                 expected.put("location_id", selectedLocation.id)
             }
-            return api.urnet_ozero_provider_ready(controller, expected.toString()) != 0.toByte()
+            return if (api.urnet_ozero_provider_ready(controller, expected.toString()) != 0.toByte()) {
+                ProviderState.READY
+            } else {
+                ProviderState.NO_ACTIVE_POINT
+            }
         }
 
         private const val DEVICE_DESCRIPTION = "Ozero Desktop"
