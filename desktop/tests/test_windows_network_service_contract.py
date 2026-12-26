@@ -219,6 +219,16 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertLess(native_pid, owner_check)
         self.assertLess(owner_check, authenticate)
 
+    def test_urnetwork_uses_service_owned_packet_tunnel_on_windows(self):
+        adapter_path = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/engines/urnetwork/UrnetworkDesktopHostAdapter.kt"
+        source = adapter_path.read_text(encoding="utf-8")
+        windows = source[source.index("internal fun openWindowsTunnel"):source.index("internal class UrnetworkWindowsServiceTunnel")]
+        self.assertIn("WindowsNetworkBrokerClient.shared.startPacketSession", windows)
+        self.assertIn("WindowsPacketTunnelKind.URNETWORK", windows)
+        self.assertIn("platformLease = session.lease", windows)
+        self.assertNotIn("WintunTunnelProvider", windows)
+        self.assertNotIn("wintun.dll", windows.lower())
+
     def test_service_reads_only_bounded_frame_length_before_authenticating_each_request(self):
         host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
         protocol = (SERVICE_SOURCE / "WindowsNetworkBrokerProtocol.kt").read_text(encoding="utf-8")

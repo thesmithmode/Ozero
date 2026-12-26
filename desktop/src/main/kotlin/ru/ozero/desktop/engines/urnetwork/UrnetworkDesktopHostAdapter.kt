@@ -1,12 +1,7 @@
 package ru.ozero.desktop.engines.urnetwork
 
 import java.io.IOException
-import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.attribute.PosixFilePermission
-import java.nio.file.attribute.PosixFilePermissions
-import java.util.Comparator
-import java.util.EnumSet
 import java.util.Locale
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 import ru.ozero.desktop.vpn.core.TunnelOptions
@@ -19,10 +14,9 @@ import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.UpstreamBypassResolver
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.RouteInputs
-import ru.ozero.desktop.vpn.windows.WintunException
-import ru.ozero.desktop.vpn.windows.WintunTunnelProvider
 import ru.ozero.desktop.vpn.windows.WindowsTunnelConfigurator
-import ru.ozero.desktop.vpn.windows.WintunStartupCleanupException
+import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
+import ru.ozero.desktop.vpn.windows.service.WindowsPacketTunnelKind
 import ru.ozero.desktop.vpn.windows.BoundedProcessOutput
 import ru.ozero.desktop.vpn.linux.LinuxTunDevice
 
@@ -55,6 +49,7 @@ internal class UrnetworkDesktopHostAdapter(
                 tunLease = linuxRoutes.createUrnetworkTunLease(URNETWORK_TUN_ADDRESSES, URNETWORK_MTU)
             }
             tunnel = tunnelFactory.open()
+            if (!linux) tunLease = tunnel.platformLease
             routeLease = routeConfigurator.activate(routePlanFactory(tunnel.name, linux))
             return UrnetworkDesktopSdkSession.start(
                 tunnel = tunnel,
@@ -107,6 +102,7 @@ internal class UrnetworkDesktopHostAdapter(
             }
             val activeTunnel = tunnelFactory.open()
             tunnel = activeTunnel
+            if (!linux) tunLease = activeTunnel.platformLease
             val metadata = createEgressMetadata(
                 activeTunnel.name,
                 if (endpointResolver == null) {
@@ -267,87 +263,18 @@ internal class UrnetworkDesktopHostAdapter(
         }
 
         internal fun openWindowsTunnel(
-            copyRuntime: (String, Path) -> Unit = ::copyResource,
-            openTunnel: (Path, TunnelOptions) -> PacketTunnelDevice = { path, options ->
-                WintunTunnelProvider(path, WindowsUrnetworkInterfaceConfigurator()).open(options)
+            startService: () -> UrnetworkWindowsServiceTunnel = {
+                val session = WindowsNetworkBrokerClient.shared.startPacketSession(WindowsPacketTunnelKind.URNETWORK)
+                UrnetworkWindowsServiceTunnel(session.device, session.lease)
             },
         ): ManagedUrnetworkTunnel {
-            val directory = createPrivateDirectory()
-            val wintun = directory.resolve("wintun.dll")
-            try {
-                copyRuntime("/native/warp/windows-x86_64/wintun.dll", wintun)
-                val tunnel = openTunnel(
-                    wintun,
-                    TunnelOptions(
-                        name = WINDOWS_INTERFACE_NAME,
-                        mtu = URNETWORK_MTU,
-                        addresses = URNETWORK_TUN_ADDRESSES,
-                    ),
-                )
-                return ManagedUrnetworkTunnel(
-                    tunnel = tunnel,
-                    cleanup = { deleteTree(directory) },
-                )
-            } catch (failure: WintunStartupCleanupException) {
-                throw retryWindowsStartupCleanup(failure, directory)
-            } catch (failure: WintunException) {
-                runCatching { deleteTree(directory) }.onFailure(failure::addSuppressed)
-                throw if (failure.windowsError == WINDOWS_ACCESS_DENIED) {
-                    IOException(
-                        "Windows denied access to the URnetwork adapter. " +
-                            "The Ozero network service does not yet manage this adapter.",
-                        failure,
-                    )
-                } else {
-                    failure
-                }
-            } catch (failure: Throwable) {
-                runCatching { deleteTree(directory) }.onFailure(failure::addSuppressed)
-                throw failure
-            }
+            val session = startService()
+            return ManagedUrnetworkTunnel(session.tunnel, platformLease = session.lease)
         }
-
-        private const val WINDOWS_ACCESS_DENIED = 5
-        private const val WINDOWS_INTERFACE_NAME = "OzeroUrnet"
     }
 }
 
-private fun retryWindowsStartupCleanup(failure: WintunStartupCleanupException, directory: Path): Throwable {
-    val cleanup = RetryableUrnetworkStartupCleanup(
-        listOf(failure.pendingCleanup, AutoCloseable { deleteTree(directory) }),
-    )
-    return try {
-        cleanup.close()
-        failure.cause ?: failure
-    } catch (cleanupFailure: Throwable) {
-        failure.addSuppressed(cleanupFailure)
-        UrnetworkStartupCleanupException(failure, cleanup)
-    }
-}
-
-private fun copyResource(resource: String, destination: Path) {
-    val input = UrnetworkDesktopHostAdapter::class.java.getResourceAsStream(resource)
-        ?: throw IOException("A required Wintun runtime is missing from the desktop package")
-    input.use { Files.copy(it, destination) }
-}
-
-private fun createPrivateDirectory(): Path {
-    val permissions = EnumSet.of(
-        PosixFilePermission.OWNER_READ,
-        PosixFilePermission.OWNER_WRITE,
-        PosixFilePermission.OWNER_EXECUTE,
-    )
-    return try {
-        Files.createTempDirectory("ozero-urnetwork-tun-", PosixFilePermissions.asFileAttribute(permissions))
-    } catch (_: UnsupportedOperationException) {
-        Files.createTempDirectory("ozero-urnetwork-tun-")
-    }
-}
-
-private fun deleteTree(root: Path) {
-    if (!Files.exists(root)) return
-    Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
-}
+internal class UrnetworkWindowsServiceTunnel(val tunnel: PacketTunnelDevice, val lease: AutoCloseable)
 
 private class CompositeRouteLease(
     private var routeLease: AutoCloseable?,
@@ -562,6 +489,7 @@ internal class UrnetworkTunnelFactory(
 
 internal class ManagedUrnetworkTunnel(
     private val tunnel: PacketTunnelDevice,
+    val platformLease: AutoCloseable? = null,
     private val cleanup: () -> Unit = {},
 ) : PacketTunnelDevice {
     private var tunnelClosed = false

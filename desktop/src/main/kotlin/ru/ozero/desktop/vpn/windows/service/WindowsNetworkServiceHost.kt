@@ -480,12 +480,25 @@ internal object WindowsNetworkServiceHost {
             val hevBackend = WindowsHevTunnelServiceBackend(
                 onNativeFailure = { failure -> journal.recordFailure("HEV_NATIVE", failure) },
             )
+            lateinit var packetRegistry: WindowsPacketLeaseRegistry
+            val packetBackend = WindowsPacketTunnelServiceBackend(
+                stage = hevBackend::stagePacketWintun,
+                listen = { caller, leaseId, device ->
+                    WindowsPacketListener(
+                        caller, leaseId, device,
+                        openPipe = { openPacketPipe(caller) },
+                        requireOwner = { owner, id -> packetRegistry.requireOwner(owner, id) },
+                    ).also { it.start() }
+                },
+            )
+            packetRegistry = WindowsPacketLeaseRegistry(packetBackend)
             val leases = WindowsNetworkLeaseService(
                 configurator,
                 journal,
                 warpJournal = journal,
                 warpBackend = warpBackend,
                 hevBackend = hevBackend,
+                packetRegistry = packetRegistry,
             )
             runServiceLoop(
                 leases,
