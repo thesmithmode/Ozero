@@ -15,8 +15,13 @@ import kotlin.concurrent.withLock
 import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 
-/** Service-owned IPv4 TCP socket. It is not exposed as a general broker operation. */
-internal class WindowsDirectTcpSocket private constructor(
+internal enum class WindowsDirectTransport(val socketType: Int, val protocol: Int) {
+    TCP(1, 6),
+    UDP(2, 17),
+}
+
+/** Service-owned IPv4 socket. It is not exposed as a general broker operation. */
+internal class WindowsDirectSocket private constructor(
     private val api: WindowsDirectWinsock,
     private val handle: Pointer,
     override val flow: WindowsEgressGuard.DirectFlow,
@@ -26,8 +31,8 @@ internal class WindowsDirectTcpSocket private constructor(
     private val closeLock = Any()
     private val readLock = Any()
     private val writeLock = Any()
-    private val readBuffer = Memory(IO_BUFFER_BYTES.toLong())
-    private val writeBuffer = Memory(IO_BUFFER_BYTES.toLong())
+    private val readBuffer = Memory(MAX_DATAGRAM_BYTES.toLong())
+    private val writeBuffer = Memory(MAX_DATAGRAM_BYTES.toLong())
     private val readWait = WaitBuffers()
     private val writeWait = WaitBuffers()
     private var stopping = false
@@ -63,21 +68,35 @@ internal class WindowsDirectTcpSocket private constructor(
     }
 
     /** Each direction has one caller and one reusable native buffer; shutdown interrupts both. */
-    fun read(buffer: ByteArray, offset: Int, length: Int): Int = synchronized(readLock) {
+    fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        require(flow.protocol == IPPROTO_TCP) { "Direct socket is not a TCP stream" }
+        return readInternal(buffer, offset, length, datagram = false)
+    }
+
+    fun receiveDatagram(buffer: ByteArray): Int {
+        require(flow.protocol == IPPROTO_UDP && buffer.size >= MAX_DATAGRAM_BYTES)
+        return readInternal(buffer, 0, buffer.size, datagram = true)
+    }
+
+    private fun readInternal(buffer: ByteArray, offset: Int, length: Int, datagram: Boolean): Int = synchronized(readLock) {
         java.util.Objects.checkFromIndexSize(offset, length, buffer.size)
         if (length == 0) return@synchronized 0
         beginConnectedOperation()
         try {
             var result = 0
-            while (result == 0) {
+            var complete = false
+            val limit = minOf(length, if (datagram) MAX_DATAGRAM_BYTES else IO_BUFFER_BYTES)
+            while (!complete) {
                 ensureRunning()
-                val count = api.recv(handle, readBuffer, minOf(length, IO_BUFFER_BYTES), 0)
+                val count = api.recv(handle, readBuffer, limit, 0)
                 if (count > 0) {
-                    if (count > minOf(length, IO_BUFFER_BYTES)) throw IOException("Direct TCP receive exceeded buffer")
+                    if (count > limit) throw IOException("Direct socket receive exceeded buffer")
                     readBuffer.read(0, buffer, offset, count)
                     result = count
+                    complete = true
                 } else if (count == 0) {
-                    result = -1
+                    result = if (datagram) 0 else -1
+                    complete = true
                 } else {
                     if (api.WSAGetLastError() != WSAEWOULDBLOCK) throw IOException("Direct TCP receive failed")
                     waitReady(readWait, read = true)
@@ -89,20 +108,33 @@ internal class WindowsDirectTcpSocket private constructor(
         }
     }
 
-    fun write(buffer: ByteArray, offset: Int, length: Int) = synchronized(writeLock) {
+    fun write(buffer: ByteArray, offset: Int, length: Int) {
+        require(flow.protocol == IPPROTO_TCP) { "Direct socket is not a TCP stream" }
+        writeInternal(buffer, offset, length, datagram = false)
+    }
+
+    fun sendDatagram(buffer: ByteArray) {
+        require(flow.protocol == IPPROTO_UDP && buffer.size <= MAX_DATAGRAM_BYTES)
+        writeInternal(buffer, 0, buffer.size, datagram = true)
+    }
+
+    private fun writeInternal(buffer: ByteArray, offset: Int, length: Int, datagram: Boolean) = synchronized(writeLock) {
         java.util.Objects.checkFromIndexSize(offset, length, buffer.size)
-        if (length == 0) return@synchronized
+        if (length == 0 && !datagram) return@synchronized
         beginConnectedOperation()
         try {
             var written = 0
-            while (written < length) {
+            var complete = false
+            while (!complete) {
                 ensureRunning()
-                val size = minOf(length - written, IO_BUFFER_BYTES)
-                writeBuffer.write(0, buffer, offset + written, size)
+                val size = minOf(length - written, if (datagram) MAX_DATAGRAM_BYTES else IO_BUFFER_BYTES)
+                if (size > 0) writeBuffer.write(0, buffer, offset + written, size)
                 val count = api.send(handle, writeBuffer, size, 0)
-                if (count > 0) {
+                if (count > 0 || (datagram && count == 0 && size == 0)) {
                     if (count > size) throw IOException("Direct TCP send exceeded buffer")
+                    if (datagram && count != size) throw IOException("Direct UDP datagram was partially sent")
                     written += count
+                    complete = written == length
                 } else {
                     if (count == 0 || api.WSAGetLastError() != WSAEWOULDBLOCK) {
                         throw IOException("Direct TCP send failed")
@@ -203,7 +235,11 @@ internal class WindowsDirectTcpSocket private constructor(
 
     companion object {
         /** Opens only on the guard's current verified physical IPv4 interface. */
-        fun open(destination: String, remotePort: Int): WindowsDirectTcpSocket {
+        fun open(
+            destination: String,
+            remotePort: Int,
+            transport: WindowsDirectTransport = WindowsDirectTransport.TCP,
+        ): WindowsDirectSocket {
             check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true))
             val remote = RouteInputs.ip(destination)
             require(remote.family == 4 && remote.literal == destination) { "Direct endpoint must be a numeric IPv4 address" }
@@ -212,7 +248,7 @@ internal class WindowsDirectTcpSocket private constructor(
             val source = adapter.inetAddresses.asSequence().filterIsInstance<Inet4Address>().firstOrNull {
                 !it.isAnyLocalAddress && !it.isLoopbackAddress && !it.isLinkLocalAddress && !it.isMulticastAddress
             } ?: throw IOException("Direct physical adapter has no usable IPv4 address")
-            return openBound(loadWinsock(), index, source.hostAddress, destination, remotePort) {
+            return openBound(loadWinsock(), index, source.hostAddress, destination, remotePort, transport) {
                 it.validatePhysicalInterface()
             }
         }
@@ -223,21 +259,22 @@ internal class WindowsDirectTcpSocket private constructor(
             source: String,
             destination: String,
             remotePort: Int,
+            transport: WindowsDirectTransport = WindowsDirectTransport.TCP,
             validate: (WindowsEgressGuard.DirectFlow) -> Unit,
-        ): WindowsDirectTcpSocket {
+        ): WindowsDirectSocket {
             require(interfaceIndex in 1..0x00ff_ffff) { "Direct interface index is invalid" }
             val localIp = RouteInputs.ip(source)
             val remoteIp = RouteInputs.ip(destination)
             require(localIp.family == 4 && localIp.literal == source && remoteIp.family == 4 && remoteIp.literal == destination) {
                 "Direct socket addresses must be canonical IPv4 literals"
             }
-            WindowsEgressGuard.DirectFlow(interfaceIndex, source, 1, destination, remotePort, IPPROTO_TCP).validate(0)
+            WindowsEgressGuard.DirectFlow(interfaceIndex, source, 1, destination, remotePort, transport.protocol).validate(0)
             val startup = Memory(512)
             val startupStatus = api.WSAStartup(0x0202, startup)
             if (startupStatus != 0) throw IOException("Winsock startup failed ($startupStatus)")
             var handle: Pointer? = null
             try {
-                handle = api.socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+                handle = api.socket(AF_INET, transport.socketType, transport.protocol)
                 if (handle == null || Pointer.nativeValue(handle) == -1L) {
                     throw IOException("Direct socket creation failed (${api.WSAGetLastError()})")
                 }
@@ -264,10 +301,12 @@ internal class WindowsDirectTcpSocket private constructor(
                     throw IOException("Direct socket source could not be verified")
                 }
                 val port = java.lang.Short.toUnsignedInt(java.lang.Short.reverseBytes(local.getShort(2)))
-                val flow = WindowsEgressGuard.DirectFlow(interfaceIndex, source, port, destination, remotePort, IPPROTO_TCP)
+                val flow = WindowsEgressGuard.DirectFlow(
+                    interfaceIndex, source, port, destination, remotePort, transport.protocol,
+                )
                 flow.validate(0)
                 validate(flow)
-                return WindowsDirectTcpSocket(api, handle, flow)
+                return WindowsDirectSocket(api, handle, flow)
             } catch (failure: Throwable) {
                 val retained = WindowsDirectSocketStartupCleanup(api, handle?.takeUnless { Pointer.nativeValue(it) == -1L })
                 try {
@@ -306,9 +345,9 @@ internal class WindowsDirectTcpSocket private constructor(
             return data.getInt(0)
         }
         private const val AF_INET = 2
-        private const val SOCK_STREAM = 1
         private const val IPPROTO_IP = 0
         private const val IPPROTO_TCP = 6
+        private const val IPPROTO_UDP = 17
         private const val SOL_SOCKET = 0xffff
         private const val SO_EXCLUSIVEADDRUSE = -5
         private const val SO_ERROR = 0x1007
@@ -321,6 +360,7 @@ internal class WindowsDirectTcpSocket private constructor(
         private const val FD_SET_POINTER_OFFSET = 8
         private const val FD_SET_BYTES = 16
         private const val IO_BUFFER_BYTES = 16 * 1024
+        private const val MAX_DATAGRAM_BYTES = 65_507
         private const val SELECT_TIMEOUT_MICROS = 250_000
         private const val CONNECT_TIMEOUT_SECONDS = 5L
         private const val CLOSE_TIMEOUT_SECONDS = 5L
