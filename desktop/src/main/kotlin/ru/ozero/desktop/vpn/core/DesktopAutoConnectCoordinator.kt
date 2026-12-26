@@ -129,9 +129,19 @@ internal class DesktopAutoConnectCoordinator(
 
     fun cancel(): Boolean = synchronized(lock) {
         val attempt = activeAttempt ?: return false
+        cancelAttempt(attempt)
+    }
+
+    /** Refuse a stale dialog's cancellation after its coordinator attempt has completed. */
+    fun cancel(expected: CompletableFuture<Result>): Boolean = synchronized(lock) {
+        val attempt = activeAttempt?.takeIf { it.result === expected } ?: return false
+        cancelAttempt(attempt)
+    }
+
+    private fun cancelAttempt(attempt: Attempt): Boolean {
         if (attempt.cancellationRequested) return false
         val engineId = attempt.currentEngineId
-        if (engineId == null) {
+        return if (engineId == null) {
             attempt.cancellationRequested = true
             true
         } else {

@@ -688,20 +688,23 @@ internal fun DesktopAppState.queueDesktopHandoverPrompt(
 
 internal fun DesktopAppState.retryDesktopHandover(
     prompt: DesktopRouteConflictPrompt,
+    control: DesktopHandoverRetryControl? = null,
 ): CompletableFuture<DesktopEngineStartOutcome> =
     prompt.observedRoute?.takeIf { prompt.canAutomaticallyHandover }
-        ?.let { retryDesktopSelection(prompt, it.copy(handoverManager = prompt.handoverManager.wireValue)) }
+        ?.let { retryDesktopSelection(prompt, it.copy(handoverManager = prompt.handoverManager.wireValue), control) }
         ?: CompletableFuture.completedFuture(DesktopEngineStartOutcome.Failed(true, HANDOVER_ROUTE_CHANGED))
 
 /** The user has disabled the conflicting VPN themselves; never request helper handover consent. */
 internal fun DesktopAppState.retryDesktopManualHandover(
     prompt: DesktopRouteConflictPrompt,
+    control: DesktopHandoverRetryControl? = null,
 ): CompletableFuture<DesktopEngineStartOutcome> =
-    retryDesktopSelection(prompt, null)
+    retryDesktopSelection(prompt, null, control)
 
 private fun DesktopAppState.retryDesktopSelection(
     prompt: DesktopRouteConflictPrompt,
     confirmedRoute: DesktopVpnRouteOwner?,
+    control: DesktopHandoverRetryControl?,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val guard = handoverRetryGuard?.takeIf { it.first == prompt }?.second
     val priority = prompt.remainingAutoPriority
@@ -710,13 +713,24 @@ private fun DesktopAppState.retryDesktopSelection(
         return CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
     }
     if (priority == null) {
+        val owner = AtomicReference<DesktopEngineSwitch.Cancellation?>()
+        control?.bind {
+            owner.get()?.let { token ->
+                engineSwitch.cancelAttempt(token) {
+                    cancelKaringHandover(token.engineId)
+                    cancelDesktopEngineOwner(token.engineId)
+                }
+            } == true
+        }
         return startRegisteredDesktopAttempt(
             prompt.engineId, confirmedRoute != null, confirmedRoute,
             DesktopSelection(resumed = true, retryGuard = guard),
-        ) { }
+        ) { owner.set(it) }
     }
     homeFailureCleanupComplete = false
-    return startDesktopSelection(priority, null, prompt, confirmedRoute, guard).thenApply { result ->
+    return startDesktopSelection(priority, null, prompt, confirmedRoute, guard) { attempt ->
+        control?.bind { autoConnectCoordinator.cancel(attempt) }
+    }.thenApply { result ->
         when (result) {
             is DesktopAutoConnectCoordinator.Result.Connected -> DesktopEngineStartOutcome.Started
             is DesktopAutoConnectCoordinator.Result.Exhausted ->
@@ -910,12 +924,13 @@ private fun DesktopAppState.startDesktopSelection(
     retryPrompt: DesktopRouteConflictPrompt? = null,
     confirmedRoute: DesktopVpnRouteOwner? = null,
     retryGuard: DesktopEngineSwitch.RetryGuard? = null,
+    onCoordinatorAttempt: (CompletableFuture<DesktopAutoConnectCoordinator.Result>) -> Unit = {},
 ): CompletableFuture<DesktopAutoConnectCoordinator.Result> {
     val selection = DesktopSelection(priority.takeIf { manualEngineId == null }, retryPrompt != null, retryGuard)
     val owner = AtomicReference<DesktopEngineSwitch.Cancellation?>()
     autoConnectPending = true
     profileError = null
-    return autoConnectCoordinator.connect(
+    val attempt = autoConnectCoordinator.connect(
         priority = priority,
         eligible = { candidate ->
             desktopEngineAvailable(candidate) &&
@@ -947,7 +962,9 @@ private fun DesktopAppState.startDesktopSelection(
                 }
             } == true
         },
-    ).whenComplete { result, failure ->
+    )
+    onCoordinatorAttempt(attempt)
+    return attempt.whenComplete { result, failure ->
         SwingUtilities.invokeLater {
             finishDesktopConnect(result, failure, manualEngineId, priority)
         }

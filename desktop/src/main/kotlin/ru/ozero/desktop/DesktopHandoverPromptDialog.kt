@@ -8,7 +8,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import javax.swing.SwingUtilities
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
@@ -21,10 +24,12 @@ import ru.ozero.desktop.vpn.core.desktopRouteConflictTitle
 internal fun DesktopAppState.HandoverPromptDialog() {
     handoverPrompt?.let { prompt ->
         val retryGate = remember(prompt) { DesktopHandoverRetryGate() }
+        var retryControl by remember(prompt) { mutableStateOf<DesktopHandoverRetryControl?>(null) }
+        var cancelRequested by remember(prompt) { mutableStateOf(false) }
         val automaticHandover = canAutomaticallyHandover(prompt)
 
         // A second click can be queued before Compose disables the buttons.
-        fun canRespond() = handoverPrompt == prompt && !handoverRetryInProgress
+        fun canRespond() = handoverPrompt === prompt && !handoverRetryInProgress
         fun dismiss() {
             if (canRespond()) handoverPrompt = null
         }
@@ -48,17 +53,21 @@ internal fun DesktopAppState.HandoverPromptDialog() {
                         if (!retryGate.begin(canRespond())) return@Button
                         handoverRetryInProgress = true
                         handoverRetryError = null
+                        val control = DesktopHandoverRetryControl()
+                        retryControl = control
+                        cancelRequested = false
                         // Consent requires both the action shown to the user and
                         // the current policy to authorize automatic handover.
                         val retry = if (automaticHandover && canAutomaticallyHandover(prompt)) {
-                            retryDesktopHandover(prompt)
+                            retryDesktopHandover(prompt, control)
                         } else {
-                            retryDesktopManualHandover(prompt)
+                            retryDesktopManualHandover(prompt, control)
                         }
                         retry.whenComplete { result, failure ->
                             SwingUtilities.invokeLater {
-                                if (handoverPrompt != prompt) return@invokeLater
+                                if (handoverPrompt !== prompt || retryControl !== control) return@invokeLater
                                 retryGate.finish()
+                                retryControl = null
                                 handoverRetryInProgress = false
                                 if (result == DesktopEngineStartOutcome.Started) handoverPrompt = null
                                 handoverRetryError = engineStartError(
@@ -82,10 +91,19 @@ internal fun DesktopAppState.HandoverPromptDialog() {
                 }
             },
             dismissButton = {
-                TextButton(
-                    enabled = !handoverRetryInProgress,
-                    onClick = ::dismiss,
-                ) { Text("Оставить как есть") }
+                if (handoverRetryInProgress) {
+                    TextButton(
+                        enabled = !cancelRequested && retryControl != null,
+                        onClick = {
+                            if (handoverPrompt !== prompt || cancelRequested) return@TextButton
+                            val control = retryControl ?: return@TextButton
+                            cancelRequested = true
+                            Thread({ control.cancel() }, "ozero-handover-cancel").apply { isDaemon = true }.start()
+                        },
+                    ) { Text(if (cancelRequested) "Отмена…" else "Отменить подключение") }
+                } else {
+                    TextButton(onClick = ::dismiss) { Text("Оставить как есть") }
+                }
             },
         )
     }

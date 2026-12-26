@@ -7,6 +7,7 @@ import androidx.compose.runtime.tooling.CompositionData
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -22,6 +23,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -343,12 +346,14 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
             "consent", "manual-retry", "manual-engine", "cancel", "cleanup-pending", "restore-start", "restore-probe",
             "changed-route", "new-owner", "second-conflict", "last-candidate", "restore-unknown",
             "manual-karing-unreachable", "manual-karing-verified", "manual-karing-ambiguous",
-            "manual-karing-partial", "manual-karing-cancel", "manual-karing-cleanup",
+            "manual-karing-partial", "manual-karing-cancel", "manual-karing-cleanup", "manual-karing-prompt-replaced",
         ],
     )
     fun `handover preserves the original engine selection and probe rules`(scenario: String) {
         saveLocalFptnToken()
         val events = CopyOnWriteArrayList<String>()
+        val probeEntered = AtomicBoolean(false)
+        val probeRelease = CompletableDeferred<Unit>()
         val policy = desktopPolicyTestStore()
         val other = DesktopVpnRouteOwner("tun1", "Other", 8)
         val runtime = DesktopPolicyRuntime(policy) {
@@ -392,9 +397,9 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
             )
             policyProbe = DesktopPolicyProbe { session ->
                 events += "probe:${session.engineId}"
-                when (scenario) {
-                    "cancel" -> check(autoConnectCoordinator.cancel())
-                    "manual-karing-cancel" -> check(cancelEngineStart("WARP"))
+                if (scenario in setOf("cancel", "manual-karing-cancel", "manual-karing-prompt-replaced")) {
+                    probeEntered.set(true)
+                    withContext(NonCancellable) { probeRelease.await() }
                 }
                 if (session.engineId == "warp" && scenario != "manual-karing-verified") {
                     val kind = when (scenario) {
@@ -415,19 +420,26 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                     state.coroutineScope = rememberCoroutineScope()
                     state.HandoverPromptDialog()
                 }
-                resolveConflict(state, scenario)
+                resolveConflict(state, scenario, probeEntered, probeRelease, events)
                 assertHandoverResult(state, events, scenario)
             }
         }
     }
 
-    private fun ComposeUiTest.resolveConflict(state: DesktopAppState, scenario: String) {
+    private fun ComposeUiTest.resolveConflict(
+        state: DesktopAppState,
+        scenario: String,
+        probeEntered: AtomicBoolean,
+        probeRelease: CompletableDeferred<Unit>,
+        events: List<String>,
+    ) {
         settle()
         runOnIdle { state.connectDesktopEngine() }
         awaitState { !state.autoConnectPending && state.handoverPrompt != null }
         val expected = when (scenario) {
             "manual-engine", "manual-karing-unreachable", "manual-karing-verified", "manual-karing-ambiguous",
-            "manual-karing-partial", "manual-karing-cancel", "manual-karing-cleanup" -> null
+            "manual-karing-partial", "manual-karing-cancel", "manual-karing-cleanup",
+            "manual-karing-prompt-replaced" -> null
             "last-candidate" -> listOf("WARP")
             else -> listOf("WARP", "URNETWORK", "FPTN")
         }
@@ -456,6 +468,33 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         val action = if (scenario == "manual-retry") "Повторить" else "Отключить и продолжить"
         awaitMessage(action)
         click(action)
+        if (scenario == "cancel" || scenario == "manual-karing-cancel") {
+            try {
+                awaitState { probeEntered.get() }
+                awaitMessage("Отменить подключение")
+                click("Отменить подключение")
+                awaitMessage("Отмена…")
+                onNodeWithText("Отмена…").assertIsNotEnabled()
+                assertTrue(state.handoverRetryInProgress)
+            } finally {
+                probeRelease.complete(Unit)
+            }
+        } else if (scenario == "manual-karing-prompt-replaced") {
+            try {
+                awaitState { probeEntered.get() }
+                val replacement = checkNotNull(state.handoverPrompt).copy(interfaceName = "tun-replacement")
+                runOnIdle {
+                    state.handoverPrompt = replacement
+                    state.handoverRetryInProgress = false
+                }
+                probeRelease.complete(Unit)
+                awaitState { "karing:true" in events }
+                settle()
+                assertSame(replacement, state.handoverPrompt)
+            } finally {
+                probeRelease.complete(Unit)
+            }
+        }
         awaitState { !state.autoConnectPending && !state.handoverRetryInProgress }
         settle()
     }
@@ -574,6 +613,11 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                 assertNull(runtime.currentPolicySession)
                 assertTrue(events.indexOf("routes:close") in 0 until events.indexOf("warp:close"))
                 assertTrue(events.indexOf("warp:close") < events.indexOf("karing:true"))
+            }
+            "manual-karing-prompt-replaced" -> {
+                assertEquals("tun-replacement", state.handoverPrompt?.interfaceName)
+                assertEquals(listOf("probe:warp"), probes)
+                assertNull(runtime.currentPolicySession)
             }
             "manual-karing-cleanup" -> {
                 assertEquals(listOf("probe:warp"), probes)

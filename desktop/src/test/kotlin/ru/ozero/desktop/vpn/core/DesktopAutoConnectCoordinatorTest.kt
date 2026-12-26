@@ -13,6 +13,32 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 
 class DesktopAutoConnectCoordinatorTest {
     @Test
+    fun `stale cancellation future cannot cancel a replacement selection`() {
+        val coordinator = DesktopAutoConnectCoordinator()
+        val entered = CountDownLatch(1)
+        val release = CompletableFuture<DesktopEngineStartOutcome>()
+        try {
+            val first = coordinator.connect(
+                priority = listOf("WARP"), eligible = { true }, allowFallback = false,
+                start = { CompletableFuture.completedFuture(DesktopEngineStartOutcome.Started) },
+            )
+            first.get(5, TimeUnit.SECONDS)
+            val second = coordinator.connect(
+                priority = listOf("WARP"), eligible = { true }, allowFallback = false,
+                start = { entered.countDown(); release }, cancelEngine = { true },
+            )
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertFalse(coordinator.cancel(first))
+            assertTrue(coordinator.cancel(second))
+            assertFalse(coordinator.cancel(second))
+            release.complete(DesktopEngineStartOutcome.Cancelled)
+            assertEquals(DesktopAutoConnectCoordinator.Result.Cancelled, second.get(5, TimeUnit.SECONDS))
+        } finally {
+            release.complete(DesktopEngineStartOutcome.Cancelled)
+            coordinator.close()
+        }
+    }
+    @Test
     fun `shutdown cancels the current attempt and rejects subsequent connections`() {
         val coordinator = DesktopAutoConnectCoordinator()
         val started = CountDownLatch(1)
