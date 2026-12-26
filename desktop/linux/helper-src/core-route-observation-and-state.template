@@ -99,6 +99,35 @@ def validate_bridge_probe_lookups(value, plan, early_capture=False):
     return result
 
 
+IP_ROUTE_TABLE_IDS = {"main": 254, "local": 255, "default": 253}
+
+
+def observed_route_table(table):
+    number = routing_number(table)
+    if number is not None:
+        return number
+    if isinstance(table, str) and table:
+        return IP_ROUTE_TABLE_IDS.get(table, table)
+    raise HelperError("The local route table could not be inspected")
+
+
+def tunnel_prefixes_cover_default(prefixes, family):
+    # Match DesktopVpnRoutes.coversDefault for one interface, table and address family.
+    if "default" in prefixes:
+        return True
+    networks = []
+    for prefix in prefixes:
+        if not re.fullmatch(r"[0-9a-fA-F:.]+/[0-9]{1,3}", prefix):
+            continue
+        try:
+            network = ipaddress.ip_network(prefix, strict=False)
+        except ValueError:
+            continue
+        if network.version == family:
+            networks.append(network)
+    return any(network.prefixlen == 0 for network in ipaddress.collapse_addresses(networks))
+
+
 def selected_full_tunnel_devices(uid, exclude_ozero=False):
     links = query_ip_json(["-d", "link", "show"])
     if not isinstance(links, list):
@@ -117,9 +146,9 @@ def selected_full_tunnel_devices(uid, exclude_ozero=False):
     if not tunnels:
         return set()
     candidates = set()
-    for family, destinations, halves in (
-        (4, ("1.1.1.1", "149.112.112.112"), {"0.0.0.0/1", "128.0.0.0/1"}),
-        (6, ("2606:4700:4700::1111", "2620:fe::fe"), {"::/1", "8000::/1"}),
+    for family, destinations in (
+        (4, ("1.1.1.1", "149.112.112.112")),
+        (6, ("2606:4700:4700::1111", "2620:fe::fe")),
     ):
         routes = query_ip_json(["-" + str(family), "route", "show", "table", "all"])
         if not isinstance(routes, list):
@@ -131,14 +160,12 @@ def selected_full_tunnel_devices(uid, exclude_ozero=False):
             device = route.get("dev")
             destination = route.get("dst")
             if device in tunnels and isinstance(destination, str):
-                key = (device, str(route.get("table", "main")))
+                key = (device, observed_route_table(route.get("table", "main")))
                 prefixes.setdefault(key, set()).add(destination)
-        eligible = {
-            device for (device, _), values in prefixes.items()
-            if values & {"default", "0.0.0.0/0", "::/0"} or halves <= values
-        }
-        if not eligible:
+        full_routes = {key for key, values in prefixes.items() if tunnel_prefixes_cover_default(values, family)}
+        if not full_routes:
             continue
+        eligible = {device for device, _ in full_routes}
         selected = set()
         missing_ipv6 = 0
         for destination in destinations:
@@ -153,7 +180,12 @@ def selected_full_tunnel_devices(uid, exclude_ozero=False):
                 not isinstance(row, dict) or not isinstance(row.get("dev"), str) for row in lookup
             ):
                 raise HelperError("The local route table could not be inspected")
-            selected.update(row["dev"] for row in lookup)
+            for row in lookup:
+                device = row["dev"]
+                if (device in eligible and "table" in row
+                        and (device, observed_route_table(row["table"])) not in full_routes):
+                    raise AmbiguousTunnelObservationError("The active tunnel route is ambiguous")
+                selected.add(device)
         if missing_ipv6 != len(destinations):
             if missing_ipv6 or len(selected) != 1:
                 raise AmbiguousTunnelObservationError("The active tunnel route is ambiguous")
@@ -164,12 +196,8 @@ def selected_full_tunnel_devices(uid, exclude_ozero=False):
         # policy lookup. An ordinary route get then still selects the uplink.
         rules = query_ip_json(["-" + str(family), "rule", "show"])
         marked_tables = redirect_mark_tables(rules)
-        marked_devices = {
-            device for (device, table), values in prefixes.items()
-            if routing_number(table) in marked_tables
-            and (values & {"default", "0.0.0.0/0", "::/0"} or halves <= values)
-        }
-        if not marked_devices:
+        marked_routes = {(device, table) for device, table in full_routes if table in marked_tables}
+        if not marked_routes:
             continue
         marked_selected = set()
         for destination in destinations:
@@ -182,12 +210,10 @@ def selected_full_tunnel_devices(uid, exclude_ozero=False):
             ):
                 raise HelperError("The marked tunnel route could not be inspected")
             for row in lookup:
-                table = str(routing_number(row["table"]))
-                values = prefixes.get((row["dev"], table), set())
-                if not (values & {"default", "0.0.0.0/0", "::/0"} or halves <= values):
+                if (row["dev"], routing_number(row["table"])) not in marked_routes:
                     raise AmbiguousTunnelObservationError("The marked tunnel route is ambiguous")
                 marked_selected.add(row["dev"])
-        if len(marked_selected) != 1 or not marked_selected <= marked_devices:
+        if len(marked_selected) != 1:
             raise AmbiguousTunnelObservationError("The marked tunnel route is ambiguous")
         if not singbox_redirect_mark_present():
             raise HelperError("The marked tunnel redirect could not be verified")
@@ -314,7 +340,7 @@ def require_retained_route_table(family, table, operations, route_kind, interfac
 
 def retained_policy_rule_changed(family, rule, priority):
     table = rule.get("table", rule.get("lookup"))
-    table_id = {"main": 254, "local": 255, "default": 253}.get(table) if isinstance(table, str) else None
+    table_id = IP_ROUTE_TABLE_IDS.get(table) if isinstance(table, str) else None
     table_id = table_id if table_id is not None else parse_rule_integer(table)
     fields = sorted(key for key in rule if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,32}", key))
     return HelperError(

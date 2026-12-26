@@ -20,7 +20,7 @@ MARK = {"family": "inet", "table": "sing-box", "chain": "output_udp_icmp",
 
 
 class MarkedTunnelTest(unittest.TestCase):
-    def observe(self, rule=None, marked=None, entries=None, owners=None, ipv6=None, authoritative=False):
+    def observe(self, rule=None, marked=None, entries=None, owners=None, ipv6=None, authoritative=False, ipv4=None):
         if rule is None:
             rule = RULE
         if marked is None:
@@ -36,6 +36,8 @@ class MarkedTunnelTest(unittest.TestCase):
             if arguments[1:3] == ["route", "show"]:
                 if family == "-6":
                     return ipv6 or []
+                if ipv4 is not None:
+                    return ipv4
                 return [{"dev": "tun0", "dst": "default", "table": 2022},
                         {"dev": "tun1", "dst": "default", "table": 2024}]
             if arguments[1:3] == ["rule", "show"]:
@@ -76,6 +78,21 @@ class MarkedTunnelTest(unittest.TestCase):
                        {"dst": "192.0.2.0/24"}, {"iif": "eth0"}, {"table": 254}):
             with self.subTest(change=change):
                 self.assertEqual(({}, 0), self.observe(rule=dict(RULE, **change)))
+
+    def test_marked_quarters_require_complete_table_and_verified_redirect(self):
+        routes = [{"dev": "tun0", "table": 2022, "dst": dst}
+                  for dst in ("0.0.0.0/2", "64.0.0.0/2", "128.0.0.0/2", "192.0.0.0/2")]
+        marked = mock.Mock(return_value=[{"dev": "tun0", "table": 2022}])
+        self.assertEqual(({"tun0"}, 1), self.observe(ipv4=routes, marked=marked, authoritative=True))
+        self.assertEqual([mock.call("1.1.1.1"), mock.call("149.112.112.112")], marked.call_args_list)
+        with self.assertRaisesRegex(helper.HelperError, "redirect could not be verified"):
+            self.observe(ipv4=routes, entries=[], authoritative=True)
+        with self.assertRaises(helper.AmbiguousTunnelObservationError):
+            self.observe(ipv4=routes, marked=[{"dev": "tun1", "table": 2022}], authoritative=True)
+        other = [{"dev": "tun0", "table": 2024, "dst": "default"}]
+        for extra in ([], [dict(routes[-1], table=2024)], [dict(routes[-1], dev="tun1")]):
+            with self.subTest(extra=extra):
+                self.assertEqual((set(), 0), self.observe(ipv4=routes[:-1] + extra + other, authoritative=True))
 
     def test_marked_lookup_must_match_device_and_table(self):
         for marked in ([{"dev": "tun0", "table": 2024}], [{"dev": "tun1", "table": 2022}],
