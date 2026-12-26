@@ -28,6 +28,7 @@ internal object WindowsNetworkBrokerProtocol {
     private const val DETACH_WARP_POLICY = 10
     private const val START_PACKET = 11
     private const val STOP_PACKET = 12
+    private const val VERIFY_LEASE = 13
     private const val MAX_WARP_CONFIG_BYTES = MAX_FRAME_BYTES - 64
 
     sealed interface Request {
@@ -58,6 +59,11 @@ internal object WindowsNetworkBrokerProtocol {
             val flowId: UUID,
         ) : Request
         data class Health(override val requestId: UUID, override val leaseId: UUID) : Request
+        data class VerifyLease(
+            override val requestId: UUID,
+            override val leaseId: UUID,
+            val kind: WindowsVerifiedLeaseKind,
+        ) : Request
         data class StartWarp(
             override val requestId: UUID,
             override val leaseId: UUID,
@@ -154,6 +160,12 @@ internal object WindowsNetworkBrokerProtocol {
                 writeUuid(out, request.requestId)
                 writeUuid(out, request.leaseId)
             }
+            is Request.VerifyLease -> {
+                out.writeByte(VERIFY_LEASE)
+                writeUuid(out, request.requestId)
+                writeUuid(out, request.leaseId)
+                out.writeByte(if (request.kind == WindowsVerifiedLeaseKind.WARP) 1 else 2)
+            }
             is Request.StartWarp -> {
                 require(
                     request.configIni.isNotBlank() &&
@@ -246,6 +258,14 @@ internal object WindowsNetworkBrokerProtocol {
             }
             RELEASE_WARP_FLOW -> Request.ReleaseWarpFlow(readUuid(input), readUuid(input), readUuid(input))
             HEALTH -> Request.Health(readUuid(input), readUuid(input))
+            VERIFY_LEASE -> Request.VerifyLease(
+                readUuid(input), readUuid(input),
+                when (input.readUnsignedByte()) {
+                    1 -> WindowsVerifiedLeaseKind.WARP
+                    2 -> WindowsVerifiedLeaseKind.HEV
+                    else -> throw IllegalArgumentException("Unsupported verified lease kind")
+                },
+            )
             START_WARP -> Request.StartWarp(
                 readUuid(input), readUuid(input), readString(input, MAX_WARP_CONFIG_BYTES),
                 input.readBoolean(), input.readBoolean(),

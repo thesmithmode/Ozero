@@ -25,9 +25,19 @@ class WindowsNetworkLeaseServiceHevStatusTest {
             },
         )
         val request = startRequest()
+        assertThrows(IllegalStateException::class.java) {
+            service.verifyLease(caller, request.leaseId, WindowsVerifiedLeaseKind.HEV)
+        }
         service.startHev(caller, request)
 
         assertNull(service.hevExitCode(caller, request.leaseId))
+        assertEquals(request.interfaceName, service.verifyLease(caller, request.leaseId, WindowsVerifiedLeaseKind.HEV))
+        assertThrows(IllegalStateException::class.java) {
+            service.verifyLease(caller, request.leaseId, WindowsVerifiedLeaseKind.WARP)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            service.verifyLease(caller, UUID.randomUUID(), WindowsVerifiedLeaseKind.HEV)
+        }
         assertThrows(IllegalArgumentException::class.java) {
             service.hevExitCode(caller.copy(userSid = "S-1-5-21-12-34-56-1002"), request.leaseId)
         }
@@ -36,6 +46,9 @@ class WindowsNetworkLeaseServiceHevStatusTest {
         assertEquals(listOf("journal-pending", "process-start", "routes-active", "journal-active"), events)
         service.stop(caller, request.leaseId)
         assertNull(service.hevExitCode(caller, request.leaseId))
+        assertThrows(IllegalStateException::class.java) {
+            service.verifyLease(caller, request.leaseId, WindowsVerifiedLeaseKind.HEV)
+        }
     }
 
     @Test
@@ -50,6 +63,9 @@ class WindowsNetworkLeaseServiceHevStatusTest {
         )
         val request = startRequest()
         service.startHev(caller, request)
+        assertThrows(IllegalStateException::class.java) {
+            service.verifyLease(caller, request.leaseId, WindowsVerifiedLeaseKind.HEV)
+        }
         val beforeRead = events.toList()
 
         assertEquals(23, service.hevExitCode(caller, request.leaseId))

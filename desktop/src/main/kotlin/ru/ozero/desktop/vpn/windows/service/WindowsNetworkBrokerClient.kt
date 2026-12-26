@@ -426,7 +426,12 @@ class WindowsNetworkBrokerClient internal constructor(
                 activeLease = lease
             }
             reportStage("broker-lease-published")
-            return WindowsWarpBrokerSession(interfaceName, lease, lease::checkWarpHealth)
+            return WindowsWarpBrokerSession(
+                interfaceName,
+                lease,
+                verifyLease = { lease.verify(WindowsVerifiedLeaseKind.WARP, interfaceName) },
+                checkLease = lease::checkWarpHealth,
+            )
         } catch (failure: Throwable) {
             reportStage("broker-start-client-failed")
             connection.close()
@@ -466,6 +471,12 @@ class WindowsNetworkBrokerClient internal constructor(
     internal fun permitWarpTelegramFlow(flow: WindowsEgressGuard.WarpTelegramFlow): AutoCloseable {
         val lease = activeLease ?: throw IllegalStateException("No Windows route lease is connected to the service")
         return lease.permitWarpTelegramFlow(flow)
+    }
+
+    /** Captures one HEV lease, so a replacement lease cannot satisfy a later recheck. */
+    internal fun captureHevLeaseVerifier(expectedInterfaceName: String): () -> String {
+        val lease = checkNotNull(activeLease) { "No Windows HEV service lease is active" }
+        return { lease.verify(WindowsVerifiedLeaseKind.HEV, expectedInterfaceName) }
     }
 
     /** Authenticated, read-only transport check used by the installed-service CI smoke. */
@@ -579,6 +590,19 @@ class WindowsNetworkBrokerClient internal constructor(
         fun healthCheck(): WindowsNetworkBrokerProtocol.Response {
             check(!closing) { "Windows network service lease is closed" }
             return connection.exchange(WindowsNetworkBrokerProtocol.Request.Health(UUID.randomUUID(), leaseId))
+        }
+
+        @Synchronized
+        fun verify(kind: WindowsVerifiedLeaseKind, expectedInterfaceName: String): String {
+            check(!closing && client.activeLease === this) { "Windows network service lease is not active" }
+            val response = connection.exchange(
+                WindowsNetworkBrokerProtocol.Request.VerifyLease(UUID.randomUUID(), leaseId, kind),
+            )
+            val observed = checkNotNull(response.tunnelInterfaceName) { "Windows service lease identity is absent" }
+            check(observed == expectedInterfaceName && !closing && client.activeLease === this) {
+                "Windows service lease identity changed"
+            }
+            return observed
         }
 
         @Synchronized
@@ -918,10 +942,13 @@ class WindowsNetworkBrokerClient internal constructor(
     internal class WindowsWarpBrokerSession(
         val interfaceName: String,
         private val lease: AutoCloseable,
+        private val verifyLease: () -> String = { throw IllegalStateException("Windows WARP lease verification is unavailable") },
         private val checkLease: () -> Unit = {},
     ) : AutoCloseable {
         private val exit = CompletableFuture<Int>()
         private var poll: ScheduledFuture<*>? = null
+
+        fun verifyWarpLease(): String = verifyLease()
 
         @Synchronized
         fun observeExit(executor: ScheduledExecutorService): CompletionStage<Int> {

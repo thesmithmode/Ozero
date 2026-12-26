@@ -289,6 +289,9 @@ internal object WindowsNetworkServiceHost {
                 is WindowsNetworkBrokerProtocol.Request.Health -> {
                     processExitCode = leases.hevExitCode(authenticatedCaller, request.leaseId)
                 }
+                is WindowsNetworkBrokerProtocol.Request.VerifyLease -> {
+                    tunnelInterfaceName = leases.verifyLease(authenticatedCaller, request.leaseId, request.kind)
+                }
             }
             return WindowsNetworkBrokerProtocol.Response(
                 request.requestId,

@@ -20,6 +20,8 @@ class WindowsNetworkBrokerProtocolDecodeMatrixTest {
             ),
             WindowsNetworkBrokerProtocol.Request.ReleaseWarpFlow(ID, LEASE, FLOW),
             WindowsNetworkBrokerProtocol.Request.Health(ID, LEASE),
+            WindowsNetworkBrokerProtocol.Request.VerifyLease(ID, LEASE, WindowsVerifiedLeaseKind.WARP),
+            WindowsNetworkBrokerProtocol.Request.VerifyLease(ID, LEASE, WindowsVerifiedLeaseKind.HEV),
             WindowsNetworkBrokerProtocol.Request.StartWarp(ID, LEASE, "typed-profile", false, false),
             WindowsNetworkBrokerProtocol.Request.StartHev(
                 requestId = ID,

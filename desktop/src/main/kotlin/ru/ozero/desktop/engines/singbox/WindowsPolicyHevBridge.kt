@@ -16,7 +16,9 @@ import ru.ozero.desktop.vpn.forwarder.HevSocksTunnel
 import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
 import ru.ozero.desktop.vpn.forwarder.HevSocksUdpMode
 import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.windows.WindowsHevPrivilegedProvider
+import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 
 /** Bridges the unelevated policy classifier to the service-owned Windows packet tunnel. */
 internal interface WindowsPolicyTunBridge {
@@ -34,6 +36,8 @@ internal class WindowsPolicyHevBridge(
     private val port: Int = reserveLoopbackPort(),
     private val credentials: SocksCredentials = newCredentials(),
     private val ownsConnectedSocket: (Socket, Long) -> Boolean = WindowsPolicySocksSocketOwnership::isOwned,
+    private val captureLeaseVerifier: (String) -> (() -> String) =
+        WindowsNetworkBrokerClient.shared::captureHevLeaseVerifier,
 ) : WindowsPolicyTunBridge {
     override fun singboxConfig(config: SingboxPolicyTunConfig): String =
         config.windowsHevSourceJson(port, credentials)
@@ -93,7 +97,18 @@ internal class WindowsPolicyHevBridge(
             closeAction = {},
         )
         val tunnel = HevSocksTunnel.start(session, provider, tunnelConfig, routePlan)
-        return ResolvedPolicyTunRouteLease(tunnel, routePlan.bypassRoutes, tunnel.processExit)
+        return try {
+            val verify = captureLeaseVerifier(config.interfaceName)
+            ResolvedPolicyTunRouteLease(tunnel, routePlan.bypassRoutes, tunnel.processExit, verify)
+        } catch (failure: Throwable) {
+            try {
+                tunnel.close()
+            } catch (cleanupFailure: Throwable) {
+                failure.addSuppressed(cleanupFailure)
+                throw RouteConfigurationException("Windows HEV lease cleanup is incomplete", failure, tunnel)
+            }
+            throw failure
+        }
     }
 
     private companion object {

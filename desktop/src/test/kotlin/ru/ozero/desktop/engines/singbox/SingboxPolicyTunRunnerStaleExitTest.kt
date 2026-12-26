@@ -57,6 +57,7 @@ internal class SingboxPolicyTunRunnerStaleExitTest : SingboxPolicyTunRunnerTestF
         val bridge = WindowsPolicyHevBridge(
             provider = HevPrivilegedProvider { HevHandle(events).also { exits += it.onExit } },
             port = 24001,
+            captureLeaseVerifier = { name -> { name } },
         )
         val runner = SingboxPolicyTunRunner(
             process = process,

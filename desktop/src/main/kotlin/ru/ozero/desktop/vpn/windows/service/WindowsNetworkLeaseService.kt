@@ -7,6 +7,8 @@ import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 import ru.ozero.desktop.vpn.routing.RouteInputs
 import java.util.UUID
 
+internal enum class WindowsVerifiedLeaseKind { WARP, HEV }
+
 /** Identity is derived by the pipe transport from the connected process token, never from IPC data. */
 internal data class WindowsPipeCaller(
     val userSid: String,
@@ -160,6 +162,8 @@ internal interface WindowsNetworkBrokerOperations {
     )
     fun releaseWarpFlow(caller: WindowsPipeCaller, leaseId: UUID, flowId: UUID)
     fun hevExitCode(caller: WindowsPipeCaller, leaseId: UUID): Int?
+    fun verifyLease(caller: WindowsPipeCaller, leaseId: UUID, kind: WindowsVerifiedLeaseKind): String =
+        throw UnsupportedOperationException("Windows lease verification is unavailable")
     fun releaseAfterPipeDisconnect(caller: WindowsPipeCaller)
 }
 
@@ -189,6 +193,7 @@ internal class WindowsNetworkLeaseService(
         val hevProcess: WindowsHevServiceProcess? = null,
         val flows: MutableMap<UUID, FlowLease> = mutableMapOf(),
         var stopping: Boolean = false,
+        val ready: Boolean = true,
     ) {
         fun closeResource() {
             resource?.close()
@@ -270,7 +275,7 @@ internal class WindowsNetworkLeaseService(
         } catch (failure: Throwable) {
             val retainedCleanup = (failure as? RouteConfigurationException)?.pendingCleanup
             if (retainedCleanup != null) {
-                current = Lease(leaseId, caller, plan, retainedCleanup)
+                current = Lease(leaseId, caller, plan, retainedCleanup, ready = false)
                 try {
                     checkNotNull(current).closeResource()
                     journal.clear(leaseId)
@@ -480,6 +485,7 @@ internal class WindowsNetworkLeaseService(
                 warpEgressOnly = attempt.plan.egressOnly,
                 networkJournaled = attempt.routeJournalWritten,
                 warpTunnelName = attempt.tunnelName,
+                ready = false,
             )
         }
         return cleanupComplete
@@ -607,6 +613,7 @@ internal class WindowsNetworkLeaseService(
                     request.routePlan,
                     closeInOrder(retainedProcess, retainedRoutes),
                     hevProcess = retainedProcess,
+                    ready = false,
                 )
                 failedProcess = null
                 process = null
@@ -636,6 +643,28 @@ internal class WindowsNetworkLeaseService(
             )
         }
         return code
+    }
+
+    @Synchronized
+    override fun verifyLease(caller: WindowsPipeCaller, leaseId: UUID, kind: WindowsVerifiedLeaseKind): String {
+        caller.requireInteractiveLocal()
+        val lease = checkNotNull(current) { "No Windows network lease is active" }
+        require(lease.owner == caller && lease.id == leaseId) { "Windows network lease ownership mismatch" }
+        check(lease.ready && !lease.stopping && lease.resource != null) { "Windows network lease is not active" }
+        return when (kind) {
+            WindowsVerifiedLeaseKind.WARP -> {
+                check(lease.warp && lease.policyAttachment == null) { "Windows WARP lease is unavailable" }
+                checkNotNull(lease.warpTunnelName) { "Windows WARP interface identity is unavailable" }
+            }
+            WindowsVerifiedLeaseKind.HEV -> {
+                check(!lease.warp && lease.hevProcess != null && lease.hevProcess.isAlive() &&
+                    lease.hevProcess.exitCodeOrNull() == null
+                ) {
+                    "Windows HEV lease is unavailable"
+                }
+                lease.plan.interfaceName
+            }
+        }
     }
 
     @Synchronized

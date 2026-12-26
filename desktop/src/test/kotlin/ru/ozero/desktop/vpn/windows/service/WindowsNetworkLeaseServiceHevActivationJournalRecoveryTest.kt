@@ -74,6 +74,9 @@ class WindowsNetworkLeaseServiceHevActivationJournalRecoveryTest {
             events,
         )
         assertThrows(IllegalStateException::class.java) { service.startHev(caller, startRequest()) }
+        assertThrows(IllegalStateException::class.java) {
+            service.verifyLease(caller, request.leaseId, WindowsVerifiedLeaseKind.HEV)
+        }
         assertEquals(0, routeCloses)
 
         service.stop(caller, request.leaseId)

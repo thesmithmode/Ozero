@@ -87,6 +87,10 @@ internal class SingboxPolicyTunRunner(
 
     val retainedTargetIds: List<String> get() = targets.map(PolicyTunTarget::engineId)
 
+    internal fun captureWindowsLeaseVerifier(): (() -> String)? = lock.withLock {
+        (routeLease as? ResolvedPolicyTunRouteLease)?.verifyServiceLease
+    }
+
     val canRecoverClassifier: Boolean get() = classifierFailure &&
         currentState is State.Failed &&
         process.supportsRetainedRestart
@@ -810,6 +814,7 @@ internal class ResolvedPolicyTunRouteLease(
     private val lease: AutoCloseable,
     val bypassRoutes: List<String>,
     val transportExit: CompletionStage<Int>? = null,
+    val verifyServiceLease: (() -> String)? = null,
 ) : AutoCloseable {
     override fun close() = lease.close()
 }

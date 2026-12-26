@@ -13,6 +13,27 @@ import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 
 class WindowsNetworkBrokerClientActivationMatrixTest {
     @Test
+    fun `captured HEV verifier rejects a closed or replaced service lease`() {
+        val first = RecordingTransport(tunnelInterfaceName = "ozero")
+        val second = RecordingTransport(tunnelInterfaceName = "ozero")
+        val pipes = ArrayDeque(listOf(first, second))
+        val client = WindowsNetworkBrokerClient { pipes.removeFirst() }
+        val original = client.startHevSession(hevRequest())
+        val verifier = client.captureHevLeaseVerifier("ozero")
+        assertEquals("ozero", verifier())
+        original.close()
+        val replacement = client.startHevSession(hevRequest())
+        try {
+            assertThrows(IllegalStateException::class.java) { verifier() }
+            assertEquals("ozero", client.captureHevLeaseVerifier("ozero")())
+            assertEquals(1, first.requests.filterIsInstance<WindowsNetworkBrokerProtocol.Request.VerifyLease>().size)
+            assertEquals(1, second.requests.filterIsInstance<WindowsNetworkBrokerProtocol.Request.VerifyLease>().size)
+        } finally {
+            replacement.close()
+        }
+    }
+
+    @Test
     fun `egress only WARP does not attempt native VPN handover even when enabled`() {
         val pipe = RecordingTransport()
         val client = WindowsNetworkBrokerClient(nativeHandoverEnabled = true) { pipe }

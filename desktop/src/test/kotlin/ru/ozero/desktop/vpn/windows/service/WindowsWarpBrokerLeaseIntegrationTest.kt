@@ -180,6 +180,7 @@ class WindowsWarpBrokerLeaseIntegrationTest {
                     service.hevExitCode(owner, request.leaseId)
                     null
                 }
+                is Request.VerifyLease -> service.verifyLease(owner, request.leaseId, request.kind)
                 else -> throw AssertionError("Unexpected broker request")
             }
             Response(request.requestId, true, tunnelInterfaceName = name)
@@ -235,6 +236,22 @@ class WindowsWarpBrokerLeaseIntegrationTest {
             assertEquals(null, connection.snapshot().errorMessage)
             assertEquals(2, requests.map { it.leaseId }.distinct().size)
             assertEquals(2, events.count { it == "warp.stop" })
+        }
+    }
+
+    @Test
+    fun `verified WARP lease is tied to its owner and cannot follow a replacement`() {
+        val first = client.startWarpSession("fixture", false, false)
+        assertEquals(first.interfaceName, first.verifyWarpLease())
+        first.close()
+        val second = client.startWarpSession("replacement", false, false)
+        try {
+            assertThrows(IllegalStateException::class.java) { first.verifyWarpLease() }
+            assertEquals(second.interfaceName, second.verifyWarpLease())
+            assertEquals(2, requests.filterIsInstance<Request.VerifyLease>().size)
+            assertEquals(2, requests.filterIsInstance<Request.VerifyLease>().map { it.leaseId }.distinct().size)
+        } finally {
+            second.close()
         }
     }
 
