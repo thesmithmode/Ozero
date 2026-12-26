@@ -4,6 +4,7 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.util.concurrent.CancellationException
 
 /** A child process binds its own port, so a freed ephemeral port can be taken first; retry only that race. */
 internal object DesktopLoopbackPorts {
@@ -40,8 +41,11 @@ internal object DesktopLoopbackPorts {
                 return start(port)
             } catch (interrupted: InterruptedException) {
                 throw interrupted
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (failure: Exception) {
-                if (attempt >= attempts || !isTaken(port)) throw failure
+                if (attempt >= attempts || Thread.currentThread().isInterrupted) throw failure
+                if (!isTaken(port) || Thread.currentThread().isInterrupted) throw failure
             }
             attempt++
         }

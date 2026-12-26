@@ -10,6 +10,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.CancellationException
 
 class DesktopLoopbackPortsTest {
     @Test
@@ -52,6 +53,56 @@ class DesktopLoopbackPortsTest {
         }
         assertSame(failure, thrown)
         assertEquals(1, starts)
+    }
+
+    @Test
+    fun `cancellation is propagated without checking the port or retrying`() {
+        var starts = 0
+        var checks = 0
+        val cancellation = CancellationException("cancelled")
+        val thrown = assertThrows(CancellationException::class.java) {
+            DesktopLoopbackPorts.withFreshPort(allocate = { 40_000 }, isTaken = {
+                checks++
+                true
+            }) {
+                starts++
+                throw cancellation
+            }
+        }
+        assertSame(cancellation, thrown)
+        assertEquals(1, starts)
+        assertEquals(0, checks)
+    }
+
+    @Test
+    fun `interruption before or during port check prevents retry and preserves the flag`() {
+        for (interruptDuringCheck in listOf(false, true)) {
+            var starts = 0
+            var checks = 0
+            val failure = IllegalStateException("startup failed")
+            try {
+                val thrown = assertThrows(IllegalStateException::class.java) {
+                    DesktopLoopbackPorts.withFreshPort(
+                        allocate = { 40_000 },
+                        isTaken = {
+                            checks++
+                            if (interruptDuringCheck) Thread.currentThread().interrupt()
+                            true
+                        },
+                    ) {
+                        starts++
+                        if (!interruptDuringCheck) Thread.currentThread().interrupt()
+                        throw failure
+                    }
+                }
+                assertSame(failure, thrown)
+                assertEquals(1, starts)
+                assertEquals(if (interruptDuringCheck) 1 else 0, checks)
+                assertTrue(Thread.currentThread().isInterrupted)
+            } finally {
+                Thread.interrupted()
+            }
+        }
     }
 
     @Test
