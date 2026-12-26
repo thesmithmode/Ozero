@@ -297,7 +297,7 @@ def wait_ready(path, process):
         time.sleep(.1)
 
 
-def exercise(uid, launcher, channel, gate):
+def exercise(uid, launcher, channel, gate, handover_fixture=False):
     global stage
     user = pwd.getpwuid(uid)
     stage = 'topology'
@@ -320,6 +320,11 @@ def exercise(uid, launcher, channel, gate):
         directory.mkdir(mode=0o700)
         os.chown(directory, user.pw_uid, user.pw_gid)
     with ExitStack() as stack:
+        handover = None
+        if handover_fixture:
+            fixture_module = SimpleNamespace(**runpy.run_path(
+                str(Path(__file__).with_name("smoke_linux_fixture_handover.py"))))
+            handover = fixture_module.Fixture(stack, client, peer, uid, "byedpi")
         stage = 'peer'
         policy.start_service(stack, client, user.pw_name, 'stub', uid)
         relay = subprocess.Popen([*lab.netns(peer), *worker('serve', channel.fileno(), uid)],
@@ -338,6 +343,7 @@ def exercise(uid, launcher, channel, gate):
             command = [*lab.netns(client), '/usr/sbin/runuser', '-u', user.pw_name, '--', '/usr/bin/env',
                        'HOME=' + str(home), *environment, 'OZERO_INSTALLED_POLICY_LAB=1',
                        'OZERO_INSTALLED_POLICY_BYEDPI=1', 'OZERO_INSTALLED_BYEDPI_HTTPS_LAB=1',
+                       *(handover.environment if handover else []),
                        '/usr/bin/xvfb-run', '-a', launcher, '--linux-installed-vpn-smoke']
             app = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
             stack.callback(lab.stop_process, app)
@@ -389,6 +395,8 @@ def exercise(uid, launcher, channel, gate):
             require(app.wait(timeout=120) == 0, 'Installed policy smoke failed')
             log.seek(0)
             lines = log.read().splitlines()
+            if handover:
+                handover.verify('\n'.join(lines))
             for expected in ('OZERO_INSTALLED_BYEDPI_POLICY_HTTPS_OK',
                              'OZERO_INSTALLED_BYEDPI_POLICY_CLEANUP_OK', 'OZERO_INSTALLED_LINUX_POLICY_TUN_OK'):
                 require(expected in lines, 'Missing installed policy assertion')
@@ -400,12 +408,12 @@ def exercise(uid, launcher, channel, gate):
     print('OZERO_INSTALLED_BYEDPI_POLICY_TUN_HTTPS_OK', flush=True)
 
 
-def isolated(uid, launcher, descriptors):
+def isolated(uid, launcher, handover_fixture, descriptors):
     require(len(descriptors) == len(lab.NS_TYPES) + 2, 'Missing isolated channels')
     with https.inherited_channel(descriptors[-2]) as channel, https.inherited_channel(descriptors[-1]) as gate:
         try:
             policy.isolated(uid, launcher, descriptors[:-2],
-                            scenario=lambda owner, app: exercise(owner, app, channel, gate))
+                            scenario=lambda owner, app: exercise(owner, app, channel, gate, handover_fixture == '1'))
         except Exception:
             print('OZERO_BYEDPI_HTTPS_FAILED stage=' + stage, flush=True)
             diagnose_failure()
@@ -416,6 +424,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--owner-uid', type=int, required=True)
     parser.add_argument('--launcher', required=True)
+    parser.add_argument('--handover-fixture', action='store_true')
     args = parser.parse_args()
     require(os.geteuid() == 0 and args.owner_uid > 0, 'Requires root and an unprivileged owner')
     launcher = Path(args.launcher).resolve(strict=True)
@@ -425,7 +434,7 @@ def main():
     try:
         with open(os.devnull, 'w', encoding='ascii') as sink:
             os.dup2(sink.fileno(), 2)
-            proxy_https.launch_delayed(args.owner_uid, SCRIPT, launcher)
+            proxy_https.launch_delayed(args.owner_uid, SCRIPT, launcher, '1' if args.handover_fixture else '0')
     finally:
         os.dup2(saved_stderr, 2)
         os.close(saved_stderr)

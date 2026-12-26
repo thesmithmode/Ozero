@@ -95,7 +95,7 @@ def exec_masque(descriptor, uid, directory, executable, transport):
     })
 
 
-def exercise(uid, launcher, channel, gate, engine, peer_path, transport):
+def exercise(uid, launcher, channel, gate, engine, peer_path, transport, handover_fixture=False):
     global stage
     stage = "topology"
     user = pwd.getpwuid(uid)
@@ -113,6 +113,11 @@ def exercise(uid, launcher, channel, gate, engine, peer_path, transport):
         os.chown(directory, user.pw_uid, user.pw_gid)
     singbox.assert_direct_blocked(client, user.pw_name)
     with ExitStack() as stack:
+        handover = None
+        if handover_fixture:
+            fixture_module = SimpleNamespace(**runpy.run_path(
+                str(Path(__file__).with_name("smoke_linux_fixture_handover.py"))))
+            handover = fixture_module.Fixture(stack, client, peer, uid, engine)
         stage = "fixture-start"
         fd = channel.fileno()
         events_path = fixture / "events.log"
@@ -144,6 +149,7 @@ def exercise(uid, launcher, channel, gate, engine, peer_path, transport):
         command = [*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--", "/usr/bin/env",
                    "HOME=" + user.pw_dir, *environment, "OZERO_INSTALLED_POLICY_LAB=1",
                    "OZERO_INSTALLED_POLICY_NATIVE_HTTPS=1", "OZERO_INSTALLED_POLICY_NATIVE_ENGINE=" + engine,
+                   *(handover.environment if handover else []),
                    "/usr/bin/xvfb-run", "-a", launcher,
                    "--linux-installed-vpn-smoke"]
         with (policy.LAB / "application.log").open("w+", encoding="utf-8") as output:
@@ -171,6 +177,8 @@ def exercise(uid, launcher, channel, gate, engine, peer_path, transport):
             require(app.wait(timeout=120) == 0, "Installed native proxy policy smoke failed")
             output.seek(0)
             lines = output.read().splitlines()
+            if handover:
+                handover.verify("\n".join(lines))
             label = "OPERA" if engine == "opera" else "MASQUE_" + transport.upper()
             require("OZERO_INSTALLED_" + label + "_POLICY_TUN_CLEANUP_OK" in lines and
                     "OZERO_INSTALLED_LINUX_POLICY_TUN_OK" in lines, "Missing installed native cleanup markers")
@@ -191,12 +199,12 @@ def exercise(uid, launcher, channel, gate, engine, peer_path, transport):
     print("OZERO_INSTALLED_" + label + "_POLICY_TUN_FIXTURE_HTTPS_OK", flush=True)
 
 
-def isolated(uid, launcher, engine, peer_path, transport, descriptors):
+def isolated(uid, launcher, engine, peer_path, transport, handover_fixture, descriptors):
     require(len(descriptors) == len(lab.NS_TYPES) + 2, "Missing isolated HTTPS channels")
     with https.inherited_channel(descriptors[-2]) as channel, https.inherited_channel(descriptors[-1]) as gate:
         try:
             policy.isolated(uid, launcher, descriptors[:-2],
-                            scenario=lambda owner, app: exercise(owner, app, channel, gate, engine, peer_path, transport))
+                            scenario=lambda owner, app: exercise(owner, app, channel, gate, engine, peer_path, transport, handover_fixture == "1"))
         except Exception:
             print("OZERO_NATIVE_PROXY_POLICY_FIXTURE_FAILED stage=" + stage, flush=True)
             sys.exit(1)
@@ -209,13 +217,15 @@ def main():
     parser.add_argument("--engine", choices=("opera", "masque"), required=True)
     parser.add_argument("--peer", default="")
     parser.add_argument("--transport", choices=("h2", "h3"))
+    parser.add_argument("--handover-fixture", action="store_true")
     args = parser.parse_args()
     launcher = Path(args.launcher).resolve(strict=True)
     require(launcher.name == "Ozero", "Expected installed Ozero launcher")
     require((args.engine == "opera" and not args.peer and args.transport is None) or
             (args.engine == "masque" and args.peer and args.transport), "Invalid native fixture selection")
     peer_path = str(Path(args.peer).resolve(strict=True)) if args.peer else ""
-    proxy.launch_delayed(args.owner_uid, SCRIPT, launcher, args.engine, peer_path, args.transport or "")
+    proxy.launch_delayed(args.owner_uid, SCRIPT, launcher, args.engine, peer_path, args.transport or "",
+                         "1" if args.handover_fixture else "0")
 
 
 if __name__ == "__main__":

@@ -2215,6 +2215,20 @@ jobs:
           sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_urnetwork_fixture_https.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee "$log"
           grep -Fqx 'OZERO_INSTALLED_URNETWORK_PACKET_FIXTURE_TUN_HTTPS_OK' "$log"
+      - name: Verify synthetic VPN handover and URnetwork packet fixture policy TUN HTTPS
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/handover-installed-linux-urnetwork-packet-fixture-https-smoke.log"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_urnetwork_fixture_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --handover-fixture 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_URNETWORK_PACKET_FIXTURE_TUN_HTTPS_OK' "$log"
       - name: Verify GitHub HTTPS through installed ByeDPI policy TUN and fixture peer
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
@@ -2228,6 +2242,20 @@ jobs:
           log="$RUNNER_TEMP/installed-linux-bye-https-smoke.log"
           sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_bye_https.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_BYEDPI_POLICY_TUN_HTTPS_OK' "$log"
+      - name: Verify synthetic VPN handover and ByeDPI policy TUN HTTPS
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/handover-installed-linux-bye-https-smoke.log"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_bye_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --handover-fixture 2>&1 | tee "$log"
           grep -Fqx 'OZERO_INSTALLED_BYEDPI_POLICY_TUN_HTTPS_OK' "$log"
       - name: Verify installed FPTN policy against pinned upstream peer and physical decoy
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
@@ -2426,6 +2454,20 @@ jobs:
           sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_native_proxy_policy_https.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --engine opera 2>&1 | tee "$log"
           grep -Fqx 'OZERO_INSTALLED_OPERA_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
+      - name: Verify synthetic VPN handover and Opera policy TUN HTTPS
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/handover-installed-linux-opera-policy-https-smoke.log"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_native_proxy_policy_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --engine opera --handover-fixture 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_OPERA_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
       - name: Build isolated MASQUE HTTPS fixture peer
         id: masque-https-peer
         if: >-
@@ -2476,6 +2518,18 @@ jobs:
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --engine masque \
             --peer "$RUNNER_TEMP/ozero-masque-https-peer/peer" --transport h2 2>&1 | tee "$log"
           grep -Fqx 'OZERO_INSTALLED_MASQUE_H2_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
+      - name: Verify synthetic VPN handover and MASQUE H2 policy TUN HTTPS
+        if: ${{ !cancelled() && steps.masque-https-peer.outcome == 'success' }}
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/handover-installed-linux-masque-h2-policy-https-smoke.log"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_native_proxy_policy_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --engine masque \
+            --peer "$RUNNER_TEMP/ozero-masque-https-peer/peer" --transport h2 --handover-fixture 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_MASQUE_H2_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
       - name: Verify public HTTPS through installed MASQUE H3 policy TUN and fixture peer
         if: ${{ !cancelled() && steps.masque-https-peer.outcome == 'success' }}
         timeout-minutes: 8
@@ -2487,6 +2541,18 @@ jobs:
           sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_native_proxy_policy_https.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --engine masque \
             --peer "$RUNNER_TEMP/ozero-masque-https-peer/peer" --transport h3 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_MASQUE_H3_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
+      - name: Verify synthetic VPN handover and MASQUE H3 policy TUN HTTPS
+        if: ${{ !cancelled() && steps.masque-https-peer.outcome == 'success' }}
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/handover-installed-linux-masque-h3-policy-https-smoke.log"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_native_proxy_policy_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --engine masque \
+            --peer "$RUNNER_TEMP/ozero-masque-https-peer/peer" --transport h3 --handover-fixture 2>&1 | tee "$log"
           grep -Fqx 'OZERO_INSTALLED_MASQUE_H3_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
       - name: Remove isolated MASQUE HTTPS fixture peer
         if: ${{ always() && steps.masque-https-peer.outcome != 'skipped' }}

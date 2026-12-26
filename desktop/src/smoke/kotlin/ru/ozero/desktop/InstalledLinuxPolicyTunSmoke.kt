@@ -138,6 +138,10 @@ internal object InstalledLinuxPolicyTunSmoke {
         if (System.getenv("OZERO_INSTALLED_FIXTURE_HANDOVER") == "1") {
             val engine = when {
                 System.getenv("OZERO_INSTALLED_POLICY_FPTN") == "1" -> "fptn"
+                System.getenv("OZERO_INSTALLED_POLICY_BYEDPI") == "1" -> "byedpi"
+                System.getenv("OZERO_INSTALLED_URNETWORK_FIXTURE_HTTPS_LAB") == "1" -> "urnetwork"
+                System.getenv("OZERO_INSTALLED_POLICY_NATIVE_HTTPS") == "1" ->
+                    checkNotNull(System.getenv("OZERO_INSTALLED_POLICY_NATIVE_ENGINE"))
                 System.getenv("OZERO_INSTALLED_POLICY_GFVPN_SECONDARY") == "1" -> "gfvpn"
                 System.getenv("OZERO_INSTALLED_SINGBOX_HTTPS_LAB") == "1" -> "singbox"
                 else -> error("Unsupported fixture handover engine")
