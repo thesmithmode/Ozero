@@ -116,7 +116,7 @@ internal object LinuxHelperSessionBroker {
         true
     }.getOrDefault(false)
 
-    fun karingPreflight(): JSONObject = getClient().karingPreflight()
+    fun karingPreflight(identity: Boolean = false): JSONObject = getClient().karingPreflight(identity)
 
     val dnsInspection = LinuxHelperDnsInspection { client }
 

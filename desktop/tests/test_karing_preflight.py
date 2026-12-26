@@ -19,6 +19,49 @@ loader.exec_module(helper)
 
 
 class KaringPreflightTest(unittest.TestCase):
+    def test_installation_receipt_requires_stable_owner_and_route(self):
+        route = {"interface": "tun0", "interfaceIndex": 7, "owner": "karing"}
+        owner = (123, 0, "karingService", 42)
+        directory = SimpleNamespace(st_mode=helper.stat.S_IFDIR | 0o755, st_dev=4, st_ino=9)
+        with (
+            mock.patch.object(helper, "karing_preflight_route", return_value=route),
+            mock.patch.object(helper, "tunnel_fd_owners", return_value=[owner]),
+            mock.patch.object(helper, "karing_executable_verified", return_value=True),
+            mock.patch.object(helper.os, "readlink", return_value="/opt/karing/karingService"),
+            mock.patch.object(helper.os.path, "realpath", return_value="/opt/karing/karingService"),
+            mock.patch.object(helper.os, "stat", return_value=directory),
+        ):
+            result = helper.karing_installation_receipt(1000)
+            self.assertEqual(route, {key: result[key] for key in route})
+            self.assertRegex(result["installationFingerprint"], r"^[0-9a-f]{64}$")
+            self.assertNotIn("/opt", json.dumps(result))
+        for changed in ((124, 0, "karingService", 42), (123, 0, "other", 42)):
+            with self.subTest(changed=changed), \
+                    mock.patch.object(helper, "karing_preflight_route", return_value=route), \
+                    mock.patch.object(helper, "tunnel_fd_owners", side_effect=[[owner], [changed]]), \
+                    mock.patch.object(helper, "karing_executable_verified", return_value=True), \
+                    mock.patch.object(helper.os, "readlink", return_value="/opt/karing/karingService"), \
+                    mock.patch.object(helper.os.path, "realpath", return_value="/opt/karing/karingService"), \
+                    mock.patch.object(helper.os, "stat", return_value=directory):
+                self.assertEqual({}, helper.karing_installation_receipt(1000))
+
+    def test_installation_receipt_broker_operation_is_read_only(self):
+        output = io.StringIO()
+        broker = helper.SessionBroker(1000, 1000, -1, output, error_output=io.StringIO(), persistent_recovery=False)
+        request = {"requestId": str(uuid.uuid4()), "leaseId": str(uuid.uuid4()),
+                   "operation": "karing-identity", "payload": None}
+        receipt = {"interface": "tun0", "interfaceIndex": 7, "owner": "karing",
+                   "installationFingerprint": "a" * 64}
+        with mock.patch.object(helper, "karing_installation_receipt", return_value=receipt), \
+                mock.patch.object(broker, "_track_worker", side_effect=lambda target, name: target()):
+            self.assertTrue(broker._handle_request(request))
+        self.assertEqual(receipt, json.loads(output.getvalue())["result"])
+        self.assertFalse(broker._leases)
+        output.seek(0)
+        output.truncate()
+        self.assertTrue(broker._handle_request(dict(request, payload={})))
+        self.assertFalse(json.loads(output.getvalue())["ok"])
+
     def test_preflight_rejects_a_replaced_or_unavailable_interface_identity(self):
         owner = (123, 1000, "karing", 42)
         for indexes in ([7, 8], [7, OSError("gone")], [OSError("gone")], [0]):

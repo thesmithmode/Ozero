@@ -256,6 +256,38 @@ def karing_preflight_route(uid):
     return {"interface": device, "interfaceIndex": link_index, "owner": "karing"}
 
 
+def karing_installation_receipt(uid):
+    """Bind the current TUN owner to an installation without disclosing its path."""
+    route = karing_preflight_route(uid)
+    if not route:
+        return {}
+    device = route["interface"]
+    owners = list(tunnel_fd_owners(device))
+    if (len(owners) != 1 or owners[0][1] not in {0, uid}
+            or owners[0][2].lower() not in {"karing", "karingservice", "karingservices"}
+            or not karing_executable_verified(owners[0])):
+        return {}
+    owner = owners[0]
+    try:
+        executable = os.path.join("/proc", str(owner[0]), "exe")
+        target = os.readlink(executable)
+        if not os.path.isabs(target) or os.path.realpath(executable) != target:
+            return {}
+        directory = os.path.dirname(target)
+        identity = os.stat(directory, follow_symlinks=False)
+        if not stat.S_ISDIR(identity.st_mode):
+            return {}
+        material = os.fsencode(directory) + b"\0" + str(identity.st_dev).encode() + b"\0" + str(identity.st_ino).encode()
+        fingerprint = hashlib.sha256(material).hexdigest()
+        if (list(tunnel_fd_owners(device)) != owners or not karing_executable_verified(owner)
+                or os.readlink(executable) != target or os.stat(directory, follow_symlinks=False) != identity
+                or karing_preflight_route(uid) != route):
+            return {}
+        return {**route, "installationFingerprint": fingerprint}
+    except OSError:
+        return {}
+
+
 def karing_executable_verified(owner, proc_root="/proc"):
     pid, uid, name, start_ticks = owner
     executable = os.path.join(proc_root, str(pid), "exe")

@@ -111,8 +111,10 @@ internal class LinuxHelperSessionBrokerClient(
         )
     }
 
-    fun karingPreflight(): JSONObject =
-        request("karing-preflight", UUID.randomUUID().toString(), null, defaultRequestTimeoutMillis)
+    fun karingPreflight(identity: Boolean = false): JSONObject = request(
+        if (identity) "karing-identity" else "karing-preflight",
+        UUID.randomUUID().toString(), null, defaultRequestTimeoutMillis,
+    )
 
     fun inspectPolicyDns(leaseId: String, timeoutMillis: Long): JSONObject {
         validateLinuxHelperLeaseId(leaseId)
@@ -435,7 +437,8 @@ internal class LinuxHelperSessionBrokerClient(
     ): JSONObject {
         require(
             operation in setOf(
-                "start", "stop", "karing-preflight", "restart-singbox", "quiesce-singbox", "inspect-policy-dns",
+                "start", "stop", "karing-preflight", "karing-identity", "restart-singbox", "quiesce-singbox",
+                "inspect-policy-dns",
             ),
         )
         require(timeoutMillis > 0)

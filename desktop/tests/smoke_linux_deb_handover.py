@@ -130,7 +130,7 @@ def extract_fixture():
 def install_handler():
     data = ROOT / "data/applications"
     config = ROOT / "config"
-    handler = ROOT / "handler/karing"
+    handler = ROOT / "runtime/karing"
     for directory in (data, config, handler.parent, ROOT / "home", ROOT / "session"):
         directory.mkdir(parents=True, exist_ok=True)
     for directory in (data.parent, data, config, handler.parent):

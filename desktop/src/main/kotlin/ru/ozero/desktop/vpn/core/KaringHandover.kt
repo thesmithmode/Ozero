@@ -34,7 +34,8 @@ internal fun isKaringOwner(owner: String?): Boolean =
     owner?.lowercase()?.removeSuffix(".exe") in setOf("karing", "karingservice", "karingservices")
 
 internal const val KARING_DISPATCH_FAILURE_MESSAGE =
-    "Не удалось отправить команду отключения Karing. Включите System Scheme Call и проверьте ассоциацию karing://."
+    "Не удалось отправить команду отключения Karing. Проверьте System Scheme Call и ассоциацию karing://. " +
+        "Отключите VPN вручную; при старой версии Karing или Ozero обновите приложение."
 internal const val KARING_DISCONNECT_TIMEOUT_MESSAGE =
     "Не удалось подтвердить отключение VPN Karing. Проверьте System Scheme Call и ассоциацию karing://."
 
@@ -59,33 +60,43 @@ internal object KaringScheme {
         }
     }.getOrDefault(false)
 
-    private fun sendLinux(connect: Boolean): Boolean = linux(
+    private fun linuxHandler(): String =
+        BoundedProcessOutput.run(
+            {
+                ProcessBuilder("xdg-mime", "query", "default", "x-scheme-handler/karing")
+                    .redirectErrorStream(true)
+                    .start()
+            },
+            3_000,
+            1_024,
+        ).trim()
+
+    private fun sendLinux(connect: Boolean, expected: DesktopVpnRouteOwner? = null): Boolean = linux(
         connect,
-        queryHandler = {
-            BoundedProcessOutput.run(
-                {
-                    ProcessBuilder("xdg-mime", "query", "default", "x-scheme-handler/karing")
-                        .redirectErrorStream(true)
-                        .start()
-                },
-                3_000,
-                1_024,
-            ).trim()
-        },
+        queryHandler = ::linuxHandler,
         readDesktop = { readDesktop(it) },
-        launch = { path, uri ->
-            awaitLaunch(
-                ProcessBuilder("gio", "launch", path, uri)
-                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                    .redirectError(ProcessBuilder.Redirect.DISCARD)
-                    .start(),
-            )
-        },
-        ready = KaringLinuxExecutable::linuxExecutableReady,
         packageReady = { token ->
             KaringLinuxExecutable.resolveLinuxExecutable(token)
                 ?.let { KaringLinuxExecutable.verifiedKaringDeb(it) } == true
         },
+        launch = { token, _ ->
+            if (connect) {
+                KaringLinuxReceiver.reconnect(token)
+            } else {
+                val executable = KaringLinuxExecutable.resolveLinuxExecutable(token)
+                executable != null &&
+                    unambiguousLinuxInstallation(executable) &&
+                    (executable != Path.of("/opt/karing/karing") ||
+                        KaringLinuxExecutable.verifiedKaringDeb(executable)) &&
+                    KaringLinuxReceiver.disconnect(expected, token, executable)
+            }
+        },
+    )
+
+    internal fun sendVerified(connect: Boolean, expected: DesktopVpnRouteOwner?): Boolean = dispatch(
+        System.getProperty("os.name"),
+        linux = { sendLinux(connect, expected) },
+        windows = { sendWindows(connect) },
     )
 
     private fun sendWindows(connect: Boolean): Boolean = windows(
@@ -119,7 +130,7 @@ internal object KaringScheme {
             val desktop = readDesktop(handler) ?: return false
             val candidate = KaringLinuxDesktop.candidate(desktop) ?: return false
             if (!ready(candidate.token) || (candidate.packageProof && !packageReady(candidate.token))) return false
-            launch(desktop.path, if (connect) CONNECT else DISCONNECT)
+            launch(candidate.token, if (connect) CONNECT else DISCONNECT)
         }.getOrDefault(false)
     }
 
@@ -142,6 +153,23 @@ internal object KaringScheme {
         val content = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
         require('\u0000' !in content) { "Karing desktop entry is invalid" }
         return DesktopEntry(desktop.toString(), content)
+    }
+
+    private fun unambiguousLinuxInstallation(expected: Path): Boolean {
+        val home = System.getenv("XDG_DATA_HOME")?.takeIf { it.isNotBlank() }
+            ?: Path.of(System.getProperty("user.home"), ".local", "share").toString()
+        val dirs = System.getenv("XDG_DATA_DIRS")?.takeIf { it.isNotBlank() } ?: "/usr/local/share:/usr/share"
+        return (listOf(home) + dirs.split(':')).asSequence()
+            .filter { Path.of(it).isAbsolute }
+            .map { Path.of(it, "applications", "karing.desktop") }
+            .filter { Files.isRegularFile(it) }
+            .all { path ->
+                val bytes = Files.newInputStream(path).use { it.readNBytes(65_537) }
+                if (bytes.size > 65_536) return@all false
+                val content = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
+                val candidate = KaringLinuxDesktop.candidate(DesktopEntry(path.toString(), content)) ?: return@all false
+                KaringLinuxExecutable.resolveLinuxExecutable(candidate.token) == expected
+            }
     }
 
     internal fun awaitLaunch(process: Process): Boolean {
@@ -480,6 +508,8 @@ internal class KaringHandover(
     private val pause: suspend () -> Unit = { delay(1_000) },
     private val restorePause: suspend () -> Unit = { delay(1_000) },
     private val windowsExternalProbe: (() -> Set<DesktopVpnRouteOwner>)? = null,
+    private val sendVerified: ((Boolean, DesktopVpnRouteOwner?) -> Boolean)? = null,
+    private val verifyRestored: ((DesktopVpnRouteOwner) -> Boolean)? = null,
 ) {
     constructor(
         snapshot: () -> Set<DesktopVpnRouteOwner>?,
@@ -759,7 +789,9 @@ internal class KaringHandover(
                 val changed = validateConflict(failure, preflightRoutes, preflightOwner)
                 if (changed == null && !isCancelled() && job.isActive) {
                     withContext(NonCancellable) {
-                        if (!isCancelled() && job.isActive) progress.dispatched = send(false)
+                        if (!isCancelled() && job.isActive) {
+                            progress.dispatched = sendVerified?.invoke(false, preflightOwner) ?: send(false)
+                        }
                     }
                 }
                 changed
@@ -920,7 +952,7 @@ internal class KaringHandover(
         if (windows()) {
             isVerifiedKaring(route)
         } else if (linuxPreflight != null) {
-            route.matchesLinuxInterface(linuxPreflight.invoke())
+            route.matchesLinuxInterface(linuxPreflight.invoke()) && (verifyRestored?.invoke(route) ?: true)
         } else {
             isVerifiedKaring(route)
         }
@@ -967,6 +999,12 @@ internal fun parseKaringPreflight(result: JSONObject): DesktopVpnRouteOwner? {
 internal val defaultKaringHandover = KaringHandover(
     snapshot = DesktopVpnRoutes::preflightSnapshot,
     send = KaringScheme::send,
+    sendVerified = KaringScheme::sendVerified,
+    verifyRestored = if (System.getProperty("os.name").startsWith("Linux", true)) {
+        KaringLinuxReceiver::restored
+    } else {
+        null
+    },
     windows = { System.getProperty("os.name").startsWith("Windows", true) },
     windowsOwnerVerified = KaringScheme::windowsReady,
     windowsExternalProbe = WindowsExternalVpnPreflight::snapshot,
