@@ -142,7 +142,7 @@ def prepare_vmess_tls(user):
     return directory
 
 
-def exercise(uid, launcher, channel, vmess_fixture=False, handover_fixture=False):
+def exercise(uid, launcher, channel, vmess_fixture=False, handover_fixture=False, single_vmess=False):
     global stage
     user = pwd.getpwuid(uid)
     stage = 'topology'
@@ -176,8 +176,9 @@ def exercise(uid, launcher, channel, vmess_fixture=False, handover_fixture=False
         os.chown(directory, user.pw_uid, user.pw_gid)
     with ExitStack() as stack:
         stage = 'peer'
-        upstream = policy.start_service(stack, peer, user.pw_name, 'gf_primary_peer', uid)
-        marker = policy.start_service(stack, peer, user.pw_name, 'gf_marker_peer', uid)
+        upstream = None if single_vmess else policy.start_service(stack, peer, user.pw_name, 'gf_primary_peer', uid)
+        marker_action = 'gf_single_marker_peer' if single_vmess else 'gf_marker_peer'
+        marker = policy.start_service(stack, peer, user.pw_name, marker_action, uid)
         handover = None
         if handover_fixture:
             fixture = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name('smoke_linux_fixture_handover.py'))))
@@ -213,6 +214,7 @@ def exercise(uid, launcher, channel, vmess_fixture=False, handover_fixture=False
                        'HOME=' + str(home), *runtime_environment, 'OZERO_INSTALLED_POLICY_LAB=1',
                        'OZERO_INSTALLED_POLICY_GFVPN_SECONDARY=1', 'OZERO_INSTALLED_GFVPN_HTTPS_LAB=1',
                        'OZERO_INSTALLED_GFVPN_VMESS_FIXTURE=' + ('1' if vmess_fixture else '0'),
+                       'OZERO_INSTALLED_GFVPN_SINGLE=' + ('1' if single_vmess else '0'),
                        *(handover.environment if handover else []),
                        '/usr/bin/xvfb-run', '-a', launcher, '--linux-installed-vpn-smoke']
             app = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
@@ -250,37 +252,49 @@ def exercise(uid, launcher, channel, vmess_fixture=False, handover_fixture=False
             require(app.wait(timeout=120) == 0, 'Installed policy smoke failed')
             log.seek(0)
             lines = log.read().splitlines()
-            if vmess_fixture:
-                require('OZERO_GFVPN_VMESS_WS_TLS_FIXTURE_OK' in lines, 'Missing VMess fixture assertion')
             if handover:
                 handover.verify('\n'.join(lines))
-            for expected in ('OZERO_INSTALLED_LINUX_POLICY_TUN_OK', 'OZERO_GFVPN_SECONDARY_TRAFFIC_OK',
-                             'OZERO_GFVPN_SECONDARY_CLEANUP_OK', 'OZERO_SINGBOX_AUTOMATIC_EGRESS_OK',
-                             'OZERO_POLICY_PROCESS_ENGINE_PRECEDENCE_OK'):
-                require(expected in lines, 'Missing installed policy assertion')
-        require(upstream.wait(timeout=5) == 0 and marker.wait(timeout=5) == 0,
-                'Policy peers did not complete')
+            if single_vmess:
+                expected = ('OZERO_INSTALLED_LINUX_POLICY_TUN_OK', 'OZERO_GFVPN_SINGLE_VMESS_FIXTURE_TRAFFIC_OK',
+                            'OZERO_GFVPN_SINGLE_VMESS_FIXTURE_CLEANUP_OK')
+            else:
+                if vmess_fixture:
+                    require('OZERO_GFVPN_VMESS_WS_TLS_FIXTURE_OK' in lines, 'Missing VMess fixture assertion')
+                expected = ('OZERO_INSTALLED_LINUX_POLICY_TUN_OK', 'OZERO_GFVPN_SECONDARY_TRAFFIC_OK',
+                            'OZERO_GFVPN_SECONDARY_CLEANUP_OK', 'OZERO_SINGBOX_AUTOMATIC_EGRESS_OK',
+                            'OZERO_POLICY_PROCESS_ENGINE_PRECEDENCE_OK')
+            for item in expected:
+                require(item in lines, 'Missing installed policy assertion')
+        require(marker.wait(timeout=5) == 0, 'gfVPN marker peer did not complete')
+        if upstream is not None:
+            require(upstream.wait(timeout=5) == 0, 'Primary policy peer did not complete')
         markers = marker.stdout.read().splitlines()
-        require(markers[:2] == ['marker', 'marker'] and markers.count('marker') == 2
-                and 'auto-probe' in markers and 'auto-data' in markers,
-                'The VLESS peer did not observe the existing policy and Auto probes')
+        if single_vmess:
+            require(markers == ['marker', 'marker'], 'The single VMess peer missed readiness or policy traffic')
+        else:
+            require(markers[:2] == ['marker', 'marker'] and markers.count('marker') == 2
+                    and 'auto-probe' in markers and 'auto-data' in markers,
+                    'The VLESS peer did not observe the existing policy and Auto probes')
         require(xray.poll() is None, 'VLESS peer exited unexpectedly')
         stage = 'cleanup'
         policy.verify_cleanup(client, calls, state)
         policy.verify_native_workspaces_retired()
         stage = 'direct-after'
         assert_direct_blocked(client, peer, user.pw_name)
-    print('OZERO_GFVPN_HTTPS_TUN_VMESS_WS_TLS_FIXTURE_OK' if vmess_fixture
-          else 'OZERO_GFVPN_HTTPS_TUN_VLESS_OK', flush=True)
+    print('OZERO_GFVPN_SINGLE_VMESS_HTTPS_FIXTURE_OK' if single_vmess else
+          'OZERO_GFVPN_HTTPS_TUN_VMESS_WS_TLS_FIXTURE_OK' if vmess_fixture else
+          'OZERO_GFVPN_HTTPS_TUN_VLESS_OK', flush=True)
 
 
-def isolated(uid, descriptors, launcher, vmess_fixture=False, handover_fixture=False):
+def isolated(uid, descriptors, launcher, vmess_fixture=False, handover_fixture=False, single_vmess=False):
     global stage
     require(len(descriptors) == len(lab.NS_TYPES) + 1, 'Missing isolated HTTPS channel')
     channel = https.inherited_channel(descriptors[-1])
     try:
-        policy.isolated(uid, launcher, descriptors[:-1],
-                        scenario=lambda owner, app: exercise(owner, app, channel, vmess_fixture, handover_fixture))
+        policy.isolated(
+            uid, launcher, descriptors[:-1],
+            scenario=lambda owner, app: exercise(owner, app, channel, vmess_fixture, handover_fixture, single_vmess),
+        )
     except Exception:
         print('OZERO_GFVPN_HTTPS_FAILED stage=' + stage, flush=True)
         sys.exit(1)
@@ -295,6 +309,7 @@ def main():
     parser.add_argument('--launcher', required=True)
     parser.add_argument('--vmess-fixture', action='store_true')
     parser.add_argument('--handover-fixture', action='store_true')
+    parser.add_argument('--single-vmess', action='store_true')
     args = parser.parse_args()
     require(os.geteuid() == 0 and args.owner_uid > 0, 'Expected root and a non-root owner')
     require(Path(args.launcher).is_absolute() and Path(args.launcher).name == 'Ozero', 'Invalid launcher')
@@ -320,9 +335,11 @@ def main():
         subprocess.run(['/usr/bin/unshare', '--mount', '--net', '--pid', '--fork', '--kill-child',
                         '--mount-proc', '--propagation', 'private', '--', *RUN, '-c',
                         'import runpy,sys; runpy.run_path(sys.argv[1])["isolated"]('
-                        'int(sys.argv[2]),list(map(int,sys.argv[6:])),sys.argv[3],sys.argv[4]=="1",sys.argv[5]=="1")',
-                        SCRIPT, str(args.owner_uid), args.launcher, '1' if args.vmess_fixture else '0',
-                        '1' if args.handover_fixture else '0', *map(str, child_fds)],
+                        'int(sys.argv[2]),list(map(int,sys.argv[7:])),sys.argv[3],sys.argv[4]=="1",'
+                        'sys.argv[5]=="1",sys.argv[6]=="1")',
+                        SCRIPT, str(args.owner_uid), args.launcher, '1' if args.vmess_fixture or args.single_vmess else '0',
+                        '1' if args.handover_fixture else '0', '1' if args.single_vmess else '0',
+                        *map(str, child_fds)],
                        pass_fds=child_fds, check=True, timeout=260, stderr=subprocess.DEVNULL,
                        env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C.UTF-8', 'HOME': '/'})
         right.close()

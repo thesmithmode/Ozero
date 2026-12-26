@@ -275,7 +275,7 @@ def gf_primary_peer():
     peer(expected={"203.0.113.7": b"policy-primary", GF_DEST: b"policy-primary-process"})
 
 
-def gf_marker_peer():
+def gf_marker_peer(single=False):
     require(os.geteuid() != 0, "The gfVPN marker peer must be unprivileged")
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.bind((GF_DEST, 18080))
@@ -285,7 +285,7 @@ def gf_marker_peer():
         mixed_count = 0
         auto_probe = False
         auto_data = False
-        while mixed_count < 2 or not (auto_probe and auto_data):
+        while mixed_count < 2 or (not single and not (auto_probe and auto_data)):
             connection, source = listener.accept()
             # A physical bypass from the client namespace is never accepted as proxy evidence.
             require(source[0] in (GF_DEST, GF_PEER, lab.ENDPOINT, "127.0.0.1"), "gfVPN marker arrived from the client")
@@ -316,6 +316,10 @@ def gf_marker_peer():
                     b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s"
                     % (len(marker), marker)
                 )
+
+
+def gf_single_marker_peer():
+    gf_marker_peer(single=True)
 
 
 def start_gf_xray_peer(stack, namespace, user, *, allow_https=False, vmess_tls=None):
@@ -462,7 +466,7 @@ def install_private_resolver():
 
 def start_service(stack, namespace, user, action, uid):
     prefix = [*lab.netns(namespace)]
-    if action in ("peer", "group_peer", "gf_primary_peer", "gf_marker_peer"):
+    if action in ("peer", "group_peer", "gf_primary_peer", "gf_marker_peer", "gf_single_marker_peer"):
         prefix += ["/usr/sbin/runuser", "-u", user, "--"]
     process = subprocess.Popen(
         [*prefix, *RUN, "-c", 'import runpy,sys; runpy.run_path(sys.argv[1])[sys.argv[2]](*map(int,sys.argv[3:]))',

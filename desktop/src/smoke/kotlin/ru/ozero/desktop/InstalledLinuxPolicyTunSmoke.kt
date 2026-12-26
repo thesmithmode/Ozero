@@ -184,7 +184,11 @@ internal object InstalledLinuxPolicyTunSmoke {
             return
         }
         if (System.getenv("OZERO_INSTALLED_POLICY_GFVPN_SECONDARY") == "1") {
-            InstalledLinuxGfVpnPolicySmoke.exercise(dependencies)
+            if (System.getenv("OZERO_INSTALLED_GFVPN_SINGLE") == "1") {
+                InstalledLinuxGfVpnPolicySmoke.exerciseSingle(dependencies)
+            } else {
+                InstalledLinuxGfVpnPolicySmoke.exercise(dependencies)
+            }
             return
         }
         if (System.getenv("OZERO_INSTALLED_POLICY_GROUPS") == "1") {
