@@ -1,6 +1,7 @@
 package ru.ozero.desktop.settings
 
 import java.util.concurrent.CancellationException
+import ru.ozero.desktop.needsCyberportalHandoverRefresh
 import ru.ozero.desktop.engines.gfvpn.GfVpnAttemptHistory
 import ru.ozero.desktop.engines.gfvpn.GfVpnCyberportalCatalog
 import ru.ozero.desktop.engines.gfvpn.GfVpnCyberportalPack
@@ -79,6 +80,19 @@ class DesktopGfVpnController(
     private fun refreshBounded(settings: GfVpnV2Settings, ipv6Enabled: Boolean): GfVpnRefreshResult {
         val result = catalog.refresh(settings, clock(), ipv6Enabled)
         return boundRefresh(settings, result)
+    }
+
+    /** Only the explicitly selected, never-loaded Cyberportal packs qualify for pre-handover loading. */
+    internal fun initialCyberportalRefresh(
+        settings: GfVpnV2Settings,
+        ipv6Enabled: Boolean,
+    ): Result<GfVpnRefreshResult?> = runCatching {
+        if (!settings.needsCyberportalHandoverRefresh()) return@runCatching null
+        val refresh = refreshBeforeStart(settings, ipv6Enabled)
+        check(refresh.errors.isEmpty() && catalog.startNodes(refresh.settings).isNotEmpty()) {
+            "Не удалось загрузить выбранные пакеты Cyberportal до отключения Karing."
+        }
+        refresh
     }
 
     private fun refreshBeforeStart(settings: GfVpnV2Settings, ipv6Enabled: Boolean): GfVpnRefreshResult {

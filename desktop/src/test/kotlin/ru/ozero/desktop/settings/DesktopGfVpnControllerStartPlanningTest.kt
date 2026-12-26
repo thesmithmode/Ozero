@@ -85,6 +85,31 @@ class DesktopGfVpnControllerStartPlanningTest {
     )
 
     @Test
+    fun firstCyberportalRefreshUsesOnlySelectedPacksWithoutCreatingEngine() {
+        val urls = listOf("https://warp-gen.cyb-portal.org/CP-001", "https://warp-gen.cyb-portal.org/CP-002")
+        val requested = mutableListOf<String>()
+        val original = GfVpnV2Settings(subscriptionUrls = urls)
+        val controller = controller(onFetch = { synchronized(requested) { requested += it } })
+        val refresh = checkNotNull(controller.initialCyberportalRefresh(original, true).getOrThrow())
+        assertEquals(urls.toSet(), requested.toSet())
+        assertEquals(urls.toSet(), refresh.settings.subscriptionUrls.toSet())
+        assertTrue(refresh.errors.isEmpty())
+        assertNull(controller.initialCyberportalRefresh(original.copy(manualLinks = fast), true).getOrThrow())
+        assertNull(controller.initialCyberportalRefresh(original.copy(lastRefreshMs = 1), true).getOrThrow())
+        assertNull(
+            controller.initialCyberportalRefresh(
+                original.copy(subscriptionUrls = urls + "https://example.com/other"), true,
+            ).getOrThrow(),
+        )
+    }
+
+    @Test
+    fun failedFirstCyberportalRefreshDoesNotAuthorizeHandover() {
+        val settings = GfVpnV2Settings(subscriptionUrls = listOf("https://warp-gen.cyb-portal.org/CP-001"))
+        assertTrue(controller(subscription = null).initialCyberportalRefresh(settings, true).isFailure)
+    }
+
+    @Test
     fun prepareStartBuildsEngineConfigAndUpstreamHostsOnSupportedPlatforms() {
         val settings = GfVpnV2Settings(manualLinks = fast + "\n" + slow, selection = "country:NL")
         val controller = controller()

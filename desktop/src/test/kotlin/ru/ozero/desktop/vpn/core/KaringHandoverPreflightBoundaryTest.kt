@@ -215,6 +215,47 @@ class KaringHandoverPreflightBoundaryTest {
     }
 
     @Test
+    fun `failed preparation never disconnects Karing`() = runBlocking {
+        val handover = KaringHandover(
+            linuxPreflight = { route },
+            snapshot = { setOf(route) },
+            send = { error("Preparation failure must not disconnect Karing") },
+            windows = { false },
+        )
+        val failed = DesktopEngineStartOutcome.Failed(true, "refresh unavailable")
+        val result = handover.start(true, true, prepareBeforeHandover = { failed }) {
+            error("Unexpected startup")
+        }
+        assertEquals(failed, result)
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+    }
+
+    @Test
+    fun `preparation rechecks Karing ownership before disconnect`() = runBlocking {
+        var current = route
+        var preparations = 0
+        val handover = KaringHandover(
+            linuxPreflight = { current },
+            snapshot = { setOf(current) },
+            send = { error("Changed owner must not be disconnected") },
+            windows = { false },
+        )
+        val result = handover.start(
+            true,
+            true,
+            expectedRoute = route,
+            prepareBeforeHandover = {
+                preparations++
+                current = route.copy(interfaceIndex = 8)
+                null
+            },
+        ) { error("Unexpected startup") }
+        assertTrue(result is DesktopEngineStartOutcome.Failed)
+        assertEquals(1, preparations)
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+    }
+
+    @Test
     fun `cancellation during final owner verification never dispatches and releases ownership`() = runBlocking {
         var verifications = 0
         var cancelled = false
