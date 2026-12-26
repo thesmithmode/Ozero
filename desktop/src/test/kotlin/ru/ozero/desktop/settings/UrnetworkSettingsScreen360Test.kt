@@ -65,6 +65,37 @@ class UrnetworkSettingsScreen360Test {
     }
 
     @Test
+    fun `unsupported and unaccepted state remains explicit at 360dp`() = runComposeUiTest {
+        var accepted = 0
+        setContent {
+            OzeroDesktopTheme {
+                Box(
+                    Modifier.size(360.dp, 720.dp)
+                        .background(MaterialTheme.colorScheme.background)
+                        .testTag("ur_unavailable_360"),
+                ) {
+                    UrnetworkDesktopSettingsScreen(
+                        termsAccepted = false,
+                        runtimeSupported = false,
+                        connection = UrnetworkDesktopConnection.Snapshot(
+                            UrnetworkDesktopConnection.State.STOPPED, null,
+                        ),
+                        onAcceptTerms = { accepted++; true },
+                    )
+                }
+            }
+        }
+        val viewport = onNodeWithTag("ur_unavailable_360").assertIsDisplayed()
+        saveComparisonScreenshot(viewport, "urnetwork-unavailable-unaccepted-360.png")
+        val scroll = onNodeWithTag("urnetwork_desktop_settings")
+        scroll.performScrollToNode(hasTestTag("urnetwork_review_terms"))
+        onNodeWithText("Условия ещё не подтверждены.").assertIsDisplayed()
+        onNodeWithTag("urnetwork_review_terms").assertIsDisplayed()
+        saveComparisonScreenshot(viewport, "urnetwork-unaccepted-terms-360.png")
+        assertEquals(0, accepted)
+    }
+
+    @Test
     fun `offline and ready screens stay usable at 360dp`() = runComposeUiTest {
         var connected by mutableStateOf(false)
         var query by mutableStateOf("")
