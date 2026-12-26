@@ -54,7 +54,7 @@ internal fun DesktopAppState.usesLinuxStandaloneByeDpiPolicy(): Boolean =
     System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
         byeDpiCapabilities.availableForFullTunnel &&
         !userPreferences.desktopProxyChainEnabled &&
-        requiresStandaloneByeDpiPolicy(routingEditor.config)
+        preferStandaloneByeDpiPolicy(routingEditor.config, runCatching { byeDpiSettings.effectiveArgs() }.getOrNull())
 
 internal fun standaloneByeDpiPolicyFailure(config: RoutingConfig, bypassLan: Boolean): String? = when {
     requiresStandaloneByeDpiPolicy(config) ->

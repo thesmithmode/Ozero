@@ -313,6 +313,10 @@ class DesktopHomeConnectionStateTest {
         val noPolicy = proxy(stopped)
         val info = DesktopIpInfo("192.0.2.10", null, null, null)
         val evidence = LinuxPolicyProbeResult.Verified(info)
+        val hev = DesktopVpnController.State.ACTIVE_UNVERIFIED
+        assertEquals(DesktopHomeAccess.Unconfirmed, desktopHomeAccess(noPolicy, hev, true, null))
+        assertEquals(DesktopHomeAccess.Unconfirmed, desktopHomeAccess(noPolicy, hev, false, null))
+        assertEquals(DesktopHomeAccess.Standard, desktopHomeAccess(noPolicy, hev, true, null, connecting = true))
         val local = desktopHomeAccess(noPolicy, verified, true, evidence)
         assertEquals(DesktopHomeAccess.Local, local)
         assertEquals(DesktopPowerDiscState.Neutral, local.powerState(DesktopPowerDiscState.Connected))
@@ -358,6 +362,13 @@ class DesktopHomeConnectionStateTest {
         assertEquals(null, desktopHomeIpMetadata(failed, "WARP", null, old))
         val policy = proxy(DesktopVpnController.State.VERIFIED)
         val unknown = desktopHomeAccess(policy, stopped, true, LinuxPolicyProbeResult.Unavailable("offline"))
+        assertEquals(
+            DesktopHomeAccess.Unconfirmed,
+            desktopHomeAccess(
+                proxy(DesktopVpnController.State.ACTIVE_UNVERIFIED), stopped, false,
+                LinuxPolicyProbeResult.Unavailable("no probe"),
+            ),
+        )
         assertEquals(DesktopHomeAccess.Unconfirmed, unknown)
         assertEquals(DesktopPowerDiscState.Neutral, unknown.powerState(DesktopPowerDiscState.Connected))
         assertEquals(null, desktopHomeIpMetadata(unknown, "WARP", null, old))

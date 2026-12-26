@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -23,6 +24,22 @@ internal class DesktopMarkedByeDpiDecisionRegressionTest : MainDesktopActionFixt
             true,
             "Linux full tunnel",
         )
+
+    @Test
+    fun `default and Auto candidates select the same verifiable policy owner`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", true))
+        with(desktop) {
+            userPreferences = userPreferences.copy(desktopProxyChainEnabled = false)
+            byeDpiSettings = DesktopByeDpiSettings()
+            assertTrue(usesLinuxStandaloneByeDpiPolicy())
+            assertEquals("byedpi", desktopPolicyEngineIdForAttempt("BYEDPI"))
+            assertNull(desktopRoutingSetupFailure("BYEDPI"))
+            byeDpiSettings = DesktopByeDpiSettings(args = "--no-udp")
+            assertFalse(usesLinuxStandaloneByeDpiPolicy())
+            assertNull(desktopPolicyEngineIdForAttempt("BYEDPI"))
+            assertNull(desktopRoutingSetupFailure("BYEDPI"))
+        }
+    }
 
     @Test
     fun `marked ByeDPI requires a DNS transport compatible with disabled UDP`() {

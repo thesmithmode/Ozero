@@ -119,10 +119,7 @@ internal class MainKaringFixtureEngineSafetyTest : MainDesktopActionFixture() {
         val (state, routes) = configure(engine, AfterDisconnect.RELEASED)
         val engineId = engine.substringBefore('-')
         val policyId = state.desktopPolicyEngineIdForAttempt(engineId)
-        val expectedPolicyId = when (engineId) {
-            "BYEDPI" -> null // Default full-tunnel ByeDPI is standalone.
-            else -> engineId.lowercase()
-        }
+        val expectedPolicyId = engineId.lowercase()
         assertEquals(expectedPolicyId, policyId)
         assertTrue(requiresDesktopSystemVpn(engineId, policyId, linux = true, byeDpiFullTunnelAvailable = true))
         var starts = 0

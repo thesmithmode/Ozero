@@ -265,6 +265,7 @@ private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier) {
                     byeDpiState,
                     policyProbe != null,
                     policyRuntime.currentPolicySession?.probeResult,
+                    connecting = autoConnectPending,
                 ),
             ),
             probe = ru.ozero.desktop.settings.SingboxProbePresentation(
@@ -410,6 +411,10 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
         settings = byeDpiSettings,
         settingsError = byeDpiSettingsError,
         sharedPolicy = shared,
+        connectionUnconfirmed = desktopHomeAccess(
+            proxyConnectionSnapshot, byeDpiState, policyProbe != null,
+            policyRuntime.currentPolicySession?.probeResult, connecting = autoConnectPending,
+        ) == DesktopHomeAccess.Unconfirmed,
         onOpenStrategy = if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             { strategyOpen = true }
         } else {

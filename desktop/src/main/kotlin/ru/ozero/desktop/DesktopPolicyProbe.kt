@@ -53,6 +53,17 @@ private suspend fun DesktopPolicyRuntime.probeSession(
     task.await()
 }
 
+/** A missing Linux policy probe cannot establish internet readiness. */
+internal fun linuxPolicyActivationResult(
+    linux: Boolean,
+    expectedPolicyEngineId: String?,
+    result: LinuxPolicyProbeResult?,
+): LinuxPolicyProbeResult? = if (linux && expectedPolicyEngineId != null && result == null) {
+    LinuxPolicyProbeResult.Unavailable("Проверка доступа в интернет недоступна.")
+} else {
+    result
+}
+
 /** A live HEV session may start, but its process readiness is not internet evidence. */
 internal fun desktopAcceptByeDpiSession(
     linux: Boolean,

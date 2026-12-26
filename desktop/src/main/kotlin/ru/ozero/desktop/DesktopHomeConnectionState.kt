@@ -17,12 +17,15 @@ internal fun desktopHomeAccess(
     byeDpi: DesktopVpnController.State,
     checkPolicy: Boolean,
     result: LinuxPolicyProbeResult?,
+    connecting: Boolean = false,
 ): DesktopHomeAccess = when {
     checkPolicy && proxy.state == DesktopVpnController.State.FAILED -> DesktopHomeAccess.Failed
     proxy.state == DesktopVpnController.State.STOPPED && byeDpi == DesktopVpnController.State.VERIFIED ->
         DesktopHomeAccess.Local
-    !checkPolicy -> DesktopHomeAccess.Standard
+    proxy.state == DesktopVpnController.State.STOPPED &&
+        byeDpi == DesktopVpnController.State.ACTIVE_UNVERIFIED && !connecting -> DesktopHomeAccess.Unconfirmed
     proxy.state == DesktopVpnController.State.ACTIVE_UNVERIFIED && result != null -> DesktopHomeAccess.Unconfirmed
+    !checkPolicy -> DesktopHomeAccess.Standard
     proxy.state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> DesktopHomeAccess.Checking
     proxy.state != DesktopVpnController.State.VERIFIED -> DesktopHomeAccess.Standard
     result is LinuxPolicyProbeResult.Verified -> DesktopHomeAccess.Confirmed
@@ -35,7 +38,7 @@ internal fun DesktopAppState.homeAccess(
     baseline: DesktopTakeoverBaseline?,
 ): DesktopHomeAccess {
     val proxy = proxyConnectionSnapshot
-    val access = desktopHomeAccess(proxy, byeDpiState, policyProbe != null, result)
+    val access = desktopHomeAccess(proxy, byeDpiState, policyProbe != null, result, connecting = autoConnectPending)
     if (access != DesktopHomeAccess.Standard || autoConnectPending) return access
     if (proxy.state != DesktopVpnController.State.STOPPED || proxy.operationPending || proxy.disconnecting) {
         return access

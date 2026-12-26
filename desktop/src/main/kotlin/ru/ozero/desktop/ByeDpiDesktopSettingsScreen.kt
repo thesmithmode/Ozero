@@ -33,6 +33,7 @@ internal fun ByeDpiDesktopSettingsScreen(
     onDisconnect: () -> Unit,
     sharedPolicy: Boolean = false,
     onOpenStrategy: (() -> Unit)? = null,
+    connectionUnconfirmed: Boolean = false,
 ) {
     Column(
         modifier = modifier
@@ -61,7 +62,11 @@ internal fun ByeDpiDesktopSettingsScreen(
             text = when (state) {
                 DesktopVpnController.State.STOPPED -> "Отключено"
                 DesktopVpnController.State.STARTING -> "Подключение…"
-                DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Проверка подключения…"
+                DesktopVpnController.State.ACTIVE_UNVERIFIED -> if (connectionUnconfirmed && !operationPending) {
+                    "Доступ в интернет не подтверждён"
+                } else {
+                    "Проверка подключения…"
+                }
                 DesktopVpnController.State.VERIFIED -> LocalDesktopSessionStatus.current ?: "Подключено"
                 DesktopVpnController.State.STOPPING -> "Отключение…"
                 DesktopVpnController.State.FAILED -> "Ошибка соединения"

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotDisplayed
@@ -72,6 +73,30 @@ class DesktopByeDpiSettingsScreenUiTest {
 
         onNodeWithText("Подключить ByeDPI").performScrollTo().assertIsDisplayed().performClick()
         assertEquals(1, actions.get())
+    }
+
+    @Test
+    fun `unverified active ByeDPI does not display a continuing check`() = runComposeUiTest {
+        setContent {
+            OzeroDesktopTheme {
+                ByeDpiDesktopSettingsScreen(
+                    available = true,
+                    unavailableReason = "",
+                    state = DesktopVpnController.State.ACTIVE_UNVERIFIED,
+                    failure = null,
+                    operationPending = false,
+                    settings = DesktopByeDpiSettings(),
+                    settingsError = null,
+                    settingsEditable = false,
+                    onSaveSettings = {},
+                    onConnect = {},
+                    onDisconnect = {},
+                    connectionUnconfirmed = true,
+                )
+            }
+        }
+        onNodeWithText("Доступ в интернет не подтверждён").performScrollTo().assertIsDisplayed()
+        onNodeWithText("Проверка подключения…").assertDoesNotExist()
     }
 
     @Test

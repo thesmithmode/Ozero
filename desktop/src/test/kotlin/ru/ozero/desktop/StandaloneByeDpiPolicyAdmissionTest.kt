@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
@@ -40,6 +41,22 @@ internal class StandaloneByeDpiPolicyAdmissionTest {
             )
         )
         assertNull(standaloneByeDpiPolicyFailure(default.copy(groups = listOf(group.copy(enabled = false))), false))
+    }
+
+    @Test
+    fun `default Linux ByeDPI can use policy probe while no UDP keeps HEV compatibility`() {
+        val default = RoutingConfig()
+        assertTrue(preferStandaloneByeDpiPolicy(default, DesktopByeDpiSettings.DEFAULT_ARGS))
+        assertTrue(preferStandaloneByeDpiPolicy(default, "-o1"))
+        assertFalse(preferStandaloneByeDpiPolicy(default, "-U"))
+        assertFalse(preferStandaloneByeDpiPolicy(default, "--no-udp"))
+        assertFalse(preferStandaloneByeDpiPolicy(default, null))
+        assertFalse(preferStandaloneByeDpiPolicy(default, "--daemon"))
+        val custom = default.copy(finalAction = RoutingGroupAction.Direct)
+        assertTrue(preferStandaloneByeDpiPolicy(custom, "-U"))
+        assertTrue(checkNotNull(markedByeDpiPolicySetupFailure(custom, false, "-U")).contains("UDP"))
+        assertTrue(preferStandaloneByeDpiPolicy(custom.copy(dnsProvider = DnsProvider.CLOUDFLARE), "-U"))
+        assertNull(markedByeDpiPolicySetupFailure(custom.copy(dnsProvider = DnsProvider.CLOUDFLARE), false, "-U"))
     }
 
     @Test

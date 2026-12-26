@@ -472,7 +472,13 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                                     attemptedEngineId = engineId,
                                     activePolicyEngineId = policyRuntime.snapshot().engineId,
                                     expectedPolicyEngineId = expectedPolicyEngineId,
-                                    markPolicyRuntime = { policyRuntime.markVerified(session, result) },
+                                    markPolicyRuntime = {
+                                        policyRuntime.markVerified(
+                                            session, linuxPolicyActivationResult(
+                                                linuxRouteHandover, expectedPolicyEngineId, result,
+                                            ),
+                                        )
+                                    },
                                     markWarp = warpConnection::markVerified,
                                     markFptn = fptnConnection::markVerified,
                                     markByeDpi = {
