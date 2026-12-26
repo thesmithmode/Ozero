@@ -130,7 +130,10 @@ class DesktopPolicyRecheckTest {
             val session = runtime.start()
             runtime.networkChanged()
             var calls = 0
-            val probe = DesktopPolicyProbe { calls++; verified }
+            val probe = DesktopPolicyProbe {
+                calls++
+                verified
+            }
             val task = checkNotNull(runtime.schedulePolicyRecheck(probe, this) { null })
             withTimeout(5_000) { task.join() }
             assertEquals(0, calls)
@@ -146,9 +149,11 @@ class DesktopPolicyRecheckTest {
             val session = runtime.start()
             runtime.networkChanged()
             var reads = 0
-            val task = checkNotNull(runtime.schedulePolicyRecheck(DesktopPolicyProbe { verified }, this) {
-                if (reads++ == 0) listOf("old-network") else listOf("new-network")
-            })
+            val task = checkNotNull(
+                runtime.schedulePolicyRecheck(DesktopPolicyProbe { verified }, this) {
+                    if (reads++ == 0) listOf("old-network") else listOf("new-network")
+                },
+            )
             withTimeout(5_000) { task.join() }
             assertEquals(2, reads)
             assertTrue(session.probeResult is LinuxPolicyProbeResult.Unavailable)
