@@ -42,15 +42,27 @@ internal object OperaBootstrapFailure {
             error
         }
         return when {
-            detail == "context deadline exceeded" || detail.endsWith("i/o timeout") ||
-                detail.endsWith("(Client.Timeout exceeded while awaiting headers)") -> Category.TIMEOUT
+            isTimeout(detail) -> Category.TIMEOUT
             detail.startsWith("dial tcp:") && detail.endsWith("no such host") -> Category.DNS
-            detail.startsWith("tls:") || detail.startsWith("x509:") ||
-                detail.startsWith("remote error: tls:") -> Category.TLS
-            detail.startsWith("dial tcp ") && (detail.endsWith("connection refused") ||
-                detail.endsWith("No connection could be made because the target machine actively refused it.")) ->
-                Category.CONNECTION
+            isTlsFailure(detail) -> Category.TLS
+            isConnectionRefused(detail) -> Category.CONNECTION
             else -> null
         }
+    }
+
+    private fun isTimeout(detail: String): Boolean =
+        detail == "context deadline exceeded" ||
+            detail.endsWith("i/o timeout") ||
+            detail.endsWith("(Client.Timeout exceeded while awaiting headers)")
+
+    private fun isTlsFailure(detail: String): Boolean =
+        detail.startsWith("tls:") ||
+            detail.startsWith("x509:") ||
+            detail.startsWith("remote error: tls:")
+
+    private fun isConnectionRefused(detail: String): Boolean {
+        if (!detail.startsWith("dial tcp ")) return false
+        return detail.endsWith("connection refused") ||
+            detail.endsWith("No connection could be made because the target machine actively refused it.")
     }
 }

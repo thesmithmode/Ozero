@@ -30,30 +30,37 @@ class OperaBootstrapFailureTest {
             for ((error, category) in errors) {
                 if (category == "EMPTY" && stage != "DISCOVER") continue
                 for (exitFirst in listOf(false, true)) {
-                    val recorded = mutableListOf<Pair<DesktopLogStore.Level, String>>()
-                    val diagnostics = OperaStartupDiagnostics({ level, value -> recorded += level to value }, { 0L })
-                    val warning = prefix + "WARNING  Action \"$name\" failed: $error"
-                    val critical = prefix +
-                        "CRITICAL All attempts for action \"$name\" have failed. Last error: $error"
-                    if (exitFirst) diagnostics.exited(exit)
-                    repeat(3) { diagnostics.accept(warning) }
-                    diagnostics.accept(critical)
-                    diagnostics.finish()
-                    if (!exitFirst) diagnostics.exited(exit)
-                    val categoryEvents = recorded.filter { "category=" in it.second }
-                    assertEquals(
-                        listOf(DesktopLogStore.Level.WARN to "startup stage=$stage category=$category"),
-                        categoryEvents,
-                    )
-                    val all = recorded.joinToString("\n") { it.second }
-                    assertFalse(all.contains("fixture.invalid"))
-                    assertFalse(all.contains("private-token"))
-                    assertFalse(all.contains("192.0.2.7"))
-                    assertFalse(all.contains("503"))
-                    assertFalse(all.contains("801"))
+                    assertFailure(name, exit, stage, error, category, exitFirst)
                 }
             }
         }
+    }
+
+    private fun assertFailure(
+        name: String,
+        exit: Int,
+        stage: String,
+        error: String,
+        category: String,
+        first: Boolean,
+    ) {
+        val recorded = mutableListOf<Pair<DesktopLogStore.Level, String>>()
+        val diagnostics = OperaStartupDiagnostics({ level, value -> recorded += level to value }, { 0L })
+        val warning = prefix + "WARNING  Action \"$name\" failed: $error"
+        val critical = prefix + "CRITICAL All attempts for action \"$name\" have failed. Last error: $error"
+        if (first) diagnostics.exited(exit)
+        repeat(3) { diagnostics.accept(warning) }
+        diagnostics.accept(critical)
+        diagnostics.finish()
+        if (!first) diagnostics.exited(exit)
+        val categoryEvents = recorded.filter { "category=" in it.second }
+        assertEquals(listOf(DesktopLogStore.Level.WARN to "startup stage=$stage category=$category"), categoryEvents)
+        val all = recorded.joinToString("\n") { it.second }
+        assertFalse(all.contains("fixture.invalid"))
+        assertFalse(all.contains("private-token"))
+        assertFalse(all.contains("192.0.2.7"))
+        assertFalse(all.contains("503"))
+        assertFalse(all.contains("801"))
     }
 
     @Test

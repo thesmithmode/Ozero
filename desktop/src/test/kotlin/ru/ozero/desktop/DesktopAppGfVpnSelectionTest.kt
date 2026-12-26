@@ -105,7 +105,12 @@ class DesktopAppGfVpnSelectionTest {
         }
     }
 
-    private fun ComposeUiTest.verifyCountryChoice(country: String, choiceTag: String, label: String, firstRun: Boolean) {
+    private fun ComposeUiTest.verifyCountryChoice(
+        country: String,
+        choiceTag: String,
+        label: String,
+        firstRun: Boolean,
+    ) {
         scrollGfVpnToKey("country:$country")
         val group = onNodeWithTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "country:$country").assertIsDisplayed()
         if (firstRun) {

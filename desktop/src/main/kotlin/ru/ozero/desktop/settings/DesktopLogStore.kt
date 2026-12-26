@@ -158,6 +158,7 @@ class DesktopLogStore(
             """(?i)\b(?:vless|vmess|trojan|ss|hysteria2?|hy2|tuic|naive\+https?|wireguard|wg|awg)://""" +
                 """[^\s"<>]++""",
         )
+
         // FPTN accepts whitespace inside base64; keep ordinary "FPTN: ..." diagnostic labels intact.
         private const val TOKEN_SPACE = """[\p{javaWhitespace}\p{Z}]"""
         private val FPTN_TOKEN = Regex(
@@ -165,6 +166,7 @@ class DesktopLogStore(
                 """(?:[a-z0-9+/]$TOKEN_SPACE*+){2,}+={1,2}))?""" +
                 """[a-z0-9+/]++(?:$TOKEN_SPACE++[a-z0-9+/]++)*+(?:$TOKEN_SPACE*+=$TOKEN_SPACE*+=?)?""",
         )
+
         // A cookie header can contain several fields. Preserve the next diagnostic line.
         private val COOKIE_HEADER = Regex("""(?i)\b((?:set-)?cookie)[ \t]*+:[ \t]*+[^\r\n]*+""")
         private val SENSITIVE_ASSIGNMENT = Regex(
