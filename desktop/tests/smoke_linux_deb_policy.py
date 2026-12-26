@@ -536,7 +536,11 @@ def isolated_native_workspace_environment(user, scenario="policy-ordinary"):
     finally:
         test_binary.unlink()
     print("OZERO_INSTALLED_JAVA_NOEXEC_CONFIRMED", flush=True)
-    return [*coverage_java_environment(user, scenario, "-Djava.io.tmpdir=" + str(java_temp)),
+    java_options = "-Djava.io.tmpdir=" + str(java_temp)
+    coverage = coverage_java_environment(user, scenario, java_options) if scenario is not None else [
+        "JAVA_TOOL_OPTIONS=" + java_options
+    ]
+    return [*coverage,
             "XDG_CACHE_HOME=" + str(cache_home)]
 
 

@@ -78,12 +78,16 @@ def owned_warp(uid, client, expected_public):
 def exercise(uid, launcher, channel, gate, handover_fixture=False, dns_fallback=False):
     global stage
     user = pwd.getpwuid(uid)
+    stage = 'setup-network'
     client, peer = warp.create_pair()
     policy.LAB.mkdir()
     namespace = warp.command(*warp.netns(client), '/usr/bin/readlink', '/proc/self/ns/net')
     (policy.LAB / 'client-netns').write_text(namespace)
-    environment = policy.isolated_native_workspace_environment(user, 'policy-warp-fixture')
+    stage = 'setup-workspace'
+    environment = policy.isolated_native_workspace_environment(user, None)
+    stage = 'setup-resolver'
     calls, state = policy.install_private_resolver()
+    stage = 'setup-peer-keys'
     helper = SimpleNamespace(**runpy.run_path(warp.deb.HELPER))
     private, public = warp.keypair(helper.AWG_PATH)
     peer_private, peer_public = warp.keypair(helper.AWG_PATH)
@@ -96,6 +100,7 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False, dns_fallback=
     control = policy.LAB / 'warp-https-control'
     control.mkdir(mode=0o700)
     os.chown(control, uid, user.pw_gid)
+    stage = 'setup-direct-block'
     singbox.assert_direct_blocked(client, user.pw_name)
     if dns_fallback:
         rules = ('add table inet ozero_warp_fallback_fixture\n'
