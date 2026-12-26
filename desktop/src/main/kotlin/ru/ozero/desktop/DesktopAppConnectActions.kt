@@ -372,7 +372,6 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                             return@connect DesktopEngineStartOutcome.Failed(true, it)
                         }
                     }
-                    var cancelledWithoutStart = false
                     val started = startWithKaringHandover(
                         karingConsent,
                         systemVpn = systemVpn,
@@ -388,7 +387,7 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                             }
                         },
                         isCancelled = { cancellation.isCancelled },
-                        retryCancelledWithoutStart = { cancelledWithoutStart },
+                        retryCancelledWithoutStart = { cancellation.cancelledStartupCleaned },
                         validateBeforeHandover = {
                             karingStartupSetupFailure(engineId)
                                 ?: expectedPolicyEngineId?.let { karingPolicySetupFailure(it) }
@@ -396,7 +395,7 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                         onRestoreFailed = onRestoreFailed,
                     ) {
                         val start = if (cancellation.isCancelled) {
-                            cancelledWithoutStart = true
+                            cancellation.confirmCancelledStartupCleanup()
                             null
                         } else {
                             progress.advance(DesktopConnectPhase.STARTING)

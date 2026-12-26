@@ -71,6 +71,17 @@ internal class MainEngineStarterOwnershipTest : MainOrchestrationFixture() {
         assertEquals(DesktopEngineStartOutcome.Cancelled, outcome)
         assertEquals(1, starts)
         assertEquals(1, closed)
+        assertTrue(cancelled.cancelledStartupCleaned)
+    }
+
+    @Test
+    fun `a cancelled policy result alone cannot authorize handover restoration`() {
+        val owner = DesktopEngineSwitch.Cancellation("WARP")
+        val result = startPreparedDesktopTarget(owner, AutoCloseable { error("Policy owns the lease") }) {
+            CompletableFuture.completedFuture(DesktopProxyConnection.StartOutcome.Cancelled)
+        }.get(5, TimeUnit.SECONDS)
+        assertEquals(DesktopEngineStartOutcome.Cancelled, result)
+        assertFalse(owner.cancelledStartupCleaned)
     }
 
     @Test
@@ -80,6 +91,7 @@ internal class MainEngineStarterOwnershipTest : MainOrchestrationFixture() {
         val result = startPreparedDesktopTarget(cancelled, AutoCloseable { throw IOException("still busy") }) {
             error("Cancelled target must not start")
         }.get(5, TimeUnit.SECONDS)
+        assertFalse(cancelled.cancelledStartupCleaned)
         assertTrue(result is DesktopEngineStartOutcome.Failed)
         assertFalse((result as DesktopEngineStartOutcome.Failed).cleanupComplete)
     }
@@ -95,6 +107,7 @@ internal class MainEngineStarterOwnershipTest : MainOrchestrationFixture() {
             cleanupComplete = { false },
         ) { error("Cancelled target must not start") }.get(5, TimeUnit.SECONDS)
         assertTrue(closed)
+        assertFalse(cancelled.cancelledStartupCleaned)
         assertTrue(result is DesktopEngineStartOutcome.Failed)
         assertFalse((result as DesktopEngineStartOutcome.Failed).cleanupComplete)
     }

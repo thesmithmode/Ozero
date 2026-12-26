@@ -193,7 +193,7 @@ internal fun startPreparedDesktopTargets(
     }
     return CompletableFuture.completedFuture(
         if (closeUnusedResources(targets) && cleanupComplete()) {
-            DesktopEngineStartOutcome.Cancelled
+            cleanedStartupCancellation(cancellation)
         } else {
             DesktopEngineStartOutcome.Failed(false, "Не удалось очистить отменённое подключение.")
         },
@@ -422,6 +422,13 @@ internal fun missingEgressTargetOutcome(engine: String, cleanup: () -> Boolean):
     return DesktopEngineStartOutcome.Failed(cleaned, "$engine egress target is not ready.")
 }
 
+// WARP's cancelPublication and explicit rollback before policy registration prove cleanup.
+// A cancellation from the later policy start does not carry the same guarantee.
+private fun cleanedStartupCancellation(cancellation: DesktopEngineSwitch.Cancellation?): DesktopEngineStartOutcome {
+    cancellation?.confirmCancelledStartupCleanup()
+    return DesktopEngineStartOutcome.Cancelled
+}
+
 private fun DesktopAppState.startWarpEngine(
     consentHandover: Boolean,
     warpProfileForAttempt: DesktopWarpProfileSlot?,
@@ -442,7 +449,7 @@ private fun DesktopAppState.startWarpEngine(
         ).thenApplyAsync({ result ->
             when (result) {
                 DesktopWarpConnection.StartupAttemptResult.Active -> DesktopEngineStartOutcome.Started
-                DesktopWarpConnection.StartupAttemptResult.Cancelled -> DesktopEngineStartOutcome.Cancelled
+                DesktopWarpConnection.StartupAttemptResult.Cancelled -> cleanedStartupCancellation(cancellation)
                 DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete -> warpStartupFailureOutcome(
                     cleanupComplete = true,
                     safeError = warpConnection.snapshot().errorMessage,
@@ -493,7 +500,7 @@ private fun DesktopAppState.startWarpEngine(
                     }
                 }
                 DesktopWarpConnection.StartupAttemptResult.Cancelled ->
-                    CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
+                    CompletableFuture.completedFuture(cleanedStartupCancellation(cancellation))
                 DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete ->
                     CompletableFuture.completedFuture(
                         warpStartupFailureOutcome(

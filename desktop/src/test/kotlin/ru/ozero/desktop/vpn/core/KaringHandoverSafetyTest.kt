@@ -252,7 +252,8 @@ class KaringHandoverSafetyTest {
                 handover.start(true, true) { DesktopEngineStartOutcome.Started },
             )
             finished = true
-            assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+            val expected = if (observed == null) KaringRestoreResult.FAILED else KaringRestoreResult.SKIPPED
+            assertEquals(expected, handover.finish(false, true))
             assertEquals(listOf(false), commands)
         }
     }

@@ -29,6 +29,16 @@ internal class DesktopEngineSwitch(
             private set
 
         val isCancelled: Boolean get() = state == ConnectionLifecycleState.CANCELLED
+
+        /** Cancellation alone says nothing about resources retained by this specific start. */
+        @Volatile
+        internal var cancelledStartupCleaned = false
+            private set
+
+        internal fun confirmCancelledStartupCleanup() {
+            cancelledStartupCleaned = true
+        }
+
         internal val isStarting: Boolean
             get() = when (state) {
                 ConnectionLifecycleState.STARTING, ConnectionLifecycleState.VERIFYING,
