@@ -178,6 +178,7 @@ internal fun SingboxProfileSettingsScreen(
         SingboxAdvancedContent(
             modifier = modifier,
             sort = {
+                importInputs.preferencesError?.let { ProfileMessageCard(it) }
                 SingboxAdvancedSortSection(
                     title = desktopString("singbox_sort_section"),
                     options = listOf(

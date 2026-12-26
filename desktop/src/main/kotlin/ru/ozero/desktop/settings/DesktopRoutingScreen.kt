@@ -253,7 +253,7 @@ internal fun DesktopRoutingScreen(
                     editing = it
                     editingError = null
                 },
-                error = editingError,
+                error = editingError ?: state.hiddenSaveError(editingExisting, importError),
                 onCancel = {
                     editing = null
                     editingError = null
@@ -878,6 +878,10 @@ internal fun ruleSetStatusLine(status: RuleSetStatus): String {
 }
 
 private const val MAX_PROCESS_ROWS = 30
+
+// Editing an existing group hides the header, including a still-blocking save error.
+private fun DesktopRoutingEditorState.hiddenSaveError(editingExisting: Boolean, importError: String?): String? =
+    error?.takeIf { editingExisting && it == DesktopRoutingEditorState.SAVE_FAILED && it != importError }
 
 private fun saveDraft(
     state: DesktopRoutingEditorState,
