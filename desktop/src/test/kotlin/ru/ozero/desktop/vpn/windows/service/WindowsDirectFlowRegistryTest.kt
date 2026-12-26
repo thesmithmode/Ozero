@@ -8,6 +8,7 @@ import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -52,6 +53,36 @@ class WindowsDirectFlowRegistryTest {
             registry.start(caller, UUID.randomUUID(), UUID.randomUUID(), "8.8.8.8", 443, WindowsDirectTransport.TCP) {
                 false
             }
+        }
+    }
+
+    @Test
+    @Timeout(15)
+    fun `explicit stop waits for concurrent automatic retirement`() {
+        val caller = WindowsPipeCaller("S-1-5-21-100", 1, 123, true)
+        val route = UUID.randomUUID()
+        val flow = UUID.randomUUID()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val registry = WindowsDirectFlowRegistry(openPipe = { owner, id ->
+            object : WindowsPacketPipeSession by FakePipe(owner, id) {
+                override fun accept(cancelled: () -> Boolean) = false
+                override fun close() {
+                    entered.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                }
+            }
+        })
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            registry.start(caller, route, flow, "8.8.8.8", 443, WindowsDirectTransport.TCP) { true }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val stop = executor.submit { registry.stop(caller, route, flow) }
+            release.countDown()
+            stop.get(5, TimeUnit.SECONDS)
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
         }
     }
 

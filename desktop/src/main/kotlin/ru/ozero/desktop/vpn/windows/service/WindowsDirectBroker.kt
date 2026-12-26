@@ -35,17 +35,23 @@ internal class WindowsDirectBroker(
             )
             flow.attach(openData(id))
             return flow
+        } catch (failure: DefinitiveWindowsDirectRejection) {
+            cleanupFailedStart(flow, failure)
         } catch (failure: Throwable) {
             flow.markUnknown()
-            try {
-                flow.close()
-            } catch (cleanupFailure: Throwable) {
-                failure.addSuppressed(cleanupFailure)
-                throw RouteConfigurationException("Windows direct flow cleanup is incomplete", failure, flow)
-            }
-            throw failure
+            cleanupFailedStart(flow, failure)
         }
     }
+}
+
+private fun cleanupFailedStart(flow: WindowsBrokerDirectFlow, failure: Throwable): Nothing {
+    try {
+        flow.close()
+    } catch (cleanupFailure: Throwable) {
+        failure.addSuppressed(cleanupFailure)
+        throw RouteConfigurationException("Windows direct flow cleanup is incomplete", failure, flow)
+    }
+    throw failure
 }
 
 internal class WindowsBrokerDirectFlow(
@@ -97,6 +103,8 @@ internal class WindowsBrokerDirectFlow(
                     control, WindowsNetworkBrokerProtocol.Request.StopDirect(UUID.randomUUID(), routeId, id),
                 )
                 stopped = true
+            } catch (failure: DefinitiveWindowsDirectRejection) {
+                throw failure
             } catch (failure: Throwable) {
                 stopUnknown = true
                 throw failure
@@ -107,18 +115,19 @@ internal class WindowsBrokerDirectFlow(
     }
 }
 
+internal class DefinitiveWindowsDirectRejection : IllegalStateException("Windows direct flow request was rejected")
+
 private fun boundedDirectRequest(pipe: WindowsBrokerPipe, request: WindowsNetworkBrokerProtocol.Request) {
     val result = CompletableFuture<WindowsNetworkBrokerProtocol.Response>()
     WindowsDirectFlowWorkers.startup.execute {
         try {
-            result.complete(pipe.exchange(request))
+            result.complete(pipe.exchangeAllowRejection(request))
         } catch (failure: Throwable) {
             result.completeExceptionally(failure)
         }
     }
-    try {
-        val response = result.get(5, TimeUnit.SECONDS)
-        check(response.ok && response.requestId == request.requestId) { "Direct broker request was rejected" }
+    val response = try {
+        result.get(5, TimeUnit.SECONDS)
     } catch (failure: InterruptedException) {
         runCatching { (pipe as? WindowsAbortableBrokerPipe)?.abort() }.onFailure(failure::addSuppressed)
         Thread.currentThread().interrupt()
@@ -130,4 +139,10 @@ private fun boundedDirectRequest(pipe: WindowsBrokerPipe, request: WindowsNetwor
         runCatching { (pipe as? WindowsAbortableBrokerPipe)?.abort() }.onFailure(failure::addSuppressed)
         throw IllegalStateException("Direct broker request failed", failure)
     }
+    if (response.requestId != request.requestId) {
+        val failure = IllegalStateException("Direct broker response identity is invalid")
+        runCatching { (pipe as? WindowsAbortableBrokerPipe)?.abort() }.onFailure(failure::addSuppressed)
+        throw failure
+    }
+    if (!response.ok) throw DefinitiveWindowsDirectRejection()
 }

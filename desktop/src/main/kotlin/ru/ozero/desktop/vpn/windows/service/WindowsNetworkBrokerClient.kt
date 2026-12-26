@@ -864,6 +864,11 @@ class WindowsNetworkBrokerClient internal constructor(
         ): WindowsNetworkBrokerProtocol.Response = exchangeResponse(request, onStage, rejectNegativeResponse = true)
 
         @Synchronized
+        override fun exchangeAllowRejection(
+            request: WindowsNetworkBrokerProtocol.Request,
+        ): WindowsNetworkBrokerProtocol.Response = exchangeResponse(request, {}, rejectNegativeResponse = false)
+
+        @Synchronized
         override fun stop(request: WindowsNetworkBrokerProtocol.Request.Stop): Boolean =
             exchangeResponse(request, {}, rejectNegativeResponse = false).ok
 
@@ -1394,6 +1399,9 @@ private fun <T> withNativeHandover(
 
 internal interface WindowsBrokerPipe : AutoCloseable {
     fun exchange(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response
+
+    fun exchangeAllowRejection(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response =
+        exchange(request)
 
     /** Returns false only after a well-formed, correlated broker response rejects Stop. */
     fun stop(request: WindowsNetworkBrokerProtocol.Request.Stop): Boolean = exchange(request).ok

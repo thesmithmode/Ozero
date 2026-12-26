@@ -35,6 +35,34 @@ class WindowsBrokerDirectFlowTest {
         assertEquals(listOf("data-cancel", "data-release", "data-cancel", "data-release", "stop", "control-close"), events)
     }
 
+    @Test
+    fun `confirmed flow rejection preserves shared pipe and another independent flow`() {
+        var calls = 0
+        var aborted = 0
+        val underlying = object : WindowsCancellableBrokerPipe {
+            override fun exchange(request: WindowsNetworkBrokerProtocol.Request) =
+                WindowsNetworkBrokerProtocol.Response(request.requestId, true)
+            override fun exchangeAllowRejection(request: WindowsNetworkBrokerProtocol.Request):
+                WindowsNetworkBrokerProtocol.Response {
+                calls++
+                return WindowsNetworkBrokerProtocol.Response(request.requestId, calls != 1, if (calls == 1) 1 else 0)
+            }
+            override fun cancelPendingIo() {
+                aborted++
+            }
+            override fun close() = Unit
+        }
+        val shared = WindowsSharedBrokerPipe(underlying)
+        val route = UUID.randomUUID()
+        val first = WindowsBrokerDirectFlow(route, UUID.randomUUID(), shared.acquire()) { error("must not reconnect") }
+        val second = WindowsBrokerDirectFlow(route, UUID.randomUUID(), shared.acquire()) { error("must not reconnect") }
+        assertThrows(DefinitiveWindowsDirectRejection::class.java) { first.close() }
+        second.close()
+        first.close()
+        assertEquals(3, calls)
+        assertEquals(0, aborted)
+    }
+
     private class FakePipe(private val events: MutableList<String>) : WindowsBrokerPipe {
         override fun exchange(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response {
             check(request is WindowsNetworkBrokerProtocol.Request.StopDirect)

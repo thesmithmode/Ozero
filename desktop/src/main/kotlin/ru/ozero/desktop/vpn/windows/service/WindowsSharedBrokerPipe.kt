@@ -129,6 +129,10 @@ internal class WindowsSharedBrokerPipe(private val pipe: WindowsBrokerPipe) {
         override fun exchange(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response =
             call(this) { pipe.exchange(request) }
 
+        override fun exchangeAllowRejection(
+            request: WindowsNetworkBrokerProtocol.Request,
+        ): WindowsNetworkBrokerProtocol.Response = call(this) { pipe.exchangeAllowRejection(request) }
+
         override fun stop(request: WindowsNetworkBrokerProtocol.Request.Stop): Boolean =
             call(this) { pipe.stop(request) }
 
