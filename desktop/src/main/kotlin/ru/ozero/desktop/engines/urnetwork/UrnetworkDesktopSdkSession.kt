@@ -173,12 +173,13 @@ internal class UrnetworkDesktopSdkSession private constructor(
             performanceSettings: UrnetworkDesktopPerformanceSettings? = null,
             selectedLocation: UrnetworkDesktopLocationChoice? = null,
             controlPinsJson: String? = null,
+            sdkLoader: (String) -> UrnetworkNativeLibrary.Loaded = UrnetworkNativeLibrary::load,
         ): UrnetworkDesktopSdkSession {
             require(termsAccepted) { "URnetwork terms must be accepted before loading the SDK" }
             try {
                 return startSession(
                     tunnel, routeLease, storageDirectory, appVersion, termsAccepted,
-                    performanceSettings, selectedLocation, controlPinsJson,
+                    performanceSettings, selectedLocation, controlPinsJson, sdkLoader,
                 )
             } catch (failure: Throwable) {
                 if (callerOwnsStartupResources) throw failure
@@ -203,9 +204,10 @@ internal class UrnetworkDesktopSdkSession private constructor(
             performanceSettings: UrnetworkDesktopPerformanceSettings?,
             selectedLocation: UrnetworkDesktopLocationChoice?,
             controlPinsJson: String?,
+            sdkLoader: (String) -> UrnetworkNativeLibrary.Loaded,
         ): UrnetworkDesktopSdkSession {
             require(termsAccepted) { "URnetwork terms must be accepted before loading the SDK" }
-            val loaded = UrnetworkNativeLibrary.load(storageDirectory.toAbsolutePath().toString())
+            val loaded = sdkLoader(storageDirectory.toAbsolutePath().toString())
             val api = loaded.api
             val bootstrap = UrnetworkDesktopAuthBootstrapper(api, storageDirectory, appVersion)
                 .bootstrap(termsAccepted, controlPinsJson)

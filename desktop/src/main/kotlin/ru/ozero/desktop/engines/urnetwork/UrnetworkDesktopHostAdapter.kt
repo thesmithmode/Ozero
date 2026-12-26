@@ -32,6 +32,7 @@ internal class UrnetworkDesktopHostAdapter(
     private val routePlanFactory: (String, Boolean) -> RoutePlan = ::createRoutePlan,
     private val endpointResolver: ((String) -> List<String>)? = null,
     private val performanceSettings: () -> UrnetworkDesktopPerformanceSettings? = { null },
+    private val sdkLoader: (String) -> UrnetworkNativeLibrary.Loaded = UrnetworkNativeLibrary::load,
     private val selectedLocation: () -> UrnetworkDesktopLocationChoice? = { null },
 ) {
     fun start(termsAccepted: Boolean): UrnetworkDesktopSdkSession {
@@ -60,6 +61,7 @@ internal class UrnetworkDesktopHostAdapter(
                 callerOwnsStartupResources = true,
                 performanceSettings = performance,
                 selectedLocation = location,
+                sdkLoader = sdkLoader,
             )
         } catch (failure: Throwable) {
             val pendingRoutes = routeLease ?: (failure as? RouteConfigurationException)?.pendingCleanup
@@ -127,6 +129,7 @@ internal class UrnetworkDesktopHostAdapter(
                     callerOwnsStartupResources = true,
                     performanceSettings = performance,
                     selectedLocation = location,
+                    sdkLoader = sdkLoader,
                     controlPinsJson = if (linux) controlPlanePinsJson(metadata.controlPlaneEndpoints) else null,
                 )
             }

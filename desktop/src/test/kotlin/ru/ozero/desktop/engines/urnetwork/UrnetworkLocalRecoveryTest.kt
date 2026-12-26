@@ -122,35 +122,31 @@ class UrnetworkLocalRecoveryTest {
         }
     }
 
-    private fun withSdk(block: () -> Unit) {
-        val field = UrnetworkNativeLibrary::class.java.getDeclaredField("loaded").apply { isAccessible = true }
-        val original = field.get(null)
-        try {
-            field.set(null, UrnetworkNativeLibrary.Loaded(api, "test"))
-            block()
-        } finally {
-            field.set(null, original)
-        }
-    }
-
     private val route = AutoCloseable {
         events += "route"
         check(!routeBusy) { "route busy" }
     }
 
-    private fun start() = UrnetworkDesktopSdkSession.start(tunnel, route, storage, "1.0", true)
+    private val sdkLoader: (String) -> UrnetworkNativeLibrary.Loaded = { UrnetworkNativeLibrary.Loaded(api, "test") }
+
+    private fun start() = UrnetworkDesktopSdkSession.start(tunnel, route, storage, "1.0", true, sdkLoader = sdkLoader)
 
     @Test
     fun `terms denial precedes all SDK access`() {
+        var loaderCalled = false
         assertThrows(IllegalArgumentException::class.java) {
-            UrnetworkDesktopSdkSession.start(tunnel, route, storage, "1.0", false)
+            UrnetworkDesktopSdkSession.start(tunnel, route, storage, "1.0", false, sdkLoader = {
+                loaderCalled = true
+                sdkLoader(it)
+            })
         }
+        assertFalse(loaderCalled)
         assertTrue(auth.released.isEmpty())
         assertTrue(events.isEmpty())
     }
 
     @Test
-    fun `device and controller startup errors retain suppressed tunnel cleanup failures`() = withSdk {
+    fun `device and controller startup errors retain suppressed tunnel cleanup failures`() {
         tunnelBusy = true
         for (stage in listOf("silent-device", "connect")) {
             reject = stage
@@ -194,7 +190,7 @@ class UrnetworkLocalRecoveryTest {
     }
 
     @Test
-    fun `native batches cross the bridge in both directions and malformed data ends the session`() = withSdk {
+    fun `native batches cross the bridge in both directions and malformed data ends the session`() {
         start().use { session ->
             val packet = byteArrayOf(0x45, 0, 0, 20)
             val batch = UrnetworkPacketBatchCodec.encode(listOf(packet))
@@ -217,7 +213,7 @@ class UrnetworkLocalRecoveryTest {
     }
 
     @Test
-    fun `startup rolls back only acquired handles on each failure including cancellation`() = withSdk {
+    fun `startup rolls back only acquired handles on each failure including cancellation`() {
         for ((stage, expected) in mapOf(
             "device" to listOf(3L, 2L, 1L),
             "controller" to listOf(3L, 4L, 2L, 1L),
@@ -242,7 +238,7 @@ class UrnetworkLocalRecoveryTest {
     }
 
     @Test
-    fun `monitor distinguishes disconnect from native exception and interruption`() = withSdk {
+    fun `monitor distinguishes disconnect from native exception and interruption`() {
         for (cause in listOf(null, IllegalStateException("monitor"), InterruptedException("cancelled"))) {
             connected = { 1 }
             start().use { session ->
@@ -260,7 +256,7 @@ class UrnetworkLocalRecoveryTest {
     }
 
     @Test
-    fun `cleanup retries bridge before native handles and finally routes`() = withSdk {
+    fun `cleanup retries bridge before native handles and finally routes`() {
         val session = start()
         try {
             tunnelBusy = true
@@ -285,7 +281,7 @@ class UrnetworkLocalRecoveryTest {
         assertEquals(listOf("tunnel", "tunnel", "route", "route"), events)
     }
 
-    private fun withHost(block: (UrnetworkDesktopHostAdapter) -> Unit) = withSdk {
+    private fun withHost(block: (UrnetworkDesktopHostAdapter) -> Unit) {
         val original = System.getProperty("os.name")
         val adapter = UrnetworkDesktopHostAdapter(
             storage, "1.0",
@@ -305,6 +301,7 @@ class UrnetworkLocalRecoveryTest {
                 RoutePlan(name, tunnelRoutes = listOf("0.0.0.0/1"), bypassRoutes = listOf("192.0.2.1/32"))
             },
             endpointResolver = { if (reject == "dns") throw IOException("offline") else listOf("192.0.2.1") },
+            sdkLoader = sdkLoader,
         )
         try {
             System.setProperty("os.name", "Windows")
@@ -367,7 +364,7 @@ class UrnetworkLocalRecoveryTest {
     }
 
     @Test
-    fun `chosen location alone cannot start traffic until a provider is connected`() = withSdk {
+    fun `chosen location alone cannot start traffic until a provider is connected`() {
         val states = ArrayDeque(listOf("DESTINATION_SET", "CONNECTING", "CONNECTED"))
         val observed = mutableListOf<String>()
         auth.connectionStatus = {
@@ -389,7 +386,7 @@ class UrnetworkLocalRecoveryTest {
     }
 
     @Test
-    fun `failed provider selection releases native handles before a fresh retry`() = withSdk {
+    fun `failed provider selection releases native handles before a fresh retry`() {
         auth.connectionStatus = { "CONNECT_FAILED" }
         val error = assertThrows(IllegalStateException::class.java) { start().close() }
         assertTrue(error.message.orEmpty().contains("provider"))
@@ -401,7 +398,7 @@ class UrnetworkLocalRecoveryTest {
     }
 
     @Test
-    fun `selected location cannot mask a lost provider and a fresh session can recover`() = withSdk {
+    fun `selected location cannot mask a lost provider and a fresh session can recover`() {
         val status = java.util.concurrent.atomic.AtomicReference("CONNECTED")
         auth.connectionStatus = status::get
         for (lost in listOf("CONNECTING", "DESTINATION_SET", "CONNECT_FAILED", "DISCONNECTED")) {
