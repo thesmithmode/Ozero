@@ -284,6 +284,12 @@ internal object WindowsEgressGuard {
         return lease.permitUnderlayFlow(flow)
     }
 
+    internal fun prepareUnderlayFlow(flow: UnderlayFlow): WindowsPreparedScopedPermit {
+        val lease = activeGuardLease
+            ?: throw WindowsEgressGuardException("A Windows underlay flow requires an active egress guard")
+        return lease.prepareUnderlayFlow(flow)
+    }
+
     fun permitWarpTelegramFlow(flow: WarpTelegramFlow): AutoCloseable {
         val lease = activeGuardLease
             ?: throw WindowsEgressGuardException("A WARP scoped flow requires an active egress guard")
@@ -1179,6 +1185,18 @@ internal object WindowsEgressGuard {
         }
 
         @Synchronized
+        fun prepareUnderlayFlow(flow: UnderlayFlow): WindowsPreparedScopedPermit {
+            check(!closed && !lifecycleLease.isFiltersRemoved) { "The Windows egress guard is closing" }
+            return underlayFlowLeases.prepare(flow) {
+                it.validate(tunnelInterfaceIndex)
+                it.validatePhysicalInterface()
+                require(it.interfaceIndex == underlayInterfaceIndex) {
+                    "Windows underlay interface changed"
+                }
+            }
+        }
+
+        @Synchronized
         fun permitWarpTelegramFlow(flow: WarpTelegramFlow): AutoCloseable {
             check(!closed && !lifecycleLease.isFiltersRemoved) { "The Windows egress guard is closing" }
             return warpTelegramFlowLeases.acquire(flow) {
@@ -1845,6 +1863,10 @@ internal class WindowsEgressGuardException(
     cause: Throwable? = null,
 ) : IllegalStateException(message, cause)
 
+internal interface WindowsPreparedScopedPermit : AutoCloseable {
+    fun install()
+}
+
 internal class WindowsScopedFlowLeaseRegistry<Flow, Resource : AutoCloseable>(
     private val resourceFactory: () -> Resource,
     private val installResource: (Resource, Flow) -> Unit,
@@ -1915,12 +1937,12 @@ internal class WindowsScopedFlowLeaseRegistry<Flow, Resource : AutoCloseable>(
         private val resource: Resource,
         private val flow: Flow,
         private val onClose: () -> Unit,
-    ) : AutoCloseable {
+    ) : WindowsPreparedScopedPermit {
         private var attempted = false
         private var closed = false
 
         @Synchronized
-        fun install() {
+        override fun install() {
             check(!closed && !attempted) { "A prepared WFP lease can be installed only once" }
             attempted = true
             installResource(resource, flow)

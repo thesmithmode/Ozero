@@ -1,9 +1,11 @@
 package ru.ozero.desktop.vpn.windows.service
 
 import java.io.IOException
+import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 
 /** A service-owned socket must remain exclusively bound until its WFP permit is removed. */
 internal interface WindowsDirectBoundSocket : AutoCloseable {
+    val flow: WindowsEgressGuard.UnderlayFlow
     /** Unblocks pending I/O without releasing the bound local port. */
     fun shutdown()
 

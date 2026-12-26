@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 
 class WindowsDirectFlowLeaseTest {
     @Test
@@ -70,6 +71,7 @@ class WindowsDirectFlowLeaseTest {
     }
 
     private class Socket(private val events: MutableList<String>) : WindowsDirectBoundSocket {
+        override val flow = WindowsEgressGuard.UnderlayFlow(3, "192.168.1.10", 50_000, "8.8.8.8", 443)
         var connectFailure: Throwable? = null
         var shutdownFailure: Throwable? = null
         override fun connect() {
