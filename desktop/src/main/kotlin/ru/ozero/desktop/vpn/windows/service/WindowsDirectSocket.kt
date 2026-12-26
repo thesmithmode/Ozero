@@ -51,7 +51,7 @@ internal class WindowsDirectSocket private constructor(
             val destination = sockaddr(flow.remoteAddress, flow.remotePort)
             val result = api.connect(handle, destination, SOCKADDR_V4_BYTES)
             if (result != 0) {
-                val error = api.WSAGetLastError()
+                val error = Native.getLastError()
                 if (error != WSAEWOULDBLOCK) throw IOException("Direct TCP connect failed ($error)")
                 awaitConnection()
             }
@@ -98,7 +98,7 @@ internal class WindowsDirectSocket private constructor(
                     result = if (datagram) 0 else -1
                     complete = true
                 } else {
-                    if (api.WSAGetLastError() != WSAEWOULDBLOCK) throw IOException("Direct TCP receive failed")
+                    if (Native.getLastError() != WSAEWOULDBLOCK) throw IOException("Direct TCP receive failed")
                     waitReady(readWait, read = true)
                 }
             }
@@ -136,7 +136,7 @@ internal class WindowsDirectSocket private constructor(
                     written += count
                     complete = written == length
                 } else {
-                    if (count == 0 || api.WSAGetLastError() != WSAEWOULDBLOCK) {
+                    if (count == 0 || Native.getLastError() != WSAEWOULDBLOCK) {
                         throw IOException("Direct TCP send failed")
                     }
                     waitReady(writeWait, read = false)
@@ -209,7 +209,7 @@ internal class WindowsDirectSocket private constructor(
             !shutdownComplete
         }
         if (needsShutdown && api.shutdown(handle, SHUTDOWN_BOTH) != 0) {
-            val error = api.WSAGetLastError()
+            val error = Native.getLastError()
             // An unconnected socket has no active stream to interrupt.
             if (error != WSAENOTCONN) throw IOException("Direct socket shutdown failed ($error)")
         }
@@ -223,11 +223,11 @@ internal class WindowsDirectSocket private constructor(
             while (activeOperations != 0 && remaining > 0) remaining = idle.awaitNanos(remaining)
             check(activeOperations == 0) { "Direct socket operations did not stop" }
             if (!socketClosed) {
-                if (api.closesocket(handle) != 0) throw IOException("Direct socket close failed (${api.WSAGetLastError()})")
+                if (api.closesocket(handle) != 0) throw IOException("Direct socket close failed (${Native.getLastError()})")
                 socketClosed = true
             }
             if (!winsockClosed) {
-                if (api.WSACleanup() != 0) throw IOException("Winsock cleanup failed (${api.WSAGetLastError()})")
+                if (api.WSACleanup() != 0) throw IOException("Winsock cleanup failed (${Native.getLastError()})")
                 winsockClosed = true
             }
         }
@@ -276,16 +276,16 @@ internal class WindowsDirectSocket private constructor(
             try {
                 handle = api.socket(AF_INET, transport.socketType, transport.protocol)
                 if (handle == null || Pointer.nativeValue(handle) == -1L) {
-                    throw IOException("Direct socket creation failed (${api.WSAGetLastError()})")
+                    throw IOException("Direct socket creation failed (${Native.getLastError()})")
                 }
                 setOption(api, handle, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, 1)
                 setOption(api, handle, IPPROTO_IP, IP_UNICAST_IF, Integer.reverseBytes(interfaceIndex))
                 val nonblocking = IntByReference(1)
                 if (api.ioctlsocket(handle, FIONBIO, nonblocking) != 0) {
-                    throw IOException("Direct socket nonblocking setup failed (${api.WSAGetLastError()})")
+                    throw IOException("Direct socket nonblocking setup failed (${Native.getLastError()})")
                 }
                 if (api.bind(handle, sockaddr(source, 0), SOCKADDR_V4_BYTES) != 0) {
-                    throw IOException("Direct socket bind failed (${api.WSAGetLastError()})")
+                    throw IOException("Direct socket bind failed (${Native.getLastError()})")
                 }
                 if (readOption(api, handle, IPPROTO_IP, IP_UNICAST_IF) != interfaceIndex ||
                     readOption(api, handle, SOL_SOCKET, SO_EXCLUSIVEADDRUSE) == 0
@@ -333,14 +333,14 @@ internal class WindowsDirectSocket private constructor(
         private fun setOption(api: WindowsDirectWinsock, socket: Pointer, level: Int, option: Int, value: Int) {
             val data = Memory(4).apply { setInt(0, value) }
             if (api.setsockopt(socket, level, option, data, 4) != 0) {
-                throw IOException("Direct socket option failed (${api.WSAGetLastError()})")
+                throw IOException("Direct socket option failed (${Native.getLastError()})")
             }
         }
         private fun readOption(api: WindowsDirectWinsock, socket: Pointer, level: Int, option: Int): Int {
             val data = Memory(4)
             val size = IntByReference(4)
             if (api.getsockopt(socket, level, option, data, size) != 0 || size.value != 4) {
-                throw IOException("Direct socket option query failed (${api.WSAGetLastError()})")
+                throw IOException("Direct socket option query failed (${Native.getLastError()})")
             }
             return data.getInt(0)
         }
@@ -376,11 +376,11 @@ private class WindowsDirectSocketStartupCleanup(
     @Synchronized
     override fun close() {
         handle?.let { socket ->
-            if (api.closesocket(socket) != 0) throw IOException("Direct socket cleanup failed (${api.WSAGetLastError()})")
+            if (api.closesocket(socket) != 0) throw IOException("Direct socket cleanup failed (${Native.getLastError()})")
             handle = null
         }
         if (!winsockClosed) {
-            if (api.WSACleanup() != 0) throw IOException("Winsock cleanup failed (${api.WSAGetLastError()})")
+            if (api.WSACleanup() != 0) throw IOException("Winsock cleanup failed (${Native.getLastError()})")
             winsockClosed = true
         }
     }

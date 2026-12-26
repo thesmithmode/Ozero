@@ -1,6 +1,7 @@
 package ru.ozero.desktop.vpn.windows.service
 
 import com.sun.jna.Pointer
+import com.sun.jna.Native
 import com.sun.jna.ptr.IntByReference
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
@@ -12,6 +13,14 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class WindowsDirectSocketTest {
+    @Test
+    fun `unconnected Winsock shutdown uses the saved native error and still releases the socket`() {
+        val api = FakeWinsock().apply { shutdownError = 10057 }
+        val socket = WindowsDirectSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8", 443) {}
+        socket.close()
+        assertEquals(listOf("shutdown", "socket-close", "cleanup"), api.events.takeLast(3))
+    }
+
     @Test
     fun `bind verifies exclusive source and interface before permitting and connecting`() {
         val api = FakeWinsock()
@@ -145,6 +154,7 @@ class WindowsDirectSocketTest {
         var bindFailure = false
         var closeFailure = false
         var pendingConnect = false
+        var shutdownError = 0
         var received = byteArrayOf()
         var sendLimit = Int.MAX_VALUE
         val sent = mutableListOf<Byte>()
@@ -159,7 +169,7 @@ class WindowsDirectSocketTest {
             events += "cleanup"
             return 0
         }
-        override fun WSAGetLastError(): Int = if (pendingConnect) 10035 else 10022
+        override fun WSAGetLastError(): Int = error("A second native call would overwrite the saved error")
         override fun socket(family: Int, type: Int, protocol: Int): Pointer {
             events += "socket"
             return socket
@@ -200,6 +210,7 @@ class WindowsDirectSocketTest {
         }
         override fun connect(socket: Pointer, address: Pointer, length: Int): Int {
             events += "connect"
+            if (pendingConnect) Native.setLastError(10035)
             return if (pendingConnect) -1 else 0
         }
         override fun select(count: Int, read: Pointer?, write: Pointer?, except: Pointer?, timeout: Pointer): Int {
@@ -222,6 +233,10 @@ class WindowsDirectSocketTest {
         override fun shutdown(socket: Pointer, how: Int): Int {
             events += "shutdown"
             selectReleased.countDown()
+            if (shutdownError != 0) {
+                Native.setLastError(shutdownError)
+                return -1
+            }
             return 0
         }
         override fun closesocket(socket: Pointer): Int {
