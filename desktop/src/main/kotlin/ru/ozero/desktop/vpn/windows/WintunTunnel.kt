@@ -2,6 +2,7 @@ package ru.ozero.desktop.vpn.windows
 
 import com.sun.jna.Function
 import com.sun.jna.Memory
+import com.sun.jna.Native
 import com.sun.jna.NativeLibrary
 import com.sun.jna.Pointer
 import com.sun.jna.WString
@@ -534,6 +535,7 @@ internal class JnaWintunApi(
         WindowsSystemLibraries.iphlpapi.getFunction("ConvertInterfaceLuidToIndex", Function.ALT_CONVENTION)
             .invokeInt(arrayOf(luid, index))
     },
+    private val nativeLastError: () -> Int = Native::getLastError,
     private val releaseLibrary: () -> Unit,
 ) : WintunApi {
     private val closeAdapterFn = fn("WintunCloseAdapter")
@@ -547,7 +549,6 @@ internal class JnaWintunApi(
     private val openAdapterFn = fn("WintunOpenAdapter")
     private val createAdapterFn = fn("WintunCreateAdapter")
     private val getAdapterLuidFn = fn("WintunGetAdapterLUID")
-    private val getLastErrorFn = kernel("GetLastError")
     private val waitForSingleObjectFn = kernel("WaitForSingleObject")
 
     override fun openAdapter(name: String): Pointer? = openAdapterFn.invokePointer(arrayOf(WString(name)))
@@ -626,7 +627,7 @@ internal class JnaWintunApi(
         return WintunException("$message (Windows error $error)$hint", error)
     }
 
-    private fun lastError(): Int = getLastErrorFn.invokeInt(emptyArray())
+    private fun lastError(): Int = nativeLastError()
     private fun fn(name: String): Function = try {
         resolve(name)
     } catch (e: UnsatisfiedLinkError) {

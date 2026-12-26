@@ -75,11 +75,16 @@ class WintunNativePacketTest {
             return Function.getFunction(CallbackReference.getFunctionPointer(callback))
         }
 
-        val api = JnaWintunApi(::resolve, ::resolve, convertLuidToIndex = { luid, index ->
-            assertEquals(0x12345678L, luid.getLong(0))
-            index.setInt(0, interfaceIndex)
-            indexResult
-        }) { closed = true }
+        val api = JnaWintunApi(
+            ::resolve,
+            ::resolve,
+            convertLuidToIndex = { luid, index ->
+                assertEquals(0x12345678L, luid.getLong(0))
+                index.setInt(0, interfaceIndex)
+                indexResult
+            },
+            nativeLastError = { error },
+        ) { closed = true }
 
         override fun close() {
             api.close()

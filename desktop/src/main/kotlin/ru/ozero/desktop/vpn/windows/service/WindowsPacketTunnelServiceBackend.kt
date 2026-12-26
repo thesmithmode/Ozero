@@ -4,6 +4,8 @@ import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
 import ru.ozero.desktop.engines.urnetwork.WindowsUrnetworkInterfaceConfigurator
+import ru.ozero.desktop.engines.urnetwork.URNETWORK_MTU
+import ru.ozero.desktop.engines.urnetwork.URNETWORK_TUN_ADDRESSES
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 import ru.ozero.desktop.vpn.core.TunnelOptions
 import ru.ozero.desktop.vpn.windows.WindowsTunnelConfigurator
@@ -80,8 +82,8 @@ internal class WindowsPacketTunnelServiceBackend(
         )
         WindowsPacketTunnelKind.URNETWORK -> TunnelOptions(
             name = "OzeroUrnet",
-            mtu = 1500,
-            addresses = listOf("10.88.0.2/32", "fd88::2/128"),
+            mtu = URNETWORK_MTU,
+            addresses = URNETWORK_TUN_ADDRESSES,
         )
     }
 }
