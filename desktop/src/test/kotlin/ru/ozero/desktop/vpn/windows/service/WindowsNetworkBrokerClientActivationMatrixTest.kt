@@ -235,7 +235,9 @@ class WindowsNetworkBrokerClientActivationMatrixTest {
         assertEquals(1, pipe.closeCalls)
 
         val failing = RecordingTransport()
-        val failingClient = WindowsNetworkBrokerClient { failing }
+        val recovery = RecordingTransport()
+        val failingPipes = ArrayDeque(listOf(failing, recovery))
+        val failingClient = WindowsNetworkBrokerClient { failingPipes.removeFirst() }
         val failingSession = failingClient.startWarpSession("[Interface]", bypassLan = false, egressOnly = true)
         failing.failure = IOException("status unavailable")
         val stages = mutableListOf<String>()
@@ -245,6 +247,10 @@ class WindowsNetworkBrokerClientActivationMatrixTest {
         assertTrue("active-lease-health-entered" in stages)
         assertTrue("active-lease-health-failed" in stages)
         assertEquals(1, failing.closeCalls)
+        val start = failing.requests.filterIsInstance<WindowsNetworkBrokerProtocol.Request.StartWarp>().single()
+        val stop = recovery.requests.filterIsInstance<WindowsNetworkBrokerProtocol.Request.Stop>().single()
+        assertEquals(start.leaseId, stop.leaseId)
+        assertEquals(1, recovery.closeCalls)
     }
 
     @Test
@@ -299,8 +305,12 @@ class WindowsNetworkBrokerClientActivationMatrixTest {
     fun `HEV status failure remains observable after close and permits a fresh lease`() {
         val cause = IOException("poll failed")
         val pipe = RecordingTransport().apply { health = { throw cause } }
-        val client = WindowsNetworkBrokerClient { pipe }
-        val handle = client.startHevSession(hevRequest())
+        val recovery = RecordingTransport()
+        val next = RecordingTransport()
+        val pipes = ArrayDeque(listOf(pipe, recovery, next))
+        val client = WindowsNetworkBrokerClient { pipes.removeFirst() }
+        val request = hevRequest()
+        val handle = client.startHevSession(request)
         handle.use {
             val failure = assertThrows(IllegalStateException::class.java) { it.awaitExit(5000) }
             assertEquals(cause, failure.cause)
@@ -308,7 +318,11 @@ class WindowsNetworkBrokerClientActivationMatrixTest {
         val failure = assertThrows(IllegalStateException::class.java) { handle.exitCodeOrNull() }
         assertEquals(cause, failure.cause)
         client.activate(plan()).close()
-        assertEquals(2, pipe.closeCalls)
+        assertEquals(1, pipe.closeCalls)
+        val stop = recovery.requests.filterIsInstance<WindowsNetworkBrokerProtocol.Request.Stop>().single()
+        assertEquals(request.leaseId, stop.leaseId)
+        assertEquals(1, recovery.closeCalls)
+        assertEquals(1, next.closeCalls)
     }
 
     @Test

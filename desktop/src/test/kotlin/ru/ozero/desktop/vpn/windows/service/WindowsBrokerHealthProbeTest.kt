@@ -73,6 +73,36 @@ class WindowsBrokerHealthProbeTest {
         }
     }
 
+    @Test
+    fun `WARP health remains failed after lost pipe and ends quietly only after confirmed stop`() {
+        var healthRequests = 0
+        val original = object : WindowsBrokerPipe {
+            override fun exchange(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response {
+                healthRequests++
+                throw IllegalStateException("lost pipe")
+            }
+            override fun close() = Unit
+        }
+        var stops = 0
+        val recovery = object : WindowsBrokerPipe {
+            override fun exchange(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response {
+                check(request is WindowsNetworkBrokerProtocol.Request.Stop)
+                stops++
+                return WindowsNetworkBrokerProtocol.Response(request.requestId, true)
+            }
+            override fun close() = Unit
+        }
+        val lease = WindowsNetworkBrokerClient.BrokerLease(
+            WindowsNetworkBrokerClient(), original, UUID.randomUUID(), reconnect = { recovery },
+        )
+        assertThrows(IllegalStateException::class.java) { lease.checkWarpHealth() }
+        assertThrows(IllegalStateException::class.java) { lease.checkWarpHealth() }
+        assertEquals(1, healthRequests)
+        lease.close()
+        lease.checkWarpHealth()
+        assertEquals(1, stops)
+    }
+
     private class BlockingHealthPipe : WindowsCancellableBrokerPipe {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)

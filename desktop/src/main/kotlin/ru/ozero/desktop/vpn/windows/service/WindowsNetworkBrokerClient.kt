@@ -708,7 +708,8 @@ class WindowsNetworkBrokerClient internal constructor(
 
         @Synchronized
         fun checkWarpHealth() {
-            if (closing) return
+            if (stopConfirmed) return
+            check(!closing) { "Windows network service lease is closing" }
             healthCheck()
         }
 
