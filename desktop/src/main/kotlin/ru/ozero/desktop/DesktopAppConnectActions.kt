@@ -616,7 +616,7 @@ internal fun DesktopAppState.queueDesktopHandoverPrompt(
 ) {
     SwingUtilities.invokeLater {
         engineSwitch.ifLatestAttempt(owner) {
-            handoverRetryGuard = prompt to engineSwitch.retryGuard(owner)
+            handoverRetryGuard = prompt to engineSwitch.retryGuard(owner, switchSessions)
             handoverPrompt = prompt
             handoverRetryError = null
             handoverRetryInProgress = false
