@@ -2,10 +2,16 @@ package ru.ozero.app.ui
 
 import android.app.Application
 import android.view.View
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -22,6 +28,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import ru.ozero.app.ui.settings.engines.WarpDnsPresetCard
+import ru.ozero.app.ui.settings.engines.WarpEndpointPresetCard
+import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.enginewarp.DnsPresets
+import ru.ozero.enginewarp.EndpointPresets
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w360dp-h800dp")
@@ -63,6 +74,26 @@ class WarpProfileCardComparisonTest {
         rule.runOnIdle { saveComparisonScreenshot(view, bounds, "warp-awg-presets-360.png") }
         rule.onNodeWithTag("warp_tweaks_awg_off").performClick()
         assertEquals("0", draft.value.jc)
+    }
+
+    @Test
+    fun defaultPresetCardsSelectDnsAndEndpointIndependently() {
+        val draft = mutableStateOf(warpPresetComparisonDraft())
+        rule.setContent {
+            OzeroTheme {
+                Column(Modifier.size(360.dp, 700.dp).verticalScroll(rememberScrollState())) {
+                    WarpDnsPresetCard(draft.value, "DNS", { draft.value = it })
+                    WarpEndpointPresetCard(draft.value, "Endpoint", { draft.value = it })
+                }
+            }
+        }
+        val dns = DnsPresets.ALL.first { it.id == "google" }
+        val endpoint = EndpointPresets.ALL.first { it.id == "engage_4500" }
+        rule.onNodeWithTag("warp_dns_preset_google").performScrollTo().performClick().assertIsSelected()
+        assertEquals(dns.servers.joinToString(", "), draft.value.dns)
+        rule.onNodeWithTag("warp_tweaks_ep_engage_4500").performScrollTo().performClick().assertIsSelected()
+        assertEquals(endpoint.endpoint, draft.value.endpoint)
+        assertEquals(dns.servers.joinToString(", "), draft.value.dns)
     }
 
     @Test
