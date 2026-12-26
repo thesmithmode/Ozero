@@ -18,7 +18,11 @@ import ru.ozero.desktop.settings.desktopString
 internal fun DesktopAppState.AppSettingsWarpTransports(modifier: Modifier) {
     val selected = userPreferences.warpTransportId
     WarpMasqueSettingsContent(
-        savedChoice = if (selected == DesktopEngineOption.MASQUE.name) WarpMasqueChoice.MASQUE else WarpMasqueChoice.WARP,
+        savedChoice = if (selected == DesktopEngineOption.MASQUE.name) {
+            WarpMasqueChoice.MASQUE
+        } else {
+            WarpMasqueChoice.WARP
+        },
         applyLabel = desktopString("strategy_test_apply"),
         applyAllowed = !desktopBackupBusy,
         onApply = { choice ->

@@ -162,8 +162,13 @@ class DesktopSettingsArchiveFlowTest {
                     OzeroDesktopTheme {
                         Box(Modifier.size(380.dp, 720.dp)) {
                             SingboxProfileSettingsScreen(
-                                profile = null, profileId = null, savedProfileId = null,
-                                importError = null, preferencesError = null,
+                                importInputs = SingboxImportInputs(
+                                    profile = null,
+                                    profileId = null,
+                                    savedProfileId = null,
+                                    importError = null,
+                                    preferencesError = null,
+                                ),
                                 connectionSnapshot = SingboxDesktopConnection.Snapshot(
                                     state = DesktopVpnController.State.STOPPED, operationPending = false,
                                     disconnecting = false, errorMessage = null,

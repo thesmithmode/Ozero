@@ -123,7 +123,9 @@ internal fun DesktopLogsScreen(
                 dangerColor = OzeroDesktopPalette.StateDanger,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
-            actionMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text2) }
+            actionMessage?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text2)
+            }
         },
         row = { entry ->
             DesktopLogEntryRow(

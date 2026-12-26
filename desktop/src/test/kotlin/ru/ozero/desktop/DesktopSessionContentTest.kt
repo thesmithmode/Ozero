@@ -78,7 +78,6 @@ class DesktopSessionContentTest {
         }
         onNodeWithTag("urnetwork_runtime_card").assertDoesNotExist()
         onNodeWithText("сквозной трафик подтверждён", substring = true).assertDoesNotExist()
-
     }
 
     @Test

@@ -970,11 +970,13 @@ private fun ComposeUiTest.render(
             OzeroDesktopTheme {
                 SingboxProfileSettingsScreen(
                     advanced = model.advanced,
-                    profile = model.profile,
-                    profileId = model.profileId,
-                    savedProfileId = model.savedProfileId,
-                    importError = model.importError,
-                    preferencesError = model.preferencesError,
+                    importInputs = SingboxImportInputs(
+                        profile = model.profile,
+                        profileId = model.profileId,
+                        savedProfileId = model.savedProfileId,
+                        importError = model.importError,
+                        preferencesError = model.preferencesError,
+                    ),
                     connectionSnapshot = model.snapshot,
                     subscriptionState = SingboxSubscriptionState(
                         subscriptions = model.subscriptions,

@@ -87,7 +87,9 @@ class FptnDesktopSettingsScreenTest {
                                     servers = listOf(server)
                                     importError = null
                                     true
-                                } else false
+                                } else {
+                                    false
+                                }
                             },
                             clearError = { importError = null },
                         ),

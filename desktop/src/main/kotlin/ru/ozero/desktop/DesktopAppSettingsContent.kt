@@ -15,22 +15,15 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopServices
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
-import ru.ozero.desktop.settings.DesktopAutoStartDisableReceipt
-import ru.ozero.desktop.settings.PendingXdgDisableResult
-import ru.ozero.desktop.settings.captureXdgDisableReceipt
-import ru.ozero.desktop.settings.finishPendingXdgDisable
-import ru.ozero.desktop.settings.retirePendingXdgDisable
-import ru.ozero.desktop.settings.enableVerified
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DesktopAboutScreen
 import ru.ozero.desktop.settings.DesktopAutoModeSettingsScreen
+import ru.ozero.desktop.settings.DesktopAutoStartDisableReceipt
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopGfVpnActions
 import ru.ozero.desktop.settings.DesktopGfVpnCatalogState
 import ru.ozero.desktop.settings.DesktopGfVpnScreenFeedback
 import ru.ozero.desktop.settings.DesktopGfVpnSettingsScreen
-import ru.ozero.desktop.settings.desktopMoveAutoChoice
-import ru.ozero.desktop.settings.desktopString
 import ru.ozero.desktop.settings.DesktopLanguageScreen
 import ru.ozero.desktop.settings.DesktopLogExport
 import ru.ozero.desktop.settings.DesktopMasqueSettingsScreen
@@ -39,11 +32,13 @@ import ru.ozero.desktop.settings.DesktopRoutingScreen
 import ru.ozero.desktop.settings.DesktopRoutingValueChecker
 import ru.ozero.desktop.settings.DesktopRunningProcesses
 import ru.ozero.desktop.settings.DesktopTrafficStatsScreen
-import ru.ozero.desktop.settings.FptnDesktopSettingsScreen
 import ru.ozero.desktop.settings.FptnDesktopServerSelection
+import ru.ozero.desktop.settings.FptnDesktopSettingsScreen
 import ru.ozero.desktop.settings.FptnSniEditorUiActions
 import ru.ozero.desktop.settings.FptnSniEditorUiState
 import ru.ozero.desktop.settings.FptnTokenActions
+import ru.ozero.desktop.settings.PendingXdgDisableResult
+import ru.ozero.desktop.settings.SingboxImportInputs
 import ru.ozero.desktop.settings.SingboxProfileSettingsScreen
 import ru.ozero.desktop.settings.SingboxSubscriptionActions
 import ru.ozero.desktop.settings.SingboxSubscriptionSelection
@@ -51,6 +46,12 @@ import ru.ozero.desktop.settings.SingboxSubscriptionState
 import ru.ozero.desktop.settings.UrnetworkDesktopSettingsScreen
 import ru.ozero.desktop.settings.WarpProfileActions
 import ru.ozero.desktop.settings.WarpProfileSettingsScreen
+import ru.ozero.desktop.settings.captureXdgDisableReceipt
+import ru.ozero.desktop.settings.desktopMoveAutoChoice
+import ru.ozero.desktop.settings.desktopString
+import ru.ozero.desktop.settings.enableVerified
+import ru.ozero.desktop.settings.finishPendingXdgDisable
+import ru.ozero.desktop.settings.retirePendingXdgDisable
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 @Composable
@@ -249,15 +250,17 @@ private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier, advanced: Boo
         dnsPresetId = userPreferences.dnsPresetId,
         onDnsPresetSelected = desktopDnsSettings.onPresetSelected,
         scrollState = singboxSettingsScrollState,
-        profile = profile ?: savedPreview,
-        profileId = profileId ?: savedPreview?.desktopSelectionId(),
-        savedProfileId = savedProfileId?.takeUnless {
-            userPreferences.isLocalSingboxSelection() &&
-                profile != null &&
-                profile?.sourceJson != persistedLocalSingboxProfile?.sourceJson
-        },
-        importError = singboxImportError,
-        preferencesError = profileSaveError,
+        importInputs = SingboxImportInputs(
+            profile = profile ?: savedPreview,
+            profileId = profileId ?: savedPreview?.desktopSelectionId(),
+            savedProfileId = savedProfileId?.takeUnless {
+                userPreferences.isLocalSingboxSelection() &&
+                    profile != null &&
+                    profile?.sourceJson != persistedLocalSingboxProfile?.sourceJson
+            },
+            importError = singboxImportError,
+            preferencesError = profileSaveError,
+        ),
         connectionSnapshot = connectionSnapshot,
         subscriptionState = SingboxSubscriptionState(
             subscriptions = subscriptionGroups,

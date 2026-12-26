@@ -64,23 +64,23 @@ class LinuxEmbeddedAuthLauncherTest {
 
     companion object {
         private val fakeAgent = """
-import socket, sys, time
-path, secret = sys.stdin.readline().rstrip('\n').split(' ')
-s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-s.settimeout(5)
-s.connect(path)
-s.sendall(((('0' * 64) if sys.argv[1] == 'invalid' else secret) + '\n').encode())
-if sys.argv[1] == 'invalid':
-    time.sleep(1)
-    sys.exit(0)
-s.sendall(b'Q 0 UGFzc3dvcmQ6   QXV0aG9yaXplIGFuZCByZW1lbWJlcg==\n')
-if sys.argv[1] == 'exit':
-    time.sleep(0.5)
-    sys.exit(0)
-f = s.makefile('rb')
-assert f.readline() == b'A b2s=\n'
-s.sendall(b'X\nQ 0 UGFzc3dvcmQ6   QXV0aG9yaXplIGFuZCByZW1lbWJlcg==\n')
-assert f.readline() == b'C\n'
-""".trimIndent()
+            import socket, sys, time
+            path, secret = sys.stdin.readline().rstrip('\n').split(' ')
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.settimeout(5)
+            s.connect(path)
+            s.sendall(((('0' * 64) if sys.argv[1] == 'invalid' else secret) + '\n').encode())
+            if sys.argv[1] == 'invalid':
+                time.sleep(1)
+                sys.exit(0)
+            s.sendall(b'Q 0 UGFzc3dvcmQ6   QXV0aG9yaXplIGFuZCByZW1lbWJlcg==\n')
+            if sys.argv[1] == 'exit':
+                time.sleep(0.5)
+                sys.exit(0)
+            f = s.makefile('rb')
+            assert f.readline() == b'A b2s=\n'
+            s.sendall(b'X\nQ 0 UGFzc3dvcmQ6   QXV0aG9yaXplIGFuZCByZW1lbWJlcg==\n')
+            assert f.readline() == b'C\n'
+            """.trimIndent()
     }
 }

@@ -101,7 +101,9 @@ class EngineSettingsSharedScreenshotTest {
                             modifier = Modifier.weight(1f),
                             servers = emptyList(),
                             selectedServer = null,
-                            sniEditorState = FptnSniEditorUiState(DEFAULT_FPTN_SNI_DOMAIN, DEFAULT_FPTN_SNI_DOMAIN, null),
+                            sniEditorState = FptnSniEditorUiState(
+                                DEFAULT_FPTN_SNI_DOMAIN, DEFAULT_FPTN_SNI_DOMAIN, null,
+                            ),
                             sniEditorActions = FptnSniEditorUiActions({}, {}, {}),
                             state = DesktopVpnController.State.STOPPED,
                             operationPending = false,

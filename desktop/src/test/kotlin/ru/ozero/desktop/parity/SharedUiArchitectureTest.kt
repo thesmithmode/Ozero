@@ -57,8 +57,10 @@ private class UiGuard(private val factory: KtPsiFactory) {
     private fun compositors(files: Map<String, KtFile>): List<String> = files.flatMap { (path, file) ->
         children<KtNamedFunction>(file).filter { function ->
             // Linux polkit prompts require a platform-specific credential surface.
-            !(path == "${DESKTOP}ru/ozero/desktop/LinuxAuthOverlay.kt" &&
-                function.name == "LinuxAuthOverlayContent") &&
+            !(
+                path == "${DESKTOP}ru/ozero/desktop/LinuxAuthOverlay.kt" &&
+                    function.name == "LinuxAuthOverlayContent"
+            ) &&
                 function.annotationEntries.any { it.shortName?.asString() == "Composable" } &&
                 children<KtCallExpression>(function).any { it.calleeExpression?.text in layoutCalls }
         }.mapNotNull { it.name }
@@ -148,19 +150,26 @@ private class UiGuard(private val factory: KtPsiFactory) {
                 if (directive.importedFqName?.asString() == route.target) directive.aliasName ?: targetName else null
             }.toSet()
             val localNames = file.declarations.filterIsInstance<KtNamedFunction>().mapNotNull { it.name }.toSet()
-            targetExists && children<KtNamedFunction>(file).filter { it.name == route.host }.any { host ->
-                children<KtCallExpression>(host).any { call ->
-                    val name = call.calleeExpression?.text
-                    val qualified = call.parent as? KtDotQualifiedExpression
-                    val target = qualified?.takeIf { it.selectorExpression == call }?.let {
-                        "${it.receiverExpression.text}.$name"
+            targetExists &&
+                children<KtNamedFunction>(file).filter { it.name == route.host }.any { host ->
+                    children<KtCallExpression>(host).any { call ->
+                        val name = call.calleeExpression?.text
+                        val qualified = call.parent as? KtDotQualifiedExpression
+                        val target = qualified?.takeIf { it.selectorExpression == call }?.let {
+                            "${it.receiverExpression.text}.$name"
+                        }
+                        target == route.target ||
+                            (
+                                target == null &&
+                                    name != null &&
+                                    name !in localNames &&
+                                    (
+                                        name in imports ||
+                                            (name == targetName && file.packageFqName.asString() == targetPackage)
+                                    )
+                            )
                     }
-                    target == route.target ||
-                        (target == null && name != null && name !in localNames &&
-                            (name in imports ||
-                                (name == targetName && file.packageFqName.asString() == targetPackage)))
                 }
-            }
         }.map { "missing shared connection: ${it.path}:${it.host} -> ${it.target}" }
     }
 
@@ -353,8 +362,10 @@ class SharedUiArchitectureTest {
         val route = RequiredRoute("${DESKTOP}Host.kt", "Host", "shared.Content")
         val shared = "${SHARED}Content.kt"
         val valid = Snapshot(
-            mapOf(shared to "package shared\nfun Content() {}",
-                route.path to "import shared.Content\nfun Host() { Content() }"),
+            mapOf(
+                shared to "package shared\nfun Content() {}",
+                route.path to "import shared.Content\nfun Host() { Content() }",
+            ),
             emptyMap(),
         )
         assertTrue(guard.missingRequiredRoutes(valid, listOf(route)).isEmpty())
@@ -432,6 +443,7 @@ class SharedUiArchitectureTest {
         val changed = old.copy(kotlin = old.kotlin + (desktop to "fun Host() { OtherScreen() }"))
         assertTrue(guard.violations(old, changed).any { it.contains("removed shared screen connection") })
     }
+
     @Test
     fun `linux authorization exemption applies only to its credential surface`() = withGuard { guard ->
         val old = Snapshot(emptyMap(), emptyMap())
@@ -468,5 +480,4 @@ class SharedUiArchitectureTest {
         assertTrue(guard.violations(old, valid).none { it.contains("removed shared screen connection") })
         assertTrue(guard.violations(old, detached).any { it.contains("removed shared screen connection") })
     }
-
 }

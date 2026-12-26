@@ -110,11 +110,13 @@ class SingboxSelectionComparisonScreenshotTest {
                         DesktopHeader(title = desktopString("settings_singbox_title"), onBack = {})
                         SingboxProfileSettingsScreen(
                             modifier = Modifier.weight(1f),
-                            profile = null,
-                            profileId = null,
-                            savedProfileId = null,
-                            importError = null,
-                            preferencesError = null,
+                            importInputs = SingboxImportInputs(
+                                profile = null,
+                                profileId = null,
+                                savedProfileId = null,
+                                importError = null,
+                                preferencesError = null,
+                            ),
                             connectionSnapshot = SingboxDesktopConnection.Snapshot(
                                 DesktopVpnController.State.STOPPED, false, false, null,
                             ),

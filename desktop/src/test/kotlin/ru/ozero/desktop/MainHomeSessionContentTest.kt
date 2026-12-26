@@ -104,9 +104,11 @@ internal class MainHomeSessionContentTest : MainAppContentFixture() {
     @Test
     fun `saved MASQUE readiness does not wait for an old WARP selection`() {
         content(configure = {
-            userPreferences = userPreferences.copy(manualEngineId = "WARP", warpTransportId = "MASQUE", autoConnect = true)
+            userPreferences =
+                userPreferences.copy(manualEngineId = "WARP", warpTransportId = "MASQUE", autoConnect = true)
             warpProfiles = emptyList()
-            warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true).copy(state = DesktopWarpRuntimeState.CHECKING)
+            warpRuntimeSupport =
+                windowsWarpSupport(serviceAvailable = true).copy(state = DesktopWarpRuntimeState.CHECKING)
         }) { state ->
             val model = state.homeModel(DesktopHomeAccess.Standard, null)
             assertEquals("MASQUE", state.userPreferences.effectiveManualEngineId())

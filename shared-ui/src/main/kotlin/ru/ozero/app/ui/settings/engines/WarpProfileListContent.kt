@@ -71,7 +71,9 @@ internal fun WarpProfileListContent(
                 onClick = { callbacks.onEdit(profile.id) },
             ) { Icon(Icons.Filled.Edit, contentDescription = null) }
             IconButton(
-                modifier = deleteLabel?.let { label -> Modifier.semantics { text = AnnotatedString(label) } } ?: Modifier,
+                modifier = deleteLabel?.let { label ->
+                    Modifier.semantics { text = AnnotatedString(label) }
+                } ?: Modifier,
                 enabled = enabled,
                 onClick = { callbacks.onDelete(profile.id) },
             ) { Icon(Icons.Filled.Delete, contentDescription = null) }

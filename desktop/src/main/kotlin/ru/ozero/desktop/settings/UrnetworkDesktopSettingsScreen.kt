@@ -144,7 +144,9 @@ internal fun UrnetworkDesktopSettingsScreen(
                 }
                 if (visibleServices?.locationLoad == UrnetworkServiceLoad.READY) {
                     items(visibleServices.locations, key = { it.location.id }) { item ->
-                        UrnetworkLocationRow(item, selectedLocation, canChoose, locationSaveError == item.location.id, choose)
+                        UrnetworkLocationRow(
+                            item, selectedLocation, canChoose, locationSaveError == item.location.id, choose,
+                        )
                     }
                 }
             }

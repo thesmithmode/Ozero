@@ -134,11 +134,13 @@ class DesktopSettingsScreenBranchMatrixTest {
             Box(Modifier.size(900.dp, 2000.dp)) {
                 OzeroDesktopTheme {
                     SingboxProfileSettingsScreen(
-                        profile = mainProfile,
-                        profileId = "main-profile",
-                        savedProfileId = savedProfileId,
-                        importError = "Import diagnostic",
-                        preferencesError = "Preferences diagnostic",
+                        importInputs = SingboxImportInputs(
+                            profile = mainProfile,
+                            profileId = "main-profile",
+                            savedProfileId = savedProfileId,
+                            importError = "Import diagnostic",
+                            preferencesError = "Preferences diagnostic",
+                        ),
                         connectionSnapshot = SingboxDesktopConnection.Snapshot(
                             state = DesktopVpnController.State.STOPPED,
                             operationPending = false,

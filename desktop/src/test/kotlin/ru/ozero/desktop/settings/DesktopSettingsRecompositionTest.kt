@@ -85,11 +85,13 @@ class DesktopSettingsRecompositionTest {
                 SingboxProfileSettingsScreen(
                     modifier = Modifier.size(900.dp, 900.dp),
                     scrollState = rememberLazyListState(),
-                    profile = profile,
-                    profileId = id,
-                    savedProfileId = "saved",
-                    importError = null,
-                    preferencesError = null,
+                    importInputs = SingboxImportInputs(
+                        profile = profile,
+                        profileId = id,
+                        savedProfileId = "saved",
+                        importError = null,
+                        preferencesError = null,
+                    ),
                     connectionSnapshot = SingboxDesktopConnection.Snapshot(
                         state = DesktopVpnController.State.STOPPED,
                         operationPending = false,

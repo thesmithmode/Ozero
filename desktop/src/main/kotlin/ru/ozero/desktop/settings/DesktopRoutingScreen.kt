@@ -174,9 +174,7 @@ internal fun DesktopRoutingScreen(
     val regionLanguageTag = LocalDesktopLanguageTag.current
     val editorNameField = remember { BringIntoViewRequester() }
     var editorOpenRequest by remember { mutableStateOf(0) }
-    LaunchedEffect(editorOpenRequest) {
-        if (editing != null) editorNameField.revealAfterLayout()
-    }
+    RevealRoutingEditor(editorOpenRequest, editing, editorNameField)
     Column(
         modifier = modifier.fillMaxSize().verticalScroll(
             scrollState,
@@ -213,37 +211,41 @@ internal fun DesktopRoutingScreen(
                 editingError = null
             }
         }
-        if (!editingExisting) RoutingRegionSection(state, regionLanguageTag)
-        if (!editingExisting || editingGroupsExpanded) RoutingGroupSection(
-            state = state,
-            editing = editing,
-            editingError = editingError,
-            onEdit = { group ->
-                if (creating || editing?.original != group) {
-                    creating = false
-                    editing = DesktopRoutingGroupDraft(group)
-                    editingError = null
-                    editingDefaultsExpanded = false
-                    editingGroupsExpanded = false
-                }
-                editorOpenRequest++
-            },
-            onRemove = { group ->
-                state.remove(group.id)
-                if (editing?.original?.id == group.id && state.config.groups.none { it.id == group.id }) {
-                    editing = null
-                    editingError = null
-                }
-            },
-            onCreate = {
-                state.newDraft()?.let { draft ->
-                    creating = true
-                    editing = draft
-                    editingError = null
+        if (!editingExisting) {
+            RoutingRegionSection(state, regionLanguageTag)
+        }
+        if (!editingExisting || editingGroupsExpanded) {
+            RoutingGroupSection(
+                state = state,
+                editing = editing,
+                editingError = editingError,
+                onEdit = { group ->
+                    if (creating || editing?.original != group) {
+                        creating = false
+                        editing = DesktopRoutingGroupDraft(group)
+                        editingError = null
+                        editingDefaultsExpanded = false
+                        editingGroupsExpanded = false
+                    }
                     editorOpenRequest++
-                }
-            },
-        )
+                },
+                onRemove = { group ->
+                    state.remove(group.id)
+                    if (editing?.original?.id == group.id && state.config.groups.none { it.id == group.id }) {
+                        editing = null
+                        editingError = null
+                    }
+                },
+                onCreate = {
+                    state.newDraft()?.let { draft ->
+                        creating = true
+                        editing = draft
+                        editingError = null
+                        editorOpenRequest++
+                    }
+                },
+            )
+        }
         editing?.let { draft ->
             GroupEditor(
                 draft = draft,
@@ -270,18 +272,11 @@ internal fun DesktopRoutingScreen(
             )
         }
         if (!editingExisting) {
-            RuleSetsCard(state.config, ruleSets, zone) { ruleSetRevision++ }
-            ImportExportCard(
-                state = state,
-                onExport = onExport,
-                importError = importError,
-                onImportError = { importError = it },
-                onImported = {
-                    creating = false
-                    editing = null
-                    editingError = null
-                },
-            )
+            RoutingFooter(state, ruleSets, zone, onExport, importError, { importError = it }, { ruleSetRevision++ }) {
+                creating = false
+                editing = null
+                editingError = null
+            }
             Text(
                 desktopString("desktop_route_apply"),
                 style = MaterialTheme.typography.bodySmall,
@@ -289,6 +284,32 @@ internal fun DesktopRoutingScreen(
             )
         }
     }
+}
+
+@Composable
+private fun RevealRoutingEditor(
+    editorOpenRequest: Int,
+    editing: DesktopRoutingGroupDraft?,
+    editorNameField: BringIntoViewRequester,
+) {
+    LaunchedEffect(editorOpenRequest) {
+        if (editing != null) editorNameField.revealAfterLayout()
+    }
+}
+
+@Composable
+private fun RoutingFooter(
+    state: DesktopRoutingEditorState,
+    ruleSets: DesktopRuleSetStore,
+    zone: ZoneId,
+    onExport: (String) -> Unit,
+    importError: String?,
+    onImportError: (String?) -> Unit,
+    onRuleSetChanged: () -> Unit,
+    onImported: () -> Unit,
+) {
+    RuleSetsCard(state.config, ruleSets, zone, onRuleSetChanged)
+    ImportExportCard(state, onExport, importError, onImportError, onImported)
 }
 
 @Composable

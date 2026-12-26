@@ -528,18 +528,7 @@ private fun DesktopAppState.DesktopHomeSessionContent(
     actions: DesktopHomePageActions,
 ) {
     DesktopSessionContent(access, checkPolicy = policyProbe != null || access == DesktopHomeAccess.Unconfirmed) {
-        if (selectedTab == DesktopTab.Home) {
-            OzeroDesktopBackground(
-                state = desktopHomeBackdropState(
-                    connectionSnapshot,
-                    warpConnectionSnapshot,
-                    proxyConnectionSnapshot,
-                    byeDpiState,
-                    access,
-                ),
-                content = {},
-            )
-        }
+        DesktopHomeBackground(access)
         Column(modifier = Modifier.fillMaxSize()) {
             var singboxAdvanced by remember(selectedTab, settingsDestination) { mutableStateOf(false) }
             var gfVpnAdvanced by remember(selectedTab, settingsDestination) { mutableStateOf(false) }
@@ -550,19 +539,16 @@ private fun DesktopAppState.DesktopHomeSessionContent(
                 (settingsDestination == SettingsDestination.Warp || settingsDestination == SettingsDestination.Masque)
             if (selectedTab != DesktopTab.Home && !warpPage) {
                 DesktopHeader(
-                    title = if (singboxPage && singboxAdvanced) {
-                        desktopString("singbox_advanced_title")
-                    } else if (gfVpnPage && gfVpnAdvanced) {
-                        desktopString("gfvpn_advanced_title")
-                    } else {
-                        desktopScreenTitle(selectedTab, settingsDestination)
-                    },
+                    title = desktopAdvancedTitleKey(singboxPage, singboxAdvanced, gfVpnPage, gfVpnAdvanced)
+                        ?.let { desktopString(it) } ?: desktopScreenTitle(selectedTab, settingsDestination),
                     actions = {
                         if (singboxPage && !singboxAdvanced) {
                             IconButton(
                                 onClick = { singboxAdvanced = true },
                                 modifier = Modifier.testTag("singbox_advanced_settings_button"),
-                            ) { Icon(Icons.Filled.Settings, contentDescription = desktopString("singbox_advanced_title")) }
+                            ) {
+                                Icon(Icons.Filled.Settings, contentDescription = desktopString("singbox_advanced_title"))
+                            }
                         }
                         if (gfVpnPage && !gfVpnAdvanced) {
                             IconButton(onClick = { gfVpnAdvanced = true }) {
@@ -594,9 +580,38 @@ private fun DesktopAppState.DesktopHomeSessionContent(
                 )
                 DesktopTab.Servers -> AppSettingsGfVpn(Modifier.weight(1f), gfVpnAdvanced) { gfVpnAdvanced = it }
                 DesktopTab.SplitTunnel -> AppSplitTunnel(Modifier.weight(1f))
-                DesktopTab.Settings -> AppSettings(Modifier.weight(1f), singboxAdvanced, gfVpnAdvanced) { gfVpnAdvanced = it }
+                DesktopTab.Settings -> AppSettings(Modifier.weight(1f), singboxAdvanced, gfVpnAdvanced) {
+                    gfVpnAdvanced = it
+                }
             }
         }
         HandoverPromptDialog()
     }
+}
+
+@Composable
+private fun DesktopAppState.DesktopHomeBackground(access: DesktopHomeAccess) {
+    if (selectedTab == DesktopTab.Home) {
+        OzeroDesktopBackground(
+            state = desktopHomeBackdropState(
+                connectionSnapshot,
+                warpConnectionSnapshot,
+                proxyConnectionSnapshot,
+                byeDpiState,
+                access,
+            ),
+            content = {},
+        )
+    }
+}
+
+private fun desktopAdvancedTitleKey(
+    singboxPage: Boolean,
+    singboxAdvanced: Boolean,
+    gfVpnPage: Boolean,
+    gfVpnAdvanced: Boolean,
+): String? = when {
+    singboxPage && singboxAdvanced -> "singbox_advanced_title"
+    gfVpnPage && gfVpnAdvanced -> "gfvpn_advanced_title"
+    else -> null
 }

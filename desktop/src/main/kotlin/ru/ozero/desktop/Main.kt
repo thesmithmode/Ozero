@@ -283,6 +283,63 @@ private fun desktopShutdownExecutor() = Executors.newSingleThreadExecutor { task
     Thread(task, "ozero-desktop-shutdown").apply { isDaemon = true }
 }
 
+@Composable
+private fun rememberUrnetworkDesktopConnection() = remember {
+    UrnetworkDesktopConnection(
+        UrnetworkDesktopHostAdapter(
+            DesktopPaths.current.urNetwork(),
+            "desktop-1",
+            performanceSettings = { DesktopPreferencesStore().load().urNetworkPerformance },
+            selectedLocation = { DesktopPreferencesStore().load().urNetworkLocation },
+        ),
+    )
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun rememberWindowExceptionHandlerFactory(desktopLogStore: DesktopLogStore) = remember(desktopLogStore) {
+    WindowExceptionHandlerFactory { window ->
+        DesktopApplicationExceptionLogging.composeWindowExceptionHandler(
+            desktopLogStore,
+            DefaultWindowExceptionHandlerFactory.exceptionHandler(window),
+        )
+    }
+}
+
+@Composable
+private fun rememberDesktopUiOverrides(initialOnboarding: Boolean) = remember(initialOnboarding) {
+    DesktopAppUiOverrides(
+        initialOnboarding = initialOnboarding,
+        autoUpdateRuleSets = true,
+        seedBundledSubscriptions = true,
+    )
+}
+
+@Composable
+private fun DesktopAuthPromptEffect(
+    host: DesktopTrayHost,
+    authRequest: androidx.compose.runtime.MutableState<LinuxAuthPrompt?>,
+) {
+    DisposableEffect(host) {
+        var active = true
+        val listener: (LinuxAuthPrompt?) -> Unit = { request ->
+            SwingUtilities.invokeLater {
+                if (active) {
+                    authRequest.value = request
+                    if (request != null) host.show()
+                }
+            }
+        }
+        LinuxAuthPromptBridge.prompt = listener
+        onDispose {
+            active = false
+            if (LinuxAuthPromptBridge.prompt === listener) LinuxAuthPromptBridge.prompt = null
+            authRequest.value?.cancel()
+            authRequest.value = null
+        }
+    }
+}
+
 @OptIn(ExperimentalComposeUiApi::class)
 internal fun runDesktopApplication(
     exitProcessOnExit: Boolean = true,
@@ -295,39 +352,17 @@ internal fun runDesktopApplication(
     val policyRuntime = remember(routingPolicyStore) { DesktopPolicyRuntime(routingPolicyStore) }
     val byeDpiRuntime = remember { LinuxDesktopVpnRuntime() }
     val fptnConnection = remember { FptnDesktopConnection() }
-    val urNetworkConnection = remember {
-        UrnetworkDesktopConnection(
-            UrnetworkDesktopHostAdapter(
-                DesktopPaths.current.urNetwork(),
-                "desktop-1",
-                performanceSettings = { DesktopPreferencesStore().load().urNetworkPerformance },
-                selectedLocation = { DesktopPreferencesStore().load().urNetworkLocation },
-            ),
-        )
-    }
+    val urNetworkConnection = rememberUrnetworkDesktopConnection()
     val trafficStatsStore = remember { DesktopTrafficStatsStore() }
     val autoConnectCoordinator = remember { DesktopAutoConnectCoordinator() }
     val desktopLogStore = remember { DesktopLogStore() }
     val shutdownExecutor = remember { desktopShutdownExecutor() }
     val shutdownScope = rememberCoroutineScope()
     val shutdownState = remember { mutableStateOf(DesktopShutdownUiState.IDLE) }
-    val windowExceptionHandlerFactory = remember(desktopLogStore) {
-        WindowExceptionHandlerFactory { window ->
-            DesktopApplicationExceptionLogging.composeWindowExceptionHandler(
-                desktopLogStore,
-                DefaultWindowExceptionHandlerFactory.exceptionHandler(window),
-            )
-        }
-    }
+    val windowExceptionHandlerFactory = rememberWindowExceptionHandlerFactory(desktopLogStore)
     val windowIcon = remember { BitmapPainter(desktopLauncherIcon().toComposeImageBitmap()) }
 
-    val uiOverrides = remember(initialOnboarding) {
-        DesktopAppUiOverrides(
-            initialOnboarding = initialOnboarding,
-            autoUpdateRuleSets = true,
-            seedBundledSubscriptions = true,
-        )
-    }
+    val uiOverrides = rememberDesktopUiOverrides(initialOnboarding)
 
     val shutdown = remember {
         DesktopShutdownController(
@@ -390,24 +425,7 @@ internal fun runDesktopApplication(
             val exit by rememberUpdatedState(shutdown::requestShutdown)
             val host = remember(window) { DesktopTrayHost(window) { exit() } }
             val authRequest = remember { mutableStateOf<LinuxAuthPrompt?>(null) }
-            DisposableEffect(host) {
-                var active = true
-                val listener: (LinuxAuthPrompt?) -> Unit = { request ->
-                    SwingUtilities.invokeLater {
-                        if (active) {
-                            authRequest.value = request
-                            if (request != null) host.show()
-                        }
-                    }
-                }
-                LinuxAuthPromptBridge.prompt = listener
-                onDispose {
-                    active = false
-                    if (LinuxAuthPromptBridge.prompt === listener) LinuxAuthPromptBridge.prompt = null
-                    authRequest.value?.cancel()
-                    authRequest.value = null
-                }
-            }
+            DesktopAuthPromptEffect(host, authRequest)
             CompositionLocalProvider(
                 LocalDesktopTray provides host,
                 LocalLinuxAuthPrompt provides authRequest.value,
@@ -425,7 +443,11 @@ internal fun runDesktopApplication(
                         routingPolicyStore,
                         desktopLogStore,
                     )
-                    DesktopShutdownDialog(shutdownState.value, shutdown::requestShutdown, shutdown::leaveWithLeaseWarning)
+                    DesktopShutdownDialog(
+                        shutdownState.value,
+                        shutdown::requestShutdown,
+                        shutdown::leaveWithLeaseWarning,
+                    )
                 }
             }
         }

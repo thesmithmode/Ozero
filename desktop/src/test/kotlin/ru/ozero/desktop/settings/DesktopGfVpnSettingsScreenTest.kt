@@ -46,13 +46,6 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopGfVpnSettingsScreenTest {
-    private val links = listOf(
-        "trojan://pw@de.example:443#🇩🇪 Berlin",
-        "hy2://pw@nl.example:443#🇳🇱 Amsterdam",
-        "trojan://pw@x.example:443#Plain",
-    )
-    private val nodes = GfVpnShareLinks.parseAll(links.joinToString(separator = "\n"))
-
     @Test
     fun splitTunnelControlFollowsConnectionState() = runComposeUiTest {
         var state by mutableStateOf(DesktopVpnController.State.STOPPED)
@@ -167,7 +160,10 @@ class DesktopGfVpnSettingsScreenTest {
         assertEquals(0, refreshes)
         gfVpnText("Не удалось сохранить настройки gfVPN.").assertIsDisplayed()
     }
+}
 
+@OptIn(ExperimentalTestApi::class)
+class DesktopGfVpnPublicSourcesTest {
     @Test
     fun publicSubscriptionRequiresConsentForEveryMixedRefreshAndPreservesSavedSources() = runComposeUiTest {
         val pack = "https://warp-gen.cyb-portal.org/CP-002"
@@ -311,7 +307,10 @@ class DesktopGfVpnSettingsScreenTest {
         assertTrue(requests.isEmpty())
         gfVpnText("Подписки обновляются в фоне.").assertIsDisplayed()
     }
+}
 
+@OptIn(ExperimentalTestApi::class)
+class DesktopGfVpnEditingTest {
     @Test
     fun serverListSelectsAutoCountryOrNodeAndMeasuresLatency() = runComposeUiTest {
         val selected = mutableListOf<String>()
@@ -456,7 +455,10 @@ class DesktopGfVpnSettingsScreenTest {
         onNodeWithText("Подключить gfVPN").assertDoesNotExist()
         gfVpnNode(isToggleable()).assertIsEnabled()
     }
+}
 
+@OptIn(ExperimentalTestApi::class)
+class DesktopGfVpnRuntimeTest {
     @Test
     fun unavailableRuntimeAllowsConfigurationAndDisablingOldAutoChoiceButNotConnect() = runComposeUiTest {
         var auto by mutableStateOf(true)
@@ -548,7 +550,10 @@ class DesktopGfVpnSettingsScreenTest {
         waitForIdle()
         assertEquals(listOf("save", "refresh", "save"), events)
     }
+}
 
+@OptIn(ExperimentalTestApi::class)
+class DesktopGfVpnCatalogTest {
     @Test
     fun maximumCatalogComposesOnlyVisibleRowsAndCanSelectItsLastNode() = runComposeUiTest {
         val full = GfVpnShareLinks.parseAll(
@@ -622,74 +627,83 @@ class DesktopGfVpnSettingsScreenTest {
         assertEquals(last.key, selection)
         onNodeWithTag(lastTag).assertIsSelected()
     }
+}
 
-    private fun ComposeUiTest.openGfVpnAdvanced() {
-        onNodeWithTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("title")
-        onNodeWithContentDescription("Дополнительные настройки gfVPN").performClick()
-    }
+private val links = listOf(
+    "trojan://pw@de.example:443#🇩🇪 Berlin",
+    "hy2://pw@nl.example:443#🇳🇱 Amsterdam",
+    "trojan://pw@x.example:443#Plain",
+)
+private val nodes = GfVpnShareLinks.parseAll(links.joinToString(separator = "\n"))
 
-    private fun androidx.compose.ui.test.ComposeUiTest.setText(label: String, value: String) {
-        gfVpnNode(hasSetTextAction() and hasText(label))
-            .performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString(value)) }
-    }
+@OptIn(ExperimentalTestApi::class)
+private fun ComposeUiTest.openGfVpnAdvanced() {
+    onNodeWithTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("title")
+    onNodeWithContentDescription("Дополнительные настройки gfVPN").performClick()
+}
 
-    @Suppress("LongParameterList")
-    @androidx.compose.runtime.Composable
-    private fun Screen(
-        settings: GfVpnV2Settings,
-        nodes: List<ru.ozero.desktop.engines.gfvpn.GfVpnNode>,
-        latencies: Map<String, Long?> = emptyMap(),
-        autoEnabled: Boolean = false,
-        message: String? = null,
-        error: String? = null,
-        busy: Boolean = false,
-        operationPending: Boolean = false,
-        canCancelStart: Boolean = false,
-        state: DesktopVpnController.State = DesktopVpnController.State.STOPPED,
-        runtimeSupported: Boolean = true,
-        autoRefreshPending: Boolean = false,
-        onSave: (GfVpnV2Settings) -> Unit = {},
-        onRefresh: () -> Unit = {},
-        onMeasure: () -> Unit = {},
-        onSelect: (String) -> Unit = {},
-        onAutoEnabled: (Boolean) -> Unit = {},
-        onConnect: () -> Unit = {},
-        onDisconnect: () -> Unit = {},
-        cyberportalPacks: List<GfVpnCyberportalPack> = emptyList(),
-        cyberportalLoading: Boolean = false,
-        onLoadCyberportalPacks: (() -> Unit)? = null,
-        onOpenSplitTunnel: () -> Unit = {},
-    ) {
-        OzeroDesktopTheme {
-            Box(Modifier.size(700.dp, 1100.dp)) {
-                DesktopGfVpnSettingsScreen(
-                    settings = settings,
-                    nodes = nodes,
-                    latencies = latencies,
-                    autoEnabled = autoEnabled,
-                    feedback = DesktopGfVpnScreenFeedback(
-                        message = if (autoRefreshPending) "Подписки обновляются в фоне." else message,
-                        error = error,
-                        busy = busy,
-                        operationPending = operationPending,
-                        canCancelStart = canCancelStart,
-                    ),
-                    state = state,
-                    runtimeSupported = runtimeSupported,
-                    cyberportalCatalog = DesktopGfVpnCatalogState(cyberportalPacks, cyberportalLoading),
-                    actions = DesktopGfVpnActions(
-                        onSave = onSave,
-                        onRefresh = onRefresh.takeUnless { autoRefreshPending },
-                        onMeasure = onMeasure,
-                        onSelect = onSelect,
-                        onAutoEnabled = onAutoEnabled,
-                        onConnect = onConnect,
-                        onDisconnect = onDisconnect,
-                        onOpenSplitTunnel = onOpenSplitTunnel,
-                        onLoadCyberportalPacks = onLoadCyberportalPacks,
-                    ),
-                )
-            }
+@OptIn(ExperimentalTestApi::class)
+private fun androidx.compose.ui.test.ComposeUiTest.setText(label: String, value: String) {
+    gfVpnNode(hasSetTextAction() and hasText(label))
+        .performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString(value)) }
+}
+
+@Suppress("LongParameterList")
+@androidx.compose.runtime.Composable
+private fun Screen(
+    settings: GfVpnV2Settings,
+    nodes: List<ru.ozero.desktop.engines.gfvpn.GfVpnNode>,
+    latencies: Map<String, Long?> = emptyMap(),
+    autoEnabled: Boolean = false,
+    message: String? = null,
+    error: String? = null,
+    busy: Boolean = false,
+    operationPending: Boolean = false,
+    canCancelStart: Boolean = false,
+    state: DesktopVpnController.State = DesktopVpnController.State.STOPPED,
+    runtimeSupported: Boolean = true,
+    autoRefreshPending: Boolean = false,
+    onSave: (GfVpnV2Settings) -> Unit = {},
+    onRefresh: () -> Unit = {},
+    onMeasure: () -> Unit = {},
+    onSelect: (String) -> Unit = {},
+    onAutoEnabled: (Boolean) -> Unit = {},
+    onConnect: () -> Unit = {},
+    onDisconnect: () -> Unit = {},
+    cyberportalPacks: List<GfVpnCyberportalPack> = emptyList(),
+    cyberportalLoading: Boolean = false,
+    onLoadCyberportalPacks: (() -> Unit)? = null,
+    onOpenSplitTunnel: () -> Unit = {},
+) {
+    OzeroDesktopTheme {
+        Box(Modifier.size(700.dp, 1100.dp)) {
+            DesktopGfVpnSettingsScreen(
+                settings = settings,
+                nodes = nodes,
+                latencies = latencies,
+                autoEnabled = autoEnabled,
+                feedback = DesktopGfVpnScreenFeedback(
+                    message = if (autoRefreshPending) "Подписки обновляются в фоне." else message,
+                    error = error,
+                    busy = busy,
+                    operationPending = operationPending,
+                    canCancelStart = canCancelStart,
+                ),
+                state = state,
+                runtimeSupported = runtimeSupported,
+                cyberportalCatalog = DesktopGfVpnCatalogState(cyberportalPacks, cyberportalLoading),
+                actions = DesktopGfVpnActions(
+                    onSave = onSave,
+                    onRefresh = onRefresh.takeUnless { autoRefreshPending },
+                    onMeasure = onMeasure,
+                    onSelect = onSelect,
+                    onAutoEnabled = onAutoEnabled,
+                    onConnect = onConnect,
+                    onDisconnect = onDisconnect,
+                    onOpenSplitTunnel = onOpenSplitTunnel,
+                    onLoadCyberportalPacks = onLoadCyberportalPacks,
+                ),
+            )
         }
     }
 }

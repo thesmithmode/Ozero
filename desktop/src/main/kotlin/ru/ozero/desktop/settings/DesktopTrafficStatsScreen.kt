@@ -86,6 +86,7 @@ internal fun DesktopTrafficStatsScreen(
         engineFilter = engineFilter.intersect(stats.availableEngines.toSet())
     }
 
+    val engineColors = OzeroDesktopPalette.EngineChartColors
     val chartHeight = if (LocalDensity.current.fontScale > 1f) 216.dp else 180.dp
     TrafficStatsList(
         state = listState,
@@ -140,7 +141,7 @@ internal fun DesktopTrafficStatsScreen(
                     },
                     onClear = { engineFilter = emptySet() },
                     clearLabel = desktopString("stats_history_filter_clear"),
-                    colorForEngine = ::engineColor,
+                    colorForEngine = { engineColor(it, engineColors) },
                 )
             }
         }
@@ -162,7 +163,7 @@ internal fun DesktopTrafficStatsScreen(
                     allLabel = desktopString("stats_traffic_all_engines"),
                     allColor = OzeroDesktopPalette.Text,
                     textColor = OzeroDesktopPalette.Text2,
-                    colorForEngine = ::engineColor,
+                    colorForEngine = { engineColor(it, engineColors) },
                 )
             }
         }
@@ -203,7 +204,6 @@ private fun TimeframeRow(current: DesktopTrafficTimeframe, onSelect: (DesktopTra
         desktopString("stats_tf_" + it.name.lowercase())
     }
 }
-
 
 @Composable
 private fun AdaptiveTrafficRow(
@@ -448,7 +448,10 @@ private fun TrafficInfoCard(message: String) {
 
 @Composable
 private fun engineColor(engineId: String): Color {
-    val engineColors = OzeroDesktopPalette.EngineChartColors
+    return engineColor(engineId, OzeroDesktopPalette.EngineChartColors)
+}
+
+private fun engineColor(engineId: String, engineColors: List<Color>): Color {
     val index = ENGINE_ORDER.indexOfFirst { it.equals(engineId, ignoreCase = true) }
         .takeIf { it >= 0 } ?: engineId.hashCode().and(0x7FFFFFFF).rem(engineColors.size)
     return engineColors[index % engineColors.size]

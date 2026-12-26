@@ -35,11 +35,13 @@ class SingboxScreenOrderingTest {
             OzeroDesktopTheme(languageTag = "en") {
                 Box(Modifier.size(360.dp, 720.dp)) {
                     SingboxProfileSettingsScreen(
-                        profile = null,
-                        profileId = null,
-                        savedProfileId = null,
-                        importError = null,
-                        preferencesError = null,
+                        importInputs = SingboxImportInputs(
+                            profile = null,
+                            profileId = null,
+                            savedProfileId = null,
+                            importError = null,
+                            preferencesError = null,
+                        ),
                         connectionSnapshot = SingboxDesktopConnection.Snapshot(
                             DesktopVpnController.State.STOPPED, false, false, null,
                         ),
