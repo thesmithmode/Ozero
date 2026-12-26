@@ -46,8 +46,9 @@ class WindowsDirectClassifierIdentityTest {
     @Test
     fun `untrusted parent image or process replacement is rejected during registration`() {
         assertThrows(IllegalArgumentException::class.java) {
-            WindowsDirectClassifierIdentity(inspect = { facts.copy(parentPid = 999) }, isPinnedImage = { true }, hold = hold)
-                .register(caller, 222, facts.executable)
+            WindowsDirectClassifierIdentity(
+                inspect = { facts.copy(parentPid = 999) }, isPinnedImage = { true }, hold = hold,
+            ).register(caller, 222, facts.executable)
         }
         assertThrows(IllegalArgumentException::class.java) {
             WindowsDirectClassifierIdentity(inspect = { facts }, isPinnedImage = { false }, hold = hold)

@@ -105,33 +105,47 @@ internal class WindowsDirectOwnedProcess private constructor(
                 throw IOException("Classifier token is unavailable")
             }
             val token = checkNotNull(tokenOut.getPointer(0))
-            try {
-                val user = Memory(2048)
-                val returned = Memory(4)
-                if (native.advapiInt("GetTokenInformation", arrayOf(token, TOKEN_USER, user, 2048, returned)) == 0) {
-                    throw IOException("Classifier token user is unavailable")
-                }
-                val textOut = Memory(Native.POINTER_SIZE.toLong())
-                if (native.advapiInt("ConvertSidToStringSidW", arrayOf(user.getPointer(0), textOut)) == 0) {
-                    throw IOException("Classifier token user is invalid")
-                }
-                val text = checkNotNull(textOut.getPointer(0))
-                val sid = try {
-                    text.getWideString(0)
-                } finally {
-                    native.kernelPointer("LocalFree", arrayOf(text))
-                }
-                val session = Memory(4)
-                if (native.advapiInt("GetTokenInformation", arrayOf(token, TOKEN_SESSION_ID, session, 4, returned)) == 0) {
-                    throw IOException("Classifier token session is unavailable")
-                }
-                require(sid == caller.userSid && session.getInt(0) == caller.sessionId) {
-                    "Classifier process belongs to another user session"
-                }
+            val verification = runCatching { verifyTokenInformation(caller, token, native) }
+            val closeFailure = if (native.kernelInt("CloseHandle", arrayOf(token)) == 0) {
+                IOException("Classifier token handle close failed")
+            } else {
+                null
+            }
+            val verificationFailure = verification.exceptionOrNull()
+            if (verificationFailure != null) {
+                if (closeFailure != null) verificationFailure.addSuppressed(closeFailure)
+                throw verificationFailure
+            }
+            if (closeFailure != null) throw closeFailure
+        }
+
+        private fun verifyTokenInformation(
+            caller: WindowsPipeCaller,
+            token: Pointer,
+            native: WindowsNetworkServiceNativeCalls,
+        ) {
+            val user = Memory(2048)
+            val returned = Memory(4)
+            if (native.advapiInt("GetTokenInformation", arrayOf(token, TOKEN_USER, user, 2048, returned)) == 0) {
+                throw IOException("Classifier token user is unavailable")
+            }
+            val textOut = Memory(Native.POINTER_SIZE.toLong())
+            if (native.advapiInt("ConvertSidToStringSidW", arrayOf(user.getPointer(0), textOut)) == 0) {
+                throw IOException("Classifier token user is invalid")
+            }
+            val text = checkNotNull(textOut.getPointer(0))
+            val sid = try {
+                text.getWideString(0)
             } finally {
-                if (native.kernelInt("CloseHandle", arrayOf(token)) == 0) {
-                    throw IOException("Classifier token handle close failed")
-                }
+                native.kernelPointer("LocalFree", arrayOf(text))
+            }
+            val session = Memory(4)
+            val sessionRead = native.advapiInt(
+                "GetTokenInformation", arrayOf(token, TOKEN_SESSION_ID, session, 4, returned),
+            )
+            if (sessionRead == 0) throw IOException("Classifier token session is unavailable")
+            require(sid == caller.userSid && session.getInt(0) == caller.sessionId) {
+                "Classifier process belongs to another user session"
             }
         }
 

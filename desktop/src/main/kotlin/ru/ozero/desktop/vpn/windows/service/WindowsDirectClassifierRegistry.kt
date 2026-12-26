@@ -5,7 +5,11 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 internal enum class WindowsDirectClassifierState(val wireCode: Int) {
-    PREPARING(1), READY(2), REGISTERING(3), REGISTERED(4), FAILED(5),
+    PREPARING(1),
+    READY(2),
+    REGISTERING(3),
+    REGISTERED(4),
+    FAILED(5),
 }
 
 /** One classifier runtime per broker owner; failed cleanup always retains the lease for retry. */
@@ -119,12 +123,13 @@ internal class WindowsDirectClassifierRegistry(
             if (entry.retiring || entry.state != WindowsDirectClassifierState.REGISTERED) return false
             ticket = entry.ticket ?: return false
         }
-        val authorized = if (udpPort == null) ticket.authorize(caller, uiPort, childPort) else {
+        val authorized = if (udpPort == null) {
+            ticket.authorize(caller, uiPort, childPort)
+        } else {
             ticket.authorizeDatagram(caller, uiPort, childPort, udpPort)
         }
-        return authorized && synchronized(this) {
-            current === entry && !entry.retiring && entry.ticket === ticket
-        }
+        return authorized &&
+            synchronized(this) { current === entry && !entry.retiring && entry.ticket === ticket }
     }
 
     fun close(caller: WindowsPipeCaller, id: UUID) = close(caller, id, terminateOwned = false)

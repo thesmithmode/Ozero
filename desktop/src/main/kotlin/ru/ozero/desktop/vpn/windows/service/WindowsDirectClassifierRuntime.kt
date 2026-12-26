@@ -59,7 +59,9 @@ internal class WindowsDirectClassifierRuntimeStager(
         val directory = root.resolve(id.toString())
         require(directory.parent == root) { "Classifier runtime path escaped its root" }
         Files.createDirectory(directory)
-        val staged = WindowsStagedClassifierRuntime(directory.resolve("sing-box.exe"), directory) { deleteTree(directory) }
+        val staged = WindowsStagedClassifierRuntime(directory.resolve("sing-box.exe"), directory) {
+            deleteTree(directory)
+        }
         try {
             protectSession(directory, caller.userSid)
             verifyDirectory(directory)
@@ -80,22 +82,27 @@ internal class WindowsDirectClassifierRuntimeStager(
 
     private fun copyBundled(resource: String, path: Path) {
         val digest = MessageDigest.getInstance("SHA-256")
-        val buffer = ByteArray(64 * 1024)
-        var size = 0L
-        openResource(resource).use { input ->
+        val size = openResource(resource).use { input ->
             Files.newOutputStream(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { output ->
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    size += count
-                    require(size <= MAX_RESOURCE_BYTES) { "Bundled classifier runtime is too large" }
-                    digest.update(buffer, 0, count)
-                    output.write(buffer, 0, count)
-                }
+                copyAndDigest(input, output, digest)
             }
         }
         require(size > 0) { "Bundled classifier runtime is empty" }
         check(verifyFile(path, digest.digest())) { "Protected classifier runtime could not be verified" }
+    }
+
+    private fun copyAndDigest(input: InputStream, output: java.io.OutputStream, digest: MessageDigest): Long {
+        val buffer = ByteArray(64 * 1024)
+        var size = 0L
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            size += count
+            require(size <= MAX_RESOURCE_BYTES) { "Bundled classifier runtime is too large" }
+            digest.update(buffer, 0, count)
+            output.write(buffer, 0, count)
+        }
+        return size
     }
 
     private companion object {

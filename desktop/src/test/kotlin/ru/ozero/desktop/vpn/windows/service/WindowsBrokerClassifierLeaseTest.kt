@@ -11,7 +11,9 @@ class WindowsBrokerClassifierLeaseTest {
     fun `classifier lease owns one runtime and closes after dependent routes`() {
         val requests = mutableListOf<WindowsNetworkBrokerProtocol.Request>()
         val pipe = object : WindowsBrokerPipe {
-            override fun exchange(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response {
+            override fun exchange(
+                request: WindowsNetworkBrokerProtocol.Request,
+            ): WindowsNetworkBrokerProtocol.Response {
                 requests += request
                 val state = if (requests.any { it is WindowsNetworkBrokerProtocol.Request.RegisterClassifier }) {
                     WindowsDirectClassifierState.REGISTERED

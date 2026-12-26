@@ -228,8 +228,11 @@ class WindowsUrnetworkInterfaceCleanupTest {
                 }
                 "Get-NetIPInterface" in script -> {
                     assertTrue("-PolicyStore ActiveStore" in script)
-                    if ("IPv6" in script) "#< CLIXML\r\n OZERO_MTU:IPv6:VALUE:4294967295 \r\n" else
+                    if ("IPv6" in script) {
+                        "#< CLIXML\r\n OZERO_MTU:IPv6:VALUE:4294967295 \r\n"
+                    } else {
                         "warning\r\n OZERO_MTU:IPv4:VALUE:1500 \r\n"
+                    }
                 }
                 else -> error("Unexpected command")
             }

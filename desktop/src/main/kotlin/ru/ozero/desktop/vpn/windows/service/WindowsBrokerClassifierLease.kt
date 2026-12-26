@@ -8,7 +8,7 @@ import java.util.concurrent.TimeUnit
 
 /** Owns the protected classifier runtime over the same authenticated pipe as its network lease. */
 internal class WindowsBrokerClassifierLease(
-    private val id: UUID,
+    internal val id: UUID,
     private var connection: WindowsBrokerPipe,
     private val acquire: () -> WindowsBrokerPipe,
     private val reconnect: () -> WindowsBrokerPipe,
@@ -48,7 +48,9 @@ internal class WindowsBrokerClassifierLease(
                 ?: throw IllegalStateException("Classifier service state is invalid")
             if (state == expected) return
             check(state != WindowsDirectClassifierState.FAILED) { "Classifier service preparation failed" }
-            check(state == WindowsDirectClassifierState.PREPARING || state == WindowsDirectClassifierState.REGISTERING) {
+            val pending = state == WindowsDirectClassifierState.PREPARING ||
+                state == WindowsDirectClassifierState.REGISTERING
+            check(pending) {
                 "Classifier service state changed unexpectedly"
             }
             Thread.sleep(POLL_MILLIS)
@@ -79,13 +81,22 @@ internal class WindowsBrokerClassifierLease(
             val response = result.get(RPC_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             check(response.ok && response.requestId == request.requestId) { "Classifier service request was rejected" }
             return response
+        } catch (failure: InterruptedException) {
+            retire(pipe, failure)
+            Thread.currentThread().interrupt()
+            throw IllegalStateException("Classifier service request failed", failure)
+        } catch (failure: ExecutionException) {
+            retire(pipe, failure)
+            throw IllegalStateException("Classifier service request failed", failure.cause ?: failure)
         } catch (failure: Throwable) {
-            synchronized(this) { stopUnknown = true }
-            runCatching { (pipe as? WindowsAbortableBrokerPipe)?.abort() }.onFailure(failure::addSuppressed)
-            if (failure is InterruptedException) Thread.currentThread().interrupt()
-            val cause = if (failure is ExecutionException) failure.cause ?: failure else failure
-            throw IllegalStateException("Classifier service request failed", cause)
+            retire(pipe, failure)
+            throw IllegalStateException("Classifier service request failed", failure)
         }
+    }
+
+    private fun retire(pipe: WindowsBrokerPipe, failure: Throwable) {
+        synchronized(this) { stopUnknown = true }
+        runCatching { (pipe as? WindowsAbortableBrokerPipe)?.abort() }.onFailure(failure::addSuppressed)
     }
 
     override fun close() {

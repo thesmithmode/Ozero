@@ -26,7 +26,9 @@ class WindowsDirectOwnedProcessNativeTest {
         try {
             val started = child.toHandle().info().startInstant().orElseThrow()
             assertThrows(IllegalArgumentException::class.java) {
-                WindowsDirectOwnedProcess.open(caller.copy(sessionId = caller.sessionId + 1), child.pid(), started, native)
+                WindowsDirectOwnedProcess.open(
+                    caller.copy(sessionId = caller.sessionId + 1), child.pid(), started, native,
+                )
             }
             assertThrows(IllegalArgumentException::class.java) {
                 WindowsDirectOwnedProcess.open(caller, child.pid(), started.plusSeconds(1), native)

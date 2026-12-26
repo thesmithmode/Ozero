@@ -388,7 +388,8 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
                     "-PolicyStore ActiveStore -ErrorAction Stop); " +
                     "if (\u0024actual.Count -ne 1 -or \u0024null -eq \u0024actual[0].NlMtu) { " +
                     "throw 'Tunnel MTU apply snapshot invalid' }; " +
-                    "if ([uint32]\u0024actual[0].NlMtu -ne [uint32]\u0024env:OZERO_TUN_MTU) { throw 'Tunnel MTU was not applied' }",
+                    "if ([uint32]\u0024actual[0].NlMtu -ne [uint32]\u0024env:OZERO_TUN_MTU) { " +
+                    "throw 'Tunnel MTU was not applied' }",
                 commonEnvironment + ("OZERO_TUN_MTU" to options.mtu.toString()),
             )
         }
@@ -410,7 +411,8 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
                     "\u0024env:OZERO_TUN_ADDRESS " +
                     "-PolicyStore ActiveStore -Confirm:\u0024false -ErrorAction Stop | Out-Null; " +
                     "if (Get-NetIPAddress -InterfaceIndex \u0024adapter.ifIndex -IPAddress " +
-                    "\u0024env:OZERO_TUN_ADDRESS -PolicyStore ActiveStore -ErrorAction SilentlyContinue) { throw 'Owned tunnel address remains configured' } } }; 'OK'",
+                    "\u0024env:OZERO_TUN_ADDRESS -PolicyStore ActiveStore -ErrorAction SilentlyContinue) { " +
+                    "throw 'Owned tunnel address remains configured' } } }; 'OK'",
                 environment + ("OZERO_TUN_ADDRESS" to ip),
             )
             ownedAddresses.remove(ip)
@@ -428,7 +430,8 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
                     "-PolicyStore ActiveStore -ErrorAction Stop); " +
                     "if (\u0024actual.Count -ne 1 -or \u0024null -eq \u0024actual[0].NlMtu) { " +
                     "throw 'Tunnel MTU restore snapshot invalid' }; " +
-                    "if ([uint32]\u0024actual[0].NlMtu -ne [uint32]\u0024env:OZERO_TUN_MTU) { throw 'Original tunnel MTU was not restored' } }; 'OK'",
+                    "if ([uint32]\u0024actual[0].NlMtu -ne [uint32]\u0024env:OZERO_TUN_MTU) { " +
+                    "throw 'Original tunnel MTU was not restored' } }; 'OK'",
                 environment + ("OZERO_TUN_MTU" to mtu.toString()),
             )
             originalMtu = originalMtu - family

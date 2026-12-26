@@ -63,10 +63,13 @@ class WindowsDirectClassifierRegistryTest {
         var cleanupAttempts = 0
         val registry = WindowsDirectClassifierRegistry(
             stage = { _, _ ->
-                throw WindowsDirectRuntimeStartFailure(AutoCloseable {
-                    cleanupAttempts++
-                    if (cleanupAttempts == 1) throw IOException("locked")
-                }, IOException("staging failed"))
+                throw WindowsDirectRuntimeStartFailure(
+                    AutoCloseable {
+                        cleanupAttempts++
+                        if (cleanupAttempts == 1) throw IOException("locked")
+                    },
+                    IOException("staging failed"),
+                )
             },
             register = { _, _, _ -> error("registration must not run") },
             runtimeInUse = { false },

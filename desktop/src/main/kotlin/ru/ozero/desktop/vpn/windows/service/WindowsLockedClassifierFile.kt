@@ -57,8 +57,10 @@ internal object WindowsLockedClassifierFile {
     private fun open(path: Path, native: WindowsNetworkServiceNativeCalls): Pointer {
         val handle = native.kernelPointer(
             "CreateFileW",
-            arrayOf(WString(path.toString()), GENERIC_READ, FILE_SHARE_READ, Pointer.NULL, OPEN_EXISTING,
-                OPEN_REPARSE_POINT, Pointer.NULL),
+            arrayOf(
+                WString(path.toString()), GENERIC_READ, FILE_SHARE_READ, Pointer.NULL, OPEN_EXISTING,
+                OPEN_REPARSE_POINT, Pointer.NULL,
+            ),
         )
         if (handle == null || Pointer.nativeValue(handle) == -1L || Pointer.nativeValue(handle) == 0L) {
             throw IOException("Classifier image cannot be locked")
@@ -106,6 +108,8 @@ internal object WindowsLockedClassifierFile {
     }
 
     private fun close(handle: Pointer, native: WindowsNetworkServiceNativeCalls) {
-        if (native.kernelInt("CloseHandle", arrayOf(handle)) == 0) throw IOException("Classifier image handle close failed")
+        if (native.kernelInt("CloseHandle", arrayOf(handle)) == 0) {
+            throw IOException("Classifier image handle close failed")
+        }
     }
 }

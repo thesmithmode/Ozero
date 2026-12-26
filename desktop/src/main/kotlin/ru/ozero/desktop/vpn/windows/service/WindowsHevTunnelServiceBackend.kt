@@ -40,6 +40,10 @@ internal class WindowsHevTunnelServiceBackend(
         awaitWindowsCommand(ProcessBuilder(command).redirectErrorStream(true).start(), 10_000)
     },
 ) : WindowsHevTunnelBackend {
+    private val classifierSecurity = WindowsClassifierRuntimeSecurity(
+        environment, ::requireSecureDirectory,
+    ) { executable, directory, message, args -> runIcacls(executable, directory, message, *args) }
+
     /** Stages only the pinned Wintun DLL in the same protected, recoverable service runtime root. */
     internal fun stagePacketWintun(
         leaseId: java.util.UUID,
@@ -86,27 +90,27 @@ internal class WindowsHevTunnelServiceBackend(
             val parent = Path.of(programData, "Ozero").toAbsolutePath().normalize()
             requireSecureDirectory(checkNotNull(parent.parent))
             secureDirectory(parent, create = true)
-            requireClassifierDirectory(parent)
+            classifierSecurity.requireDirectory(parent)
             val root = parent.resolve("ClassifierRuntime")
             if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) Files.createDirectory(root)
-            requireClassifierDirectory(root)
+            classifierSecurity.requireDirectory(root)
             restrictDirectoryAcl(root)
-            grantClassifierRead(root, "S-1-5-11", inherit = false)
-            requireClassifierDirectory(root)
+            classifierSecurity.grantRead(root, "S-1-5-11", inherit = false)
+            classifierSecurity.requireDirectory(root)
             root
         },
         protectSession = { directory, sid ->
             requireSecureDirectory(directory)
             restrictDirectoryAcl(directory)
-            grantClassifierRead(directory, sid, inherit = true)
-            requireClassifierDirectory(directory)
+            classifierSecurity.grantRead(directory, sid, inherit = true)
+            classifierSecurity.requireDirectory(directory)
         },
-        verifyDirectory = ::requireClassifierDirectory,
+        verifyDirectory = classifierSecurity::requireDirectory,
         openResource = { name ->
             javaClass.getResourceAsStream(name) ?: throw IOException("Bundled classifier resource is missing")
         },
         verifyFile = { path, digest ->
-            requireClassifierFile(path)
+            classifierSecurity.requireFile(path)
             WindowsLockedClassifierFile.matches(path, digest)
         },
         deleteTree = ::deleteTree,
@@ -118,39 +122,12 @@ internal class WindowsHevTunnelServiceBackend(
                 null
             } else {
                 requireSecureDirectory(checkNotNull(parent.parent))
-                requireClassifierDirectory(parent)
-                requireClassifierDirectory(root)
+                classifierSecurity.requireDirectory(parent)
+                classifierSecurity.requireDirectory(root)
                 root
             }
         },
     )
-
-    private fun grantClassifierRead(directory: Path, sid: String, inherit: Boolean) {
-        require(sid.matches(Regex("S-1-(?:[0-9]+-)+[0-9]+"))) { "Invalid classifier runtime principal" }
-        val systemRoot = environment("SystemRoot") ?: throw IOException("SystemRoot is unavailable")
-        val icacls = Path.of(systemRoot, "System32", "icacls.exe")
-        val grant = if (inherit) "*$sid:(OI)(CI)RX" else "*$sid:RX"
-        runIcacls(icacls, directory, "Could not grant classifier runtime read access", "/grant:r", grant)
-    }
-
-    private fun requireClassifierDirectory(directory: Path) {
-        requireSecureDirectory(directory)
-        requireClassifierWriteProtection(directory)
-    }
-
-    private fun requireClassifierFile(path: Path) {
-        require(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) { "Classifier runtime file is invalid" }
-        NativeWindowsNetworkServiceJournalSecurity().verifyNotReparsePoint(path)
-        requireClassifierWriteProtection(path)
-    }
-
-    private fun requireClassifierWriteProtection(path: Path) {
-        val security = NativeWindowsNetworkServiceJournalSecurity()
-        val system = security.systemPrincipal()
-        val administrators = security.administratorsPrincipal()
-        require(sameWindowsPrincipal(security.owner(path), system)) { "Classifier runtime owner is not LocalSystem" }
-        validateWindowsJournalWriteAcl(security.aclEntries(path), system, administrators)
-    }
 
     override fun recoverBeforeNetworkRestoration() {
         check(isWindowsHost()) {
