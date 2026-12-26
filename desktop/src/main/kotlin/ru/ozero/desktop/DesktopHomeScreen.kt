@@ -295,7 +295,7 @@ private fun HomePowerControl(
     val powerDiscState = if (!otherSessionActive) {
         connectionSnapshot.powerDiscState()
     } else {
-        otherSessionState.toDesktopPowerDiscState(otherSessionOperationPending)
+        model.session.otherSession.state.toDesktopPowerDiscState(model.session.otherSession.operationPending)
     }
     DesktopPowerDisc(
         state = model.session.access.powerState(powerDiscState),
