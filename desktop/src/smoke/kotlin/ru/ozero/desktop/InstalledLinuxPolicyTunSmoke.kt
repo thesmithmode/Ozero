@@ -140,18 +140,8 @@ internal object InstalledLinuxPolicyTunSmoke {
 
     fun exercise(dependencies: RunDependencies) {
         if (System.getenv("OZERO_INSTALLED_FIXTURE_HANDOVER") == "1") {
-            val engine = when {
-                System.getenv("OZERO_INSTALLED_WARP_FIXTURE_HTTPS") == "1" -> "warp"
-                System.getenv("OZERO_INSTALLED_POLICY_FPTN") == "1" -> "fptn"
-                System.getenv("OZERO_INSTALLED_POLICY_BYEDPI") == "1" -> "byedpi"
-                System.getenv("OZERO_INSTALLED_URNETWORK_FIXTURE_HTTPS_LAB") == "1" -> "urnetwork"
-                System.getenv("OZERO_INSTALLED_POLICY_NATIVE_HTTPS") == "1" ->
-                    checkNotNull(System.getenv("OZERO_INSTALLED_POLICY_NATIVE_ENGINE"))
-                System.getenv("OZERO_INSTALLED_POLICY_GFVPN_SECONDARY") == "1" -> "gfvpn"
-                System.getenv("OZERO_INSTALLED_SINGBOX_HTTPS_LAB") == "1" -> "singbox"
-                else -> error("Unsupported fixture handover engine")
-            }
-            InstalledLinuxFixtureHandoverSmoke.exercise(engine, dependencies) { exerciseSelected(dependencies) }
+            val scenario = installedHandoverHttpsScenario(System::getenv)
+            InstalledLinuxFixtureHandoverSmoke.exercise(scenario, dependencies) { exerciseSelected(dependencies) }
         } else {
             exerciseSelected(dependencies)
         }

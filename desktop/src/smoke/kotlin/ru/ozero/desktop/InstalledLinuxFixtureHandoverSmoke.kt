@@ -21,10 +21,11 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 /** Synthetic competitor, only after the installed policy lab has checked its private namespace. */
 internal object InstalledLinuxFixtureHandoverSmoke {
     fun exercise(
-        engine: String,
+        scenario: InstalledHandoverHttpsScenario,
         dependencies: InstalledLinuxVpnLifecycleSmoke.RunDependencies,
         startAndStop: () -> Unit,
     ) = runBlocking {
+        val engine = scenario.engine
         val marker = Path.of("/run/ozero-policy-lab/handover-fixture")
         check(Files.getOwner(marker).name == "root" && !Files.isWritable(marker))
         val fields = Files.readString(marker).trim().split(" ")
@@ -49,18 +50,22 @@ internal object InstalledLinuxFixtureHandoverSmoke {
 
         var invoked = false
         var released = false
-        val result = startWithKaringHandover(
-            consent = true, systemVpn = true, engineId = engine, expectedRoute = owner,
-            onHandoverReleased = { released = true },
+        val result = InstalledHandoverHttpsEvidence.capture(
+            scenario.flag, Path.of("/run/ozero-policy-lab", scenario.directory),
         ) {
-            check(released && DesktopVpnRoutes.snapshot()?.isEmpty() == true)
-            println("OZERO_FIXTURE_HANDOVER_RELEASED engine=$engine attempt=$attempt")
-            invoked = true
-            startAndStop()
-            println("OZERO_FIXTURE_HANDOVER_HTTPS_OK engine=$engine attempt=$attempt")
-            DesktopEngineStartOutcome.Started
+            startWithKaringHandover(
+                consent = true, systemVpn = true, engineId = engine, expectedRoute = owner,
+                onHandoverReleased = { released = true },
+            ) {
+                check(released && DesktopVpnRoutes.snapshot()?.isEmpty() == true)
+                println("OZERO_FIXTURE_HANDOVER_RELEASED engine=$engine attempt=$attempt")
+                invoked = true
+                startAndStop()
+                DesktopEngineStartOutcome.Started
+            }
         }
         check(result == DesktopEngineStartOutcome.Started && invoked)
+        println("OZERO_FIXTURE_HANDOVER_HTTPS_OK engine=$engine attempt=$attempt")
         finishKaringHandover(success = true)
         check(DesktopVpnRoutes.snapshot()?.isEmpty() == true)
         check(KaringScheme.send(true))
