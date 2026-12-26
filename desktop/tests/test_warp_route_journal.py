@@ -46,6 +46,45 @@ class WarpRouteJournalTest(unittest.TestCase):
                 with self.assertRaisesRegex(helper.HelperError, "startup keepalive"):
                     helper.set_egress_handshake_interval("ozero0", peer, 0)
 
+    def test_handshake_switches_only_validated_peer_and_keeps_one_deadline(self):
+        process = mock.Mock()
+        process.poll.return_value = None
+        peer = base64.b64encode(bytes(range(32))).decode("ascii")
+        clock = [0.0]
+        switched = []
+        guarded = []
+        def advance(seconds):
+            clock[0] += seconds
+        def switch(_interface, handshake_peer, endpoint, timeout):
+            self.assertEqual((peer, "0.0.0.0/0"), handshake_peer)
+            self.assertEqual("198.51.100.9:2408", endpoint)
+            self.assertLessEqual(timeout, 35)
+            switched.append(endpoint)
+        with mock.patch.object(helper, "STOP_REQUESTED", False), \
+                mock.patch.object(helper.time, "monotonic", side_effect=lambda: clock[0]), \
+                mock.patch.object(helper.time, "sleep", side_effect=advance), \
+                mock.patch.object(helper, "set_warp_handshake_endpoint", side_effect=switch), \
+                mock.patch.object(helper, "has_warp_peer_handshake", side_effect=lambda *_: bool(switched)):
+            helper.verify_warp_handshake(
+                "ozero0", process, profile=f"[Peer]\nPublicKey = {peer}\n", not_before=1,
+                endpoints=["198.51.100.8:2408", "198.51.100.9:2408"],
+                handshake_peer=(peer, "0.0.0.0/0"), before_switch=lambda: guarded.append(True),
+            )
+        self.assertEqual(1, len(switched))
+        self.assertEqual([True, True], guarded)
+        self.assertLess(clock[0], helper.AWG_HANDSHAKE_TIMEOUT_SECONDS)
+
+    def test_endpoint_update_retains_peer_and_allowed_routes(self):
+        peer = base64.b64encode(bytes(range(32))).decode("ascii")
+        with mock.patch.object(helper.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
+            helper.set_warp_handshake_endpoint("ozero0", (peer, "0.0.0.0/0"), "198.51.100.9:2408", 7)
+        self.assertEqual(
+            f"[Peer]\nPublicKey = {peer}\nAllowedIPs = 0.0.0.0/0\n"
+            "Endpoint = 198.51.100.9:2408\nPersistentKeepalive = 1\n",
+            run.call_args.kwargs["input"].decode("ascii"),
+        )
+        self.assertLessEqual(run.call_args.kwargs["timeout"], 7)
+
     def test_each_operation_is_persisted_before_it_is_applied(self):
         operations = [{"kind": "first"}, {"kind": "second"}]
         state = {"applied": [], "uuid": "lease"}

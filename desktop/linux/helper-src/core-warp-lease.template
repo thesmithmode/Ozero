@@ -172,14 +172,14 @@ def configure_awg(interface_name, runtime_profile, process, cancel_event=None):
     raise HelperError("The AmneziaWG UAPI did not become ready" + (": awg setconf: " + last_error if last_error else ""))
 
 
-def has_warp_peer_handshake(interface_name, expected_peer=None, not_before=0):
+def has_warp_peer_handshake(interface_name, expected_peer=None, not_before=0, timeout=None):
     try:
         result = subprocess.run(
             [AWG_PATH, "show", interface_name, "latest-handshakes"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            timeout=AWG_QUERY_TIMEOUT_SECONDS,
+            timeout=AWG_QUERY_TIMEOUT_SECONDS if timeout is None else min(AWG_QUERY_TIMEOUT_SECONDS, timeout),
             check=False,
             close_fds=True,
             env=SAFE_ENVIRONMENT,
@@ -254,20 +254,48 @@ def set_egress_handshake_interval(interface_name, handshake_peer, seconds):
         raise HelperError("Could not configure the WARP startup keepalive")
 
 
-def verify_warp_handshake(interface_name, process, cancel_event=None, profile=None, not_before=0):
+def set_warp_handshake_endpoint(interface_name, handshake_peer, endpoint, timeout):
+    # addconf replaces AllowedIPs for this peer, so replay only the validated prefixes.
+    peer, allowed_ips = handshake_peer
+    fragment = (f"[Peer]\nPublicKey = {peer}\nAllowedIPs = {allowed_ips}\n"
+                f"Endpoint = {endpoint}\nPersistentKeepalive = 1\n")
+    try:
+        result = subprocess.run(
+            [AWG_PATH, "addconf", interface_name, "/dev/stdin"],
+            input=fragment.encode("ascii"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=min(IP_TIMEOUT_SECONDS, timeout), check=False, close_fds=True, env=SAFE_ENVIRONMENT, shell=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise HelperError("Could not change the WARP startup endpoint") from None
+    if result.returncode:
+        raise HelperError("Could not change the WARP startup endpoint")
+
+
+def verify_warp_handshake(interface_name, process, cancel_event=None, profile=None, not_before=0,
+                          endpoints=(), handshake_peer=None, before_switch=None):
     expected_peer = None
     if profile is not None:
         keys = [line.removeprefix("PublicKey = ") for line in profile.splitlines() if line.startswith("PublicKey = ")]
         if len(keys) != 1 or not valid_wg_key(keys[0]):
             raise HelperError("The WARP handshake peer is invalid")
         expected_peer = base64.b64decode(keys[0], validate=True)
-    deadline = time.monotonic() + AWG_HANDSHAKE_TIMEOUT_SECONDS
+    started = time.monotonic()
+    deadline = started + AWG_HANDSHAKE_TIMEOUT_SECONDS
+    candidates = iter(endpoints[1:])
+    next_endpoint = next(candidates, None)
+    next_change = started + 10
     while time.monotonic() < deadline:
         if STOP_REQUESTED or (cancel_event is not None and cancel_event.is_set()):
             raise HelperError("WARP handshake verification was interrupted")
         if process.poll() is not None:
             raise HelperError("The AmneziaWG process exited before peer handshake")
-        confirmed = has_warp_peer_handshake(interface_name, expected_peer, not_before)
+        if endpoints:
+            query_budget = deadline - time.monotonic()
+            if query_budget <= 0:
+                break
+            confirmed = has_warp_peer_handshake(interface_name, expected_peer, not_before, query_budget)
+        else:
+            confirmed = has_warp_peer_handshake(interface_name, expected_peer, not_before)
         if STOP_REQUESTED or (cancel_event is not None and cancel_event.is_set()):
             raise HelperError("WARP handshake verification was interrupted")
         remaining = deadline - time.monotonic()
@@ -277,6 +305,26 @@ def verify_warp_handshake(interface_name, process, cancel_event=None, profile=No
             if process.poll() is not None:
                 raise HelperError("The AmneziaWG process exited before peer handshake")
             return
+        if next_endpoint is not None and time.monotonic() >= next_change:
+            if handshake_peer is None:
+                raise HelperError("The WARP handshake peer is invalid")
+            if before_switch is not None:
+                before_switch()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            if process.poll() is not None:
+                raise HelperError("The AmneziaWG process exited before peer handshake")
+            set_warp_handshake_endpoint(interface_name, handshake_peer, next_endpoint, remaining)
+            if process.poll() is not None:
+                raise HelperError("The AmneziaWG process exited before peer handshake")
+            if before_switch is not None:
+                before_switch()
+            next_endpoint = next(candidates, None)
+            next_change = time.monotonic() + 10
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
         if cancel_event is None:
             time.sleep(min(0.5, remaining))
         else:
@@ -411,10 +459,20 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
             if deferred_keepalive is not None:
                 configured_at = int(time.time())
             set_egress_handshake_interval(interface_name, handshake_peer, deferred_keepalive or 25)
-        verify_warp_handshake(interface_name, process, cancel_event, request["profile"], configured_at)
-        if handshake_peer is not None and deferred_keepalive is None:
+        endpoints = request.get("peerEndpoints", [])
+        if endpoints:
+            def require_original_endpoint_owner():
+                check_cancelled()
+                require_original_link()
+                if process.poll() is not None or proc_start_ticks(process.pid) != start_ticks:
+                    raise HelperError("The AmneziaWG process identity changed")
+            verify_warp_handshake(interface_name, process, cancel_event, request["profile"], configured_at,
+                                  endpoints, handshake_peer, require_original_endpoint_owner)
+        else:
+            verify_warp_handshake(interface_name, process, cancel_event, request["profile"], configured_at)
+        if handshake_peer is not None and (deferred_keepalive is None or endpoints):
             require_original_link()
-            set_egress_handshake_interval(interface_name, handshake_peer, 0)
+            set_egress_handshake_interval(interface_name, handshake_peer, deferred_keepalive or 0)
         check_cancelled()
         # A handshake proves peer contact, not that the original TUN survived
         # the wait and keepalive reset with its configured MTU and addresses.

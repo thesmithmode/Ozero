@@ -12,7 +12,7 @@ def validate_warp_request(value):
         "dnsServers",
         "profile",
     }
-    optional_fields = {"egressOnly", "consentHandover", "policyGroupId", "handoverIdentity"}
+    optional_fields = {"egressOnly", "consentHandover", "policyGroupId", "handoverIdentity", "peerEndpoints"}
     if not isinstance(value, dict) or not fields.issubset(value) or not set(value).issubset(fields | optional_fields):
         raise HelperError("WARP request schema is invalid")
     egress_only = value.get("egressOnly", False)
@@ -64,6 +64,8 @@ def validate_warp_request(value):
     if not isinstance(raw_profile, str) or not raw_profile or len(raw_profile.encode("utf-8")) > 65536:
         raise HelperError("WARP profile input is invalid")
     runtime_config, egress_families = parse_warp_profile(raw_profile, plan, dns_servers)
+    peer_endpoints = (validate_warp_peer_endpoints(value["peerEndpoints"], runtime_config, plan)
+                      if "peerEndpoints" in value else [])
     return {
         "version": PLAN_VERSION,
         "mode": "warp",
@@ -72,12 +74,33 @@ def validate_warp_request(value):
         "plan": plan,
         "dnsServers": dns_servers,
         "profile": runtime_config,
+        **({"peerEndpoints": peer_endpoints} if peer_endpoints else {}),
         "egressOnly": egress_only,
         **({"egressFamilies": egress_families} if egress_only else {}),
         "consentHandover": plan["consentHandover"],
         **({"handoverIdentity": plan["handoverIdentity"]} if "handoverIdentity" in plan else {}),
         **({"policyGroupId": group_id} if group_id is not None else {}),
     }
+
+
+def validate_warp_peer_endpoints(raw, profile, plan):
+    endpoints = require_list(raw, 2, 4, "WARP peer endpoints are invalid")
+    original = next(line.removeprefix("Endpoint = ") for line in profile.splitlines()
+                    if line.startswith("Endpoint = "))
+    first_host, first_port = parse_numeric_endpoint(original)
+    result = []
+    seen = set()
+    for endpoint in endpoints:
+        host, port = parse_numeric_endpoint(endpoint)
+        route = ipaddress.ip_network(f"{host.compressed}/{host.max_prefixlen}").with_prefixlen
+        if port != first_port or route not in plan["bypassRoutes"] or (host, port) in seen:
+            raise HelperError("WARP peer endpoints are invalid")
+        seen.add((host, port))
+        formatted = f"[{host.compressed}]:{port}" if host.version == 6 else f"{host.compressed}:{port}"
+        result.append(formatted)
+    if parse_numeric_endpoint(result[0]) != (first_host, first_port):
+        raise HelperError("WARP peer endpoints are invalid")
+    return result
 
 
 def parse_warp_profile(raw_profile, plan, dns_servers):
@@ -223,7 +246,7 @@ def parse_decimal(value, minimum, maximum, message):
 
 
 def parse_numeric_endpoint(value):
-    if not isinstance(value, str) or len(value) > 128:
+    if not isinstance(value, str) or len(value) > 128 or "%" in value:
         raise HelperError("WARP peer endpoint is invalid")
     if value.startswith("["):
         closing = value.find("]")

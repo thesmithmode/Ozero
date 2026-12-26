@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import java.net.InetAddress
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -13,6 +14,7 @@ import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.desktop.vpn.routing.UpstreamBypassResolver
 
 /** Installed production WARP egress and policy TUN against a synthetic private AWG peer. */
 internal object InstalledLinuxWarpPolicyFixtureSmoke {
@@ -23,8 +25,22 @@ internal object InstalledLinuxWarpPolicyFixtureSmoke {
         val profile = (DesktopWarpProfile.parse(Files.readString(file)) as? DesktopWarpProfileResult.Parsed)
             ?.profile ?: error("Invalid synthetic WARP profile")
         check(profile.config.peerEndpoint == "192.0.2.2:2408")
-        DesktopWarpConnection().use { connection ->
-            val started = connection.connectEgressOnly(profile, "Fixture", ipv6Enabled = false)
+        val fallback = System.getenv("OZERO_INSTALLED_WARP_DNS_FALLBACK_FIXTURE") == "1"
+        val resolver = if (fallback) {
+            UpstreamBypassResolver(lookup = { host ->
+                check(host == "warp.fixture.test")
+                arrayOf(InetAddress.getByName("192.0.2.1"), InetAddress.getByName("192.0.2.2"))
+            })
+        } else {
+            null
+        }
+        val selected = if (fallback) {
+            profile.withConfig(profile.config.copy(peerEndpoint = "warp.fixture.test:2408"))
+        } else {
+            profile
+        }
+        DesktopWarpConnection(upstreamResolver = resolver).use { connection ->
+            val started = connection.connectEgressOnly(selected, "Fixture", ipv6Enabled = false)
                 .get(100, TimeUnit.SECONDS)
             check(started == DesktopWarpConnection.StartupAttemptResult.Active)
             val egress = checkNotNull(connection.egressTarget())
@@ -34,8 +50,11 @@ internal object InstalledLinuxWarpPolicyFixtureSmoke {
                     bundle.runtimeDirectory.resolve("warp-fixture-policy.json"),
                 )
                 DesktopPolicyRuntime(store).use { runtime ->
+                    // The private resolver exists only inside this smoke; the fixture peer is numeric
+                    // once its selected endpoint has been verified by the harness.
+                    val fixtureEgress = if (fallback) egress.copy(upstreamHosts = listOf("192.0.2.2")) else egress
                     val target = PolicyTunTargetBridge.fromWarp(
-                        "warp", egress, AutoCloseable { connection.closeEgressSession() },
+                        "warp", fixtureEgress, AutoCloseable { connection.closeEgressSession() },
                         isAlive = {
                             connection.snapshot().state in setOf(
                                 DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
@@ -57,6 +76,7 @@ internal object InstalledLinuxWarpPolicyFixtureSmoke {
                         )
                         InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, "192.0.2.2", "lab0")
                         awaitInstalledHttpsProbe("OZERO_INSTALLED_WARP_FIXTURE_HTTPS", "warp-https-control", "WARP")
+                        if (fallback) println("OZERO_INSTALLED_WARP_DNS_FALLBACK_FIXTURE_OK")
                     }
                 }
             }

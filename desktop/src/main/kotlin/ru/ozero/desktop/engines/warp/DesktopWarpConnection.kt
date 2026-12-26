@@ -11,6 +11,7 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlan
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.desktop.vpn.routing.UpstreamBypassResolver
 import ru.ozero.desktop.vpn.routing.LinuxRouteHandoverIdentity
 import ru.ozero.desktop.vpn.routing.WindowsRouteSafety
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
@@ -40,6 +41,7 @@ class DesktopWarpConnection internal constructor(
     private val windowsWarpSessionStarter:
     ((String, Boolean, Boolean, (String) -> Unit) -> WindowsNetworkBrokerClient.WindowsWarpBrokerSession)? = null,
     private val standaloneConsentObserver: ((Boolean) -> Unit)? = null,
+    private val upstreamResolver: UpstreamBypassResolver? = null,
     private val trafficSampler: DesktopWarpTrafficSampler = DesktopWarpTrafficSampler(),
     private val trafficExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { task ->
         Thread(task, "ozero-desktop-warp-stats").apply { isDaemon = true }
@@ -647,8 +649,10 @@ class DesktopWarpConnection internal constructor(
             val platform = currentPlatform()
             val linux = platform == HostPlatform.LINUX
             reportWindowsStartupStage("route-plan-build-started")
-            val resolved = DesktopWarpRoutePlanFactory.create(
-                profile.config, linux, bypassLan, egressOnly, ipv6Enabled = ipv6Enabled,
+            val resolved = DesktopWarpRoutePlanFactory.createWithResolver(
+                profile.config,
+                upstreamResolver ?: UpstreamBypassResolver(),
+                DesktopWarpRoutePlanFactory.Options(linux, bypassLan, egressOnly, ipv6Enabled),
             )
             reportWindowsStartupStage("route-plan-built")
             val runtimeProfile = ru.ozero.enginewarp.WarpIniBuilder.build(resolved.config)
@@ -660,7 +664,7 @@ class DesktopWarpConnection internal constructor(
                         return StartupOutcome.Failed(CancellationException("Linux WARP startup was cancelled"))
                     }
                     linuxProvider = it
-                }.start(
+                }.startWithCandidates(
                     configIni = runtimeProfile,
                     routePlan = resolved.routePlan.copy(
                         consentHandover = consentHandover,
@@ -668,6 +672,7 @@ class DesktopWarpConnection internal constructor(
                         handoverIdentity = handoverIdentity,
                     ),
                     dnsServers = resolved.config.dnsServers,
+                    peerEndpoints = resolved.peerEndpointCandidates,
                 )
                 HostPlatform.WINDOWS -> (
                     windowsWarpSessionStarter ?: { config, bypass, egress, stage ->

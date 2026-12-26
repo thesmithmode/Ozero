@@ -75,7 +75,7 @@ def owned_warp(uid, client, expected_public):
     return parent['uuid'], parent['linkIndex'], classifier['uuid'], interface
 
 
-def exercise(uid, launcher, channel, gate, handover_fixture=False):
+def exercise(uid, launcher, channel, gate, handover_fixture=False, dns_fallback=False):
     global stage
     user = pwd.getpwuid(uid)
     client, peer = warp.create_pair()
@@ -97,6 +97,12 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
     control.mkdir(mode=0o700)
     os.chown(control, uid, user.pw_gid)
     singbox.assert_direct_blocked(client, user.pw_name)
+    if dns_fallback:
+        rules = ('add table inet ozero_warp_fallback_fixture\n'
+                 'add chain inet ozero_warp_fallback_fixture output '
+                 '{ type filter hook output priority -10; policy accept; }\n'
+                 'add rule inet ozero_warp_fallback_fixture output ip daddr 192.0.2.1 udp dport 2408 counter\n')
+        warp.command(*warp.netns(client), '/usr/sbin/nft', '-f', '-', data=rules)
     with ExitStack() as stack:
         stage = 'peer'
         warp.start_peer(stack, peer, helper, peer_private, public)
@@ -116,7 +122,9 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
         stage = 'application'
         command = [*warp.netns(client), '/usr/sbin/runuser', '-u', user.pw_name, '--', '/usr/bin/env',
                    'HOME=' + user.pw_dir, *environment, 'OZERO_INSTALLED_POLICY_LAB=1',
-                   'OZERO_INSTALLED_WARP_FIXTURE_HTTPS=1', *(handover.environment if handover else []),
+                   'OZERO_INSTALLED_WARP_FIXTURE_HTTPS=1',
+                   'OZERO_INSTALLED_WARP_DNS_FALLBACK_FIXTURE=' + ('1' if dns_fallback else '0'),
+                   *(handover.environment if handover else []),
                    '/usr/bin/xvfb-run', '-a', launcher, '--linux-installed-vpn-smoke']
         with (policy.LAB / 'warp-application.log').open('w+', encoding='utf-8') as log:
             app = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
@@ -124,6 +132,14 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
             gfvpn.wait_ready(control / 'ready', app)
             stage = 'owner'
             identity = owned_warp(uid, client, peer_public)
+            if dns_fallback:
+                endpoint = warp.command(*warp.netns(client), helper.AWG_PATH, 'show', identity[3], 'endpoints').split()
+                require(endpoint == [peer_public, '192.0.2.2:2408'], 'WARP did not select the second fixture IP')
+                document = json.loads(warp.command(*warp.netns(client), '/usr/sbin/nft', '-j', 'list', 'chain',
+                                                   'inet', 'ozero_warp_fallback_fixture', 'output'))
+                counters = [expr['counter']['packets'] for item in document['nftables'] if 'rule' in item
+                            for expr in item['rule']['expr'] if isinstance(expr.get('counter'), dict)]
+                require(len(counters) == 1 and counters[0] > 0, 'First fixture endpoint was not attempted')
             route = json.loads(warp.deb.run_ip(client, '-j', 'route', 'get', DESTINATION, 'uid', str(uid)))
             require(len(route) == 1 and route[0]['dev'] == policy.TUN, 'HTTPS bypassed policy TUN')
             classifier_before = proxy.tunnel_counters(warp, client, policy.TUN)
@@ -153,21 +169,28 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
             lines = log.read().splitlines()
             if handover:
                 handover.verify('\n'.join(lines))
+            if dns_fallback:
+                require('OZERO_INSTALLED_WARP_DNS_FALLBACK_FIXTURE_OK' in lines, 'Missing fallback assertion')
             require('OZERO_INSTALLED_WARP_POLICY_FIXTURE_CLEANUP_OK' in lines
                     and 'OZERO_INSTALLED_LINUX_POLICY_TUN_OK' in lines, 'Missing installed WARP cleanup')
+        if dns_fallback:
+            warp.command(*warp.netns(client), '/usr/sbin/nft', 'delete', 'table', 'inet',
+                         'ozero_warp_fallback_fixture')
         policy.verify_cleanup(client, calls, state)
         policy.verify_native_workspaces_retired()
         warp.deb.assert_interface_absent(client, identity[3])
         singbox.assert_direct_blocked(client, user.pw_name)
     print('OZERO_INSTALLED_WARP_POLICY_TUN_FIXTURE_HTTPS_OK', flush=True)
+    if dns_fallback:
+        print('OZERO_INSTALLED_WARP_DNS_SECOND_IP_FIXTURE_HTTPS_OK', flush=True)
 
 
-def isolated(uid, launcher, handover_fixture, descriptors):
+def isolated(uid, launcher, handover_fixture, dns_fallback, descriptors):
     require(len(descriptors) == len(warp.NS_TYPES) + 2, 'Missing isolated HTTPS channels')
     with https.inherited_channel(descriptors[-2]) as channel, https.inherited_channel(descriptors[-1]) as gate:
         try:
             policy.isolated(uid, launcher, descriptors[:-2],
-                            scenario=lambda owner, app: exercise(owner, app, channel, gate, handover_fixture == '1'))
+                            scenario=lambda owner, app: exercise(owner, app, channel, gate, handover_fixture == '1', dns_fallback == '1'))
         except Exception:
             print('OZERO_WARP_POLICY_FIXTURE_FAILED stage=' + stage, flush=True)
             sys.exit(1)
@@ -178,10 +201,12 @@ def main():
     parser.add_argument('--owner-uid', type=int, required=True)
     parser.add_argument('--launcher', required=True)
     parser.add_argument('--handover-fixture', action='store_true')
+    parser.add_argument('--dns-fallback-fixture', action='store_true')
     args = parser.parse_args()
     launcher = Path(args.launcher).resolve(strict=True)
     require(launcher.name == 'Ozero', 'Expected installed Ozero launcher')
-    proxy.launch_delayed(args.owner_uid, SCRIPT, launcher, '1' if args.handover_fixture else '0')
+    proxy.launch_delayed(args.owner_uid, SCRIPT, launcher, '1' if args.handover_fixture else '0',
+                         '1' if args.dns_fallback_fixture else '0')
 
 
 if __name__ == '__main__':

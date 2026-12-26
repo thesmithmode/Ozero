@@ -13,6 +13,34 @@ import java.net.InetAddress
 
 class DesktopWarpRoutePlanFactoryTest {
     @Test
+    fun `linux hostname retries only resolved peers at the same port`() {
+        val config = parseProfile().copy(peerEndpoint = "warp.example:2408")
+        val resolver = UpstreamBypassResolver(lookup = {
+            arrayOf(
+                InetAddress.getByName("198.51.100.1"),
+                InetAddress.getByName("198.51.100.2"),
+            )
+        })
+        val linux = DesktopWarpRoutePlanFactory.createWithResolver(
+            config, resolver, DesktopWarpRoutePlanFactory.Options(true),
+        )
+        assertEquals(listOf("198.51.100.1:2408", "198.51.100.2:2408"), linux.peerEndpointCandidates)
+        assertEquals("198.51.100.1:2408", linux.config.peerEndpoint)
+        assertEquals(
+            emptyList<String>(),
+            DesktopWarpRoutePlanFactory.createWithResolver(
+                config, resolver, DesktopWarpRoutePlanFactory.Options(linux = false, egressOnly = true),
+            ).peerEndpointCandidates,
+        )
+        assertEquals(
+            emptyList<String>(),
+            DesktopWarpRoutePlanFactory.createWithResolver(
+                config.copy(peerEndpoint = "198.51.100.1:2408"), resolver, DesktopWarpRoutePlanFactory.Options(true),
+            ).peerEndpointCandidates,
+        )
+    }
+
+    @Test
     fun `peer lookup selects the resolver for the enabled address families`() {
         val resolver = UpstreamBypassResolver(
             scopedLookup = { _, _ -> arrayOf(InetAddress.getByName("2001:db8::1")) },
