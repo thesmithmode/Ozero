@@ -4,13 +4,11 @@ import androidx.compose.foundation.layout.size
 import java.io.File
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.opera.OperaDesktopRegion
 import ru.ozero.desktop.engines.opera.OperaDesktopServerListState
@@ -139,11 +137,7 @@ internal val DesktopAppState.savedDesktopServerId get() = userPreferences.select
 
 // Enqueue before dispatching to IO so an older snapshot cannot overwrite a later clear or refresh.
 private fun DesktopAppState.launchDiagnosticOperation(operation: suspend () -> Unit) {
-    coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
-        diagnosticOperations.withLock {
-            withContext(Dispatchers.IO) { operation() }
-        }
-    }
+    diagnosticQueue.submit(coroutineScope, operation)
 }
 
 private suspend fun DesktopAppState.publishDiagnosticWrite() {

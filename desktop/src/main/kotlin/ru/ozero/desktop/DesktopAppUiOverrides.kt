@@ -7,6 +7,7 @@ import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 
 /** Missing screen states are remembered by the app, independently of tab visibility. */
@@ -23,6 +24,7 @@ internal data class DesktopAppUiOverrides(
     val navigationState: DesktopAppNavigationState? = null,
     val backupDialogLauncher: DesktopBackupDialogLauncher = SystemDesktopBackupDialogLauncher,
     val backupRestoration: AtomicBoolean = AtomicBoolean(false),
+    val flushDiagnostics: AtomicReference<(() -> Boolean)?> = AtomicReference(null),
     // The installed application opts into network refresh; isolated UI hosts do not.
     val autoUpdateRuleSets: Boolean = false,
     val seedBundledSubscriptions: Boolean = false,

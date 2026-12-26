@@ -331,7 +331,7 @@ internal fun runDesktopApplication(
             beginShutdown = autoConnectCoordinator::beginShutdown,
             closeCoordinator = autoConnectCoordinator::close,
             stop = {
-                DesktopShutdownSequence(
+                val stopped = DesktopShutdownSequence(
                     stopPolicy = { policyRuntime.stopAndClose() },
                     stopEngines = listOf(
                         DesktopProxyEngineFactory::stopMasqueRegistrationAndClose,
@@ -356,6 +356,11 @@ internal fun runDesktopApplication(
                         trafficStatsStore.finishRunningSessions(failed = !stopped)
                     },
                 ).stop()
+                val flush = uiOverrides.flushDiagnostics.get()
+                if (stopped && flush != null && !runCatching { flush() }.getOrDefault(false)) {
+                    System.err.println("OZERO_DIAGNOSTIC_FLUSH_INCOMPLETE")
+                }
+                stopped
             },
             exit = { exitApplication() },
         )
@@ -518,6 +523,12 @@ internal fun OzeroDesktopApp(
 @Composable
 private fun DesktopAppState.DesktopSession() {
     coroutineScope = rememberCoroutineScope { coroutineExceptionHandler }
+    val flush = remember(this) { { diagnosticQueue.closeAndFlush() } }
+    val sessionUi = ui
+    androidx.compose.runtime.DisposableEffect(sessionUi, flush) {
+        sessionUi.flushDiagnostics.set(flush)
+        onDispose { sessionUi.flushDiagnostics.compareAndSet(flush, null) }
+    }
     // A pending rollback is never a usable workspace. Stop background mutators and
     // retain only the recovery notice and normal window shutdown.
     if (desktopBackupRecoveryRequired) {
