@@ -4,16 +4,10 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -38,12 +32,9 @@ import ru.ozero.app.ui.settings.SettingsUiState
 import ru.ozero.app.ui.settings.SettingsViewModel
 import ru.ozero.app.ui.settings.engines.MasqueSettingsUiState
 import ru.ozero.app.ui.settings.engines.MasqueSettingsViewModel
-import ru.ozero.app.ui.settings.engines.WarpEmptyActions
-import ru.ozero.app.ui.settings.engines.WarpEmptyCard
 import ru.ozero.app.ui.settings.engines.WarpEngineSettingsViewModel
 import ru.ozero.app.ui.settings.engines.WarpMasqueChoice
 import ru.ozero.app.ui.settings.engines.WarpMasqueSettingsScreen
-import ru.ozero.app.ui.settings.engines.WarpMasqueTransportSelector
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginewarp.WarpSettingsUiState
@@ -104,41 +95,12 @@ class SharedUiContractTest {
         var generated = 0
         rule.setContent {
             view = LocalView.current
-            Column(Modifier.size(360.dp, 300.dp).testTag("warp_shared_viewport")) {
-                WarpMasqueTransportSelector(
-                    selected = selected.value,
-                    warpLabel = "AmneziaWG",
-                    masqueLabel = "MASQUE",
-                    applyLabel = "Apply",
-                    applyVisible = true,
-                    applyEnabled = true,
-                    onSelect = { selected.value = it },
-                    onApply = {},
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                )
-                WarpEmptyCard("No profile", null) {
-                    WarpEmptyActions("Generate", "Import", { generated++ }, {})
-                }
-            }
+            WarpControlsComparisonFixture(selected) { generated++ }
         }
         val viewport = rule.onNodeWithTag("warp_shared_viewport").assertIsDisplayed()
         assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().right - viewport.getUnclippedBoundsInRoot().left)
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
-        rule.runOnIdle {
-            val bitmap = Bitmap.createBitmap(bounds.width.toInt(), bounds.height.toInt(), Bitmap.Config.ARGB_8888)
-            try {
-                val canvas = Canvas(bitmap)
-                canvas.translate(-bounds.left, -bounds.top)
-                view.draw(canvas)
-                val directory = File("build/reports/ui-screens")
-                directory.mkdirs()
-                directory.resolve("warp-shared-controls-360.png").outputStream().use {
-                    assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
-                }
-            } finally {
-                bitmap.recycle()
-            }
-        }
+        rule.runOnIdle { saveComparisonScreenshot(view, bounds, "warp-shared-controls-360.png") }
         rule.onNodeWithTag("warp_transport_awg").assertIsSelected()
         rule.onNodeWithTag("warp_transport_masque").performClick().assertIsSelected()
         rule.onNodeWithTag("warp_transport_apply").assertIsEnabled()
