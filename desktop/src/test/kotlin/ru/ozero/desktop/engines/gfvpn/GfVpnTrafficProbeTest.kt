@@ -153,10 +153,37 @@ class GfVpnTrafficProbeTest {
                 assertEquals(3, proxy.lastAddressType)
                 assertEquals("probe.example.test", proxy.lastDestination)
                 assertEquals(1, server.requestCount)
+                assertEquals("close", server.takeRequest(1, TimeUnit.SECONDS)?.getHeader("Connection"))
+                assertTrue(proxy.clientClosed.await(2, TimeUnit.SECONDS), "Completed probe still owns the SOCKS socket")
                 val wrongName = target.copy(url = "https://wrong.example.test:${server.port}/trace")
                 val credentials = SocksCredentials("user", "password")
                 assertFalse(GfVpnTrafficProbe.verify(proxy.port, credentials, listOf(wrongName), trust))
                 assertEquals(1, server.requestCount)
+            }
+        }
+    }
+
+    @Test
+    fun `chunked trace must reach EOF within the response limit`() {
+        val tls = localTls
+        MockWebServer().use { server ->
+            server.useHttps(tls.server.socketFactory, false)
+            server.start(LOOPBACK, 0)
+            LocalSocks(server.port).use { proxy ->
+                val target = GfVpnTrafficProbe.Endpoint(
+                    "https://127.0.0.1:${server.port}/trace", GfVpnTrafficProbe.Format.TRACE,
+                )
+                val trust = GfVpnTrafficProbe.TestTrust(tls.client.socketFactory, tls.manager)
+                val credentials = SocksCredentials("user", "password")
+                val trace = "ip=8.8.8.8\nts=1700000000\ncolo=AMS\npad=".padEnd(8_192, 'x')
+                server.enqueue(MockResponse().setChunkedBody(trace + "x", 1_024))
+                server.enqueue(MockResponse().setChunkedBody(trace, 1_024))
+                assertFalse(GfVpnTrafficProbe.verify(proxy.port, credentials, listOf(target), trust))
+                assertTrue(GfVpnTrafficProbe.verify(proxy.port, credentials, listOf(target), trust))
+                assertEquals(2, server.requestCount)
+                repeat(2) {
+                    assertEquals("close", server.takeRequest(1, TimeUnit.SECONDS)?.getHeader("Connection"))
+                }
             }
         }
     }

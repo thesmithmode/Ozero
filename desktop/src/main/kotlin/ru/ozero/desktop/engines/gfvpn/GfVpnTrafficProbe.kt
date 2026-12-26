@@ -16,6 +16,7 @@ import okhttp3.Dns
 import okhttp3.Response
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -72,8 +73,9 @@ internal object GfVpnTrafficProbe {
                 return@any false
             }
             val builder = OkHttpClient.Builder()
-                // A cancelled HTTP/2 stream can release its socket after evictAll() has run.
-                // Each probe owns one call and never needs an idle connection.
+                // Each probe owns one socket, including on cancellation. OkHttp 4 releases it
+                // at Content-Length, which can precede HTTP/2 END_STREAM during our EOF check.
+                .protocols(listOf(Protocol.HTTP_1_1))
                 .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
                 .socketFactory(sockets)
                 .proxy(Proxy.NO_PROXY)
@@ -115,7 +117,7 @@ internal object GfVpnTrafficProbe {
     private fun fetch(client: OkHttpClient, target: Endpoint, timeoutNanos: Long): Boolean {
         val url = target.url.toHttpUrlOrNull() ?: return false
         if (!url.isHttps) return false
-        val call = client.newCall(Request.Builder().url(url).get().build())
+        val call = client.newCall(Request.Builder().url(url).header("Connection", "close").get().build())
         val result = CompletableFuture<Boolean>()
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
