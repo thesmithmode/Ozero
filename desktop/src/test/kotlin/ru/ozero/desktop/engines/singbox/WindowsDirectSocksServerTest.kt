@@ -231,7 +231,7 @@ class WindowsDirectSocksServerTest {
     }
 
     @Test
-    fun `one closed udp destination does not close the association`() {
+    fun `oversized udp frame closes only its own destination`() {
         val calls = CopyOnWriteArrayList<DirectDestination>()
         val server = server()
         val endpoint = server.start()
@@ -239,7 +239,7 @@ class WindowsDirectSocksServerTest {
             calls += destination
             if (destination.port == 54) {
                 object : WindowsDirectClientFlow {
-                    override val input = DataInputStream(ByteArrayInputStream(byteArrayOf()))
+                    override val input = DataInputStream(ByteArrayInputStream(byteArrayOf(-1, -1)))
                     override val output = DataOutputStream(ByteArrayOutputStream())
                     override fun close() = Unit
                 }

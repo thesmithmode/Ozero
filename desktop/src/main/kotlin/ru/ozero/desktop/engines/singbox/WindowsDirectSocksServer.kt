@@ -11,9 +11,6 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
-import java.security.MessageDigest
-import java.security.SecureRandom
-import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Semaphore
@@ -22,6 +19,12 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import ru.ozero.desktop.engines.singbox.WindowsDirectSocksProtocol.addressHeader
+import ru.ozero.desktop.engines.singbox.WindowsDirectSocksProtocol.authenticate
+import ru.ozero.desktop.engines.singbox.WindowsDirectSocksProtocol.parseDatagram
+import ru.ozero.desktop.engines.singbox.WindowsDirectSocksProtocol.readAddress
+import ru.ozero.desktop.engines.singbox.WindowsDirectSocksProtocol.reply
+import ru.ozero.desktop.engines.singbox.WindowsDirectSocksProtocol.secret
 import ru.ozero.desktop.vpn.core.SocksCredentials
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.RouteInputs
@@ -59,6 +62,13 @@ internal class WindowsDirectSocksServer(
         val identity: DirectIdentity,
         val active: AtomicBoolean,
         val flows: ConcurrentHashMap<DirectDestination, WindowsDirectClientFlow> = ConcurrentHashMap(),
+    )
+
+    private data class DatagramRequest(
+        val peer: InetSocketAddress,
+        val address: InetAddress,
+        val port: Int,
+        val payload: ByteArray,
     )
 
     private val lock = Any()
@@ -109,7 +119,8 @@ internal class WindowsDirectSocksServer(
         pid: Long,
         openFlow: (DirectIdentity, DirectDestination) -> WindowsDirectClientFlow,
     ) = synchronized(lock) {
-        check(!stopping && listener != null && activation == null && pid > 0) { "Direct SOCKS activation is invalid" }
+        check(!stopping && listener != null) { "Direct SOCKS activation is invalid" }
+        check(activation == null && pid > 0) { "Direct SOCKS activation is invalid" }
         activation = Activation(pid, openFlow)
     }
 
@@ -206,7 +217,7 @@ internal class WindowsDirectSocksServer(
         if (methods.none { it.toInt() == 2 }) return
         output.write(byteArrayOf(5, 2))
         output.flush()
-        if (!authenticate(input, output)) return
+        if (!authenticate(input, output, credentials)) return
         if (input.readUnsignedByte() != 5) return
         val command = input.readUnsignedByte()
         if (input.readUnsignedByte() != 0) return
@@ -217,33 +228,6 @@ internal class WindowsDirectSocksServer(
         when (command) {
             1 -> if (port != 0) connect(connection, address, port)
             3 -> associate(connection, address, port)
-        }
-    }
-
-    private fun authenticate(input: DataInputStream, output: DataOutputStream): Boolean {
-        if (input.readUnsignedByte() != 1) return false
-        val user = ByteArray(input.readUnsignedByte())
-        try {
-            input.readFully(user)
-            val password = ByteArray(input.readUnsignedByte())
-            try {
-                input.readFully(password)
-                val expectedUser = credentials.username.toByteArray(Charsets.UTF_8)
-                val expectedPassword = credentials.password.toByteArray(Charsets.UTF_8)
-                val valid = try {
-                    MessageDigest.isEqual(user, expectedUser) and MessageDigest.isEqual(password, expectedPassword)
-                } finally {
-                    expectedUser.fill(0)
-                    expectedPassword.fill(0)
-                }
-                output.write(byteArrayOf(1, (if (valid) 0 else 1).toByte()))
-                output.flush()
-                return valid
-            } finally {
-                password.fill(0)
-            }
-        } finally {
-            user.fill(0)
         }
     }
 
@@ -260,7 +244,7 @@ internal class WindowsDirectSocksServer(
             return
         }
         try {
-            reply(output, socket.localPort)
+            reply(output, LOOPBACK, socket.localPort)
             socket.soTimeout = 0
             val reverse = spawnThread("ozero-direct-socks-tcp-return") {
                 try {
@@ -306,7 +290,7 @@ internal class WindowsDirectSocksServer(
         }
         try {
             datagram.soTimeout = UDP_POLL_MS
-            reply(output, datagram.localPort)
+            reply(output, LOOPBACK, datagram.localPort)
             val active = AtomicBoolean(true)
             val association = DatagramAssociation(datagram, current, identity, active)
             val thread = spawnThread("ozero-direct-socks-udp") {
@@ -317,11 +301,12 @@ internal class WindowsDirectSocksServer(
                 }
             } ?: return
             socket.soTimeout = UDP_POLL_MS
-            while (active.get()) {
+            var controlOpen = true
+            while (active.get() && controlOpen) {
                 try {
-                    if (input.read() < 0) break
                     // The control connection has no further client messages.
-                    break
+                    input.read()
+                    controlOpen = false
                 } catch (_: SocketTimeoutException) {
                     // Recheck relay liveness while preserving an idle control connection.
                 }
@@ -335,31 +320,13 @@ internal class WindowsDirectSocksServer(
     }
 
     private fun relayDatagrams(association: DatagramAssociation, requestedPort: Int) {
-        val (socket, current, identity, active) = association
+        val active = association.active
         val flows = association.flows
         var source: InetSocketAddress? = null
         try {
             while (active.get()) {
-                val packet = DatagramPacket(ByteArray(MAX_PACKET), MAX_PACKET)
-                try {
-                    socket.receive(packet)
-                } catch (_: SocketTimeoutException) {
-                    continue
-                }
-                val peer = packet.socketAddress as? InetSocketAddress ?: continue
-                if (peer.address != LOOPBACK || (requestedPort != 0 && peer.port != requestedPort)) continue
-                if (source != null && source != peer) continue
-                if (!ownsUdp(peer.port, current.pid) || !ownsConnection(current, identity)) {
-                    if (source != null) break
-                    continue
-                }
-                val data = DataInputStream(packet.data.inputStream(packet.offset, packet.length))
-                if (data.readUnsignedShort() != 0 || data.readUnsignedByte() != 0) continue
-                val address = readAddress(data) ?: continue
-                val port = data.readUnsignedShort()
-                if (port == 0) continue
-                val payload = data.readBytes()
-                if (payload.size > MAX_DATAGRAM) continue
+                val request = readDatagram(association, requestedPort, source) ?: continue
+                val (peer, address, port, payload) = request
                 if (source == null) source = peer
                 val destination = DirectDestination(
                     RouteInputs.ip(address.hostAddress).literal,
@@ -385,6 +352,28 @@ internal class WindowsDirectSocksServer(
                 releaseDatagramFlow(association, destination, flow)
             }
         }
+    }
+
+    private fun readDatagram(
+        association: DatagramAssociation,
+        requestedPort: Int,
+        source: InetSocketAddress?,
+    ): DatagramRequest? {
+        val packet = DatagramPacket(ByteArray(MAX_PACKET), MAX_PACKET)
+        try {
+            association.socket.receive(packet)
+        } catch (_: SocketTimeoutException) {
+            return null
+        }
+        val peer = packet.socketAddress as? InetSocketAddress ?: return null
+        if (peer.address != LOOPBACK || (requestedPort != 0 && peer.port != requestedPort)) return null
+        if (source != null && source != peer) return null
+        if (!ownsUdp(peer.port, association.current.pid) || !ownsConnection(association.current, association.identity)) {
+            if (source != null) association.active.set(false)
+            return null
+        }
+        val payload = parseDatagram(packet, MAX_DATAGRAM) ?: return null
+        return DatagramRequest(peer, payload.address, payload.port, payload.bytes)
     }
 
     private fun openDatagramFlow(
@@ -556,7 +545,10 @@ internal class WindowsDirectSocksServer(
             failed = true
         }
         synchronized(lock) {
-            failed = failed || cleanupFailed || resources.isNotEmpty() || threads.isNotEmpty() || closings.isNotEmpty()
+            if (cleanupFailed) failed = true
+            if (resources.isNotEmpty()) failed = true
+            if (threads.isNotEmpty()) failed = true
+            if (closings.isNotEmpty()) failed = true
             cleanupFailed = false
         }
         if (failed) throw IOException("Direct SOCKS cleanup is incomplete")
@@ -578,35 +570,5 @@ internal class WindowsDirectSocksServer(
         const val CLOSE_TIMEOUT_MS = 5_000L
         val LOOPBACK: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
 
-        fun secret(): String {
-            val bytes = ByteArray(24)
-            SecureRandom().nextBytes(bytes)
-            return try {
-                Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
-            } finally {
-                bytes.fill(0)
-            }
-        }
-
-        fun readAddress(input: DataInputStream): InetAddress? {
-            val size = when (input.readUnsignedByte()) {
-                1 -> 4
-                4 -> 16
-                else -> return null
-            }
-            return InetAddress.getByAddress(ByteArray(size).also(input::readFully))
-        }
-
-        fun addressHeader(address: InetAddress, port: Int): ByteArray {
-            val bytes = address.address
-            return byteArrayOf((if (bytes.size == 4) 1 else 4).toByte()) + bytes +
-                byteArrayOf((port ushr 8).toByte(), port.toByte())
-        }
-
-        fun reply(output: DataOutputStream, port: Int) {
-            output.write(byteArrayOf(5, 0, 0))
-            output.write(addressHeader(LOOPBACK, port))
-            output.flush()
-        }
     }
 }
