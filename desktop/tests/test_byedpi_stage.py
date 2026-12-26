@@ -2,6 +2,7 @@ import hashlib
 import io
 import importlib.machinery
 import importlib.util
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -24,6 +25,60 @@ loader.exec_module(stager)
 
 
 class ByeDpiStageDownloadTest(unittest.TestCase):
+    @unittest.skipUnless(hasattr(os, "O_NOFOLLOW"), "Local source checkout is used on Linux")
+    def test_linux_license_comes_from_pinned_checkout_without_network(self):
+        contents = b"fixture MIT license\n"
+        digest = hashlib.sha1(f"blob {len(contents)}\0".encode("ascii") + contents).hexdigest()
+        manifest = {"license": {"url": "https://invalid.example/LICENSE", "git_blob_sha1": digest}}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "upstream" / "LICENSE"
+            source.parent.mkdir()
+            source.write_bytes(contents)
+            with mock.patch.object(stager, "stage_linux_source", return_value=source) as build, \
+                    mock.patch.object(stager, "open_asset", side_effect=AssertionError("unexpected network")):
+                target = stager.stage_target("linux-x86_64", {}, manifest, root)
+            build.assert_called_once()
+            self.assertEqual(contents, (target / "LICENSE").read_bytes())
+
+    @unittest.skipUnless(hasattr(os, "O_NOFOLLOW"), "Local source checkout is used on Linux")
+    def test_source_license_rejects_tampering_links_and_size_without_publishing(self):
+        contents = b"fixture MIT license\n"
+        digest = hashlib.sha1(f"blob {len(contents)}\0".encode("ascii") + contents).hexdigest()
+        manifest = {"license": {"url": "https://invalid.example/LICENSE", "git_blob_sha1": digest}}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output, source = root / "output", root / "LICENSE"
+            output.mkdir()
+            for data in (b"tampered", b"", b"x" * (stager.MAX_LICENSE_SIZE + 1)):
+                source.write_bytes(data)
+                with self.subTest(size=len(data)), self.assertRaises(RuntimeError):
+                    stager.stage_license(manifest, output, source)
+                self.assertFalse((output / "LICENSE").exists())
+            source.unlink()
+            target = root / "actual"
+            target.write_bytes(contents)
+            source.symlink_to(target)
+            with self.assertRaisesRegex(RuntimeError, "regular file"):
+                stager.stage_license(manifest, output, source)
+            self.assertFalse((output / "LICENSE").exists())
+
+    def test_windows_license_download_still_requires_the_same_git_blob_pin(self):
+        contents = b"fixture MIT license\n"
+        digest = hashlib.sha1(f"blob {len(contents)}\0".encode("ascii") + contents).hexdigest()
+        manifest = {"license": {"url": "https://example.invalid/LICENSE", "git_blob_sha1": digest}}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            with mock.patch.object(stager, "open_asset", return_value=io.BytesIO(contents)) as download:
+                stager.stage_license(manifest, output)
+            download.assert_called_once_with(manifest["license"]["url"])
+            self.assertEqual(contents, (output / "LICENSE").read_bytes())
+            (output / "LICENSE").unlink()
+            with mock.patch.object(stager, "open_asset", return_value=io.BytesIO(b"different")), \
+                    self.assertRaisesRegex(RuntimeError, "pinned upstream"):
+                stager.stage_license(manifest, output)
+            self.assertFalse((output / "LICENSE").exists())
+
     def test_transient_service_failure_retries_but_still_checks_archive_pin(self):
         url = "https://github.com/hufrea/byedpi/archive.zip"
         spec = {"archive_name": "archive.zip", "archive_url": url,

@@ -24,6 +24,7 @@ RESOURCE_ROOT = REPOSITORY_ROOT / "desktop/src/main/resources/native/byedpi"
 USER_AGENT = "Ozero-Desktop-Runtime-Stager"
 MAX_ARCHIVE_SIZE = 32 * 1024 * 1024
 MAX_EXECUTABLE_SIZE = 16 * 1024 * 1024
+MAX_LICENSE_SIZE = 1024 * 1024
 UPSTREAM_GIT_URL = "https://github.com/hufrea/byedpi.git"
 UPSTREAM_SOURCE_COMMIT = "7efde1b1296eaaa187b70e951894dde17527489c"
 SOCKET_MARK = 438
@@ -294,12 +295,37 @@ def stage_linux_source(manifest, specification, output_directory, temporary_dire
             specification["resource_name"],
             specification["executable"],
         )
+    return source_directory / "LICENSE"
 
 
-def stage_license(manifest, output_directory):
+def read_source_license(path):
+    """Read only the regular license from the verified local source checkout."""
+    try:
+        before = path.lstat()
+        if not stat.S_ISREG(before.st_mode) or not 1 <= before.st_size <= MAX_LICENSE_SIZE:
+            fail("ByeDPI source license is not a bounded regular file.")
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as source:
+            opened = os.fstat(source.fileno())
+            if not stat.S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
+                fail("ByeDPI source license changed while opening.")
+            contents = source.read(MAX_LICENSE_SIZE + 1)
+    except OSError:
+        fail("Could not read the ByeDPI source license.")
+    if not 1 <= len(contents) <= MAX_LICENSE_SIZE:
+        fail("ByeDPI source license exceeds its size limit or is empty.")
+    return contents
+
+
+def stage_license(manifest, output_directory, source_path=None):
     specification = manifest["license"]
-    with open_asset(specification["url"]) as response:
-        contents = response.read(1024 * 1024)
+    if source_path is None:
+        with open_asset(specification["url"]) as response:
+            contents = response.read(MAX_LICENSE_SIZE + 1)
+        if not 1 <= len(contents) <= MAX_LICENSE_SIZE:
+            fail("ByeDPI downloaded license exceeds its size limit or is empty.")
+    else:
+        contents = read_source_license(source_path)
     blob_header = f"blob {len(contents)}\0".encode("ascii")
     digest = hashlib.sha1(blob_header + contents).hexdigest()
     if digest != specification["git_blob_sha1"]:
@@ -310,8 +336,9 @@ def stage_license(manifest, output_directory):
 def stage_target(target_name, specification, manifest, temporary_directory):
     output_directory = temporary_directory / "resources" / target_name
     output_directory.mkdir(parents=True)
+    license_source = None
     if target_name == "linux-x86_64":
-        stage_linux_source(manifest, specification, output_directory, temporary_directory)
+        license_source = stage_linux_source(manifest, specification, output_directory, temporary_directory)
     else:
         archive_path = download_archive(target_name, specification, temporary_directory)
         archive_format = specification["archive_format"]
@@ -319,7 +346,7 @@ def stage_target(target_name, specification, manifest, temporary_directory):
             stage_zip_archive(archive_path, specification, output_directory)
         else:
             fail(f"Unsupported archive format for {target_name}.")
-    stage_license(manifest, output_directory)
+    stage_license(manifest, output_directory, license_source)
     return output_directory
 
 
