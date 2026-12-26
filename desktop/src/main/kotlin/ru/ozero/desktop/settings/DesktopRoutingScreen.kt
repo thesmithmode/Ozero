@@ -168,6 +168,7 @@ internal fun DesktopRoutingScreen(
     var editing by remember { mutableStateOf<DesktopRoutingGroupDraft?>(null) }
     var editingError by remember { mutableStateOf<String?>(null) }
     var importError by remember { mutableStateOf<String?>(null) }
+    var ruleSetRevision by remember { mutableStateOf(0) }
     val regionLanguageTag = LocalDesktopLanguageTag.current
     val editorNameField = remember { BringIntoViewRequester() }
     var editorOpenRequest by remember { mutableStateOf(0) }
@@ -181,7 +182,13 @@ internal fun DesktopRoutingScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         RoutingScreenHeader(state, error, editingError, importError, selectedMode, onModeChange)
-        DefaultRouteCard(state, availableEngineIds) {
+        DefaultRouteCard(
+            state = state,
+            availableEngineIds = availableEngineIds,
+            checker = checker,
+            ruleSetRevision = ruleSetRevision,
+            bypassLan = selectedMode == DesktopSplitTunnelMode.BYPASS_LAN,
+        ) {
             creating = false
             editing = null
             editingError = null
@@ -261,9 +268,7 @@ internal fun DesktopRoutingScreen(
                 },
             )
         }
-        RoutingCheckAndRuleSets(
-            state.config, checker, ruleSets, zone, selectedMode == DesktopSplitTunnelMode.BYPASS_LAN,
-        )
+        RuleSetsCard(state.config, ruleSets, zone) { ruleSetRevision++ }
         ImportExportCard(
             state = state,
             onExport = onExport,
@@ -417,56 +422,59 @@ private suspend fun BringIntoViewRequester.revealAfterLayout() {
 private fun DefaultRouteCard(
     state: DesktopRoutingEditorState,
     availableEngineIds: List<String>,
+    checker: DesktopRoutingChecker,
+    ruleSetRevision: Int,
+    bypassLan: Boolean,
     onPresetApplied: () -> Unit,
 ) {
     var pending by remember { mutableStateOf<Pair<Boolean, RoutingConfig>?>(null) }
     var presetError by remember { mutableStateOf<String?>(null) }
     val languageTag = LocalDesktopLanguageTag.current
-    SectionCard(desktopString("desktop_route_default")) {
+    Text(
+        desktopString("desktop_route_default_hint"),
+        style = MaterialTheme.typography.bodySmall,
+        color = OzeroDesktopPalette.Text2,
+    )
+    Text(desktopString("desktop_route_default"), style = MaterialTheme.typography.titleMedium)
+    val currentLabel = DesktopStrings.get("routing_current_default", languageTag)
+    val currentAction = routingActionLabel(state.config.finalAction, languageTag)
+    Text("$currentLabel: $currentAction", style = MaterialTheme.typography.bodySmall)
+    RoutingPolicyDefaults(
+        config = state.config,
+        engines = availableEngineIds.filterNot(::removedDesktopEngine),
+        transports = warpTransports,
+        directAllowed = state.directAllowed,
+        actionLabel = { routingActionLabel(it, languageTag) },
+        privateLabel = desktopString("desktop_route_private"),
+        onFinalAction = { state.setFinal(it) },
+        onDnsProvider = { state.setDnsProvider(it) },
+        onPrivateDirect = { state.setPrivateDirect(it) },
+        actionModifier = {
+            Modifier.testTag(DesktopRoutingScreenTags.FINAL_ACTION + DesktopRoutingScreenTags.actionKey(it))
+        },
+        privateModifier = Modifier.testTag(DesktopRoutingScreenTags.PRIVATE_DIRECT),
+    )
+    RoutingPreviewCard(state.config, checker, ruleSetRevision, bypassLan)
+    RoutingPresetButtons(
+        russiaLabel = desktopString("desktop_route_russia"),
+        fullLabel = desktopString("desktop_route_full"),
+        russiaEnabled = state.directAllowed && !state.saving,
+        fullEnabled = !state.saving,
+        onRussia = {
+            presetError = null
+            pending = true to state.config
+        },
+        onFull = {
+            presetError = null
+            pending = false to state.config
+        },
+    )
+    if (!state.directAllowed) {
         Text(
-            desktopString("desktop_route_default_hint"),
+            desktopString("desktop_route_russia_windows_unavailable"),
             style = MaterialTheme.typography.bodySmall,
             color = OzeroDesktopPalette.Text2,
         )
-        val currentLabel = DesktopStrings.get("routing_current_default", languageTag)
-        val currentAction = routingActionLabel(state.config.finalAction, languageTag)
-        Text("$currentLabel: $currentAction", style = MaterialTheme.typography.bodySmall)
-        RoutingPolicyDefaults(
-            config = state.config,
-            engines = availableEngineIds.filterNot(::removedDesktopEngine),
-            transports = warpTransports,
-            directAllowed = state.directAllowed,
-            actionLabel = { routingActionLabel(it, languageTag) },
-            privateLabel = desktopString("desktop_route_private"),
-            onFinalAction = { state.setFinal(it) },
-            onDnsProvider = { state.setDnsProvider(it) },
-            onPrivateDirect = { state.setPrivateDirect(it) },
-            actionModifier = {
-                Modifier.testTag(DesktopRoutingScreenTags.FINAL_ACTION + DesktopRoutingScreenTags.actionKey(it))
-            },
-            privateModifier = Modifier.testTag(DesktopRoutingScreenTags.PRIVATE_DIRECT),
-        )
-        RoutingPresetButtons(
-            russiaLabel = desktopString("desktop_route_russia"),
-            fullLabel = desktopString("desktop_route_full"),
-            russiaEnabled = state.directAllowed && !state.saving,
-            fullEnabled = !state.saving,
-            onRussia = {
-                presetError = null
-                pending = true to state.config
-            },
-            onFull = {
-                presetError = null
-                pending = false to state.config
-            },
-        )
-        if (!state.directAllowed) {
-            Text(
-                desktopString("desktop_route_russia_windows_unavailable"),
-                style = MaterialTheme.typography.bodySmall,
-                color = OzeroDesktopPalette.Text2,
-            )
-        }
     }
     pending?.let { (russia, original) ->
         RoutingPresetDialog(
@@ -680,14 +688,12 @@ private fun GroupEditor(
 }
 
 @Composable
-private fun RoutingCheckAndRuleSets(
+private fun RoutingPreviewCard(
     config: RoutingConfig,
     checker: DesktopRoutingChecker,
-    ruleSets: DesktopRuleSetStore,
-    zone: ZoneId,
+    ruleSetRevision: Int,
     bypassLan: Boolean,
 ) {
-    var ruleSetRevision by remember { mutableStateOf(0) }
     RoutingRulePreviewCard(
         config = config,
         preview = { current, value ->
@@ -705,7 +711,6 @@ private fun RoutingCheckAndRuleSets(
             resultTag = DesktopRoutingScreenTags.CHECK_RESULT,
         ),
     )
-    RuleSetsCard(config, ruleSets, zone) { ruleSetRevision++ }
 }
 
 @Composable
