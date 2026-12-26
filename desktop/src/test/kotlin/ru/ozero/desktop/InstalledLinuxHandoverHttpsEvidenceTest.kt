@@ -52,10 +52,14 @@ class InstalledLinuxHandoverHttpsEvidenceTest {
             assertThrows(RuntimeException::class.java) { installedHandoverHttpsScenario(flags::get) }
         }
         assertThrows(RuntimeException::class.java) { installedHandoverHttpsScenario { null } }
+        val wrongNative = mapOf(
+            "OZERO_INSTALLED_POLICY_NATIVE_HTTPS" to "1", "OZERO_INSTALLED_POLICY_NATIVE_ENGINE" to "warp",
+        )
+        assertThrows(IllegalStateException::class.java) { installedHandoverHttpsScenario(wrongNative::get) }
     }
 
     @Test
-    fun `receipt requires a fresh successful read for the selected probe`() = runBlocking {
+    fun `receipt requires a fresh successful read for the selected probe`() = runBlocking<Unit> {
         val directory = Files.createDirectory(root.resolve("control"))
         val flag = "fixture"
         InstalledHandoverHttpsEvidence.capture(flag, directory) {

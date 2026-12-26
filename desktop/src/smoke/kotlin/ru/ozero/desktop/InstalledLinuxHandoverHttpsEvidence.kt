@@ -30,6 +30,7 @@ internal fun installedHandoverHttpsScenario(env: (String) -> String?): Installed
             InstalledHandoverHttpsScenario("singbox", "OZERO_INSTALLED_SINGBOX_HTTPS_LAB", "singbox-https-control"),
     )
     val selected = scenarios.filter { enabled(it.first) }.single().second
+    if (enabled("OZERO_INSTALLED_POLICY_NATIVE_HTTPS")) check(selected.engine in setOf("opera", "masque"))
     check(selected.engine in setOf("warp", "urnetwork", "opera", "masque", "byedpi", "fptn", "gfvpn", "singbox"))
     check(scenarios.map { it.second.flag }.distinct().filter(::enabled) == listOf(selected.flag))
     return selected
