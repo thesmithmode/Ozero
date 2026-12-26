@@ -31,6 +31,7 @@ import ru.ozero.desktop.settings.DesktopKillSwitchRow
 import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 import ru.ozero.desktop.settings.desktopGfVpnRuntimeNotice
 import ru.ozero.desktop.settings.desktopLanguageLabelKey
+import ru.ozero.desktop.settings.desktopOperaSummary
 import ru.ozero.desktop.settings.desktopString
 
 @Composable
@@ -191,7 +192,7 @@ private fun SettingsEngineDestinationsSection(gfVpnSupported: Boolean, onNavigat
         ) { onNavigate(SettingsDestination.Singbox) },
         opera = EngineSettingsLink(
             "Opera Proxy",
-            desktopString("settings_opera_summary"),
+            desktopOperaSummary(),
         ) { onNavigate(SettingsDestination.Opera) },
         gfVpn = EngineSettingsLink(
             "gfVPN",
