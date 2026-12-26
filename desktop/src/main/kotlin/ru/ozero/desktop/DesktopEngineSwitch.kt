@@ -172,7 +172,7 @@ internal class DesktopEngineSwitch(
             existing
         }
         return try {
-            // Resuming a cleanly stopped Auto attempt does not authorize replacing a newer session.
+            // A handover dialog may predate a newer session, regardless of the original selection mode.
             if (!allowReplacement && sessions.any { it.readState() !in setOf(State.STOPPED, State.FAILED) }) {
                 return DesktopEngineStartOutcome.Rejected
             }

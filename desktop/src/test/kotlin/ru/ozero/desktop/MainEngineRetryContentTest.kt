@@ -73,10 +73,10 @@ internal class MainEngineRetryContentTest : MainAppContentFixture() {
         }
     }
 
-    private fun DesktopAppState.cancelSwitchDuringCleanup() {
+    private fun DesktopAppState.cancelSwitchDuringCleanup(cancellations: AtomicInteger? = null) {
         switchSessionsByOwner["POLICY"] = DesktopEngineSwitch.Session(
             readState = {
-                engineSwitch.cancelDuringCleanup()
+                if (engineSwitch.cancelDuringCleanup()) cancellations?.incrementAndGet()
                 State.STOPPED
             },
             cancelStart = { error("No active start") },
@@ -86,13 +86,14 @@ internal class MainEngineRetryContentTest : MainAppContentFixture() {
 
     @Test
     fun `queued handover clicks cannot duplicate a retry or dismiss a newer prompt`() {
+        val cancellations = AtomicInteger()
         val prompt = DesktopRouteConflictPrompt(
             "MASQUE", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER, testHandoverRoute,
         )
         content(configure = {
             configureTestHandoverRoute()
             handoverPrompt = prompt
-            cancelSwitchDuringCleanup()
+            cancelSwitchDuringCleanup(cancellations)
         }) { state ->
             fun queued(text: String) =
                 checkNotNull(onNodeWithText(text).fetchSemanticsNode().config[SemanticsActions.OnClick].action)
@@ -105,7 +106,7 @@ internal class MainEngineRetryContentTest : MainAppContentFixture() {
                     retry()
                     dismiss()
                     assertSame(prompt, state.handoverPrompt)
-                    assertEquals(generation + 1, state.desktopIpMetadataRequestGeneration.get())
+                    assertEquals(generation, state.desktopIpMetadataRequestGeneration.get())
                 }
                 if (SwingUtilities.isEventDispatchThread()) {
                     queuedClicks()
@@ -114,15 +115,17 @@ internal class MainEngineRetryContentTest : MainAppContentFixture() {
                 }
             }
             awaitMessage("Подключение отменено.")
+            assertEquals(1, cancellations.get())
             val replacement = prompt.copy(engineId = "WARP")
             runOnIdle {
                 state.handoverPrompt = replacement
                 retry()
                 dismiss()
                 assertSame(replacement, state.handoverPrompt)
-                assertEquals(generation + 1, state.desktopIpMetadataRequestGeneration.get())
+                assertEquals(generation, state.desktopIpMetadataRequestGeneration.get())
             }
             settle()
+            assertEquals(1, cancellations.get())
             click("Оставить как есть")
             assertNull(state.handoverPrompt)
         }

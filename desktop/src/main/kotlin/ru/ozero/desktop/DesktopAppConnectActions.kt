@@ -124,12 +124,12 @@ internal fun desktopObservedHandoverPrompt(
 
 private const val HANDOVER_ROUTE_CHANGED = "VPN изменился или его маршрут не удалось определить. Повторите подключение."
 
-private class AutoSelection(val priority: List<String>, val resumed: Boolean)
+private class DesktopSelection(val autoPriority: List<String>? = null, val resumed: Boolean = false)
 
-private fun handoverRouteChanged(auto: AutoSelection?) = DesktopEngineStartOutcome.Failed(
+private fun handoverRouteChanged(autoPriority: List<String>?) = DesktopEngineStartOutcome.Failed(
     cleanupComplete = true,
     message = HANDOVER_ROUTE_CHANGED,
-    errorCode = if (auto == null) null else "ROUTING_POLICY_UNVERIFIED",
+    errorCode = if (autoPriority == null) null else "ROUTING_POLICY_UNVERIFIED",
 )
 
 private typealias RegisteredDesktopAttempt = (
@@ -137,24 +137,24 @@ private typealias RegisteredDesktopAttempt = (
     String,
     Boolean,
     DesktopVpnRouteOwner?,
-    AutoSelection?,
+    DesktopSelection,
     (DesktopEngineSwitch.Cancellation) -> Unit,
 ) -> CompletableFuture<DesktopEngineStartOutcome>
 
 internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStarter get() = { id, consent ->
-    startRegisteredDesktopAttempt(id, consent, null, null) { }
+    startRegisteredDesktopAttempt(id, consent, null, DesktopSelection()) { }
 }
 
 private fun DesktopAppState.startRegisteredDesktopAttempt(
     engineId: String,
     consent: Boolean,
     route: DesktopVpnRouteOwner?,
-    auto: AutoSelection?,
+    selection: DesktopSelection,
     registered: (DesktopEngineSwitch.Cancellation) -> Unit,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val progress = DesktopConnectProgress(engineId, recordDesktopEvent, recordDesktopFailure)
     return progress.trace {
-        prepareDesktopAttempt(progress, engineId, consent, route, auto, registered)
+        prepareDesktopAttempt(progress, engineId, consent, route, selection, registered)
     }
 }
 
@@ -163,7 +163,7 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
         engineId,
         consentHandover,
         confirmedOriginalRoute,
-        auto,
+        selection,
         onRegistered
     ->
     if (desktopProbeBlocksConnection) return@attempt failedBeforeStart(desktopProbeBusyMessage)
@@ -187,7 +187,8 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
         return@attempt CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
     }
     onRegistered(cancellation)
-    val resumed = auto?.resumed == true
+    val resumed = selection.resumed
+    val autoPriority = selection.autoPriority
     // A dialog can outlive the session that raised it. Wait for admission before touching newer metadata.
     if (!resumed) cancelDesktopIpMetadataLookup()
     val initialMetadataGeneration = desktopIpMetadataRequestGeneration.get()
@@ -254,7 +255,7 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                         if (confirmedOriginalRoute != null &&
                             desktopConfirmedHandoverRoute(confirmedOriginalRoute, routesBeforeRegistration) == null
                         ) {
-                            return@connect handoverRouteChanged(auto)
+                            return@connect handoverRouteChanged(autoPriority)
                         }
                         if (cancellation.isCancelled) return@connect DesktopEngineStartOutcome.Cancelled
                         if (systemVpn) progress.advance(DesktopConnectPhase.PREPARING)
@@ -339,7 +340,7 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                     if (confirmedOriginalRoute != null &&
                         (routeUnavailable || routeChangedDuringRegistration)
                     ) {
-                        return@connect handoverRouteChanged(auto)
+                        return@connect handoverRouteChanged(autoPriority)
                     }
                     val effectiveConsent = desktopConsentAfterRegistration(
                         consentHandover, registrationRequired, routesBeforeRegistration, observed,
@@ -448,7 +449,7 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                         runtime = policyRuntime,
                         expectedPolicyEngineId = expectedPolicyEngineId,
                         probe = policyProbe,
-                        retryEndpointFailures = auto != null,
+                        retryEndpointFailures = autoPriority != null,
                         advance = { session, result ->
                             if (engineId == DesktopEngineOption.WARP.name && expectedPolicyEngineId == null) {
                                 val snapshot = warpConnection.snapshot()
@@ -584,7 +585,7 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                 }
             }
             // A clean Ozero teardown alone is insufficient when restoring the previous VPN failed.
-            if (restoreFailed && auto != null) {
+            if (restoreFailed && autoPriority != null) {
                 DesktopEngineStartOutcome.Failed(false, KARING_RESTORE_FAILURE)
             } else {
                 outcome
@@ -598,7 +599,7 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
     }.whenComplete { result, _ ->
         val failedOutcome = result as? DesktopEngineStartOutcome.Failed
         if (failedOutcome != null) {
-            desktopObservedHandoverPrompt(engineId, failedOutcome, initialRoute.get(), auto?.priority)?.let {
+            desktopObservedHandoverPrompt(engineId, failedOutcome, initialRoute.get(), autoPriority)?.let {
                 queueDesktopHandoverPrompt(cancellation, it)
             }
         }
@@ -636,9 +637,14 @@ private fun DesktopAppState.retryDesktopSelection(
     confirmedRoute: DesktopVpnRouteOwner?,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val priority = prompt.remainingAutoPriority
-        ?: return startRegisteredDesktopAttempt(prompt.engineId, confirmedRoute != null, confirmedRoute, null) { }
-    if (autoConnectPending || desktopBackupRestoring || priority.firstOrNull() != prompt.engineId) {
+    val mismatchedEngine = priority != null && priority.firstOrNull() != prompt.engineId
+    if (autoConnectPending || desktopBackupRestoring || mismatchedEngine) {
         return CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
+    }
+    if (priority == null) {
+        return startRegisteredDesktopAttempt(
+            prompt.engineId, confirmedRoute != null, confirmedRoute, DesktopSelection(resumed = true),
+        ) { }
     }
     homeFailureCleanupComplete = false
     return startDesktopSelection(priority, null, prompt, confirmedRoute).thenApply { result ->
@@ -833,7 +839,7 @@ private fun DesktopAppState.startDesktopSelection(
     retryPrompt: DesktopRouteConflictPrompt? = null,
     confirmedRoute: DesktopVpnRouteOwner? = null,
 ): CompletableFuture<DesktopAutoConnectCoordinator.Result> {
-    val auto = if (manualEngineId == null) AutoSelection(priority, retryPrompt != null) else null
+    val selection = DesktopSelection(priority.takeIf { manualEngineId == null }, resumed = retryPrompt != null)
     val owner = AtomicReference<DesktopEngineSwitch.Cancellation?>()
     autoConnectPending = true
     profileError = null
@@ -848,7 +854,7 @@ private fun DesktopAppState.startDesktopSelection(
                     ) &&
                 (candidate != DesktopEngineOption.URNETWORK.name || userPreferences.urNetworkTermsAccepted)
         },
-        allowFallback = auto != null,
+        allowFallback = selection.autoPriority != null,
         noEligibleEngineMessage = DesktopAutoConnectCoordinator.noEligibleEngineMessage(
             priority = priority,
             manualEngineId = manualEngineId,
@@ -859,7 +865,7 @@ private fun DesktopAppState.startDesktopSelection(
             owner.set(null)
             // The grant belongs to one attempt. Later candidates must perform their own preflight.
             val route = confirmedRoute?.takeIf { engineId == retryPrompt?.engineId }
-            startRegisteredDesktopAttempt(engineId, route != null, route, auto, owner::set)
+            startRegisteredDesktopAttempt(engineId, route != null, route, selection, owner::set)
         },
         cancelEngine = { engineId ->
             owner.get()?.takeIf { it.engineId == engineId }?.let { token ->

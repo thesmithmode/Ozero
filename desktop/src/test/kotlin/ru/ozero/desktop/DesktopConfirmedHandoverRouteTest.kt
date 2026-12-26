@@ -11,8 +11,11 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopRouteConflictPrompt
+import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.DesktopVpnHandoverManager
 import ru.ozero.desktop.vpn.core.KaringHandover
 import ru.ozero.desktop.vpn.core.cancelKaringHandover
@@ -99,6 +102,29 @@ internal class DesktopConfirmedHandoverRetryTest : MainDesktopActionFixture() {
         desktop.takeoverRouteSnapshot = { error("Unexpected route lookup") }
         val result = desktop.retryDesktopHandover(prompt.copy(observedRoute = null)).join()
         assertTrue(result is DesktopEngineStartOutcome.Failed && result.cleanupComplete)
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `manual handover retries cannot replace a pending or verified owner`(pending: Boolean) {
+        configureRetry(original)
+        desktop.autoConnectPending = pending
+        if (!pending) {
+            desktop.switchSessionsByOwner["CONNECTION"] = DesktopEngineSwitch.Session(
+                readState = { DesktopVpnController.State.VERIFIED },
+                cancelStart = { error("Unexpected cancellation") },
+                stop = { error("Unexpected replacement") },
+            )
+        }
+        val generation = desktop.desktopIpMetadataRequestGeneration.get()
+        val automatic = desktop.retryDesktopHandover(prompt).get(5, TimeUnit.SECONDS)
+        assertEquals(DesktopEngineStartOutcome.Rejected, automatic)
+        assertEquals(
+            DesktopEngineStartOutcome.Rejected,
+            desktop.retryDesktopManualHandover(prompt).get(5, TimeUnit.SECONDS),
+        )
+        assertEquals(generation, desktop.desktopIpMetadataRequestGeneration.get())
+        assertFalse(dispatched.get())
     }
 
     @Test
