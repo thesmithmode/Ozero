@@ -1,5 +1,6 @@
 package ru.ozero.desktop.engines.singbox
 
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -31,6 +32,29 @@ class PolicyNetworkProofTest {
         proof.claim(time(60))
         proof.finish(proof.generation, time(60), true)
         assertFalse(proof.claimable(time(61)))
+    }
+
+    @Test
+    fun `recovery state tracks success exhaustion and expiry without promoting stale proof`() {
+        val proof = PolicyNetworkProof()
+        assertEquals(PolicyNetworkRecovery.NONE, proof.recovery(time(0)))
+        proof.changed(time(0))
+        assertEquals(PolicyNetworkRecovery.RECOVERING, proof.recovery(time(0)))
+        repeat(3) { attempt ->
+            val now = time(attempt * 10L)
+            assertTrue(proof.claimable(now))
+            proof.claim(now)
+            proof.finish(proof.generation, now, false)
+        }
+        assertEquals(PolicyNetworkRecovery.EXHAUSTED, proof.recovery(time(20)))
+        proof.changed(time(60))
+        assertEquals(PolicyNetworkRecovery.RECOVERING, proof.recovery(time(60)))
+        assertTrue(proof.claimable(time(60)))
+        proof.claim(time(60))
+        proof.finish(proof.generation, time(60), true)
+        assertEquals(PolicyNetworkRecovery.NONE, proof.recovery(time(60)))
+        proof.changed(time(61))
+        assertEquals(PolicyNetworkRecovery.EXHAUSTED, proof.recovery(time(121)))
     }
 
     @Test

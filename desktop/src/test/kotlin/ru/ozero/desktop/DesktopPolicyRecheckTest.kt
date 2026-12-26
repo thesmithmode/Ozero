@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntimeTestTarget
+import ru.ozero.desktop.engines.singbox.PolicyNetworkRecovery
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetFactory
 import ru.ozero.desktop.engines.singbox.desktopPolicyRuntimeFakeRunner
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
@@ -65,7 +66,7 @@ class DesktopPolicyRecheckTest {
     fun `a newer network change rejects an in flight result and schedules only one probe at a time`() =
         runBlocking {
             runtime().use { runtime ->
-                runtime.start()
+                val session = runtime.start()
                 val entered = CompletableDeferred<Unit>()
                 val release = CompletableDeferred<Unit>()
                 val probe = DesktopPolicyProbe {
@@ -88,6 +89,7 @@ class DesktopPolicyRecheckTest {
                 val second = checkNotNull(runtime.scheduleTestRecheck(DesktopPolicyProbe { verified }, this))
                 withTimeout(5_000) { second.join() }
                 assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
+                assertEquals(PolicyNetworkRecovery.NONE, session.networkRecovery)
                 assertFalse(events.contains("routes:close"))
             }
         }
@@ -97,9 +99,11 @@ class DesktopPolicyRecheckTest {
         runtime().use { runtime ->
             val session = runtime.start()
             runtime.networkChanged()
+            assertEquals(PolicyNetworkRecovery.RECOVERING, session.networkRecovery)
             val task = checkNotNull(runtime.scheduleTestRecheck(DesktopPolicyProbe { error("offline") }, this))
             withTimeout(5_000) { task.join() }
             assertTrue(session.probeResult is LinuxPolicyProbeResult.Unavailable)
+            assertEquals(PolicyNetworkRecovery.RECOVERING, session.networkRecovery)
             assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
             assertFalse(events.contains("routes:close"))
         }

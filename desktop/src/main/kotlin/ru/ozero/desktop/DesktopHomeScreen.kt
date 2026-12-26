@@ -137,6 +137,17 @@ internal fun HomePage(
                     }
                     Text(message, style = MaterialTheme.typography.bodySmall)
                 }
+                if (model.session.access == DesktopHomeAccess.RecoveryExhausted) {
+                    Text(
+                        if (russian) {
+                            "Не удалось подтвердить интернет после смены сети. " +
+                                "Отключите VPN и подключите снова."
+                        } else {
+                            "Internet could not be verified after the network changed. Disconnect VPN and reconnect."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 if (browse != null) {
                     TextButton(
                         onClick = { askCatalog = true },
@@ -494,9 +505,11 @@ private fun homeDesktopConnectionStatus(
     access: DesktopHomeAccess,
 ): String = when {
     access == DesktopHomeAccess.Failed -> "Ошибка"
+    access == DesktopHomeAccess.Recovering -> "Восстановление: проверка сети…"
     access == DesktopHomeAccess.Checking -> "Проверка подключения…"
     access == DesktopHomeAccess.Local -> "Локальный режим"
-    access == DesktopHomeAccess.Unconfirmed -> "Доступ в интернет не подтверждён"
+    access == DesktopHomeAccess.Unconfirmed || access == DesktopHomeAccess.RecoveryExhausted ->
+        "Доступ в интернет не подтверждён"
     otherSessionLabel == null -> connectionStatusText(snapshot)
     otherSessionState == DesktopVpnController.State.STOPPING -> "Отключение…"
     otherSessionOperationPending -> "Подключение…"
@@ -601,6 +614,7 @@ private fun HomeConnectionControls(
 internal fun desktopHomeStatusKey(status: String): String? = when (status) {
     "Отключено" -> "main_status_disconnected"
     "Подключение…" -> "main_status_connecting"
+    "Восстановление: проверка сети…" -> "desktop_status_network_recheck"
     "Переключение…" -> "main_status_switching"
     "Подключено" -> "main_status_connected"
     "Отключение…" -> "main_status_disconnecting"

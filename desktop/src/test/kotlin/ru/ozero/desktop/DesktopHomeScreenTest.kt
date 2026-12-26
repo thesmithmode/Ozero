@@ -907,6 +907,8 @@ class DesktopHomeScreenTest {
         listOf(
             Triple(DesktopHomeAccess.Standard, "Подключено", "Opera"),
             Triple(DesktopHomeAccess.Checking, "Проверка подключения…", "Opera"),
+            Triple(DesktopHomeAccess.Recovering, "Восстановление: проверка сети…", "Opera"),
+            Triple(DesktopHomeAccess.RecoveryExhausted, "Доступ в интернет не подтверждён", "Opera"),
             Triple(DesktopHomeAccess.Confirmed, "Подключено", "Opera"),
             Triple(DesktopHomeAccess.Unconfirmed, "Доступ в интернет не подтверждён", "Opera"),
             Triple(DesktopHomeAccess.Failed, "Ошибка", "Opera"),
@@ -916,9 +918,12 @@ class DesktopHomeScreenTest {
             waitForIdle()
             onNodeWithText(title).assertIsDisplayed()
             onNodeWithText(description).assertIsDisplayed()
+            if (state == DesktopHomeAccess.RecoveryExhausted) {
+                onNodeWithText("Отключите VPN и подключите снова.", substring = true).assertIsDisplayed()
+            }
             onNodeWithContentDescription("Отключить VPN").assertIsEnabled().performClick()
         }
-        assertEquals(6, stops)
+        assertEquals(8, stops)
     }
 
     @Test

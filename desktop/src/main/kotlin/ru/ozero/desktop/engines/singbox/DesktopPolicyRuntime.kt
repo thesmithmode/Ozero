@@ -73,6 +73,7 @@ internal class DesktopPolicyRuntime(
 
         internal var probe: Job? = null
         internal val networkProof = PolicyNetworkProof()
+        @Volatile internal var networkRecovery = PolicyNetworkRecovery.NONE
         internal var probeNetworkGeneration = 0L
         internal var probeNetworkClaimed = false
     }
@@ -131,13 +132,14 @@ internal class DesktopPolicyRuntime(
         val inactive = runner?.state() != SingboxPolicyTunRunner.State.Active
         if (shutdown.closed || disconnecting || inactive) return@synchronized
         session.networkProof.changed(PolicyTime.now())
-        if (verified) {
-            verified = false
-            session.evidence = PolicySession.Evidence(
-                ++proofGeneration,
-                LinuxPolicyProbeResult.Unavailable("Соединение требует повторной проверки."),
-            )
+        session.networkRecovery = PolicyNetworkRecovery.RECOVERING
+        val evidence = if (verified) {
+            LinuxPolicyProbeResult.Unavailable("Соединение требует повторной проверки.")
+        } else {
+            session.probeResult
         }
+        verified = false
+        session.evidence = PolicySession.Evidence(++proofGeneration, evidence)
     }
 
     /** Check for stale evidence and optionally claim the next bounded probe. */
@@ -172,6 +174,7 @@ internal class DesktopPolicyRuntime(
                         verified = false
                         errorMessage = null
                         session.networkProof.changed(PolicyTime.now())
+                        session.networkRecovery = PolicyNetworkRecovery.RECOVERING
                         session.evidence = PolicySession.Evidence(
                             ++proofGeneration,
                             LinuxPolicyProbeResult.Unavailable("Соединение требует повторной проверки."),
@@ -191,7 +194,13 @@ internal class DesktopPolicyRuntime(
             if (verified || operationPending) return@synchronized false
             if (disconnecting || shutdown.closed) return@synchronized false
             if (runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized false
-            session.claimRecheck(revisions, job)
+            val claimed = session.claimRecheck(revisions, job)
+            val recovery = session.networkProof.recovery(PolicyTime.now())
+            if (session.networkRecovery != recovery) {
+                session.networkRecovery = recovery
+                session.evidence = PolicySession.Evidence(++proofGeneration, session.probeResult)
+            }
+            claimed
         }
     }
 
@@ -213,6 +222,7 @@ internal class DesktopPolicyRuntime(
                     result is LinuxPolicyProbeResult.Verified,
                 )
             }
+            session.networkRecovery = session.networkProof.recovery(now)
             session.evidence = PolicySession.Evidence(++proofGeneration, result)
             verified = result is LinuxPolicyProbeResult.Verified
             classifierRecovery.recordProofValidity(verified)

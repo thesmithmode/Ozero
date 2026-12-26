@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession
+import ru.ozero.desktop.engines.singbox.PolicyNetworkRecovery
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -10,7 +11,9 @@ import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 
 internal enum class DesktopPowerDiscState { Off, Connecting, Connected, Neutral }
 
-internal enum class DesktopHomeAccess { Standard, Local, Checking, Confirmed, Unconfirmed, Failed }
+internal enum class DesktopHomeAccess {
+    Standard, Local, Checking, Recovering, RecoveryExhausted, Confirmed, Unconfirmed, Failed,
+}
 
 internal fun desktopHomeAccess(
     proxy: DesktopProxyConnection.Snapshot,
@@ -40,6 +43,9 @@ internal fun DesktopAppState.homeAccess(
 ): DesktopHomeAccess {
     val proxy = proxyConnectionSnapshot
     val access = desktopHomeAccess(proxy, byeDpiState, policyProbe != null, result, connecting = autoConnectPending)
+    if (!autoConnectPending) {
+        desktopPolicyRecoveryAccess(proxy, policyRuntime.currentPolicySession, result)?.let { return it }
+    }
     if (access != DesktopHomeAccess.Standard || autoConnectPending) return access
     if (proxy.state != DesktopVpnController.State.STOPPED || proxy.operationPending || proxy.disconnecting) {
         return access
@@ -55,10 +61,28 @@ internal fun DesktopAppState.homeAccess(
     return if (owner == "warp") DesktopHomeAccess.Unconfirmed else access
 }
 
+/** The recovery label belongs only to the current active policy and its current evidence. */
+internal fun desktopPolicyRecoveryAccess(
+    proxy: DesktopProxyConnection.Snapshot,
+    session: PolicySession?,
+    result: LinuxPolicyProbeResult?,
+): DesktopHomeAccess? {
+    if (session == null || proxy.state != DesktopVpnController.State.ACTIVE_UNVERIFIED) return null
+    if (proxy.operationPending || proxy.disconnecting) return null
+    if (proxy.engineId?.let { homePolicyEngineMatches(session.engineId, it) } != true) return null
+    if (session.probeResult !== result) return null
+    return when (session.networkRecovery) {
+        PolicyNetworkRecovery.RECOVERING -> DesktopHomeAccess.Recovering
+        PolicyNetworkRecovery.EXHAUSTED -> DesktopHomeAccess.RecoveryExhausted
+        PolicyNetworkRecovery.NONE -> null
+    }
+}
+
 internal fun DesktopHomeAccess.powerState(default: DesktopPowerDiscState): DesktopPowerDiscState = when {
     this == DesktopHomeAccess.Failed -> DesktopPowerDiscState.Off
     this == DesktopHomeAccess.Checking -> DesktopPowerDiscState.Connecting
-    this == DesktopHomeAccess.Unconfirmed && default != DesktopPowerDiscState.Off -> DesktopPowerDiscState.Neutral
+    this in setOf(DesktopHomeAccess.Unconfirmed, DesktopHomeAccess.Recovering, DesktopHomeAccess.RecoveryExhausted) &&
+        default != DesktopPowerDiscState.Off -> DesktopPowerDiscState.Neutral
     this == DesktopHomeAccess.Local && default == DesktopPowerDiscState.Connected -> DesktopPowerDiscState.Neutral
     else -> default
 }
@@ -72,8 +96,10 @@ internal fun desktopHomeBackdropState(
 ): OzeroDesktopBackdropState = when {
     access == DesktopHomeAccess.Local ||
         access == DesktopHomeAccess.Unconfirmed ||
+        access == DesktopHomeAccess.RecoveryExhausted ||
         access == DesktopHomeAccess.Failed -> OzeroDesktopBackdropState.Off
-    access == DesktopHomeAccess.Checking -> OzeroDesktopBackdropState.Connecting
+    access == DesktopHomeAccess.Checking || access == DesktopHomeAccess.Recovering ->
+        OzeroDesktopBackdropState.Connecting
     warp.state == DesktopWarpConnection.State.VERIFIED && !proxy.isStoppingPolicyFor("WARP") ->
         OzeroDesktopBackdropState.Connected
     proxy.state == DesktopVpnController.State.VERIFIED && !proxy.disconnecting -> OzeroDesktopBackdropState.Connected

@@ -22,6 +22,7 @@ internal fun DesktopSessionContent(
         !checkPolicy -> null
         access == DesktopHomeAccess.Confirmed -> "Интернет проверен при запуске"
         access == DesktopHomeAccess.Failed -> "Ошибка соединения"
+        access == DesktopHomeAccess.Recovering -> "Восстановление: проверка сети…"
         access == DesktopHomeAccess.Checking -> "Проверка подключения…"
         else -> "Доступ в интернет не подтверждён"
     }

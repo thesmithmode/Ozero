@@ -29,6 +29,8 @@ internal class PolicyWakeDetector {
     }
 }
 
+internal enum class PolicyNetworkRecovery { NONE, RECOVERING, EXHAUSTED }
+
 /** Event-driven, bounded traffic revalidation for one policy session. Serialized by the runtime lock. */
 internal class PolicyNetworkProof {
     var generation = 0L
@@ -37,6 +39,7 @@ internal class PolicyNetworkProof {
     private var failedAt: PolicyTime? = null
     private var retryDelay = 0L
     private var pending = false
+    private var succeeded = false
     private var attempts = 0
     private val claims = ArrayDeque<PolicyTime>()
 
@@ -46,6 +49,7 @@ internal class PolicyNetworkProof {
         failedAt = null
         retryDelay = 0
         pending = true
+        succeeded = false
         attempts = 0
     }
 
@@ -69,12 +73,19 @@ internal class PolicyNetworkProof {
 
     fun finish(ticket: Long, now: PolicyTime, success: Boolean) {
         if (ticket != generation) return
+        succeeded = success && !expired(now)
         if (success || attempts >= MAX_ATTEMPTS || expired(now)) {
             pending = false
         } else {
             failedAt = now
             retryDelay = if (attempts == 1) FIRST_RETRY else SECOND_RETRY
         }
+    }
+
+    fun recovery(now: PolicyTime): PolicyNetworkRecovery = when {
+        generation == 0L || succeeded -> PolicyNetworkRecovery.NONE
+        pending && !expired(now) -> PolicyNetworkRecovery.RECOVERING
+        else -> PolicyNetworkRecovery.EXHAUSTED
     }
 
     private fun expired(now: PolicyTime): Boolean =

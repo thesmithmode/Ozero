@@ -213,7 +213,8 @@ internal fun singboxTunStatusKey(owner: String?, access: DesktopHomeAccess): Str
     return when (access) {
         DesktopHomeAccess.Confirmed -> "main_status_connected"
         DesktopHomeAccess.Checking -> "desktop_status_checking"
-        DesktopHomeAccess.Unconfirmed -> "desktop_status_unconfirmed"
+        DesktopHomeAccess.Recovering -> "desktop_status_network_recheck"
+        DesktopHomeAccess.Unconfirmed, DesktopHomeAccess.RecoveryExhausted -> "desktop_status_unconfirmed"
         DesktopHomeAccess.Failed -> "main_status_failed"
         else -> null
     }
