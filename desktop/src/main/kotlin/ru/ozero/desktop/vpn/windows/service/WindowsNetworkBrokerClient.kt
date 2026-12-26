@@ -624,6 +624,7 @@ class WindowsNetworkBrokerClient internal constructor(
 
         companion object {
             private const val PIPE = "\\\\.\\pipe\\OzeroNetworkBroker"
+            private const val PACKET_PIPE = "\\\\.\\pipe\\OzeroNetworkPacket"
             private const val WAIT_TIMEOUT = 10_000
             private const val GENERIC_READ = 0x80000000.toInt()
             private const val GENERIC_WRITE = 0x40000000
@@ -671,6 +672,67 @@ class WindowsNetworkBrokerClient internal constructor(
                     throw failure
                 }
             }
+
+            internal fun openPacket(leaseId: UUID): WindowsPacketClientChannel = openPacket(Api(), leaseId)
+
+            internal fun openPacket(
+                api: Api,
+                leaseId: UUID,
+                requireWindows: Boolean = true,
+            ): WindowsPacketClientChannel {
+                check(!requireWindows || System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+                    "Windows packet service is available only on Windows"
+                }
+                WindowsPipeAvailability.await(WAIT_TIMEOUT.toLong(), wait = { timeout ->
+                    val succeeded = api.waitNamedPipe(WString(PACKET_PIPE), timeout) != 0
+                    WindowsPipeWaitResult(succeeded, if (succeeded) 0 else api.lastError())
+                })
+                val handle = api.createFile(
+                    WString(PACKET_PIPE), GENERIC_READ or GENERIC_WRITE, 0, Pointer.NULL,
+                    OPEN_EXISTING, 0, Pointer.NULL,
+                )
+                check(handle != null && Pointer.nativeValue(handle) != 0L && Pointer.nativeValue(handle) != -1L) {
+                    "Could not connect to installed Windows packet service"
+                }
+                try {
+                    api.verifyServiceServer(handle) {}
+                    val channel = PacketClientChannel(handle, api)
+                    channel.output.writeLong(leaseId.mostSignificantBits)
+                    channel.output.writeLong(leaseId.leastSignificantBits)
+                    channel.output.flush()
+                    return channel
+                } catch (failure: Throwable) {
+                    try {
+                        api.closePacketHandle(handle)
+                    } catch (cleanupFailure: Throwable) {
+                        failure.addSuppressed(cleanupFailure)
+                        throw WindowsPacketStartFailure(AutoCloseable { api.closePacketHandle(handle) }, failure)
+                    }
+                    throw failure
+                }
+            }
+        }
+    }
+
+    private class PacketClientChannel(private val handle: Pointer, private val api: Api) : WindowsPacketClientChannel {
+        override val input = DataInputStream(HandleInputStream(handle, api))
+        override val output = DataOutputStream(HandleOutputStream(handle, api))
+        private var aborted = false
+        private var released = false
+
+        @Synchronized
+        override fun close() {
+            if (aborted || released) return
+            api.cancelIo(handle)
+            aborted = true
+        }
+
+        @Synchronized
+        override fun release() {
+            if (released) return
+            close()
+            api.closePacketHandle(handle)
+            released = true
         }
     }
 
@@ -754,6 +816,18 @@ class WindowsNetworkBrokerClient internal constructor(
 
         open fun close(handle: Pointer) {
             nativeCalls.kernelInt("CloseHandle", arrayOf(handle))
+        }
+
+        open fun cancelIo(handle: Pointer) {
+            val cancelled = nativeCalls.kernelInt("CancelIoEx", arrayOf(handle, Pointer.NULL)) != 0
+            val error = if (cancelled) 0 else nativeCalls.lastError()
+            check(cancelled || error == 1168) { "Could not cancel Windows packet pipe I/O" }
+        }
+
+        open fun closePacketHandle(handle: Pointer) {
+            check(nativeCalls.kernelInt("CloseHandle", arrayOf(handle)) != 0) {
+                "Could not release Windows packet pipe handle"
+            }
         }
 
         open fun verifyServiceServer(pipe: Pointer, onStage: (String) -> Unit) {
