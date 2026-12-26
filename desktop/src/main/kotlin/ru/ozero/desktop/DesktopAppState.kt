@@ -75,6 +75,11 @@ internal typealias DesktopEngineStarter =
     (String, Boolean, DesktopWarpProfileSlot?) -> CompletableFuture<DesktopEngineStartOutcome>
 internal typealias DesktopEngineAttemptStarter = (String, Boolean) -> CompletableFuture<DesktopEngineStartOutcome>
 
+internal class DesktopAppFactories(
+    val gfVpnController: (DesktopGfVpnSettingsStore) -> DesktopGfVpnController = { DesktopGfVpnController(it) },
+    val subscriptionClient: () -> DesktopSubscriptionClient = { DesktopSubscriptionClient() },
+)
+
 internal class DesktopAppState(
     val connection: SingboxDesktopConnection,
     val warpConnection: DesktopWarpConnection,
@@ -90,8 +95,7 @@ internal class DesktopAppState(
     val initialOnboarding: Boolean,
     val byeDpiCapabilities: ByeDpiDesktopCapabilities = ByeDpiDesktopSupport.currentCapabilities(),
     val routingEditor: DesktopRoutingEditorState = DesktopRoutingEditorState(routingPolicyStore),
-    gfVpnControllerFactory: (DesktopGfVpnSettingsStore) -> DesktopGfVpnController = { DesktopGfVpnController(it) },
-    subscriptionClientFactory: () -> DesktopSubscriptionClient = { DesktopSubscriptionClient() },
+    factories: DesktopAppFactories = DesktopAppFactories(),
 ) {
     var karingHandover = defaultKaringHandover
     val takeoverBaseline = MutableStateFlow<DesktopTakeoverBaseline?>(null)
@@ -214,7 +218,7 @@ internal class DesktopAppState(
     var subscriptionError by run {
         mutableStateOf(if (loadedSubscriptionGroups.isFailure) "Не удалось загрузить подписки sing-box." else null)
     }
-    val subscriptionClient = run { subscriptionClientFactory() }
+    val subscriptionClient = run { factories.subscriptionClient() }
     var singboxProbeJob: Job? = null
     var singboxProbeReservation: AutoCloseable? = null
     var singboxProbeRunning by mutableStateOf(false)
@@ -255,7 +259,7 @@ internal class DesktopAppState(
         mutableStateOf(loadedFptnToken.getOrNull()?.rawToken)
     }
     val gfVpnSettingsStore = run { DesktopGfVpnSettingsStore() }
-    val gfVpnController = run { gfVpnControllerFactory(gfVpnSettingsStore) }
+    val gfVpnController = run { factories.gfVpnController(gfVpnSettingsStore) }
     val loadedGfVpnSettings = run { gfVpnController.load() }
     private val gfVpnSettingsState = mutableStateOf(loadedGfVpnSettings.getOrDefault(GfVpnV2Settings()))
     var gfVpnSettings: GfVpnV2Settings

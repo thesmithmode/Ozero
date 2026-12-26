@@ -55,8 +55,10 @@ internal abstract class MainDesktopActionFixture : MainOrchestrationFixture() {
             DesktopAppNavigationState(),
             initialOnboarding = true,
             byeDpiCapabilities = capabilities,
-            gfVpnControllerFactory = ::createGfVpnController,
-            subscriptionClientFactory = ::createSubscriptionClient,
+            factories = DesktopAppFactories(
+                gfVpnController = ::createGfVpnController,
+                subscriptionClient = ::createSubscriptionClient,
+            ),
         ).apply {
             takeoverRouteSnapshot = { emptySet() }
             karingHandover = offlineKaringHandover()
