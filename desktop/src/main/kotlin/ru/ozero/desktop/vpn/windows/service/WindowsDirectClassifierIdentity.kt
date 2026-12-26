@@ -15,11 +15,14 @@ internal class WindowsDirectClassifierIdentity(
     private val ownsPair: (Int, Long, Int, Long) -> Boolean = WindowsPolicySocksSocketOwnership::isOwnedPair,
     private val ownsUdp: (Int, Long) -> Boolean = WindowsPolicySocksSocketOwnership::ownsUdpPort,
 ) {
-    fun register(caller: WindowsPipeCaller, childPid: Long): Ticket {
+    fun register(caller: WindowsPipeCaller, childPid: Long, expectedExecutable: Path): Ticket {
         caller.requireInteractiveLocal()
         require(childPid > 0 && childPid != caller.processId.toLong()) { "Invalid classifier process identity" }
         val facts = checkNotNull(inspect(childPid)) { "Classifier process identity is unavailable" }
         require(facts.parentPid == caller.processId.toLong()) { "Classifier process has a different parent" }
+        require(facts.executable == expectedExecutable.toAbsolutePath().normalize()) {
+            "Classifier process is outside its protected runtime"
+        }
         require(isPinnedImage(facts.executable)) { "Classifier process image is not the pinned runtime" }
         require(inspect(childPid) == facts) { "Classifier process identity changed" }
         return Ticket(caller, childPid, facts)

@@ -79,6 +79,64 @@ internal class WindowsHevTunnelServiceBackend(
         }
     }
 
+    /** Uses the already protected Ozero parent; users receive read/execute only on their classifier. */
+    internal fun classifierRuntimeStager(): WindowsDirectClassifierRuntimeStager = WindowsDirectClassifierRuntimeStager(
+        prepareRoot = {
+            val programData = environment("ProgramData") ?: throw IOException("ProgramData is unavailable")
+            val parent = Path.of(programData, "Ozero").toAbsolutePath().normalize()
+            requireClassifierDirectory(parent)
+            val root = parent.resolve("ClassifierRuntime")
+            if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) Files.createDirectory(root)
+            requireClassifierDirectory(root)
+            restrictDirectoryAcl(root)
+            grantClassifierRead(root, "S-1-5-11", inherit = false)
+            requireClassifierDirectory(root)
+            root
+        },
+        protectSession = { directory, sid ->
+            requireSecureDirectory(directory)
+            restrictDirectoryAcl(directory)
+            grantClassifierRead(directory, sid, inherit = true)
+            requireClassifierDirectory(directory)
+        },
+        verifyDirectory = ::requireClassifierDirectory,
+        openResource = { name ->
+            javaClass.getResourceAsStream(name) ?: throw IOException("Bundled classifier resource is missing")
+        },
+        verifyFile = { path, digest ->
+            requireClassifierFile(path)
+            WindowsLockedClassifierFile.matches(path, digest)
+        },
+        deleteTree = ::deleteTree,
+    )
+
+    private fun grantClassifierRead(directory: Path, sid: String, inherit: Boolean) {
+        require(sid.matches(Regex("S-1-(?:[0-9]+-)+[0-9]+"))) { "Invalid classifier runtime principal" }
+        val systemRoot = environment("SystemRoot") ?: throw IOException("SystemRoot is unavailable")
+        val icacls = Path.of(systemRoot, "System32", "icacls.exe")
+        val grant = if (inherit) "*$sid:(OI)(CI)RX" else "*$sid:RX"
+        runIcacls(icacls, directory, "Could not grant classifier runtime read access", "/grant:r", grant)
+    }
+
+    private fun requireClassifierDirectory(directory: Path) {
+        requireSecureDirectory(directory)
+        requireClassifierWriteProtection(directory)
+    }
+
+    private fun requireClassifierFile(path: Path) {
+        require(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) { "Classifier runtime file is invalid" }
+        NativeWindowsNetworkServiceJournalSecurity().verifyNotReparsePoint(path)
+        requireClassifierWriteProtection(path)
+    }
+
+    private fun requireClassifierWriteProtection(path: Path) {
+        val security = NativeWindowsNetworkServiceJournalSecurity()
+        val system = security.systemPrincipal()
+        val administrators = security.administratorsPrincipal()
+        require(sameWindowsPrincipal(security.owner(path), system)) { "Classifier runtime owner is not LocalSystem" }
+        validateWindowsJournalWriteAcl(security.aclEntries(path), system, administrators)
+    }
+
     override fun recoverBeforeNetworkRestoration() {
         check(isWindowsHost()) {
             "Windows HEV recovery is available only on Windows"

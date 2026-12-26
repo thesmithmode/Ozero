@@ -9,7 +9,9 @@ import org.junit.jupiter.api.Test
 
 class WindowsDirectClassifierIdentityTest {
     private val caller = WindowsPipeCaller("S-1-5-21-10", 1, 111, true)
-    private val facts = WindowsDirectProcessFacts(111, Instant.parse("2026-01-01T00:00:00Z"), Path.of("sing-box.exe"))
+    private val facts = WindowsDirectProcessFacts(
+        111, Instant.parse("2026-01-01T00:00:00Z"), Path.of("sing-box.exe").toAbsolutePath().normalize(),
+    )
 
     @Test
     fun `only exact owner child and reciprocal established socket are admitted`() {
@@ -22,7 +24,7 @@ class WindowsDirectClassifierIdentityTest {
                 matchingSocket && uiPort == 10001 && uiPid == 111L && childPort == 10002 && childPid == 222L
             },
         )
-        val ticket = identity.register(caller, 222)
+        val ticket = identity.register(caller, 222, facts.executable)
         assertTrue(ticket.authorize(caller, 10001, 10002))
         assertFalse(ticket.authorize(caller.copy(processId = 112), 10001, 10002))
         assertFalse(ticket.authorize(caller, 0, 10002))
@@ -37,17 +39,22 @@ class WindowsDirectClassifierIdentityTest {
     fun `untrusted parent image or process replacement is rejected during registration`() {
         assertThrows(IllegalArgumentException::class.java) {
             WindowsDirectClassifierIdentity(inspect = { facts.copy(parentPid = 999) }, isPinnedImage = { true })
-                .register(caller, 222)
+                .register(caller, 222, facts.executable)
         }
         assertThrows(IllegalArgumentException::class.java) {
-            WindowsDirectClassifierIdentity(inspect = { facts }, isPinnedImage = { false }).register(caller, 222)
+            WindowsDirectClassifierIdentity(inspect = { facts }, isPinnedImage = { false })
+                .register(caller, 222, facts.executable)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WindowsDirectClassifierIdentity(inspect = { facts }, isPinnedImage = { true })
+                .register(caller, 222, facts.executable.resolveSibling("other.exe"))
         }
         var inspections = 0
         assertThrows(IllegalArgumentException::class.java) {
             WindowsDirectClassifierIdentity(
                 inspect = { if (inspections++ == 0) facts else facts.copy(started = facts.started.plusMillis(1)) },
                 isPinnedImage = { true },
-            ).register(caller, 222)
+            ).register(caller, 222, facts.executable)
         }
     }
 
@@ -62,7 +69,7 @@ class WindowsDirectClassifierIdentityTest {
                 true
             },
         )
-        val ticket = identity.register(caller, 222)
+        val ticket = identity.register(caller, 222, facts.executable)
         assertFalse(ticket.authorize(caller, 10001, 10002))
     }
 
@@ -77,7 +84,7 @@ class WindowsDirectClassifierIdentityTest {
             },
             ownsUdp = { port, pid -> udpOwnerMatches && port == 10003 && pid == 222L },
         )
-        val ticket = identity.register(caller, 222)
+        val ticket = identity.register(caller, 222, facts.executable)
         assertTrue(ticket.authorizeDatagram(caller, 10001, 10002, 10003))
         assertFalse(ticket.authorizeDatagram(caller, 10001, 10002, 0))
         assertFalse(ticket.authorizeDatagram(caller, 10001, 10004, 10003))
