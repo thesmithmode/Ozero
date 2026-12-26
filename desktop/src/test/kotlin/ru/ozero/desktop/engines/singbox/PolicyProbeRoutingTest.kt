@@ -159,37 +159,41 @@ class PolicyProbeRoutingTest {
                 val dnsRule = dns.firstOrNull { it.optJSONArray("domain")?.optString(0) == PROBE_HOSTS.first() }
                     ?: dns.last()
                 assertEquals("fake", dnsRule.getString("server"), engine)
-                val earlierActions = listOf(
-                    RoutingGroupAction.Block, RoutingGroupAction.Direct, RoutingGroupAction.engine("different"),
-                )
-                for (action in earlierActions) {
-                    val early = group("earlier", action, RoutingGroupSources(domains = listOf(PROBE_HOSTS.first())))
-                    val guarded = chosen.copy(groups = listOf(early) + chosen.groups)
-                    val remaining = PROBE_HOSTS.filter {
-                        publicHealthProbePolicy(guarded, engine).allowsProbe(it, engine)
-                    }
-                    assertTrue(PROBE_HOSTS.first() !in remaining)
-                    assertTrue(remaining.size >= 2)
-                    val guardedRules = RoutingConfigSingboxCompiler.compile(
-                        config = guarded,
-                        activeEngine = DesktopRoutingEngineOutbound("selected"),
-                        engineOutbounds = mapOf("different" to DesktopRoutingEngineOutbound("other")),
-                        files = AvailableRoutingRuleSetFiles,
-                        fakeipServerTag = "fake",
-                        directDnsServerTag = "direct-dns",
-                        resolveServerTag = "resolve",
-                    ).routeRules
-                    val ordered = (0 until guardedRules.length()).map(guardedRules::getJSONObject)
-                    val matching = ordered.filter { it.optJSONArray("domain")?.optString(0) == PROBE_HOSTS.first() }
-                    val expected = when (action) {
-                        RoutingGroupAction.Block -> "block"
-                        RoutingGroupAction.Direct -> "direct"
-                        else -> "other"
-                    }
-                    assertEquals(expected, matching.first().getString("outbound"))
-                    assertEquals("selected", matching.last().getString("outbound"))
-                }
+                assertEarlierRulesKeepPriority(chosen, engine)
             }
+        }
+    }
+
+    private fun assertEarlierRulesKeepPriority(chosen: RoutingConfig, engine: String) {
+        val earlierActions = listOf(
+            RoutingGroupAction.Block, RoutingGroupAction.Direct, RoutingGroupAction.engine("different"),
+        )
+        for (action in earlierActions) {
+            val early = group("earlier", action, RoutingGroupSources(domains = listOf(PROBE_HOSTS.first())))
+            val guarded = chosen.copy(groups = listOf(early) + chosen.groups)
+            val remaining = PROBE_HOSTS.filter {
+                publicHealthProbePolicy(guarded, engine).allowsProbe(it, engine)
+            }
+            assertTrue(PROBE_HOSTS.first() !in remaining)
+            assertTrue(remaining.size >= 2)
+            val guardedRules = RoutingConfigSingboxCompiler.compile(
+                config = guarded,
+                activeEngine = DesktopRoutingEngineOutbound("selected"),
+                engineOutbounds = mapOf("different" to DesktopRoutingEngineOutbound("other")),
+                files = AvailableRoutingRuleSetFiles,
+                fakeipServerTag = "fake",
+                directDnsServerTag = "direct-dns",
+                resolveServerTag = "resolve",
+            ).routeRules
+            val ordered = (0 until guardedRules.length()).map(guardedRules::getJSONObject)
+            val matching = ordered.filter { it.optJSONArray("domain")?.optString(0) == PROBE_HOSTS.first() }
+            val expected = when (action) {
+                RoutingGroupAction.Block -> "block"
+                RoutingGroupAction.Direct -> "direct"
+                else -> "other"
+            }
+            assertEquals(expected, matching.first().getString("outbound"))
+            assertEquals("selected", matching.last().getString("outbound"))
         }
     }
 

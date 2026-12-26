@@ -99,67 +99,17 @@ internal fun HomePage(
     val onConnectAttempt = {
         if (browse != null) askCatalog = true else actions.onConnect()
     }
-    val profileError = model.profileError
     val connection = model.session.connection
     val connectionSnapshot = connection.snapshot
-    val warpSnapshot = model.session.warpSnapshot
     val engineAutoPriority = model.controls.engineAutoPriority
     val onManualEngineSelect = actions.onManualEngineSelect
-    val otherSessionLabel = model.session.otherSession.label
-    val otherSessionState = model.session.otherSession.state
-    val otherSessionOperationPending = model.session.otherSession.operationPending
     val idle = connectionSnapshot.state == DesktopVpnController.State.STOPPED
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val compact = isCompactHomeLayout(maxWidth, maxHeight, LocalDensity.current.fontScale)
         val inset = OzeroDesktopTokens.MainHorizontalPadding
         val engineScroll = rememberScrollState()
         val status: @Composable () -> Unit = {
-            Column(Modifier.padding(horizontal = inset), horizontalAlignment = Alignment.CenterHorizontally) {
-                HomeDesktopConnectionStatus(
-                    connectionSnapshot,
-                    otherSessionLabel,
-                    otherSessionState,
-                    otherSessionOperationPending,
-                    model.session.access,
-                    model.session.switching,
-                    model.session.switchingFrom,
-                    hasError = listOfNotNull(
-                        profileError, connectionSnapshot.errorMessage, warpSnapshot.errorMessage,
-                    ).isNotEmpty(),
-                )
-                model.policyGuidance?.let { guidance ->
-                    val message = if (russian) {
-                        guidance
-                    } else {
-                        "A regional Direct rule may route the check outside the tunnel. In " +
-                            "${desktopString("desktop_route_title")}, add a domain rule for ipapi.co above it " +
-                            "with the action ${desktopString("desktop_route_auto")}."
-                    }
-                    Text(message, style = MaterialTheme.typography.bodySmall)
-                }
-                if (model.session.access == DesktopHomeAccess.RecoveryExhausted) {
-                    Text(
-                        if (russian) {
-                            "Не удалось подтвердить интернет после смены сети. " +
-                                "Отключите VPN и подключите снова."
-                        } else {
-                            "Internet could not be verified after the network changed. Disconnect VPN and reconnect."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                if (browse != null) {
-                    TextButton(
-                        onClick = { askCatalog = true },
-                        modifier = Modifier.testTag("home-gfvpn-catalog"),
-                    ) {
-                        Text(if (russian) "Выбрать сервер Cyberportal" else "Choose a Cyberportal server")
-                    }
-                }
-                if (model.showCancelConnect && model.progress != null) {
-                    HomeConnectProgress(model.progress, otherSessionLabel)
-                }
-            }
+            HomeStatus(model, browse != null, russian, inset) { askCatalog = true }
         }
         val power: @Composable () -> Unit = {
             HomePowerControl(model, actions, compact, idle, onConnectAttempt)
@@ -201,6 +151,68 @@ internal fun HomePage(
                     controlsDockGap = { DesktopEngineScrollbar(engineScroll, thin = true) },
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun HomeStatus(
+    model: DesktopHomePageModel,
+    canBrowse: Boolean,
+    russian: Boolean,
+    inset: androidx.compose.ui.unit.Dp,
+    onBrowse: () -> Unit,
+) {
+    val profileError = model.profileError
+    val connectionSnapshot = model.session.connection.snapshot
+    val warpSnapshot = model.session.warpSnapshot
+    val otherSessionLabel = model.session.otherSession.label
+    val otherSessionState = model.session.otherSession.state
+    val otherSessionOperationPending = model.session.otherSession.operationPending
+    Column(Modifier.padding(horizontal = inset), horizontalAlignment = Alignment.CenterHorizontally) {
+        HomeDesktopConnectionStatus(
+            connectionSnapshot,
+            otherSessionLabel,
+            otherSessionState,
+            otherSessionOperationPending,
+            model.session.access,
+            model.session.switching,
+            model.session.switchingFrom,
+            hasError = listOfNotNull(
+                profileError, connectionSnapshot.errorMessage, warpSnapshot.errorMessage,
+            ).isNotEmpty(),
+        )
+        model.policyGuidance?.let { guidance ->
+            val message = if (russian) {
+                guidance
+            } else {
+                "A regional Direct rule may route the check outside the tunnel. In " +
+                    "${desktopString("desktop_route_title")}, add a domain rule for ipapi.co above it " +
+                    "with the action ${desktopString("desktop_route_auto")}."
+            }
+            Text(message, style = MaterialTheme.typography.bodySmall)
+        }
+        if (model.session.access == DesktopHomeAccess.RecoveryExhausted) {
+            Text(
+                if (russian) {
+                    "Не удалось подтвердить интернет после смены сети. " +
+                        "Отключите VPN и подключите снова."
+                } else {
+                    "Internet could not be verified after the network changed. Disconnect VPN and reconnect."
+                },
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        if (canBrowse) {
+            TextButton(
+                onClick = onBrowse,
+                modifier = Modifier.testTag("home-gfvpn-catalog"),
+            ) {
+                Text(if (russian) "Выбрать сервер Cyberportal" else "Choose a Cyberportal server")
+            }
+        }
+        if (model.showCancelConnect && model.progress != null) {
+            HomeConnectProgress(model.progress, otherSessionLabel)
         }
     }
 }
@@ -278,8 +290,6 @@ private fun HomePowerControl(
 ) {
     val connectionSnapshot = model.session.connection.snapshot
     val otherSessionActive = model.session.otherSession.active
-    val otherSessionState = model.session.otherSession.state
-    val otherSessionOperationPending = model.session.otherSession.operationPending
     val showCancelConnect = model.showCancelConnect
     val action = model.powerAction()
     val powerDiscState = if (!otherSessionActive) {

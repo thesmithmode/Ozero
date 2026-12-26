@@ -45,9 +45,11 @@ class DesktopRegionProbeRulesTest {
         assertEquals(DesktopRegionProbeRules.Status.ENABLED, DesktopRegionProbeRules.status(reconciled))
         val removed = RoutingRegionSelection.prepare(reconciled, null, true).config
         assertTrue(DesktopRegionProbeRules.afterRegionChange(reconciled, removed).groups.isEmpty())
-        val edited = selected.copy(groups = selected.groups.map {
-            if (it.id == "desktop-region-probe") it.copy(name = "My edited rule") else it
-        })
+        val edited = selected.copy(
+            groups = selected.groups.map {
+                if (it.id == "desktop-region-probe") it.copy(name = "My edited rule") else it
+            },
+        )
         val noRegion = RoutingRegionSelection.prepare(edited, null, true).config
         assertEquals(noRegion, DesktopRegionProbeRules.afterRegionChange(edited, noRegion))
     }

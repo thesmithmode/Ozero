@@ -328,8 +328,11 @@ private fun DesktopRegionProbeOption(state: DesktopRoutingEditorState, languageT
             )
             if (status == DesktopRegionProbeRules.Status.CONFLICT || status == DesktopRegionProbeRules.Status.FULL) {
                 Text(
-                    if (russian) "Нельзя изменить настройку: проверьте существующую группу или лимит групп."
-                    else "Cannot change this setting: check the existing group or the group limit.",
+                    if (russian) {
+                        "Нельзя изменить настройку: проверьте существующую группу или лимит групп."
+                    } else {
+                        "Cannot change this setting: check the existing group or the group limit."
+                    },
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -339,11 +342,11 @@ private fun DesktopRegionProbeOption(state: DesktopRoutingEditorState, languageT
                 onCheckedChange = { enabled ->
                     DesktopRegionProbeRules.change(state.config, enabled)?.let(state::applyImport)
                 },
-                enabled = !state.saving && status in setOf(
-                    DesktopRegionProbeRules.Status.AVAILABLE, DesktopRegionProbeRules.Status.ENABLED,
-                ),
+                enabled = !state.saving &&
+                    status in setOf(DesktopRegionProbeRules.Status.AVAILABLE, DesktopRegionProbeRules.Status.ENABLED),
                 modifier = Modifier.testTag("desktop_region_probe_toggle").semantics {
-                    contentDescription = if (russian) "Проверять интернет через VPN" else "Check internet through the VPN"
+                    contentDescription =
+                        if (russian) "Проверять интернет через VPN" else "Check internet through the VPN"
                 },
             )
         }

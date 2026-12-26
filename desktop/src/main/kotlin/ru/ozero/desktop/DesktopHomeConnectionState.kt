@@ -12,7 +12,14 @@ import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 internal enum class DesktopPowerDiscState { Off, Connecting, Connected, Neutral }
 
 internal enum class DesktopHomeAccess {
-    Standard, Local, Checking, Recovering, RecoveryExhausted, Confirmed, Unconfirmed, Failed,
+    Standard,
+    Local,
+    Checking,
+    Recovering,
+    RecoveryExhausted,
+    Confirmed,
+    Unconfirmed,
+    Failed,
 }
 
 internal fun desktopHomeAccess(
@@ -106,6 +113,16 @@ internal fun desktopHomeBackdropState(
     singbox.showsVerifiedOnHome(proxy) -> OzeroDesktopBackdropState.Connected
     proxy.disconnecting || proxy.state == DesktopVpnController.State.STOPPING || singbox.disconnecting ->
         OzeroDesktopBackdropState.Off
+    homeIsConnecting(byeDpi, warp, proxy, singbox) -> OzeroDesktopBackdropState.Connecting
+    else -> OzeroDesktopBackdropState.Off
+}
+
+private fun homeIsConnecting(
+    byeDpi: DesktopVpnController.State,
+    warp: DesktopWarpConnection.Snapshot,
+    proxy: DesktopProxyConnection.Snapshot,
+    singbox: SingboxDesktopConnection.Snapshot,
+): Boolean =
     byeDpi.isConnectingState() ||
         byeDpi.isUnverifiedState() ||
         warp.state.toVpnControllerState().isConnectingState() ||
@@ -116,9 +133,7 @@ internal fun desktopHomeBackdropState(
         singbox.state.isConnectingState() ||
         singbox.state.isUnverifiedState() ||
         singbox.operationPending ||
-        warp.operationPending -> OzeroDesktopBackdropState.Connecting
-    else -> OzeroDesktopBackdropState.Off
-}
+        warp.operationPending
 
 internal fun DesktopVpnController.State.toDesktopPowerDiscState(
     operationPending: Boolean = false,

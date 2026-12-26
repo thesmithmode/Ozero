@@ -111,10 +111,12 @@ class DesktopPolicyRuntimeClassifierRecoveryTest {
                 reader.join(1_000)
                 assertFalse(reader.isAlive)
                 assertTrue(reply.await(1, TimeUnit.SECONDS))
-                assertTrue(await {
-                    val processState = fixture.process.state() as? PolicyTunProcess.State.Failed
-                    fixture.events == listOf("quiesce") && processState?.failure == "quiesced"
-                })
+                assertTrue(
+                    await {
+                        val processState = fixture.process.state() as? PolicyTunProcess.State.Failed
+                        fixture.events == listOf("quiesce") && processState?.failure == "quiesced"
+                    },
+                )
                 assertEquals(1, fixture.process.quiesces.get())
                 assertEquals(DesktopVpnController.State.FAILED, runtime.snapshot().state)
                 assertEquals(listOf("quiesce"), fixture.events)

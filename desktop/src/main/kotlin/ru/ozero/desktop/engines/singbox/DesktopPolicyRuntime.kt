@@ -73,6 +73,7 @@ internal class DesktopPolicyRuntime(
 
         internal var probe: Job? = null
         internal val networkProof = PolicyNetworkProof()
+
         @Volatile internal var networkRecovery = PolicyNetworkRecovery.NONE
         internal var probeNetworkGeneration = 0L
         internal var probeNetworkClaimed = false
