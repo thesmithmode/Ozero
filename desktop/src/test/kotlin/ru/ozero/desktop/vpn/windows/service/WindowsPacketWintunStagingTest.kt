@@ -49,12 +49,13 @@ class WindowsPacketWintunStagingTest {
 
         val other = AccessDeniedException(root.resolve("other").toString())
         var otherAttempts = 0
-        assertSame(other, assertThrows(AccessDeniedException::class.java) {
+        val otherFailure = assertThrows(AccessDeniedException::class.java) {
             deletePacketWintunWithRetry(dll, pause = { error("must not wait") }) {
                 otherAttempts++
                 throw other
             }
-        })
+        }
+        assertSame(other, otherFailure)
         assertEquals(1, otherAttempts)
     }
 
