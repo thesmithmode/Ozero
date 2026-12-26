@@ -24,6 +24,8 @@ policy = SimpleNamespace(**runpy.run_path(
     str(Path(__file__).with_name('smoke_linux_deb_policy.py'))))
 https = SimpleNamespace(**runpy.run_path(
     str(Path(__file__).with_name('smoke_linux_deb_warp_https.py'))))
+proxy_https = SimpleNamespace(**runpy.run_path(
+    str(Path(__file__).with_name('smoke_linux_deb_proxy_https.py'))))
 lab = policy.lab
 require = policy.require
 SCRIPT = str(Path(__file__).resolve())
@@ -55,6 +57,7 @@ def serve(descriptor, uid):
         channel.settimeout(10)
         with connection:
             require(source[0] in ('127.0.0.1', policy.GF_DEST), 'Unexpected relay source')
+            print('accepted', flush=True)
             connection.settimeout(10)
             channel.sendall(b'H')
             https.bridge(connection, channel)
@@ -70,7 +73,7 @@ def direct_blocked(address=policy.GF_DEST):
 
 
 def client_https(address=policy.GF_DEST):
-    https.check_https(address)
+    https.check_https(address, progress=lambda current: print(current, flush=True))
 
 
 def dropped_packets(peer):
@@ -116,7 +119,7 @@ def exercise(uid, launcher, channel):
     runtime_environment = policy.isolated_native_workspace_environment(user, 'policy-gfvpn')
     calls, state = policy.install_private_resolver()
     policy.configure_direct_peer(client, peer)
-    lab.deb.run_ip(peer, 'address', 'add', policy.GF_DEST + '/32', 'dev', 'lab1')
+    lab.deb.run_ip(peer, 'address', 'add', policy.GF_DEST + '/32', 'dev', 'lo')
     lab.deb.run_ip(peer, 'address', 'add', policy.GF_PEER + '/32', 'dev', 'lab1')
     # The only physical path from the client to the peer cannot reach HTTPS.
     # The VLESS peer's loopback outbound remains allowed.
@@ -170,10 +173,24 @@ def exercise(uid, launcher, channel):
             stage = 'route'
             route = json.loads(lab.deb.run_ip(client, '-j', 'route', 'get', policy.GF_DEST, 'uid', str(uid)))
             require(len(route) == 1 and route[0]['dev'] == policy.TUN, 'HTTPS route bypassed policy TUN')
-            stage = 'https'
-            subprocess.run(client_command(client, user.pw_name, 'client_https'), check=True,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
-            require(relay.wait(timeout=10) == 0 and relay.stdout.readline() == 'relayed\n',
+            stage = 'https-connect'
+            counters_before = proxy_https.tunnel_counters(lab, client, policy.TUN)
+            result = subprocess.run(client_command(client, user.pw_name, 'client_https'), check=False,
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=30)
+            progress = result.stdout.splitlines()
+            if progress and progress[-1] in ('connect', 'tls', 'http'):
+                stage = 'https-' + progress[-1]
+            if result.returncode != 0:
+                relay_state = 'accepted' if select.select([relay.stdout], [], [], 0)[0] and (
+                    relay.stdout.readline() == 'accepted\n') else 'not-accepted'
+                print('OZERO_GFVPN_HTTPS_RELAY=' + relay_state, flush=True)
+            require(result.returncode == 0, 'HTTPS client failed')
+            stage = 'https-tun-counters'
+            counters_after = proxy_https.tunnel_counters(lab, client, policy.TUN)
+            require(all(after > before for before, after in zip(counters_before, counters_after)),
+                    'HTTPS did not transfer both ways through the policy TUN')
+            stage = 'https-relay'
+            require(relay.wait(timeout=10) == 0 and relay.stdout.read().splitlines() == ['accepted', 'relayed'],
                     'HTTPS relay did not complete')
             pending = control / 'result.pending'
             pending.write_text('ok', encoding='ascii')

@@ -336,7 +336,8 @@ def start_gf_xray_peer(stack, namespace, user, *, allow_https=False):
         "log": {"loglevel": "none"},
         "inbounds": [{"listen": GF_PEER, "port": GF_PORT, "protocol": "vless",
                       "settings": {"clients": [{"id": GF_UUID}], "decryption": "none"}}],
-        "outbounds": [{"protocol": "freedom", "settings": {"finalRules": [
+        "outbounds": [{"protocol": "freedom", **({"sendThrough": GF_DEST} if allow_https else {}),
+                       "settings": {"finalRules": [
             {"action": "allow", "network": "tcp", "ip": [GF_DEST + "/32"], "port": 18080},
             *([{"action": "allow", "network": "tcp", "ip": [GF_DEST + "/32"], "port": 443}]
               if allow_https else []),

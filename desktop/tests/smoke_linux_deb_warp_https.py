@@ -114,9 +114,12 @@ def check_offline(target):
         require(sock.connect_ex((target, 443)) == errno.ENETUNREACH, "Unexpected direct HTTPS route")
 
 
-def check_https(target):
+def check_https(target, progress=lambda _: None):
+    progress("connect")
     with socket.create_connection((target, 443), timeout=10) as connection:
+        progress("tls")
         with ssl.create_default_context().wrap_socket(connection, server_hostname=HOST) as stream:
+            progress("http")
             stream.sendall(b"HEAD / HTTP/1.1\r\nHost: github.com\r\n"
                            b"User-Agent: Ozero-Desktop-Smoke/1.0\r\nConnection: close\r\n\r\n")
             response = http.client.HTTPResponse(stream)
