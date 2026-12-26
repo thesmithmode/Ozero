@@ -542,6 +542,11 @@ internal class WindowsDirectSocksServer(
                 if (nanos > 0) thread.join(TimeUnit.NANOSECONDS.toMillis(nanos).coerceAtLeast(1))
                 if (thread.isAlive) failed = true
             }
+            // A worker may have registered a late flow after the initial snapshot.
+            for (result in resources.toList().map(::requestClose)) {
+                val nanos = remaining()
+                if (result == null || nanos == 0L || !result.get(nanos, TimeUnit.NANOSECONDS)) failed = true
+            }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             failed = true
