@@ -8,13 +8,13 @@ import com.sun.jna.NativeLibrary
 import com.sun.jna.Pointer
 import com.sun.jna.WString
 import com.sun.jna.win32.StdCallLibrary
-import ru.ozero.desktop.vpn.routing.WindowsRouteConfigurator
-import ru.ozero.desktop.installedWindowsDirectSmokeRegistry
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import ru.ozero.desktop.installedWindowsDirectSmokeRegistry
+import ru.ozero.desktop.vpn.routing.WindowsRouteConfigurator
 import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
 
 internal interface WindowsNetworkServiceNativeCalls {

@@ -1,10 +1,10 @@
 package ru.ozero.desktop.engines.singbox
 
+import java.util.concurrent.atomic.AtomicInteger
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.windows.service.WindowsBrokerClassifierLease
-import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 import ru.ozero.desktop.vpn.windows.service.WindowsDirectTransport
-import java.util.concurrent.atomic.AtomicInteger
+import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 
 /** Owns the protected image, its registered process identity and the local Direct endpoint. */
 internal class WindowsPolicyDirectSession(
