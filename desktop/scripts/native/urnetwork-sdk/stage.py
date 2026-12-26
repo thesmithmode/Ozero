@@ -478,7 +478,9 @@ func ozeroNewNetworkSpace(
         (
             "\treturn newNetworkSpaceWithConnectSettingsAndApiAlt(self.ctx, key, values, storagePath, newNetworkSpaceConnectSettings(), false, !self.apiAltDisabled)\n",
             "\tif self.ozeroControlPins != nil && !ozeroCompatibleControlSpace(&key, &values) { return nil }\n"
-            "\treturn ozeroNewNetworkSpace(self.ctx, key, values, storagePath, newNetworkSpaceConnectSettings(), false, !self.apiAltDisabled, self.ozeroControlPins)\n",
+            "\tsettings := newNetworkSpaceConnectSettings()\n"
+            "\tif self.ozeroControlPins != nil && settings.Log == nil { settings.Log = connect.NewNoopLogger() }\n"
+            "\treturn ozeroNewNetworkSpace(self.ctx, key, values, storagePath, settings, false, !self.apiAltDisabled, self.ozeroControlPins)\n",
         ),
         (
             "func (self *NetworkSpace) applyInPlaceValues(values *NetworkSpaceValues) bool {\n",

@@ -95,6 +95,18 @@ func ozeroTestPinnedManager(t *testing.T, pins map[string][]string, key *Network
     t.Helper()
     old := SetExtenderNetworkClientEnabled(false)
     defer SetExtenderNetworkClientEnabled(old)
+    oldNode, oldProvider := extenderNodeEnabled, extenderProvideRoleEnabled
+    extenderNodeEnabled, extenderProvideRoleEnabled = false, false
+    defer func() { extenderNodeEnabled, extenderProvideRoleEnabled = oldNode, oldProvider }()
+    oldSeed := extenderSeedLoopDisabled.Swap(true)
+    defer extenderSeedLoopDisabled.Store(oldSeed)
+    previousConnectSettings := newNetworkSpaceConnectSettings
+    newNetworkSpaceConnectSettings = func() *connect.ConnectSettings {
+        settings := connect.DefaultConnectSettings()
+        settings.Log = nil
+        return settings
+    }
+    defer func() { newNetworkSpaceConnectSettings = previousConnectSettings }()
     previousConfigure := controlDohSettingsConfigure
     controlDohSettingsConfigure = func(settings *connect.DohSettings) { settings.DnsResolverSettings = nil }
     defer func() { controlDohSettingsConfigure = previousConfigure }()
@@ -161,6 +173,7 @@ func ozeroAssertApiPins(t *testing.T, space *NetworkSpace, address string) {
     if space == nil || space.GetApi() == nil || space.GetApi().clientStrategy != space.clientStrategy {
         t.Fatal("API does not use the pinned client strategy")
     }
+    if space.GetApi().log == nil { t.Fatal("pinned API must have a safe logger") }
     settings := space.GetApi().clientStrategy.DohSettings()
     if settings == nil || settings.DnsResolverSettings == nil ||
         len(settings.DnsResolverSettings.DohServerHostAddrs["api.bringyour.com"]) != 1 ||
