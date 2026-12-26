@@ -145,21 +145,10 @@ class WindowsNetworkBrokerClient internal constructor(
         }
         val borrowed = reserveNetworkConnection()
         return withReservedPacketCleanup(borrowed) { consume ->
-            withNativeHandover(plan.consentHandover, plan.egressOnly) {
+            withNativeHandover(nativeHandoverEnabled, handover, plan.consentHandover, plan.egressOnly) {
                 activateRoutes(plan, borrowed, consume)
             }
         }
-    }
-
-    private fun <T> withNativeHandover(
-        consent: Boolean,
-        egressOnly: Boolean,
-        onStage: (String) -> Unit = {},
-        start: () -> T,
-    ): T = if (nativeHandoverEnabled && !egressOnly) {
-        handover.run(consent, onStage, start)
-    } else {
-        start()
     }
 
     private fun attachRoutes(plan: RoutePlan): AutoCloseable {
@@ -309,7 +298,7 @@ class WindowsNetworkBrokerClient internal constructor(
         val lease = WindowsBrokerPacketLease(
             id, shared, shared.acquire(), reconnect = { pipeFactory {} },
             routeInUse = { activeLease != null || activeClassifier != null || networkStarting || classifierStarting },
-            onClosed = ::clearPacketLease,
+            onClosed = { closed -> synchronized(this) { if (activePacket === closed) activePacket = null } },
         )
         synchronized(this) { activePacket = lease }
         var device: WindowsBrokerPacketDevice? = null
@@ -350,11 +339,6 @@ class WindowsNetworkBrokerClient internal constructor(
         }
     }
 
-    @Synchronized
-    private fun clearPacketLease(lease: WindowsBrokerPacketLease) {
-        if (activePacket === lease) activePacket = null
-    }
-
     internal fun prepareClassifier(
         programData: java.nio.file.Path = java.nio.file.Path.of(
             checkNotNull(System.getenv("ProgramData")) { "ProgramData is unavailable" },
@@ -376,7 +360,7 @@ class WindowsNetworkBrokerClient internal constructor(
             val lease = WindowsBrokerClassifierLease(
                 UUID.randomUUID(), acquire(), acquire, reconnect = { pipeFactory {} },
                 routeInUse = { activeLease != null || networkStarting },
-                onClosed = ::clearClassifierLease,
+                onClosed = { closed -> synchronized(this) { if (activeClassifier === closed) activeClassifier = null } },
                 programData = programData,
             )
             synchronized(this) { activeClassifier = lease }
@@ -395,11 +379,6 @@ class WindowsNetworkBrokerClient internal constructor(
         } finally {
             synchronized(this) { classifierStarting = false }
         }
-    }
-
-    @Synchronized
-    private fun clearClassifierLease(lease: WindowsBrokerClassifierLease) {
-        if (activeClassifier === lease) activeClassifier = null
     }
 
     /** Starts WARP through the installed system service; no local process or elevation path exists here. */
@@ -421,7 +400,7 @@ class WindowsNetworkBrokerClient internal constructor(
         var brokerStarted = false
         try {
             runCatching { onStage("native-handover-started") }
-            return withNativeHandover(consentHandover, egressOnly, onStage) {
+            return withNativeHandover(nativeHandoverEnabled, handover, consentHandover, egressOnly, onStage) {
                 brokerStarted = true
                 runCatching { onStage("native-handover-completed") }
                 startWarpSessionInternal(configIni, bypassLan, egressOnly, onStage)
@@ -481,7 +460,7 @@ class WindowsNetworkBrokerClient internal constructor(
     internal fun startHevSession(request: WindowsNetworkBrokerProtocol.Request.StartHev): HevProcessHandle {
         val borrowed = reserveNetworkConnection()
         return withReservedPacketCleanup(borrowed) { consume ->
-            withNativeHandover(consent = false, egressOnly = false) {
+            withNativeHandover(nativeHandoverEnabled, handover, consent = false, egressOnly = false) {
                 consume()
                 startHevSessionAfterNativeHandover(request, borrowed)
             }
@@ -1362,6 +1341,19 @@ private fun String.safeWin32Code(stageCode: String): String {
     } else {
         "$stageCode-win32-unknown"
     }
+}
+
+private fun <T> withNativeHandover(
+    enabled: Boolean,
+    handover: WindowsBrokerHandover,
+    consent: Boolean,
+    egressOnly: Boolean,
+    onStage: (String) -> Unit = {},
+    start: () -> T,
+): T = if (enabled && !egressOnly) {
+    handover.run(consent, onStage, start)
+} else {
+    start()
 }
 
 internal interface WindowsBrokerPipe : AutoCloseable {
