@@ -1,9 +1,12 @@
 package ru.ozero.desktop.settings
 
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -24,6 +27,150 @@ import org.junit.jupiter.api.parallel.Resources
 class DesktopProcessLaunchCancellationTest {
     @TempDir
     lateinit var root: Path
+
+    @Test
+    fun `cancelled child is awaited after repeated interrupts and caller flag is restored`() {
+        val child = FakeProcess(interrupts = 3, exitsOnForceWait = true)
+        try {
+            stopCancelledLaunch(child) { 0L }
+            assertEquals(1, child.destroyCalls)
+            assertEquals(1, child.forceCalls)
+            assertEquals(4, child.waitCalls)
+            assertFalse(child.isAlive)
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
+    fun `failed forced stop retains ownership and preserves original interruption`() {
+        val child = FakeProcess(interrupts = 0, exitsOnForceWait = false)
+        val original = InterruptedException("launch interrupted")
+        cleanupCancelledLaunch(child, original) { 0L }
+        assertEquals(1, child.destroyCalls)
+        assertEquals(1, child.forceCalls)
+        assertEquals(2, child.waitCalls)
+        val failure = original.suppressed.single() as CancelledLaunchStillRunningException
+        assertSame(child, failure.process)
+        assertTrue(CancelledLaunchOwnership.contains(child))
+        child.finish()
+        assertFalse(CancelledLaunchOwnership.contains(child))
+    }
+
+    @Test
+    fun `already interrupted caller skips grace and preserves its flag`() {
+        val child = FakeProcess(interrupts = 0, exitsOnForceWait = true)
+        try {
+            Thread.currentThread().interrupt()
+            stopCancelledLaunch(child) { 0L }
+            assertEquals(1, child.waitCalls)
+            assertEquals(1, child.forceCalls)
+            assertFalse(child.isAlive)
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
+    fun `failed exit notification is retried and completed children are released`() {
+        val child = FakeProcess(interrupts = 0, exitsOnForceWait = false)
+        val original = InterruptedException()
+        cleanupCancelledLaunch(child, original) { 0L }
+        child.failNotification()
+        CancelledLaunchOwnership.retry()
+        assertEquals(2, child.forceCalls)
+        assertTrue(CancelledLaunchOwnership.contains(child))
+        child.finish()
+        CancelledLaunchOwnership.retry()
+        assertFalse(CancelledLaunchOwnership.contains(child))
+    }
+
+    @Test
+    fun `repeated interrupts cannot extend the force deadline`() {
+        val child = FakeProcess(interrupts = 100, exitsOnForceWait = false)
+        val original = InterruptedException()
+        var calls = 0
+        try {
+            cleanupCancelledLaunch(child, original) {
+                if (calls++ < 2) 0L else TimeUnit.MILLISECONDS.toNanos(501)
+            }
+            assertEquals(2, child.waitCalls)
+            assertTrue(original.suppressed.single() is CancelledLaunchStillRunningException)
+            assertTrue(CancelledLaunchOwnership.contains(child))
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            child.finish()
+            Thread.interrupted()
+        }
+    }
+
+    @Test
+    fun `failed graceful destroy still requests force and retains child`() {
+        val child = FakeProcess(interrupts = 0, exitsOnForceWait = false, failDestroy = true)
+        val original = InterruptedException()
+        cleanupCancelledLaunch(child, original) { 0L }
+        assertEquals(1, child.forceCalls)
+        assertEquals(1, child.waitCalls)
+        val failure = original.suppressed.single() as CancelledLaunchStillRunningException
+        assertEquals("destroy failed", failure.suppressed.single().message)
+        assertTrue(CancelledLaunchOwnership.contains(child))
+        child.finish()
+        assertFalse(CancelledLaunchOwnership.contains(child))
+    }
+
+    private class FakeProcess(
+        var interrupts: Int,
+        val exitsOnForceWait: Boolean,
+        val failDestroy: Boolean = false,
+    ) : Process() {
+        var destroyCalls = 0
+        var forceCalls = 0
+        var waitCalls = 0
+        private var alive = true
+        private val exit = CompletableFuture<Process>()
+
+        override fun getOutputStream() = ByteArrayOutputStream()
+        override fun getInputStream() = ByteArrayInputStream(ByteArray(0))
+        override fun getErrorStream() = ByteArrayInputStream(ByteArray(0))
+        override fun waitFor(): Int = error("Unexpected unbounded wait")
+
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+            assertTrue(timeout > 0)
+            waitCalls++
+            if (interrupts > 0) {
+                interrupts--
+                throw InterruptedException()
+            }
+            if (forceCalls > 0 && exitsOnForceWait) finish()
+            return !alive
+        }
+
+        override fun exitValue(): Int = if (alive) throw IllegalThreadStateException() else 0
+        override fun isAlive() = alive
+
+        override fun destroy() {
+            destroyCalls++
+            if (failDestroy) throw IllegalStateException("destroy failed")
+        }
+
+        override fun destroyForcibly(): Process {
+            forceCalls++
+            return this
+        }
+
+        override fun onExit(): CompletableFuture<Process> = exit
+
+        fun finish() {
+            alive = false
+            exit.complete(this)
+        }
+
+        fun failNotification() {
+            exit.completeExceptionally(IllegalStateException("notification failed"))
+        }
+    }
 
     @Test
     @ResourceLock(Resources.SYSTEM_PROPERTIES)

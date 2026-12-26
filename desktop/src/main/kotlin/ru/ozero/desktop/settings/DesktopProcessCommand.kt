@@ -1,5 +1,6 @@
 package ru.ozero.desktop.settings
 
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -17,6 +18,7 @@ internal fun parentBoundCommand(command: List<String>, noNewPrivileges: Boolean)
 private const val SETPRIV = "/usr/bin/setpriv"
 
 internal fun startParentBoundProcess(builder: ProcessBuilder): Process {
+    CancelledLaunchOwnership.retry()
     if (!isLinuxParentBoundCommand(builder.command())) return builder.start()
     return LinuxParentBoundProcessLauncher.start(builder)
 }
@@ -25,6 +27,7 @@ internal fun startParentBoundProcess(builder: ProcessBuilder): Process {
  * Keep its creating thread alive for the JVM lifetime without modifying its command.
  */
 internal fun startSelfParentBoundLinuxProcess(builder: ProcessBuilder): Process {
+    CancelledLaunchOwnership.retry()
     if (!System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) return builder.start()
     return LinuxParentBoundProcessLauncher.start(builder)
 }
@@ -58,7 +61,7 @@ private object LinuxParentBoundProcessLauncher {
             return request.await()
         } catch (interrupted: InterruptedException) {
             try {
-                request.cancelOrWaitForStart()?.let(::stopCancelledLaunch)
+                request.cancelOrWaitForStart()?.let { cleanupCancelledLaunch(it, interrupted) }
             } finally {
                 Thread.currentThread().interrupt()
             }
@@ -136,16 +139,94 @@ private object LinuxParentBoundProcessLauncher {
     }
 }
 
-internal fun stopCancelledLaunch(process: Process) {
-    if (!process.isAlive) return
-    process.destroy()
+internal fun cleanupCancelledLaunch(
+    process: Process,
+    interrupted: InterruptedException,
+    nanoTime: () -> Long = System::nanoTime,
+) {
     try {
-        if (!process.waitFor(STOP_GRACE_MILLIS, TimeUnit.MILLISECONDS)) {
-            process.destroyForcibly().waitFor(STOP_GRACE_MILLIS, TimeUnit.MILLISECONDS)
+        stopCancelledLaunch(process, nanoTime)
+    } catch (cleanupFailure: RuntimeException) {
+        interrupted.addSuppressed(cleanupFailure)
+    }
+}
+
+internal fun stopCancelledLaunch(process: Process, nanoTime: () -> Long = System::nanoTime) {
+    if (!process.isAlive) return
+    var interrupted = Thread.interrupted()
+    try {
+        var destroyFailure: RuntimeException? = null
+        try {
+            process.destroy()
+        } catch (failure: RuntimeException) {
+            destroyFailure = failure
         }
-    } catch (_: InterruptedException) {
-        process.destroyForcibly()
-        Thread.currentThread().interrupt()
+        if (!interrupted && destroyFailure == null) {
+            try {
+                if (process.waitFor(STOP_GRACE_MILLIS, TimeUnit.MILLISECONDS)) return
+            } catch (_: InterruptedException) {
+                interrupted = true
+            }
+        }
+        try {
+            process.destroyForcibly()
+        } catch (failure: RuntimeException) {
+            destroyFailure?.let(failure::addSuppressed)
+            throw failure
+        }
+        val deadline = nanoTime() + TimeUnit.MILLISECONDS.toNanos(STOP_GRACE_MILLIS)
+        while (process.isAlive) {
+            val remaining = deadline - nanoTime()
+            if (remaining <= 0) break
+            try {
+                process.waitFor(remaining, TimeUnit.NANOSECONDS)
+                break
+            } catch (_: InterruptedException) {
+                interrupted = true
+            }
+        }
+        if (process.isAlive) {
+            val failure = CancelledLaunchStillRunningException(process)
+            destroyFailure?.let(failure::addSuppressed)
+            throw failure
+        }
+        destroyFailure?.let { throw it }
+    } catch (failure: RuntimeException) {
+        if (process.isAlive) CancelledLaunchOwnership.retain(process)
+        throw failure
+    } finally {
+        if (interrupted) Thread.currentThread().interrupt()
+    }
+}
+
+internal class CancelledLaunchStillRunningException(val process: Process) :
+    IllegalStateException("Cancelled child process did not terminate")
+
+internal object CancelledLaunchOwnership {
+    private val processes = ConcurrentHashMap.newKeySet<Process>()
+
+    fun contains(process: Process): Boolean = process in processes
+
+    fun retry() {
+        processes.forEach { process ->
+            try {
+                if (process.isAlive) process.destroyForcibly()
+                if (!process.isAlive) processes.remove(process)
+            } catch (_: RuntimeException) {
+                // Keep the child for a later retry.
+            }
+        }
+    }
+
+    fun retain(process: Process) {
+        processes.add(process)
+        try {
+            process.onExit().whenComplete { _, failure ->
+                if (failure == null) processes.remove(process)
+            }
+        } catch (_: RuntimeException) {
+            // Retain ownership if exit notification cannot be registered.
+        }
     }
 }
 
