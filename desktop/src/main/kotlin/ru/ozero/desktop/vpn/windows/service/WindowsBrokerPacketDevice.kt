@@ -26,8 +26,12 @@ internal class WindowsBrokerPacketDevice(
     private var channelReleased = false
     private var closed = false
     private var started = false
-    private val reader = Thread({ runWorker(::readPackets) }, "ozero-windows-packet-client-input").apply { isDaemon = true }
-    private val writer = Thread({ runWorker(::writePackets) }, "ozero-windows-packet-client-output").apply { isDaemon = true }
+    private val reader = Thread({ runWorker(::readPackets) }, "ozero-windows-packet-client-input").apply {
+        isDaemon = true
+    }
+    private val writer = Thread({ runWorker(::writePackets) }, "ozero-windows-packet-client-output").apply {
+        isDaemon = true
+    }
 
     /** Construct first so a failed startup can retain this object for cleanup. */
     @Synchronized

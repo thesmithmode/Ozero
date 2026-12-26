@@ -46,6 +46,8 @@ class WindowsPacketPipeNativeTest {
             .putLong(id.mostSignificantBits).putLong(id.leastSignificantBits).array()
         private var position = 0
         private var lastErrorCode = 0
+        private var lastReadCount = 0
+        private var eventNumber = 0
         var impersonated = false
         var closeCount = 0
         var disconnectCount = 0
@@ -53,17 +55,18 @@ class WindowsPacketPipeNativeTest {
         var failCancelOnce = false
 
         override fun kernelInt(name: String, arguments: Array<out Any?>): Int = when (name) {
-            "ConnectNamedPipe", "SetNamedPipeHandleState" -> 1
-            "PeekNamedPipe" -> {
-                (arguments[4] as Pointer).setInt(0, bytes.size - position)
-                1
-            }
+            "ConnectNamedPipe", "ResetEvent" -> 1
             "ReadFile" -> {
                 val size = arguments[2] as Int
                 (arguments[1] as Pointer).write(0, bytes, position, size)
                 (arguments[3] as Pointer).setInt(0, size)
+                lastReadCount = size
                 position += size
                 readCount++
+                1
+            }
+            "GetOverlappedResult" -> {
+                (arguments[2] as Pointer).setInt(0, lastReadCount)
                 1
             }
             "GetNamedPipeClientProcessId" -> {
@@ -76,7 +79,10 @@ class WindowsPacketPipeNativeTest {
                 0
             }
             "DisconnectNamedPipe" -> { disconnectCount++; 1 }
-            "CloseHandle" -> { closeCount++; 1 }
+            "CloseHandle" -> {
+                if (arguments[0] == pipe) closeCount++
+                1
+            }
             else -> error("Unexpected kernel call: $name")
         }
 
@@ -93,8 +99,10 @@ class WindowsPacketPipeNativeTest {
             "CreateNamedPipeW" -> {
                 assertEquals("\\\\.\\pipe\\OzeroNetworkPacket", arguments[0].toString())
                 assertTrue((arguments[2] as Int) and 0x8 != 0)
+                assertTrue((arguments[1] as Int) and 0x40000000 != 0)
                 pipe
             }
+            "CreateEventW" -> Pointer.createConstant((0x3030 + eventNumber++).toLong())
             "LocalFree" -> null
             else -> error("Unexpected pointer call: $name")
         }

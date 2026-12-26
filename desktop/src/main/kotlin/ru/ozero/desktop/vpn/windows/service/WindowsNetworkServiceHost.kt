@@ -552,11 +552,14 @@ internal object WindowsNetworkServiceHost {
 
         /** Creates the endpoint and releases its temporary security descriptor on every outcome. */
         internal fun createPipe(descriptor: Pointer, attributes: Memory, pipeName: String = PIPE_NAME): Pointer {
+            val packetPipe = pipeName == PACKET_PIPE_NAME
             val pipe = try {
                 nativeCalls.kernelPointer(
                     "CreateNamedPipeW",
                     arrayOf(
-                        WString(pipeName), PIPE_ACCESS_DUPLEX, PIPE_REJECT_REMOTE_CLIENTS or PIPE_NOWAIT,
+                        WString(pipeName),
+                        PIPE_ACCESS_DUPLEX or if (packetPipe) 0x40000000 else 0,
+                        PIPE_REJECT_REMOTE_CLIENTS or if (packetPipe) PIPE_WAIT else PIPE_NOWAIT,
                         1, WindowsNetworkBrokerProtocol.MAX_FRAME_BYTES + 4,
                         WindowsNetworkBrokerProtocol.MAX_FRAME_BYTES + 4, 0, attributes,
                     ),
@@ -591,8 +594,24 @@ internal object WindowsNetworkServiceHost {
             return createPipe(descriptor, attributes, pipeName)
         }
 
-        internal fun openPacketPipe(caller: WindowsPipeCaller): WindowsPacketPipeSession =
-            PacketPipeSession(caller, createNamedPipeForCaller(caller, PACKET_PIPE_NAME))
+        internal fun openPacketPipe(caller: WindowsPipeCaller): WindowsPacketPipeSession {
+            val pipe = createNamedPipeForCaller(caller, PACKET_PIPE_NAME)
+            try {
+                return PacketPipeSession(caller, pipe)
+            } catch (failure: Throwable) {
+                val cleanup = AutoCloseable {
+                    (failure as? WindowsPacketStartFailure)?.retained?.close()
+                    check(nativeCalls.kernelInt("CloseHandle", arrayOf(pipe)) != 0) { "Could not close packet pipe" }
+                }
+                try {
+                    cleanup.close()
+                } catch (cleanupFailure: Throwable) {
+                    failure.addSuppressed(cleanupFailure)
+                    throw WindowsPacketListenerStartFailure(cleanup, failure)
+                }
+                throw if (failure is WindowsPacketStartFailure) failure.cause ?: failure else failure
+            }
+        }
 
         private inner class PacketPipeSession(
             private val expected: WindowsPipeCaller,
@@ -600,8 +619,9 @@ internal object WindowsNetworkServiceHost {
         ) : WindowsPacketPipeSession {
             private var aborted = false
             private var closed = false
-            private val input = DataInputStream(pipeInputStream(pipe))
-            private val output = DataOutputStream(pipeOutputStream(pipe))
+            private val io = WindowsOverlappedPacketIo(pipe, nativeCalls)
+            private val input = DataInputStream(io.input)
+            private val output = DataOutputStream(io.output)
 
             override val channel = object : WindowsPacketChannel {
                 override val input = this@PacketPipeSession.input
@@ -610,35 +630,29 @@ internal object WindowsNetworkServiceHost {
             }
 
             override fun accept(cancelled: () -> Boolean): Boolean {
-                while (!cancelled() && !stopRequested.get()) {
-                    if (nativeCalls.kernelInt("ConnectNamedPipe", arrayOf(pipe, Pointer.NULL)) != 0) return true
-                    when (nativeCalls.lastError()) {
-                        ERROR_PIPE_CONNECTED -> return true
-                        ERROR_PIPE_LISTENING -> Thread.sleep(25)
-                        else -> return false
-                    }
-                }
-                return false
+                if (cancelled() || stopRequested.get()) return false
+                return io.connect()
             }
 
             override fun readLeaseId(cancelled: () -> Boolean): java.util.UUID? {
                 val started = System.nanoTime()
-                val available = Memory(4)
+                val bytes = ByteArray(16)
+                var received = 0
                 while (!cancelled() && !stopRequested.get()) {
-                    available.clear()
-                    if (nativeCalls.kernelInt(
-                            "PeekNamedPipe", arrayOf(pipe, Pointer.NULL, 0, Pointer.NULL, available, Pointer.NULL),
-                        ) == 0
-                    ) return null
-                    if (available.getInt(0) >= 16) {
-                        val mode = Memory(4).also { it.setInt(0, PIPE_WAIT) }
-                        check(nativeCalls.kernelInt("SetNamedPipeHandleState", arrayOf(pipe, mode, null, null)) != 0) {
-                            "Could not set packet pipe blocking mode"
-                        }
-                        return java.util.UUID(input.readLong(), input.readLong())
+                    val remaining = java.util.concurrent.TimeUnit.SECONDS.toNanos(5) - (System.nanoTime() - started)
+                    if (remaining <= 0) return null
+                    val timeout = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(remaining).coerceAtLeast(1)
+                    val count = try {
+                        io.read(bytes, received, bytes.size - received, timeout)
+                    } catch (_: java.net.SocketTimeoutException) {
+                        return null
                     }
-                    if (System.nanoTime() - started >= java.util.concurrent.TimeUnit.SECONDS.toNanos(5)) return null
-                    Thread.sleep(10)
+                    if (count < 0) return null
+                    received += count
+                    if (received == bytes.size) {
+                        val buffer = java.nio.ByteBuffer.wrap(bytes)
+                        return java.util.UUID(buffer.long, buffer.long)
+                    }
                 }
                 return null
             }
@@ -652,9 +666,7 @@ internal object WindowsNetworkServiceHost {
             @Synchronized
             override fun abort() {
                 if (aborted || closed) return
-                val cancelled = nativeCalls.kernelInt("CancelIoEx", arrayOf(pipe, Pointer.NULL)) != 0
-                val cancelError = if (cancelled) 0 else nativeCalls.lastError()
-                check(cancelled || cancelError == 1168) { "Could not cancel packet pipe I/O" }
+                io.cancel()
                 val disconnected = nativeCalls.kernelInt("DisconnectNamedPipe", arrayOf(pipe)) != 0
                 val disconnectError = if (disconnected) 0 else nativeCalls.lastError()
                 check(disconnected || disconnectError in setOf(ERROR_PIPE_NOT_CONNECTED, ERROR_NO_DATA, ERROR_BROKEN_PIPE)) {
@@ -667,6 +679,7 @@ internal object WindowsNetworkServiceHost {
             override fun close() {
                 if (closed) return
                 abort()
+                io.close()
                 check(nativeCalls.kernelInt("CloseHandle", arrayOf(pipe)) != 0) { "Could not close packet pipe" }
                 closed = true
             }

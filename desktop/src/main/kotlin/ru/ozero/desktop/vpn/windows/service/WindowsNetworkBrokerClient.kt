@@ -689,41 +689,49 @@ class WindowsNetworkBrokerClient internal constructor(
                 })
                 val handle = api.createFile(
                     WString(PACKET_PIPE), GENERIC_READ or GENERIC_WRITE, 0, Pointer.NULL,
-                    OPEN_EXISTING, 0, Pointer.NULL,
+                    OPEN_EXISTING, 0x40000000, Pointer.NULL,
                 )
                 check(handle != null && Pointer.nativeValue(handle) != 0L && Pointer.nativeValue(handle) != -1L) {
                     "Could not connect to installed Windows packet service"
                 }
+                var channel: PacketClientChannel? = null
                 try {
                     api.verifyServiceServer(handle) {}
-                    val channel = PacketClientChannel(handle, api)
-                    channel.output.writeLong(leaseId.mostSignificantBits)
-                    channel.output.writeLong(leaseId.leastSignificantBits)
-                    channel.output.flush()
-                    return channel
+                    val active = PacketClientChannel(handle, api)
+                    channel = active
+                    active.output.writeLong(leaseId.mostSignificantBits)
+                    active.output.writeLong(leaseId.leastSignificantBits)
+                    active.output.flush()
+                    return active
                 } catch (failure: Throwable) {
+                    val cleanup = channel?.let { active -> AutoCloseable { active.release() } }
+                        ?: AutoCloseable {
+                            (failure as? WindowsPacketStartFailure)?.retained?.close()
+                            api.closePacketHandle(handle)
+                        }
                     try {
-                        api.closePacketHandle(handle)
+                        cleanup.close()
                     } catch (cleanupFailure: Throwable) {
                         failure.addSuppressed(cleanupFailure)
-                        throw WindowsPacketStartFailure(AutoCloseable { api.closePacketHandle(handle) }, failure)
+                        throw WindowsPacketStartFailure(cleanup, failure)
                     }
-                    throw failure
+                    throw if (failure is WindowsPacketStartFailure) failure.cause ?: failure else failure
                 }
             }
         }
     }
 
     private class PacketClientChannel(private val handle: Pointer, private val api: Api) : WindowsPacketClientChannel {
-        override val input = DataInputStream(HandleInputStream(handle, api))
-        override val output = DataOutputStream(HandleOutputStream(handle, api))
+        private val io = api.newPacketIo(handle)
+        override val input = DataInputStream(io.input)
+        override val output = DataOutputStream(io.output)
         private var aborted = false
         private var released = false
 
         @Synchronized
         override fun close() {
             if (aborted || released) return
-            api.cancelIo(handle)
+            io.cancel()
             aborted = true
         }
 
@@ -731,6 +739,7 @@ class WindowsNetworkBrokerClient internal constructor(
         override fun release() {
             if (released) return
             close()
+            io.close()
             api.closePacketHandle(handle)
             released = true
         }
@@ -818,11 +827,8 @@ class WindowsNetworkBrokerClient internal constructor(
             nativeCalls.kernelInt("CloseHandle", arrayOf(handle))
         }
 
-        open fun cancelIo(handle: Pointer) {
-            val cancelled = nativeCalls.kernelInt("CancelIoEx", arrayOf(handle, Pointer.NULL)) != 0
-            val error = if (cancelled) 0 else nativeCalls.lastError()
-            check(cancelled || error == 1168) { "Could not cancel Windows packet pipe I/O" }
-        }
+        internal open fun newPacketIo(handle: Pointer): WindowsPacketDuplexIo =
+            WindowsOverlappedPacketIo(handle, nativeCalls)
 
         open fun closePacketHandle(handle: Pointer) {
             check(nativeCalls.kernelInt("CloseHandle", arrayOf(handle)) != 0) {

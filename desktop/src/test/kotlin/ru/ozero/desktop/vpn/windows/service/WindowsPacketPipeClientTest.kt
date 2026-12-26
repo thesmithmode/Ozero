@@ -1,10 +1,12 @@
 package ru.ozero.desktop.vpn.windows.service
 
-import com.sun.jna.Memory
 import com.sun.jna.Pointer
 import com.sun.jna.WString
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
+import java.io.ByteArrayInputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -62,17 +64,23 @@ class WindowsPacketPipeClientTest {
             creation: Int,
             flags: Int,
             template: Pointer?,
-        ): Pointer = handle
+        ): Pointer {
+            assertEquals(0x40000000, flags)
+            return handle
+        }
         override fun verifyServiceServer(pipe: Pointer, onStage: (String) -> Unit) {
             check(!rejectServer) { "untrusted" }
             verified = true
         }
-        override fun write(handle: Pointer, memory: Memory, length: Int): Int {
+        override fun newPacketIo(handle: Pointer): WindowsPacketDuplexIo {
             assertTrue(verified)
-            bytes.write(memory.getByteArray(0, length))
-            return length
+            return object : WindowsPacketDuplexIo {
+                override val input: InputStream = ByteArrayInputStream(byteArrayOf())
+                override val output: OutputStream = bytes
+                override fun cancel() { cancels++ }
+                override fun close() = Unit
+            }
         }
-        override fun cancelIo(handle: Pointer) { cancels++ }
         override fun closePacketHandle(handle: Pointer) {
             closes++
             if (failCloseOnce) {
