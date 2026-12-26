@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test
 internal class GfVpnPublicFailoverTest {
     @Test
     fun `public GET tries next secure DNS address but credentialed and private requests do not`() {
-        val cases = listOf(
+        val cases: List<Triple<String, Map<String, String>, Int>> = listOf(
             Triple(GfVpnPublicSource.URL, emptyMap(), 2),
             Triple("https://RAW.GITHUBUSERCONTENT.COM:443/Pawdroid/Free-servers/main/sub", emptyMap(), 2),
             Triple(GfVpnPublicSource.CYBERPORTAL_CATALOG_URL, emptyMap(), 2),

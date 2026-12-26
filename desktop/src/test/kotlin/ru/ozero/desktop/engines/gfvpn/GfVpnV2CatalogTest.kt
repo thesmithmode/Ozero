@@ -66,6 +66,7 @@ class GfVpnV2CatalogTest {
         val source = GfVpnSubscriptionSource { _, _ -> "$unsafe\n$safe" }
         assertEquals(listOf(safe), source.fetch(url).map { it.link })
         val saved = GfVpnV2Settings(
+            subscriptionUrls = listOf(url),
             cachedLinks = listOf(
                 GfVpnCachedLink(unsafe, GfVpnV2Catalog.SUBSCRIPTION + url),
                 GfVpnCachedLink(safe, GfVpnV2Catalog.SUBSCRIPTION + url),
