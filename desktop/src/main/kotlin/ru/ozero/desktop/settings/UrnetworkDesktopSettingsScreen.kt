@@ -1,6 +1,7 @@
 package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,6 +12,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
@@ -24,22 +26,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import ru.ozero.app.ui.settings.engines.UrnetworkBalanceDetails
 import ru.ozero.app.ui.settings.engines.UrnetworkBalanceFrame
-import ru.ozero.app.ui.settings.engines.UrnetworkBalanceRow
-import ru.ozero.app.ui.settings.engines.UrnetworkTrafficProgressBar
+import ru.ozero.app.ui.settings.engines.UrnetworkCheckIpRow
+import ru.ozero.app.ui.settings.engines.UrnetworkConnectFirstCard
 import ru.ozero.app.ui.settings.engines.UrnetworkLocationRow
 import ru.ozero.app.ui.settings.engines.UrnetworkLocationSearch
+import ru.ozero.app.ui.settings.engines.UrnetworkLocationTitle
 import ru.ozero.app.ui.settings.engines.UrnetworkModeLabels
 import ru.ozero.app.ui.settings.engines.UrnetworkModeSection
+import ru.ozero.app.ui.settings.engines.UrnetworkSectionDivider
+import ru.ozero.app.ui.settings.engines.UrnetworkSettingsFrame
 import ru.ozero.desktop.LocalDesktopSessionStatus
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationChoice
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationItem
-import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopServices
-import ru.ozero.desktop.engines.urnetwork.UrnetworkServiceLoad
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopPerformanceSettings
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopServices
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopWindow
+import ru.ozero.desktop.engines.urnetwork.UrnetworkServiceLoad
 
 @Composable
 internal fun UrnetworkDesktopSettingsScreen(
@@ -62,7 +68,8 @@ internal fun UrnetworkDesktopSettingsScreen(
     val connected = connection.state in setOf(
         UrnetworkDesktopConnection.State.CONNECTED, UrnetworkDesktopConnection.State.VERIFIED,
     )
-    val visibleServices = services.takeIf { connected && termsAccepted && runtimeSupported }
+    val locationAvailable = connected && termsAccepted && runtimeSupported
+    val visibleServices = services.takeIf { locationAvailable }
     val canChoose = runtimeSupported && performanceEditable
     val choose: (UrnetworkDesktopLocationChoice?) -> Unit = {
         locationSaveError = if (onLocationChange(it)) null else it?.id ?: "auto"
@@ -71,13 +78,27 @@ internal fun UrnetworkDesktopSettingsScreen(
     LazyColumn(
         modifier = modifier.fillMaxWidth().testTag("urnetwork_desktop_settings"),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item("runtime") { UrnetworkRuntimeCard(connection, runtimeSupported) }
-        item("terms") { UrnetworkTermsCard(termsAccepted) { showTerms = true } }
-        item("balance") { UrnetworkDesktopBalanceCard(visibleServices, connected) }
-        item("performance") {
-            UrnetworkSettingsCard(null) {
+        item("balance") {
+            Box(Modifier.padding(bottom = 12.dp)) { UrnetworkDesktopBalanceCard(visibleServices, connected) }
+        }
+        if (!locationAvailable) {
+            item("connect-first") {
+                Box(Modifier.padding(bottom = 12.dp)) {
+                    UrnetworkConnectFirstCard(desktopString("urnetwork_location_connect_first"))
+                }
+            }
+        }
+        item("runtime") {
+            Box(Modifier.padding(bottom = 12.dp)) { UrnetworkRuntimeCard(connection, runtimeSupported) }
+        }
+        item("terms") {
+            Box(Modifier.padding(bottom = 12.dp)) { UrnetworkTermsCard(termsAccepted) { showTerms = true } }
+        }
+        item("settings") {
+            UrnetworkSettingsFrame {
+                UrnetworkSharedTrafficSection(visibleServices, connected)
+                UrnetworkSectionDivider()
                 UrnetworkPerformanceControls(
                     performance = performance ?: UrnetworkDesktopPerformanceSettings(),
                     enabled = canChoose,
@@ -92,13 +113,13 @@ internal fun UrnetworkDesktopSettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                UrnetworkSectionDivider()
+                UrnetworkCheckIpSection()
             }
         }
-        item("shared-traffic") { UrnetworkSharedTrafficCard(visibleServices, connected) }
-        item("service") { UrnetworkCheckIpCard() }
         item("location") {
             UrnetworkLocationHeader(
-                selectedLocation, visibleServices, connected && runtimeSupported && termsAccepted, canChoose,
+                selectedLocation, visibleServices, locationAvailable, canChoose,
                 locationQuery, onLocationQueryChange, locationSaveError == "auto", choose,
             )
         }
@@ -115,21 +136,36 @@ internal fun UrnetworkDesktopSettingsScreen(
 }
 
 @Composable
-private fun UrnetworkSharedTrafficCard(services: UrnetworkDesktopServices?, connected: Boolean) {
-    UrnetworkSettingsCard(desktopString("urnetwork_shared_traffic_title")) {
+private fun UrnetworkSharedTrafficSection(services: UrnetworkDesktopServices?, connected: Boolean) {
+    Column {
+        Text(
+            desktopString("urnetwork_shared_traffic_title"),
+            style = MaterialTheme.typography.bodyMedium,
+            color = ru.ozero.app.ui.theme.OzeroPalette.Text,
+        )
         val traffic = services?.sharedTraffic.takeIf { connected }
         when {
             traffic != null -> {
                 Text(
                     formatTrafficTotal(traffic.unpaidBytes),
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ru.ozero.app.ui.theme.OzeroPalette.Text2,
                     modifier = Modifier.testTag("urnetwork_shared_traffic_value"),
                 )
-                if (traffic.stale) Text("Данные не обновлены. Показано последнее значение.")
+                if (traffic.stale) {
+                    Text(
+                        "Данные не обновлены. Показано последнее значение.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
-            !connected -> Text("Подключитесь к URnetwork, чтобы получить данные.")
-            services?.sharedTrafficLoad == UrnetworkServiceLoad.ERROR -> Text("Не удалось получить статистику.")
-            else -> Text("Загружаем статистику…")
+            !connected -> Text(
+                "Подключитесь к URnetwork, чтобы получить данные.", style = MaterialTheme.typography.bodySmall,
+            )
+            services?.sharedTrafficLoad == UrnetworkServiceLoad.ERROR -> Text(
+                "Не удалось получить статистику.", style = MaterialTheme.typography.bodySmall,
+            )
+            else -> Text("Загружаем статистику…", style = MaterialTheme.typography.bodySmall)
         }
         Text(
             "Неоплаченный трафик по данным сервиса, не локальный трафик ПК. " +
@@ -141,23 +177,20 @@ private fun UrnetworkSharedTrafficCard(services: UrnetworkDesktopServices?, conn
 }
 
 @Composable
-private fun UrnetworkCheckIpCard() {
+private fun UrnetworkCheckIpSection() {
     val uriHandler = LocalUriHandler.current
     var error by remember { mutableStateOf(false) }
-    UrnetworkSettingsCard("Настройки сервиса") {
-        TextButton(
-            onClick = { error = runCatching { uriHandler.openUri("https://ur.io/ip") }.isFailure },
-            modifier = Modifier.fillMaxWidth().testTag("urnetwork_check_ip"),
-        ) {
-            Text(desktopString("urnetwork_check_ip"))
-        }
-        Text(
-            "Страница показывает IP браузера; его маршрут может отличаться от маршрута URnetwork.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (error) Text("Не удалось открыть страницу.", color = MaterialTheme.colorScheme.error)
-    }
+    UrnetworkCheckIpRow(
+        label = desktopString("urnetwork_check_ip"),
+        onClick = { error = runCatching { uriHandler.openUri("https://ur.io/ip") }.isFailure },
+        modifier = Modifier.testTag("urnetwork_check_ip"),
+    )
+    Text(
+        "Страница показывает IP браузера; его маршрут может отличаться от маршрута URnetwork.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (error) Text("Не удалось открыть страницу.", color = MaterialTheme.colorScheme.error)
 }
 
 @Composable
@@ -204,7 +237,16 @@ private fun UrnetworkLocationHeader(
     saveError: Boolean,
     choose: (UrnetworkDesktopLocationChoice?) -> Unit,
 ) {
-    UrnetworkSettingsCard(desktopString("urnetwork_location_title")) {
+    Column {
+        UrnetworkLocationTitle(desktopString("urnetwork_location_title"))
+        if (connected) {
+            UrnetworkLocationSearch(
+                query = locationQuery,
+                hint = desktopString("urnetwork_search_hint"),
+                onQueryChange = { onLocationQueryChange(it.take(100)) },
+                modifier = Modifier.testTag("urnetwork-location-search"),
+            )
+        }
         Text(
             "При следующем подключении: " +
                 (selectedLocation?.name ?: desktopString("urnetwork_location_best_available"))
@@ -219,23 +261,16 @@ private fun UrnetworkLocationHeader(
             onClick = { choose(null) },
             modifier = Modifier.testTag("urnetwork-location-auto"),
         )
+        HorizontalDivider(color = ru.ozero.app.ui.theme.OzeroPalette.Line)
         if (connected) {
-            UrnetworkLocationSearch(
-                query = locationQuery,
-                hint = desktopString("urnetwork_search_hint"),
-                onQueryChange = { onLocationQueryChange(it.take(100)) },
-                modifier = Modifier.testTag("urnetwork-location-search"),
-            )
             when (services?.locationLoad) {
                 null, UrnetworkServiceLoad.LOADING -> Text("Загрузка регионов…")
                 UrnetworkServiceLoad.ERROR -> Text(
                     "Не удалось загрузить регионы.",
-                    color = MaterialTheme.colorScheme.error
+                    color = MaterialTheme.colorScheme.error,
                 )
                 UrnetworkServiceLoad.READY -> if (services.locations.isEmpty()) Text("Регионы не найдены.")
             }
-        } else {
-            Text(desktopString("urnetwork_location_connect_first"))
         }
         if (saveError) Text("Не удалось сохранить регион.", color = MaterialTheme.colorScheme.error)
     }
@@ -262,6 +297,7 @@ private fun UrnetworkLocationRow(
             onClick = { choose(location) },
             modifier = Modifier.testTag("urnetwork-location-" + location.id),
         )
+        HorizontalDivider(color = ru.ozero.app.ui.theme.OzeroPalette.Line)
         if (saveError) Text("Не удалось сохранить регион.", color = MaterialTheme.colorScheme.error)
     }
 }
@@ -274,7 +310,7 @@ private fun UrnetworkDesktopBalanceCard(services: UrnetworkDesktopServices?, con
             balance != null -> {
                 val total = (balance.used.toDouble() + balance.pending.toDouble() + balance.available.toDouble())
                     .coerceAtMost(Long.MAX_VALUE.toDouble()).toLong()
-                UrnetworkTrafficProgressBar(
+                UrnetworkBalanceDetails(
                     usedBytes = balance.used,
                     pendingBytes = balance.pending,
                     availableBytes = balance.available,
@@ -282,17 +318,12 @@ private fun UrnetworkDesktopBalanceCard(services: UrnetworkDesktopServices?, con
                     usedLabel = desktopString("urnetwork_balance_used"),
                     pendingLabel = desktopString("urnetwork_balance_pending"),
                     availableLabel = desktopString("urnetwork_balance_available"),
+                    dailyLabel = desktopString("urnetwork_daily_allocation"),
+                    usedValue = formatTrafficTotal(balance.used),
+                    pendingValue = formatTrafficTotal(balance.pending),
+                    availableValue = formatTrafficTotal(balance.available),
+                    dailyValue = formatTrafficTotal(balance.start),
                 )
-                UrnetworkBalanceRow(
-                    desktopString("urnetwork_balance_available"),
-                    formatTrafficTotal(balance.available),
-                    highlight = true,
-                )
-                UrnetworkBalanceRow(desktopString("urnetwork_balance_used"), formatTrafficTotal(balance.used))
-                if (balance.pending > 0L) {
-                    UrnetworkBalanceRow(desktopString("urnetwork_balance_pending"), formatTrafficTotal(balance.pending))
-                }
-                UrnetworkBalanceRow(desktopString("urnetwork_daily_allocation"), formatTrafficTotal(balance.start))
                 if (balance.stale) Text("Последние данные: обновление не удалось.")
             }
             services?.balanceLoad == UrnetworkServiceLoad.ERROR -> Text(

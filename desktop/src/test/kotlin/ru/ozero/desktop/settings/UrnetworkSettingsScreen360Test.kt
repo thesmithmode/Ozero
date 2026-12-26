@@ -1,0 +1,111 @@
+package ru.ozero.desktop.settings
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.OzeroDesktopTheme
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationChoice
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationItem
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopPerformanceSettings
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopServices
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopWindow
+import ru.ozero.desktop.engines.urnetwork.UrnetworkServiceLoad
+import ru.ozero.desktop.saveComparisonScreenshot
+
+@OptIn(ExperimentalTestApi::class)
+class UrnetworkSettingsScreen360Test {
+    @Test
+    fun `offline and ready screens stay usable at 360dp`() = runComposeUiTest {
+        var connected by mutableStateOf(false)
+        var query by mutableStateOf("")
+        var selection by mutableStateOf<UrnetworkDesktopLocationChoice?>(null)
+        var performance by mutableStateOf(UrnetworkDesktopPerformanceSettings())
+        val location = UrnetworkDesktopLocationChoice(
+            "11111111-1111-4111-8111-111111111111", "Germany", "country", "DE",
+        )
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(360.dp, 720.dp).testTag("ur_screen_360")) {
+                    UrnetworkDesktopSettingsScreen(
+                        termsAccepted = true,
+                        runtimeSupported = true,
+                        connection = UrnetworkDesktopConnection.Snapshot(
+                            if (connected) {
+                                UrnetworkDesktopConnection.State.VERIFIED
+                            } else {
+                                UrnetworkDesktopConnection.State.STOPPED
+                            },
+                            null,
+                        ),
+                        onAcceptTerms = { false },
+                        performance = performance,
+                        onPerformanceChange = {
+                            performance = it
+                            true
+                        },
+                        services = UrnetworkDesktopServices(
+                            selectedLocation = null,
+                            locations = listOf(UrnetworkDesktopLocationItem(location, 15)),
+                            locationLoad = UrnetworkServiceLoad.READY,
+                        ),
+                        selectedLocation = selection,
+                        locationQuery = query,
+                        onLocationQueryChange = { query = it },
+                        onLocationChange = {
+                            selection = it
+                            true
+                        },
+                    )
+                }
+            }
+        }
+        val viewport = onNodeWithTag("ur_screen_360").assertIsDisplayed()
+        assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().width)
+        assertEquals(720.dp, viewport.getUnclippedBoundsInRoot().height)
+        onNodeWithText(desktopString("urnetwork_balance_empty")).assertIsDisplayed()
+        onNodeWithText(desktopString("urnetwork_location_connect_first")).assertIsDisplayed()
+        saveComparisonScreenshot(viewport, "urnetwork-offline-360.png")
+        val scroll = onNodeWithTag("urnetwork_desktop_settings")
+        scroll.performScrollToNode(hasTestTag("urnetwork-mode-quality"))
+        onNodeWithTag("urnetwork-mode-quality")
+            .performScrollTo().assertIsDisplayed().performClick().assertIsSelected()
+        runOnIdle { assertEquals(UrnetworkDesktopWindow.QUALITY, performance.window) }
+        scroll.performScrollToNode(hasTestTag("urnetwork_check_ip"))
+        onNodeWithTag("urnetwork_check_ip").performScrollTo().assertIsDisplayed()
+        scroll.performScrollToNode(hasText(desktopString("urnetwork_balance_title")))
+        runOnIdle { connected = true }
+        waitForIdle()
+        saveComparisonScreenshot(viewport, "urnetwork-ready-360.png")
+        scroll.performScrollToNode(hasTestTag("urnetwork-location-search"))
+        onNodeWithTag("urnetwork-location-search").assertIsDisplayed().performTextInput("Germany")
+        runOnIdle { assertEquals("Germany", query) }
+        val locationTag = "urnetwork-location-${location.id}"
+        scroll.performScrollToNode(hasTestTag(locationTag))
+        onNodeWithTag(locationTag).assertIsDisplayed().performClick().assertIsSelected()
+        runOnIdle { assertEquals(location, selection) }
+        scroll.performScrollToNode(hasTestTag("urnetwork-location-auto"))
+        onNodeWithTag("urnetwork-location-auto").assertIsDisplayed().performClick().assertIsSelected()
+        runOnIdle { assertEquals(null, selection) }
+    }
+}

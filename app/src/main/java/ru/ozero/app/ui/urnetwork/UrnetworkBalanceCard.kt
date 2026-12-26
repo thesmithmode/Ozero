@@ -10,14 +10,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import kotlin.math.min
 import ru.ozero.app.R
-import ru.ozero.app.ui.theme.OzeroPalette
+import ru.ozero.app.ui.settings.engines.UrnetworkBalanceDetails
 import ru.ozero.app.ui.settings.engines.UrnetworkBalanceFrame
-import ru.ozero.app.ui.settings.engines.UrnetworkBalanceRow
-import ru.ozero.app.ui.settings.engines.UrnetworkTrafficProgressBar
+import ru.ozero.app.ui.theme.OzeroPalette
 import ru.ozero.app.ui.utils.formatBytes
 import ru.ozero.app.urnetwork.UrnetworkBalanceState
-import kotlin.math.min
 
 @Composable
 fun UrnetworkBalanceCard(
@@ -48,30 +47,19 @@ private fun BalanceDetails(state: UrnetworkBalanceState) {
     val displayStart = snapshot.startBalanceBytes.coerceAtLeast(0L)
     val available = state.availableBytes
     val total = snapshot.usedBytes + snapshot.pendingBytes + available
-    TrafficProgressBar(
+    UrnetworkBalanceDetails(
         usedBytes = snapshot.usedBytes,
         pendingBytes = snapshot.pendingBytes,
         availableBytes = available,
         totalBytes = total,
-    )
-    UrnetworkBalanceRow(
-        label = stringResource(R.string.urnetwork_balance_available),
-        value = formatBytes(available),
-        highlight = true,
-    )
-    UrnetworkBalanceRow(
-        label = stringResource(R.string.urnetwork_balance_used),
-        value = formatBytes(snapshot.usedBytes),
-    )
-    if (snapshot.pendingBytes > 0L) {
-        UrnetworkBalanceRow(
-            label = stringResource(R.string.urnetwork_balance_pending),
-            value = formatBytes(snapshot.pendingBytes),
-        )
-    }
-    UrnetworkBalanceRow(
-        label = stringResource(R.string.urnetwork_daily_allocation),
-        value = formatBytes(displayStart),
+        usedLabel = stringResource(R.string.urnetwork_balance_used),
+        pendingLabel = stringResource(R.string.urnetwork_balance_pending),
+        availableLabel = stringResource(R.string.urnetwork_balance_available),
+        dailyLabel = stringResource(R.string.urnetwork_daily_allocation),
+        usedValue = formatBytes(snapshot.usedBytes),
+        pendingValue = formatBytes(snapshot.pendingBytes),
+        availableValue = formatBytes(available),
+        dailyValue = formatBytes(displayStart),
     )
     if (state.meanReliabilityWeight > 0.0 || state.totalReferrals > 0L) {
         HorizontalDivider(color = OzeroPalette.Line)
@@ -92,24 +80,6 @@ private fun BalanceDetails(state: UrnetworkBalanceState) {
             )
         }
     }
-}
-
-@Composable
-private fun TrafficProgressBar(
-    usedBytes: Long,
-    pendingBytes: Long,
-    availableBytes: Long,
-    totalBytes: Long,
-) {
-    UrnetworkTrafficProgressBar(
-        usedBytes = usedBytes,
-        pendingBytes = pendingBytes,
-        availableBytes = availableBytes,
-        totalBytes = totalBytes,
-        usedLabel = stringResource(R.string.urnetwork_balance_used),
-        pendingLabel = stringResource(R.string.urnetwork_balance_pending),
-        availableLabel = stringResource(R.string.urnetwork_balance_available),
-    )
 }
 
 @Composable

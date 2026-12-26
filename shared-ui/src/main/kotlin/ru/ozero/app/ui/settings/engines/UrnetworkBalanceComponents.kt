@@ -103,3 +103,37 @@ fun UrnetworkBalanceRow(label: String, value: String, highlight: Boolean = false
         )
     }
 }
+
+/** The common Android balance rows; each platform supplies its own values and formatting. */
+@Suppress("LongParameterList")
+@Composable
+fun UrnetworkBalanceDetails(
+    usedBytes: Long,
+    pendingBytes: Long,
+    availableBytes: Long,
+    totalBytes: Long,
+    usedLabel: String,
+    pendingLabel: String,
+    availableLabel: String,
+    dailyLabel: String,
+    usedValue: String,
+    pendingValue: String,
+    availableValue: String,
+    dailyValue: String,
+) {
+    UrnetworkTrafficProgressBar(
+        usedBytes = usedBytes,
+        pendingBytes = pendingBytes,
+        availableBytes = availableBytes,
+        totalBytes = totalBytes,
+        usedLabel = usedLabel,
+        pendingLabel = pendingLabel,
+        availableLabel = availableLabel,
+    )
+    UrnetworkBalanceRow(availableLabel, availableValue, highlight = true)
+    UrnetworkBalanceRow(usedLabel, usedValue)
+    if (pendingBytes > 0L) {
+        UrnetworkBalanceRow(pendingLabel, pendingValue)
+    }
+    UrnetworkBalanceRow(dailyLabel, dailyValue)
+}

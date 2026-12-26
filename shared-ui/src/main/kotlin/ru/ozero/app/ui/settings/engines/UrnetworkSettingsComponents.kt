@@ -1,5 +1,6 @@
 package ru.ozero.app.ui.settings.engines
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,11 +10,14 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -173,4 +177,57 @@ fun UrnetworkLocationSearch(
         },
         singleLine = true,
     )
+}
+
+/** The Android settings card, shared without changing either platform's actions. */
+@Composable
+fun UrnetworkSettingsFrame(content: @Composable () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        colors = CardDefaults.cardColors(containerColor = OzeroPalette.Bg1),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) { content() }
+    }
+}
+
+@Composable
+fun UrnetworkSectionDivider() {
+    HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = OzeroPalette.Line)
+}
+
+@Composable
+fun UrnetworkCheckIpRow(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = OzeroPalette.Text)
+        Text("›", style = MaterialTheme.typography.bodyLarge, color = OzeroPalette.Text3)
+    }
+}
+
+@Composable
+fun UrnetworkLocationTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmall,
+        color = OzeroPalette.Text2,
+        modifier = Modifier.padding(top = 20.dp, bottom = 4.dp),
+    )
+}
+
+@Composable
+fun UrnetworkConnectFirstCard(message: String) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = OzeroPalette.Bg1),
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = OzeroPalette.Text2,
+            modifier = Modifier.padding(16.dp),
+        )
+    }
 }

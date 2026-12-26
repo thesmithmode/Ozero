@@ -2,6 +2,7 @@ package ru.ozero.app.ui.settings.engines
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Card
@@ -42,8 +42,8 @@ import ru.ozero.app.ui.theme.OzeroPalette
 import ru.ozero.app.ui.urnetwork.UrnetworkBalanceCard
 import ru.ozero.app.ui.utils.formatBytes
 import ru.ozero.app.urnetwork.UrnetworkBalanceState
-import ru.ozero.engineurnetwork.UrnetworkSdkBridge
 import ru.ozero.engineurnetwork.UrnetworkProvideNetworkMode
+import ru.ozero.engineurnetwork.UrnetworkSdkBridge
 import ru.ozero.engineurnetwork.UrnetworkWindowType
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -98,17 +98,7 @@ fun UrnetworkEngineSettingsScreen(
                         InsufficientBalanceBanner()
                     }
                     UrnetworkBalanceCard(state = balanceState)
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = OzeroPalette.Bg1),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.urnetwork_location_connect_first),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = OzeroPalette.Text2,
-                            modifier = Modifier.padding(16.dp),
-                        )
-                    }
+                    UrnetworkConnectFirstCard(stringResource(R.string.urnetwork_location_connect_first))
                     SettingsCard(
                         windowType = windowType,
                         fixedIp = fixedIp,
@@ -214,12 +204,7 @@ private fun LocationListContent(
                     onSelectProvideNetworkMode = onSelectProvideNetworkMode,
                     onOpenSharedTraffic = onOpenSharedTraffic,
                 )
-                Text(
-                    text = stringResource(R.string.urnetwork_location_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = OzeroPalette.Text2,
-                    modifier = Modifier.padding(top = 20.dp, bottom = 4.dp),
-                )
+                UrnetworkLocationTitle(stringResource(R.string.urnetwork_location_title))
                 UrnetworkLocationSearch(
                     query = searchQuery,
                     hint = stringResource(R.string.urnetwork_search_hint),
@@ -351,33 +336,26 @@ private fun SettingsCard(
     onSelectProvideNetworkMode: (UrnetworkProvideNetworkMode) -> Unit,
     onOpenSharedTraffic: () -> Unit,
 ) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp),
-        colors = CardDefaults.cardColors(containerColor = OzeroPalette.Bg1),
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            ProvideSection(
-                provideNetworkMode = provideNetworkMode,
-                onSelectProvideNetworkMode = onSelectProvideNetworkMode,
-            )
-            SharedTrafficSection(
-                sharedTrafficBytes = sharedTrafficBytes,
-                onClick = onOpenSharedTraffic,
-            )
-            SectionDivider()
-            ModeSection(
-                selected = windowType,
-                fixedIp = fixedIp,
-                allowDirect = allowDirect,
-                onSelect = onSelectWindowType,
-                onToggleFixedIp = onToggleFixedIp,
-                onToggleAllowDirect = onToggleAllowDirect,
-            )
-            SectionDivider()
-            CheckIpRow()
-        }
+    UrnetworkSettingsFrame {
+        ProvideSection(
+            provideNetworkMode = provideNetworkMode,
+            onSelectProvideNetworkMode = onSelectProvideNetworkMode,
+        )
+        SharedTrafficSection(
+            sharedTrafficBytes = sharedTrafficBytes,
+            onClick = onOpenSharedTraffic,
+        )
+        UrnetworkSectionDivider()
+        ModeSection(
+            selected = windowType,
+            fixedIp = fixedIp,
+            allowDirect = allowDirect,
+            onSelect = onSelectWindowType,
+            onToggleFixedIp = onToggleFixedIp,
+            onToggleAllowDirect = onToggleAllowDirect,
+        )
+        UrnetworkSectionDivider()
+        CheckIpRow()
     }
 }
 
@@ -391,15 +369,7 @@ private fun ProvideSection(
         selected = provideNetworkMode,
         onSelect = onSelectProvideNetworkMode,
     )
-    SectionDivider()
-}
-
-@Composable
-private fun SectionDivider() {
-    HorizontalDivider(
-        modifier = Modifier.padding(vertical = 12.dp),
-        color = OzeroPalette.Line,
-    )
+    UrnetworkSectionDivider()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -469,21 +439,10 @@ private fun ModeSection(
 @Composable
 private fun CheckIpRow() {
     val uriHandler = LocalUriHandler.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { runCatching { uriHandler.openUri("https://ur.io/ip") } }
-            .padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = stringResource(R.string.urnetwork_check_ip),
-            style = MaterialTheme.typography.bodyMedium,
-            color = OzeroPalette.Text,
-        )
-        Text(text = "›", style = MaterialTheme.typography.bodyLarge, color = OzeroPalette.Text3)
-    }
+    UrnetworkCheckIpRow(
+        label = stringResource(R.string.urnetwork_check_ip),
+        onClick = { runCatching { uriHandler.openUri("https://ur.io/ip") } },
+    )
 }
 
 @Composable

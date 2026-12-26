@@ -1,0 +1,101 @@
+package ru.ozero.app.ui
+
+import android.app.Application
+import android.view.View
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import ru.ozero.app.R
+import ru.ozero.app.ui.settings.engines.UrnetworkEngineSettingsScreen
+import ru.ozero.app.ui.settings.engines.UrnetworkEngineSettingsViewModel
+import ru.ozero.app.ui.settings.engines.UrnetworkLocationsViewModel
+import ru.ozero.app.ui.settings.engines.UrnetworkSettingsUiState
+import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.app.urnetwork.UrnetworkBalanceState
+import ru.ozero.engineurnetwork.UrnetworkProvideNetworkMode
+import ru.ozero.engineurnetwork.UrnetworkWindowType
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w360dp-h800dp-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class UrnetworkSettingsScreen360Test {
+    @get:Rule val rule = createComposeRule()
+
+    @Test
+    fun notConnectedAndReadyShowRealScreensAt360Dp() {
+        val settings = mockk<UrnetworkEngineSettingsViewModel>(relaxed = true)
+        every { settings.insufficientBalance } returns MutableStateFlow(false)
+        every { settings.windowType } returns MutableStateFlow(UrnetworkWindowType.AUTO)
+        every { settings.fixedIpSize } returns MutableStateFlow(false)
+        every { settings.allowDirect } returns MutableStateFlow(true)
+        every { settings.provideNetworkMode } returns MutableStateFlow(UrnetworkProvideNetworkMode.WIFI)
+        every { settings.balanceState } returns MutableStateFlow(UrnetworkBalanceState.INITIAL)
+        every { settings.sharedTrafficBytes } returns MutableStateFlow(0L)
+        val state = MutableStateFlow<UrnetworkSettingsUiState>(UrnetworkSettingsUiState.NotConnected)
+        val query = MutableStateFlow("")
+        val locations = mockk<UrnetworkLocationsViewModel>(relaxed = true)
+        every { locations.uiState } returns state
+        every { locations.searchQuery } returns query
+        every { locations.setSearchQuery(any()) } answers { query.value = firstArg() }
+        lateinit var view: View
+        rule.setContent {
+            view = LocalView.current
+            OzeroTheme {
+                Box(Modifier.size(360.dp, 720.dp).testTag("ur_screen_360")) {
+                    UrnetworkEngineSettingsScreen({}, {}, settings, locations)
+                }
+            }
+        }
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val viewport = rule.onNodeWithTag("ur_screen_360").assertIsDisplayed()
+        assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().width)
+        assertEquals(720.dp, viewport.getUnclippedBoundsInRoot().height)
+        rule.onNodeWithText(app.getString(R.string.urnetwork_balance_empty)).assertIsDisplayed()
+        rule.onNodeWithText(app.getString(R.string.urnetwork_location_connect_first)).assertIsDisplayed()
+        val offlineBounds = viewport.fetchSemanticsNode().boundsInRoot
+        rule.runOnIdle {
+            saveComparisonScreenshot(view, offlineBounds, "urnetwork-offline-360.png")
+            state.value = UrnetworkSettingsUiState.Ready(
+                emptyList(), emptyList(), emptyList(), emptyList(), selectedLocation = null, providePaused = false,
+            )
+        }
+        rule.waitForIdle()
+        val readyBounds = viewport.fetchSemanticsNode().boundsInRoot
+        rule.runOnIdle { saveComparisonScreenshot(view, readyBounds, "urnetwork-ready-360.png") }
+        val scroll = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+        scroll.performScrollToNode(hasSetTextAction())
+        rule.onNode(hasSetTextAction()).performTextReplacement("Berlin")
+        rule.runOnIdle { assertEquals("Berlin", query.value) }
+        rule.onNode(hasSetTextAction()).performTextReplacement("")
+        val auto = app.getString(R.string.urnetwork_location_best_available)
+        rule.onNodeWithText(auto).assertIsSelected().performClick()
+        verify(exactly = 1) { locations.selectLocation(null) }
+    }
+}
