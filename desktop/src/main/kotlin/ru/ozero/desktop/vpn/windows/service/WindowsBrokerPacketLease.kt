@@ -28,13 +28,13 @@ internal class WindowsBrokerPacketLease(
 
     @Synchronized
     fun borrow(): WindowsBrokerPipe {
-        check(!closing && !closed) { "Windows packet lease is closing" }
+        check(!closing && !closed && !stopUnknown) { "Windows packet lease is unavailable" }
         return shared.acquire()
     }
 
     @Synchronized
     fun attachData(resource: AutoCloseable) {
-        check(!closing && !closed && data == null) { "Windows packet data channel is already owned" }
+        check(!closing && !closed && !stopUnknown && data == null) { "Windows packet data channel is unavailable" }
         data = resource
     }
 
@@ -45,7 +45,7 @@ internal class WindowsBrokerPacketLease(
 
     @Synchronized
     fun healthCheck(timeoutMillis: Long = 5_000) {
-        check(!closing && !closed) { "Windows packet lease is closing" }
+        check(!closing && !closed && !stopUnknown) { "Windows packet lease is unavailable" }
         require(timeoutMillis in 1..5_000) { "Windows packet health timeout is invalid" }
         try {
             val pipe = connection
@@ -78,6 +78,7 @@ internal class WindowsBrokerPacketLease(
 
     @Synchronized
     fun start(kind: WindowsPacketTunnelKind) {
+        check(!closing && !closed && !stopUnknown) { "Windows packet lease is unavailable" }
         try {
             connection.exchange(WindowsNetworkBrokerProtocol.Request.StartPacket(UUID.randomUUID(), leaseId, kind))
         } catch (failure: Throwable) {

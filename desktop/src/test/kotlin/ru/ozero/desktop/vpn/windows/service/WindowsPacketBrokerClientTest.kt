@@ -184,6 +184,10 @@ class WindowsPacketBrokerClientTest {
             assertTrue(failure.cause is TimeoutException)
             assertTrue(original.cancels >= 1)
             assertEquals(1, original.closes)
+            assertThrows(IllegalStateException::class.java) { lease.healthCheck(2_000) }
+            assertThrows(IllegalStateException::class.java) { lease.borrow() }
+            assertThrows(IllegalStateException::class.java) { client.activate(plan()) }
+            assertEquals(1, original.healthRequests)
             packet.lease.close()
             assertEquals(1, recovery.closes)
             assertEquals(1, events.count { it == "stop-packet" })
@@ -238,6 +242,7 @@ class WindowsPacketBrokerClientTest {
         val release = CountDownLatch(1)
         var cancels = 0
         var closes = 0
+        var healthRequests = 0
 
         override fun exchange(request: WindowsNetworkBrokerProtocol.Request) = exchange(request) {}
 
@@ -246,6 +251,7 @@ class WindowsPacketBrokerClientTest {
             onStage: (String) -> Unit,
         ): WindowsNetworkBrokerProtocol.Response {
             if (request is WindowsNetworkBrokerProtocol.Request.Health) {
+                healthRequests++
                 entered.countDown()
                 check(release.await(5, TimeUnit.SECONDS))
                 error("health cancelled")
