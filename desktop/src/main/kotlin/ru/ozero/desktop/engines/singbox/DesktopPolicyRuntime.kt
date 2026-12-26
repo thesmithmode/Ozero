@@ -269,15 +269,13 @@ internal class DesktopPolicyRuntime(
         dnsServerAddress: String = SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS,
         handoverIdentity: LinuxRouteHandoverIdentity? = null,
         onCancelledCleanup: () -> Unit = {},
-    ): CompletableFuture<DesktopProxyConnection.StartOutcome> {
-        return connectPolicyWithOutcome(
-            engine, configJson, upstreamHosts, routingEngineId, additionalTargetFactories,
-        ) { targets, factories ->
-            startTargets(
-                targets, bypassLan, factories, routingEngineId, consentHandover,
-                ipv6Enabled, dnsServerAddress, handoverIdentity, onCancelledCleanup,
-            )
-        }
+    ): CompletableFuture<DesktopProxyConnection.StartOutcome> = connectPolicyWithOutcome(
+        engine, configJson, upstreamHosts, routingEngineId, additionalTargetFactories,
+    ) { targets, factories ->
+        startTargets(
+            targets, bypassLan, factories, routingEngineId, consentHandover,
+            ipv6Enabled, dnsServerAddress, handoverIdentity, onCancelledCleanup,
+        )
     }
 
     fun startTargets(
