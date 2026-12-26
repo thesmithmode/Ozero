@@ -27,7 +27,7 @@ class LinuxHelperBrokerConcurrentLifecycleTest {
             override fun optString(key: String): String {
                 // The facade has selected a broker, but the client has yet to register this lease.
                 cancelRequested.set(true)
-                assertFalse(LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("warp")))
+                assertFalse(LinuxHelperSessionBroker.cancelPendingStartAsync(cancelRequested))
                 return super.optString(key)
             }
         }.put("mode", "warp")

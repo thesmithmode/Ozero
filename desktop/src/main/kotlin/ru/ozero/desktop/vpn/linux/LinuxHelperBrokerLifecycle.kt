@@ -178,6 +178,9 @@ internal object LinuxHelperSessionBroker {
     fun cancelPendingStartsAsync(modes: Set<String>, timeoutMillis: Long = 120_000): Boolean =
         client?.cancelPendingStartsAsync(modes, timeoutMillis) ?: false
 
+    fun cancelPendingStartAsync(owner: AtomicBoolean, timeoutMillis: Long = 120_000): Boolean =
+        client?.cancelPendingStartAsync(owner, timeoutMillis) ?: false
+
     internal fun installClientForPackageSmoke(smokeClient: LinuxHelperSessionBrokerClient): AutoCloseable {
         packageSmokePermit.acquireUninterruptibly()
         try {

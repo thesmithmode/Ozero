@@ -39,6 +39,9 @@ class DesktopWarpConnection internal constructor(
     private val linuxScopedConnectorFactory: ((String, String) -> WarpTargetSocketConnector)? = null,
     private val linuxWarpSessionProviderFactory: (AtomicBoolean) -> LinuxWarpSessionStarting =
         ::LinuxWarpSessionProvider,
+    private val cancelLinuxStart: (AtomicBoolean) -> Unit = {
+        LinuxHelperSessionBroker.cancelPendingStartAsync(it)
+    },
     private val windowsWarpSessionStarter:
     ((String, Boolean, Boolean, (String) -> Unit) -> WindowsNetworkBrokerClient.WindowsWarpBrokerSession)? = null,
     private val standaloneConsentObserver: ((Boolean) -> Unit)? = null,
@@ -118,7 +121,7 @@ class DesktopWarpConnection internal constructor(
     @Volatile
     private var operation: Operation? = null
 
-    private val cancelConnectRequested = AtomicBoolean()
+    private var cancelConnectRequested: AtomicBoolean? = null
 
     private var connectPublicationStarted = false
 
@@ -415,7 +418,8 @@ class DesktopWarpConnection internal constructor(
             }
             val startupResult = CompletableFuture<StartupAttemptResult>()
             operation = Operation.CONNECT
-            cancelConnectRequested.set(false)
+            val cancellation = AtomicBoolean()
+            cancelConnectRequested = cancellation
             connectPublicationStarted = false
             state = State.STARTING
             errorMessage = null
@@ -433,15 +437,15 @@ class DesktopWarpConnection internal constructor(
                 try {
                     val startupOutcome = startOutcome(
                         profile, bypassLan, egressOnly, consentHandover, ipv6Enabled, policyGroupId,
-                        handoverIdentity,
+                        handoverIdentity, cancellation,
                     )
                     val shouldCancelPublication = synchronized(lock) {
                         val currentAttempt = ownsConnect(sessionGeneration) &&
                             !connectPublicationStarted
-                        if (currentAttempt && !cancelConnectRequested.get()) {
+                        if (currentAttempt && !cancellation.get()) {
                             connectPublicationStarted = true
                         }
-                        currentAttempt && cancelConnectRequested.get()
+                        currentAttempt && cancellation.get()
                     }
                     result = if (shouldCancelPublication) {
                         cancelPublication(sessionGeneration, startupOutcome, result)
@@ -454,7 +458,7 @@ class DesktopWarpConnection internal constructor(
                     synchronized(lock) {
                         if (ownsConnect(sessionGeneration)) {
                             operation = null
-                            cancelConnectRequested.set(false)
+                            cancelConnectRequested = null
                             connectPublicationStarted = false
                             publishSnapshot()
                         }
@@ -511,6 +515,7 @@ class DesktopWarpConnection internal constructor(
         ipv6Enabled: Boolean,
         policyGroupId: String?,
         handoverIdentity: LinuxRouteHandoverIdentity?,
+        cancellation: AtomicBoolean,
     ): StartupOutcome = if (egressOnly) {
         egressStartupOutcomeProvider?.invoke(profile, consentHandover)
             ?: startPlatformSession(
@@ -521,6 +526,7 @@ class DesktopWarpConnection internal constructor(
                 ipv6Enabled = ipv6Enabled,
                 policyGroupId = policyGroupId,
                 handoverIdentity = handoverIdentity,
+                cancellation = cancellation,
             )
     } else {
         standaloneConsentObserver?.invoke(consentHandover)
@@ -530,6 +536,7 @@ class DesktopWarpConnection internal constructor(
                 bypassLan,
                 consentHandover = consentHandover,
                 ipv6Enabled = ipv6Enabled,
+                cancellation = cancellation,
             )
         startupOutcomeDecorator?.invoke(profile, bypassLan, outcome) ?: outcome
     }
@@ -665,15 +672,14 @@ class DesktopWarpConnection internal constructor(
     }
 
     fun cancelConnect(): Boolean {
-        val accepted = synchronized(lock) {
+        val cancellation = synchronized(lock) {
             if (operation != Operation.CONNECT || state != State.STARTING || connectPublicationStarted) {
-                return@synchronized false
+                return@synchronized null
             }
-            cancelConnectRequested.set(true)
-            true
+            cancelConnectRequested?.also { it.set(true) }
         }
-        if (accepted) LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("warp", "routes"))
-        return accepted
+        if (cancellation != null) cancelLinuxStart(cancellation)
+        return cancellation != null
     }
 
     private fun startPlatformSession(
@@ -684,6 +690,7 @@ class DesktopWarpConnection internal constructor(
         ipv6Enabled: Boolean = true,
         policyGroupId: String? = null,
         handoverIdentity: LinuxRouteHandoverIdentity? = null,
+        cancellation: AtomicBoolean,
     ): StartupOutcome {
         var linuxProvider: LinuxWarpSessionStarting? = null
         return try {
@@ -699,9 +706,9 @@ class DesktopWarpConnection internal constructor(
             val runtimeProfile = ru.ozero.enginewarp.WarpIniBuilder.build(resolved.config)
             reportWindowsStartupStage("runtime-config-built")
             val active = when (platform) {
-                HostPlatform.LINUX -> linuxWarpSessionProviderFactory(cancelConnectRequested).also {
+                HostPlatform.LINUX -> linuxWarpSessionProviderFactory(cancellation).also {
                     // A stop during endpoint resolution has no pending broker lease to cancel yet.
-                    if (cancelConnectRequested.get()) {
+                    if (cancellation.get()) {
                         return StartupOutcome.Failed(CancellationException("Linux WARP startup was cancelled"))
                     }
                     linuxProvider = it
@@ -801,10 +808,14 @@ class DesktopWarpConnection internal constructor(
     }
 
     fun stopAndClose(): Boolean {
+        var cancellation: AtomicBoolean? = null
         val stopTask = synchronized(lock) {
             closeTask?.let { return@synchronized it }
             if (closed) return true
             closed = true
+            if (operation == Operation.CONNECT && state == State.STARTING && !connectPublicationStarted) {
+                cancellation = cancelConnectRequested?.also { it.set(true) }
+            }
             if (operation == null &&
                 state == State.STOPPED &&
                 !hasSessionResources()
@@ -847,6 +858,7 @@ class DesktopWarpConnection internal constructor(
                 }
             }.also { closeTask = it }
         }
+        cancellation?.let(cancelLinuxStart)
         if (stopTask == null) {
             executor.shutdown()
             trafficExecutor.shutdownNow()

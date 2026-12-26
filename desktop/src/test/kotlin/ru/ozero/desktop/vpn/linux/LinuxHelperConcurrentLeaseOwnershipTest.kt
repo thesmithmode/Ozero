@@ -2,9 +2,11 @@ package ru.ozero.desktop.vpn.linux
 
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -19,6 +21,98 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
 
 @Timeout(15)
 class LinuxHelperConcurrentLeaseOwnershipTest {
+    @Test
+    fun `owner cancellation stops only its sent warp lease`() {
+        val firstId = UUID.randomUUID().toString()
+        val secondId = UUID.randomUUID().toString()
+        val firstToken = AtomicBoolean()
+        val secondToken = AtomicBoolean()
+        val firstRequest = CompletableFuture<String>()
+        val firstStopped = CountDownLatch(1)
+        val process = FakeBrokerProcess(responseOverride = { request ->
+            val id = request.getString("requestId")
+            if (request.getString("operation") == "start" && request.getString("leaseId") == firstId) {
+                firstRequest.complete(id)
+                JSONObject().put("requestId", UUID.randomUUID().toString()).put("ok", true)
+                    .put("result", JSONObject())
+            } else {
+                JSONObject().put("requestId", id).put("ok", true)
+                    .put("result", JSONObject().put("ready", "READY"))
+            }
+        })
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = { process }, expectedUid = { 1000L },
+            onLeaseStopped = { if (it == firstId) firstStopped.countDown() },
+        )
+        val first = FutureTask {
+            client.startCancellable(firstId, JSONObject().put("mode", "warp"), 5_000, firstToken) {}
+        }
+        val thread = Thread(first).apply { isDaemon = true; start() }
+        try {
+            val requestId = firstRequest.get(2, TimeUnit.SECONDS)
+            val retained = client.startCancellable(
+                secondId, JSONObject().put("mode", "warp"), 2_000, secondToken,
+            ) {}
+            firstToken.set(true)
+            assertTrue(client.cancelPendingStartAsync(firstToken, 2_000))
+            assertTrue(firstStopped.await(2, TimeUnit.SECONDS))
+            process.send(JSONObject().put("requestId", requestId).put("ok", false)
+                .put("error", "Start cancelled"))
+            assertThrows(ExecutionException::class.java) { first.get(2, TimeUnit.SECONDS) }
+            assertFalse(retained.exitSignal.isDone)
+            assertFalse(client.cancelPendingStartAsync(firstToken, 2_000))
+            retained.close()
+            assertEquals(
+                listOf("start" to firstId, "start" to secondId, "stop" to firstId, "stop" to secondId),
+                requests(process).map { it.getString("operation") to it.getString("leaseId") },
+            )
+        } finally {
+            thread.join(2_000)
+            client.close()
+        }
+    }
+
+    @Test
+    fun `owner cancellation isolates two preparing warp leases and cannot affect a later owner`() {
+        val preparing = CountDownLatch(2)
+        val release = CountDownLatch(1)
+        val firstToken = AtomicBoolean()
+        val secondToken = AtomicBoolean()
+        val firstId = UUID.randomUUID().toString()
+        val secondId = UUID.randomUUID().toString()
+        val process = FakeBrokerProcess()
+        val client = LinuxHelperSessionBrokerClient(launchBroker = { process }, expectedUid = { 1000L })
+        fun payload() = object : JSONObject() {
+            init { put("mode", "warp") }
+            override fun toString(): String {
+                preparing.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                return super.toString()
+            }
+        }
+        val first = FutureTask { client.startCancellable(firstId, payload(), 2_000, firstToken) {} }
+        val second = FutureTask { client.startCancellable(secondId, payload(), 2_000, secondToken) {} }
+        val threads = listOf(first, second).map { task -> Thread(task).apply { isDaemon = true; start() } }
+        try {
+            assertTrue(preparing.await(2, TimeUnit.SECONDS))
+            firstToken.set(true)
+            assertTrue(client.cancelPendingStartAsync(firstToken, 2_000))
+            assertFalse(client.cancelPendingStartAsync(firstToken, 2_000))
+            release.countDown()
+            val failure = assertThrows(ExecutionException::class.java) { first.get(2, TimeUnit.SECONDS) }
+            assertTrue((failure.cause as LinuxHelperBrokerException).helperDidNotRun)
+            val retained = second.get(2, TimeUnit.SECONDS)
+            assertFalse(retained.exitSignal.isDone)
+            assertFalse(client.cancelPendingStartAsync(firstToken, 2_000))
+            retained.close()
+            assertEquals(listOf(secondId, secondId), requests(process).map { it.getString("leaseId") })
+        } finally {
+            release.countDown()
+            threads.forEach { it.join(2_000) }
+            client.close()
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
     fun `cancelled start cannot prompt for authorization on behalf of another unsubmitted start`(

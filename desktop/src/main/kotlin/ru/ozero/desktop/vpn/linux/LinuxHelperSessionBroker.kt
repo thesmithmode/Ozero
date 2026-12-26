@@ -40,7 +40,7 @@ internal class LinuxHelperSessionBrokerClient(
     private val requestNanoTime: () -> Long = System::nanoTime,
     private val onBrokerFailure: ((Boolean) -> Unit)? = null,
 ) : AutoCloseable {
-    private class LeaseState(val mode: String) {
+    private class LeaseState(val mode: String, val cancelRequested: AtomicBoolean? = null) {
         val exitSignal = CompletableFuture<Int>()
         var stopFuture: CompletableFuture<Unit>? = null
         var stopped = false
@@ -141,7 +141,7 @@ internal class LinuxHelperSessionBrokerClient(
     ): LinuxHelperSessionLease {
         validateLinuxHelperLeaseId(leaseId)
         require(timeoutMillis > 0)
-        val leaseState = LeaseState(payload.optString("mode"))
+        val leaseState = LeaseState(payload.optString("mode"), cancelRequested)
         synchronized(stateLock) {
             // A cancellation before registration sees no lease. Later cancellations use the
             // same lock in markPendingStartsCancelled and will see the registered start.
@@ -352,6 +352,19 @@ internal class LinuxHelperSessionBrokerClient(
 
     fun cancelPendingStartsAsync(modes: Set<String>, timeoutMillis: Long = defaultRequestTimeoutMillis): Boolean {
         val cancellation = markPendingStartsCancelled(modes, timeoutMillis)
+        return finishPendingStartCancellationAsync(cancellation, timeoutMillis)
+    }
+
+    fun cancelPendingStartAsync(owner: AtomicBoolean, timeoutMillis: Long = defaultRequestTimeoutMillis): Boolean {
+        require(timeoutMillis > 0)
+        val cancellation = markPendingStartsCancelled(timeoutMillis) { it.cancelRequested === owner }
+        return finishPendingStartCancellationAsync(cancellation, timeoutMillis)
+    }
+
+    private fun finishPendingStartCancellationAsync(
+        cancellation: PendingStartCancellation,
+        timeoutMillis: Long,
+    ): Boolean {
         if (!cancellation.accepted) return false
         if (cancellation.startupFailure == null && cancellation.leasesToStop.isEmpty()) return true
         Thread(
@@ -366,11 +379,18 @@ internal class LinuxHelperSessionBrokerClient(
 
     private fun markPendingStartsCancelled(modes: Set<String>, timeoutMillis: Long): PendingStartCancellation {
         require(modes.isNotEmpty())
+        return markPendingStartsCancelled(timeoutMillis) { it.mode in modes }
+    }
+
+    private fun markPendingStartsCancelled(
+        timeoutMillis: Long,
+        matches: (LeaseState) -> Boolean,
+    ): PendingStartCancellation {
         require(timeoutMillis > 0)
         var signalsToComplete: List<LeaseState> = emptyList()
         val cancellation = synchronized(stateLock) {
             val candidates = leases.entries.filter { (_, state) ->
-                state.startPending && state.mode in modes && !state.stopped && state.cancellationFailure == null
+                state.startPending && matches(state) && !state.stopped && state.cancellationFailure == null
             }
             if (candidates.isEmpty()) return PendingStartCancellation()
 

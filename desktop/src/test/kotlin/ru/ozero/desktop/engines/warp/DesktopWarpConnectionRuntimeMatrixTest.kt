@@ -2,6 +2,7 @@ package ru.ozero.desktop.engines.warp
 
 import java.io.IOException
 import java.net.InetSocketAddress
+import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -21,8 +22,59 @@ import org.junit.jupiter.api.condition.OS
 import ru.ozero.desktop.vpn.linux.LinuxHelperReady
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
+import ru.ozero.desktop.vpn.linux.LinuxWarpSessionStarting
+import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class DesktopWarpConnectionRuntimeMatrixTest {
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `close cancels an unfinished start before waiting and releases its unpublished lease`() {
+        val entered = CountDownLatch(1)
+        val cancelled = CountDownLatch(1)
+        val closes = AtomicInteger()
+        val sawCancellation = AtomicBoolean()
+        val lease = LinuxHelperSessionLease(
+            "12345678-1234-4234-8234-123456789abc",
+            LinuxHelperReady(ready = "READY"),
+            CompletableFuture(),
+        ) { closes.incrementAndGet() }
+        val connection = DesktopWarpConnection(
+            linuxWarpSessionProviderFactory = { token ->
+                object : LinuxWarpSessionStarting {
+                    override fun takePendingCleanupSession(): AutoCloseable? = null
+                    override fun start(configIni: String, routePlan: RoutePlan, dnsServers: List<String>):
+                        LinuxWarpSessionProvider.LinuxWarpSession {
+                        entered.countDown()
+                        check(cancelled.await(3, TimeUnit.SECONDS))
+                        sawCancellation.set(token.get())
+                        return LinuxWarpSessionProvider.LinuxWarpSession(lease)
+                    }
+                }
+            },
+            cancelLinuxStart = { cancelled.countDown() },
+        )
+        val stop = CompletableFuture<Boolean>()
+        var caller: Thread? = null
+        try {
+            val attempt = connection.connect(profile(), "Closing")
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            caller = Thread { stop.complete(connection.stopAndClose()) }.apply { isDaemon = true; start() }
+            assertEquals(DesktopWarpConnection.StartupAttemptResult.Cancelled, attempt.get(3, TimeUnit.SECONDS))
+            assertTrue(stop.get(3, TimeUnit.SECONDS))
+            assertTrue(sawCancellation.get())
+            assertEquals(1, closes.get())
+            assertEquals(DesktopWarpConnection.State.STOPPED, connection.snapshot().state)
+            assertFalse(connection.snapshot().sessionPresent)
+            assertNull(connection.egressTarget())
+            assertTrue(connection.stopAndClose())
+            assertEquals(1, closes.get())
+        } finally {
+            cancelled.countDown()
+            caller?.join(3_000)
+            connection.stopAndClose()
+        }
+    }
+
     @Test
     fun `concurrent close waits for the same cleanup`() {
         val entered = CountDownLatch(1)
@@ -475,7 +527,7 @@ class DesktopWarpConnectionRuntimeMatrixTest {
         val parsed = DesktopWarpProfile.parse(
             """
             [Interface]
-            PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+            PrivateKey = ${Base64.getEncoder().encodeToString(ByteArray(32) { 1 })}
             Address = 10.64.0.2/32, fd00::2/128
             DNS = 1.1.1.1
             MTU = 1280

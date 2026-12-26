@@ -1,11 +1,14 @@
 package ru.ozero.desktop.engines.warp
 
 import java.io.IOException
+import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -24,9 +27,11 @@ class DesktopWarpPlatformStartupMatrixTest {
         val originalArch = System.getProperty("os.arch")
         var starts = 0
         val cancellations = mutableListOf<Boolean>()
+        val tokens = mutableListOf<AtomicBoolean>()
         lateinit var connection: DesktopWarpConnection
         connection = DesktopWarpConnection(
             linuxWarpSessionProviderFactory = { cancelRequested ->
+                tokens += cancelRequested
                 if (cancellations.isEmpty()) check(connection.cancelConnect())
                 cancellations += cancelRequested.get()
                 object : LinuxWarpSessionStarting {
@@ -48,6 +53,7 @@ class DesktopWarpPlatformStartupMatrixTest {
             val retry = connection.connectEgressOnly(profile(), "Retry")
             assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, retry.get(2, TimeUnit.SECONDS))
             assertEquals(listOf(true, false), cancellations)
+            assertNotSame(tokens[0], tokens[1])
             assertEquals(1, starts)
         } finally {
             restoreProperty("os.name", originalOs)
@@ -478,7 +484,7 @@ class DesktopWarpPlatformStartupMatrixTest {
         val parsed = DesktopWarpProfile.parse(
             """
             [Interface]
-            PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+            PrivateKey = ${Base64.getEncoder().encodeToString(ByteArray(32) { 1 })}
             Address = 10.64.0.2/32, fd00::2/128
             DNS = 1.1.1.1
             MTU = 1280
