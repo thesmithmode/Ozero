@@ -64,6 +64,13 @@ class UrnetworkFixtureHttpsTest(unittest.TestCase):
         ):
             self.assertFalse(allowed(packet))
 
+    def test_only_allowlisted_pump_categories_can_be_reported(self):
+        safe = smoke["safe_peer_error"]
+        self.assertTrue(safe("OZERO_URNETWORK_FIXTURE_PUMP_ERROR=unexpected_ipv6"))
+        self.assertFalse(safe("OZERO_URNETWORK_FIXTURE_PUMP_ERROR=private.example"))
+        self.assertFalse(safe("OZERO_URNETWORK_FIXTURE_PUMP_ERROR=sender:192.0.2.1"))
+        self.assertFalse(safe("OZERO_URNETWORK_FIXTURE_PUMP_ERROR=io_error\nsecret"))
+
     def test_physical_https_is_dropped_independently_of_fixture_peer(self):
         rules = smoke["rules"]()
         self.assertIn('oifname "lab0"', rules)

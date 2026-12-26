@@ -183,6 +183,31 @@ def local_ipv6_control(packet):
     return False
 
 
+class FixturePacketError(Exception):
+    def __init__(self, reason):
+        self.reason = reason
+
+
+def require_fixture_packet(condition, reason):
+    if not condition:
+        raise FixturePacketError(reason)
+
+
+def safe_peer_error(line):
+    prefix = "OZERO_URNETWORK_FIXTURE_PUMP_ERROR="
+    reasons = {"sender", "sender_changed", "unexpected_ipv4", "unexpected_ipv6", "unexpected_packet",
+               "reply_before_request", "unexpected_reply", "io_error"}
+    return line.startswith(prefix) and line[len(prefix):] in reasons
+
+
+def wait_peer_line(relay, expected, timeout):
+    readable = select.select([relay.stdout], [], [], timeout)[0]
+    line = relay.stdout.readline().strip() if readable else ""
+    if safe_peer_error(line):
+        print(line, flush=True)
+    require(line == expected, "Fixture peer did not reach the expected stage")
+
+
 def serve(descriptor, uid):
     user = pwd.getpwuid(int(uid))
     fd = os.open("/dev/net/tun", os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
@@ -215,22 +240,27 @@ def serve(descriptor, uid):
                         readable, _, _ = select.select([tun, packets], [], [], .1)
                         if packets in readable:
                             packet, source = packets.recvfrom(65535)
-                            require(source[0] == lab.BRIDGE_CLIENT, "Unexpected fixture packet sender")
-                            require(remote is None or source == remote, "Fixture sender changed")
+                            require_fixture_packet(source[0] == lab.BRIDGE_CLIENT, "sender")
+                            require_fixture_packet(remote is None or source == remote, "sender_changed")
                             if local_ipv6_control(packet):
                                 local_ipv6_dropped[0] += 1
                                 continue
-                            require(packet_matches(packet, TUNNEL_ADDRESS, DESTINATION), "Unexpected fixture packet")
+                            version = packet[0] >> 4 if packet else 0
+                            reason = ("unexpected_ipv6" if version == 6 else
+                                      "unexpected_ipv4" if version == 4 else "unexpected_packet")
+                            require_fixture_packet(packet_matches(packet, TUNNEL_ADDRESS, DESTINATION), reason)
                             remote = source
                             os.write(tun.fileno(), packet)
                             counts[0] += 1
                         if tun in readable:
                             packet = os.read(tun.fileno(), 65535)
-                            require(remote is not None, "Fixture reply arrived before a request")
-                            require(packet_matches(packet, DESTINATION, TUNNEL_ADDRESS), "Unexpected fixture reply")
+                            require_fixture_packet(remote is not None, "reply_before_request")
+                            require_fixture_packet(packet_matches(packet, DESTINATION, TUNNEL_ADDRESS), "unexpected_reply")
                             packets.sendto(packet, remote)
                             counts[1] += 1
                 except Exception as failure:
+                    reason = failure.reason if isinstance(failure, FixturePacketError) else "io_error"
+                    print("OZERO_URNETWORK_FIXTURE_PUMP_ERROR=" + reason, flush=True)
                     failures.append(failure)
 
             thread = threading.Thread(target=pump, daemon=True)
@@ -354,24 +384,30 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
             client_probe = subprocess.Popen(probe.client_command(client, user.pw_name, "client_https", DESTINATION),
                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             stack.callback(lab.stop_process, client_probe)
-            stage = "https_fixture"
-            require(select.select([relay.stdout], [], [], 10)[0] and relay.stdout.readline() == "accepted\n",
-                    "HTTPS did not reach the fixture TUN")
+            stage = "https_listener"
+            wait_peer_line(relay, "accepted", 10)
+            stage = "https_tls"
             gate.sendall(b"G")
             gate.close()
             require(client_probe.wait(timeout=30) == 0, "GitHub TLS or HTTPS failed")
-            require(relay.wait(timeout=10) == 0 and relay.stdout.readline() == "relayed\n",
-                    "Fixture HTTPS relay did not complete")
+            relay_exit = relay.wait(timeout=10)
+            relay_result = relay.stdout.readline().strip()
+            if safe_peer_error(relay_result):
+                print(relay_result, flush=True)
+            require(relay_exit == 0 and relay_result == "relayed", "Fixture HTTPS relay did not complete")
             local_control = relay.stdout.readline().strip()
             prefix = "OZERO_URNETWORK_FIXTURE_LOCAL_IPV6_DROPPED="
             count = local_control.removeprefix(prefix)
             require(local_control.startswith(prefix) and count.isascii() and count.isdigit() and len(count) <= 9,
                     "Invalid local IPv6 control counter")
             print(prefix + count, flush=True)
+            stage = "https_tunnel_counters"
             for name, before in ((policy.TUN, classifier_before), ("ozero-urnet", urnet_before)):
                 after = tunnel_counters(client, name)
                 require(all(end > start for start, end in zip(before, after)), "TUN did not transfer both ways")
+            stage = "https_physical_guard"
             require(direct_count(client) == direct_before, "HTTPS attempted the physical route")
+            stage = "https_ownership"
             require(lease_identity(uid) == identity, "Fixture TUN ownership changed during HTTPS")
             # Once the synthetic peer has exited, the classifier must not turn
             # its protected traffic into a successful direct HTTPS request.
@@ -394,6 +430,9 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
                 require(marker in lines, "Missing installed fixture assertion: " + marker)
         stage = "network_cleanup"
         policy.verify_cleanup(client, calls, state)
+        stage = "workspace_cleanup"
+        policy.verify_native_workspaces_retired()
+        stage = "native_tun_cleanup"
         lab.deb.assert_interface_absent(client, "ozero-urnet")
         lab.deb.run_ip(client, "route", "add", DESTINATION + "/32", "via", lab.BRIDGE_ENDPOINT, "dev", "lab0")
         stage = "direct_control_after"
