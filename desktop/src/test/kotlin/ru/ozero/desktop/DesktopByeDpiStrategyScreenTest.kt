@@ -169,6 +169,48 @@ internal class DesktopByeDpiStrategyScreenTest {
     }
 
     @Test
+    fun `failed strategy save retains inputs and only a successful retry adds it`() = runComposeUiTest {
+        val entries = mutableStateOf(emptyList<DesktopSavedByeDpiStrategy>())
+        val attempts = mutableListOf<Pair<String, String>>()
+        var allowSave = false
+        setContent {
+            OzeroDesktopTheme(languageTag = "en") {
+                Box(Modifier.size(560.dp, 800.dp)) {
+                    DesktopByeDpiStrategyScreen(
+                        Modifier, DesktopByeDpiStrategyState(),
+                        canStart = true, canApply = true, onBack = {}, onStart = {}, onStop = {}, onApply = {},
+                        saved = DesktopSavedByeDpiPanel(
+                            entries = entries.value,
+                            edit = { id, name, args ->
+                                attempts += name to args
+                                if (allowSave) {
+                                    entries.value = DesktopSavedByeDpiStrategies.edit(entries.value, id, name, args)
+                                }
+                                allowSave
+                            },
+                        ),
+                    )
+                }
+            }
+        }
+        onNodeWithTag("desktop-byedpi-saved").performClick()
+        onNodeWithTag("desktop-byedpi-saved-add").performClick()
+        onNodeWithTag("desktop-byedpi-saved-confirm").assertIsNotEnabled()
+        onNodeWithTag("desktop-byedpi-saved-name").performTextInput("Retry candidate")
+        onNodeWithTag("desktop-byedpi-saved-args").performTextInput("-s2")
+        onNodeWithTag("desktop-byedpi-saved-confirm").performClick()
+        onNodeWithText(DesktopStrings.get("desktop_bye_strategy_library_failed", "en")).assertIsDisplayed()
+        assertEquals(emptyList<DesktopSavedByeDpiStrategy>(), entries.value)
+        runOnIdle { allowSave = true }
+        onNodeWithTag("desktop-byedpi-saved-confirm").performClick()
+        onNodeWithText("Retry candidate").assertIsDisplayed()
+        runOnIdle {
+            assertEquals(listOf("Retry candidate" to "-s2", "Retry candidate" to "-s2"), attempts)
+            assertEquals("-s2", entries.value.single().args)
+        }
+    }
+
+    @Test
     fun `manual saved strategy stays unapplied until its explicit Apply action`() = runComposeUiTest {
         val entries = mutableStateOf(emptyList<DesktopSavedByeDpiStrategy>())
         val active = mutableStateOf<String?>(null)
