@@ -172,7 +172,7 @@ class DesktopPreferencesStoreTest {
             setOf(
                 "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
                 "splitTunnelMode", "ipv6Enabled", "dnsPresetId", "manualEngineId", "engineAutoPriority",
-                "desktopProxyChainEnabled",
+                "warpTransportId", "desktopProxyChainEnabled",
                 "singboxChainProfileIds", "operaRegion", "operaSelection", "operaServerAddress",
                 "fptnSniDomain", "fptnServerId",
                 "singboxSortByName", "urNetworkTermsAccepted", "colorMode", "singboxProbeTimeoutSeconds",
@@ -433,7 +433,7 @@ class DesktopPreferencesStoreTest {
             setOf(
                 "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
                 "splitTunnelMode", "ipv6Enabled", "dnsPresetId", "manualEngineId", "engineAutoPriority",
-                "desktopProxyChainEnabled",
+                "warpTransportId", "desktopProxyChainEnabled",
                 "singboxChainProfileIds", "operaRegion", "operaSelection", "operaServerAddress",
                 "fptnSniDomain",
                 "singboxSortByName", "urNetworkTermsAccepted", "colorMode", "singboxProbeTimeoutSeconds",

@@ -349,7 +349,9 @@ internal object DesktopBackupArchive {
             .put(
                 "preferences",
                 encodePreferences(data.preferences).apply {
-                    if (version >= WARP_TRANSPORT_CHOICE_VERSION) put("warpTransportId", data.preferences.warpTransportId)
+                    if (version >= WARP_TRANSPORT_CHOICE_VERSION) {
+                        put("warpTransportId", data.preferences.warpTransportId)
+                    }
                 },
             )
             .put("warpProfiles", profiles)
