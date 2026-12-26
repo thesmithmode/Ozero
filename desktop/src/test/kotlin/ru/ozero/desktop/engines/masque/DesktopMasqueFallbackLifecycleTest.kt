@@ -213,11 +213,70 @@ internal class DesktopMasqueFallbackLifecycleTest : DesktopMasqueLifecycleFixtur
         )
 
         assertEquals(MasqueTransport.H2, session.transport)
+        assertEquals(3_000_000_000L, h2Started)
         assertTrue(now - h2Started >= 7_000_000_000L)
         assertTrue(h2.isAlive)
         adapter.stop()
         assertFalse(h2.isAlive)
         assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
+    }
+
+    @Test
+    fun `a repeated automatic connection tries the verified H2 path first and recovers H3 after a failure`() {
+        val commands = mutableListOf<Boolean>()
+        var now = 0L
+        var allowH2 = true
+        val runtime = DesktopMasqueRuntime(
+            launch = { command, _, ready ->
+                val h2 = "--http2" in command
+                commands += h2
+                FakeProcess(forceAfter = 1).apply {
+                    if (h2 == allowH2) publishTestMasqueReady(ready) else finish()
+                }
+            },
+            allocateLoopbackPort = { 43_124 },
+            nanoTime = { now },
+            sleep = { now += it * 1_000_000L },
+            readinessProbe = { true },
+        )
+        val first = adapter(runtime)
+        val profile = DesktopMasqueLifecycleFixture.PROFILE_JSON
+        first.use { assertEquals(MasqueTransport.H2, it.start(profile, MasqueTransport.AUTO).transport) }
+        assertEquals(listOf(false, true), commands)
+        commands.clear()
+
+        // The factory stages a new adapter for the next session.
+        DesktopMasqueAdapter(directory.resolve("usque"), privateRoot(), runtime).use { second ->
+            assertEquals(MasqueTransport.H2, second.start(profile, MasqueTransport.AUTO).transport)
+            assertEquals(listOf(true), commands)
+            commands.clear()
+            allowH2 = false
+            assertEquals(MasqueTransport.H3, second.start(profile, MasqueTransport.AUTO).transport)
+            assertEquals(listOf(true, false), commands)
+            commands.clear()
+            assertEquals(MasqueTransport.H3, second.start(profile, MasqueTransport.AUTO).transport)
+            assertEquals(listOf(false), commands)
+        }
+        assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
+    }
+
+    @Test
+    fun `recent H2 applies only to matching automatic endpoints and expires despite repeated success`() {
+        val profile = MasqueProfile.parse(DesktopMasqueLifecycleFixture.PROFILE_JSON)
+        val changed = JSONObject(profile.exportJson()).put("endpoint_v4", "192.0.2.91")
+        val different = MasqueProfile.parse(changed.toString())
+        val history = MasqueTransportHistory()
+        val h3 = MasqueAttempt(MasqueTransport.H3, 6_000)
+        val quickH3 = MasqueAttempt(MasqueTransport.H3, 3_000)
+        val h2 = MasqueAttempt(MasqueTransport.H2, 20_000)
+        history.verified(profile, MasqueTransport.H2, false, 0L)
+        assertEquals(listOf(h3), history.plan(profile, MasqueTransport.H3, false, 1L))
+        assertEquals(listOf(h2), history.plan(profile, MasqueTransport.H2, true, 1L))
+        assertEquals(listOf(h2, h3), history.plan(profile, MasqueTransport.AUTO, false, 1L))
+        assertEquals(listOf(quickH3, h2), history.plan(different, MasqueTransport.AUTO, false, 1L))
+        assertEquals(listOf(quickH3, h2), history.plan(profile, MasqueTransport.AUTO, true, 1L))
+        history.verified(profile, MasqueTransport.H2, false, 299_000_000_000L)
+        assertEquals(listOf(quickH3, h2), history.plan(profile, MasqueTransport.AUTO, false, 300_000_000_000L))
     }
 
     @Test

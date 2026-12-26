@@ -188,25 +188,25 @@ class DesktopMasqueAdapter internal constructor(
         val profile = MasqueProfile.parse(profileJson)
         stopLocked()
 
-        val attempts = when (transport) {
-            MasqueTransport.AUTO -> listOf(MasqueTransport.H3, MasqueTransport.H2)
-            MasqueTransport.H3 -> listOf(MasqueTransport.H3)
-            MasqueTransport.H2 -> listOf(MasqueTransport.H2)
-        }
+        val attempts = runtime.transports.plan(profile, transport, ipv6Enabled, runtime.nanoTime())
         val failures = mutableListOf<String>()
-        for (attempt in attempts) {
+        for (candidate in attempts) {
+            val attempt = candidate.transport
             val endpointModes = if (ipv6Enabled && profile.hasIpv6Endpoint(attempt)) {
                 listOf(false, true)
             } else {
                 listOf(false)
             }
             for (endpointIpv6 in endpointModes) {
-                val started = tryEndpoint(profile, attempt, ipv6Enabled, endpointIpv6) { lastLine ->
+                val started = tryEndpoint(profile, candidate, ipv6Enabled, endpointIpv6) { lastLine ->
                     val endpoint = if (endpointIpv6) "IPv6" else "IPv4"
                     failures += "${attempt.name}/$endpoint: ${lastLine ?: "no output"}"
                 }
                 if (started != null) {
                     active = started
+                    if (transport == MasqueTransport.AUTO) {
+                        runtime.transports.verified(profile, attempt, ipv6Enabled, runtime.nanoTime())
+                    }
                     return MasqueSocksSession(LOOPBACK, started.port, attempt)
                 }
             }
@@ -232,7 +232,7 @@ class DesktopMasqueAdapter internal constructor(
 
     private fun tryEndpoint(
         profile: MasqueProfile,
-        transport: MasqueTransport,
+        candidate: MasqueAttempt,
         ipv6Enabled: Boolean,
         endpointIpv6: Boolean,
         onFailure: (String?) -> Unit,
@@ -246,7 +246,7 @@ class DesktopMasqueAdapter internal constructor(
                 isTaken = { port -> !Thread.currentThread().isInterrupted && retryablePort == port },
             ) { port ->
                 retryablePort = null
-                tryStartOnPort(profile, transport, ipv6Enabled, endpointIpv6, port) { detail, collision ->
+                tryStartOnPort(profile, candidate, ipv6Enabled, endpointIpv6, port) { detail, collision ->
                     lastFailure = detail
                     if (collision) retryablePort = port
                 }
@@ -264,12 +264,13 @@ class DesktopMasqueAdapter internal constructor(
 
     private fun tryStartOnPort(
         profile: MasqueProfile,
-        transport: MasqueTransport,
+        candidate: MasqueAttempt,
         ipv6Enabled: Boolean,
         endpointIpv6: Boolean,
         port: Int,
         onFailure: (String?, Boolean) -> Unit,
     ): ActiveProcess? {
+        val transport = candidate.transport
         val workspace = newWorkspace()
         val config = workspace.resolve(CONFIG_NAME)
         var child: Process? = null
@@ -290,8 +291,7 @@ class DesktopMasqueAdapter internal constructor(
             }
             child = output.process
             val marker = workspace.resolve(READY_NAME)
-            val timeoutMs = if (transport == MasqueTransport.H2) H2_STARTUP_TIMEOUT_MS else H3_STARTUP_TIMEOUT_MS
-            if (awaitReady(child, marker, port, timeoutMs)) {
+            if (awaitReady(child, marker, port, candidate.timeoutMs)) {
                 keepWorkspace = true
                 return ActiveProcess(child, workspace, marker, port)
             }
@@ -458,8 +458,6 @@ class DesktopMasqueAdapter internal constructor(
         private const val CONFIG_NAME = "config.json"
         private const val READY_NAME = "ready"
         private const val REGISTRATION_TIMEOUT_SECONDS = 80L
-        private const val H3_STARTUP_TIMEOUT_MS = 6_000L
-        private const val H2_STARTUP_TIMEOUT_MS = 20_000L
         private const val POLL_INTERVAL_MS = 100L
         private fun readyHookName(): String = if (
             System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)
@@ -488,9 +486,12 @@ internal class DesktopMasqueRuntime(
     val sleep: (Long) -> Unit,
     val readinessProbe: (Int) -> Boolean,
     val readyHookAvailable: (Path) -> Boolean = { true },
+    val transports: MasqueTransportHistory = MasqueTransportHistory(),
     val afterConfigWrite: () -> Unit = {},
 ) {
     companion object {
+        private val recentTransports = MasqueTransportHistory()
+
         fun system(readinessProbe: (Int) -> Boolean): DesktopMasqueRuntime = DesktopMasqueRuntime(
             launch = { command, workspace, readyFile ->
                 val builder = ProcessBuilder(parentBoundCommand(command))
@@ -505,6 +506,7 @@ internal class DesktopMasqueRuntime(
             nanoTime = System::nanoTime,
             sleep = Thread::sleep,
             readinessProbe = readinessProbe,
+            transports = recentTransports,
             readyHookAvailable = { hook ->
                 val isWindows = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)
                 Files.isRegularFile(hook) && (isWindows || Files.isExecutable(hook))
