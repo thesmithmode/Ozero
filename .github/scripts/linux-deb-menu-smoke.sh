@@ -132,14 +132,16 @@ timeout --foreground --kill-after=5s "$menu_timeout" "${display_runner[@]}" bash
         elif [[ -n "$launch_pid" ]]; then
           # Home may paint before the asynchronous native tray advertises
           # its icon. Do not close the real app until the monitor saw it.
-          for tray_poll in {1..50}; do
-            if [[ -s "$XDG_RUNTIME_DIR/ozero-tray-application-ready" ]]; then break; fi
-            if [[ "$tray_poll" == 50 ]]; then
-              echo "::error::The application did not advertise the native XApp tray icon"
-              exit 1
-            fi
-            sleep 0.2
-          done
+          if [[ "${OZERO_MINT_EWMH_ICON_ONLY:-}" != 1 ]]; then
+            for tray_poll in {1..50}; do
+              if [[ -s "$XDG_RUNTIME_DIR/ozero-tray-application-ready" ]]; then break; fi
+              if [[ "$tray_poll" == 50 ]]; then
+                echo "::error::The application did not advertise the native XApp tray icon"
+                exit 1
+              fi
+              sleep 0.2
+            done
+          fi
           timeout -k 2s 5s /usr/bin/python3 -I -B /mnt/ozero-launch-entry.py --close "$window" "$pid"
           # This is the original GIO direct child, not merely a disappearance of a window.
           # Require an ordinary application close, never force or overlook a failed shutdown.

@@ -147,6 +147,7 @@ class XEmbedTray:
         self.expected_pid = None
         self.icon = None
         self.docks = 0
+        self.size = 24
 
     def begin_round(self, pid):
         if self.icon is not None or self.socket.query_tree().children:
@@ -210,8 +211,12 @@ class XEmbedTray:
         # identity. The dock window's JVM identity is asserted separately.
         self.panel.configure(stack_mode=X.Above)
         self.connection.sync()
-        image = self.root.get_image(8, 8, 24, 24, X.ZPixmap, 0xffffffff)
-        if image is None or image.depth != 24 or len(image.data) != 24 * 24 * 4:
+        size = self.size
+        geometry = self.icon.get_geometry()
+        if geometry.width != size or geometry.height != size:
+            return False
+        image = self.root.get_image(8, 8, size, size, X.ZPixmap, 0xffffffff)
+        if image is None or image.depth != 24 or len(image.data) != size * size * 4:
             raise RuntimeError("Expected the fixed 24-bit Xvfb image format")
         order = "little" if self.connection.display.info.image_byte_order == X.LSBFirst else "big"
         pixels = [int.from_bytes(image.data[i:i + 4], order) for i in range(0, len(image.data), 4)]
@@ -229,6 +234,19 @@ class XEmbedTray:
             if self.icon is None or self.docks != 1 or [child.id for child in children] != [self.icon.id]:
                 raise RuntimeError("Expected exactly one live icon from this JVM")
             time.sleep(0.1)
+
+    def verify_second_size(self):
+        if self.icon is None:
+            raise RuntimeError("No owned XEmbed icon to resize")
+        self.size = 32
+        self.panel.configure(width=48, height=48)
+        self.socket.configure(width=32, height=32)
+        self.icon.configure(width=32, height=32)
+        self.connection.sync()
+        self.wait_for(self.contrast, "visible 32px XEmbed icon from the same JVM", 15)
+        if self.docks != 1 or [child.id for child in self.socket.query_tree().children] != [self.icon.id]:
+            raise RuntimeError("XEmbed resize changed the icon owner")
+        print("OZERO_AWT_XEMBED_SECOND_SIZE_OK size=32", flush=True)
 
     def retire(self, window, pid):
         send_normal_close(self.connection, window, pid)
@@ -257,11 +275,16 @@ def exercise(window_id, pid, launcher):
         tray.begin_round(pid)
         tray.verify_one("manager announced after Home")
         print("OZERO_AWT_XEMBED_MANAGER_AFTER_HOME_OK", flush=True)
+        tray.verify_second_size()
         tray.retire(first_window, pid)
         print("OZERO_AWT_XEMBED_FIRST_RETIRE_OK", flush=True)
 
         # Re-open the same installed executable with the saved isolated UI profile;
         # the manager stays running to expose any stale/double registration.
+        tray.size = 24
+        tray.panel.configure(width=40, height=40)
+        tray.socket.configure(width=24, height=24)
+        tray.connection.sync()
         second = subprocess.Popen([str(launcher)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         tray.begin_round(second.pid)
         second_window = tray.wait_for(
