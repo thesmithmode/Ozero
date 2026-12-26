@@ -59,6 +59,22 @@ class GfVpnV2CatalogTest {
     }
 
     @Test
+    fun equivalentPawdroidUrlKeepsPublicFilteringOnFetchAndCacheReload() {
+        val url = "https://RAW.GITHUBUSERCONTENT.COM:443/Pawdroid/Free-servers/main/sub"
+        val unsafe = "trojan://pw@bad.example:443?allowInsecure=1#Bad"
+        val safe = "trojan://pw@safe.example:443?security=tls#Safe"
+        val source = GfVpnSubscriptionSource { _, _ -> "$unsafe\n$safe" }
+        assertEquals(listOf(safe), source.fetch(url).map { it.link })
+        val saved = GfVpnV2Settings(
+            cachedLinks = listOf(
+                GfVpnCachedLink(unsafe, GfVpnV2Catalog.SUBSCRIPTION + url),
+                GfVpnCachedLink(safe, GfVpnV2Catalog.SUBSCRIPTION + url),
+            ),
+        )
+        assertEquals(listOf(safe), GfVpnV2Catalog().nodes(saved).map { it.link })
+    }
+
+    @Test
     fun cyberportalRefreshAndReloadKeepAdmissibleEntriesBesideOneInsecureEntry() {
         val publicUrl = "https://warp-gen.cyb-portal.org/CP-002"
         val accepted = "vless://$uuid@tls.example:443?security=tls#TLS"

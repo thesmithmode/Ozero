@@ -12,25 +12,30 @@ internal object GfVpnPublicSource {
     const val CYBERPORTAL_CATALOG_URL = "$CYBERPORTAL_ORIGIN/api/subscriptions"
     private val CYBERPORTAL_PACK_PATH = Regex("/CP-[0-9]{3}")
 
-    fun isCyberportalPackUrl(value: String): Boolean = runCatching {
+    private fun matchesPublicUri(value: String, hostname: String, path: (String?) -> Boolean): Boolean = runCatching {
         val uri = java.net.URI(value)
-        uri.scheme.equals("https", ignoreCase = true) &&
-            uri.host.equals("warp-gen.cyb-portal.org", ignoreCase = true) &&
-            uri.port in setOf(-1, 443) &&
-            uri.userInfo == null &&
-            uri.rawQuery == null &&
-            uri.rawFragment == null &&
-            uri.rawPath?.matches(CYBERPORTAL_PACK_PATH) == true
+        val secureOrigin = uri.scheme.equals("https", ignoreCase = true) &&
+            uri.host.equals(hostname, ignoreCase = true) && uri.port in setOf(-1, 443)
+        val hasNoExtras = uri.userInfo == null && uri.rawQuery == null && uri.rawFragment == null
+        secureOrigin && hasNoExtras && path(uri.rawPath)
     }.getOrDefault(false)
 
-    fun isPublicHttpUrl(value: String): Boolean =
-        value == URL || value == CYBERPORTAL_CATALOG_URL || isCyberportalPackUrl(value)
+    fun isCyberportalPackUrl(value: String): Boolean =
+        matchesPublicUri(value, "warp-gen.cyb-portal.org") { it?.matches(CYBERPORTAL_PACK_PATH) == true }
 
-    fun isPublicSubscriptionSource(source: String): Boolean {
-        if (source == CACHE_SOURCE) return true
-        return source.startsWith(GfVpnV2Catalog.SUBSCRIPTION) &&
-            isCyberportalPackUrl(source.removePrefix(GfVpnV2Catalog.SUBSCRIPTION))
-    }
+    private fun isPawdroidUrl(value: String): Boolean =
+        matchesPublicUri(value, "raw.githubusercontent.com") { it == "/Pawdroid/Free-servers/main/sub" }
+
+    private fun isCyberportalCatalogUrl(value: String): Boolean =
+        matchesPublicUri(value, "warp-gen.cyb-portal.org") { it == "/api/subscriptions" }
+
+    fun isPublicSubscriptionUrl(value: String): Boolean = isPawdroidUrl(value) || isCyberportalPackUrl(value)
+
+    fun isPublicHttpUrl(value: String): Boolean = isPublicSubscriptionUrl(value) || isCyberportalCatalogUrl(value)
+
+    fun isPublicSubscriptionSource(source: String): Boolean =
+        source.startsWith(GfVpnV2Catalog.SUBSCRIPTION) &&
+            isPublicSubscriptionUrl(source.removePrefix(GfVpnV2Catalog.SUBSCRIPTION))
 }
 
 /** Do not allow a public feed to disable transport authentication or encryption. */

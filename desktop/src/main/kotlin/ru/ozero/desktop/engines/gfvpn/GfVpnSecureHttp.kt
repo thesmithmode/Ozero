@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import javax.net.SocketFactory
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Dns
@@ -26,6 +27,7 @@ import ru.ozero.desktop.vpn.routing.UpstreamDnsCancellation
 internal class GfVpnSecureHttp(
     timeout: Duration,
     private val maxBytes: Int,
+    private val socketFactory: SocketFactory? = null,
     private val dnsFactory: (Boolean, UpstreamDnsCancellation) -> Dns = { ipv6Enabled, cancellation ->
         val secure = DnsOverHttpsUpstreamResolver(ipv4Only = !ipv6Enabled).asOkHttpDns(ipv6Enabled, cancellation)
         gfVpnBootstrapDns(secure)
@@ -46,6 +48,11 @@ internal class GfVpnSecureHttp(
         .retryOnConnectionFailure(false)
         .followRedirects(false)
         .followSslRedirects(false)
+        .apply {
+            if (socketFactory != null) {
+                socketFactory(socketFactory)
+            }
+        }
         .build()
 
     fun get(uri: URI, headers: Map<String, String>, ipv6Enabled: Boolean): String {
@@ -61,7 +68,10 @@ internal class GfVpnSecureHttp(
                 .build()
             val cancellation = UpstreamDnsCancellation()
             val dns = dnsFactory(ipv6Enabled, cancellation)
-            val requestClient = client.newBuilder().dns(if (publicSource) publicSourceDns(dns) else dns).build()
+            val requestClient = client.newBuilder()
+                .dns(if (publicSource) publicSourceDns(dns) else dns)
+                .retryOnConnectionFailure(publicSource && headers.isEmpty())
+                .build()
             val response = execute(requestClient.newCall(request), cancellation, startedAtNanos)
             if (response.code in REDIRECT_CODES) {
                 val nextUrl = redirectUrl(target, response, redirects)
@@ -225,17 +235,7 @@ internal fun gfVpnBootstrapDns(secure: Dns): Dns = object : Dns {
 }
 
 /** The built-in public source may not redirect to an internal network or a different origin. */
-internal fun publicSourceRedirectAllowed(uri: URI): Boolean {
-    val portMatches = uri.port in setOf(-1, 443)
-    val hasNoExtras = uri.userInfo == null && uri.rawQuery == null && uri.rawFragment == null
-    val githubSource = uri.scheme.equals("https", ignoreCase = true) &&
-        uri.host.equals("raw.githubusercontent.com", ignoreCase = true) &&
-        uri.rawPath == "/Pawdroid/Free-servers/main/sub"
-    val cyberportalSource = uri.scheme.equals("https", ignoreCase = true) &&
-        uri.host.equals("warp-gen.cyb-portal.org", ignoreCase = true) &&
-        (uri.rawPath == "/api/subscriptions" || GfVpnPublicSource.isCyberportalPackUrl(uri.toString()))
-    return portMatches && hasNoExtras && (githubSource || cyberportalSource)
-}
+internal fun publicSourceRedirectAllowed(uri: URI): Boolean = GfVpnPublicSource.isPublicHttpUrl(uri.toString())
 
 internal fun publicSourceDns(delegate: Dns): Dns = object : Dns {
     override fun lookup(hostname: String): List<InetAddress> {

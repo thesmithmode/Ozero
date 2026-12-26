@@ -44,8 +44,7 @@ class GfVpnSubscriptionSource(private val http: GfVpnHttpGet = GfVpnHttpClient()
     fun fetch(url: String, ipv6Enabled: Boolean = true): List<GfVpnNode> {
         val uri = GfVpnSources.requireHttpUri(url)
         val body = http.get(uri, emptyMap(), ipv6Enabled)
-        val nodes = if (GfVpnPublicSource.isPublicHttpUrl(uri.toString()) &&
-            uri.toString() != GfVpnPublicSource.CYBERPORTAL_CATALOG_URL
+        val nodes = if (GfVpnPublicSource.isPublicSubscriptionUrl(uri.toString())
         ) {
             GfVpnShareLinks.parseAdmitted(body, ::safePublicSourceNode)
         } else {
