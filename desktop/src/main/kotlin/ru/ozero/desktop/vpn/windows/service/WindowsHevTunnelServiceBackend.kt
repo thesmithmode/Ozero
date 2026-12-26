@@ -84,6 +84,8 @@ internal class WindowsHevTunnelServiceBackend(
         prepareRoot = {
             val programData = environment("ProgramData") ?: throw IOException("ProgramData is unavailable")
             val parent = Path.of(programData, "Ozero").toAbsolutePath().normalize()
+            requireSecureDirectory(checkNotNull(parent.parent))
+            secureDirectory(parent, create = true)
             requireClassifierDirectory(parent)
             val root = parent.resolve("ClassifierRuntime")
             if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) Files.createDirectory(root)
@@ -108,6 +110,19 @@ internal class WindowsHevTunnelServiceBackend(
             WindowsLockedClassifierFile.matches(path, digest)
         },
         deleteTree = ::deleteTree,
+        existingRoot = {
+            val programData = environment("ProgramData") ?: throw IOException("ProgramData is unavailable")
+            val parent = Path.of(programData, "Ozero").toAbsolutePath().normalize()
+            val root = parent.resolve("ClassifierRuntime")
+            if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) {
+                null
+            } else {
+                requireSecureDirectory(checkNotNull(parent.parent))
+                requireClassifierDirectory(parent)
+                requireClassifierDirectory(root)
+                root
+            }
+        },
     )
 
     private fun grantClassifierRead(directory: Path, sid: String, inherit: Boolean) {

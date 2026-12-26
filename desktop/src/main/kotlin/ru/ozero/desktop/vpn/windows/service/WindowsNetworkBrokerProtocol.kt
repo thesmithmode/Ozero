@@ -29,6 +29,10 @@ internal object WindowsNetworkBrokerProtocol {
     private const val START_PACKET = 11
     private const val STOP_PACKET = 12
     private const val VERIFY_LEASE = 13
+    private const val PREPARE_CLASSIFIER = 14
+    private const val CLASSIFIER_STATE = 15
+    private const val REGISTER_CLASSIFIER = 16
+    private const val STOP_CLASSIFIER = 17
     private const val MAX_WARP_CONFIG_BYTES = MAX_FRAME_BYTES - 64
 
     sealed interface Request {
@@ -43,6 +47,14 @@ internal object WindowsNetworkBrokerProtocol {
             val kind: WindowsPacketTunnelKind,
         ) : Request
         data class StopPacket(override val requestId: UUID, override val leaseId: UUID) : Request
+        data class PrepareClassifier(override val requestId: UUID, override val leaseId: UUID) : Request
+        data class ClassifierState(override val requestId: UUID, override val leaseId: UUID) : Request
+        data class RegisterClassifier(
+            override val requestId: UUID,
+            override val leaseId: UUID,
+            val processId: Int,
+        ) : Request
+        data class StopClassifier(override val requestId: UUID, override val leaseId: UUID) : Request
         data class PermitWarpFlow(
             override val requestId: UUID,
             override val leaseId: UUID,
@@ -135,6 +147,28 @@ internal object WindowsNetworkBrokerProtocol {
             }
             is Request.StopPacket -> {
                 out.writeByte(STOP_PACKET)
+                writeUuid(out, request.requestId)
+                writeUuid(out, request.leaseId)
+            }
+            is Request.PrepareClassifier -> {
+                out.writeByte(PREPARE_CLASSIFIER)
+                writeUuid(out, request.requestId)
+                writeUuid(out, request.leaseId)
+            }
+            is Request.ClassifierState -> {
+                out.writeByte(CLASSIFIER_STATE)
+                writeUuid(out, request.requestId)
+                writeUuid(out, request.leaseId)
+            }
+            is Request.RegisterClassifier -> {
+                require(request.processId > 0) { "Invalid classifier process identity" }
+                out.writeByte(REGISTER_CLASSIFIER)
+                writeUuid(out, request.requestId)
+                writeUuid(out, request.leaseId)
+                out.writeInt(request.processId)
+            }
+            is Request.StopClassifier -> {
+                out.writeByte(STOP_CLASSIFIER)
                 writeUuid(out, request.requestId)
                 writeUuid(out, request.leaseId)
             }
@@ -244,6 +278,12 @@ internal object WindowsNetworkBrokerProtocol {
                 },
             )
             STOP_PACKET -> Request.StopPacket(readUuid(input), readUuid(input))
+            PREPARE_CLASSIFIER -> Request.PrepareClassifier(readUuid(input), readUuid(input))
+            CLASSIFIER_STATE -> Request.ClassifierState(readUuid(input), readUuid(input))
+            REGISTER_CLASSIFIER -> Request.RegisterClassifier(readUuid(input), readUuid(input), input.readInt()).also {
+                require(it.processId > 0) { "Invalid classifier process identity" }
+            }
+            STOP_CLASSIFIER -> Request.StopClassifier(readUuid(input), readUuid(input))
             PERMIT_WARP_FLOW -> Request.PermitWarpFlow(
                 requestId = readUuid(input),
                 leaseId = readUuid(input),

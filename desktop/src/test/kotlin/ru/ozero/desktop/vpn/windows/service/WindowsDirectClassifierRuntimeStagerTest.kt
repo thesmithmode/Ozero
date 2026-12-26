@@ -50,6 +50,22 @@ class WindowsDirectClassifierRuntimeStagerTest {
         assertEquals(2, deletes)
     }
 
+    @Test
+    fun `recovery refuses active and unexpected entries before retrying cleanup`(@TempDir root: Path) {
+        val events = mutableListOf<String>()
+        var active = true
+        val stager = stager(root, events, inUse = { active })
+        val runtime = stager.stage(caller, UUID.randomUUID())
+        assertThrows(IllegalStateException::class.java) { stager.recover() }
+        assertTrue(Files.exists(runtime.directory))
+        active = false
+        stager.recover()
+        assertFalse(Files.exists(runtime.directory))
+        val unexpected = Files.createDirectory(root.resolve("unexpected"))
+        assertThrows(IllegalArgumentException::class.java) { stager.recover() }
+        assertTrue(Files.exists(unexpected))
+    }
+
     private fun stager(
         root: Path,
         events: MutableList<String>,
@@ -57,6 +73,7 @@ class WindowsDirectClassifierRuntimeStagerTest {
             MessageDigest.isEqual(digest, MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path)))
         },
         delete: (Path) -> Unit = ::deleteTree,
+        inUse: (Path) -> Boolean = { false },
     ) = WindowsDirectClassifierRuntimeStager(
         prepareRoot = {
             events += "root"
@@ -72,6 +89,7 @@ class WindowsDirectClassifierRuntimeStagerTest {
             verify(path, digest)
         },
         deleteTree = delete,
+        runtimeInUse = inUse,
     )
 
     private fun deleteTree(path: Path) {

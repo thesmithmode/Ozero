@@ -30,7 +30,9 @@ class WindowsDirectClassifierRegistryTest {
             hold = { _, _, _ ->
                 object : WindowsDirectProcessGuard {
                     override fun hasExited() = !alive
-                    override fun terminate() { alive = false }
+                    override fun terminate() {
+                        alive = false
+                    }
                     override fun close() = Unit
                 }
             },
@@ -90,7 +92,10 @@ class WindowsDirectClassifierRegistryTest {
                 assertEquals(333L, pid)
                 object : WindowsDirectProcessGuard {
                     override fun hasExited() = !alive
-                    override fun terminate() { terminated++; alive = false }
+                    override fun terminate() {
+                        terminated++
+                        alive = false
+                    }
                     override fun close() = Unit
                 }
             },

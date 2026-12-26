@@ -4,7 +4,9 @@ import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
-internal enum class WindowsDirectClassifierState { PREPARING, READY, REGISTERING, REGISTERED, FAILED }
+internal enum class WindowsDirectClassifierState(val wireCode: Int) {
+    PREPARING(1), READY(2), REGISTERING(3), REGISTERED(4), FAILED(5),
+}
 
 /** One classifier runtime per broker owner; failed cleanup always retains the lease for retry. */
 internal class WindowsDirectClassifierRegistry(
@@ -21,9 +23,21 @@ internal class WindowsDirectClassifierRegistry(
         var state = WindowsDirectClassifierState.PREPARING
         var retiring = false
         var closing = false
+        var terminateOnClose = false
     }
 
     private var current: Entry? = null
+
+    @Synchronized
+    fun requireCompatibleOwner(caller: WindowsPipeCaller) {
+        val entry = current ?: return
+        require(entry.caller == caller && !entry.retiring) { "Classifier runtime belongs to another owner" }
+    }
+
+    @Synchronized
+    fun requireNoActiveClassifier() {
+        check(current == null) { "A classifier runtime is still owned" }
+    }
 
     @Synchronized
     fun prepare(caller: WindowsPipeCaller, id: UUID) {
@@ -122,6 +136,7 @@ internal class WindowsDirectClassifierRegistry(
             check(!active.closing) { "Classifier runtime cleanup is already in progress" }
             active.retiring = true
             active.closing = true
+            active.terminateOnClose = active.terminateOnClose || terminateOwned
             active
         }
         try {
@@ -130,7 +145,7 @@ internal class WindowsDirectClassifierRegistry(
                 worker.join(TimeUnit.SECONDS.toMillis(5))
                 check(!worker.isAlive) { "Classifier staging has not stopped" }
             }
-            entry.ticket?.close(terminateOwned)
+            entry.ticket?.close(entry.terminateOnClose)
             entry.ticket = null
             entry.pendingProcess?.close()
             entry.pendingProcess = null
@@ -152,6 +167,16 @@ internal class WindowsDirectClassifierRegistry(
         close(caller, id, terminateOwned = true)
     }
 
+    fun retryRetired() {
+        val entry = synchronized(this) { current?.takeIf { it.retiring } } ?: return
+        close(entry.caller, entry.id, terminateOwned = false)
+    }
+
+    fun shutdown() {
+        val entry = synchronized(this) { current } ?: return
+        close(entry.caller, entry.id, terminateOwned = true)
+    }
+
     @Synchronized
     private fun requireOwner(caller: WindowsPipeCaller, id: UUID): Entry {
         caller.requireInteractiveLocal()
@@ -161,7 +186,7 @@ internal class WindowsDirectClassifierRegistry(
     }
 }
 
-private fun classifierRuntimeInUse(executable: Path): Boolean {
+internal fun classifierRuntimeInUse(executable: Path): Boolean {
     val expected = executable.toAbsolutePath().normalize().toString()
     return ProcessHandle.allProcesses().use { processes ->
         processes.anyMatch { process ->

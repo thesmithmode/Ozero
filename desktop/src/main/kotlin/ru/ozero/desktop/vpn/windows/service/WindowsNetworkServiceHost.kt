@@ -270,6 +270,15 @@ internal object WindowsNetworkServiceHost {
                     leases.startPacket(authenticatedCaller, request.leaseId, request.kind)
                 is WindowsNetworkBrokerProtocol.Request.StopPacket ->
                     leases.stopPacket(authenticatedCaller, request.leaseId)
+                is WindowsNetworkBrokerProtocol.Request.PrepareClassifier ->
+                    leases.prepareClassifier(authenticatedCaller, request.leaseId)
+                is WindowsNetworkBrokerProtocol.Request.ClassifierState -> {
+                    processExitCode = leases.classifierState(authenticatedCaller, request.leaseId).wireCode
+                }
+                is WindowsNetworkBrokerProtocol.Request.RegisterClassifier ->
+                    leases.registerClassifier(authenticatedCaller, request.leaseId, request.processId)
+                is WindowsNetworkBrokerProtocol.Request.StopClassifier ->
+                    leases.stopClassifier(authenticatedCaller, request.leaseId)
                 is WindowsNetworkBrokerProtocol.Request.AttachWarpPolicy ->
                     throw IllegalArgumentException("Retired WARP scoped policy is unavailable")
                 is WindowsNetworkBrokerProtocol.Request.DetachWarpPolicy -> leases.detachWarpPolicy(
@@ -496,6 +505,11 @@ internal object WindowsNetworkServiceHost {
                 onStage = { journal.recordStartupStage(it.name) },
             )
             packetRegistry = WindowsPacketLeaseRegistry(packetBackend)
+            val classifierStager = hevBackend.classifierRuntimeStager()
+            val classifierRegistry = WindowsDirectClassifierRegistry(
+                stage = classifierStager::stage,
+                register = WindowsDirectClassifierIdentity()::register,
+            )
             val leases = WindowsNetworkLeaseService(
                 configurator,
                 journal,
@@ -503,11 +517,15 @@ internal object WindowsNetworkServiceHost {
                 warpBackend = warpBackend,
                 hevBackend = hevBackend,
                 packetRegistry = packetRegistry,
+                classifierRegistry = classifierRegistry,
             )
             runServiceLoop(
                 leases,
                 journal,
-                recoverHev = hevBackend::recoverBeforeNetworkRestoration,
+                recoverHev = {
+                    classifierStager.recover()
+                    hevBackend.recoverBeforeNetworkRestoration()
+                },
                 recoverWarp = { journal.recoverWarpTunnel(warpBackend) },
                 recoverNetwork = configurator::recoverServiceNetworkState,
                 acceptClient = { serveOnePipe(leases, journal) },

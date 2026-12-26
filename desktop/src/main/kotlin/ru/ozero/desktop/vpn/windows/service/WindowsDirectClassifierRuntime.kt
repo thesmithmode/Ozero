@@ -34,7 +34,25 @@ internal class WindowsDirectClassifierRuntimeStager(
     private val openResource: (String) -> InputStream,
     private val verifyFile: (Path, ByteArray) -> Boolean,
     private val deleteTree: (Path) -> Unit,
+    private val runtimeInUse: (Path) -> Boolean = ::classifierRuntimeInUse,
+    private val existingRoot: () -> Path? = { prepareRoot() },
 ) {
+    /** Never terminates an unregistered process after a service restart. */
+    fun recover() {
+        val root = existingRoot()?.toAbsolutePath()?.normalize() ?: return
+        Files.newDirectoryStream(root).use { entries ->
+            entries.forEach { directory ->
+                val name = directory.fileName.toString()
+                require(runCatching { UUID.fromString(name).toString() == name }.getOrDefault(false)) {
+                    "Unexpected protected classifier runtime entry"
+                }
+                verifyDirectory(directory)
+                check(!runtimeInUse(directory.resolve("sing-box.exe"))) { "Classifier runtime remains in use" }
+                deleteTree(directory)
+            }
+        }
+    }
+
     fun stage(caller: WindowsPipeCaller, id: UUID): WindowsStagedClassifierRuntime {
         caller.requireInteractiveLocal()
         val root = prepareRoot().toAbsolutePath().normalize()
