@@ -2,6 +2,7 @@ package ru.ozero.desktop.engines.urnetwork
 
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
 import java.util.concurrent.atomic.AtomicReference
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 
@@ -203,6 +204,7 @@ internal class UrnetworkDesktopConnection(
 
     fun snapshot(): Snapshot {
         val egress = egressTarget
+        val active = session
         val targetState = when (egress?.currentState) {
             UrnetworkDesktopEgressTarget.State.PREPARED,
             UrnetworkDesktopEgressTarget.State.STARTING -> State.STARTING
@@ -211,13 +213,30 @@ internal class UrnetworkDesktopConnection(
             UrnetworkDesktopEgressTarget.State.STOPPING -> State.STOPPING
             UrnetworkDesktopEgressTarget.State.STOPPED, null -> state.get()
         }
-        val visibleState = if (verified && targetState == State.CONNECTED) State.VERIFIED else targetState
+        val exitFailure = if (egress == null && active != null && targetState == State.CONNECTED) {
+            sessionExitFailure(active).takeIf { session === active && state.get() == State.CONNECTED }
+        } else {
+            null
+        }
+        val visibleState = when {
+            exitFailure != null -> State.FAILED
+            verified && targetState == State.CONNECTED -> State.VERIFIED
+            else -> targetState
+        }
         return Snapshot(
             state = visibleState,
-            failure = failureMessage,
-            diagnosticFailure = diagnosticFailure,
+            failure = if (exitFailure != null) "URnetwork connection ended unexpectedly" else failureMessage,
+            diagnosticFailure = exitFailure ?: diagnosticFailure,
             cleanupPending = session != null || egress != null || startupCleanupPending(),
         )
+    }
+
+    private fun sessionExitFailure(active: UrnetworkDesktopRuntimeSession): Throwable? = try {
+        active.exitSignal().getNow(null)
+    } catch (failure: CompletionException) {
+        failure.cause ?: failure
+    } catch (failure: CancellationException) {
+        failure
     }
 
     @Synchronized
