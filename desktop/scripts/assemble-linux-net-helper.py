@@ -31,7 +31,7 @@ CORE_PARTS = (
     "core-warp-lease.template",
     "core-process-launch.template",
     "core-lease-supervision.template",
-    "core-tgwss-relay.template",
+    "core-warp-relay.template",
     "core-session-broker.template",
     "core-session-broker-lifecycle.template",
     "core-session-start.template",
