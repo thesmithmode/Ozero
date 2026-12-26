@@ -253,6 +253,7 @@ def exercise(uid, launcher, channel, gate):
             route = json.loads(lab.deb.run_ip(client, '-j', 'route', 'get', DESTINATION, 'uid', str(uid)))
             require(len(route) == 1 and route[0]['dev'] == policy.TUN, 'HTTPS route bypasses policy TUN')
             before = counters(client)
+            tunnel_before = proxy_https.tunnel_counters(lab, client, policy.TUN)
             stage = 'https'
             probe = subprocess.Popen(client_command(client, user.pw_name, 'client_https'),
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -267,6 +268,9 @@ def exercise(uid, launcher, channel, gate):
             require(relay.wait(timeout=10) == 0 and relay.stdout.readline() == 'relayed\n',
                     'HTTPS relay did not complete')
             after = counters(client)
+            tunnel_after = proxy_https.tunnel_counters(lab, client, policy.TUN)
+            require(all(end > start for start, end in zip(tunnel_before, tunnel_after)),
+                    'HTTPS did not transfer bytes in both directions through the policy TUN')
             require(after['marked'] > before['marked'] and after['unmarked'] == before['unmarked'],
                     'HTTPS did not use marked egress exclusively')
             require(lease_identity(uid, client) == identity, 'The ByeDPI policy owner changed')
