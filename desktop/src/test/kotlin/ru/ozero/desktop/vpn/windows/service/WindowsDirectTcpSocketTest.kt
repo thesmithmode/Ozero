@@ -87,6 +87,26 @@ class WindowsDirectTcpSocketTest {
         }
     }
 
+    @Test
+    fun `connected socket forwards bounded data and completes partial sends`() {
+        val api = FakeWinsock().apply {
+            received = byteArrayOf(3, 4, 5)
+            sendLimit = 2
+        }
+        val socket = WindowsDirectTcpSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8") {}
+        try {
+            socket.connect()
+            val destination = ByteArray(8)
+            assertEquals(3, socket.read(destination, 2, 3))
+            assertEquals(listOf<Byte>(3, 4, 5), destination.slice(2..4))
+            socket.write(byteArrayOf(10, 11, 12, 13, 14), 0, 5)
+            assertEquals(listOf<Byte>(10, 11, 12, 13, 14), api.sent)
+            assertEquals(-1, socket.read(destination, 0, destination.size))
+        } finally {
+            socket.close()
+        }
+    }
+
     private class FakeWinsock : WindowsDirectWinsock {
         val events = mutableListOf<String>()
         var interfaceValue = 0
@@ -94,6 +114,9 @@ class WindowsDirectTcpSocketTest {
         var bindFailure = false
         var closeFailure = false
         var pendingConnect = false
+        var received = byteArrayOf()
+        var sendLimit = Int.MAX_VALUE
+        val sent = mutableListOf<Byte>()
         val selectEntered = CountDownLatch(1)
         private val selectReleased = CountDownLatch(1)
         private val socket = Pointer.createConstant(1234)
@@ -143,6 +166,18 @@ class WindowsDirectTcpSocketTest {
             selectEntered.countDown()
             selectReleased.await(5, TimeUnit.SECONDS)
             return 0
+        }
+        override fun recv(socket: Pointer, buffer: Pointer, length: Int, flags: Int): Int {
+            if (received.isEmpty()) return 0
+            val count = minOf(length, received.size)
+            buffer.write(0, received, 0, count)
+            received = received.copyOfRange(count, received.size)
+            return count
+        }
+        override fun send(socket: Pointer, buffer: Pointer, length: Int, flags: Int): Int {
+            val count = minOf(length, sendLimit)
+            sent += buffer.getByteArray(0, count).toList()
+            return count
         }
         override fun shutdown(socket: Pointer, how: Int): Int {
             events += "shutdown"

@@ -24,15 +24,22 @@ internal class WindowsDirectTcpSocket private constructor(
     private val lifecycle = ReentrantLock()
     private val idle = lifecycle.newCondition()
     private val closeLock = Any()
+    private val readLock = Any()
+    private val writeLock = Any()
+    private val readBuffer = Memory(IO_BUFFER_BYTES.toLong())
+    private val writeBuffer = Memory(IO_BUFFER_BYTES.toLong())
+    private val readWait = WaitBuffers()
+    private val writeWait = WaitBuffers()
     private var stopping = false
     private var shutdownComplete = false
+    private var connected = false
     private var activeOperations = 0
     private var socketClosed = false
     private var winsockClosed = false
 
-    override fun connect() {
+    override fun connect() = synchronized(writeLock) {
         lifecycle.withLock {
-            check(!stopping && !socketClosed) { "Direct socket is stopping" }
+            check(!stopping && !socketClosed && !connected) { "Direct socket cannot connect" }
             activeOperations++
         }
         try {
@@ -43,6 +50,10 @@ internal class WindowsDirectTcpSocket private constructor(
                 if (error != WSAEWOULDBLOCK) throw IOException("Direct TCP connect failed ($error)")
                 awaitConnection()
             }
+            lifecycle.withLock {
+                check(!stopping) { "Direct TCP connect was cancelled" }
+                connected = true
+            }
         } finally {
             lifecycle.withLock {
                 activeOperations--
@@ -51,29 +62,112 @@ internal class WindowsDirectTcpSocket private constructor(
         }
     }
 
+    /** Each direction has one caller and one reusable native buffer; shutdown interrupts both. */
+    fun read(buffer: ByteArray, offset: Int, length: Int): Int = synchronized(readLock) {
+        java.util.Objects.checkFromIndexSize(offset, length, buffer.size)
+        if (length == 0) return@synchronized 0
+        beginConnectedOperation()
+        try {
+            var result = 0
+            while (result == 0) {
+                ensureRunning()
+                val count = api.recv(handle, readBuffer, minOf(length, IO_BUFFER_BYTES), 0)
+                if (count > 0) {
+                    if (count > minOf(length, IO_BUFFER_BYTES)) throw IOException("Direct TCP receive exceeded buffer")
+                    readBuffer.read(0, buffer, offset, count)
+                    result = count
+                } else if (count == 0) {
+                    result = -1
+                } else {
+                    if (api.WSAGetLastError() != WSAEWOULDBLOCK) throw IOException("Direct TCP receive failed")
+                    waitReady(readWait, read = true)
+                }
+            }
+            result
+        } finally {
+            endOperation()
+        }
+    }
+
+    fun write(buffer: ByteArray, offset: Int, length: Int) = synchronized(writeLock) {
+        java.util.Objects.checkFromIndexSize(offset, length, buffer.size)
+        if (length == 0) return@synchronized
+        beginConnectedOperation()
+        try {
+            var written = 0
+            while (written < length) {
+                ensureRunning()
+                val size = minOf(length - written, IO_BUFFER_BYTES)
+                writeBuffer.write(0, buffer, offset + written, size)
+                val count = api.send(handle, writeBuffer, size, 0)
+                if (count > 0) {
+                    if (count > size) throw IOException("Direct TCP send exceeded buffer")
+                    written += count
+                } else {
+                    if (count == 0 || api.WSAGetLastError() != WSAEWOULDBLOCK) {
+                        throw IOException("Direct TCP send failed")
+                    }
+                    waitReady(writeWait, read = false)
+                }
+            }
+        } finally {
+            endOperation()
+        }
+    }
+
+    private fun beginConnectedOperation() = lifecycle.withLock {
+        check(connected && !stopping && !socketClosed) { "Direct socket is not active" }
+        activeOperations++
+    }
+
+    private fun endOperation() = lifecycle.withLock {
+        activeOperations--
+        idle.signalAll()
+    }
+
+    private fun ensureRunning() = lifecycle.withLock {
+        check(!stopping && !socketClosed) { "Direct socket is stopping" }
+    }
+
+    private fun waitReady(buffers: WaitBuffers, read: Boolean): Boolean {
+        buffers.prepare(handle)
+        val ready = if (read) buffers.ready else null
+        val writable = if (read) null else buffers.ready
+        val result = api.select(0, ready, writable, buffers.errors, buffers.timeout)
+        if (result < 0) throw IOException("Direct socket readiness wait failed")
+        if (result > 0 && buffers.errors.getInt(0) != 0) throw IOException("Direct socket reported an error")
+        return result > 0
+    }
+
     private fun awaitConnection() {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(CONNECT_TIMEOUT_SECONDS)
         while (System.nanoTime() < deadline) {
             lifecycle.withLock { check(!stopping) { "Direct TCP connect was cancelled" } }
-            val writeSet = Memory(FD_SET_BYTES.toLong()).apply {
-                clear()
-                setInt(0, 1)
-                setPointer(FD_SET_POINTER_OFFSET.toLong(), handle)
-            }
-            val errorSet = Memory(FD_SET_BYTES.toLong()).apply {
-                clear()
-                setInt(0, 1)
-                setPointer(FD_SET_POINTER_OFFSET.toLong(), handle)
-            }
-            val timeout = Memory(8).apply { setInt(0, 0); setInt(4, SELECT_TIMEOUT_MICROS) }
-            val result = api.select(0, null, writeSet, errorSet, timeout)
-            if (result < 0) throw IOException("Direct TCP connection wait failed (${api.WSAGetLastError()})")
-            if (result == 0) continue
+            if (!waitReady(writeWait, read = false)) continue
             val error = readOption(api, handle, SOL_SOCKET, SO_ERROR)
             if (error != 0) throw IOException("Direct TCP connect failed ($error)")
             return
         }
         throw IOException("Direct TCP connect timed out")
+    }
+
+    private class WaitBuffers {
+        val ready = Memory(FD_SET_BYTES.toLong())
+        val errors = Memory(FD_SET_BYTES.toLong())
+        val timeout = Memory(8)
+
+        fun prepare(socket: Pointer) {
+            prepareSet(ready, socket)
+            prepareSet(errors, socket)
+            timeout.setInt(0, 0)
+            timeout.setInt(4, SELECT_TIMEOUT_MICROS)
+        }
+
+        private fun prepareSet(set: Memory, socket: Pointer) {
+            set.clear()
+            set.setInt(0, 1)
+            set.setPointer(FD_SET_POINTER_OFFSET.toLong(), socket)
+        }
     }
 
     override fun shutdown() = synchronized(closeLock) {
@@ -223,6 +317,7 @@ internal class WindowsDirectTcpSocket private constructor(
         private const val SOCKADDR_V4_BYTES = 16
         private const val FD_SET_POINTER_OFFSET = 8
         private const val FD_SET_BYTES = 16
+        private const val IO_BUFFER_BYTES = 16 * 1024
         private const val SELECT_TIMEOUT_MICROS = 250_000
         private const val CONNECT_TIMEOUT_SECONDS = 5L
         private const val CLOSE_TIMEOUT_SECONDS = 5L
@@ -266,6 +361,8 @@ internal interface WindowsDirectWinsockSetup : StdCallLibrary {
 internal interface WindowsDirectWinsockIo : StdCallLibrary {
     fun connect(socket: Pointer, address: Pointer, length: Int): Int
     fun select(count: Int, read: Pointer?, write: Pointer?, except: Pointer?, timeout: Pointer): Int
+    fun recv(socket: Pointer, buffer: Pointer, length: Int, flags: Int): Int
+    fun send(socket: Pointer, buffer: Pointer, length: Int, flags: Int): Int
     fun shutdown(socket: Pointer, how: Int): Int
     fun closesocket(socket: Pointer): Int
 }
