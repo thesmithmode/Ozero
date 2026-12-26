@@ -238,7 +238,9 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
                     appState.byeDpiState, access,
                 ),
             )
-            assertEquals(DesktopPowerAction.STOP, model.powerAction())
+            assertEquals(DesktopVpnController.State.STOPPED, model.session.connection.snapshot.state)
+            assertEquals("WARP", model.session.otherSession.label)
+            assertEquals(DesktopPowerAction.STOP_OTHER, model.powerAction())
             runOnIdle { fixture.navigationState.openHomeDestination(SettingsDestination.Warp) }
             settle()
             onNodeWithText("Состояние: Доступ в интернет не подтверждён").assertExists()
