@@ -101,6 +101,7 @@ class DesktopLogPrivacyRegressionTest {
             assertTrue(output.contains("retry=3"))
         }
     }
+
     @Test
     fun `FPTN spanning URI or cookie boundaries cannot leave token fragments or adjacent secrets`() {
         val file = directory.resolve("crossing.log")

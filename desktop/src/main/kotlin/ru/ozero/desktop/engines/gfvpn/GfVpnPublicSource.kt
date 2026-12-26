@@ -15,7 +15,8 @@ internal object GfVpnPublicSource {
     private fun matchesPublicUri(value: String, hostname: String, path: (String?) -> Boolean): Boolean = runCatching {
         val uri = java.net.URI(value)
         val secureOrigin = uri.scheme.equals("https", ignoreCase = true) &&
-            uri.host.equals(hostname, ignoreCase = true) && uri.port in setOf(-1, 443)
+            uri.host.equals(hostname, ignoreCase = true) &&
+            uri.port in setOf(-1, 443)
         val hasNoExtras = uri.userInfo == null && uri.rawQuery == null && uri.rawFragment == null
         secureOrigin && hasNoExtras && path(uri.rawPath)
     }.getOrDefault(false)

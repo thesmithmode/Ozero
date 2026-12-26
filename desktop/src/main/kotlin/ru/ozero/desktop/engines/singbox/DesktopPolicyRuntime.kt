@@ -43,7 +43,6 @@ internal class DesktopPolicyRuntime(
     ) : this(policyStore, DesktopRuleSetStore(DesktopPaths.current.ruleSets()), cancelPendingStarts, runnerFactory)
 
     private val lock = Any()
-    private val closeLock = Any()
     private val executor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "ozero-desktop-policy-runtime").apply { isDaemon = true }
     }
@@ -76,32 +75,13 @@ internal class DesktopPolicyRuntime(
         internal val networkProof = PolicyNetworkProof()
         internal var probeNetworkGeneration = 0L
         internal var probeNetworkClaimed = false
-
-        /** Session-local proof state; callers serialize decisions with the runtime lock. */
-        internal fun claimRecheck(revisions: List<String?>, job: Job?): Boolean {
-            if (probe?.isCompleted == false) return false
-            val now = System.nanoTime()
-            val networkNow = PolicyTime.now()
-            val revisionClaimable = proof.claimable(now, revisions)
-            val networkClaimable = (proof.startupCurrent(revisions) || revisionClaimable) &&
-                networkProof.claimable(networkNow)
-            if (!revisionClaimable && !networkClaimable) return false
-            if (job == null) return true
-            if (revisionClaimable) proof.claim(now)
-            if (networkClaimable) networkProof.claim(networkNow)
-            proof.capture(revisions)
-            probe = job
-            probeNetworkGeneration = networkProof.generation
-            probeNetworkClaimed = networkClaimable
-            return true
-        }
     }
 
     private var operationPending = false
     private var startupCommitted = false
     private var disconnecting = false
-    private var closed = false
     private val operations = PolicyRuntimeOperations(lock)
+    private val shutdown = PolicyRuntimeShutdown(lock, executor, operations, ::cancelConnect, ::disconnect)
     private var errorMessage: String? = null
     private val diagnostics = PolicyRuntimeDiagnostics(lock)
     private val classifierRecovery = PolicyClassifierRecovery(lock, executor, diagnostics::record)
@@ -111,40 +91,9 @@ internal class DesktopPolicyRuntime(
     @Volatile private var startupThread: Thread? = null
 
     fun snapshot(): DesktopProxyConnection.Snapshot = synchronized(lock) {
-        val state = runner?.state()
-        val vpnState = when {
-            operationPending && !disconnecting -> DesktopVpnController.State.STARTING
-            disconnecting -> DesktopVpnController.State.STOPPING
-            state == SingboxPolicyTunRunner.State.Active && verified -> DesktopVpnController.State.VERIFIED
-            state == SingboxPolicyTunRunner.State.Active -> DesktopVpnController.State.ACTIVE_UNVERIFIED
-            state == SingboxPolicyTunRunner.State.Starting -> DesktopVpnController.State.STARTING
-            state == SingboxPolicyTunRunner.State.Stopping -> DesktopVpnController.State.STOPPING
-            state is SingboxPolicyTunRunner.State.Failed -> DesktopVpnController.State.FAILED
-            pendingTargets.isNotEmpty() -> DesktopVpnController.State.FAILED
-            else -> DesktopVpnController.State.STOPPED
-        }
-        val owner = engineId.takeIf { operationPending || runner != null || pendingTargets.isNotEmpty() }
-        DesktopProxyConnection.Snapshot(
-            state = vpnState,
-            operationPending = operationPending,
-            disconnecting = disconnecting,
-            engineId = owner,
-            diagnosticEngineId = engineId.takeIf { owner == null },
-            errorMessage = errorMessage?.let {
-                DesktopConnectionDiagnostics.sanitizeMessage(it, "The desktop routing policy failed.")
-            } ?: (state as? SingboxPolicyTunRunner.State.Failed)?.message?.let {
-                DesktopConnectionDiagnostics.sanitizeMessage(it, "The desktop routing policy failed.")
-            },
-            liveEngineIds = liveEngineIds.takeIf { state == SingboxPolicyTunRunner.State.Active }.orEmpty(),
-            diagnosticFailure = diagnostics.failure,
-            activeProxyEndpoint = activeProxyEndpoint.takeIf {
-                vpnState.isActive()
-            },
-            policyProofGeneration = proofGeneration,
-            reservedEngineIds = (
-                startingTargetIds + runner?.retainedTargetIds.orEmpty() +
-                    pendingTargets.map(PolicyTargetCleanup::engineId)
-                ).distinct(),
+        policyRuntimeSnapshot(
+            runner, pendingTargets, startingTargetIds, engineId, liveEngineIds, activeProxyEndpoint,
+            verified, proofGeneration, operationPending, disconnecting, errorMessage, diagnostics,
         )
     }
 
@@ -154,7 +103,7 @@ internal class DesktopPolicyRuntime(
     fun attachProbe(session: PolicySession, job: Job): Boolean {
         val revisions = session.proof.revisions()
         return synchronized(lock) {
-            val runtimeBusy = verified || operationPending || closed
+            val runtimeBusy = verified || operationPending || shutdown.closed
             if (policySession !== session || session.probe != null || runtimeBusy) {
                 return@synchronized false
             }
@@ -171,7 +120,7 @@ internal class DesktopPolicyRuntime(
         // Network/wake events invalidate stability even when the classifier is
         // already Failed. No wall-clock gap can rearm an exhausted budget.
         classifierRecovery.invalidateHealth()
-        if (closed || disconnecting || runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized
+        if (shutdown.closed || disconnecting || runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized
         session.networkProof.changed(PolicyTime.now())
         if (verified) {
             verified = false
@@ -188,7 +137,7 @@ internal class DesktopPolicyRuntime(
         return synchronized(lock) {
             if (policySession !== session) return@synchronized false
             val currentRunner = runner
-            val recoveryAllowed = !operationPending && !disconnecting && !closed
+            val recoveryAllowed = !operationPending && !disconnecting && !shutdown.closed
             val proofIsCurrent = verified &&
                 session.probeResult is LinuxPolicyProbeResult.Verified &&
                 session.proof.matches(revisions)
@@ -199,7 +148,7 @@ internal class DesktopPolicyRuntime(
                     session, currentRunner, recoveryAllowed, job == null,
                     stillCurrent = {
                         val sameOwner = policySession === session && runner === currentRunner
-                        sameOwner && !disconnecting && !closed
+                        sameOwner && !disconnecting && !shutdown.closed
                     },
                     onPending = {
                         verified = false
@@ -231,7 +180,7 @@ internal class DesktopPolicyRuntime(
                 )
             }
             if (verified || operationPending) return@synchronized false
-            if (disconnecting || closed) return@synchronized false
+            if (disconnecting || shutdown.closed) return@synchronized false
             if (runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized false
             session.claimRecheck(revisions, job)
         }
@@ -273,7 +222,7 @@ internal class DesktopPolicyRuntime(
                 if (session.proof.hasReaders() || session.networkProof.generation != 0L) return@synchronized false
             }
             if (result is LinuxPolicyProbeResult.Failed) return@synchronized false
-            if (closed || operationPending || disconnecting) return@synchronized false
+            if (shutdown.closed || operationPending || disconnecting) return@synchronized false
             if (runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized false
             if (expected != null) {
                 expected.proof.started = true
@@ -343,7 +292,7 @@ internal class DesktopPolicyRuntime(
             ?: targets.firstOrNull()?.engineId
             ?: targetFactories.firstOrNull()?.engineId
         synchronized(lock) {
-            if (closed ||
+            if (shutdown.closed ||
                 operationPending ||
                 runner != null ||
                 pendingTargets.isNotEmpty() ||
@@ -672,7 +621,96 @@ internal class DesktopPolicyRuntime(
         }
     }
 
-    fun stopAndClose(timeoutSeconds: Long = 20): Boolean = synchronized(closeLock) {
+    fun stopAndClose(timeoutSeconds: Long = 20): Boolean = shutdown.stopAndClose(timeoutSeconds)
+
+    override fun close() {
+        stopAndClose()
+    }
+}
+
+private fun policyRuntimeSnapshot(
+    runner: SingboxPolicyTunRunner?,
+    pendingTargets: List<PolicyTargetCleanup>,
+    startingTargetIds: List<String>,
+    engineId: String?,
+    liveEngineIds: List<String>,
+    activeProxyEndpoint: SocksEndpoint?,
+    verified: Boolean,
+    proofGeneration: Long,
+    operationPending: Boolean,
+    disconnecting: Boolean,
+    errorMessage: String?,
+    diagnostics: PolicyRuntimeDiagnostics,
+): DesktopProxyConnection.Snapshot {
+    val state = runner?.state()
+    val vpnState = when {
+        operationPending && !disconnecting -> DesktopVpnController.State.STARTING
+        disconnecting -> DesktopVpnController.State.STOPPING
+        state == SingboxPolicyTunRunner.State.Active && verified -> DesktopVpnController.State.VERIFIED
+        state == SingboxPolicyTunRunner.State.Active -> DesktopVpnController.State.ACTIVE_UNVERIFIED
+        state == SingboxPolicyTunRunner.State.Starting -> DesktopVpnController.State.STARTING
+        state == SingboxPolicyTunRunner.State.Stopping -> DesktopVpnController.State.STOPPING
+        state is SingboxPolicyTunRunner.State.Failed -> DesktopVpnController.State.FAILED
+        pendingTargets.isNotEmpty() -> DesktopVpnController.State.FAILED
+        else -> DesktopVpnController.State.STOPPED
+    }
+    val owner = engineId.takeIf { operationPending || runner != null || pendingTargets.isNotEmpty() }
+    return DesktopProxyConnection.Snapshot(
+        state = vpnState,
+        operationPending = operationPending,
+        disconnecting = disconnecting,
+        engineId = owner,
+        diagnosticEngineId = engineId.takeIf { owner == null },
+        errorMessage = errorMessage?.let {
+            DesktopConnectionDiagnostics.sanitizeMessage(it, "The desktop routing policy failed.")
+        } ?: (state as? SingboxPolicyTunRunner.State.Failed)?.message?.let {
+            DesktopConnectionDiagnostics.sanitizeMessage(it, "The desktop routing policy failed.")
+        },
+        liveEngineIds = liveEngineIds.takeIf { state == SingboxPolicyTunRunner.State.Active }.orEmpty(),
+        diagnosticFailure = diagnostics.failure,
+        activeProxyEndpoint = activeProxyEndpoint.takeIf {
+            vpnState.isActive()
+        },
+        policyProofGeneration = proofGeneration,
+        reservedEngineIds = (
+            startingTargetIds + runner?.retainedTargetIds.orEmpty() +
+                pendingTargets.map(PolicyTargetCleanup::engineId)
+            ).distinct(),
+    )
+}
+
+/** Session-local proof state; callers serialize decisions with the runtime lock. */
+private fun DesktopPolicyRuntime.PolicySession.claimRecheck(revisions: List<String?>, job: Job?): Boolean {
+    if (probe?.isCompleted == false) return false
+    val now = System.nanoTime()
+    val networkNow = PolicyTime.now()
+    val revisionClaimable = proof.claimable(now, revisions)
+    val networkClaimable = (proof.startupCurrent(revisions) || revisionClaimable) &&
+        networkProof.claimable(networkNow)
+    if (!revisionClaimable && !networkClaimable) return false
+    if (job == null) return true
+    if (revisionClaimable) proof.claim(now)
+    if (networkClaimable) networkProof.claim(networkNow)
+    proof.capture(revisions)
+    probe = job
+    probeNetworkGeneration = networkProof.generation
+    probeNetworkClaimed = networkClaimable
+    return true
+}
+
+/** Coordinates final shutdown without taking ownership of the runtime's routes or targets. */
+private class PolicyRuntimeShutdown(
+    private val lock: Any,
+    private val executor: java.util.concurrent.ExecutorService,
+    private val operations: PolicyRuntimeOperations,
+    private val cancelConnect: () -> Boolean,
+    private val disconnect: () -> CompletableFuture<Boolean>,
+) {
+    private val closeLock = Any()
+    var closed = false
+        private set
+
+    fun stopAndClose(timeoutSeconds: Long): Boolean = synchronized(closeLock) {
         val alreadyClosed = synchronized(lock) {
             if (closed) {
                 true
@@ -704,10 +742,6 @@ internal class DesktopPolicyRuntime(
             synchronized(lock) { closed = false }
         }
         stopped
-    }
-
-    override fun close() {
-        stopAndClose()
     }
 }
 
