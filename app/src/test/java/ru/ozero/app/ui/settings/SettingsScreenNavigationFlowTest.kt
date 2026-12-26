@@ -182,13 +182,14 @@ class SettingsScreenNavigationFlowTest {
 
     @Test
     fun manualMasqueUsesTheSingleVisibleWarpChoiceWithoutChangingTransport() {
-        render(expert.copy(manualEngine = EngineId.MASQUE))
+        render(expert.copy(manualEngine = EngineId.MASQUE, warpTransport = EngineId.MASQUE))
 
         row(SettingsTestTags.MANUAL_ENGINE_PREFIX + EngineId.WARP.name).assertIsSelected()
         rule.onNodeWithTag(SettingsTestTags.MANUAL_ENGINE_PREFIX + EngineId.MASQUE.name).assertDoesNotExist()
         row(SettingsTestTags.MANUAL_ENGINE_PREFIX + EngineId.WARP.name).performClick()
 
         assertEquals(EngineId.MASQUE, repository.current.manualEngine)
+        assertEquals(EngineId.MASQUE, repository.current.warpTransport)
     }
 
     @Test

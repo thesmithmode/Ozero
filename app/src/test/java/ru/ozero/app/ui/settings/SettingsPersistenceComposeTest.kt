@@ -217,10 +217,16 @@ class SettingsPersistenceComposeTest {
             assertEquals(engine.name, store.data.value[SettingsKeys.MANUAL_ENGINE])
             assertEquals(TrafficMode.PROXY.name, store.data.value[SettingsKeys.TRAFFIC_MODE])
         }
-        rule.runOnIdle { runBlocking { repository.setManualEngine(EngineId.MASQUE) } }
+        rule.runOnIdle {
+            runBlocking {
+                repository.setWarpTransport(EngineId.MASQUE)
+                repository.setManualEngine(EngineId.MASQUE)
+            }
+        }
         val warpRow = row(SettingsTestTags.MANUAL_ENGINE_PREFIX + EngineId.WARP.name)
         warpRow.assertIsSelected().performClick()
         assertEquals(EngineId.MASQUE.name, store.data.value[SettingsKeys.MANUAL_ENGINE])
+        assertEquals(EngineId.MASQUE.name, store.data.value[SettingsKeys.WARP_TRANSPORT])
         restoration.emulateSavedInstanceStateRestore()
         row(SettingsTestTags.MANUAL_ENGINE_PREFIX + EngineId.WARP.name).assertIsSelected()
         row(SettingsTestTags.MANUAL_ENGINE_AUTO).performClick()
@@ -230,6 +236,7 @@ class SettingsPersistenceComposeTest {
                 SettingsKeys.APP_MODE to "legacy",
                 SettingsKeys.TRAFFIC_MODE to TrafficMode.PROXY.name,
                 SettingsKeys.UI_LOCALE_TAG to "unknown",
+                SettingsKeys.WARP_TRANSPORT to EngineId.MASQUE.name,
             ),
             store.data.value,
         )

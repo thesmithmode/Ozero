@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
@@ -39,6 +41,7 @@ import ru.ozero.app.ui.settings.engines.WarpMasqueChoice
 import ru.ozero.app.ui.settings.engines.WarpMasqueSettingsScreen
 import ru.ozero.app.ui.settings.engines.fptnCountryFlag
 import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginewarp.WarpSettingsUiState
 
@@ -171,8 +174,10 @@ class SharedUiContractTest {
 
         val screen = rule.onNodeWithTag("warp_settings").assertIsDisplayed()
         assertEquals(360.dp, screen.getUnclippedBoundsInRoot().right - screen.getUnclippedBoundsInRoot().left)
-        rule.onNodeWithTag("warp_transport_apply").assertIsDisplayed().assertIsEnabled()
+        rule.onNodeWithTag("warp_transport_apply").assertIsDisplayed().assertIsNotEnabled()
         rule.onNodeWithTag("warp_transport_masque").performClick().assertIsSelected()
+        rule.onNodeWithTag("warp_transport_apply").assertIsEnabled()
+        verify(exactly = 0) { settings.onWarpTransportSelect(any()) }
         rule.onNodeWithText("No registered profile").assertIsDisplayed()
         val root = rule.onRoot()
         val viewport = root.getUnclippedBoundsInRoot()
@@ -195,6 +200,7 @@ class SharedUiContractTest {
         }
         rule.onNodeWithTag("warp_transport_awg").assertIsDisplayed()
         rule.onNodeWithTag("warp_transport_apply").performClick()
+        verify(exactly = 1) { settings.onWarpTransportSelect(EngineId.MASQUE) }
     }
 
     @Test
