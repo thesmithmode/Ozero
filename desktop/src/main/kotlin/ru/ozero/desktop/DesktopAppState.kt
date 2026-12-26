@@ -329,6 +329,7 @@ internal class DesktopAppState(
         DesktopApplicationExceptionLogging.coroutineExceptionHandler(desktopLogStore)
     }
     val diagnosticOperations = Mutex()
+    var readDesktopLog: () -> List<String> = { desktopLogStore.readRecent() }
     var desktopLogEntries by run {
         mutableStateOf(runCatching { desktopLogStore.readRecent() }.getOrDefault(emptyList()))
     }

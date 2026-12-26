@@ -146,6 +146,18 @@ private fun DesktopAppState.launchDiagnosticOperation(operation: suspend () -> U
     }
 }
 
+private suspend fun DesktopAppState.publishDiagnosticWrite() {
+    val visible = withContext(Dispatchers.Main) {
+        desktopLogError = null
+        settingsDestination == SettingsDestination.Logs
+    }
+    if (!visible) return
+    val entries = readDesktopLog()
+    withContext(Dispatchers.Main) {
+        if (settingsDestination == SettingsDestination.Logs) desktopLogEntries = entries
+    }
+}
+
 internal val DesktopAppState.recordDesktopEvent: (DesktopLogStore.Level, String, String) -> Unit get() = {
         level,
         component,
@@ -154,11 +166,7 @@ internal val DesktopAppState.recordDesktopEvent: (DesktopLogStore.Level, String,
     launchDiagnosticOperation {
         try {
             desktopLogStore.append(level, component, message)
-            val entries = desktopLogStore.readRecent()
-            withContext(Dispatchers.Main) {
-                desktopLogError = null
-                if (settingsDestination == SettingsDestination.Logs) desktopLogEntries = entries
-            }
+            publishDiagnosticWrite()
         } catch (failure: Exception) {
             DesktopApplicationExceptionLogging.recordCaught("Desktop", "Write diagnostic event", failure)
             withContext(Dispatchers.Main) {
@@ -176,11 +184,7 @@ internal val DesktopAppState.recordDesktopFailure: (String, String, Throwable) -
     launchDiagnosticOperation {
         try {
             DesktopConnectionDiagnostics.recordFailure(desktopLogStore, component, message, failure)
-            val entries = desktopLogStore.readRecent()
-            withContext(Dispatchers.Main) {
-                desktopLogError = null
-                if (settingsDestination == SettingsDestination.Logs) desktopLogEntries = entries
-            }
+            publishDiagnosticWrite()
         } catch (failure: Exception) {
             DesktopApplicationExceptionLogging.recordCaught("Desktop", "Write diagnostic failure", failure)
             withContext(Dispatchers.Main) {
@@ -193,7 +197,7 @@ internal val DesktopAppState.recordDesktopFailure: (String, String, Throwable) -
 internal val DesktopAppState.refreshDesktopLogs: () -> Unit get() = {
     launchDiagnosticOperation {
         try {
-            val entries = desktopLogStore.readRecent()
+            val entries = readDesktopLog()
             withContext(Dispatchers.Main) {
                 desktopLogEntries = entries
                 desktopLogError = null
