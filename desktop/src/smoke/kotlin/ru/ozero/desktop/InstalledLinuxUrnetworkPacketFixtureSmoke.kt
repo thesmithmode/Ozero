@@ -71,7 +71,9 @@ internal object InstalledLinuxUrnetworkPacketFixtureSmoke {
                     ).get(100, TimeUnit.SECONDS)
                     check(result == DesktopProxyConnection.StartOutcome.Started)
                     check(runtime.snapshot().state == DesktopVpnController.State.ACTIVE_UNVERIFIED)
-                    InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, DESTINATION, RoutePlan.SINGBOX_LINUX_INTERFACE)
+                    InstalledLinuxPolicyTunSmoke.requireRoute(
+                        dependencies, DESTINATION, RoutePlan.SINGBOX_LINUX_INTERFACE,
+                    )
                     InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, PEER, "lab0")
                     awaitInstalledHttpsProbe(
                         "OZERO_INSTALLED_URNETWORK_FIXTURE_HTTPS_LAB",

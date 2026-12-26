@@ -42,6 +42,9 @@ class UrnetworkLocalRecoveryTest {
     @Volatile
     private var connected: () -> Byte = { 1 }
 
+    @Volatile
+    private var providerReady: () -> Byte = { 1 }
+
     private val tunnel = object : PacketTunnelDevice {
         override val name = "OzeroUrnet"
         override fun readPacket(): ByteArray? = outbound.poll()
@@ -103,6 +106,8 @@ class UrnetworkLocalRecoveryTest {
         }
 
         override fun urnet_connect_view_controller_get_connected(controller: Long) = connected()
+
+        override fun urnet_ozero_provider_ready(controller: Long, expectedDestinationJson: String) = providerReady()
 
         override fun urnet_release(handle: Long): Byte {
             auth.released += handle
@@ -401,8 +406,14 @@ class UrnetworkLocalRecoveryTest {
         auth.connectionStatus = status::get
         for (lost in listOf("CONNECTING", "DESTINATION_SET", "CONNECT_FAILED", "DISCONNECTED")) {
             status.set("CONNECTED")
+            providerReady = { 1 }
             start().use { session ->
                 assertTrue(session.isReady())
+                if (lost == "CONNECTING" && System.getProperty("os.name").startsWith("Linux", true)) {
+                    status.set("CONNECTING")
+                    assertTrue(session.isReady())
+                }
+                providerReady = { 0 }
                 status.set(lost)
                 assertFalse(session.isReady(), lost)
                 assertTrue(session.exitSignal().get(3, TimeUnit.SECONDS) is IOException)

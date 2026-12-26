@@ -340,7 +340,8 @@ private fun DesktopAppState.homeRetryCleanupComplete(): Boolean {
         policy.reservedEngineIds.isEmpty()
     val noPendingOperation = homeRetryHasNoPendingOperation(policy.disconnecting)
     val othersStopped = homeRetryOtherSessionsStopped()
-    if (homeCancelledAttempt && noPendingOperation && othersStopped && cancelledUrnetworkOwnersStopped()) return true
+    val cancelledAndIdle = homeCancelledAttempt && noPendingOperation && othersStopped
+    if (cancelledAndIdle && cancelledUrnetworkOwnersStopped()) return true
     if (!policyReleased || !noPendingOperation || !othersStopped) return false
     return (homeFailureCleanupComplete || homeDismissedFailure) &&
         !urNetworkSnapshot.cleanupPending &&

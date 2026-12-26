@@ -386,9 +386,12 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
     }
 
     private val adapterGuard: String
-        get() = if (expectedInterfaceIndex == null) "" else
+        get() = if (expectedInterfaceIndex == null) {
+            ""
+        } else {
             "if ([int]\u0024adapter.ifIndex -ne [int]\u0024env:OZERO_TUN_EXPECTED_INDEX) " +
                 "{ throw 'Tunnel adapter identity changed' }; "
+        }
 
     private val ownedAddresses = linkedSetOf<String>()
     private var originalMtu: Map<String, Int> = emptyMap()
@@ -490,7 +493,9 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
     }
 
     private fun runCommand(script: String, environment: Map<String, String>): String {
-        val guardedEnvironment = if (expectedInterfaceIndex == null) environment else {
+        val guardedEnvironment = if (expectedInterfaceIndex == null) {
+            environment
+        } else {
             environment + ("OZERO_TUN_EXPECTED_INDEX" to expectedInterfaceIndex.toString())
         }
         return commandRunner?.invoke(script, guardedEnvironment) ?: runPowerShell(script, guardedEnvironment)
