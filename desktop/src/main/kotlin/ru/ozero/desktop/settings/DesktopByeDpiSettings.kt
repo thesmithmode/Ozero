@@ -75,10 +75,7 @@ data class DesktopByeDpiSettings(
 
     fun runtimeConfig(): String {
         val validatedArgs = effectiveArgs()
-        val validatedHosts = validateHosts(hosts)
-        require(hostsMode != DesktopByeDpiHostsMode.WHITELIST || validatedHosts.isNotEmpty()) {
-            "Для списка разрешённых доменов укажите хотя бы один host."
-        }
+        val validatedHosts = validatedHosts()
         return JSONObject()
             .put("args", validatedArgs)
             .put("socksPort", 0)
@@ -89,6 +86,12 @@ data class DesktopByeDpiSettings(
 
     internal fun persistedJson(): JSONObject {
         runtimeConfig()
+        return portableJson()
+    }
+
+    /** Validate saved data on either platform without authorizing it for execution. */
+    internal fun portableJson(): JSONObject {
+        val validatedHosts = validatedHosts()
         require(ByeDpiDesktopArguments.parseSavedCommand(args)?.joinToString(" ") == args.trim()) {
             "Сохранённая командная строка ByeDPI некорректна."
         }
@@ -101,7 +104,7 @@ data class DesktopByeDpiSettings(
         }
         return JSONObject().put("version", version)
             .put("args", args).put("hostsMode", hostsMode.name)
-            .put("hosts", JSONArray(validateHosts(hosts)))
+            .put("hosts", JSONArray(validatedHosts))
             .apply {
                 if (version >= 2) put("savedStrategies", DesktopSavedByeDpiStrategies.encode(savedStrategies))
                 if (version == 3) {
@@ -114,6 +117,12 @@ data class DesktopByeDpiSettings(
                     throw IOException("ByeDPI settings exceed size limit")
                 }
             }
+    }
+
+    private fun validatedHosts(): List<String> = validateHosts(hosts).also {
+        require(hostsMode != DesktopByeDpiHostsMode.WHITELIST || it.isNotEmpty()) {
+            "Для списка разрешённых доменов укажите хотя бы один host."
+        }
     }
 
     companion object {

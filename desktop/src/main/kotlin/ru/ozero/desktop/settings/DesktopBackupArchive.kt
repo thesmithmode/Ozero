@@ -143,7 +143,11 @@ internal object DesktopBackupArchive {
         }
     }
 
-    fun decrypt(archive: ByteArray, password: CharArray): DesktopBackupData {
+    fun decrypt(
+        archive: ByteArray,
+        password: CharArray,
+        requested: Set<BackupCategory> = BackupCategory.entries.toSet(),
+    ): DesktopBackupData {
         validatePassword(password)
         if (archive.size !in (HEADER_BYTES + TAG_BYTES)..MAX_ARCHIVE_BYTES) {
             throw IOException("Backup archive has an unsupported size")
@@ -171,7 +175,7 @@ internal object DesktopBackupArchive {
         }
         return try {
             if (plaintext.size > MAX_PLAINTEXT_BYTES) throw IOException("Backup data exceeds the size limit")
-            decode(plaintext, version)
+            decode(plaintext, version, requested)
         } finally {
             Arrays.fill(plaintext, 0)
         }
@@ -206,7 +210,11 @@ internal object DesktopBackupArchive {
         }
     }
 
-    fun read(path: Path, password: CharArray): DesktopBackupData {
+    fun read(
+        path: Path,
+        password: CharArray,
+        requested: Set<BackupCategory> = BackupCategory.entries.toSet(),
+    ): DesktopBackupData {
         val source = path.toAbsolutePath().normalize()
         if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) {
             throw IOException("Backup file is not a regular file")
@@ -217,7 +225,7 @@ internal object DesktopBackupArchive {
         }
         if (bytes.size > MAX_ARCHIVE_BYTES) throw IOException("Backup archive exceeds the size limit")
         return try {
-            decrypt(bytes, password)
+            decrypt(bytes, password, requested)
         } finally {
             Arrays.fill(bytes, 0)
         }
@@ -321,7 +329,11 @@ internal object DesktopBackupArchive {
             .toByteArray(Charsets.UTF_8)
     }
 
-    private fun decode(bytes: ByteArray, archiveVersion: Int): DesktopBackupData {
+    private fun decode(
+        bytes: ByteArray,
+        archiveVersion: Int,
+        requested: Set<BackupCategory>,
+    ): DesktopBackupData {
         val root = try {
             JSONObject(bytes.toString(Charsets.UTF_8))
         } catch (_: JSONException) {
@@ -541,15 +553,16 @@ internal object DesktopBackupArchive {
                 byeDpiObject ?: throw IOException("Backup ByeDPI settings are invalid"),
                 hasSavedStrategies,
                 version >= BYEDPI_UI_VERSION,
+                BackupCategory.BYEDPI in requested,
             )
         }
         val categories = if (version == PARTIAL_VERSION || version >= LOCAL_PROFILE_PARTIAL_VERSION) {
             val names = root.optJSONArray("categories") ?: throw IOException("Backup categories are invalid")
-            val requested = (0 until names.length()).map { names.opt(it) }
-            val invalidCount = requested.size !in 1..BackupCategory.entries.size + 1
-            val invalidTypes = requested.any { it !is String }
-            val duplicateNames = requested.distinct().size != requested.size
-            val unknownNames = requested.any { name ->
+            val categoryNames = (0 until names.length()).map { names.opt(it) }
+            val invalidCount = categoryNames.size !in 1..BackupCategory.entries.size + 1
+            val invalidTypes = categoryNames.any { it !is String }
+            val duplicateNames = categoryNames.distinct().size != categoryNames.size
+            val unknownNames = categoryNames.any { name ->
                 (name == BackupCategory.GFVPN.name && version < GFVPN_VERSION) ||
                     (name != "MASTER_DNS" && BackupCategory.entries.none { it.name == name })
             }
@@ -557,7 +570,7 @@ internal object DesktopBackupArchive {
             if (invalidShape || unknownNames) {
                 throw IOException("Backup categories are invalid")
             }
-            requested.mapNotNull { name -> BackupCategory.entries.firstOrNull { it.name == name } }.toSet()
+            categoryNames.mapNotNull { name -> BackupCategory.entries.firstOrNull { it.name == name } }.toSet()
                 .also { if (it.isEmpty()) throw IOException("Backup categories are invalid") }
         } else {
             buildSet {
@@ -671,6 +684,7 @@ internal object DesktopBackupArchive {
         value: JSONObject,
         savedLibrary: Boolean,
         uiFormat: Boolean,
+        validateForPlatform: Boolean,
     ): DesktopByeDpiSettings {
         val fields = BYEDPI_SETTINGS_FIELDS + (if (savedLibrary) setOf("savedStrategies") else emptySet()) +
             (if (uiFormat) setOf("useUiMode", "uiSettings") else emptySet())
@@ -708,7 +722,13 @@ internal object DesktopBackupArchive {
                 } else {
                     ByeDpiUiSettings.DEFAULT
                 },
-            ).also { it.persistedJson() }
+            ).also {
+                if (validateForPlatform) {
+                    it.persistedJson()
+                } else {
+                    it.portableJson()
+                }
+            }
         } catch (_: Exception) {
             throw IOException("Backup ByeDPI settings are invalid")
         }

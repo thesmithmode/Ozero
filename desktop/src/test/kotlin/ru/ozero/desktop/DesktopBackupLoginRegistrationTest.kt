@@ -18,10 +18,12 @@ import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.settings.DesktopAutoStartManager
 import ru.ozero.desktop.settings.DesktopBackupData
+import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.WindowsRunRegistry
 import ru.ozero.desktop.settings.restoreWindowsBackupRegistration
+import ru.ozero.enginescore.settings.ByeDpiUiSettings
 
 internal class DesktopBackupLoginRegistrationTest : MainOrchestrationFixture() {
     private class Registry(enabled: Boolean) : WindowsRunRegistry {
@@ -60,6 +62,45 @@ internal class DesktopBackupLoginRegistrationTest : MainOrchestrationFixture() {
         val launcher = Files.createFile(home.resolve("Ozero.exe"))
         launcher.toFile().setExecutable(true, true)
         return DesktopAutoStartManager("Windows", { launcher }, windowsRunRegistry = registry)
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    fun `selected Linux ByeDPI fails before writing while core only restore succeeds`() {
+        val registry = Registry(false)
+        val login = manager(registry)
+        DesktopAppTestFixture(home).use { fixture ->
+            val state = fixture.contentState()
+            val previous = DesktopUserPreferences(manualEngineId = "WARP")
+            val previousByeDpi = DesktopByeDpiSettings(args = "-s7 -An")
+            state.preferencesStore.save(previous)
+            state.byeDpiSettingsStore.save(previousByeDpi)
+            val imported = DesktopBackupData(
+                DesktopUserPreferences(manualEngineId = "FPTN"),
+                emptyList(),
+                categories = setOf(BackupCategory.CORE, BackupCategory.MASQUE, BackupCategory.BYEDPI),
+                byeDpiSettings = DesktopByeDpiSettings(
+                    useUiMode = true,
+                    uiSettings = ByeDpiUiSettings.DEFAULT.copy(tcpFastOpen = true, dropSack = true),
+                ),
+            )
+            val unsupported = listOf(
+                imported,
+                imported.copy(byeDpiSettings = DesktopByeDpiSettings(args = "-F -An")),
+            )
+            for (backup in unsupported) {
+                assertThrows(IllegalArgumentException::class.java) {
+                    state.restoreDesktopBackup(backup, setOf(BackupCategory.CORE, BackupCategory.BYEDPI), false, login)
+                }
+                assertEquals(previous, state.preferencesStore.load())
+                assertEquals(previousByeDpi, state.byeDpiSettingsStore.load())
+                assertEquals(0, registry.changes)
+            }
+
+            state.restoreDesktopBackup(imported, core, false, login)
+            assertEquals("FPTN", state.preferencesStore.load().manualEngineId)
+            assertEquals(previousByeDpi, state.byeDpiSettingsStore.load())
+        }
     }
 
     @Test

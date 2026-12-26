@@ -538,7 +538,7 @@ private suspend fun DesktopAppState.prepareBackupImport(
         }
         if (!accepted) throw BackupImportConfirmationDeclined()
     }
-    val archive = transfer?.data ?: DesktopBackupArchive.read(source, password)
+    val archive = transfer?.data ?: DesktopBackupArchive.read(source, password, requested)
     return ImportedDesktopBackup(restoreDesktopBackup(archive, requested, onboardingImport), transfer)
 }
 
