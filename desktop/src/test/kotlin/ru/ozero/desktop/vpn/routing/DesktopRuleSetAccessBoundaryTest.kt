@@ -80,7 +80,9 @@ class DesktopRuleSetAccessBoundaryTest {
         }
         val config = RoutingConfig(
             groups = listOf(
-                RoutingGroup("g", "Group", true, RoutingGroupAction.Auto, RoutingGroupSources(remoteRuleSets = remotes)),
+                RoutingGroup(
+                    "g", "Group", true, RoutingGroupAction.Auto, RoutingGroupSources(remoteRuleSets = remotes),
+                ),
             ),
         )
         val store = DesktopRuleSetStore(

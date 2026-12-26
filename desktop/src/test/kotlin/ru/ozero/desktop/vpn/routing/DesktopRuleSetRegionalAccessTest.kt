@@ -39,22 +39,23 @@ class DesktopRuleSetRegionalAccessTest {
         val countries = mutableListOf<String>()
         ZipFile(archive.toFile()).use { zip ->
             zip.entries().asSequence().filterNot { it.isDirectory }.forEach { entry ->
-                val path = entry.name
-                val name = when {
-                    path.startsWith("ru/") -> path.removePrefix("ru/")
-                    path.matches(Regex("geoip/[a-z]{2}\\.srs")) -> {
-                        val code = path.substringAfter('/').removeSuffix(".srs")
-                        countries += code
-                        "region-geoip-$code.srs"
-                    }
-                    path == "geosite/cn.srs" -> "region-geosite-cn.srs"
-                    path == "geosite/category-ir.srs" -> "region-geosite-ir.srs"
-                    else -> null
-                }
-                if (name != null) packaged[name] = zip.getInputStream(entry).use { it.readBytes() }
+                val name = packagedName(entry.name, countries) ?: return@forEach
+                packaged[name] = zip.getInputStream(entry).use { it.readBytes() }
             }
         }
         return packaged to countries
+    }
+
+    private fun packagedName(path: String, countries: MutableList<String>): String? = when {
+        path.startsWith("ru/") -> path.removePrefix("ru/")
+        path.matches(Regex("geoip/[a-z]{2}\\.srs")) -> {
+            val code = path.substringAfter('/').removeSuffix(".srs")
+            countries += code
+            "region-geoip-$code.srs"
+        }
+        path == "geosite/cn.srs" -> "region-geosite-cn.srs"
+        path == "geosite/category-ir.srs" -> "region-geosite-ir.srs"
+        else -> null
     }
 
     private fun verifyStore(
