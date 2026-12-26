@@ -97,15 +97,18 @@ internal class DesktopPolicyRuntime(
         )
     }
 
-    val currentPolicySession: PolicySession?
-        get() = synchronized(lock) { policySession }
+    val currentPolicySession: PolicySession? get() = synchronized(lock) { policySession }
 
-    fun ownsVerifiedEvidence(session: PolicySession?, expectedEngineId: String?, result: LinuxPolicyProbeResult?): Boolean =
+    fun ownsVerifiedEvidence(
+        session: PolicySession?, expectedEngineId: String?, result: LinuxPolicyProbeResult?,
+    ): Boolean =
         synchronized(lock) {
             if (session == null || result !is LinuxPolicyProbeResult.Verified) return@synchronized false
-            val sameOwner = policySession === session && session.engineId == expectedEngineId && engineId == expectedEngineId
+            val sameOwner = policySession === session && session.engineId == expectedEngineId &&
+                engineId == expectedEngineId
             val ready = verified && !operationPending && !disconnecting && !shutdown.closed
-            sameOwner && session.probeResult === result && ready && runner?.state() == SingboxPolicyTunRunner.State.Active
+            val active = runner?.state() == SingboxPolicyTunRunner.State.Active
+            sameOwner && session.probeResult === result && ready && active
         }
 
     fun attachProbe(session: PolicySession, job: Job): Boolean {
@@ -632,7 +635,8 @@ private fun connectPolicyWithOutcome(
     upstreamHosts: List<String>,
     routingEngineId: String,
     additionalTargetFactories: List<PolicyTunTargetFactory>,
-    start: (List<PolicyTunTarget>, List<PolicyTunTargetFactory>) -> CompletableFuture<DesktopProxyConnection.StartOutcome>,
+    start: (List<PolicyTunTarget>, List<PolicyTunTargetFactory>) ->
+        CompletableFuture<DesktopProxyConnection.StartOutcome>,
 ): CompletableFuture<DesktopProxyConnection.StartOutcome> {
     val primaryOwner = UnstartedPolicyProxyOwner(engine as? AutoCloseable)
     val proxy = PolicyTunTargetFactory(routingEngineId, primaryOwner) {
