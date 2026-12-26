@@ -257,7 +257,11 @@ private fun LazyListScope.singboxImportItem(
     canImport: Boolean,
     actions: SingboxImportActions,
 ) {
-    val (profile, profileId, savedProfileId, importError, preferencesError) = inputs
+    val profile = inputs.profile
+    val profileId = inputs.profileId
+    val savedProfileId = inputs.savedProfileId
+    val importError = inputs.importError
+    val preferencesError = inputs.preferencesError
     val (onImport, onSaveSelection, onSelectImportedProfile) = actions
     item("profile") {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -545,7 +549,6 @@ private fun LazyListScope.subscriptionItems(
         }
     }
     subscriptionEditorItem(editor, enabled, state, actions, selection)
-
 }
 
 /** Android SingboxAdvancedSettingsScreen «Восстановить по умолчанию»: re-adds deleted preset subscriptions only. */
@@ -705,10 +708,15 @@ private fun SubscriptionEditorFields(
             (source?.local == true || editor.url.isNotBlank()),
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-    ) { Text(
-        if (source == null) desktopString("singbox_add_group_button") else
-            desktopSingboxText("Сохранить подписку", "Save subscription"),
-    ) }
+    ) {
+        Text(
+            if (source == null) {
+                desktopString("singbox_add_group_button")
+            } else {
+                desktopSingboxText("Сохранить подписку", "Save subscription")
+            },
+        )
+    }
     if (!sourceUnchanged) {
         ProfileMessageCard(
             desktopSingboxText(
@@ -724,13 +732,15 @@ private fun SubscriptionEditorFields(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
             colors = desktopSurfaceOutlinedButtonColors(),
-        ) { Text(
-            if (busyGroupId == ALL_SUBSCRIPTIONS_REFRESH_ID) {
-                desktopSingboxText("Обновление подписок…", "Refreshing subscriptions…")
-            } else {
-                desktopString("singbox_refresh_all_button")
-            },
-        ) }
+        ) {
+            Text(
+                if (busyGroupId == ALL_SUBSCRIPTIONS_REFRESH_ID) {
+                    desktopSingboxText("Обновление подписок…", "Refreshing subscriptions…")
+                } else {
+                    desktopString("singbox_refresh_all_button")
+                },
+            )
+        }
     }
     if (source != null) {
         TextButton(
@@ -780,11 +790,13 @@ private fun SubscriptionDetails(
     )
     Text(
         desktopSingboxText("Серверов: ${group.profiles.size}", "Servers: ${group.profiles.size}") +
-            (if (group.serverCount > group.profiles.size) {
-                desktopSingboxText(" (лимит списка)", " (list limit)")
-            } else {
-                ""
-            }) +
+            (
+                if (group.serverCount > group.profiles.size) {
+                    desktopSingboxText(" (лимит списка)", " (list limit)")
+                } else {
+                    ""
+                }
+            ) +
             subscriptionQuotaLabel(group),
         style = MaterialTheme.typography.labelSmall,
         color = OzeroDesktopPalette.Text2,
@@ -1129,8 +1141,11 @@ private fun SubscriptionProfileRow(
             colors = desktopSurfaceTextButtonColors(),
         ) {
             Text(
-                if (chainOrder >= 0) desktopSingboxText("Узел ${chainOrder + 1}", "Node ${chainOrder + 1}")
-                else desktopSingboxText("Добавить в цепочку", "Add to chain"),
+                if (chainOrder >= 0) {
+                    desktopSingboxText("Узел ${chainOrder + 1}", "Node ${chainOrder + 1}")
+                } else {
+                    desktopSingboxText("Добавить в цепочку", "Add to chain")
+                },
             )
         }
     }
@@ -1217,8 +1232,11 @@ internal fun SingboxProfileSummary(
                 ),
             ) {
                 Text(
-                    if (selectionSaved) desktopSingboxText("Выбор сохранён", "Selection saved")
-                    else desktopSingboxText("Сохранить выбранный профиль", "Save selected profile"),
+                    if (selectionSaved) {
+                        desktopSingboxText("Выбор сохранён", "Selection saved")
+                    } else {
+                        desktopSingboxText("Сохранить выбранный профиль", "Save selected profile")
+                    },
                 )
             }
             OutlinedButton(
@@ -1261,11 +1279,13 @@ internal fun SingboxProfileSummary(
                 TextButton(
                     onClick = {
                         confirmExport = false
-                        (chooseExportFile?.invoke() ?: if (chooseExportFile == null) {
-                            chooseSingboxExportFile(languageTag)
-                        } else {
-                            null
-                        })?.let { file ->
+                        (
+                            chooseExportFile?.invoke() ?: if (chooseExportFile == null) {
+                                chooseSingboxExportFile(languageTag)
+                            } else {
+                                null
+                            }
+                        )?.let { file ->
                             val selected = file.toPath()
                             val destination = if (selected.fileName.toString().endsWith(".json", ignoreCase = true)) {
                                 selected

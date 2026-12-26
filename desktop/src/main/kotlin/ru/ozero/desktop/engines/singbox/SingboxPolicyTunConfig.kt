@@ -480,19 +480,7 @@ internal class SingboxPolicyTunConfig private constructor(
             val finalOutbound = route.opt("final") as? String
                 ?: throw IllegalArgumentException("sing-box policy TUN must have an explicit final outbound.")
             require(finalOutbound in tags) { "sing-box final route references an unknown outbound." }
-            val usedTags = mutableSetOf(finalOutbound)
-            route.optJSONArray("rules")?.let { rules ->
-                for (index in 0 until rules.length()) {
-                    val rule = rules.optJSONObject(index)
-                        ?: throw IllegalArgumentException("sing-box route rules must be objects.")
-                    if (rule.has("outbound")) {
-                        val outbound = rule.opt("outbound") as? String
-                            ?: throw IllegalArgumentException("sing-box route rule outbound must be a string.")
-                        require(outbound in tags) { "sing-box route rule references an unknown outbound." }
-                        usedTags.add(outbound)
-                    }
-                }
-            }
+            val usedTags = policyRouteTags(route, finalOutbound, tags)
             val usedBridge = target.isBridge ||
                 expectedTargets.any { (tag, engineTarget) -> engineTarget.isBridge && tag in usedTags }
             val effectiveTags = usedTags + "engine"
@@ -504,6 +492,23 @@ internal class SingboxPolicyTunConfig private constructor(
                 "sing-box TUN addresses do not match the requested IPv6 capability."
             }
             return PolicyRouteAdmission(route, usedBridge, effectiveTags, effectiveIpv6Enabled, usesWarpBridge)
+        }
+
+        private fun policyRouteTags(route: JSONObject, finalOutbound: String, tags: Set<String>): Set<String> {
+            val used = mutableSetOf(finalOutbound)
+            route.optJSONArray("rules")?.let { rules ->
+                for (index in 0 until rules.length()) {
+                    val rule = rules.optJSONObject(index)
+                        ?: throw IllegalArgumentException("sing-box route rules must be objects.")
+                    if (rule.has("outbound")) {
+                        val outbound = rule.opt("outbound") as? String
+                            ?: throw IllegalArgumentException("sing-box route rule outbound must be a string.")
+                        require(outbound in tags) { "sing-box route rule references an unknown outbound." }
+                        used.add(outbound)
+                    }
+                }
+            }
+            return used
         }
 
         private fun validateIpv4DnsGuard(dns: JSONObject) {
@@ -529,8 +534,10 @@ internal class SingboxPolicyTunConfig private constructor(
                 it.matchesSingboxServer(resolveServer) && it.matchesSingboxServer(directDns)
             }
             val directUdp = directDns.keySet() == legacyKeys && directDns.optString("type") == "udp"
-            val validDirectLegacy = validLegacyDns && directUdp &&
-                isIpv4Literal(directDns.optString("server")) && directDns.policyInt("server_port") == 53
+            val validDirectLegacy = validLegacyDns &&
+                directUdp &&
+                isIpv4Literal(directDns.optString("server")) &&
+                directDns.policyInt("server_port") == 53
             require(
                 !directDns.has("detour") &&
                     !directDns.has("bind_interface") &&
@@ -554,7 +561,8 @@ internal class SingboxPolicyTunConfig private constructor(
             val dialKey = if (resolveServer.has("bind_interface")) "bind_interface" else "detour"
             val protectedUdp = resolveServer.keySet() == legacyKeys + dialKey &&
                 resolveServer.optString("type") == "udp"
-            val validLegacyDns = protectedUdp && isIpv4Literal(dnsServerAddress) &&
+            val validLegacyDns = protectedUdp &&
+                isIpv4Literal(dnsServerAddress) &&
                 resolveServer.policyInt("server_port") == 53
             val validProtectedDoh = DnsProvider.entries.any { it.matchesSingboxServer(resolveServer) }
             require((validLegacyDns || validProtectedDoh) && dns.optString("final") == realDnsTag) {
@@ -1104,9 +1112,12 @@ private fun hasDirectRoute(value: Any?, depth: Int = 0): Boolean = when {
     depth >= 32 && (value is JSONObject || value is JSONArray) -> true
     value is JSONObject -> value.keys().asSequence().any { key ->
         (key in setOf("final", "outbound", "detour") && value.opt(key) == "direct") ||
-            (key == "outbounds" && value.optJSONArray(key)?.let { entries ->
-                (0 until entries.length()).any { entries.opt(it) == "direct" }
-            } == true) ||
+            (
+                key == "outbounds" &&
+                    value.optJSONArray(key)?.let { entries ->
+                        (0 until entries.length()).any { entries.opt(it) == "direct" }
+                    } == true
+            ) ||
             hasDirectRoute(value.opt(key), depth + 1)
     }
     value is JSONArray -> (0 until value.length()).any { hasDirectRoute(value.opt(it), depth + 1) }

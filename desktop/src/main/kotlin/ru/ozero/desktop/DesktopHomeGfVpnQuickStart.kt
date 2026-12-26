@@ -86,7 +86,7 @@ internal suspend fun DesktopAppState.quickStartGfVpnFromHome(
         throw cancelled
     } catch (failure: Exception) {
         recordDesktopFailure("gfVPN", "Home quick start failed at ${stage.name.lowercase()}", failure)
-        val inputsCurrent = stage != GfVpnQuickStartStage.CATALOGUE || inputRevision == gfVpnHomeInputRevision.get()
+        val inputsCurrent = quickStartInputsCurrent(stage, inputRevision, gfVpnHomeInputRevision.get())
         if (inputsCurrent && navigationRevision == navigationState.revision) {
             profileError = when (stage) {
                 GfVpnQuickStartStage.CATALOGUE -> quickStartCatalogueError()
@@ -129,3 +129,6 @@ private fun DesktopAppState.quickStartConnectError(): String =
     } else {
         "Subscriptions were saved, but the connection could not start. Try again."
     }
+
+private fun quickStartInputsCurrent(stage: GfVpnQuickStartStage, initial: Long, current: Long): Boolean =
+    stage != GfVpnQuickStartStage.CATALOGUE || initial == current

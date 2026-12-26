@@ -19,17 +19,21 @@ internal fun parseLinuxHelperReady(result: JSONObject): LinuxHelperReady {
     }
     val pid = result.optionalReadyPid()
     val port = result.optionalReadyPort()
-    val encodedToken = if (result.has("token")) {
-        result.opt("token") as? String
+    val token = result.optionalReadyToken()
+    return LinuxHelperReady(readyValue, pid, port, token)
+}
+
+private fun JSONObject.optionalReadyToken(): ByteArray? {
+    val encoded = if (has("token")) {
+        opt("token") as? String
             ?: throw LinuxHelperBrokerException("Linux helper returned invalid session credentials")
     } else {
         null
     }
-    val token = encodedToken?.let {
+    return encoded?.let {
         LinuxHelperRelayToken.decodeAndClear(it.toByteArray(Charsets.US_ASCII))
             ?: throw LinuxHelperBrokerException("Linux helper returned invalid session credentials")
     }
-    return LinuxHelperReady(readyValue, pid, port, token)
 }
 
 private fun JSONObject.optionalReadyPid(): Long? = if (has("pid")) {

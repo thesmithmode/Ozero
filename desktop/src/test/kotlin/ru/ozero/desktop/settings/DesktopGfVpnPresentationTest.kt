@@ -73,5 +73,4 @@ class DesktopGfVpnPresentationTest {
         assertNull(desktopGfVpnLatencyLabel(tcp, emptyMap()))
         assertEquals("9999 мс", desktopGfVpnLatencyLabel(tcp, mapOf(tcp.key to GfVpnTcpLatencyProbe.UDP_UNMEASURED)))
     }
-
 }

@@ -479,8 +479,8 @@ class FptnDesktopConnection private constructor(
                 pendingTunLease = tunLease
             }
             checkConnectCancellation()
-            val child = launchRunnerProcessForTesting?.invoke(workspace) ?:
-                launchFptnRunnerProcess(workspace, javaClass, isWindows())
+            val child = launchRunnerProcessForTesting?.invoke(workspace)
+                ?: launchFptnRunnerProcess(workspace, javaClass, isWindows())
             process = child
             val relay = windowsSession?.let { windowsRelayFactory(it.device, child) }
             windowsCleanup?.relay = relay

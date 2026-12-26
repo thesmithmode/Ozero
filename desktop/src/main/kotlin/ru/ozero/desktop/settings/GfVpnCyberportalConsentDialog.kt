@@ -29,31 +29,7 @@ internal fun GfVpnCyberportalConsentDialog(
                     .verticalScroll(rememberScrollState())
                     .testTag("gfvpn-cyberportal-consent-body"),
             ) {
-                Text(
-                    if (russian) {
-                        "При загрузке каталога Cyberportal увидит ваш IP. Все сохранённые подписки и данные " +
-                            "с настроенного сервера обновятся при добавлении пакета. Эти источники тоже " +
-                            "увидят ваш IP. Выбранные серверы могут видеть трафик. Продолжайте, только " +
-                            "если доверяете им."
-                    } else {
-                        "Cyberportal sees your IP when its catalogue is loaded. All saved subscriptions and " +
-                            "data from the configured server are also refreshed when you add a pack. Those " +
-                            "sources will see your IP too. Selected servers may see your traffic. Continue " +
-                            "only if you trust them."
-                    } + if (onQuickStart != null) {
-                        if (russian) {
-                            " При выборе «Загрузить и подключить» приложение случайно выберет до трёх пакетов, " +
-                                "сохранит и обновит их подписки, подключит VPN и будет автоматически повторять " +
-                                "обновления. Выбранные серверы могут видеть трафик."
-                        } else {
-                            " Load and connect randomly selects up to three packs, saves and refreshes their " +
-                                "subscriptions, connects the VPN and automatically repeats updates. " +
-                                "Selected servers may see traffic."
-                        }
-                    } else {
-                        ""
-                    },
-                )
+                Text(cyberportalConsentText(russian, onQuickStart != null))
                 if (loading) {
                     Text(if (russian) "Загрузка каталога…" else "Loading catalogue…")
                 }
@@ -83,3 +59,28 @@ internal fun GfVpnCyberportalConsentDialog(
         },
     )
 }
+
+private fun cyberportalConsentText(russian: Boolean, quickStart: Boolean): String =
+    if (russian) {
+        "При загрузке каталога Cyberportal увидит ваш IP. Все сохранённые подписки и данные " +
+            "с настроенного сервера обновятся при добавлении пакета. Эти источники тоже " +
+            "увидят ваш IP. Выбранные серверы могут видеть трафик. Продолжайте, только " +
+            "если доверяете им."
+    } else {
+        "Cyberportal sees your IP when its catalogue is loaded. All saved subscriptions and " +
+            "data from the configured server are also refreshed when you add a pack. Those " +
+            "sources will see your IP too. Selected servers may see your traffic. Continue " +
+            "only if you trust them."
+    } + if (quickStart) {
+        if (russian) {
+            " При выборе «Загрузить и подключить» приложение случайно выберет до трёх пакетов, " +
+                "сохранит и обновит их подписки, подключит VPN и будет автоматически повторять " +
+                "обновления. Выбранные серверы могут видеть трафик."
+        } else {
+            " Load and connect randomly selects up to three packs, saves and refreshes their " +
+                "subscriptions, connects the VPN and automatically repeats updates. " +
+                "Selected servers may see traffic."
+        }
+    } else {
+        ""
+    }
