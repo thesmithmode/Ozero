@@ -1188,6 +1188,9 @@ internal class LinuxHelperSessionBrokerClient(
         synchronized(processLock) {
             if (!launchAttempted) {
                 synchronized(stateLock) {
+                    // A different start may still be preparing its payload. Let that owner
+                    // request authorization only once it is ready to send its own request.
+                    checkStartupCancellation(leaseState)
                     checkAvailable()
                     launchAttempted = true
                 }

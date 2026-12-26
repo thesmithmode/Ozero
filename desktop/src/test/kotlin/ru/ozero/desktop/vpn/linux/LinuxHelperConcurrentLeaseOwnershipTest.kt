@@ -13,12 +13,17 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
 
 @Timeout(15)
 class LinuxHelperConcurrentLeaseOwnershipTest {
-    @Test
-    fun `cancelling one prepared start does not discard another unsubmitted start`() {
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `cancelled start cannot prompt for authorization on behalf of another unsubmitted start`(
+        cancelRemaining: Boolean,
+    ) {
         val preparing = CountDownLatch(2)
         val releaseCancelled = CountDownLatch(1)
         val releaseKept = CountDownLatch(1)
@@ -61,19 +66,33 @@ class LinuxHelperConcurrentLeaseOwnershipTest {
             assertEquals(0, launches.get())
             releaseCancelled.countDown()
             val failure = assertThrows(ExecutionException::class.java) { cancelled.get(2, TimeUnit.SECONDS) }
-            assertTrue((failure.cause as LinuxHelperBrokerException).helperDidNotRun)
+            val firstFailure = failure.cause as LinuxHelperBrokerException
+            assertTrue(firstFailure.helperDidNotRun)
+            assertFalse(firstFailure.discardBroker)
+            assertEquals(0, launches.get())
+            if (cancelRemaining) assertTrue(client.cancelPendingStarts(setOf("warp")))
             releaseKept.countDown()
-            val lease = kept.get(2, TimeUnit.SECONDS)
-            assertEquals(keptId, lease.leaseId)
-            lease.close()
-            assertEquals(1, launches.get())
-            assertEquals(2, process.requestCount.get())
-            assertTrue(requests(process).all { it.getString("leaseId") == keptId })
+            if (cancelRemaining) {
+                val second = assertThrows(ExecutionException::class.java) { kept.get(2, TimeUnit.SECONDS) }
+                val lastFailure = second.cause as LinuxHelperBrokerException
+                assertTrue(lastFailure.helperDidNotRun)
+                assertTrue(lastFailure.discardBroker)
+                assertEquals(0, launches.get())
+                assertEquals(0, process.requestCount.get())
+            } else {
+                val lease = kept.get(2, TimeUnit.SECONDS)
+                assertEquals(keptId, lease.leaseId)
+                lease.close()
+                assertEquals(1, launches.get())
+                assertEquals(2, process.requestCount.get())
+                assertTrue(requests(process).all { it.getString("leaseId") == keptId })
+            }
         } finally {
             releaseCancelled.countDown()
             releaseKept.countDown()
             threads.forEach { it.join(2_000) }
             client.close()
+            if (process.isAlive) process.destroy()
         }
     }
 
