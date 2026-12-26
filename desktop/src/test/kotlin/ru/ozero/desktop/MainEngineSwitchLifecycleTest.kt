@@ -4,7 +4,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -24,8 +25,9 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 @OptIn(ExperimentalTestApi::class)
 internal class MainEngineSwitchLifecycleTest : MainOrchestrationFixture() {
     @Test
-    fun `switching to FPTN releases WARP before starting egress and failed startup can be disconnected`() {
+    fun `switching to FPTN releases WARP and failed startup can be retried`() {
         saveLocalFptnToken()
+        DesktopPreferencesStore().save(DesktopUserPreferences(manualEngineId = "WARP"))
         val events = CopyOnWriteArrayList<String>()
         val warp = DesktopWarpConnection(startupOutcomeProvider = { _, _ ->
             DesktopWarpConnection.StartupOutcome.Started(AutoCloseable { events += "warp closed" })
@@ -37,27 +39,36 @@ internal class MainEngineSwitchLifecycleTest : MainOrchestrationFixture() {
         val fixture = DesktopAppTestFixture(
             home, routingPolicyStore = desktopPolicyTestStore(), warpConnection = warp, fptnConnection = fptn,
         )
-        app(SettingsDestination.Fptn, fixture) {
+        app(fixture = fixture) {
             val slot = localWarpSlot("Switch")
             assertEquals(
                 DesktopWarpConnection.StartupAttemptResult.Active,
                 warp.connect(slot.profile, slot.name).get(5, TimeUnit.SECONDS),
             )
             awaitState { fixture.logStore.readRecent().any { "WARP" in it && "ACTIVE_UNVERIFIED" in it } }
-            click("Подключить FPTN")
-            awaitMessage("Проверьте токен и выбранный сервер FPTN.")
+            click(onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}FPTN"))
+            awaitState {
+                fptn.snapshot().state == DesktopVpnController.State.FAILED &&
+                    !fptn.snapshot().operationPending &&
+                    onAllNodesWithContentDescription("Подключить VPN").fetchSemanticsNodes().size == 1
+            }
             assertEquals(listOf("warp closed", "node.example:EGRESS_ONLY"), events.toList())
             assertFalse(warp.snapshot().sessionPresent)
             assertEquals(DesktopWarpConnection.State.STOPPED, warp.snapshot().state)
-            assertEquals(DesktopVpnController.State.FAILED, fptn.snapshot().state)
-            awaitMessage("Проверьте токен и выбранный сервер FPTN.")
-            click("Отключить FPTN")
-            awaitMessage("Подключить FPTN")
+            assertEquals("Проверьте токен и выбранный сервер FPTN.", fptn.snapshot().errorMessage)
+            onNodeWithContentDescription("Подключить VPN").assertIsEnabled()
+            click(onNodeWithContentDescription("Подключить VPN"))
             awaitState {
-                fptn.snapshot().state == DesktopVpnController.State.STOPPED && !fptn.snapshot().operationPending
+                events.size == 3 && fptn.snapshot().state == DesktopVpnController.State.FAILED &&
+                    !fptn.snapshot().operationPending &&
+                    onAllNodesWithContentDescription("Подключить VPN").fetchSemanticsNodes().size == 1
             }
-            settle()
-            onNodeWithText("Подключить FPTN").assertIsEnabled()
+            assertEquals(
+                listOf("warp closed", "node.example:EGRESS_ONLY", "node.example:EGRESS_ONLY"),
+                events.toList(),
+            )
+            assertEquals("Проверьте токен и выбранный сервер FPTN.", fptn.snapshot().errorMessage)
+            assertFalse(warp.snapshot().sessionPresent)
         }
     }
 

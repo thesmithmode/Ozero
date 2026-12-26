@@ -103,7 +103,7 @@ internal class MainOfflineStartupTest : MainOrchestrationFixture() {
     @Test
     fun `failed rule group update blocks startup until a successful retry saves the new match mode`() {
         saveLocalFptnToken()
-        DesktopPreferencesStore().save(DesktopUserPreferences())
+        DesktopPreferencesStore().save(DesktopUserPreferences(manualEngineId = "FPTN"))
         val rule = DesktopRoutingRule(
             "offline", 0, true,
             domains = listOf("node.example"),
@@ -124,9 +124,9 @@ internal class MainOfflineStartupTest : MainOrchestrationFixture() {
                 settle()
             }
             fun connect() {
-                runOnIdle { fixture.navigationState.openHomeDestination(SettingsDestination.Fptn) }
+                runOnIdle { fixture.navigationState.openTab(DesktopTab.Home) }
                 settle()
-                click("Подключить FPTN")
+                click(onNodeWithContentDescription("Подключить VPN"))
             }
             navigate(DesktopTab.SplitTunnel)
             val migrated = store.loadConfig()

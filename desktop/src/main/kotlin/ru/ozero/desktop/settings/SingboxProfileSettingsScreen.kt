@@ -797,7 +797,7 @@ private fun SubscriptionDetails(
                     ""
                 }
             ) +
-            subscriptionQuotaLabel(group),
+                subscriptionQuotaLabel(group),
         style = MaterialTheme.typography.labelSmall,
         color = OzeroDesktopPalette.Text2,
     )
@@ -1285,7 +1285,7 @@ internal fun SingboxProfileSummary(
                             } else {
                                 null
                             }
-                        )?.let { file ->
+                            )?.let { file ->
                             val selected = file.toPath()
                             val destination = if (selected.fileName.toString().endsWith(".json", ignoreCase = true)) {
                                 selected

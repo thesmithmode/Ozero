@@ -220,6 +220,9 @@ jobs:
         timeout-minutes: 5
         with:
           ref: ${{ inputs.desktop-ref || github.sha }}
+      - name: Fetch UI architecture baseline
+        shell: bash
+        run: git fetch --no-tags --depth=1 origin 7302bbe4b0ecd84f33998b18fdb13de8e6393ff9
       - uses: ./.github/actions/record-desktop-validation-sha
         with:
           block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
@@ -3314,6 +3317,9 @@ jobs:
         timeout-minutes: 5
         with:
           ref: ${{ inputs.desktop-ref || github.sha }}
+      - name: Fetch UI architecture baseline
+        shell: bash
+        run: git fetch --no-tags --depth=1 origin 7302bbe4b0ecd84f33998b18fdb13de8e6393ff9
       - uses: ./.github/actions/record-desktop-validation-sha
         with:
           block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
@@ -25,6 +26,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.settings.DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG
 import ru.ozero.desktop.settings.DESKTOP_SUBSCRIPTION_REMOVE_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
@@ -102,8 +104,9 @@ class DesktopAppSubscriptionRemovalTest {
                 }
                 settle()
                 openSingboxSettings(settingsScroll)
-                scrollToEnd(singboxScroll)
+                onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("profile:$groupId:${profile.id}")
                 onNodeWithText("Cached primary").assertIsDisplayed()
+                onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("subscription:$groupId")
 
                 val subscriptionRemoveTag = "$DESKTOP_SUBSCRIPTION_REMOVE_TEST_TAG_PREFIX$groupId"
                 onNodeWithTag(subscriptionRemoveTag)
@@ -146,12 +149,4 @@ class DesktopAppSubscriptionRemovalTest {
         waitForIdle()
     }
 
-    private fun ComposeUiTest.scrollToEnd(scrollState: LazyListState) {
-        mainClock.advanceTimeBy(100)
-        repeat(50) {
-            if (!scrollState.canScrollForward) return
-            runOnIdle { scrollState.dispatchRawDelta(600f) }
-            mainClock.advanceTimeBy(16)
-        }
-    }
 }

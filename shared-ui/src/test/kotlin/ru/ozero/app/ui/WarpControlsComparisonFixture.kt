@@ -21,7 +21,7 @@ internal fun WarpControlsComparisonFixture(selected: MutableState<WarpMasqueChoi
             Column(Modifier.size(360.dp, 300.dp).testTag("warp_shared_viewport")) {
                 WarpMasqueTransportSelector(
                     selected = selected.value,
-                    warpLabel = "AmneziaWG",
+                    warpLabel = "WARP",
                     masqueLabel = "MASQUE",
                     applyLabel = "Apply",
                     applyVisible = true,

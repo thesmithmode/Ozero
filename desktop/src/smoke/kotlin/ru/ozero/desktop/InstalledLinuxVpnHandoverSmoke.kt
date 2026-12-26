@@ -141,11 +141,8 @@ internal object InstalledLinuxVpnHandoverSmoke {
         override fun stopped(): Boolean = runtime.snapshot().state == DesktopVpnController.State.STOPPED
         override fun currentOwner(): Boolean = session != null && runtime.currentPolicySession === session
         override fun snapshot(): Set<DesktopVpnRouteOwner>? = DesktopVpnRoutes.snapshot()
-        override fun send(connect: Boolean): Boolean = if (connect) {
-            KaringScheme.send(true)
-        } else {
-            KaringScheme.sendVerified(false, snapshot()?.singleOrNull())
-        }
+        override fun send(connect: Boolean): Boolean =
+            !connect && KaringScheme.sendVerified(false, snapshot()?.singleOrNull())
         override fun simulateTakeover(): Boolean = runCatching {
             InstalledLinuxFixtureHandoverSmoke.startFixtureCompetitor()
             true
@@ -207,7 +204,6 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
     private val dns = InstalledLinuxVpnHandoverSmoke.DNS
     private val tunnel = RoutePlan.SINGBOX_LINUX_INTERFACE
     private var running = false
-    private var restoreNeeded = false
     private var takeoverBaseline: Set<DesktopVpnRouteOwner> = emptySet()
 
     suspend fun runScenarios() {
@@ -244,7 +240,6 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
 
     private suspend fun startOzero() {
         var success = false
-        var cleanupComplete = false
         var engineInvoked = false
         try {
             val result = try {
@@ -267,9 +262,7 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
             success = result == DesktopEngineStartOutcome.Started
             if (success) {
                 running = true
-                restoreNeeded = true
             }
-            cleanupComplete = (result as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true
             if (!success) {
                 val detail = handoverStartDetail(result, engineInvoked)
                 println("OZERO_HANDOVER_DETAIL $detail")
@@ -278,7 +271,7 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
             }
             check(success) { "Handover failed" }
         } finally {
-            finishKaringHandover(success, cleanupComplete, ports.handover)
+            finishKaringHandover(ports.handover)
         }
         check(ports.snapshot()?.isEmpty() == true) { "Foreign route remains after startup" }
         ports.route(destination, tunnel)
@@ -301,8 +294,8 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
         check(ports.snapshot()?.isEmpty() == true)
         running = false
         verifyUplink()
-        restoreNeeded = false
-        check(ports.send(true))
+        // The lab controller explicitly starts the fixture for the next scenario.
+        check(ports.simulateTakeover())
         awaitOwner(foreign)
         verifyForeign()
     }
@@ -316,6 +309,10 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
             DesktopEngineStartOutcome.Failed(true, "Injected lab startup failure")
         }
         check(failed is DesktopEngineStartOutcome.Failed)
+        check(ports.snapshot()?.isEmpty() == true) { "Karing was restarted after a failed startup" }
+        verifyUplink()
+        // Recreate the fixture explicitly for the takeover scenario.
+        check(ports.simulateTakeover())
         awaitOwner(foreign)
         verifyForeign()
         check(ports.policyUnchanged())
@@ -332,7 +329,6 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
             isCurrentOwner = { ports.currentOwner() && observed?.singleOrNull()?.interfaceName == foreign },
             onTakeover = {
                 // A new VPN has taken ownership. Never restore the old one over it.
-                restoreNeeded = false
                 ports.markYield()
                 handoverStep("takeover-stop") { check(ports.disconnect()) }
                 running = false
@@ -395,11 +391,6 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
         } else if (running && ports.stopped()) {
             // A previous stop may have completed before route inspection failed.
             running = false
-        }
-        if (!running && restoreNeeded && ports.snapshot()?.isEmpty() == true) {
-            restoreNeeded = false
-            check(ports.send(true))
-            awaitOwner(foreign)
         }
     }
 }

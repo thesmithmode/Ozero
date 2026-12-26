@@ -54,7 +54,6 @@ internal class DesktopWarpHandoverCancellationTest : MainDesktopActionFixture() 
             },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
         desktop.policyProbe = DesktopPolicyProbe {
             events += "probe"

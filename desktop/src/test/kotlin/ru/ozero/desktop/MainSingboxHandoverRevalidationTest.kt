@@ -40,7 +40,6 @@ internal class MainSingboxHandoverRevalidationTest : MainDesktopActionFixture() 
                 },
                 windows = { false },
                 pause = { error("Unexpected disconnect wait") },
-                restorePause = { error("Unexpected restore wait") },
             )
             val result = handover.start(
                 consent = true,
@@ -106,7 +105,6 @@ internal class MainSingboxHandoverRevalidationTest : MainDesktopActionFixture() 
                 },
                 windows = { false },
                 pause = {},
-                restorePause = {},
             )
             val result = handover.start(
                 consent = true,

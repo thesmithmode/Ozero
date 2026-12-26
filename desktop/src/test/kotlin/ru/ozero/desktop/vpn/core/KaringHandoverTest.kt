@@ -81,7 +81,7 @@ class KaringHandoverTest {
             if (attempts++ == 0) conflict else DesktopEngineStartOutcome.Started
         }
         assertEquals(listOf("starting", "start", "waiting", "starting", "start"), events)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(true, false))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test
@@ -119,7 +119,7 @@ class KaringHandoverTest {
         }
         assertEquals(DesktopEngineStartOutcome.Started, result)
         assertEquals(listOf("verify", "verify", "disconnect", "start"), events)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(true, false))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test
@@ -177,7 +177,7 @@ class KaringHandoverTest {
         assertEquals(DesktopEngineStartOutcome.Started, result)
         assertEquals(true, pauses > 2)
         assertEquals(listOf(false), commands)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(true, false))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test
@@ -215,10 +215,9 @@ class KaringHandoverTest {
             },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
         assertEquals(DesktopEngineStartOutcome.Cancelled, handover.start(true, true, { cancelled }) { conflict })
-        assertEquals(listOf(false, true), commands)
+        assertEquals(listOf(false), commands)
     }
 
     @Test
@@ -253,7 +252,7 @@ class KaringHandoverTest {
             },
         )
         assertEquals(1, attempts)
-        assertEquals(listOf(false, true), commands)
+        assertEquals(listOf(false), commands)
     }
 
     @Test
@@ -274,7 +273,7 @@ class KaringHandoverTest {
             DesktopEngineStartOutcome.Cancelled,
             handover.start(true, true, { cancelled }, { reported = true }) { conflict },
         )
-        assertEquals(true, reported)
+        assertEquals(false, reported)
     }
 
     @Test
@@ -314,7 +313,7 @@ class KaringHandoverTest {
             },
         )
         assertEquals(1, starts)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(true, false))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
         assertEquals(listOf(false), commands)
         val unknown = KaringHandover(
             snapshot = { setOf(DesktopVpnRouteOwner("tun0", "Wintun Tunnel")) },
@@ -380,14 +379,13 @@ class KaringHandoverTest {
             },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
         var attempts = 0
         handover.start(true, true) {
             if (attempts++ == 0) conflict else DesktopEngineStartOutcome.Failed(true, "failed")
         }
-        assertEquals(listOf(false, true), commands)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(listOf(false), commands)
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test
@@ -402,7 +400,6 @@ class KaringHandoverTest {
             },
             windows = { false },
             pause = { throw CancellationException("cancelled") },
-            restorePause = {},
         )
         assertThrows(CancellationException::class.java) {
             runBlocking { handover.start(true, true) { conflict } }
@@ -427,57 +424,39 @@ class KaringHandoverTest {
         handover.start(true, true) {
             if (attempts++ == 0) conflict else DesktopEngineStartOutcome.Started
         }
-        assertEquals(KaringRestoreResult.SKIPPED, async { handover.finish(false, true) }.await())
-        assertEquals(KaringRestoreResult.RESTORED, handover.finish(false, true))
-        assertEquals(listOf(false, true), commands)
+        assertEquals(KaringRestoreResult.SKIPPED, async { handover.finish() }.await())
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
+        assertEquals(listOf(false), commands)
     }
 
     @Test
-    fun `restore confirms only a verified Karing route without sending again`() = runBlocking {
-        val other = DesktopVpnRouteOwner("tun1", "other")
+    fun `finish never reconnects regardless of route inspection or cleanup`() = runBlocking {
         for (windows in listOf(false, true)) {
-            val route = if (windows) DesktopVpnRouteOwner("Karing TUN", "Karing Tunnel") else karing
-            val cases: List<Triple<List<Set<DesktopVpnRouteOwner>?>, Boolean, KaringRestoreResult>> = listOf(
-                Triple(listOf(emptySet(), setOf(route)), true, KaringRestoreResult.RESTORED),
-                Triple(listOf(setOf(other)), true, KaringRestoreResult.FAILED),
-                Triple(listOf(setOf(route, other)), true, KaringRestoreResult.FAILED),
-                Triple(listOf(null), true, KaringRestoreResult.FAILED),
-                Triple(listOf(setOf(route)), false, KaringRestoreResult.FAILED),
-                Triple(emptyList(), true, KaringRestoreResult.FAILED),
-            )
-            for ((observations, verified, expected) in cases) {
+            for (cleanup in listOf(false, true)) {
+                val route = if (windows) DesktopVpnRouteOwner("Karing TUN", "Karing Tunnel") else karing
+                var finishing = false
                 val commands = mutableListOf<Boolean>()
-                val afterConnect = ArrayDeque(observations)
-                var pauses = 0
                 val handover = KaringHandover(
-                    linuxPreflight = { if (commands.lastOrNull() == true && !verified) null else route },
+                    linuxPreflight = { if (finishing) error("Unexpected inspection") else route },
                     snapshot = {
-                        when (commands.lastOrNull()) {
-                            null -> setOf(route)
-                            false -> emptySet()
-                            true -> if (afterConnect.isEmpty()) emptySet() else afterConnect.removeFirst()
-                        }
+                        if (finishing) error("Unexpected inspection")
+                        else if (commands.isEmpty()) setOf(route) else emptySet()
                     },
-                    send = {
-                        commands += it
-                        true
-                    },
+                    send = { commands += it; true },
                     windows = { windows },
-                    windowsOwnerVerified = { commands.lastOrNull() != true || verified },
+                    windowsOwnerVerified = { true },
                     pause = {},
-                    restorePause = { pauses++ },
                 )
-                assertEquals(
-                    DesktopEngineStartOutcome.Started,
-                    handover.start(true, true) { DesktopEngineStartOutcome.Started },
-                )
-                assertEquals(expected, handover.finish(false, true))
-                assertEquals(listOf(false, true), commands)
-                assertTrue(pauses <= 12)
+                assertEquals(DesktopEngineStartOutcome.Started, handover.start(true, true) {
+                    DesktopEngineStartOutcome.Started
+                })
+                finishing = true
+                assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
+                assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
+                assertEquals(listOf(false), commands)
             }
         }
     }
-
     @Test
     fun `changed owner on the same interface prevents reconnect`() = runBlocking {
         val commands = mutableListOf<Boolean>()
@@ -492,78 +471,30 @@ class KaringHandoverTest {
             },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
         assertEquals(DesktopEngineStartOutcome.Cancelled, handover.start(true, true, { cancelled }) { conflict })
         assertEquals(listOf(false), commands)
     }
 
     @Test
-    fun `another start cannot enter while restoration is being confirmed`() = runBlocking {
-        val observing = CompletableDeferred<Unit>()
-        val resume = CompletableDeferred<Unit>()
+    fun `another start cannot enter while handover is owned`() = runBlocking {
         val commands = mutableListOf<Boolean>()
-        var restored = false
         val handover = KaringHandover(
             linuxPreflight = null,
-            snapshot = { if (commands.isEmpty() || restored) setOf(karing) else emptySet() },
-            send = {
-                commands += it
-                true
-            },
+            snapshot = { if (commands.isEmpty()) setOf(karing) else emptySet() },
+            send = { commands += it; true },
             windows = { false },
             pause = {},
-            restorePause = {
-                observing.complete(Unit)
-                resume.await()
-                restored = true
-            },
         )
-        val first = async {
-            var attempts = 0
-            handover.start(true, true) {
-                if (attempts++ == 0) conflict else DesktopEngineStartOutcome.Started
-            }
-            handover.finish(false, true)
-        }
-        observing.await()
-        try {
-            assertEquals(
-                DesktopEngineStartOutcome.Rejected,
-                handover.start(true, true) { error("unexpected start") },
-            )
-        } finally {
-            resume.complete(Unit)
-        }
-        assertEquals(KaringRestoreResult.RESTORED, first.await())
-        assertEquals(listOf(false, true), commands)
+        assertEquals(DesktopEngineStartOutcome.Started, handover.start(true, true) {
+            DesktopEngineStartOutcome.Started
+        })
+        assertEquals(DesktopEngineStartOutcome.Rejected, async {
+            handover.start(true, true) { error("Unexpected startup") }
+        }.await())
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
+        assertEquals(listOf(false), commands)
     }
 
-    @Test
-    fun `failed restore is reported and competing routes prevent restore`() = runBlocking {
-        val routes = ArrayDeque(listOf(setOf(karing), emptySet(), emptySet(), setOf(karing)))
-        val handover = KaringHandover(
-            snapshot = { routes.removeFirst() },
-            send = { !it },
-            windows = { false },
-            pause = {},
-        )
-        var attempts = 0
-        handover.start(true, true) {
-            if (attempts++ == 0) conflict else DesktopEngineStartOutcome.Started
-        }
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
-        val failedRoutes = ArrayDeque(listOf(setOf(karing), emptySet(), emptySet(), emptySet()))
-        val failing = KaringHandover(
-            snapshot = { failedRoutes.removeFirst() },
-            send = { !it },
-            windows = { false },
-            pause = {},
-        )
-        attempts = 0
-        failing.start(true, true) {
-            if (attempts++ == 0) conflict else DesktopEngineStartOutcome.Started
-        }
-        assertEquals(KaringRestoreResult.FAILED, failing.finish(false, true))
-    }
+
 }

@@ -191,7 +191,6 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
             },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
         try {
             val result = state.startDesktopEngineAttempt("FPTN", true).get(5, TimeUnit.SECONDS)
@@ -231,7 +230,6 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
             },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
         try {
             assertEquals(
@@ -266,7 +264,6 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
             },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
         try {
             val failure = DesktopEngineStartOutcome.Failed(true, OFFLINE_FPTN_MESSAGE)
@@ -304,7 +301,6 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
             send = { error("Unexpected Karing command") },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
         try {
             assertEquals(

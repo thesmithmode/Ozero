@@ -281,7 +281,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             onNodeWithText("Подробнее").assertDoesNotExist()
             clickDock("Параметры")
             settle()
-            onNodeWithText("Импортировать токен").assertIsDisplayed()
+            onNodeWithTag("fptn_token_save").assertIsDisplayed()
         }
     }
 

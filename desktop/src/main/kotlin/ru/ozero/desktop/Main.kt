@@ -273,6 +273,10 @@ internal fun appendWindowsHealthcheckStage(path: java.nio.file.Path, stage: Stri
 
 private val windowsHealthcheckStageLock = Any()
 
+private fun desktopShutdownExecutor() = Executors.newSingleThreadExecutor { task ->
+    Thread(task, "ozero-desktop-shutdown").apply { isDaemon = true }
+}
+
 @OptIn(ExperimentalComposeUiApi::class)
 internal fun runDesktopApplication(
     exitProcessOnExit: Boolean = true,
@@ -298,11 +302,7 @@ internal fun runDesktopApplication(
     val trafficStatsStore = remember { DesktopTrafficStatsStore() }
     val autoConnectCoordinator = remember { DesktopAutoConnectCoordinator() }
     val desktopLogStore = remember { DesktopLogStore() }
-    val shutdownExecutor = remember {
-        Executors.newSingleThreadExecutor { task ->
-            Thread(task, "ozero-desktop-shutdown").apply { isDaemon = true }
-        }
-    }
+    val shutdownExecutor = remember { desktopShutdownExecutor() }
     val shutdownScope = rememberCoroutineScope()
     val shutdownState = remember { mutableStateOf(DesktopShutdownUiState.IDLE) }
     val windowExceptionHandlerFactory = remember(desktopLogStore) {

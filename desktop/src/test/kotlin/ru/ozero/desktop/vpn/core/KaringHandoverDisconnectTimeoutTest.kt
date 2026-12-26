@@ -33,7 +33,6 @@ class KaringHandoverDisconnectTimeoutTest {
                 },
                 windows = { false },
                 pause = { pauses++ },
-                restorePause = {},
             )
 
             val result = handover.start(true, true) {
@@ -45,7 +44,7 @@ class KaringHandoverDisconnectTimeoutTest {
             assertEquals(12, pauses)
             assertEquals(14, observations)
             assertEquals(listOf(false), commands)
-            assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+            assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
             assertEquals(
                 DesktopEngineStartOutcome.Started,
                 handover.start(false, false) { DesktopEngineStartOutcome.Started },

@@ -81,7 +81,6 @@ class InstalledLinuxVpnHandoverSmokeTest {
             send = ::send,
             windows = { false },
             pause = {},
-            restorePause = {},
         )
 
         override suspend fun connect(): DesktopEngineStartOutcome {

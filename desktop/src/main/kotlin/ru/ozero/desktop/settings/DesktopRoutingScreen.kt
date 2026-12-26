@@ -467,6 +467,7 @@ private fun DefaultRouteCard(
         privateLabel = desktopString("desktop_route_private"),
         onFinalAction = { state.setFinal(it) },
         onDnsProvider = { state.setDnsProvider(it) },
+        showDnsProvider = false,
         onPrivateDirect = { state.setPrivateDirect(it) },
         actionModifier = {
             Modifier.testTag(DesktopRoutingScreenTags.FINAL_ACTION + DesktopRoutingScreenTags.actionKey(it))

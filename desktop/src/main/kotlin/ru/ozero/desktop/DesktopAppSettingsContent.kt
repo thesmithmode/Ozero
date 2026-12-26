@@ -331,6 +331,7 @@ private fun DesktopAppState.AppSettingsFptn(modifier: Modifier) {
         modifier = modifier,
         scrollState = fptnSettingsScrollState,
         servers = fptnToken?.servers.orEmpty(),
+        savedToken = fptnRawToken.orEmpty(),
         selectedServer = selectedFptnServer,
         sniEditorState = FptnSniEditorUiState(fptnSni, fptnSniDraft, fptnSniError),
         sniEditorActions = FptnSniEditorUiActions(

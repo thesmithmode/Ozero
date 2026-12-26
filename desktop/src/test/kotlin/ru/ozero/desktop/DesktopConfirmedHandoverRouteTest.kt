@@ -197,7 +197,6 @@ internal class DesktopConfirmedHandoverRetryTest : MainDesktopActionFixture() {
             send = { error("Unexpected disconnect") },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
         val result = desktop.retryDesktopHandover(prompt).get(5, TimeUnit.SECONDS)
         assertTrue(result is DesktopEngineStartOutcome.Failed && result.cleanupComplete)
@@ -216,14 +215,13 @@ internal class DesktopConfirmedHandoverRetryTest : MainDesktopActionFixture() {
             },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
         val result = handover.start(consent = true, systemVpn = true, expectedRoute = original) {
             assertFalse(routeActive.get())
             DesktopEngineStartOutcome.Started
         }
         assertEquals(DesktopEngineStartOutcome.Started, result)
-        handover.finish(success = true, cleanupComplete = true)
+        handover.finish()
         assertEquals(listOf(false), commands)
     }
 
@@ -247,7 +245,6 @@ internal class DesktopConfirmedHandoverRetryTest : MainDesktopActionFixture() {
             },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
     }
 }

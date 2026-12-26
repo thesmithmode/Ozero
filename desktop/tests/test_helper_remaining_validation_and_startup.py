@@ -373,6 +373,7 @@ class HelperMainLifecycleTest(unittest.TestCase):
         with mock.patch.object(helper.sys, "stdin", stdin), \
                 mock.patch.object(helper.sys, "stdout", stdout), \
                 mock.patch.object(helper, "validate_caller_identity", return_value=(1000, 1000)), \
+                mock.patch.object(helper, "install_user_authorization"), \
                 mock.patch.object(helper, "validate_installation"), \
                 mock.patch.object(helper.signal, "signal"), \
                 mock.patch.object(helper, "SessionBroker", return_value=broker) as create:

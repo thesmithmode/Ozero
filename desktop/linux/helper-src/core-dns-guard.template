@@ -101,6 +101,8 @@ def nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6=False, interface_name="oze
         "    ip daddr 127.0.0.0/8 return",
         "    ip6 daddr ::1 return",
         "    " + foreign_tunnel,
+        # Only the built-in Direct resolver may use marked UDP outside the tunnel.
+        f"    meta mark {FWMARK} ip daddr 77.88.8.8 udp dport 53 return",
     ]
     if ipv4:
         lines.append("    ip daddr { " + ", ".join(ipv4) + " } return")
@@ -114,6 +116,7 @@ def nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6=False, interface_name="oze
         "    ip daddr 127.0.0.0/8 return",
         "    ip6 daddr ::1 return",
         "    " + foreign_tunnel,
+        f"    meta mark {FWMARK} ip daddr 77.88.8.8 udp dport 53 return",
         # Existing conntrack entries can bypass the NAT hook. Never allow their
         # DNS packets to escape over the physical link while this lease is active.
         '    meta l4proto { tcp, udp } th dport 53 meta oifname != "' + interface_name + '" drop',

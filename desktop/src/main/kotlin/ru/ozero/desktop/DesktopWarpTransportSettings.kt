@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import ru.ozero.app.ui.settings.engines.WarpMasqueChoice
 import ru.ozero.app.ui.settings.engines.WarpMasqueTransportSelector
+import ru.ozero.app.ui.settings.engines.WarpHeader
 import ru.ozero.app.ui.settings.engines.WARP_MASQUE_TRANSPORT_LABEL
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.desktopString
@@ -28,11 +29,11 @@ internal fun DesktopAppState.AppSettingsWarpTransports(modifier: Modifier) {
     val controls: @Composable () -> Unit = {
         WarpMasqueTransportSelector(
             selected = if (showMasque) WarpMasqueChoice.MASQUE else WarpMasqueChoice.WARP,
-            warpLabel = "AmneziaWG",
+            warpLabel = "WARP",
             masqueLabel = WARP_MASQUE_TRANSPORT_LABEL,
             applyLabel = desktopString("strategy_test_apply"),
-            applyVisible = selected != target.name,
-            applyEnabled = activeEngineId == null &&
+            applyVisible = true,
+            applyEnabled = selected != target.name && activeEngineId == null &&
                 !autoConnectPending &&
                 !masqueBusy &&
                 !warpRegistrationInProgress &&
@@ -46,7 +47,13 @@ internal fun DesktopAppState.AppSettingsWarpTransports(modifier: Modifier) {
     }
     if (showMasque) {
         Column(modifier) {
-            DesktopHeader(desktopString("warp_settings_title"), navigationState::back)
+            WarpHeader(
+                title = desktopString("warp_settings_title"),
+                backLabel = desktopString("settings_back"),
+                infoLabel = desktopString("warp_info_button"),
+                onBack = navigationState::back,
+                onInfo = null,
+            )
             controls()
             AppSettingsMasque(Modifier.weight(1f))
         }

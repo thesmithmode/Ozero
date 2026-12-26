@@ -69,7 +69,6 @@ internal class DesktopConnectHandoverRollbackTest : MainDesktopActionFixture() {
             },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
     }
 
@@ -113,7 +112,6 @@ internal class DesktopConnectHandoverRollbackTest : MainDesktopActionFixture() {
             send = { error("Unexpected Karing command") },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
         val result = desktop.startDesktopEngineAttempt("WARP", true).get(5, TimeUnit.SECONDS)
         assertTrue(result is DesktopEngineStartOutcome.Failed && result.cleanupComplete)

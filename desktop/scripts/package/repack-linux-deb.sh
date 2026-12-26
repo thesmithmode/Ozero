@@ -391,6 +391,12 @@ hooks = {
         '    exit 1\n'
         '  fi\n'
         'fi\n'
+        'if [ "${1:-}" = "remove" ]; then\n'
+        '  if ! /usr/bin/env -i PATH=/usr/bin:/bin /usr/libexec/ozero/ozero-net-helper revoke-authorizations; then\n'
+        '    printf "%s\\n" "Ozero could not revoke VPN authorizations; package removal was cancelled." >&2\n'
+        '    exit 1\n'
+        '  fi\n'
+        'fi\n'
     ),
     "postrm": (
         'case "${1:-}" in\n'

@@ -38,11 +38,11 @@ class DesktopHomeConnectionStateTest {
             assertEquals(null, desktopPolicyRecoveryAccess(active, session, evidence))
         }
         assertEquals(
-            DesktopPowerDiscState.Neutral,
+            DesktopPowerDiscState.Connecting,
             DesktopHomeAccess.Recovering.powerState(DesktopPowerDiscState.Connected),
         )
         assertEquals(
-            DesktopPowerDiscState.Neutral,
+            DesktopPowerDiscState.Off,
             DesktopHomeAccess.RecoveryExhausted.powerState(DesktopPowerDiscState.Connected),
         )
     }
@@ -313,7 +313,7 @@ class DesktopHomeConnectionStateTest {
             DesktopVpnController.State.VERIFIED.toDesktopPowerDiscState(disconnecting = true),
         )
         assertEquals(DesktopPowerDiscState.Off, singbox(DesktopVpnController.State.STOPPED).powerDiscState())
-        assertEquals("Проверка подключения…", connectionStatusText(checking))
+        assertEquals("Подключение…", connectionStatusText(checking))
         assertEquals("Подключено", connectionStatusText(connected))
         assertEquals("Подключение…", connectionStatusText(connecting))
         assertEquals("Подключение…", connectionStatusText(singbox(DesktopVpnController.State.STARTING)))
@@ -354,9 +354,9 @@ class DesktopHomeConnectionStateTest {
         assertEquals(DesktopHomeAccess.Standard, desktopHomeAccess(noPolicy, hev, true, null, connecting = true))
         val local = desktopHomeAccess(noPolicy, verified, true, evidence)
         assertEquals(DesktopHomeAccess.Local, local)
-        assertEquals(DesktopPowerDiscState.Neutral, local.powerState(DesktopPowerDiscState.Connected))
+        assertEquals(DesktopPowerDiscState.Connecting, local.powerState(DesktopPowerDiscState.Connected))
         assertEquals(
-            OzeroDesktopBackdropState.Off,
+            OzeroDesktopBackdropState.Connecting,
             desktopHomeBackdropState(
                 singbox(stopped),
                 warp(DesktopWarpConnection.State.STOPPED),
@@ -405,10 +405,10 @@ class DesktopHomeConnectionStateTest {
             ),
         )
         assertEquals(DesktopHomeAccess.Unconfirmed, unknown)
-        assertEquals(DesktopPowerDiscState.Neutral, unknown.powerState(DesktopPowerDiscState.Connected))
+        assertEquals(DesktopPowerDiscState.Connecting, unknown.powerState(DesktopPowerDiscState.Connected))
         assertEquals(null, desktopHomeIpMetadata(unknown, "WARP", null, old))
         assertEquals(
-            OzeroDesktopBackdropState.Off,
+            OzeroDesktopBackdropState.Connecting,
             desktopHomeBackdropState(
                 singbox(stopped),
                 warp(DesktopWarpConnection.State.VERIFIED),

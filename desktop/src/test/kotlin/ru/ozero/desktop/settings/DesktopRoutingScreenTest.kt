@@ -261,13 +261,14 @@ class DesktopRoutingScreenTest {
     }
 
     @Test
-    fun `encrypted DNS selection is persisted by the routing screen`() = runComposeUiTest {
+    fun `routing screen hides DNS selector and preserves the saved provider`() = runComposeUiTest {
+        val provider = ru.ozero.shared.routingui.DnsProvider.GOOGLE
+        store().saveConfig(RoutingConfig(dnsProvider = provider))
         val state = DesktopRoutingEditorState(store(), "Linux")
         show(state)
-        onNodeWithTag("routing_dns_provider_google").performScrollTo().performClick()
-        waitForIdle()
-        onNodeWithTag("routing_dns_provider_google").assertIsSelected()
-        assertEquals(ru.ozero.shared.routingui.DnsProvider.GOOGLE, store().loadConfig().dnsProvider)
+        onNodeWithTag("routing_dns_provider_google").assertDoesNotExist()
+        assertTrue(state.setPrivateDirect(false))
+        assertEquals(provider, store().loadConfig().dnsProvider)
     }
 
     @Test

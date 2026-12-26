@@ -5,6 +5,7 @@ import java.io.IOException
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import com.sun.jna.ptr.PointerByReference
 import org.json.JSONObject
@@ -341,7 +342,7 @@ private fun awaitUrnetworkProvider(
         }
         Thread.sleep(100L)
     }
-    throw IllegalStateException("URnetwork did not establish an authenticated connection")
+    throw TimeoutException("URnetwork provider readiness timed out after 45 seconds")
 }
 
 private fun requireUrnetworkStartupNotInterrupted() {

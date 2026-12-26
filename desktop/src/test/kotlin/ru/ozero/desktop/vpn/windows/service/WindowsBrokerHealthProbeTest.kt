@@ -18,7 +18,9 @@ class WindowsBrokerHealthProbeTest {
     fun `successful repeated checks reuse the same lease worker`() {
         val threads = mutableSetOf<Thread>()
         val pipe = object : WindowsBrokerPipe {
-            override fun exchange(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response {
+            override fun exchange(
+                request: WindowsNetworkBrokerProtocol.Request,
+            ): WindowsNetworkBrokerProtocol.Response {
                 threads += Thread.currentThread()
                 return WindowsNetworkBrokerProtocol.Response(request.requestId, true)
             }
@@ -43,7 +45,9 @@ class WindowsBrokerHealthProbeTest {
         var recoveryStops = 0
         var recoveryCloses = 0
         val recovery = object : WindowsBrokerPipe {
-            override fun exchange(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response {
+            override fun exchange(
+                request: WindowsNetworkBrokerProtocol.Request,
+            ): WindowsNetworkBrokerProtocol.Response {
                 check(request is WindowsNetworkBrokerProtocol.Request.Stop)
                 recoveryStops++
                 return WindowsNetworkBrokerProtocol.Response(request.requestId, true)
@@ -79,7 +83,9 @@ class WindowsBrokerHealthProbeTest {
     fun `WARP health remains failed after lost pipe and ends quietly only after confirmed stop`() {
         var healthRequests = 0
         val original = object : WindowsBrokerPipe {
-            override fun exchange(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response {
+            override fun exchange(
+                request: WindowsNetworkBrokerProtocol.Request,
+            ): WindowsNetworkBrokerProtocol.Response {
                 healthRequests++
                 throw IllegalStateException("lost pipe")
             }
@@ -87,7 +93,9 @@ class WindowsBrokerHealthProbeTest {
         }
         var stops = 0
         val recovery = object : WindowsBrokerPipe {
-            override fun exchange(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response {
+            override fun exchange(
+                request: WindowsNetworkBrokerProtocol.Request,
+            ): WindowsNetworkBrokerProtocol.Response {
                 check(request is WindowsNetworkBrokerProtocol.Request.Stop)
                 stops++
                 return WindowsNetworkBrokerProtocol.Response(request.requestId, true)
@@ -110,7 +118,9 @@ class WindowsBrokerHealthProbeTest {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val pipe = object : WindowsBrokerPipe {
-            override fun exchange(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response {
+            override fun exchange(
+                request: WindowsNetworkBrokerProtocol.Request,
+            ): WindowsNetworkBrokerProtocol.Response {
                 if (request is WindowsNetworkBrokerProtocol.Request.Stop) {
                     entered.countDown()
                     check(release.await(5, TimeUnit.SECONDS))

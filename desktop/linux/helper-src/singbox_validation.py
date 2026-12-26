@@ -167,23 +167,6 @@ def validate_singbox_dns_rules(rules, fakeip_tag, direct_dns_tag, rule_set_tags)
                 validate_singbox_match_values(field, rule[field])
 
 
-def materialize_policy_direct_dns(config):
-    """Do not let the nft redirect reflect our own fallback direct DNS back into the tunnel.
-
-    Only the exact built-in public resolver is upgraded to its same-provider, authenticated
-    HTTPS endpoint. This upgrade does not exempt any traffic from packet filtering.
-    The trusted Direct mark is added separately, never to protected engine DNS.
-    """
-    servers = config.get("dns", {}).get("servers", [])
-    legacy = {"type": "udp", "tag": "ozero-direct-dns", "server": "77.88.8.8", "server_port": 53}
-    if legacy not in servers or warp_dns_backend() != "nftables":
-        return
-    servers[servers.index(legacy)] = {
-        "type": "https", "tag": legacy["tag"], "server": legacy["server"], "server_port": 443,
-        "path": "/dns-query", "tls": {"enabled": True, "server_name": "common.dot.dns.yandex.net"},
-    }
-
-
 def materialize_policy_direct_mark(config):
     """Mark only validated direct traffic; never mark a protected engine or Bridge.
 
@@ -208,7 +191,6 @@ def materialize_singbox_rule_sets(config_json, uid, fingerprints=None):
     stay on their root-owned path.
     """
     config = json.loads(config_json)
-    materialize_policy_direct_dns(config)
     materialize_policy_direct_mark(config)
     if fingerprints is not None:
         # Include the effective DNS configuration, without generated memfd numbers.

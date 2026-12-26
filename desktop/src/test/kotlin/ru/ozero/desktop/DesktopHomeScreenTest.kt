@@ -7,10 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -27,12 +24,9 @@ import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CompletableDeferred
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.engines.gfvpn.GfVpnCyberportalPack
-import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopLiveTraffic
@@ -41,10 +35,6 @@ import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_SCROLLBAR_TEST_TAG
 import ru.ozero.desktop.settings.DesktopEngineOption
-import ru.ozero.desktop.settings.DesktopGfVpnActions
-import ru.ozero.desktop.settings.DesktopGfVpnCatalogState
-import ru.ozero.desktop.settings.DesktopGfVpnSettingsScreen
-import ru.ozero.desktop.settings.startGfVpnPacks
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 @OptIn(ExperimentalTestApi::class)
@@ -66,8 +56,6 @@ class DesktopHomeScreenTest {
 
     private data class GfVpnHomeFixture(
         val supported: Boolean = true,
-        val onBrowse: (() -> Unit)? = null,
-        val onQuickStart: (suspend () -> Unit)? = null,
     )
 
     @Test
@@ -83,7 +71,7 @@ class DesktopHomeScreenTest {
                 onDisconnectOther = { actions += "stop" },
             )
         }
-        onNodeWithText("Локальный режим").assertIsDisplayed()
+        onNodeWithText("Подключение…").assertIsDisplayed()
         onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertTextEquals("ByeDPI")
         onNodeWithText("Подключено").assertDoesNotExist()
         onNodeWithContentDescription("Отключить VPN").assertDoesNotExist()
@@ -249,162 +237,15 @@ class DesktopHomeScreenTest {
     }
 
     @Test
-    fun `empty gfVPN opens catalogue only after explicit consent`() = runComposeUiTest {
-        var loads = 0
-        setContent {
-            home(
-                manualEngineId = DesktopEngineOption.GFVPN.name,
-                selectedEngineAvailable = false,
-                gfVpn = GfVpnHomeFixture(onBrowse = { loads++ }),
-                onConnect = { error("Browsing must not start a tunnel") },
-            )
-        }
-        onNodeWithContentDescription("Подключить VPN").performClick()
-        onNodeWithTag("gfvpn-cyberportal-consent-cancel").performClick()
-        assertEquals(0, loads)
-        onNodeWithContentDescription("Подключить VPN").performClick()
-        onNodeWithTag("gfvpn-cyberportal-consent-confirm").performClick()
-        waitForIdle()
-        assertEquals(1, loads)
-    }
-
-    @Test
-    fun `home quick consent starts only after a click and loading remains cancellable`() = runComposeUiTest {
-        val gate = CompletableDeferred<Unit>()
-        var loads = 0
-        var finished = 0
-        var cancelled = 0
-        setContent {
-            home(
-                manualEngineId = DesktopEngineOption.GFVPN.name,
-                gfVpn = GfVpnHomeFixture(
-                    onBrowse = { error("Catalogue browsing is a separate action") },
-                    onQuickStart = {
-                        loads++
-                        try {
-                            gate.await()
-                            finished++
-                        } finally {
-                            cancelled++
-                        }
-                    },
-                ),
-            )
-        }
-        onNodeWithContentDescription("Подключить VPN").performClick()
-        onNodeWithText("сохранит и обновит их подписки", substring = true).assertIsDisplayed()
-        onNodeWithTag("gfvpn-cyberportal-consent-body")
-            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy))
-        assertEquals(0, loads)
-        onNodeWithTag("gfvpn-cyberportal-consent-quick-start").performClick()
-        onNodeWithText("Загрузка каталога…").assertIsDisplayed()
-        onNodeWithTag("gfvpn-cyberportal-consent-quick-start").assertIsNotEnabled()
-        onNodeWithTag("gfvpn-cyberportal-consent-cancel").performClick()
-        waitForIdle()
-        gate.complete(Unit)
-        waitForIdle()
-        assertEquals(1, loads)
-        assertEquals(1, cancelled)
-        assertEquals(0, finished)
-    }
-
-    @Test
-    fun `english home consent describes the quick start and keeps catalogue browsing`() = runComposeUiTest {
-        var starts = 0
-        var browses = 0
-        setContent {
-            home(
-                manualEngineId = DesktopEngineOption.GFVPN.name,
-                languageTag = "en",
-                gfVpn = GfVpnHomeFixture(onBrowse = { browses++ }, onQuickStart = { starts++ }),
-            )
-        }
-        onNodeWithTag("home-gfvpn-catalog").performClick()
-        onNodeWithText("randomly selects up to three packs", substring = true).assertIsDisplayed()
-        onNodeWithText("Load catalogue").assertIsEnabled()
-        onNodeWithText("Load and connect").assertIsEnabled().performClick()
-        waitForIdle()
-        assertEquals(1, starts)
-        assertEquals(0, browses)
-    }
-
-    @Test
-    fun `changing engine while gfVPN consent is open dismisses the pending browse`() = runComposeUiTest {
-        val selected = mutableStateOf(DesktopEngineOption.GFVPN.name)
-        var loads = 0
+    fun `empty gfVPN power button starts the selected engine without catalogue interception`() = runComposeUiTest {
         var starts = 0
         setContent {
-            home(
-                manualEngineId = selected.value,
-                gfVpn = GfVpnHomeFixture(onBrowse = { loads++ }),
-                onConnect = { starts++ },
-            )
+            home(manualEngineId = DesktopEngineOption.GFVPN.name, selectedEngineAvailable = false, onConnect = { starts++ })
         }
         onNodeWithContentDescription("Подключить VPN").performClick()
-        onNodeWithTag("gfvpn-cyberportal-consent-confirm").assertExists()
-        runOnIdle { selected.value = DesktopEngineOption.WARP.name }
         onNodeWithTag("gfvpn-cyberportal-consent-confirm").assertDoesNotExist()
-        onNodeWithContentDescription("Подключить VPN").performClick()
-        assertEquals(0, loads)
+        onNodeWithTag("home-gfvpn-catalog").assertDoesNotExist()
         assertEquals(1, starts)
-    }
-
-    @Test
-    fun `home consent leads to explicit gfVPN quick start and connect`() = runComposeUiTest {
-        val packs = listOf(GfVpnCyberportalPack("CP-001", "Pack", "https://warp-gen.cyb-portal.org/CP-001"))
-        val settings = mutableStateOf(GfVpnV2Settings())
-        val published = mutableStateOf(emptyList<GfVpnCyberportalPack>())
-        val showingSettings = mutableStateOf(false)
-        val events = mutableListOf<String>()
-        setContent {
-            if (!showingSettings.value) {
-                home(
-                    manualEngineId = DesktopEngineOption.GFVPN.name,
-                    gfVpn = GfVpnHomeFixture(
-                        onBrowse = {
-                            events += "catalogue"
-                            showingSettings.value = true
-                            published.value = packs
-                        },
-                    ),
-                    onConnect = { error("Home must request consent before setup") },
-                )
-            } else {
-                OzeroDesktopTheme {
-                    DesktopGfVpnSettingsScreen(
-                        settings = settings.value,
-                        nodes = emptyList(),
-                        latencies = emptyMap(),
-                        autoEnabled = false,
-                        state = DesktopVpnController.State.STOPPED,
-                        cyberportalCatalog = DesktopGfVpnCatalogState(published.value),
-                        actions = DesktopGfVpnActions(
-                            onLoadCyberportalPacks = {},
-                            onQuickStart = { chosen ->
-                                startGfVpnPacks(
-                                    current = settings.value,
-                                    published = published.value,
-                                    chosen = chosen,
-                                    save = {
-                                        settings.value = it
-                                        events += "save"
-                                        true
-                                    },
-                                    connect = { events += "connect" },
-                                )
-                            },
-                        ),
-                    )
-                }
-            }
-        }
-        onNodeWithContentDescription("Подключить VPN").performClick()
-        assertTrue(events.isEmpty())
-        onNodeWithTag("gfvpn-cyberportal-consent-confirm").performClick()
-        assertEquals(listOf("catalogue"), events)
-        onNodeWithTag("gfvpn-quick-start").performClick()
-        assertEquals(listOf("catalogue", "save", "connect"), events)
-        assertEquals(listOf(packs.single().url), settings.value.subscriptionUrls)
     }
 
     @Test
@@ -421,21 +262,18 @@ class DesktopHomeScreenTest {
     @Test
     fun `automatic startup never opens gfVPN catalogue without a user click`() = runComposeUiTest {
         mainClock.autoAdvance = false
-        var loads = 0
         var starts = 0
         setContent {
             home(
                 manualEngineId = DesktopEngineOption.GFVPN.name,
                 selectedEngineAvailable = false,
                 autoConnectAtLaunch = true,
-                gfVpn = GfVpnHomeFixture(onBrowse = { loads++ }),
                 onAutoConnect = { starts++ },
             )
         }
         mainClock.advanceTimeBy(11_000)
         waitForIdle()
         onNodeWithTag("gfvpn-cyberportal-consent-confirm").assertDoesNotExist()
-        assertEquals(0, loads)
         assertEquals(0, starts)
     }
 
@@ -606,7 +444,7 @@ class DesktopHomeScreenTest {
             )
         }
 
-        onNodeWithText("Проверка подключения…").assertIsDisplayed()
+        onNodeWithText("Подключение…").assertIsDisplayed()
         onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertDoesNotExist()
         onNodeWithContentDescription("Отключить VPN").assertIsEnabled().performClick()
 
@@ -630,7 +468,7 @@ class DesktopHomeScreenTest {
         onNodeWithText("WARP · Travel · Узел отвечает").assertDoesNotExist()
         runOnIdle { state.value = DesktopVpnController.State.ACTIVE_UNVERIFIED }
         waitForIdle()
-        onNodeWithText("Проверка подключения…").assertIsDisplayed()
+        onNodeWithText("Подключение к WARP…").assertIsDisplayed()
         onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertDoesNotExist()
     }
 
@@ -979,11 +817,11 @@ class DesktopHomeScreenTest {
 
         listOf(
             Triple(DesktopHomeAccess.Standard, "Подключено", "Opera"),
-            Triple(DesktopHomeAccess.Checking, "Проверка подключения…", "Opera"),
-            Triple(DesktopHomeAccess.Recovering, "Восстановление: проверка сети…", "Opera"),
-            Triple(DesktopHomeAccess.RecoveryExhausted, "Доступ в интернет не подтверждён", "Opera"),
+            Triple(DesktopHomeAccess.Checking, "Подключение…", "Opera"),
+            Triple(DesktopHomeAccess.Recovering, "Переподключение…", "Opera"),
+            Triple(DesktopHomeAccess.RecoveryExhausted, "Ошибка", "Opera"),
             Triple(DesktopHomeAccess.Confirmed, "Подключено", "Opera"),
-            Triple(DesktopHomeAccess.Unconfirmed, "Доступ в интернет не подтверждён", "Opera"),
+            Triple(DesktopHomeAccess.Unconfirmed, "Подключение…", "Opera"),
             Triple(DesktopHomeAccess.Failed, "Ошибка", "Opera"),
             Triple(DesktopHomeAccess.Standard, "Подключено", "Opera"),
         ).forEach { (state, title, description) ->
@@ -991,9 +829,6 @@ class DesktopHomeScreenTest {
             waitForIdle()
             onNodeWithText(title).assertIsDisplayed()
             onNodeWithText(description).assertIsDisplayed()
-            if (state == DesktopHomeAccess.RecoveryExhausted) {
-                onNodeWithText("Отключите VPN и подключите снова.", substring = true).assertIsDisplayed()
-            }
             onNodeWithContentDescription("Отключить VPN").assertIsEnabled().performClick()
         }
         assertEquals(8, stops)
@@ -1254,8 +1089,6 @@ class DesktopHomeScreenTest {
                         onDisconnect = onDisconnect,
                         onDisconnectOther = onDisconnectOther,
                         onOpenManualEngineSettings = onUnavailableEngine,
-                        onBrowseGfVpn = gfVpn.onBrowse,
-                        onQuickStartGfVpn = gfVpn.onQuickStart,
                     ),
                 )
             }

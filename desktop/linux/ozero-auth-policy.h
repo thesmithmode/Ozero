@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define OZERO_AUTH_ACTION "org.ozero.vpn.session"
+#define OZERO_AUTH_ACTION "org.ozero.vpn.session.v2"
 #define OZERO_AUTH_HELPER "/usr/libexec/ozero/ozero-net-helper"
 
 /*

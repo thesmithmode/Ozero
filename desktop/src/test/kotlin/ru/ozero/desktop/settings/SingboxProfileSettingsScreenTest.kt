@@ -182,6 +182,7 @@ class SingboxProfileSettingsScreenTest {
         val groupId = groups.last().id
         val last = groups.last().profiles.last()
         val tag = DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + groupId + ":" + last.id
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("auto-selection")
         onNodeWithTag(tag).assertDoesNotExist()
         onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("profile:$groupId:" + last.id)
         onNodeWithTag(tag).assertIsDisplayed().performClick()
@@ -691,7 +692,7 @@ class SingboxSubscriptionSettingsScreenTest {
 
         update(Model(snapshot = stopped, subscriptions = errorGroups))
         singboxText("Импортировать JSON-профиль").assertIsEnabled()
-        click("Обновить", index = 0)
+        singboxGroupText("error-0", "Обновить").performClick()
         assertTrue("refresh:error-0" in events, events.toString())
     }
 
@@ -842,7 +843,7 @@ class SingboxSubscriptionSettingsScreenTest {
         ).forEach { busy ->
             update(busy)
             singboxText("Узел 1").assertIsNotEnabled()
-            singboxText("Alpha").assertIsNotEnabled()
+            onNodeWithTag(DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + "source:Alpha").assertIsNotEnabled()
             singboxText("↑").assertIsNotEnabled()
             singboxText("↓").assertIsNotEnabled()
         }

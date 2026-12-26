@@ -509,7 +509,7 @@ def verify_lifecycle_agent(window, launcher_process):
 
 
 def require_lifecycle_evidence(result, submitted, markers):
-    if (result != 0 or not submitted
+    if (result != 0 or submitted
             or "OZERO_INSTALLED_LINUX_VPN_STAGE=real-polkit-agent-required" not in markers
             or "OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_OK" not in markers):
         raise RuntimeError("The installed VPN did not establish and clean up through actual Polkit")
@@ -551,9 +551,8 @@ def run_lifecycle(launcher, password, namespace):
                         if pid in submitted and submitted[pid] != window:
                             raise RuntimeError("The real app authentication attempt was rejected")
                         if pid not in submitted:
-                            respond_to_prompt(window, password)
                             submitted[pid] = window
-                            stage("OZERO_POLKIT_LIFECYCLE_PROMPT_SUBMITTED")
+                            raise RuntimeError("Stored authorization unexpectedly prompted again")
                     time.sleep(.1)
                 result = application.returncode
                 stage("OZERO_POLKIT_LIFECYCLE_PROCESS_EXIT=" + str(result))

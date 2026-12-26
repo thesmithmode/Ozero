@@ -40,7 +40,7 @@ class KaringHandoverPreflightBoundaryTest {
             }
             assertEquals(conflict, result)
             assertEquals(1, starts)
-            assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+            assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
         }
     }
 
@@ -61,7 +61,7 @@ class KaringHandoverPreflightBoundaryTest {
         assertEquals(conflict, result)
         assertEquals(1, starts)
         assertEquals(1, checks)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test
@@ -176,7 +176,7 @@ class KaringHandoverPreflightBoundaryTest {
         assertEquals(2, verifications)
         assertEquals(1, starts)
         assertEquals(listOf(false), commands)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(true, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test
@@ -192,7 +192,7 @@ class KaringHandoverPreflightBoundaryTest {
                 )
                 val result = handover.start(true, true, expectedRoute = local) { error("Unexpected startup") }
                 assertEquals("manual", (result as DesktopEngineStartOutcome.Failed).handoverManager)
-                assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+                assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
             }
         }
     }
@@ -210,7 +210,7 @@ class KaringHandoverPreflightBoundaryTest {
                 error("Unexpected startup")
             } as DesktopEngineStartOutcome.Failed
             assertEquals("VPN изменился во время подготовки подключения.", result.message)
-            assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, systemVpn))
+            assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
         }
     }
 
@@ -227,7 +227,7 @@ class KaringHandoverPreflightBoundaryTest {
             error("Unexpected startup")
         }
         assertEquals(failed, result)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test
@@ -252,7 +252,7 @@ class KaringHandoverPreflightBoundaryTest {
         ) { error("Unexpected startup") }
         assertTrue(result is DesktopEngineStartOutcome.Failed)
         assertEquals(1, preparations)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test
@@ -272,7 +272,7 @@ class KaringHandoverPreflightBoundaryTest {
         val result = handover.start(true, true, isCancelled = { cancelled }) { error("Unexpected startup") }
         assertEquals(DesktopEngineStartOutcome.Cancelled, result)
         assertEquals(2, verifications)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
         assertEquals(
             DesktopEngineStartOutcome.Started,
             handover.start(false, false) { DesktopEngineStartOutcome.Started },
@@ -294,7 +294,7 @@ class KaringHandoverPreflightBoundaryTest {
 
         val result = handover.start(true, true) { error("Unexpected startup") } as DesktopEngineStartOutcome.Failed
         assertEquals("ROUTING_POLICY_UNVERIFIED", result.errorCode)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
         assertEquals(
             DesktopEngineStartOutcome.Started,
             handover.start(false, false) { DesktopEngineStartOutcome.Started },
@@ -325,7 +325,7 @@ class KaringHandoverPreflightBoundaryTest {
             result.message,
         )
         assertEquals(listOf(false), commands)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test
@@ -351,6 +351,6 @@ class KaringHandoverPreflightBoundaryTest {
         assertEquals(2, attempts)
         assertEquals(true, observations.isEmpty())
         assertEquals(listOf(false), commands)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(true, false))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 }

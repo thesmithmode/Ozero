@@ -86,7 +86,6 @@ internal class MainByeDpiChainSelectionTest : MainDesktopActionFixture() {
                 },
                 windows = { false },
                 pause = { error("Unexpected disconnect wait") },
-                restorePause = { error("Unexpected restore wait") },
             )
             val result = handover.start(
                 consent = true,

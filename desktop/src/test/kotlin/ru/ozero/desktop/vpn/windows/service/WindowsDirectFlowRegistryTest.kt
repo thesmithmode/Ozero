@@ -10,6 +10,7 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
@@ -94,19 +95,18 @@ class WindowsDirectFlowRegistryTest {
         val installed = CountDownLatch(2)
         val removed = AtomicInteger()
         val attempts = AtomicInteger()
+        val allowRetry = AtomicBoolean(false)
         val registry = WindowsDirectFlowRegistry(
             openPipe = { owner, id -> FakePipe(owner, id) },
             openSocket = { _, _, _ -> FakeSocket() },
             permit = {
                 val first = attempts.getAndIncrement() == 0
                 object : WindowsDirectPermit {
-                    private var fail = first
                     override fun install(socket: WindowsDirectBoundSocket) {
                         installed.countDown()
                     }
                     override fun close() {
-                        if (fail) {
-                            fail = false
+                        if (first && !allowRetry.get()) {
                             throw IOException("permit cleanup pending")
                         }
                         removed.incrementAndGet()
@@ -120,6 +120,7 @@ class WindowsDirectFlowRegistryTest {
         assertTrue(installed.await(5, TimeUnit.SECONDS))
         assertThrows(IOException::class.java) { registry.stopRoute(route) }
         assertEquals(1, removed.get())
+        allowRetry.set(true)
         registry.stopRoute(route)
         assertEquals(2, removed.get())
     }

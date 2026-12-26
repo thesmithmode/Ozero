@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithContentDescription
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -145,9 +146,11 @@ internal class MainFptnPolicyHandoffTest : MainOrchestrationFixture() {
         nativeStartExpected: Boolean = true,
     ) {
         saveLocalFptnToken()
+        val preferences = DesktopPreferencesStore()
+        preferences.save(preferences.load().copy(manualEngineId = "FPTN"))
         val fixture = DesktopAppTestFixture(home, policy, policyRuntime = runtime, fptnConnection = fptn)
-        app(SettingsDestination.Fptn, fixture) {
-            click("Подключить FPTN")
+        app(fixture = fixture) {
+            click(onNodeWithContentDescription("Подключить VPN"))
             awaitMessage(message)
             assertEquals(DesktopVpnController.State.STOPPED, fptn.snapshot().state)
             assertFalse(fptn.snapshot().operationPending)

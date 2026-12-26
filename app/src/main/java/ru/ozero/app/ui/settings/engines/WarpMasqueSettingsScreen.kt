@@ -32,11 +32,11 @@ fun WarpMasqueSettingsScreen(
     val controls: @Composable () -> Unit = {
         WarpMasqueTransportSelector(
             selected = selected,
-            warpLabel = stringResource(R.string.warp_section_awg),
+            warpLabel = "WARP",
             masqueLabel = WARP_MASQUE_TRANSPORT_LABEL,
             applyLabel = stringResource(R.string.strategy_test_apply),
-            applyVisible = currentEngine != target,
-            applyEnabled = true,
+            applyVisible = true,
+            applyEnabled = currentEngine != target,
             onSelect = { selected = it },
             onApply = { settingsViewModel.onManualEngineSelect(target) },
         )

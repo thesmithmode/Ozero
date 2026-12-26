@@ -8,6 +8,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.parallel.ResourceLock
 import org.junit.jupiter.api.parallel.Resources
+import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
+import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
@@ -21,6 +23,58 @@ class SingboxDnsProviderPolicyTest {
         RoutingGroupSources(domains = listOf("direct.example")),
     )
     private val config = RoutingConfig(groups = listOf(direct), privateDirect = false)
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `Opera engine DNS uses protected HTTPS and leaves direct DNS unchanged`() = withRoutingHost("Linux") {
+        val opera = DesktopPolicyRuntimeTestTarget("opera", 24011, mutableListOf())
+        val json = SingboxPolicyTunConfig.build(config, opera, ipv6Enabled = false)
+        SingboxPolicyTunConfig.parse(json, opera, ipv6Enabled = false)
+        val servers = JSONObject(json).getJSONObject("dns").getJSONArray("servers")
+        val protected = servers.getJSONObject(1)
+        assertEquals("https", protected.getString("type"))
+        assertEquals("1.1.1.1", protected.getString("server"))
+        assertEquals(443, protected.getInt("server_port"))
+        assertEquals("/dns-query", protected.getString("path"))
+        assertEquals("cloudflare-dns.com", protected.getJSONObject("tls").getString("server_name"))
+        assertTrue(protected.getJSONObject("tls").getBoolean("enabled"))
+        assertEquals("engine", protected.getString("detour"))
+        assertEquals("udp", servers.getJSONObject(2).getString("type"))
+        assertEquals(SingboxPolicyTunConfig.DIRECT_DNS_ADDRESS, servers.getJSONObject(2).getString("server"))
+        assertFalse(servers.getJSONObject(2).has("detour"))
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `legacy Opera policy uses protected HTTPS while other engines retain UDP`() = withRoutingHost("Linux") {
+        val opera = DesktopPolicyRuntimeTestTarget("opera", 24011, mutableListOf())
+        val policy = DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList())
+        for ((target, expectedType) in listOf(opera to "https", target to "udp")) {
+            val json = SingboxPolicyTunConfig.build(policy, target, ipv6Enabled = false)
+            SingboxPolicyTunConfig.parse(json, target, ipv6Enabled = false)
+            val server = JSONObject(json).getJSONObject("dns").getJSONArray("servers").getJSONObject(1)
+            assertEquals(expectedType, server.getString("type"))
+            assertEquals("engine", server.getString("detour"))
+        }
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `Opera respects explicit DNS providers and rejects unprotected resolver changes`() = withRoutingHost("Linux") {
+        val opera = DesktopPolicyRuntimeTestTarget("opera", 24011, mutableListOf())
+        for (provider in DnsProvider.entries.filter { it != DnsProvider.ENGINE }) {
+            val json = SingboxPolicyTunConfig.build(config.copy(dnsProvider = provider), opera, ipv6Enabled = false)
+            SingboxPolicyTunConfig.parse(json, opera, ipv6Enabled = false)
+            val servers = JSONObject(json).getJSONObject("dns").getJSONArray("servers")
+            assertEquals(provider.bootstrapAddress, servers.getJSONObject(1).getString("server"))
+            assertEquals(provider.bootstrapAddress, servers.getJSONObject(2).getString("server"))
+        }
+        val root = JSONObject(SingboxPolicyTunConfig.build(config, opera, ipv6Enabled = false))
+        root.getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("detour", "direct")
+        assertThrows(IllegalArgumentException::class.java) {
+            SingboxPolicyTunConfig.parse(root.toString(), opera, ipv6Enabled = false)
+        }
+    }
 
     @Test
     @ResourceLock(Resources.SYSTEM_PROPERTIES)

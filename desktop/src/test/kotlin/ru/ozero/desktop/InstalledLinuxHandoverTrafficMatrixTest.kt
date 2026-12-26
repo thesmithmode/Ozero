@@ -35,7 +35,6 @@ class InstalledLinuxHandoverTrafficMatrixTest {
             send = ::send,
             windows = { false },
             pause = {},
-            restorePause = {},
         )
 
         override suspend fun connect(): DesktopEngineStartOutcome {

@@ -47,6 +47,7 @@ internal fun TrafficCard(
     modifier: Modifier = Modifier,
     chartTag: String = MainScreenTestTags.TRAFFIC_CHART,
     unavailableText: String? = null,
+    chartDataAvailable: Boolean = true,
     periods: @Composable (Modifier) -> Unit,
 ) {
     val chartHeight = if (LocalDensity.current.fontScale > 1f) 120.dp else 96.dp
@@ -75,7 +76,8 @@ internal fun TrafficCard(
                 seconds = seconds,
                 formatSpeed = formatSpeed,
                 compact = compact,
-                dataAvailable = unavailableText == null,
+                dataAvailable = unavailableText == null && chartDataAvailable,
+                showEmptyAxis = !chartDataAvailable,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(chartHeight)
@@ -182,6 +184,7 @@ private fun LiveTrafficChart(
     formatSpeed: (Double) -> String,
     compact: Boolean,
     dataAvailable: Boolean,
+    showEmptyAxis: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colorRx = OzeroPalette.Aqua
@@ -216,10 +219,10 @@ private fun LiveTrafficChart(
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.End,
             ) {
-                if (dataAvailable) {
-                    Text(maxLabel, style = axisStyle)
-                    Text(midLabel, style = axisStyle)
-                    Text("0", style = axisStyle)
+                if (dataAvailable || showEmptyAxis) {
+                    Text(if (dataAvailable) maxLabel else "—", style = axisStyle)
+                    Text(if (dataAvailable) midLabel else "—", style = axisStyle)
+                    Text(if (dataAvailable) "0" else "—", style = axisStyle)
                 }
             }
             Spacer(modifier = Modifier.width(4.dp))

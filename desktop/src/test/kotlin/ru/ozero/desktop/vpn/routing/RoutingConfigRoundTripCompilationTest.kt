@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.settings.DESKTOP_SELECTABLE_ENGINE_IDS
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.shared.routing.RoutingConfigSingboxCompiler as SharedRoutingConfigSingboxCompiler
 import ru.ozero.shared.routing.RoutingEngineOutbound
@@ -95,6 +96,48 @@ class RoutingConfigRoundTripCompilationTest {
         assertEquals("direct-dns", reordered.dnsRules.getJSONObject(0).getString("server"))
         assertEquals("fake", reordered.dnsRules.getJSONObject(1).getString("server"))
         assertEquals("example.org", reordered.routeRules.getJSONObject(1).getJSONArray("domain").getString(0))
+    }
+
+    @Test
+    fun `saved ordered policy compiles consistently for every selectable active engine`() {
+        val first = RoutingGroup(
+            "first", "First", true, RoutingGroupAction.Block,
+            RoutingGroupSources(domainSuffixes = listOf("example.org")),
+        )
+        val second = RoutingGroup(
+            "second", "Second", true, RoutingGroupAction.Auto,
+            RoutingGroupSources(domains = listOf("www.example.org")),
+        )
+        val store = DesktopRoutingPolicyStore(root.resolve("shared-policy.json"))
+        for (privateDirect in listOf(false, true)) {
+            for (groups in listOf(listOf(first, second), listOf(second, first))) {
+                val policy = RoutingConfig(groups, privateDirect = privateDirect)
+                store.saveConfig(policy)
+                val restored = store.loadConfig("Linux")
+                assertEquals(policy, restored)
+                for (id in DESKTOP_SELECTABLE_ENGINE_IDS) {
+                    val compiled = SharedRoutingConfigSingboxCompiler.compile(
+                        config = restored,
+                        activeEngine = RoutingEngineOutbound("active-${id.lowercase()}"),
+                        fakeipServerTag = "fake",
+                        directDnsServerTag = "direct-dns",
+                        resolveServerTag = "real-dns",
+                    )
+                    val rules = (0 until compiled.routeRules.length()).map(compiled.routeRules::getJSONObject)
+                    val ordered = rules.filter { it.has("domain") || it.has("domain_suffix") }
+                    assertEquals(2, ordered.size, id)
+                    assertEquals(
+                        groups.map {
+                            if (it.action == RoutingGroupAction.Block) "block" else "active-${id.lowercase()}"
+                        },
+                        ordered.map { it.getString("outbound") },
+                        id,
+                    )
+                    assertEquals(privateDirect, rules.any { it.optBoolean("ip_is_private") }, id)
+                    assertEquals("active-${id.lowercase()}", compiled.finalTag, id)
+                }
+            }
+        }
     }
 
     @Test

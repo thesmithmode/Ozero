@@ -22,6 +22,7 @@ internal fun DesktopLiveTrafficCard(
     showIdleChart: Boolean = false,
 ) {
     val measured = if (traffic.hasTrafficSample) traffic else DesktopLiveTraffic.EMPTY
+    val available = traffic.hasTrafficSample || showIdleChart
     val trafficState = rememberHomeTrafficState(measured.sessionStartMs)
     val sessionMs = trafficState.sessionDurationMs(measured.sessionStartMs)
     val selectedTf = trafficState.timeframe
@@ -30,22 +31,18 @@ internal fun DesktopLiveTrafficCard(
     }
     val card = modifier.fillMaxWidth().testTag(DESKTOP_TRAFFIC_CARD_TAG)
     TrafficCard(
-        rxSpeed = formatTrafficSpeed(measured.rxBps),
-        txSpeed = formatTrafficSpeed(measured.txBps),
-        uptime = desktopString("stats_uptime", formatSessionDuration(sessionMs)),
-        rxTotal = formatTrafficTotal(measured.rxBytes),
-        txTotal = formatTrafficTotal(measured.txBytes),
+        rxSpeed = if (available) formatTrafficSpeed(measured.rxBps) else "—",
+        txSpeed = if (available) formatTrafficSpeed(measured.txBps) else "—",
+        uptime = if (available) desktopString("stats_uptime", formatSessionDuration(sessionMs)) else "—",
+        rxTotal = if (available) formatTrafficTotal(measured.rxBytes) else "—",
+        txTotal = if (available) formatTrafficTotal(measured.txBytes) else "—",
         history = history,
         seconds = selectedTf.seconds,
         formatSpeed = ::formatTrafficSpeed,
         compact = compact,
         modifier = card,
         chartTag = "desktop_traffic_chart",
-        unavailableText = if (!traffic.hasTrafficSample && !showIdleChart) {
-            desktopString("desktop_traffic_unavailable")
-        } else {
-            null
-        },
+        chartDataAvailable = available,
     ) { row ->
         TrafficPeriods(
             options = TrafficTimeframe.entries,

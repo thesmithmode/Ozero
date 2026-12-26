@@ -70,36 +70,25 @@ class DesktopSettingsScreenStateMatrixTest {
             Triple(DesktopVpnController.State.FAILED, true, "Подождите…" to false),
         )
 
-        cases.forEach { (nextState, isPending, expected) ->
+        cases.forEach { (nextState, isPending, _) ->
             runOnIdle {
                 state = nextState
                 pending = isPending
             }
             waitForIdle()
 
-            val action = onNodeWithText(expected.first)
-            action.performScrollTo()
-            if (expected.second) {
-                action.assertIsEnabled().performClick()
-                val shouldDisconnect = nextState in setOf(
-                    DesktopVpnController.State.ACTIVE_UNVERIFIED,
-                    DesktopVpnController.State.VERIFIED,
-                    DesktopVpnController.State.FAILED,
-                )
-                assertEquals(if (shouldDisconnect) "disconnect" else "connect", actions.last())
-            } else {
-                action.assertIsNotEnabled()
-            }
+            onNodeWithText("Подключить FPTN").assertDoesNotExist()
+            onNodeWithText("Отключить FPTN").assertDoesNotExist()
             val selectionEnabled = nextState == DesktopVpnController.State.STOPPED && !isPending
             onNodeWithText(server.name).performScrollTo().assertIsDisplayed()
             if (selectionEnabled) {
                 onNodeWithTag("fptn_server_list").performScrollTo().performClick()
                 onNodeWithTag("fptn_server_${FptnDesktopServerSelection.serverId(server)}").performClick()
                 assertEquals("select", actions.last())
-                onNodeWithText("Заменить токен").assertIsEnabled()
+                onNodeWithTag("fptn_token_edit").assertIsEnabled()
             } else {
                 onNodeWithTag("fptn_server_list").assertHasNoClickAction()
-                onNodeWithText("Заменить токен").assertIsNotEnabled()
+                onNodeWithTag("fptn_token_edit").assertIsNotEnabled()
             }
         }
     }

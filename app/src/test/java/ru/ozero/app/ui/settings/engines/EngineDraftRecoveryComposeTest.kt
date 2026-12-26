@@ -170,7 +170,7 @@ class EngineDraftRecoveryComposeTest {
         tag("fptn_server_auto").performClick()
         verify(exactly = 1) { model.onAutoSelect() }
         click("fptn_token_edit")
-        tag("fptn_token_field").assertTextContains(token)
+        tag("fptn_token_field").assertTextContains("•")
     }
 
     @Test

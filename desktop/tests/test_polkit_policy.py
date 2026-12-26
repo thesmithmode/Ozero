@@ -7,7 +7,7 @@ POLICY_FILE = Path(__file__).resolve().parents[1] / "linux" / "org.ozero.vpn.pol
 HELPER_FILE = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
 KOTLIN_ROOT = Path(__file__).resolve().parents[1] / "src" / "main" / "kotlin" / "ru" / "ozero" / "desktop"
 HELPER_PATH = "/usr/libexec/ozero/ozero-net-helper"
-ACTION_ID = "org.ozero.vpn.session"
+ACTION_ID = "org.ozero.vpn.session.v2"
 LAUNCHERS = (
     "engines/byedpi/LinuxByeDpiProcessLauncher.kt",
     "vpn/linux/LinuxHevPrivilegedProvider.kt",
@@ -26,7 +26,7 @@ LEGACY_OPERATIONS = (
 
 
 class PolkitPolicyTest(unittest.TestCase):
-    def test_one_session_kept_action_covers_the_exact_helper_command(self):
+    def test_one_session_action_covers_the_exact_helper_command(self):
         root = ET.parse(POLICY_FILE).getroot()
         actions = {action.attrib["id"]: action for action in root.findall("action")}
         self.assertEqual({ACTION_ID}, set(actions))
@@ -39,7 +39,7 @@ class PolkitPolicyTest(unittest.TestCase):
         }
         self.assertEqual("no", defaults.findtext("allow_any"))
         self.assertEqual("no", defaults.findtext("allow_inactive"))
-        self.assertEqual("auth_admin_keep", defaults.findtext("allow_active"))
+        self.assertEqual("auth_admin", defaults.findtext("allow_active"))
         self.assertEqual(HELPER_PATH, annotations["org.freedesktop.policykit.exec.path"])
         self.assertEqual("session", annotations["org.freedesktop.policykit.exec.argv1"])
 

@@ -28,7 +28,7 @@ internal fun WarpHeader(
     backLabel: String,
     infoLabel: String,
     onBack: () -> Unit,
-    onInfo: () -> Unit,
+    onInfo: (() -> Unit)?,
 ) {
     TopAppBar(
         title = { Text(title) },
@@ -38,11 +38,13 @@ internal fun WarpHeader(
             }
         },
         actions = {
-            IconButton(
-                onClick = onInfo,
-                modifier = Modifier.testTag("warp_info_button"),
-            ) {
-                Icon(Icons.Filled.Info, contentDescription = infoLabel)
+            if (onInfo != null) {
+                IconButton(
+                    onClick = onInfo,
+                    modifier = Modifier.testTag("warp_info_button"),
+                ) {
+                    Icon(Icons.Filled.Info, contentDescription = infoLabel)
+                }
             }
         },
     )

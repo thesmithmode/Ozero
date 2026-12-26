@@ -640,8 +640,11 @@ def exercise(uid, launcher, groups=False, gfvpn=False, prepare_https=None, cover
         require("OZERO_INSTALLED_LINUX_POLICY_TUN_OK" in result.stdout.splitlines(), "Missing application marker")
         if groups:
             for marker in ("OZERO_INSTALLED_LINUX_POLICY_GROUPS_OK",
-                           "OZERO_POLICY_PROCESS_NAME_PATH_BLOCK_OK", "OZERO_POLICY_PROCESS_NAME_PATH_AUTO_OK"):
+                           "OZERO_POLICY_PROCESS_NAME_PATH_BLOCK_OK", "OZERO_POLICY_PROCESS_NAME_PATH_AUTO_OK",
+                           "OZERO_POLICY_TUN_BIDIRECTIONAL_BYTES_OK"):
                 require(marker in result.stdout.splitlines(), "Missing policy group/process marker: " + marker)
+            require(result.stdout.splitlines().count("OZERO_POLICY_TUN_BIDIRECTIONAL_BYTES_OK") == 2,
+                    "Both rule-order cycles must carry traffic in both TUN directions")
         elif gfvpn:
             for marker in ("OZERO_GFVPN_SECONDARY_TRAFFIC_OK", "OZERO_GFVPN_SECONDARY_CLEANUP_OK",
                            "OZERO_SINGBOX_AUTOMATIC_EGRESS_OK", "OZERO_POLICY_PROCESS_ENGINE_PRECEDENCE_OK"):

@@ -171,7 +171,7 @@ class DesktopHomeScreenStateMatrixTest {
             Triple(DesktopVpnController.State.STOPPED, false, "Подключение…"),
             Triple(DesktopVpnController.State.STARTING, false, "Подключение…"),
             Triple(DesktopVpnController.State.STARTING, true, "Подключение…"),
-            Triple(DesktopVpnController.State.ACTIVE_UNVERIFIED, false, "Проверка подключения…"),
+            Triple(DesktopVpnController.State.ACTIVE_UNVERIFIED, false, "Подключение…"),
             Triple(DesktopVpnController.State.VERIFIED, false, "Подключено"),
             Triple(DesktopVpnController.State.STOPPING, true, "Отключение…"),
             Triple(DesktopVpnController.State.FAILED, false, "Ошибка"),

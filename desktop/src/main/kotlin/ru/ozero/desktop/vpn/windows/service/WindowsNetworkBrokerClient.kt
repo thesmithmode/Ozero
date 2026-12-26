@@ -636,11 +636,16 @@ class WindowsNetworkBrokerClient internal constructor(
                 healthProbe.exchange(
                     pipe, WindowsNetworkBrokerProtocol.Request.Health(UUID.randomUUID(), leaseId), timeoutMillis,
                 )
+            } catch (failure: InterruptedException) {
+                closing = true
+                verificationRevoked = true
+                runCatching { (pipe as? WindowsAbortableBrokerPipe)?.abort() }.onFailure(failure::addSuppressed)
+                Thread.currentThread().interrupt()
+                throw failure
             } catch (failure: Throwable) {
                 closing = true
                 verificationRevoked = true
                 runCatching { (pipe as? WindowsAbortableBrokerPipe)?.abort() }.onFailure(failure::addSuppressed)
-                if (failure is InterruptedException) Thread.currentThread().interrupt()
                 throw failure
             }
         }

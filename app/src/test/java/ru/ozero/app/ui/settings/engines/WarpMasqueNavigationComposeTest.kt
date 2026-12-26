@@ -67,7 +67,7 @@ class WarpMasqueNavigationComposeTest {
         compose.onNodeWithText(app.getString(R.string.masque_register)).assertIsNotEnabled()
         compose.runOnIdle { saved.value = SettingsUiState.Content(SettingsModel(manualEngine = EngineId.WARP)) }
         compose.onNodeWithTag("warp_transport_awg").assertIsSelected()
-        compose.onNodeWithTag("warp_transport_apply").assertDoesNotExist()
+        compose.onNodeWithTag("warp_transport_apply").assertIsNotEnabled()
         verify(exactly = 0) { settings.onManualEngineSelect(any()) }
         verify(exactly = 0) { masque.register() }
     }
@@ -106,11 +106,11 @@ class WarpMasqueNavigationComposeTest {
         }
 
         compose.onNodeWithTag("warp_transport_awg").assertIsSelected()
-        compose.onNodeWithTag("warp_transport_apply").assertDoesNotExist()
+        compose.onNodeWithTag("warp_transport_apply").assertIsNotEnabled()
         compose.onNodeWithTag("warp_transport_masque").performClick().assertIsSelected()
         verify(exactly = 0) { settings.onManualEngineSelect(any()) }
         compose.onNodeWithTag("warp_transport_apply").performClick()
-        compose.onNodeWithTag("warp_transport_apply").assertDoesNotExist()
+        compose.onNodeWithTag("warp_transport_apply").assertIsNotEnabled()
         verify(exactly = 1) { settings.onManualEngineSelect(EngineId.MASQUE) }
 
         compose.onNodeWithTag("warp_transport_awg").performClick().assertIsSelected()
@@ -118,7 +118,7 @@ class WarpMasqueNavigationComposeTest {
         compose.onNodeWithText("Reopen").performClick()
         compose.onNodeWithTag("warp_transport_masque").assertIsSelected()
         compose.onNodeWithText(app.getString(R.string.masque_registered)).assertExists()
-        compose.onNodeWithTag("warp_transport_apply").assertDoesNotExist()
+        compose.onNodeWithTag("warp_transport_apply").assertIsNotEnabled()
         compose.runOnIdle {
             assertEquals(EngineId.MASQUE, (saved.value as SettingsUiState.Content).model.manualEngine)
             assertEquals(WarpSettingsUiState(), warpState.value)

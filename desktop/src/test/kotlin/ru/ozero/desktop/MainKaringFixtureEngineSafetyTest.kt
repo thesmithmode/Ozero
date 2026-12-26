@@ -109,7 +109,6 @@ internal class MainKaringFixtureEngineSafetyTest : MainDesktopActionFixture() {
             },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
     }
 
@@ -143,7 +142,7 @@ internal class MainKaringFixtureEngineSafetyTest : MainDesktopActionFixture() {
         }
         assertEquals(DesktopEngineStartOutcome.Started, outcome)
         assertEquals(1, starts)
-        finishKaringHandover(success = true, handover = routes.handover)
+        finishKaringHandover(handover = routes.handover)
         assertEquals(emptySet<DesktopVpnRouteOwner>(), routes.snapshot())
     }
 

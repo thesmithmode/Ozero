@@ -18,7 +18,6 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 
-PROVIDER_NAME = "common.dot.dns.yandex.net"
 TEST_NAME = "doh.ozero.test"
 ANSWER = socket.inet_aton("192.0.2.42")
 WIRE_QUERY = struct.pack("!6H", 3479, 0x0100, 1, 0, 0, 0) + b"\x05ozero\x04test\0\0\1\0\1"
@@ -53,13 +52,14 @@ class DnsPeer(BaseHTTPRequestHandler):
 def exercise(binary, helper):
     prepare = runpy.run_path(str(helper))["materialize_singbox_rule_sets"]
     original = {"type": "udp", "tag": "ozero-direct-dns", "server": "77.88.8.8", "server_port": 53}
+    servers = [{"type": "local", "tag": "bootstrap"}, {"type": "local", "tag": "engine"}, original]
     with patch.dict(prepare.__globals__, warp_dns_backend=lambda: "nftables"):
-        prepared, fds = prepare(json.dumps({"dns": {"servers": [original]}}), os.getuid())
-    transport = json.loads(prepared)["dns"]["servers"][0]
-    assert not fds and transport == {
-        "type": "https", "tag": original["tag"], "server": original["server"], "server_port": 443,
-        "path": "/dns-query", "tls": {"enabled": True, "server_name": PROVIDER_NAME},
-    }
+        prepared, fds = prepare(json.dumps({"dns": {"servers": servers}}), os.getuid())
+    marked = json.loads(prepared)["dns"]["servers"][2]
+    assert not fds and marked == {**original, "routing_mark": 438}
+    # Exercise an explicitly configured DoH server independently of the Direct UDP resolver.
+    transport = {"type": "https", "tag": "explicit-doh", "server": "127.0.0.1", "server_port": 443,
+                 "path": "/dns-query", "tls": {"enabled": True, "server_name": TEST_NAME}}
     with tempfile.TemporaryDirectory(prefix="ozero-doh-") as root, contextlib.ExitStack() as stack:
         work = Path(root)
         cert, key = work / "qa.pem", work / "qa.key"
@@ -88,7 +88,7 @@ def exercise(binary, helper):
         p = work / "qa.json"
         p.write_text(json.dumps(cfg))
         subprocess.run([str(binary), "check", "-c", str(p)], check=True, timeout=10)
-        # The real provider shape was checked above. Substitute a loopback origin; preserve verification/path.
+        # Use the ephemeral loopback TLS peer while retaining certificate and hostname verification.
         transport.update(server="127.0.0.1", server_port=peer.server_port)
         transport["tls"]["server_name"] = TEST_NAME
         p.write_text(json.dumps(cfg))
@@ -107,7 +107,7 @@ def exercise(binary, helper):
                                 continue
                         if data[:2] == WIRE_QUERY[:2] and data.endswith(ANSWER) and peer.served.wait(1):
                             assert TEST_NAME in seen_sni
-                            print("OZERO_PACKAGED_NFT_DIRECT_DOH_ROUNDTRIP_OK")
+                            print("OZERO_PACKAGED_EXPLICIT_DOH_ROUNDTRIP_OK")
                             return
                     log.flush()
                     log.seek(0)

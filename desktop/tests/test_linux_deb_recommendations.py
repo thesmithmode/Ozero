@@ -344,6 +344,7 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                     postrm = control_directory / "postrm"
                     self.assertIn("ozero-net-helper resume", postinst.read_text(encoding="utf-8"))
                     self.assertIn("ozero-net-helper shutdown", prerm.read_text(encoding="utf-8"))
+                    self.assertIn("ozero-net-helper revoke-authorizations", prerm.read_text(encoding="utf-8"))
                     self.assertIn("abort-upgrade|abort-remove|abort-deconfigure", postrm.read_text(encoding="utf-8"))
                     self.assertTrue(os.access(postrm, os.X_OK))
                     for script in (postinst, prerm, postrm):
@@ -378,7 +379,7 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                     subprocess.run(["/bin/sh", str(postrm), "abort-upgrade"], check=True, env=environment)
                     subprocess.run(["/bin/sh", str(postrm), "remove"], check=True, env=environment)
                     self.assertEqual(
-                        ["resume", "shutdown", "shutdown", "resume", "shutdown"],
+                        ["resume", "shutdown", "shutdown", "revoke-authorizations", "resume", "shutdown"],
                         operations.read_text(encoding="utf-8").splitlines(),
                     )
 
@@ -391,7 +392,7 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                             aborted = subprocess.run(["/bin/sh", str(prerm), action], env=environment)
                             self.assertNotEqual(0, aborted.returncode)
                             subprocess.run(["/bin/sh", str(postinst), "abort-" + action], check=True, env=environment)
-                            self.assertEqual(["shutdown", "resume"], operations.read_text().splitlines())
+                            self.assertEqual(["shutdown"] + (["revoke-authorizations"] if action == "remove" else []) + ["resume"], operations.read_text().splitlines())
                     # Rollback after prerm successfully removed the launcher must restore it as well.
                     registered = directory / "menu-entry"
                     fake_xdg.write_text(

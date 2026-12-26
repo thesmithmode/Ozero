@@ -180,6 +180,7 @@ dependencies {
 
     testImplementation(libs.bundles.junit5)
     testImplementation(libs.kotlin.test)
+    testImplementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.0.20")
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.coroutines.test)
     testImplementation(compose.desktop.uiTestJUnit4)

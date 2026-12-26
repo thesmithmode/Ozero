@@ -28,15 +28,12 @@ import ru.ozero.desktop.settings.resolveDesktopWarpProfile
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopRouteConflictPrompt
-import ru.ozero.desktop.vpn.core.KaringRestoreResult
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.core.desktopIdentityBoundHandoverSupported
 import ru.ozero.desktop.vpn.core.cancelKaringHandover
 import ru.ozero.desktop.vpn.core.desktopRouteConflictPrompt
 import ru.ozero.desktop.vpn.core.finishKaringHandover
 import ru.ozero.desktop.vpn.core.startWithKaringHandover
-
-private const val KARING_RESTORE_FAILURE = "Не удалось восстановить подключение Karing."
 
 internal fun desktopHandoverCleanupComplete(
     outcome: DesktopEngineStartOutcome,
@@ -130,6 +127,7 @@ private class DesktopSelection(
     val resumed: Boolean = false,
     val retryGuard: DesktopEngineSwitch.RetryGuard? = null,
     val operaGuard: OperaAttemptGuard? = null,
+    val allowVerifiedKaring: Boolean = false,
 )
 
 private fun handoverRouteChanged(autoPriority: List<String>?) = DesktopEngineStartOutcome.Failed(
@@ -215,12 +213,6 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
         if (routingFailure != null) {
             failedBeforeStart(routingFailure).await()
         } else {
-            var restoreFailed = false
-            val onRestoreFailed = {
-                restoreFailed = true
-                progress.evidence.karingRestoreFailed()
-                recordDesktopEvent(DesktopLogStore.Level.WARN, "Karing", KARING_RESTORE_FAILURE)
-            }
             val outcome = engineSwitch.connect(
                 engineId, switchSessions, cancellation, allowReplacement = !resumed, retryGuard = selection.retryGuard,
             ) {
@@ -270,7 +262,7 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                             }
                             initialRoute.set(routesBeforeRegistration)
                             if (cancellation.isCancelled) return@connect DesktopEngineStartOutcome.Cancelled
-                            registrationRequired = consentHandover
+                            registrationRequired = consentHandover || selection.allowVerifiedKaring
                         }
                         if (confirmedOriginalRoute != null &&
                             desktopConfirmedHandoverRoute(confirmedOriginalRoute, routesBeforeRegistration) == null
@@ -340,7 +332,6 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                     null
                 }
                 if (cancellation.isCancelled) return@connect DesktopEngineStartOutcome.Cancelled
-                var handoverSucceeded = false
                 var handoverCleanupComplete = false
                 var karingReleased = false
                 var takeoverRoutes: Set<DesktopVpnRouteOwner> = emptySet()
@@ -381,15 +372,17 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                     }
                     val identityCapablePath = desktopIdentityBoundHandoverSupported(engineId)
                     val linuxRouteHandover = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
-                    val karingConsent = effectiveConsent &&
-                        (confirmedRoute == null || confirmedRoute.handoverManager == "karing")
+                    val karingConsent = desktopConsentAfterRegistration(
+                        consentHandover || selection.allowVerifiedKaring,
+                        registrationRequired, routesBeforeRegistration, observed,
+                    ) && (confirmedRoute == null || confirmedRoute.handoverManager == "karing")
                     var helperConsent = effectiveConsent &&
                         (
                             !systemVpn ||
                                 (!linuxRouteHandover && confirmedRoute == null) ||
                                 (linuxRouteHandover && linuxHandoverIdentity != null && identityCapablePath)
                             )
-                    if (effectiveConsent) {
+                    if (effectiveConsent || karingConsent) {
                         karingStartupSetupFailure(engineId)?.let {
                             return@connect DesktopEngineStartOutcome.Failed(true, it)
                         }
@@ -411,7 +404,6 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                             }
                         },
                         isCancelled = { cancellation.isCancelled },
-                        retryCancelledWithoutStart = { cancellation.cancelledStartupCleaned },
                         validateBeforeHandover = {
                             when {
                                 operaGuard != null && operaAttemptChanged(operaGuard) -> OPERA_ATTEMPT_CHANGED
@@ -428,7 +420,6 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                         } else {
                             null
                         },
-                        onRestoreFailed = onRestoreFailed,
                         onRestoreResult = progress.evidence::karingRestore,
                     ) {
                         val start = if (cancellation.isCancelled) {
@@ -659,20 +650,12 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                         ),
                         result = verificationResult,
                     )
-                    handoverSucceeded = true
                     finalized
                 } finally {
-                    val restore = finishKaringHandover(handoverSucceeded, handoverCleanupComplete, karingHandover)
-                    progress.evidence.karingRestore(restore)
-                    if (restore == KaringRestoreResult.FAILED) onRestoreFailed()
+                    progress.evidence.karingRestore(finishKaringHandover(karingHandover))
                 }
             }
-            // A clean Ozero teardown alone is insufficient when restoring the previous VPN failed.
-            if (restoreFailed && autoPriority != null) {
-                DesktopEngineStartOutcome.Failed(false, KARING_RESTORE_FAILURE)
-            } else {
-                outcome
-            }
+            outcome
         }
     }.whenComplete { _, _ ->
         progressOwner.get()?.takeIf { it.first === cancellation && it.second === progress }?.let {
@@ -976,7 +959,7 @@ private fun DesktopAppState.desktopConnectAction(
     }
     if (!confirmManualEngineTerms(manualEngineId, userInitiated)) return@connectDesktopEngine
     val priority = manualEngineId?.let(::listOf) ?: userPreferences.engineAutoPriority.toList()
-    startDesktopSelection(priority, manualEngineId)
+    startDesktopSelection(priority, manualEngineId, allowVerifiedKaring = userInitiated && manualEngineId != null)
 }
 
 private fun DesktopAppState.startDesktopSelection(
@@ -987,11 +970,13 @@ private fun DesktopAppState.startDesktopSelection(
     retryGuard: DesktopEngineSwitch.RetryGuard? = null,
     retryOperaGuard: OperaAttemptGuard? = null,
     retryControl: DesktopHandoverRetryControl? = null,
+    allowVerifiedKaring: Boolean = false,
     onCoordinatorAttempt: (CompletableFuture<DesktopAutoConnectCoordinator.Result>) -> Unit = {},
 ): CompletableFuture<DesktopAutoConnectCoordinator.Result> {
     val operaGuard = retryOperaGuard ?: captureOperaAttempt()
     val selection = DesktopSelection(
         priority.takeIf { manualEngineId == null }, retryPrompt != null, retryGuard, operaGuard,
+        allowVerifiedKaring,
     )
     val owner = AtomicReference<DesktopEngineSwitch.Cancellation?>()
     autoConnectPending = true

@@ -63,7 +63,7 @@ fun FptnEngineSettingsScreen(
     viewModel: FptnEngineSettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var tokenDraft by rememberSaveable { mutableStateOf("") }
+    var tokenDraft by remember { mutableStateOf("") }
     var tokenEditing by rememberSaveable { mutableStateOf(true) }
     var tokenDraftInvalid by rememberSaveable { mutableStateOf(false) }
     var tokenSaving by remember { mutableStateOf(false) }
@@ -100,7 +100,6 @@ fun FptnEngineSettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            FptnAboutCard(stringResource(R.string.fptn_about_description))
             val invalid = if (tokenEditing) tokenDraftInvalid else state.tokenInvalid
             FptnTokenCard(
                 tokenDraft = tokenDraft,
@@ -113,6 +112,7 @@ fun FptnEngineSettingsScreen(
                     edit = stringResource(R.string.fptn_token_edit),
                     botHint = stringResource(R.string.fptn_bot_hint),
                 ),
+                maskDraft = true,
                 tokenEditing = tokenEditing,
                 tokenSaving = tokenSaving,
                 onDraftChange = {

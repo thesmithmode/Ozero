@@ -154,7 +154,7 @@ class EngineSettingsScreensComposeMatrixTest {
         }
 
         composeRule.onNodeWithTag("warp_transport_masque").assertIsSelected()
-        composeRule.onNodeWithTag("warp_transport_apply").assertDoesNotExist()
+        composeRule.onNodeWithTag("warp_transport_apply").assertIsNotEnabled()
         composeRule.onNodeWithTag("warp_transport_awg").performClick().assertIsSelected()
         composeRule.onNodeWithTag("warp_transport_apply").assertIsDisplayed().performClick()
 

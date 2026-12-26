@@ -34,7 +34,7 @@ class KaringHandoverRevalidationFailureTest {
         val result = handover.start(true, true, expectedRoute = observed) { error("Unexpected startup") }
         assertEquals(changedAt, checks)
         assertEquals("ROUTE_CONFLICT", (result as DesktopEngineStartOutcome.Failed).errorCode)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test
@@ -50,7 +50,7 @@ class KaringHandoverRevalidationFailureTest {
         )
         val result = handover.start(true, true, expectedRoute = observed) { error("Unexpected start") }
         assertEquals("ROUTING_POLICY_UNVERIFIED", (result as DesktopEngineStartOutcome.Failed).errorCode)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @ParameterizedTest
@@ -80,7 +80,7 @@ class KaringHandoverRevalidationFailureTest {
             assertEquals("ROUTING_POLICY_UNVERIFIED", failure.errorCode)
             assertEquals(expected, failure.message)
             assertFalse(failure.message.contains("private helper details"))
-            assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+            assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
         }
     }
 
@@ -105,7 +105,7 @@ class KaringHandoverRevalidationFailureTest {
         val failure = handover.start(true, true) { error("Unexpected start") } as DesktopEngineStartOutcome.Failed
         assertEquals(2, checks)
         assertEquals("ROUTING_POLICY_UNVERIFIED", failure.errorCode)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test

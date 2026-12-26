@@ -222,15 +222,15 @@ class PolkitFixtureTest(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     lab.verify_lifecycle_agent("123", launcher)
 
-    def test_success_requires_actual_prompt_and_complete_lifecycle_not_sudo_marker(self):
+    def test_success_requires_saved_authorization_and_complete_lifecycle(self):
         mode = "OZERO_INSTALLED_LINUX_VPN_STAGE=real-polkit-agent-required"
         complete = "OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_OK"
-        lab.require_lifecycle_evidence(0, {42: "100"}, {mode, complete})
+        lab.require_lifecycle_evidence(0, {}, {mode, complete})
         for result, prompts, markers in [
             (1, {42: "100"}, {mode, complete}),
-            (0, {}, {mode, complete}),
-            (0, {42: "100"}, {complete}),
-            (0, {42: "100"}, {mode}),
+            (0, {42: "100"}, {mode, complete}),
+            (0, {}, {complete}),
+            (0, {}, {mode}),
         ]:
             with self.assertRaises(RuntimeError):
                 lab.require_lifecycle_evidence(result, prompts, markers)

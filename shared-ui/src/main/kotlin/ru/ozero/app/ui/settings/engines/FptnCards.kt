@@ -48,17 +48,6 @@ internal data class FptnTokenLabels(
 )
 
 @Composable
-internal fun FptnAboutCard(description: String) {
-    FptnCard(testTag = "fptn_about_card") {
-        Text(
-            text = description,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
 internal fun FptnTokenCard(
     tokenDraft: String,
     error: String?,

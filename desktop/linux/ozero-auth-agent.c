@@ -362,7 +362,7 @@ static void request(PolkitAgentSession *session, const gchar *prompt, gboolean e
     self->dialog = gtk_dialog_new_with_buttons("Ozero",
         NULL, GTK_DIALOG_MODAL,
         tr("Cancel", "Отмена"), GTK_RESPONSE_CANCEL,
-        tr("Authenticate", "Авторизовать"), GTK_RESPONSE_OK, NULL);
+        tr("Authorize and remember", "Разрешить и запомнить"), GTK_RESPONSE_OK, NULL);
     gtk_window_set_position(GTK_WINDOW(self->dialog), GTK_WIN_POS_CENTER);
     gtk_window_set_icon_name(GTK_WINDOW(self->dialog), "ozero-Ozero");
     gtk_window_set_resizable(GTK_WINDOW(self->dialog), FALSE);
@@ -372,8 +372,8 @@ static void request(PolkitAgentSession *session, const gchar *prompt, gboolean e
     gtk_container_set_border_width(GTK_CONTAINER(box), 16);
     GtkWidget *title = auth_label(box, tr("Ozero VPN authorization", "Авторизация Ozero VPN"));
     gtk_style_context_add_class(gtk_widget_get_style_context(title), "auth-title");
-    auth_label(box, tr("Polkit needs administrator approval to start the VPN session.",
-        "Для запуска VPN-сессии Polkit запрашивает права администратора."));
+    auth_label(box, tr("Allow Ozero VPN for this account?",
+        "Разрешить Ozero VPN для этой учётной записи?"));
     gchar *caption = identity_caption(self->identity);
     if (caption) {
         auth_label(box, caption);

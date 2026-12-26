@@ -416,6 +416,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
         with mock.patch.object(helper.sys, "stdout", output), \
              mock.patch.object(helper.sys.stdin, "fileno", return_value=7), \
              mock.patch.object(helper, "validate_caller_identity", return_value=(1000, 1000)), \
+             mock.patch.object(helper, "install_user_authorization"), \
              mock.patch.object(helper, "validate_installation") as validate_installation, \
              mock.patch.object(helper.SessionBroker, "run", run_broker):
             result = helper.main(["ozero-net-helper", "session"])

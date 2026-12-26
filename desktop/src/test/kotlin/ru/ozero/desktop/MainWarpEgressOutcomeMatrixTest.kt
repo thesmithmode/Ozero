@@ -224,7 +224,7 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
         withWarp(settings = false, probe = null) { fixture ->
             click(onNodeWithContentDescription("Подключить VPN"))
             awaitStandaloneWarp(fixture, bypassLan = false)
-            awaitMessage("Доступ в интернет не подтверждён")
+            awaitMessage("Подключение к WARP…")
             onNodeWithText("Проверка подключения…").assertDoesNotExist()
             onNodeWithContentDescription("Отменить подключение").assertDoesNotExist()
             onNodeWithContentDescription("Отключить VPN").assertIsEnabled()
@@ -232,11 +232,11 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
             val model = appState.homeModel(access, null)
             assertEquals(DesktopHomeAccess.Unconfirmed, access)
             assertEquals(
-                DesktopPowerDiscState.Neutral,
+                DesktopPowerDiscState.Connecting,
                 model.session.access.powerState(DesktopPowerDiscState.Connecting),
             )
             assertEquals(
-                OzeroDesktopBackdropState.Off,
+                OzeroDesktopBackdropState.Connecting,
                 desktopHomeBackdropState(
                     appState.connectionSnapshot, appState.warpConnectionSnapshot, appState.proxyConnectionSnapshot,
                     appState.byeDpiState, access,
@@ -253,7 +253,7 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
             val generation = checkNotNull(connection.activeNetworkGuardGeneration())
             assertTrue(connection.markPhysicalNetworkChanged(generation))
             awaitState { appState.warpConnectionSnapshot.errorMessage?.contains("Сеть изменилась") == true }
-            awaitMessage("Доступ в интернет не подтверждён")
+            awaitMessage("Подключение к WARP…")
             assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, connection.snapshot().state)
             click(onNodeWithContentDescription("Отключить VPN"))
             awaitState { connection.snapshot().state == DesktopWarpConnection.State.STOPPED }

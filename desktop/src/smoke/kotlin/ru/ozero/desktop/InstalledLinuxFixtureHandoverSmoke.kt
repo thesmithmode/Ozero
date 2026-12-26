@@ -66,9 +66,9 @@ internal object InstalledLinuxFixtureHandoverSmoke {
         }
         check(result == DesktopEngineStartOutcome.Started && invoked)
         println("OZERO_FIXTURE_HANDOVER_HTTPS_OK engine=$engine attempt=$attempt")
-        finishKaringHandover(success = true)
+        finishKaringHandover()
         check(DesktopVpnRoutes.snapshot()?.isEmpty() == true)
-        check(KaringScheme.send(true))
+        startFixtureCompetitor()
         val restored = checkNotNull(awaitOwner(true))
         val verified = checkNotNull(parseKaringPreflight(LinuxHelperSessionBroker.karingPreflight()))
         check(restored.interfaceName == verified.interfaceName && restored.interfaceIndex == verified.interfaceIndex)

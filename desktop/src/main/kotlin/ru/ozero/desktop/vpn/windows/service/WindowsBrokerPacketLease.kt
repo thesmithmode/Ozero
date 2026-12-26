@@ -48,12 +48,15 @@ internal class WindowsBrokerPacketLease(
             val pipe = connection
             val request = WindowsNetworkBrokerProtocol.Request.Health(UUID.randomUUID(), leaseId)
             healthProbe.exchange(pipe, request, timeoutMillis)
-        } catch (failure: Throwable) {
+        } catch (failure: InterruptedException) {
             try {
                 retireBroken(failure)
             } finally {
-                if (failure is InterruptedException) Thread.currentThread().interrupt()
+                Thread.currentThread().interrupt()
             }
+            throw failure
+        } catch (failure: Throwable) {
+            retireBroken(failure)
             throw failure
         }
     }

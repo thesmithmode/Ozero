@@ -19,16 +19,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -36,10 +31,10 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.AnnotatedString
 import kotlinx.coroutines.delay
+import ru.ozero.app.ui.MainScreenTestTags
 import ru.ozero.app.ui.HomeEnginePhase
 import ru.ozero.app.ui.components.ConnectionStatus
 import ru.ozero.app.ui.components.CompactHomeLayout
@@ -54,8 +49,8 @@ import ru.ozero.app.ui.components.ProxyEndpointContent
 import ru.ozero.app.ui.components.SharedPowerDisc
 import ru.ozero.app.ui.resolveHomeStatusEngine
 import ru.ozero.commonnet.CountryFlag
+import ru.ozero.enginescore.settings.TrafficMode
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
-import ru.ozero.desktop.engines.singbox.displayAddress
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.desktopCanSelectEngine
 import ru.ozero.desktop.settings.DesktopEngineChipsRow
@@ -64,7 +59,6 @@ import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DesktopLiveTrafficCard
 import ru.ozero.desktop.settings.desktopString
-import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 
@@ -78,23 +72,6 @@ internal fun HomePage(
     homeScrollState: ScrollState = LocalDesktopAppUiOverrides.current.homeScrollState ?: rememberScrollState(),
     dock: @Composable (Boolean) -> Unit = {},
 ) {
-    val browse = actions.onBrowseGfVpn.takeIf {
-        model.controls.manualEngineId == DesktopEngineOption.GFVPN.name &&
-            model.powerAction() == DesktopPowerAction.START
-    }
-    var askCatalog by remember { mutableStateOf(false) }
-    val russian = LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)
-    GfVpnHomeConsent(
-        visible = askCatalog,
-        engineId = model.controls.manualEngineId,
-        browse = browse,
-        quickStart = actions.onQuickStartGfVpn,
-        russian = russian,
-        onDismiss = { askCatalog = false },
-    )
-    val onConnectAttempt = {
-        if (browse != null) askCatalog = true else actions.onConnect()
-    }
     val connection = model.session.connection
     val connectionSnapshot = connection.snapshot
     val engineAutoPriority = model.controls.engineAutoPriority
@@ -105,10 +82,10 @@ internal fun HomePage(
         val inset = OzeroDesktopTokens.MainHorizontalPadding
         val engineScroll = rememberScrollState()
         val status: @Composable () -> Unit = {
-            HomeStatus(model, browse != null, russian, inset) { askCatalog = true }
+            HomeStatus(model, inset)
         }
         val power: @Composable () -> Unit = {
-            HomePowerControl(model, actions, compact, idle, onConnectAttempt)
+            HomePowerControl(model, actions, compact, idle, actions.onConnect)
         }
         val controls: @Composable () -> Unit = {
             HomeConnectionControls(
@@ -134,7 +111,6 @@ internal fun HomePage(
                 dock = { dock(true) },
             )
         } else {
-            // Desktop may have additional progress and catalog controls; keep overflow reachable.
             Box(
                 modifier = Modifier.fillMaxSize().verticalScroll(homeScrollState).heightIn(min = maxHeight),
                 propagateMinConstraints = true,
@@ -154,85 +130,22 @@ internal fun HomePage(
 @Composable
 private fun HomeStatus(
     model: DesktopHomePageModel,
-    canBrowse: Boolean,
-    russian: Boolean,
     inset: androidx.compose.ui.unit.Dp,
-    onBrowse: () -> Unit,
 ) {
-    val profileError = model.profileError
-    val connectionSnapshot = model.session.connection.snapshot
-    val warpSnapshot = model.session.warpSnapshot
-    val otherSessionLabel = model.session.otherSession.label
-    val otherSessionState = model.session.otherSession.state
-    val otherSessionOperationPending = model.session.otherSession.operationPending
+    val connection = model.session.connection.snapshot
     Column(Modifier.padding(horizontal = inset), horizontalAlignment = Alignment.CenterHorizontally) {
         HomeDesktopConnectionStatus(
-            connectionSnapshot,
-            otherSessionLabel,
-            otherSessionState,
-            otherSessionOperationPending,
+            connection,
+            model.session.otherSession.label,
+            model.session.otherSession.state,
+            model.session.otherSession.operationPending,
             model.session.access,
             model.session.switching,
             model.session.switchingFrom,
-            hasError = listOfNotNull(
-                profileError, connectionSnapshot.errorMessage, warpSnapshot.errorMessage,
-            ).isNotEmpty(),
+            hasError = listOfNotNull(model.profileError, connection.errorMessage,
+                model.session.warpSnapshot.errorMessage).isNotEmpty(),
         )
-        model.policyGuidance?.let { guidance ->
-            val message = if (russian) {
-                guidance
-            } else {
-                "A regional Direct rule may route the check outside the tunnel. In " +
-                    "${desktopString("desktop_route_title")}, add a domain rule for ipapi.co above it " +
-                    "with the action ${desktopString("desktop_route_auto")}."
-            }
-            Text(message, style = MaterialTheme.typography.bodySmall)
-        }
-        if (model.session.access == DesktopHomeAccess.RecoveryExhausted) {
-            Text(
-                if (russian) {
-                    "Не удалось подтвердить интернет после смены сети. " +
-                        "Отключите VPN и подключите снова."
-                } else {
-                    "Internet could not be verified after the network changed. Disconnect VPN and reconnect."
-                },
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        if (canBrowse) {
-            TextButton(
-                onClick = onBrowse,
-                modifier = Modifier.testTag("home-gfvpn-catalog"),
-            ) {
-                Text(if (russian) "Выбрать сервер Cyberportal" else "Choose a Cyberportal server")
-            }
-        }
-        if (model.showCancelConnect && model.progress != null) {
-            HomeConnectProgress(model.progress, otherSessionLabel)
-        }
     }
-}
-
-@Composable
-private fun HomeConnectProgress(progress: DesktopConnectProgress, sessionLabel: String?) {
-    var prolonged by remember(progress) { mutableStateOf(false) }
-    LaunchedEffect(progress) {
-        delay(10_000)
-        prolonged = true
-    }
-    val stage = desktopString(progress.phase.labelKey)
-    val label = if (progress.engine == sessionLabel) stage else "${progress.engine} · $stage"
-    Text(
-        text = when {
-            progress.cancelling -> desktopString("desktop_connect_cancelling")
-            prolonged -> "$label\n${desktopString("desktop_connect_wait")}"
-            else -> label
-        },
-        modifier = Modifier.padding(top = 4.dp).testTag("desktop-connect-progress"),
-        style = MaterialTheme.typography.bodySmall,
-        color = OzeroDesktopPalette.Text2,
-        textAlign = TextAlign.Center,
-    )
 }
 
 @Composable
@@ -308,7 +221,6 @@ private fun HomePowerControl(
 private fun HomeStatusCards(session: DesktopHomePageSession, compact: Boolean, onRefreshIp: () -> Unit) {
     val inset = OzeroDesktopTokens.MainHorizontalPadding
     val connectionIpMetadata = session.connection.ipMetadata
-    val activeProxyEndpoint = session.connection.activeProxyEndpoint
     val liveTraffic = session.liveTraffic
     if (connectionIpMetadata != null) {
         val cardModifier = Modifier.padding(horizontal = inset)
@@ -319,11 +231,9 @@ private fun HomeStatusCards(session: DesktopHomePageSession, compact: Boolean, o
             if (refreshable) cardModifier.clickable(onClick = onRefreshIp) else cardModifier,
         )
     }
-    if (activeProxyEndpoint != null) {
-        DesktopProxyEndpointCard(
-            activeProxyEndpoint,
-            Modifier.padding(horizontal = inset),
-        )
+    val endpoint = session.connection.visibleProxyEndpoint(session.switching)
+    if (endpoint != null) {
+        DesktopProxyEndpointCard(endpoint, Modifier.padding(horizontal = inset))
     }
     val connection = session.connection.snapshot
     val other = session.otherSession
@@ -356,7 +266,15 @@ internal class DesktopHomePageConnection(
     val snapshot: SingboxDesktopConnection.Snapshot,
     val activeProxyEndpoint: SocksEndpoint?,
     val ipMetadata: DesktopConnectionIpMetadata?,
+    val trafficMode: TrafficMode = TrafficMode.TUN,
 )
+
+internal fun DesktopHomePageConnection.visibleProxyEndpoint(switching: Boolean): SocksEndpoint? =
+    activeProxyEndpoint?.takeIf {
+        trafficMode == TrafficMode.PROXY && !switching &&
+            snapshot.state == DesktopVpnController.State.VERIFIED && !snapshot.disconnecting &&
+            it.port in 1..65535
+    }
 
 internal class DesktopHomePageSession(
     val connection: DesktopHomePageConnection,
@@ -395,8 +313,6 @@ internal class DesktopHomePageActions(
     val onOpenManualEngineSettings: (String) -> Unit,
     val onAutoConnect: () -> Unit = {},
     val onRefreshIp: () -> Unit = {},
-    val onBrowseGfVpn: (() -> Unit)? = null,
-    val onQuickStartGfVpn: (suspend () -> Unit)? = null,
 )
 
 @Composable
@@ -424,16 +340,16 @@ private fun DesktopIpInfoCard(metadata: DesktopConnectionIpMetadata, modifier: M
 
 @Composable
 private fun DesktopProxyEndpointCard(endpoint: SocksEndpoint, modifier: Modifier = Modifier) {
-    val clipboardManager = LocalClipboardManager.current
+    val clipboard = LocalClipboardManager.current
     ProxyEndpointContent(
-        title = desktopString("desktop_tun_internal"),
+        title = desktopString("main_proxy_endpoint_title"),
         type = desktopString("main_proxy_endpoint_type"),
         host = desktopString("main_proxy_endpoint_host").replace("127.0.0.1", endpoint.host),
         port = desktopString("main_proxy_endpoint_port", endpoint.port),
         copyLabel = desktopString("main_proxy_endpoint_copy"),
-        hint = desktopString("desktop_tun_endpoint_hint"),
-        onCopy = { clipboardManager.setText(AnnotatedString(endpoint.displayAddress())) },
-        modifier = modifier,
+        hint = desktopString("main_proxy_endpoint_hint"),
+        onCopy = { clipboard.setText(AnnotatedString("${endpoint.host}:${endpoint.port}")) },
+        modifier = modifier.testTag(MainScreenTestTags.PROXY_ENDPOINT_CARD),
         containerColor = OzeroDesktopPalette.GlassFill,
         textColor = OzeroDesktopPalette.Text,
         hintColor = OzeroDesktopPalette.Text3,
@@ -512,15 +428,15 @@ private fun homeDesktopConnectionStatus(
     access: DesktopHomeAccess,
 ): String = when {
     access == DesktopHomeAccess.Failed -> "Ошибка"
-    access == DesktopHomeAccess.Recovering -> "Восстановление: проверка сети…"
-    access == DesktopHomeAccess.Checking -> "Проверка подключения…"
-    access == DesktopHomeAccess.Local -> "Локальный режим"
-    access == DesktopHomeAccess.Unconfirmed || access == DesktopHomeAccess.RecoveryExhausted ->
-        "Доступ в интернет не подтверждён"
+    access == DesktopHomeAccess.Recovering -> "Переподключение…"
+    access == DesktopHomeAccess.Checking -> if (otherSessionLabel == "WARP") "Подключение к WARP…" else "Подключение…"
+    access == DesktopHomeAccess.Local -> "Подключение…"
+    access == DesktopHomeAccess.RecoveryExhausted -> "Ошибка"
+    access == DesktopHomeAccess.Unconfirmed -> if (otherSessionLabel == "WARP") "Подключение к WARP…" else "Подключение…"
     otherSessionLabel == null -> connectionStatusText(snapshot)
     otherSessionState == DesktopVpnController.State.STOPPING -> "Отключение…"
     otherSessionOperationPending -> "Подключение…"
-    otherSessionState == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Проверка подключения…"
+    otherSessionState == DesktopVpnController.State.ACTIVE_UNVERIFIED -> if (otherSessionLabel == "WARP") "Подключение к WARP…" else "Подключение…"
     otherSessionState == DesktopVpnController.State.VERIFIED -> "Подключено"
     otherSessionState == DesktopVpnController.State.FAILED -> "Ошибка"
     else -> "Подключение…"
@@ -548,9 +464,6 @@ private fun DesktopPowerDisc(
             state = state.toSharedPowerDiscState(),
             diameter = discSize,
             inset = inset,
-            animateIdle = false,
-            animateHalo = false,
-            neutral = state == DesktopPowerDiscState.Neutral,
             colors = PowerDiscColors(
                 connecting = OzeroDesktopPalette.StateConnecting,
                 connected = OzeroDesktopPalette.StateConnected,
@@ -581,7 +494,7 @@ private fun DesktopPowerDisc(
 internal fun DesktopPowerDiscState.toSharedPowerDiscState(): PowerDiscState = when (this) {
     DesktopPowerDiscState.Off -> PowerDiscState.Off
     DesktopPowerDiscState.Connecting -> PowerDiscState.Connecting
-    DesktopPowerDiscState.Connected, DesktopPowerDiscState.Neutral -> PowerDiscState.Connected
+    DesktopPowerDiscState.Connected -> PowerDiscState.Connected
 }
 
 @Composable
@@ -621,7 +534,8 @@ private fun HomeConnectionControls(
 internal fun desktopHomeStatusKey(status: String): String? = when (status) {
     "Отключено" -> "main_status_disconnected"
     "Подключение…" -> "main_status_connecting"
-    "Восстановление: проверка сети…" -> "desktop_status_network_recheck"
+    "Переподключение…" -> "main_status_reconnecting"
+    "Подключение к WARP…" -> "main_status_probing_warp"
     "Переключение…" -> "main_status_switching"
     "Подключено" -> "main_status_connected"
     "Отключение…" -> "main_status_disconnecting"

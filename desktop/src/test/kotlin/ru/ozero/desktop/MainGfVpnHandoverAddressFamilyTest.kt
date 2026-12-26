@@ -58,7 +58,6 @@ internal class MainGfVpnHandoverAddressFamilyTest : MainDesktopActionFixture() {
                 },
                 windows = { false },
                 pause = {},
-                restorePause = {},
             )
             userPreferences = userPreferences.copy(ipv6Enabled = false)
             for (link in listOf(v6, wg)) {

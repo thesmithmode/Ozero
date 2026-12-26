@@ -66,6 +66,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
             return
         }
         saveLocalFptnToken()
+        DesktopPreferencesStore().save(DesktopUserPreferences(manualEngineId = "FPTN"))
         val traffic = DesktopTrafficStatsStore()
         val events = CopyOnWriteArrayList<String>()
         val policy = desktopPolicyTestStore()
@@ -89,7 +90,6 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
             home, policy, trafficStatsStore = traffic, policyRuntime = runtime, fptnConnection = fptn,
         )
         fixture.use {
-            fixture.navigationState.openHomeDestination(SettingsDestination.Fptn)
             runComposeUiTest {
                 mainClock.autoAdvance = false
                 lateinit var data: CompositionData
@@ -105,7 +105,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                     field.set(provider, client)
                     check(field.get(provider) === client)
                 }
-                click("Подключить FPTN")
+                click(onNodeWithContentDescription("Подключить VPN"))
                 val replacement = Job()
                 try {
                     awaitState { calls.get() > 0 }
@@ -130,7 +130,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                     assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
                     assertEquals("fptn", runtime.snapshot().engineId)
                     awaitState { traffic.load().singleOrNull()?.status == DesktopSessionStatus.RUNNING }
-                    click("Отключить FPTN")
+                    click(onNodeWithContentDescription("Отключить VPN"))
                     if (expected == "superseded") assertTrue(replacement.isCancelled)
                 } finally {
                     release.countDown()
@@ -550,7 +550,6 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
             },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
     }
 

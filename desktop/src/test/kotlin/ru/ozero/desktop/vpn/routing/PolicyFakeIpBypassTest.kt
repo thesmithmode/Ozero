@@ -36,6 +36,19 @@ class PolicyFakeIpBypassTest {
     }
 
     @Test
+    fun `LAN bypass changes the route plan independently of the policy config`() {
+        val plans = listOf(false, true).map { bypass ->
+            val config = SingboxPolicyTunConfig.parse(source, target, bypassLan = bypass)
+            SingboxPolicyTunRunner.policyRoutePlan(config, listOf("203.0.113.17/32"), true, false)
+        }
+        assertEquals(false, plans[0].bypassLan)
+        assertEquals(true, plans[1].bypassLan)
+        assertTrue("0.0.0.0/1" in plans[0].tunnelRoutes)
+        assertEquals(DesktopLanRoutePolicy.tunnelRoutes(includeIpv6 = true), plans[1].tunnelRoutes)
+        assertEquals(plans[0].bypassRoutes, plans[1].bypassRoutes)
+    }
+
+    @Test
     fun `both policy backends reject only the reserved synthetic prefixes with and without LAN bypass`() {
         val adjacent = listOf("198.17.255.255/32", "198.20.0.0/32", "fbff:ffff::1/128", "fc00:4000::/128")
         for (linux in listOf(false, true)) {

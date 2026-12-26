@@ -34,7 +34,7 @@ class KaringHandoverPolicyMatrixTest {
                 assertEquals("ROUTING_POLICY_UNVERIFIED", result.errorCode)
                 assertEquals(linuxHelperFailureText(code, JSONObject()), result.message)
                 assertEquals(failAt, checks)
-                assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+                assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
                 assertEquals(
                     DesktopEngineStartOutcome.Started,
                     handover.start(false, false) { DesktopEngineStartOutcome.Started },

@@ -38,7 +38,7 @@ class WarpMasqueSettingsScreenshotTest {
                         DesktopHeader("WARP", onBack = {})
                         WarpMasqueTransportSelector(
                             selected = WarpMasqueChoice.MASQUE,
-                            warpLabel = "AmneziaWG",
+                            warpLabel = "WARP",
                             masqueLabel = "MASQUE",
                             applyLabel = "Apply",
                             applyVisible = true,

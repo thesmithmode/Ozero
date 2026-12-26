@@ -13,7 +13,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import java.awt.AWTException
 import java.awt.Color
 import java.awt.Frame
-import java.awt.Image
 import java.awt.MenuItem
 import java.awt.PopupMenu
 import java.awt.RenderingHints
@@ -24,7 +23,6 @@ import java.beans.PropertyChangeListener
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.imageio.ImageIO
-import javax.swing.ImageIcon
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -89,13 +87,13 @@ internal fun desktopLauncherIcon(size: Int = 96): BufferedImage {
     // The artwork already has a safe margin. Keep a small extra inset for the rounded background.
     val inset = size / 32
     val extent = size - 2 * inset
-    val logo = ImageIcon(desktopIconLogo.getScaledInstance(extent, extent, Image.SCALE_AREA_AVERAGING)).image
     val g = image.createGraphics()
     try {
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
         g.color = Color(0x102539)
         g.fillRoundRect(0, 0, size, size, size / 4, size / 4)
-        g.drawImage(logo, inset, inset, null)
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+        g.drawImage(desktopIconLogo, inset, inset, extent, extent, null)
     } finally {
         g.dispose()
     }

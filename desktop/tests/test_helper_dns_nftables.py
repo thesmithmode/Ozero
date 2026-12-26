@@ -92,14 +92,19 @@ class DnsBackendSelectionTest(unittest.TestCase):
 
 
 class NftDnsRulesetTest(unittest.TestCase):
-    def test_marked_packets_do_not_bypass_dns_redirect_or_egress_guard(self):
+    def test_only_marked_builtin_direct_udp_dns_bypasses_redirect_and_egress_guard(self):
         ruleset = helper.nft_dns_redirect_ruleset(
             ["1.1.1.1"], tunnel_ipv6=False, interface_name="ozero0",
         )
         nat, egress = ruleset.split("chain dns_egress")
         egress, _ = egress.split("chain postrouting_filter")
-        self.assertNotIn("meta mark", nat)
-        self.assertNotIn("meta mark", egress)
+        exception = f"meta mark {helper.FWMARK} ip daddr 77.88.8.8 udp dport 53 return"
+        self.assertEqual(1, nat.count("meta mark"))
+        self.assertEqual(1, egress.count("meta mark"))
+        self.assertIn(exception, nat)
+        self.assertIn(exception, egress)
+        self.assertLess(nat.index(exception), nat.index("dnat ip"))
+        self.assertLess(egress.index(exception), egress.index('meta oifname != "ozero0" drop'))
         self.assertIn("dnat ip to 1.1.1.1", nat)
         self.assertIn('meta oifname != "ozero0" drop', egress)
 
@@ -621,6 +626,7 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
                     ip("address", "add", "10.77.0.53/24", "dev", "dnspeer0")
                     ip("link", "set", "dnspeer0", "up")
                     ip("address", "add", "192.168.1.1/24", "dev", "uplinkpeer0")
+                    ip("address", "add", "77.88.8.8/32", "dev", "uplinkpeer0")
                     ip("-6", "address", "add", "fd42:1::1/64", "dev", "uplinkpeer0", "nodad")
                     ip("link", "set", "uplinkpeer0", "up")
                     # The redirected socket may retain its original uplink
@@ -633,28 +639,30 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
                         setting.write("2")
                     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as tunnel, \
                          socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as uplink, \
+                         socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as direct, \
                          socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as uplink6:
                         tunnel.bind(("10.77.0.53", 53))
                         uplink.bind(("192.168.1.1", 53))
+                        direct.bind(("77.88.8.8", 53))
                         uplink6.bind(("fd42:1::1", 53))
                         os.write(ready_write, b"S")
                         while True:
-                            for server in select.select([tunnel, uplink, uplink6], [], [])[0]:
+                            for server in select.select([tunnel, uplink, direct, uplink6], [], [])[0]:
                                 payload, address = server.recvfrom(512)
-                                prefix = b"tunnel:" if server is tunnel else b"uplink:"
+                                prefix = b"tunnel:" if server is tunnel else b"direct:" if server is direct else b"uplink:"
                                 server.sendto(prefix + payload, address)
                 except BaseException:
                     os._exit(1)
             os.close(ready_write)
             os.close(start_read)
 
-            def query(label, mark=0):
+            def query(label, mark=0, destination="192.168.1.1"):
                 client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
                 client.settimeout(1.5)
                 try:
                     if mark:
                         client.setsockopt(socket.SOL_SOCKET, socket.SO_MARK, mark)
-                    client.sendto(label, ("192.168.1.1", 53))
+                    client.sendto(label, (destination, 53))
                     payload, source = client.recvfrom(512)
                     return payload.decode(), source[0]
                 except OSError as failure:
@@ -679,6 +687,7 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
                 os.write(start_write, b"S")
                 if os.read(ready_read, 1) != b"S":
                     raise RuntimeError("The resolver did not start")
+                ip("route", "add", "77.88.8.8/32", "via", "192.168.1.1", "dev", "uplink0")
                 owner = NftDnsRedirectLifecycleTest.owner
                 helper.apply_nft_dns_redirect(["10.77.0.53"], tunnel_ipv6=False, owner=owner, interface_name="ozero42")
                 # Only this fork reads the static resolver file. Never change host DNS.
@@ -686,15 +695,22 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
                     resolver.write(b"nameserver 192.168.1.1\n")
                     resolver.flush()
                     helper.RESOLV_CONF = resolver.name
-                    direct = {"dns": {"servers": [{"type": "udp", "tag": "ozero-direct-dns",
-                                                   "server": "77.88.8.8", "server_port": 53}]}}
-                    helper.materialize_policy_direct_dns(direct)
-                    server = direct["dns"]["servers"][0]
-                    if (server["type"], server["server_port"], server["tls"]["server_name"]) != (
-                            "https", 443, "common.dot.dns.yandex.net"):
-                        raise RuntimeError("Built-in Direct DNS was not upgraded on a static resolver")
+                    direct = {"dns": {"servers": [
+                        {"type": "fakeip", "tag": "fake"},
+                        {"type": "udp", "tag": "engine", "server": "77.88.8.8",
+                         "server_port": 53, "detour": "engine"},
+                        {"type": "udp", "tag": "ozero-direct-dns", "server": "77.88.8.8", "server_port": 53},
+                    ]}}
+                    helper.materialize_policy_direct_mark(direct)
+                    server = direct["dns"]["servers"][2]
+                    if ((server["type"], server["server_port"], server["routing_mark"]) != ("udp", 53, helper.FWMARK)
+                            or "routing_mark" in direct["dns"]["servers"][1]):
+                        raise RuntimeError("Built-in Direct DNS transport changed")
                 redirected = query(b"one")
                 marked = query(b"marked", helper.FWMARK)
+                direct_query = query(b"direct", server["routing_mark"], server["server"])
+                unmarked_direct = query(b"foreign", 0, "77.88.8.8")
+                other_mark = query(b"other-mark", helper.WARP_RELAY_FWMARK, "77.88.8.8")
                 ipv6_leaked = ipv6_dns_on_uplink()
                 present = helper.nft_dns_redirect_present()
                 helper.remove_nft_dns_redirect(owner)
@@ -703,7 +719,8 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
                 after = query(b"two")
                 ipv6_restored = ipv6_dns_on_uplink()
                 return {"ok": True, "redirected": list(redirected), "marked": list(marked),
-                        "present": present, "removed": removed,
+                        "direct": list(direct_query), "unmarked_direct": list(unmarked_direct),
+                        "other_mark": list(other_mark), "present": present, "removed": removed,
                         "after": list(after), "ipv6_leaked": ipv6_leaked, "ipv6_restored": ipv6_restored}
             finally:
                 os.close(ready_read)
@@ -718,6 +735,9 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
         self.assertTrue(result.get("ok"), result)
         self.assertEqual(["tunnel:one", "192.168.1.1"], result["redirected"])
         self.assertEqual(["tunnel:marked", "192.168.1.1"], result["marked"], result)
+        self.assertEqual(["direct:direct", "77.88.8.8"], result["direct"], result)
+        self.assertEqual(["tunnel:foreign", "77.88.8.8"], result["unmarked_direct"], result)
+        self.assertEqual(["tunnel:other-mark", "77.88.8.8"], result["other_mark"], result)
         self.assertTrue(result["present"])
         self.assertTrue(result["removed"])
         self.assertEqual(["uplink:two", "192.168.1.1"], result["after"], result)

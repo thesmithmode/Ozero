@@ -209,7 +209,7 @@ internal class SharedUiChecks(
             Column(Modifier.width(360.dp)) {
                 WarpMasqueTransportSelector(
                     selected.value,
-                    "AmneziaWG",
+                    "WARP",
                     "MASQUE",
                     "Apply",
                     applyVisible = true,

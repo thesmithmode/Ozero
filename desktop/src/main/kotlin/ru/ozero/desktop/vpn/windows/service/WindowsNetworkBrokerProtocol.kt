@@ -563,12 +563,12 @@ internal object WindowsNetworkBrokerProtocol {
 
     private fun validateDirectRequest(request: Request.StartDirect) {
         require(
-            request.leaseId != request.classifierId && request.flowId != request.leaseId &&
-                request.flowId != request.classifierId,
+            request.leaseId != request.classifierId && request.flowId != request.leaseId
+                && request.flowId != request.classifierId,
         ) { "Direct identities must be distinct" }
         require(
-            request.identity.uiPort in 1..65_535 && request.identity.classifierPort in 1..65_535 &&
-                request.destination.port in 1..65_535,
+            request.identity.uiPort in 1..65_535 && request.identity.classifierPort in 1..65_535
+                && request.destination.port in 1..65_535,
         ) { "Direct socket port is invalid" }
         require(
             if (request.destination.transport == WindowsDirectTransport.UDP) {

@@ -66,6 +66,7 @@ internal object InstalledLinuxPolicyGroupsSmoke {
                         ).get(100, TimeUnit.SECONDS)
                         check(outcome == DesktopProxyConnection.StartOutcome.Started) { "Group TUN failed: $outcome" }
                         check(runtime.snapshot().state == DesktopVpnController.State.ACTIVE_UNVERIFIED)
+                        val before = tunBytes()
                         verifyProcessSelectors(dependencies, clients, blockFirst)
                         verifyGroups(
                             object : GroupTraffic {
@@ -77,12 +78,25 @@ internal object InstalledLinuxPolicyGroupsSmoke {
                             },
                             blockFirst,
                         )
+                        val after = tunBytes()
+                        check(after.first > before.first && after.second > before.second) {
+                            "Policy traffic did not cross the TUN in both directions"
+                        }
+                        println("OZERO_POLICY_TUN_BIDIRECTIONAL_BYTES_OK")
                     }
                 }
                 InstalledLinuxPolicyTunSmoke.requireLabNetwork(dependencies, physicalDefault = true)
             }
         }
         println("OZERO_INSTALLED_LINUX_POLICY_GROUPS_OK")
+    }
+
+    private fun tunBytes(): Pair<Long, Long> {
+        val line = Files.readAllLines(Path.of("/proc/net/dev"))
+            .single { it.substringBefore(':').trim() == TUN }
+        val counters = line.substringAfter(':').trim().split(Regex("\\s+"))
+        check(counters.size >= 16) { "Missing TUN traffic counters" }
+        return counters[0].toLong() to counters[8].toLong()
     }
 
     internal fun verifyAndDisconnect(disconnect: () -> Boolean, stopped: () -> Boolean, exercise: () -> Unit) {

@@ -9,7 +9,7 @@ import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 
-internal enum class DesktopPowerDiscState { Off, Connecting, Connected, Neutral }
+internal enum class DesktopPowerDiscState { Off, Connecting, Connected }
 
 internal enum class DesktopHomeAccess {
     Standard,
@@ -85,12 +85,11 @@ internal fun desktopPolicyRecoveryAccess(
     }
 }
 
-internal fun DesktopHomeAccess.powerState(default: DesktopPowerDiscState): DesktopPowerDiscState = when {
-    this == DesktopHomeAccess.Failed -> DesktopPowerDiscState.Off
-    this == DesktopHomeAccess.Checking -> DesktopPowerDiscState.Connecting
-    this in setOf(DesktopHomeAccess.Unconfirmed, DesktopHomeAccess.Recovering, DesktopHomeAccess.RecoveryExhausted) &&
-        default != DesktopPowerDiscState.Off -> DesktopPowerDiscState.Neutral
-    this == DesktopHomeAccess.Local && default == DesktopPowerDiscState.Connected -> DesktopPowerDiscState.Neutral
+internal fun DesktopHomeAccess.powerState(default: DesktopPowerDiscState): DesktopPowerDiscState = when (this) {
+    DesktopHomeAccess.Failed, DesktopHomeAccess.RecoveryExhausted -> DesktopPowerDiscState.Off
+    DesktopHomeAccess.Checking, DesktopHomeAccess.Recovering -> DesktopPowerDiscState.Connecting
+    DesktopHomeAccess.Unconfirmed, DesktopHomeAccess.Local ->
+        if (default == DesktopPowerDiscState.Off) default else DesktopPowerDiscState.Connecting
     else -> default
 }
 
@@ -101,11 +100,10 @@ internal fun desktopHomeBackdropState(
     byeDpi: DesktopVpnController.State,
     access: DesktopHomeAccess = DesktopHomeAccess.Standard,
 ): OzeroDesktopBackdropState = when {
-    access == DesktopHomeAccess.Local ||
-        access == DesktopHomeAccess.Unconfirmed ||
-        access == DesktopHomeAccess.RecoveryExhausted ||
+    access == DesktopHomeAccess.RecoveryExhausted ||
         access == DesktopHomeAccess.Failed -> OzeroDesktopBackdropState.Off
-    access == DesktopHomeAccess.Checking || access == DesktopHomeAccess.Recovering ->
+    access == DesktopHomeAccess.Checking || access == DesktopHomeAccess.Recovering ||
+        access == DesktopHomeAccess.Local || access == DesktopHomeAccess.Unconfirmed ->
         OzeroDesktopBackdropState.Connecting
     warp.state == DesktopWarpConnection.State.VERIFIED && !proxy.isStoppingPolicyFor("WARP") ->
         OzeroDesktopBackdropState.Connected
@@ -178,7 +176,7 @@ internal fun connectionStatusText(snapshot: SingboxDesktopConnection.Snapshot): 
     snapshot.operationPending -> "Подключение…"
     snapshot.state == DesktopVpnController.State.STOPPED -> "Отключено"
     snapshot.state == DesktopVpnController.State.STARTING -> "Подключение…"
-    snapshot.state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Проверка подключения…"
+    snapshot.state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Подключение…"
     snapshot.state == DesktopVpnController.State.VERIFIED -> "Подключено"
     snapshot.state == DesktopVpnController.State.STOPPING -> "Отключение…"
     snapshot.state == DesktopVpnController.State.FAILED -> "Ошибка"

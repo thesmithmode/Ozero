@@ -45,7 +45,7 @@ class DesktopLiveTrafficCardTest {
             assertTrue(left.right < right.left)
         }
         onNodeWithTag("desktop_traffic_chart").assertExists()
-        onNodeWithText("Счётчики трафика недоступны").assertExists()
+        onNodeWithText("Счётчики трафика недоступны").assertDoesNotExist()
         onNodeWithText("↓ 4.0 KB/s  ↑ 0 B/s").assertDoesNotExist()
         onNodeWithText("↓ 1.0 MB").assertDoesNotExist()
         onNodeWithText("Время: 00:00").assertDoesNotExist()
@@ -56,7 +56,7 @@ class DesktopLiveTrafficCardTest {
         onNodeWithText("↓ 1.0 MB").assertExists()
         periods.last().assertIsSelected()
         runOnIdle { traffic.value = traffic.value.copy(hasTrafficSample = false) }
-        onNodeWithText("Счётчики трафика недоступны").assertExists()
+        onNodeWithText("Счётчики трафика недоступны").assertDoesNotExist()
         onNodeWithText("↓ 4.0 KB/s  ↑ 0 B/s").assertDoesNotExist()
         onNodeWithText("↓ 1.0 MB").assertDoesNotExist()
         periods.last().assertIsSelected()
@@ -88,7 +88,7 @@ class DesktopLiveTrafficCardTest {
                 OzeroDesktopTheme { DesktopLiveTrafficCard(DesktopLiveTraffic.EMPTY) }
             }
         }
-        assertTrue(onAllNodesWithText("Счётчики трафика недоступны").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(onAllNodesWithText("—").fetchSemanticsNodes().isNotEmpty())
         assertTrue(onAllNodesWithText("↓ 0 B/s  ↑ 0 B/s").fetchSemanticsNodes().isEmpty())
         assertTrue(onAllNodesWithText("↓ 0 B").fetchSemanticsNodes().isEmpty())
         assertTrue(onAllNodesWithText("↑ 0 B").fetchSemanticsNodes().isEmpty())

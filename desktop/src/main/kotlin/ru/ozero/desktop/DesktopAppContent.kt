@@ -1,6 +1,5 @@
 package ru.ozero.desktop
 
-import ru.ozero.desktop.settings.hasGfVpnStartInput
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
@@ -21,7 +20,6 @@ import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopUserPreferences
-import ru.ozero.desktop.settings.allowsQuickStart
 import ru.ozero.desktop.settings.resolveDesktopWarpProfile
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
@@ -289,34 +287,7 @@ private fun DesktopAppState.homePageActions(access: DesktopHomeAccess) = Desktop
     },
     onDisconnectOther = { disconnectHomeOther() },
     onOpenManualEngineSettings = navigationState::openHomeEngineSettings,
-    onBrowseGfVpn = if (canBrowseEmptyGfVpn()) {
-        browse@{
-            if (!mayBrowseGfVpnFromHome(access)) return@browse
-            profileError = null
-            navigationState.openHomeEngineSettings(DesktopEngineOption.GFVPN.name)
-            loadGfVpnCyberportalPacks()
-        }
-    } else {
-        null
-    },
-    onQuickStartGfVpn = if (canBrowseEmptyGfVpn()) {
-        { quickStartGfVpnFromHome(access) }
-    } else {
-        null
-    },
 )
-
-internal fun DesktopAppState.canBrowseEmptyGfVpn(): Boolean {
-    if (userPreferences.manualEngineId != DesktopEngineOption.GFVPN.name || desktopBackupRestoring) return false
-    if (gfVpnBusy || gfVpnOperationPending || gfVpnAutoRefreshPending) return false
-    if (!gfVpnController.supported || !loadedGfVpnSettings.isSuccess) return false
-    return gfVpnSettings.allowsQuickStart() && !hasGfVpnStartInput(gfVpnSettings, gfVpnNodes)
-}
-
-internal fun DesktopAppState.mayBrowseGfVpnFromHome(access: DesktopHomeAccess): Boolean =
-    canBrowseEmptyGfVpn() &&
-        navigationState.selectedTabState.value == DesktopTab.Home &&
-        homeModel(access, null).powerAction() == DesktopPowerAction.START
 
 private fun DesktopHomeOtherSession.visibleOnHome(
     dismissedFailure: Boolean,

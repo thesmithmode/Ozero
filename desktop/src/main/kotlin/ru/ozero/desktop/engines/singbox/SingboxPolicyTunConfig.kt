@@ -28,6 +28,12 @@ private fun JSONObject.policyInt(key: String): Int? = try {
     null // The caller supplies the field-specific validation error.
 }
 
+private fun usesOperaEngineDns(target: DesktopPolicyTunOutboundTarget): Boolean =
+    !target.isBridge && target.engineId.equals("opera", ignoreCase = true)
+
+private fun operaEngineDns(tag: String): JSONObject =
+    checkNotNull(DnsProvider.CLOUDFLARE.toSingboxServer(tag, detour = "engine"))
+
 private const val WINDOWS_PROCESS_SELECTOR_UNSUPPORTED =
     "Windows policy routing cannot use active process name or path rules because the HEV SOCKS bridge " +
         "cannot identify the originating application. Disable or remove those rules."
@@ -272,7 +278,9 @@ internal class SingboxPolicyTunConfig private constructor(
                 )
             // sing-box 1.14 needs a real (non-fakeip) default DNS server and an explicit
             // domain resolver. Both go through the active engine, never physical egress.
-            dns.getJSONArray("servers").put(
+            val realDns = if (usesOperaEngineDns(activeTarget) && dnsServerAddress == RESOLVE_DNS_ADDRESS) {
+                operaEngineDns(realDnsTag)
+            } else {
                 JSONObject()
                     .put("type", "udp")
                     .put("tag", realDnsTag)
@@ -288,7 +296,8 @@ internal class SingboxPolicyTunConfig private constructor(
                             put("detour", tagsByEngineId.getValue(activeTarget.engineId))
                         }
                     }
-            )
+            }
+            dns.getJSONArray("servers").put(realDns)
             dns.put("final", realDnsTag)
             dns.put("reverse_mapping", true)
             dns.put("rules", SingboxPolicyDnsRules.withQueryTypeGuards(dns.getJSONArray("rules"), realDnsTag))
@@ -569,7 +578,11 @@ internal class SingboxPolicyTunConfig private constructor(
                 "The policy DNS resolver configuration is invalid."
             }
             val directDns = serverObjects.singleOrNull { it.optString("tag") == DIRECT_DNS_TAG }
-            if (directDns != null) validateDirectDnsProfile(directDns, resolveServer, validLegacyDns, legacyKeys)
+            val operaDefaultDns = usesOperaEngineDns(target) &&
+                DnsProvider.CLOUDFLARE.matchesSingboxServer(resolveServer)
+            if (directDns != null) {
+                validateDirectDnsProfile(directDns, resolveServer, validLegacyDns || operaDefaultDns, legacyKeys)
+            }
             require(
                 serverObjects.all { it.optString("tag") in setOf(FAKEIP_DNS_TAG, realDnsTag, DIRECT_DNS_TAG) } &&
                     (serverObjects.size == 2 || directDns != null),
@@ -820,22 +833,29 @@ private fun buildRoutingConfig(
     require(!activeTarget.isBridge || activeTarget.interfaceName != null) {
         "The active bridge must provide its protected DNS interface."
     }
-    val realDns = config.dnsProvider.toSingboxServer(
-        realDnsTag,
-        detour = if (activeTarget.isBridge) null else tagsByEngineId.getValue(activeTarget.engineId),
-        bindInterface = activeTarget.interfaceName.takeIf { activeTarget.isBridge },
-    ) ?: JSONObject()
-        .put("type", "udp")
-        .put("tag", realDnsTag)
-        .put("server", dnsServerAddress)
-        .put("server_port", 53)
-        .apply {
-            if (activeTarget.isBridge) {
-                put("bind_interface", activeTarget.interfaceName)
-            } else {
-                put("detour", tagsByEngineId.getValue(activeTarget.engineId))
+    val realDns = if (
+        config.dnsProvider == DnsProvider.ENGINE && usesOperaEngineDns(activeTarget) &&
+            dnsServerAddress == SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS
+    ) {
+        operaEngineDns(realDnsTag)
+    } else {
+        config.dnsProvider.toSingboxServer(
+            realDnsTag,
+            detour = if (activeTarget.isBridge) null else tagsByEngineId.getValue(activeTarget.engineId),
+            bindInterface = activeTarget.interfaceName.takeIf { activeTarget.isBridge },
+        ) ?: JSONObject()
+            .put("type", "udp")
+            .put("tag", realDnsTag)
+            .put("server", dnsServerAddress)
+            .put("server_port", 53)
+            .apply {
+                if (activeTarget.isBridge) {
+                    put("bind_interface", activeTarget.interfaceName)
+                } else {
+                    put("detour", tagsByEngineId.getValue(activeTarget.engineId))
+                }
             }
-        }
+    }
     val servers = JSONArray()
         .put(
             JSONObject()
@@ -1117,7 +1137,7 @@ private fun hasDirectRoute(value: Any?, depth: Int = 0): Boolean = when {
                     value.optJSONArray(key)?.let { entries ->
                         (0 until entries.length()).any { entries.opt(it) == "direct" }
                     } == true
-            ) ||
+                ) ||
             hasDirectRoute(value.opt(key), depth + 1)
     }
     value is JSONArray -> (0 until value.length()).any { hasDirectRoute(value.opt(it), depth + 1) }
