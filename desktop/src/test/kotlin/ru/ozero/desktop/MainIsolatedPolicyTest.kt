@@ -401,7 +401,8 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                     probeEntered.set(true)
                     withContext(NonCancellable) { probeRelease.await() }
                 }
-                if (session.engineId == "warp" && scenario !in setOf(
+                if (session.engineId == "warp" &&
+                    scenario !in setOf(
                         "manual-karing-verified", "manual-karing-cancel", "cancel",
                     )
                 ) {

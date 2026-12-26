@@ -56,32 +56,39 @@ internal class WindowsTunnelProbe(private val environment: WindowsTunnelProbeEnv
         }
         if (endpoints.isEmpty()) return unavailable("Правила маршрутизации не позволяют проверить текущий движок.")
         val before = environment.capture() ?: return unavailable()
+        val dns = (before.first.dns.ipv4 + before.first.dns.ipv6).map { InetAddress.getByName(it) }
+        if (dns.isEmpty()) return unavailable()
         for (endpoint in endpoints) {
             currentCoroutineContext().ensureActive()
-            val host = java.net.URI(endpoint).host
-            val dnsAddresses = (before.first.dns.ipv4 + before.first.dns.ipv6).map { InetAddress.getByName(it) }
-            if (dnsAddresses.isEmpty()) return unavailable()
-            for (dnsAddress in dnsAddresses) {
-                currentCoroutineContext().ensureActive()
-                if (!environment.route(before.first, dnsAddress)) return unavailable()
-            }
-            val address = environment.resolve(before.first, host) ?: continue
-            if (!environment.route(before.first, address)) continue
-            val result = environment.request(before.first, host, address, endpoint)
-            if (result !is LinuxPolicyProbeResult.Verified) continue
-            val after = environment.capture() ?: return unavailable()
-            val same = before.first == after.first && before.second.interfaceLuid == after.second.interfaceLuid &&
-                before.second.interfaceIndex == after.second.interfaceIndex &&
-                after.second.inOctets > before.second.inOctets && after.second.outOctets > before.second.outOctets
-            if (!same) return unavailable()
-            for (dnsAddress in dnsAddresses) {
-                currentCoroutineContext().ensureActive()
-                if (!environment.route(after.first, dnsAddress)) return unavailable()
-            }
-            if (!environment.route(after.first, address)) return unavailable()
-            return result
+            val result = verifyEndpoint(endpoint, before, dns)
+            if (result != null) return result
         }
         return unavailable()
+    }
+
+    private suspend fun verifyEndpoint(
+        endpoint: String,
+        before: Pair<WindowsProbePath, WindowsInterfaceCounters>,
+        dns: List<InetAddress>,
+    ): LinuxPolicyProbeResult? {
+        if (!routesThrough(before.first, dns)) return unavailable()
+        val host = java.net.URI(endpoint).host
+        val address = environment.resolve(before.first, host) ?: return null
+        if (!environment.route(before.first, address)) return null
+        val result = environment.request(before.first, host, address, endpoint)
+        if (result !is LinuxPolicyProbeResult.Verified) return null
+        val after = environment.capture() ?: return unavailable()
+        if (!samePathWithTraffic(before, after)) return unavailable()
+        if (!routesThrough(after.first, dns)) return unavailable()
+        return if (environment.route(after.first, address)) result else unavailable()
+    }
+
+    private suspend fun routesThrough(path: WindowsProbePath, addresses: List<InetAddress>): Boolean {
+        for (address in addresses) {
+            currentCoroutineContext().ensureActive()
+            if (!environment.route(path, address)) return false
+        }
+        return true
     }
 
     private fun unavailable(message: String = "Не удалось подтвердить доступ в интернет через туннель Windows.") =
@@ -99,9 +106,7 @@ internal class WindowsTunnelProbePath(
     fun capture(): Pair<WindowsProbePath, WindowsInterfaceCounters>? = runCatching {
         if (verifyLease() != expectedInterface) return null
         val sample = counters(expectedInterface) ?: return null
-        if (sample.interfaceIndex <= 0 || sample.interfaceLuid <= 0 || sample.inOctets < 0 || sample.outOctets < 0) {
-            return null
-        }
+        if (!sample.validForProof()) return null
         val network = NetworkInterface.getByIndex(sample.interfaceIndex) ?: return null
         if (!network.isUp) return null
         val addresses = network.inetAddresses.asSequence().filterIsInstance<Inet4Address>()
@@ -111,27 +116,54 @@ internal class WindowsTunnelProbePath(
         val dns = backend.snapshot(sample.interfaceIndex)
         if (!windowsProbeDnsMatches(expectedDns, dns)) return null
         val finalSample = counters(expectedInterface) ?: return null
-        if (verifyLease() != expectedInterface || backend.owner(sample.interfaceIndex, expectedInterface) != owner ||
-            finalSample.interfaceIndex != sample.interfaceIndex || finalSample.interfaceLuid != sample.interfaceLuid
-        ) return null
+        val sameOwner = backend.owner(sample.interfaceIndex, expectedInterface) == owner
+        if (verifyLease() != expectedInterface || !sameOwner || !finalSample.sameIdentity(sample)) {
+            return null
+        }
         WindowsProbePath(expectedInterface, sample.interfaceIndex, sample.interfaceLuid, source, owner, dns) to
             finalSample
     }.getOrNull()
 
     fun route(path: WindowsProbePath, address: InetAddress): Boolean = runCatching {
         val selected = backend.findRoute(path.interfaceName, address.hostAddress)
-        selected.tunnelIfIndex == path.interfaceIndex && selected.interfaceIndex == path.interfaceIndex &&
+        selected.tunnelIfIndex == path.interfaceIndex &&
+            selected.interfaceIndex == path.interfaceIndex &&
             !selected.hardwareInterface
     }.getOrDefault(false)
 }
 
 /** Compare numeric DNS addresses across families, retaining the lease's exact server set. */
 internal fun windowsProbeDnsMatches(expected: List<String>, actual: WindowsDnsSnapshot): Boolean = runCatching {
-    if (expected.isEmpty() || actual.ipv4.isEmpty() || actual.ipv4Automatic ||
-        (actual.ipv6.isNotEmpty() && actual.ipv6Automatic)
-    ) return false
+    if (expected.isEmpty() || actual.ipv4.isEmpty() || actual.ipv4Automatic) return false
+    if (actual.ipv6.isNotEmpty() && actual.ipv6Automatic) return false
     val expectedAddresses = expected.map { InetAddress.getByName(RouteInputs.ip(it).literal) }
     val servers = (actual.ipv4 + actual.ipv6).map { InetAddress.getByName(RouteInputs.ip(it).literal) }
-    servers.size == expectedAddresses.size && servers.toSet() == expectedAddresses.toSet() &&
-        servers.none { it.isAnyLocalAddress || it.isLoopbackAddress || it.isLinkLocalAddress || it.isMulticastAddress }
+    servers.size == expectedAddresses.size &&
+        servers.toSet() == expectedAddresses.toSet() &&
+        servers.none(::invalidProbeDnsAddress)
 }.getOrDefault(false)
+
+private fun invalidProbeDnsAddress(address: InetAddress): Boolean =
+    address.isAnyLocalAddress || address.isLoopbackAddress ||
+        isSpecialProbeDnsAddress(address)
+
+private fun isSpecialProbeDnsAddress(address: InetAddress): Boolean =
+    address.isLinkLocalAddress || address.isMulticastAddress
+
+private fun WindowsInterfaceCounters.validForProof(): Boolean =
+    interfaceIndex > 0 && interfaceLuid > 0 && hasValidOctets()
+
+private fun WindowsInterfaceCounters.hasValidOctets(): Boolean = inOctets >= 0 && outOctets >= 0
+
+private fun WindowsInterfaceCounters.sameIdentity(other: WindowsInterfaceCounters): Boolean =
+    interfaceIndex == other.interfaceIndex && interfaceLuid == other.interfaceLuid
+
+private fun samePathWithTraffic(
+    before: Pair<WindowsProbePath, WindowsInterfaceCounters>,
+    after: Pair<WindowsProbePath, WindowsInterfaceCounters>,
+): Boolean = before.first == after.first &&
+    before.second.sameIdentity(after.second) &&
+    after.second.transferredBothDirectionsSince(before.second)
+
+private fun WindowsInterfaceCounters.transferredBothDirectionsSince(before: WindowsInterfaceCounters): Boolean =
+    inOctets > before.inOctets && outOctets > before.outOctets

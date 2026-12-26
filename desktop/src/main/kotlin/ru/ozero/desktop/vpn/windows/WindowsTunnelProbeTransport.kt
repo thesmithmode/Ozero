@@ -86,7 +86,9 @@ internal class WindowsTunnelProbeTransport(
 internal fun isAllowedWindowsProbeTarget(address: InetAddress, allowPolicyFakeIp: Boolean): Boolean {
     if (isPublicSourceAddress(address.hostAddress)) return true
     val bytes = address.address
-    return allowPolicyFakeIp && bytes.size == 4 && (bytes[0].toInt() and 0xff) == 198 &&
+    return allowPolicyFakeIp &&
+        bytes.size == 4 &&
+        (bytes[0].toInt() and 0xff) == 198 &&
         (bytes[1].toInt() and 0xff) in 18..19
 }
 
@@ -95,7 +97,9 @@ private class BoundSockets(private val source: InetAddress, private val destinat
         private set
 
     override fun createSocket(): Socket = object : Socket() {
-        init { bind(InetSocketAddress(source, 0)) }
+        init {
+            bind(InetSocketAddress(source, 0))
+        }
         override fun connect(endpoint: SocketAddress?, timeout: Int) {
             val target = endpoint as? InetSocketAddress ?: error("Invalid probe socket destination")
             require(target.address == destination && target.port == 443)

@@ -69,8 +69,11 @@ class WindowsTunnelProbeTest {
         var requests = 0
         override fun capture(): Pair<WindowsProbePath, WindowsInterfaceCounters>? {
             captures++
-            return if (captures == 1) firstPath to WindowsInterfaceCounters(42, 7, 100, 200)
-            else secondPath?.let { it to secondCounters }
+            return if (captures == 1) {
+                firstPath to WindowsInterfaceCounters(42, 7, 100, 200)
+            } else {
+                secondPath?.let { it to secondCounters }
+            }
         }
         override fun route(path: WindowsProbePath, address: InetAddress): Boolean {
             routed += address
@@ -111,7 +114,10 @@ class WindowsTunnelProbeTest {
             listOf("1.1.1.1"), listOf("2606:4700:4700::1111"), ipv4Automatic = false, ipv6Automatic = false,
         )
         val dualPath = path.copy(dns = dns)
-        val environment = Environment().apply { firstPath = dualPath; secondPath = dualPath }
+        val environment = Environment().apply {
+            firstPath = dualPath
+            secondPath = dualPath
+        }
         assertEquals(verified, WindowsTunnelProbe(environment).verify(active, "warp"))
         assertEquals(2, environment.routed.count { it == InetAddress.getByName("2606:4700:4700::1111") })
     }
