@@ -1164,7 +1164,7 @@ private fun failPacketOpen(failure: Throwable, cleanup: AutoCloseable, cause: Th
     throw cause
 }
 
-private fun safePipeOpenStage(stage: String): String = when {
+internal fun safePipeOpenStage(stage: String): String = when {
     stage == "wait-pipe-entered" -> "broker-pipe-wait-started"
     stage.startsWith("wait-pipe-returned ") -> stage.safeWin32Result("wait-pipe-returned", "broker-pipe-wait")
     stage == "create-pipe-handle-entered" -> "broker-pipe-handle-create-started"
