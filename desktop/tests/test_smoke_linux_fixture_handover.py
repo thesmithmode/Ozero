@@ -3,7 +3,7 @@ import runpy
 import tempfile
 from pathlib import Path
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 module = runpy.run_path(str(Path(__file__).with_name('smoke_linux_fixture_handover.py')))
@@ -18,11 +18,14 @@ class FixtureHandoverReportTest(unittest.TestCase):
         self.fixture = Fixture.__new__(Fixture)
         self.fixture.engine = 'gfvpn'
         self.fixture.attempt = '11111111-1111-4111-8111-111111111111'
+        self.fixture.peer = Mock()
+        self.fixture.peer.wait.return_value = 0
+        self.fixture.peer.stdout.read.return_value = 'served\nserved\n'
         self.rejected = '22222222-2222-4222-8222-222222222222'
         self.lines = [
             f'OZERO_FIXTURE_HANDOVER_OWNER_REJECTED engine=gfvpn attempt={self.rejected}',
             *[f'OZERO_FIXTURE_HANDOVER_{stage} engine=gfvpn attempt={self.fixture.attempt}'
-              for stage in ('RELEASED', 'RESTORED', 'CLEANUP')],
+              for stage in ('RELEASED', 'HTTPS_OK', 'RESTORED', 'CLEANUP')],
         ]
 
     def test_fptn_underlay_uses_its_assigned_source_and_subnet(self):
@@ -34,6 +37,10 @@ class FixtureHandoverReportTest(unittest.TestCase):
                 config = json.loads((root / 'runtime/config.json').read_text())
                 self.assertEqual('192.0.2.128/30', competitor.subnet)
                 self.assertEqual('192.0.2.129', config['outbounds'][0]['inet4_bind_address'])
+                policy = Competitor('/fixture/karingService', 'policy')
+                config = json.loads((root / 'runtime/config.json').read_text())
+                self.assertEqual('192.0.2.0/30', policy.subnet)
+                self.assertEqual('192.0.2.1', config['outbounds'][0]['inet4_bind_address'])
                 with self.assertRaises(RuntimeError):
                     Competitor('/fixture/karingService', 'unknown')
 

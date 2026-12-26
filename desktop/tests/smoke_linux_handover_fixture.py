@@ -207,9 +207,9 @@ def peer(uid):
 
 class Competitor:
     def __init__(self, executable, underlay="standard"):
-        require(underlay in ("standard", "fptn"), "Unsupported fixture underlay")
+        require(underlay in ("standard", "policy", "fptn"), "Unsupported fixture underlay")
         self.subnet = "192.0.2.128/30" if underlay == "fptn" else "192.0.2.0/30"
-        source = "192.0.2.129" if underlay == "fptn" else "192.0.2.10"
+        source = {"fptn": "192.0.2.129", "policy": "192.0.2.1", "standard": "192.0.2.10"}[underlay]
         self.executable = executable
         self.process = None
         self.rule = False

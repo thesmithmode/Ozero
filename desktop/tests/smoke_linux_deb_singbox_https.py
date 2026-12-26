@@ -74,7 +74,7 @@ class HttpsFixture:
         self.handover = None
         if handover_fixture:
             fixture = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("smoke_linux_fixture_handover.py"))))
-            self.handover = fixture.Fixture(stack, client, uid, "singbox")
+            self.handover = fixture.Fixture(stack, client, peer, uid, "singbox")
         self.control = policy.LAB / "singbox-https-control"
         self.control.mkdir(mode=0o700)
         os.chown(self.control, self.user.pw_uid, self.user.pw_gid)

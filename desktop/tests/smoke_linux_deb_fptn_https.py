@@ -108,7 +108,7 @@ class HttpsProbe:
         self.handover = None
         if handover_fixture:
             fixture = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("smoke_linux_fixture_handover.py"))))
-            self.handover = fixture.Fixture(stack, client, uid, "fptn")
+            self.handover = fixture.Fixture(stack, client, peer, uid, "fptn")
         self.user = pwd.getpwuid(uid)
         self.gate = gate
         self.control = policy.LAB / "fptn-https-control"

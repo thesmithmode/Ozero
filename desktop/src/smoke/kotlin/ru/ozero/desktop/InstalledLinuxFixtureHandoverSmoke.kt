@@ -1,5 +1,7 @@
 package ru.ozero.desktop
 
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.channels.Channels
@@ -18,7 +20,11 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 
 /** Synthetic competitor, only after the installed policy lab has checked its private namespace. */
 internal object InstalledLinuxFixtureHandoverSmoke {
-    fun exercise(engine: String, startAndStop: () -> Unit) = runBlocking {
+    fun exercise(
+        engine: String,
+        dependencies: InstalledLinuxVpnLifecycleSmoke.RunDependencies,
+        startAndStop: () -> Unit,
+    ) = runBlocking {
         val marker = Path.of("/run/ozero-policy-lab/handover-fixture")
         check(Files.getOwner(marker).name == "root" && !Files.isWritable(marker))
         val fields = Files.readString(marker).trim().split(" ")
@@ -27,6 +33,7 @@ internal object InstalledLinuxFixtureHandoverSmoke {
         command("connect")
         val owner = checkNotNull(DesktopVpnRoutes.snapshot()).single()
         check(owner.interfaceName == "foreign0" && (owner.interfaceIndex ?: 0) > 0)
+        verifyFixtureTraffic(dependencies)
         val wrongAttempt = UUID.randomUUID().toString()
         var wrongInvoked = false
         val wrong = startWithKaringHandover(
@@ -50,6 +57,7 @@ internal object InstalledLinuxFixtureHandoverSmoke {
             println("OZERO_FIXTURE_HANDOVER_RELEASED engine=$engine attempt=$attempt")
             invoked = true
             startAndStop()
+            println("OZERO_FIXTURE_HANDOVER_HTTPS_OK engine=$engine attempt=$attempt")
             DesktopEngineStartOutcome.Started
         }
         check(result == DesktopEngineStartOutcome.Started && invoked)
@@ -59,10 +67,22 @@ internal object InstalledLinuxFixtureHandoverSmoke {
         val restored = checkNotNull(awaitOwner(true))
         val verified = checkNotNull(parseKaringPreflight(LinuxHelperSessionBroker.karingPreflight()))
         check(restored.interfaceName == verified.interfaceName && restored.interfaceIndex == verified.interfaceIndex)
+        verifyFixtureTraffic(dependencies)
         println("OZERO_FIXTURE_HANDOVER_RESTORED engine=$engine attempt=$attempt")
         check(KaringScheme.send(false))
         awaitOwner(false)
         println("OZERO_FIXTURE_HANDOVER_CLEANUP engine=$engine attempt=$attempt")
+    }
+
+    private fun verifyFixtureTraffic(dependencies: InstalledLinuxVpnLifecycleSmoke.RunDependencies) {
+        InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, "203.0.113.27", "foreign0")
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress("203.0.113.27", 18097), 4_000)
+            socket.soTimeout = 4_000
+            socket.getOutputStream().write("fixture-tunnel".toByteArray(Charsets.US_ASCII))
+            val response = socket.getInputStream().readNBytes("fixture-peer-ok".length)
+            check(response.toString(Charsets.US_ASCII) == "fixture-peer-ok")
+        }
     }
 
     private suspend fun awaitOwner(present: Boolean): DesktopVpnRouteOwner? {

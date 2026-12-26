@@ -142,7 +142,7 @@ internal object InstalledLinuxPolicyTunSmoke {
                 System.getenv("OZERO_INSTALLED_SINGBOX_HTTPS_LAB") == "1" -> "singbox"
                 else -> error("Unsupported fixture handover engine")
             }
-            InstalledLinuxFixtureHandoverSmoke.exercise(engine) { exerciseSelected(dependencies) }
+            InstalledLinuxFixtureHandoverSmoke.exercise(engine, dependencies) { exerciseSelected(dependencies) }
         } else {
             exerciseSelected(dependencies)
         }

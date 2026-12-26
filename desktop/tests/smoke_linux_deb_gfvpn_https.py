@@ -181,7 +181,7 @@ def exercise(uid, launcher, channel, vmess_fixture=False, handover_fixture=False
         handover = None
         if handover_fixture:
             fixture = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name('smoke_linux_fixture_handover.py'))))
-            handover = fixture.Fixture(stack, client, uid, 'gfvpn')
+            handover = fixture.Fixture(stack, client, peer, uid, 'gfvpn')
         tls_dir = prepare_vmess_tls(user) if vmess_fixture else None
         xray = policy.start_gf_xray_peer(stack, peer, user, allow_https=True, vmess_tls=tls_dir)
         policy.start_service(stack, client, user.pw_name, 'stub', uid)
