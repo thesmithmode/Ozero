@@ -20,12 +20,19 @@ internal object KaringLinuxReceiver {
         val start: String,
         val desktopToken: String,
         val fingerprint: String,
+        val unassociated: Boolean = false,
     )
 
     private var token: Token? = null
 
     @Synchronized
-    fun disconnect(expected: DesktopVpnRouteOwner?, desktopToken: String, executable: Path): Boolean = runCatching {
+    fun disconnect(
+        expected: DesktopVpnRouteOwner?,
+        desktopToken: String,
+        executable: Path,
+        unassociated: Boolean = false,
+        guard: () -> Boolean = { true },
+    ): Boolean = runCatching {
         token = null
         if (expected == null || !securePath(executable)) return false
         val fingerprint = receiptFingerprint(expected) ?: return false
@@ -41,17 +48,24 @@ internal object KaringLinuxReceiver {
             attribute(executable, "dev"),
             attribute(executable, "ino"),
             KaringLinuxExecutable.sha256File(executable), uid, pid, startTime(pid), desktopToken, fingerprint,
+            unassociated,
         )
         if (!valid(candidate)) return false
         token = candidate
-        launch(candidate, false)
+        launch(candidate, false, guard)
     }.getOrDefault(false)
 
     @Synchronized
-    fun reconnect(desktopToken: String): Boolean = runCatching {
+    fun reconnect(
+        desktopToken: String,
+        unassociated: Boolean = false,
+        guard: () -> Boolean = { true },
+    ): Boolean = runCatching {
         val candidate = token ?: return false
-        if (candidate.desktopToken != desktopToken || !valid(candidate)) return false
-        launch(candidate, true)
+        if (candidate.desktopToken != desktopToken || candidate.unassociated != unassociated || !valid(candidate)) {
+            return false
+        }
+        launch(candidate, true, guard)
     }.getOrDefault(false)
 
     @Synchronized
@@ -72,8 +86,8 @@ internal object KaringLinuxReceiver {
         return (receipt.opt("installationFingerprint") as? String)?.takeIf { Regex("[0-9a-f]{64}").matches(it) }
     }
 
-    private fun launch(candidate: Token, connect: Boolean): Boolean {
-        if (!valid(candidate)) return false
+    private fun launch(candidate: Token, connect: Boolean, guard: () -> Boolean): Boolean {
+        if (!valid(candidate) || !guard()) return false
         val uri = if (connect) "karing://connect?background=true" else "karing://disconnect?background=true"
         return KaringScheme.awaitLaunch(
             ProcessBuilder(candidate.executable.toString(), uri)

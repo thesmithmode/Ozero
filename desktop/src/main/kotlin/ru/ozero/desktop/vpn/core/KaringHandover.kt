@@ -34,10 +34,10 @@ internal fun isKaringOwner(owner: String?): Boolean =
     owner?.lowercase()?.removeSuffix(".exe") in setOf("karing", "karingservice", "karingservices")
 
 internal const val KARING_DISPATCH_FAILURE_MESSAGE =
-    "Не удалось отправить команду отключения Karing. Проверьте System Scheme Call и ассоциацию karing://. " +
+    "Не удалось отправить команду отключения Karing. Проверьте получателя и ассоциацию karing://. " +
         "Отключите VPN вручную; при старой версии Karing или Ozero обновите приложение."
 internal const val KARING_DISCONNECT_TIMEOUT_MESSAGE =
-    "Не удалось подтвердить отключение VPN Karing. Проверьте System Scheme Call и ассоциацию karing://."
+    "Не удалось подтвердить отключение VPN Karing. Проверьте состояние Karing и отключите VPN вручную."
 
 private fun isLocalWindowsPath(path: String): Boolean = Regex("""^[A-Za-z]:[\\/].+""").matches(path)
 
@@ -60,38 +60,68 @@ internal object KaringScheme {
         }
     }.getOrDefault(false)
 
-    private fun linuxHandler(): String =
-        BoundedProcessOutput.run(
+    private fun linuxHandler(): String {
+        val output = BoundedProcessOutput.run(
             {
-                ProcessBuilder("xdg-mime", "query", "default", "x-scheme-handler/karing")
+                ProcessBuilder("/usr/bin/xdg-mime", "query", "default", "x-scheme-handler/karing")
                     .redirectErrorStream(true)
                     .start()
             },
             3_000,
-            1_024,
-        ).trim()
+            1_025,
+        )
+        require(output.length < 1_024) { "Karing association result is too large" }
+        return output.trim()
+    }
 
-    private fun sendLinux(connect: Boolean, expected: DesktopVpnRouteOwner? = null): Boolean = linux(
-        connect,
-        queryHandler = ::linuxHandler,
-        readDesktop = { readDesktop(it) },
-        packageReady = { token ->
-            KaringLinuxExecutable.resolveLinuxExecutable(token)
-                ?.let { KaringLinuxExecutable.verifiedKaringDeb(it) } == true
-        },
-        launch = { token, _ ->
-            if (connect) {
-                KaringLinuxReceiver.reconnect(token)
-            } else {
-                val executable = KaringLinuxExecutable.resolveLinuxExecutable(token)
-                executable != null &&
-                    unambiguousLinuxInstallation(executable) &&
-                    (executable != Path.of("/opt/karing/karing") ||
-                        KaringLinuxExecutable.verifiedKaringDeb(executable)) &&
-                    KaringLinuxReceiver.disconnect(expected, token, executable)
-            }
-        },
-    )
+    private fun sendLinux(connect: Boolean, expected: DesktopVpnRouteOwner? = null): Boolean = runCatching {
+        val handler = linuxHandler()
+        if (handler.isEmpty()) return sendLinuxUnassociated(connect, expected)
+        linux(
+            connect,
+            queryHandler = { handler },
+            readDesktop = { readDesktop(it) },
+            packageReady = { token ->
+                KaringLinuxExecutable.resolveLinuxExecutable(token)
+                    ?.let { KaringLinuxExecutable.verifiedKaringDeb(it) } == true
+            },
+            launch = { token, _ ->
+                val associationUnchanged = {
+                    linuxHandler() == "karing.desktop" && readDesktop("karing.desktop")?.let {
+                        KaringLinuxDesktop.candidate(it)?.token == token
+                    } == true
+                }
+                if (connect) {
+                    KaringLinuxReceiver.reconnect(token, guard = associationUnchanged)
+                } else {
+                    val executable = KaringLinuxExecutable.resolveLinuxExecutable(token)
+                    executable != null &&
+                        unambiguousLinuxInstallation(executable) &&
+                        (executable != Path.of("/opt/karing/karing") ||
+                            KaringLinuxExecutable.verifiedKaringDeb(executable)) &&
+                        KaringLinuxReceiver.disconnect(expected, token, executable, guard = associationUnchanged)
+                }
+            },
+        )
+    }.getOrDefault(false)
+
+    private fun sendLinuxUnassociated(connect: Boolean, expected: DesktopVpnRouteOwner?): Boolean {
+        fun admitted() = KaringLinuxAssociation.admittedCandidate(
+            connect, expected, ::linuxHandler, { readDesktop("karing.desktop") },
+            KaringLinuxAssociation::officialUnassociated,
+        )
+        val candidate = admitted() ?: return false
+        val revalidate = {
+            admitted() == candidate
+        }
+        return if (connect) {
+            KaringLinuxReceiver.reconnect(candidate.token, unassociated = true, guard = revalidate)
+        } else {
+            KaringLinuxReceiver.disconnect(
+                expected, candidate.token, Path.of("/opt/karing/karing"), unassociated = true, guard = revalidate,
+            )
+        }
+    }
 
     internal fun sendVerified(connect: Boolean, expected: DesktopVpnRouteOwner?): Boolean = dispatch(
         System.getProperty("os.name"),
@@ -188,7 +218,7 @@ internal object KaringScheme {
             java.util.logging.Logger.getLogger("KaringHandover")
                 .warning(
                     "Проверка запуска Karing превысила время ожидания. " +
-                        "Проверьте System Scheme Call и ассоциацию karing://.",
+                        "Проверьте состояние Karing и ассоциацию karing://.",
                 )
             return true
         }
@@ -391,7 +421,7 @@ internal object KaringLinuxExecutable {
             directoryPermissions.none { it.name in unsafe }
     }.getOrDefault(false)
 
-    private fun linuxPackageQuery(command: List<String>): String = BoundedProcessOutput.run(
+    internal fun linuxPackageQuery(command: List<String>): String = BoundedProcessOutput.run(
         { ProcessBuilder(command).redirectErrorStream(true).start() },
         3_000,
         1_024,
@@ -954,7 +984,7 @@ internal class KaringHandover(
         java.util.logging.Logger.getLogger("KaringHandover")
             .warning(
                 "Не удалось подтвердить восстановление Karing. " +
-                    "Проверьте System Scheme Call и ассоциацию karing://.",
+                    "Проверьте состояние Karing и ассоциацию karing://.",
             )
         return KaringRestoreResult.FAILED
     }

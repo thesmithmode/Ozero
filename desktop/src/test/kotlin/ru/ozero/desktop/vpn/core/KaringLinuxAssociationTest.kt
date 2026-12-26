@@ -1,0 +1,51 @@
+package ru.ozero.desktop.vpn.core
+
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.DesktopVpnRouteOwner
+
+class KaringLinuxAssociationTest {
+    private val route = DesktopVpnRouteOwner("tun0", "karing", 7)
+    private val official = KaringScheme.DesktopEntry(
+        "/usr/share/applications/karing.desktop",
+        "[Desktop Entry]\nType=Application\nName=Karing\nExec=karing %U\n",
+    )
+
+    @Test
+    fun `unassociated handover requires consent official entry and package proof`() {
+        fun admit(
+            connect: Boolean = false,
+            expected: DesktopVpnRouteOwner? = route,
+            handler: () -> String = { "" },
+            desktop: KaringScheme.DesktopEntry? = official,
+            proof: Boolean = true,
+        ) = KaringLinuxAssociation.admittedCandidate(connect, expected, handler, { desktop }, { proof })
+        assertNotNull(admit())
+        assertNotNull(admit(connect = true, expected = null))
+        assertNull(admit(expected = null))
+        assertNull(admit(handler = { "other.desktop" }))
+        assertNull(admit(handler = { error("xdg unavailable") }))
+        assertNull(admit(desktop = null))
+        assertNull(admit(desktop = official.copy(path = "/home/user/.local/share/applications/karing.desktop")))
+        assertNull(admit(desktop = official.copy(content = official.content + "Hidden=true\n")))
+        assertNull(admit(desktop = official.copy(content = official.content + "MimeType=x-scheme-handler/karing;\n")))
+        assertNull(admit(proof = false))
+    }
+
+    @Test
+    fun `explicit association or removal disables unassociated fallback`() {
+        val key = "x-scheme-handler/karing"
+        for (section in listOf("Default Applications", "Added Associations", "Removed Associations")) {
+            assertFalse(KaringLinuxAssociation.noSchemeChoice("[$section]\n$key=karing.desktop;\n"))
+            assertFalse(KaringLinuxAssociation.noSchemeChoice("[$section]\n$key=\n"))
+        }
+        assertTrue(KaringLinuxAssociation.noSchemeChoice("[Default Applications]\ntext/plain=editor.desktop;\n"))
+        assertFalse(KaringLinuxAssociation.noSchemeChoice("[Removed Associations\n$key=karing.desktop;\n"))
+        assertFalse(KaringLinuxAssociation.noSchemeChoice("[Removed Associations]\n$key=\u0000"))
+        assertTrue(KaringLinuxAssociation.claimsScheme("[Desktop Entry]\nMimeType=$key;text/plain;\n"))
+        assertFalse(KaringLinuxAssociation.claimsScheme("[Desktop Entry]\nMimeType=text/plain;\n"))
+    }
+}

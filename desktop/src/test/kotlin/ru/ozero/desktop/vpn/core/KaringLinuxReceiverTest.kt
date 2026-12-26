@@ -20,6 +20,7 @@ class KaringLinuxReceiverTest {
             token.copy(executable = Path.of("/other/karing")), token.copy(device = 4), token.copy(inode = 4),
             token.copy(digest = "changed"), token.copy(uid = 1001), token.copy(pid = 21), token.copy(start = "401"),
             token.copy(desktopToken = "/other/karing"), token.copy(fingerprint = "changed"),
+            token.copy(unassociated = true),
         )
         changes.forEach { assertFalse(KaringLinuxReceiver.sameIdentity(token, it)) }
     }
