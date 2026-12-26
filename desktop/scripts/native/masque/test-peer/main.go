@@ -1,4 +1,4 @@
-// Loopback-only test peer for the installed usque binary. No external service is contacted.
+// Loopback-only test peer for installed usque; optional inherited channel reaches a restricted runner relay.
 package main
 
 import (
@@ -17,12 +17,14 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +41,9 @@ var (
 	clientIP = netip.MustParseAddr("192.0.2.2")
 	serverIP = netip.MustParseAddr("192.0.2.10")
 	template = uritemplate.MustNew("https://cloudflareaccess.com")
+	destinationPort uint16 = 18080
+	httpsChannel net.Conn
+	httpsOnce sync.Once
 )
 
 // Events contain only fixed labels and the public loopback port.
@@ -85,10 +90,15 @@ func allowedPacket(packet []byte) bool {
 	}
 	return netip.AddrFrom4([4]byte(packet[12:16])) == clientIP &&
 		netip.AddrFrom4([4]byte(packet[16:20])) == serverIP &&
-		binary.BigEndian.Uint16(packet[header+2:header+4]) == 18080
+		binary.BigEndian.Uint16(packet[header+2:header+4]) == destinationPort
 }
 
 func echo(conn net.Conn) {
+	if httpsChannel != nil {
+		httpsOnce.Do(func() { forwardHTTPS(conn) })
+		_ = conn.Close()
+		return
+	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 	line, err := bufio.NewReaderSize(conn, 128).ReadString('\n')
@@ -102,6 +112,33 @@ func echo(conn net.Conn) {
 	if _, err := conn.Write([]byte("ECHO:" + line)); err == nil {
 		event("TRANSFER")
 	}
+}
+
+// The inherited Unix channel reaches a runner relay restricted to github.com:443.
+// The peer itself has no external route. Only one TCP connection is admitted.
+func forwardHTTPS(conn net.Conn) {
+	defer conn.Close()
+	defer httpsChannel.Close()
+	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+	_ = httpsChannel.SetDeadline(time.Now().Add(30 * time.Second))
+	if _, err := httpsChannel.Write([]byte("H")); err != nil {
+		event("ERROR https-relay")
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(httpsChannel, io.LimitReader(conn, 256*1024))
+		close(done)
+	}()
+	_, err := io.Copy(conn, io.LimitReader(httpsChannel, 256*1024))
+	_ = conn.Close()
+	_ = httpsChannel.Close()
+	<-done
+	if err != nil {
+		event("ERROR https-relay")
+		return
+	}
+	event("HTTPS_RELAYED")
 }
 
 func handleTunnel(w http.ResponseWriter, r *http.Request) {
@@ -118,7 +155,7 @@ func handleTunnel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer dev.Close()
-	listener, err := tunNet.ListenTCPAddrPort(netip.AddrPortFrom(serverIP, 18080))
+	listener, err := tunNet.ListenTCPAddrPort(netip.AddrPortFrom(serverIP, destinationPort))
 	if err != nil {
 		http.Error(w, "listener unavailable", http.StatusInternalServerError)
 		event("ERROR listener")
@@ -185,6 +222,21 @@ func main() {
 		os.Exit(1)
 	}
 	useH2 := os.Args[2] == "h2"
+	if fdText := os.Getenv("OZERO_MASQUE_HTTPS_FD"); fdText != "" {
+		fd := must(strconv.Atoi(fdText))
+		file := os.NewFile(uintptr(fd), "https-channel")
+		if file == nil {
+			panic("missing fixture channel")
+		}
+		channel := must(net.FileConn(file))
+		_ = file.Close()
+		if _, ok := channel.(*net.UnixConn); !ok {
+			_ = channel.Close()
+			panic("invalid fixture channel")
+		}
+		httpsChannel = channel
+		destinationPort = 443
+	}
 	client := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
 	server := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
 	wrong := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))

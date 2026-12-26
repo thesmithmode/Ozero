@@ -73,6 +73,8 @@ jobs:
       - name: Install helper coverage tool
         id: helper-coverage
         run: python -m pip install coverage==7.6.12
+      - name: Check Linux VPN evidence reporter
+        run: python -m unittest desktop.tests.test_linux_vpn_evidence -v
       - name: Prepare real-kernel helper E2E prerequisites
         shell: bash
         run: |
@@ -2282,6 +2284,60 @@ jobs:
           grep -Fqx 'OZERO_INSTALLED_LINUX_MASQUE_H3_CONNECT_OK' "$log"
           grep -Fqx 'OZERO_INSTALLED_LINUX_MASQUE_H2_CONNECT_OK' "$log"
           grep -Fqx 'OZERO_INSTALLED_LINUX_MASQUE_CONNECT_OK' "$log"
+      - name: Verify public HTTPS through installed Opera native SOCKS and fixture peer
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          log="$RUNNER_TEMP/installed-linux-opera-https-smoke.log"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_opera_https.py \
+            --owner-uid "$(id -u)" 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_LINUX_OPERA_NATIVE_SOCKS_FIXTURE_HTTPS_OK' "$log"
+      - name: Build isolated MASQUE HTTPS fixture peer
+        id: masque-https-peer
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          fixture="$RUNNER_TEMP/ozero-masque-https-peer"
+          mkdir -m 700 "$fixture"
+          cp desktop/scripts/native/masque/test-peer/{go.mod,main.go,h2.go} "$fixture/"
+          (
+            cd "$fixture"
+            GOWORK=off GOTOOLCHAIN=go1.26.3 GOPROXY=https://proxy.golang.org \
+              GOSUMDB=sum.golang.org CGO_ENABLED=0 go build -mod=mod -trimpath -buildvcs=false -o peer .
+          )
+      - name: Verify public HTTPS through installed MASQUE H2 native SOCKS and fixture peer
+        if: ${{ !cancelled() && steps.masque-https-peer.outcome == 'success' }}
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          log="$RUNNER_TEMP/installed-linux-masque-h2-https-smoke.log"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_masque_https.py \
+            --owner-uid "$(id -u)" --peer "$RUNNER_TEMP/ozero-masque-https-peer/peer" --transport h2 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_LINUX_MASQUE_H2_NATIVE_SOCKS_FIXTURE_HTTPS_OK' "$log"
+      - name: Verify public HTTPS through installed MASQUE H3 native SOCKS and fixture peer
+        if: ${{ !cancelled() && steps.masque-https-peer.outcome == 'success' }}
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          log="$RUNNER_TEMP/installed-linux-masque-h3-https-smoke.log"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_masque_https.py \
+            --owner-uid "$(id -u)" --peer "$RUNNER_TEMP/ozero-masque-https-peer/peer" --transport h3 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_LINUX_MASQUE_H3_NATIVE_SOCKS_FIXTURE_HTTPS_OK' "$log"
+      - name: Remove isolated MASQUE HTTPS fixture peer
+        if: ${{ always() && steps.masque-https-peer.outcome != 'skipped' }}
+        run: rm -rf -- "$RUNNER_TEMP/ozero-masque-https-peer"
       - name: Verify installed WARP handshake, traffic and reconnect with an isolated local peer
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 6

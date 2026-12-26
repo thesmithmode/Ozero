@@ -49,9 +49,9 @@ def extract_installed(directory):
 
 
 @contextmanager
-def process(args, directory, output, env=None, stdin=subprocess.DEVNULL):
+def process(args, directory, output, env=None, stdin=subprocess.DEVNULL, pass_fds=()):
     with output.open("wb") as log:
-        child = subprocess.Popen(args, cwd=directory, env=env, stdin=stdin,
+        child = subprocess.Popen(args, cwd=directory, env=env, stdin=stdin, pass_fds=pass_fds,
                                  stdout=log, stderr=subprocess.STDOUT)
         try:
             yield child

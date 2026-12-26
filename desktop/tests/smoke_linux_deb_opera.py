@@ -187,7 +187,7 @@ def read_headers(stream):
 
 
 class ProxyHandler(socketserver.StreamRequestHandler):
-    def handle(self):
+    def authorize(self):
         lines = read_headers(self.rfile)
         target = self.server.target
         require(lines and lines[0] == f"CONNECT {target} HTTP/1.1\r\n".encode(), "Unexpected CONNECT target")
@@ -199,6 +199,9 @@ class ProxyHandler(socketserver.StreamRequestHandler):
         expected = "Basic " + base64.b64encode(f"{username}:{DEVICE_PASSWORD}".encode()).decode()
         require(secrets.compare_digest(headers.get("proxy-authorization", ""), expected), "Invalid proxy authentication")
         self.server.record("connect")
+
+    def handle(self):
+        self.authorize()
         with socket.create_connection(("127.0.0.1", self.server.origin_port), timeout=5) as origin:
             self.wfile.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             request = read_headers(self.rfile)

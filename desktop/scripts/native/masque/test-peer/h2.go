@@ -41,7 +41,7 @@ func handleH2Tunnel(w http.ResponseWriter, r *http.Request) {
 			<-writerDone
 		}
 	}()
-	listener, err := tunNet.ListenTCPAddrPort(netip.AddrPortFrom(serverIP, 18080))
+	listener, err := tunNet.ListenTCPAddrPort(netip.AddrPortFrom(serverIP, destinationPort))
 	if err != nil {
 		event("ERROR listener")
 		http.Error(w, "listener unavailable", http.StatusInternalServerError)
