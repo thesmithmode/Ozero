@@ -179,6 +179,40 @@ class WintunTunnelPacketLifecycleTest {
     }
 
     @Test
+    fun `exclusive service adapter rejects existing names and lookup errors`(@TempDir root: Path) {
+        val dll = Files.createFile(root.resolve("wintun.dll"))
+        val config = WintunConfig()
+        val existing = FakeWintunApi().apply { existingAdapter = true }
+        assertThrows(WintunException::class.java) { WintunTunnel.createExclusive(dll, config, true) { existing } }
+        assertEquals(listOf("open", "close-adapter", "close-library"), existing.calls)
+
+        val denied = FakeWintunApi().apply { windowsError = 5 }
+        assertThrows(WintunException::class.java) { WintunTunnel.createExclusive(dll, config, true) { denied } }
+        assertEquals(listOf("open", "close-library"), denied.calls)
+
+        val absent = FakeWintunApi().apply { windowsError = 1168 }
+        WintunTunnel.createExclusive(dll, config, true) { absent }.close()
+        assertEquals(listOf("open", "create", "start", "end-session", "close-adapter", "close-library"), absent.calls)
+    }
+
+    @Test
+    fun `exclusive startup retains adapter if native cleanup must be retried`(@TempDir root: Path) {
+        val dll = Files.createFile(root.resolve("wintun.dll"))
+        val api = FakeWintunApi().apply {
+            windowsError = 1168
+            canStart = false
+            closeAdapterFailure = IllegalStateException("busy")
+        }
+        val failure = assertThrows(WintunStartupCleanupException::class.java) {
+            WintunTunnel.createExclusive(dll, WintunConfig(), true) { api }
+        }
+        assertEquals(listOf("open", "create", "start", "close-adapter"), api.calls)
+        api.closeAdapterFailure = null
+        failure.pendingCleanup.close()
+        assertEquals(listOf("open", "create", "start", "close-adapter", "close-adapter", "close-library"), api.calls)
+    }
+
+    @Test
     fun `adapter lease retries cleanup while retaining exclusive ownership and never starts a session`() {
         for (existing in listOf(false, true)) {
             val api = FakeWintunApi().apply {
@@ -245,6 +279,7 @@ class WintunTunnelPacketLifecycleTest {
         var existingAdapter = false
         var canCreate = true
         var canStart = true
+        var windowsError: Int? = null
 
         override fun openAdapter(name: String): Pointer? {
             assertEquals("Ozero", name)
@@ -288,7 +323,7 @@ class WintunTunnelPacketLifecycleTest {
             closeAdapterFailure?.let { throw it }
         }
 
-        override fun failure(message: String) = WintunException(message)
+        override fun failure(message: String) = WintunException(message, windowsError)
 
         override fun close() {
             calls += "close-library"

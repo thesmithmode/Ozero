@@ -111,6 +111,50 @@ class WintunTunnel internal constructor(
 
     companion object {
         private const val UINT32_MAX = 0xFFFF_FFFFL
+        private const val ERROR_NOT_FOUND = 1168
+
+        /** The service must never attach its packet session to an existing named adapter. */
+        internal fun createExclusive(dllPath: Path, config: WintunConfig): WintunTunnel = createExclusive(
+            dllPath,
+            config,
+            System.getProperty("os.name").startsWith("Windows", ignoreCase = true),
+            { JnaWintunApi.load(it) },
+        )
+
+        internal fun createExclusive(
+            dllPath: Path,
+            config: WintunConfig,
+            isWindows: Boolean,
+            load: (Path) -> WintunApi,
+        ): WintunTunnel {
+            check(isWindows) { "Wintun is available only on Windows" }
+            require(Files.isRegularFile(dllPath)) { "The service-owned Wintun runtime is unavailable" }
+            val api = load(dllPath)
+            var adapter: Pointer? = null
+            try {
+                val existing = api.openAdapter(config.adapterName)
+                if (existing != null) {
+                    adapter = existing
+                    throw WintunException("A Wintun adapter already uses the requested name")
+                }
+                val lookupFailure = api.failure("Wintun adapter lookup failed")
+                if (lookupFailure.windowsError != ERROR_NOT_FOUND) throw lookupFailure
+                adapter = api.createAdapter(config.adapterName, config.tunnelType)
+                    ?: throw api.failure("Unable to create the service-owned Wintun adapter")
+                val session = api.startSession(adapter, config.packetRingCapacity)
+                    ?: throw api.failure("Unable to start the service-owned Wintun session")
+                return WintunTunnel(api, adapter, session, config)
+            } catch (failure: Throwable) {
+                val cleanup = RetryableWintunAdapterCleanup(api, adapter)
+                try {
+                    cleanup.close()
+                } catch (cleanupFailure: Throwable) {
+                    failure.addSuppressed(cleanupFailure)
+                    throw WintunStartupCleanupException(failure, cleanup)
+                }
+                throw failure
+            }
+        }
 
         /**
          * Open or create an adapter and start a packet session. Requires a matching, signed
@@ -155,6 +199,25 @@ class WintunTunnel internal constructor(
                 api.close()
                 throw failure
             }
+        }
+    }
+}
+
+private class RetryableWintunAdapterCleanup(
+    private val api: WintunApi,
+    private var adapter: Pointer?,
+) : AutoCloseable {
+    private var apiClosed = false
+
+    @Synchronized
+    override fun close() {
+        adapter?.let {
+            api.closeAdapter(it)
+            adapter = null
+        }
+        if (!apiClosed) {
+            api.close()
+            apiClosed = true
         }
     }
 }
