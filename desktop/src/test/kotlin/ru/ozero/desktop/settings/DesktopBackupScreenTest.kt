@@ -85,7 +85,7 @@ class DesktopBackupScreenTest {
                 }
             }
         }
-        onNodeWithText("Журналы и история сеансов", substring = true).performScrollTo()
+        onNodeWithTag("backup-categories").performScrollTo().assertIsDisplayed()
         runOnIdle { message = "Не удалось восстановить копию." }
         onNodeWithText("Не удалось восстановить копию.").assertIsDisplayed()
         onNodeWithText("Импортировать настройки").performScrollTo().performClick()
@@ -200,15 +200,16 @@ class DesktopBackupScreenTest {
             }
         }
 
-        onNodeWithText("Резервная копия настроек ПК").assertExists()
+        onNodeWithText("Что включить в экспорт (3 из 4)").assertExists()
         onNodeWithText("Файл содержит учётные данные", substring = true).assertExists()
         onNodeWithText("Восстановить пароль нельзя", substring = true).assertExists()
-        onNodeWithText("Журналы и история сеансов не сохраняются", substring = true).assertExists()
-        onNodeWithText("Импорт заменяет только выбранные категории", substring = true).assertExists()
+        onNodeWithText("Журналы и история сеансов", substring = true).assertDoesNotExist()
+        onNodeWithText("Резервная копия настроек ПК").assertDoesNotExist()
         onNodeWithTag("backup-categories").performScrollTo().performClick()
-        onNodeWithText("профили WARP, sing-box и MASQUE", substring = true).assertExists()
-        onNodeWithText("токен FPTN, настройки ByeDPI", substring = true).assertExists()
-        onNodeWithText("группы подписок с URL и профилями", substring = true).assertExists()
+        onNodeWithText("Настройки, WARP, FPTN, sing-box и подписки").assertExists()
+        onNodeWithText("Профиль и транспорт WARP (MASQUE)").assertExists()
+        onNodeWithText("Параметры и списки ByeDPI").assertExists()
+        onNodeWithText("gfVPN v2: серверы, подписки и ключ API").assertExists()
         onNodeWithText("Отмена").performClick()
         onNodeWithText("Экспортировать настройки")
             .performScrollTo()

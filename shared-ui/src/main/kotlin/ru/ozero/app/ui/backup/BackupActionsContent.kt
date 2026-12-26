@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -43,11 +44,11 @@ fun BackupActionsContent(
         } else {
             if (!importOnly) {
                 Button(onClick = onExport, modifier = Modifier.fillMaxWidth(), enabled = enabled) {
-                    Text(exportLabel)
+                    Text(exportLabel, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                 }
             }
             OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth(), enabled = enabled) {
-                Text(importLabel)
+                Text(importLabel, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             }
             extraActions()
         }
