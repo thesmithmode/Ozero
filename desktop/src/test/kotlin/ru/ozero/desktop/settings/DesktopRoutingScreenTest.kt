@@ -338,6 +338,7 @@ class DesktopRoutingScreenTest {
         val groupTag = DesktopRoutingScreenTags.GROUP + group.id
         inside(groupTag, "Изменить").performScrollTo().performClick()
         field("Название").performScrollTo().performTextReplacement("Черновик")
+        onNodeWithTag("desktop_routing_edit_groups").performScrollTo().performClick()
         inside(groupTag, "Изменить").performScrollTo().performClick()
         field("Название").assertTextContains("Черновик")
         onNodeWithTag(DesktopRoutingScreenTags.GROUP_SWITCH + group.id).performScrollTo().performClick()

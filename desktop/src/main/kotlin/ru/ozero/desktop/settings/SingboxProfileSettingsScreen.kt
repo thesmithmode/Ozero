@@ -222,8 +222,8 @@ internal fun SingboxProfileSettingsScreen(
     val importActions = SingboxImportActions(onImport, onSaveSelection, onSelectImportedProfile)
     val importFirst = subscriptionState.subscriptions.isEmpty()
 
-    LaunchedEffect(subscriptionState.subscriptionError) {
-        if (subscriptionState.subscriptionError != null) scrollState.requestScrollToItem(0)
+    LaunchedEffect(subscriptionState.subscriptionError, editor.showDialog) {
+        if (!editor.showDialog && subscriptionState.subscriptionError != null) scrollState.requestScrollToItem(0)
     }
 
     ru.ozero.app.ui.settings.engines.SingboxSettingsContent(
@@ -234,7 +234,7 @@ internal fun SingboxProfileSettingsScreen(
         autoSelection = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 AutoSelectModeItem(selection, access.canSelectAutomatic)
-                subscriptionState.subscriptionError?.let { ProfileMessageCard(it) }
+                if (!editor.showDialog) subscriptionState.subscriptionError?.let { ProfileMessageCard(it) }
                 subscriptionState.tunStatusKey?.let { key ->
                     Text(desktopString(key), style = MaterialTheme.typography.bodyMedium)
                 }
@@ -327,6 +327,7 @@ private fun SingboxEditorDialog(
     access: SingboxSettingsAccess,
 ) {
     if (editor.showDialog) {
+        var rejected by remember(editor.name, editor.url) { mutableStateOf(false) }
         val source = editor.editingSource
         val sourceUnchanged = source?.let { original ->
             subscriptionState.subscriptions.any {
@@ -349,7 +350,7 @@ private fun SingboxEditorDialog(
             },
             cancelLabel = desktopString("singbox_cancel"),
             error = if (sourceUnchanged) {
-                null
+                subscriptionState.subscriptionError.takeIf { rejected }
             } else {
                 desktopSingboxText(
                     "Подписка изменилась или удалена. Отмените изменение и откройте источник заново.",
@@ -366,6 +367,8 @@ private fun SingboxEditorDialog(
                 }
                 if (committed) {
                     editor.showDialog = false
+                } else {
+                    rejected = true
                 }
             },
             onDismiss = { editor.showDialog = false },

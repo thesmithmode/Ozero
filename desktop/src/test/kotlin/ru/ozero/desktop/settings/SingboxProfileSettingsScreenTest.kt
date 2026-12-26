@@ -584,7 +584,7 @@ class SingboxSubscriptionSettingsScreenTest {
         val manual = SingboxDesktopProfile.parse(profileJson("manual.example", port = 10820))
         val update = render(Model(snapshot = stopped), events)
 
-        singboxText("Для системного TUN нужен профиль sing-box с внутренним входом SOCKS5 на 127.0.0.1.")
+        onNodeWithText("Для системного TUN нужен профиль sing-box с внутренним входом SOCKS5 на 127.0.0.1.")
             .assertDoesNotExist()
         singboxText("Импортировать JSON-профиль").assertIsEnabled()
 
@@ -601,8 +601,8 @@ class SingboxSubscriptionSettingsScreenTest {
         assertEquals(1, events.count { it.startsWith("imported:") })
 
         update(Model(profile = manual, profileId = "manual", importError = "Неверный JSON", snapshot = stopped))
-        singboxText("Внутренний вход TUN · SOCKS5").assertDoesNotExist()
-        singboxText("127.0.0.1:10820").assertDoesNotExist()
+        onNodeWithText("Внутренний вход TUN · SOCKS5").assertDoesNotExist()
+        onNodeWithText("127.0.0.1:10820").assertDoesNotExist()
         singboxText("Неверный JSON").assertExists()
         click("Сохранить выбранный профиль")
         assertTrue("save" in events, events.toString())
@@ -615,7 +615,7 @@ class SingboxSubscriptionSettingsScreenTest {
             tunStatusKey = null,
         )
         update(active)
-        singboxText("Доступ в интернет не подтверждён").assertDoesNotExist()
+        onNodeWithText("Доступ в интернет не подтверждён").assertDoesNotExist()
         onNodeWithText("Подключено").assertDoesNotExist()
         singboxText("Импортировать JSON-профиль").assertIsNotEnabled()
         update(
@@ -1046,7 +1046,7 @@ private fun ComposeUiTest.click(text: String, index: Int = 0, substring: Boolean
             .performScrollToNode(hasText(text, substring = substring))
     }
     val node = onAllNodesWithText(text, substring = substring)[index]
-    node.performScrollTo()
+    if (runCatching { node.assertIsDisplayed() }.isFailure) node.performScrollTo()
     node.performClick()
     waitForIdle()
 }
