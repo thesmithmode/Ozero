@@ -384,6 +384,46 @@ def start_gf_xray_peer(stack, namespace, user, *, allow_https=False, vmess_tls=N
     raise RuntimeError("The packaged gfVPN peer did not become ready")
 
 
+def start_gf_hysteria_peer(stack, namespace, user, tls):
+    """Run the installed Hysteria binary as a fixture server with no external route."""
+    directory = LAB / "gfvpn-hysteria"
+    directory.mkdir(mode=0o700)
+    binary = directory / "hysteria"
+    resource = "native/gfvpn/linux-x86_64/hysteria"
+    matching = []
+    for jar in Path("/opt/ozero/lib/app").glob("*.jar"):
+        with zipfile.ZipFile(jar) as archive:
+            if resource in archive.namelist():
+                matching.append(jar)
+    require(len(matching) == 1, "Installed gfVPN Hysteria binary is missing or ambiguous")
+    with zipfile.ZipFile(matching[0]) as archive, archive.open(resource) as source, binary.open("wb") as target:
+        shutil.copyfileobj(source, target)
+    binary.chmod(0o700)
+    config = directory / "peer.json"
+    config.write_text(json.dumps({
+        "listen": GF_PEER + ":1086",
+        "tls": {"cert": str(tls / "leaf.pem"), "key": str(tls / "leaf-key.pem")},
+        "auth": {"type": "password", "password": "fixture-password"},
+    }), encoding="utf-8")
+    config.chmod(0o600)
+    for path in (directory, binary, config):
+        os.chown(path, user.pw_uid, user.pw_gid)
+    process = subprocess.Popen(
+        [*lab.netns(namespace), "/usr/sbin/runuser", "-u", user.pw_name, "--", "/usr/bin/env",
+         "HYSTERIA_DISABLE_UPDATE_CHECK=1", str(binary), "server", "-c", str(config), "--disable-update-check"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    stack.callback(lab.stop_process, process)
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        require(process.poll() is None, "The packaged Hysteria fixture exited before readiness")
+        sockets = lab.command(*lab.netns(namespace), "/usr/bin/ss", "-H", "-l", "-u", "-n")
+        if any(GF_PEER + ":1086" in line.split() for line in sockets.splitlines()):
+            return process
+        time.sleep(.1)
+    raise RuntimeError("The packaged Hysteria fixture did not bind its UDP socket")
+
+
 def direct_dns_answer(data):
     require(len(data) >= 17 and data[4:6] == b"\x00\x01", "Invalid direct DNS question")
     question = b"\x06direct\x05ozero\x04test\x00\x00\x01\x00\x01"

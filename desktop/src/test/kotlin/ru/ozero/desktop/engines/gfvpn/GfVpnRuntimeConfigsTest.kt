@@ -85,6 +85,20 @@ class GfVpnRuntimeConfigsTest {
     }
 
     @Test
+    fun hysteriaFixtureUsesAuthenticatedTlsWithAnExplicitServerName() {
+        val node = GfVpnShareLinks.parse(
+            "hy2://fixture-password@origin.fixture.test:1086?sni=tls.fixture.test#Fixture",
+        )
+        val config = JSONObject(GfVpnRuntimeConfigs.build(node, 1080, creds))
+        assertEquals("origin.fixture.test:1086", config.getString("server"))
+        assertEquals("fixture-password", config.getString("auth"))
+        val tls = config.getJSONObject("tls")
+        assertEquals("tls.fixture.test", tls.getString("sni"))
+        assertFalse(tls.getBoolean("insecure"))
+        assertFalse(tls.has("pinSHA256"))
+    }
+
+    @Test
     fun generatedXrayConfigsPassRealXrayValidation() {
         val xray = binary("ozero.gfvpn.xray", "xray")
         assumeTrue(xray != null, "Xray runtime is staged only on Linux x64")

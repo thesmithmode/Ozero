@@ -143,7 +143,7 @@ def prepare_vmess_tls(user):
 
 
 def exercise(uid, launcher, channel, vmess_fixture=False, handover_fixture=False, single_vmess=False,
-             single_trojan=False):
+             single_trojan=False, single_hysteria=False):
     global stage
     user = pwd.getpwuid(uid)
     stage = 'topology'
@@ -151,8 +151,8 @@ def exercise(uid, launcher, channel, vmess_fixture=False, handover_fixture=False
     policy.LAB.mkdir()
     namespace = lab.command(*lab.netns(client), '/usr/bin/readlink', '/proc/self/ns/net')
     (policy.LAB / 'client-netns').write_text(namespace)
-    single = single_vmess or single_trojan
-    tls_fixture = vmess_fixture or single_trojan
+    single = single_vmess or single_trojan or single_hysteria
+    tls_fixture = vmess_fixture or single_trojan or single_hysteria
     scenario = None if tls_fixture else 'gfvpn-handover' if handover_fixture else 'gfvpn-fixture'
     runtime_environment = policy.isolated_native_workspace_environment(user, scenario)
     calls, state = policy.install_private_resolver()
@@ -167,11 +167,12 @@ def exercise(uid, launcher, channel, vmess_fixture=False, handover_fixture=False
     subprocess.run([*lab.netns(peer), '/usr/sbin/nft', '-f', '-'], input=rules, text=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=10)
     if tls_fixture:
-        fixture_port = 1085 if single_trojan else 1084
+        fixture_port = 1086 if single_hysteria else 1085 if single_trojan else 1084
+        fixture_protocol = "udp" if single_hysteria else "tcp"
         fixture_rules = ('add table inet ozero_vmess_fixture\n'
                          'add chain inet ozero_vmess_fixture input { type filter hook input priority 1; }\n'
                          f'add rule inet ozero_vmess_fixture input iifname "lab1" '
-                         f'ip daddr {policy.GF_PEER} tcp dport {fixture_port} counter\n')
+                         f'ip daddr {policy.GF_PEER} {fixture_protocol} dport {fixture_port} counter\n')
         subprocess.run([*lab.netns(peer), '/usr/sbin/nft', '-f', '-'], input=fixture_rules, text=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=10)
     control = policy.LAB / 'https-control'
@@ -189,10 +190,13 @@ def exercise(uid, launcher, channel, vmess_fixture=False, handover_fixture=False
             fixture = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name('smoke_linux_fixture_handover.py'))))
             handover = fixture.Fixture(stack, client, peer, uid, 'gfvpn')
         tls_dir = prepare_vmess_tls(user) if tls_fixture else None
-        xray = policy.start_gf_xray_peer(
-            stack, peer, user, allow_https=True,
-            vmess_tls=tls_dir if vmess_fixture else None, trojan_tls=tls_dir if single_trojan else None,
-        )
+        if single_hysteria:
+            engine_peer = policy.start_gf_hysteria_peer(stack, peer, user, tls_dir)
+        else:
+            engine_peer = policy.start_gf_xray_peer(
+                stack, peer, user, allow_https=True,
+                vmess_tls=tls_dir if vmess_fixture else None, trojan_tls=tls_dir if single_trojan else None,
+            )
         policy.start_service(stack, client, user.pw_name, 'stub', uid)
         policy.wait_ipv6_ready(client)
         # The first four bytes carry the public address to the WARP lab. Here
@@ -224,6 +228,7 @@ def exercise(uid, launcher, channel, vmess_fixture=False, handover_fixture=False
                        'OZERO_INSTALLED_GFVPN_VMESS_FIXTURE=' + ('1' if vmess_fixture else '0'),
                        'OZERO_INSTALLED_GFVPN_SINGLE=' + ('1' if single else '0'),
                        'OZERO_INSTALLED_GFVPN_TROJAN_FIXTURE=' + ('1' if single_trojan else '0'),
+                       'OZERO_INSTALLED_GFVPN_HYSTERIA_FIXTURE=' + ('1' if single_hysteria else '0'),
                        *(handover.environment if handover else []),
                        '/usr/bin/xvfb-run', '-a', launcher, '--linux-installed-vpn-smoke']
             app = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
@@ -264,7 +269,7 @@ def exercise(uid, launcher, channel, vmess_fixture=False, handover_fixture=False
             if handover:
                 handover.verify('\n'.join(lines))
             if single:
-                transport = 'TROJAN' if single_trojan else 'VMESS'
+                transport = 'HYSTERIA2' if single_hysteria else 'TROJAN' if single_trojan else 'VMESS'
                 expected = ('OZERO_INSTALLED_LINUX_POLICY_TUN_OK',
                             'OZERO_GFVPN_SINGLE_' + transport + '_FIXTURE_TRAFFIC_OK',
                             'OZERO_GFVPN_SINGLE_' + transport + '_FIXTURE_CLEANUP_OK')
@@ -286,20 +291,21 @@ def exercise(uid, launcher, channel, vmess_fixture=False, handover_fixture=False
             require(markers[:2] == ['marker', 'marker'] and markers.count('marker') == 2
                     and 'auto-probe' in markers and 'auto-data' in markers,
                     'The VLESS peer did not observe the existing policy and Auto probes')
-        require(xray.poll() is None, 'VLESS peer exited unexpectedly')
+        require(engine_peer.poll() is None, 'Fixture transport peer exited unexpectedly')
         stage = 'cleanup'
         policy.verify_cleanup(client, calls, state)
         policy.verify_native_workspaces_retired()
         stage = 'direct-after'
         assert_direct_blocked(client, peer, user.pw_name)
-    print('OZERO_GFVPN_SINGLE_TROJAN_HTTPS_FIXTURE_OK' if single_trojan else
+    print('OZERO_GFVPN_SINGLE_HYSTERIA2_HTTPS_FIXTURE_OK' if single_hysteria else
+          'OZERO_GFVPN_SINGLE_TROJAN_HTTPS_FIXTURE_OK' if single_trojan else
           'OZERO_GFVPN_SINGLE_VMESS_HTTPS_FIXTURE_OK' if single_vmess else
           'OZERO_GFVPN_HTTPS_TUN_VMESS_WS_TLS_FIXTURE_OK' if vmess_fixture else
           'OZERO_GFVPN_HTTPS_TUN_VLESS_OK', flush=True)
 
 
 def isolated(uid, descriptors, launcher, vmess_fixture=False, handover_fixture=False, single_vmess=False,
-             single_trojan=False):
+             single_trojan=False, single_hysteria=False):
     global stage
     require(len(descriptors) == len(lab.NS_TYPES) + 1, 'Missing isolated HTTPS channel')
     channel = https.inherited_channel(descriptors[-1])
@@ -307,7 +313,7 @@ def isolated(uid, descriptors, launcher, vmess_fixture=False, handover_fixture=F
         policy.isolated(
             uid, launcher, descriptors[:-1],
             scenario=lambda owner, app: exercise(owner, app, channel, vmess_fixture, handover_fixture,
-                                                 single_vmess, single_trojan),
+                                                 single_vmess, single_trojan, single_hysteria),
         )
     except Exception:
         print('OZERO_GFVPN_HTTPS_FAILED stage=' + stage, flush=True)
@@ -325,8 +331,12 @@ def main():
     parser.add_argument('--handover-fixture', action='store_true')
     parser.add_argument('--single-vmess', action='store_true')
     parser.add_argument('--single-trojan', action='store_true')
+    parser.add_argument('--single-hysteria', action='store_true')
     args = parser.parse_args()
-    require(not args.single_trojan or not (args.single_vmess or args.vmess_fixture), 'Conflicting fixture transports')
+    require(sum((args.single_trojan, args.single_hysteria, args.single_vmess)) <= 1,
+            'Conflicting fixture transports')
+    require(not args.vmess_fixture or not (args.single_trojan or args.single_hysteria),
+            'Conflicting fixture transports')
     require(os.geteuid() == 0 and args.owner_uid > 0, 'Expected root and a non-root owner')
     require(Path(args.launcher).is_absolute() and Path(args.launcher).name == 'Ozero', 'Invalid launcher')
     user = pwd.getpwuid(args.owner_uid)
@@ -351,11 +361,12 @@ def main():
         subprocess.run(['/usr/bin/unshare', '--mount', '--net', '--pid', '--fork', '--kill-child',
                         '--mount-proc', '--propagation', 'private', '--', *RUN, '-c',
                         'import runpy,sys; runpy.run_path(sys.argv[1])["isolated"]('
-                        'int(sys.argv[2]),list(map(int,sys.argv[8:])),sys.argv[3],sys.argv[4]=="1",'
-                        'sys.argv[5]=="1",sys.argv[6]=="1",sys.argv[7]=="1")',
+                        'int(sys.argv[2]),list(map(int,sys.argv[9:])),sys.argv[3],sys.argv[4]=="1",'
+                        'sys.argv[5]=="1",sys.argv[6]=="1",sys.argv[7]=="1",sys.argv[8]=="1")',
                         SCRIPT, str(args.owner_uid), args.launcher, '1' if args.vmess_fixture or args.single_vmess else '0',
                         '1' if args.handover_fixture else '0', '1' if args.single_vmess else '0',
-                        '1' if args.single_trojan else '0', *map(str, child_fds)],
+                        '1' if args.single_trojan else '0', '1' if args.single_hysteria else '0',
+                        *map(str, child_fds)],
                        pass_fds=child_fds, check=True, timeout=260, stderr=subprocess.DEVNULL,
                        env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C.UTF-8', 'HOME': '/',
                             **policy.coverage_child_environment()})
