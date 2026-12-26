@@ -1,5 +1,6 @@
 package ru.ozero.desktop.vpn.core
 
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
@@ -33,6 +34,40 @@ class KaringLinuxAssociationTest {
         assertNull(admit(desktop = official.copy(content = official.content + "Hidden=true\n")))
         assertNull(admit(desktop = official.copy(content = official.content + "MimeType=x-scheme-handler/karing;\n")))
         assertNull(admit(proof = false))
+    }
+
+    @Test
+    fun `fallback rechecks xdg choice and package proof on every admission`() {
+        var handler = ""
+        var proof = true
+        val calls = mutableListOf<String>()
+        fun admit() = KaringLinuxAssociation.admittedCandidate(
+            connect = false,
+            expected = route,
+            handler = {
+                calls += "xdg"
+                handler
+            },
+            desktop = {
+                calls += "desktop"
+                official
+            },
+            verify = {
+                calls += "package"
+                proof
+            },
+        )
+        assertNotNull(admit())
+        assertEquals(listOf("xdg", "desktop", "package"), calls)
+        calls.clear()
+        handler = "other.desktop"
+        assertNull(admit())
+        assertEquals(listOf("xdg"), calls)
+        calls.clear()
+        handler = ""
+        proof = false
+        assertNull(admit())
+        assertEquals(listOf("xdg", "desktop", "package"), calls)
     }
 
     @Test

@@ -1,8 +1,13 @@
 package ru.ozero.desktop.vpn.core
 
+import java.nio.file.FileVisitOption
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
+import java.util.EnumSet
 import ru.ozero.desktop.DesktopVpnRouteOwner
 
 /** The packaged desktop entry can lack MIME registration; explicit XDG choices always take precedence. */
@@ -50,7 +55,8 @@ internal object KaringLinuxAssociation {
             if (line.startsWith("[")) {
                 if (!line.endsWith("]")) return false
                 section = line.substring(1, line.length - 1)
-            } else if (section in mimeSections &&
+            } else if (
+                section in mimeSections &&
                 '=' in line &&
                 line.substringBefore('=').trim().equals(scheme, ignoreCase = true)
             ) {
@@ -64,12 +70,15 @@ internal object KaringLinuxAssociation {
         var section = ""
         for (raw in content.lineSequence()) {
             val line = raw.trim()
-            if (line.startsWith("[")) section = line.removePrefix("[").removeSuffix("]")
-            val isMimeLine = section == "Desktop Entry" && '=' in line &&
-                line.substringBefore('=').trim() == "MimeType"
-            if (isMimeLine && line.substringAfter('=').split(';').any { it.trim().equals(scheme, ignoreCase = true) }) {
-                return true
+            if (line.startsWith("[")) {
+                section = line.removePrefix("[").removeSuffix("]")
             }
+            val isMimeLine = section == "Desktop Entry" &&
+                '=' in line &&
+                line.substringBefore('=').trim() == "MimeType"
+            if (!isMimeLine) continue
+            val entries = line.substringAfter('=').split(';')
+            if (entries.any { it.trim().equals(scheme, ignoreCase = true) }) return true
         }
         return false
     }
@@ -92,7 +101,7 @@ internal object KaringLinuxAssociation {
         Path.of(it).also { path -> require(path.isAbsolute && path.normalize() == path) }
     }.distinct()
 
-    private fun noExplicitSchemeChoice(directory: Path): Boolean {
+    internal fun noExplicitSchemeChoice(directory: Path): Boolean {
         if (Files.notExists(directory)) return true
         if (!Files.isDirectory(directory)) return false
         val files = mutableSetOf(directory.resolve("mimeapps.list"), directory.resolve("defaults.list"))
@@ -112,23 +121,52 @@ internal object KaringLinuxAssociation {
         }
     }
 
-    private fun noOtherSchemeHandler(directory: Path): Boolean {
-        if (Files.notExists(directory)) return true
-        if (!Files.isDirectory(directory)) return false
-        Files.newDirectoryStream(directory, "*.desktop").use { entries ->
-            var count = 0
-            for (entry in entries) {
-                if (++count > 4_096) return false
-                if (entry == officialDesktop) continue
-                if (!Files.isRegularFile(entry)) return false
-                val bytes = Files.newInputStream(entry).use { it.readNBytes(65_537) }
-                if (bytes.size > 65_536) return false
+    /** Desktop file IDs may include subdirectories; do not overlook nested scheme handlers. */
+    internal fun noOtherSchemeHandler(directory: Path): Boolean = runCatching {
+        if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) return true
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) return false
+        var admitted = true
+        var count = 0
+        val visitor = object : SimpleFileVisitor<Path>() {
+            override fun preVisitDirectory(path: Path, attributes: BasicFileAttributes): FileVisitResult {
+                if (++count > 4_096) {
+                    admitted = false
+                    return FileVisitResult.TERMINATE
+                }
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun visitFile(path: Path, attributes: BasicFileAttributes): FileVisitResult {
+                val limitExceeded = ++count > 4_096
+                val unsafeDirectory = attributes.isDirectory ||
+                    (attributes.isSymbolicLink && Files.isDirectory(path))
+                if (limitExceeded || unsafeDirectory) {
+                    admitted = false
+                    return FileVisitResult.TERMINATE
+                }
+                if (path == officialDesktop || !path.fileName.toString().endsWith(".desktop")) {
+                    return FileVisitResult.CONTINUE
+                }
+                if (!Files.isRegularFile(path)) {
+                    admitted = false
+                    return FileVisitResult.TERMINATE
+                }
+                val bytes = Files.newInputStream(path).use { it.readNBytes(65_537) }
+                if (bytes.size > 65_536) {
+                    admitted = false
+                    return FileVisitResult.TERMINATE
+                }
                 val text = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
-                if (claimsScheme(text)) return false
+                if ('\u0000' in text || claimsScheme(text)) {
+                    admitted = false
+                    return FileVisitResult.TERMINATE
+                }
+                return FileVisitResult.CONTINUE
             }
         }
-        return true
-    }
+        Files.walkFileTree(directory, EnumSet.noneOf(FileVisitOption::class.java), 32, visitor)
+        admitted
+    }.getOrDefault(false)
 
     private fun entryExists(path: Path): Boolean {
         if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return true

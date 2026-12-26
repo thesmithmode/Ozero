@@ -62,9 +62,8 @@ internal object KaringLinuxReceiver {
         guard: () -> Boolean = { true },
     ): Boolean = runCatching {
         val candidate = token ?: return false
-        if (candidate.desktopToken != desktopToken || candidate.unassociated != unassociated || !valid(candidate)) {
-            return false
-        }
+        if (candidate.desktopToken != desktopToken || candidate.unassociated != unassociated) return false
+        if (!valid(candidate)) return false
         launch(candidate, true, guard)
     }.getOrDefault(false)
 
@@ -80,11 +79,8 @@ internal object KaringLinuxReceiver {
 
     internal fun receiptFingerprint(receipt: JSONObject, expected: DesktopVpnRouteOwner): String? {
         if (receipt.length() != 4 || receipt.opt("owner") != "karing") return null
-        if (receipt.opt("interface") != expected.interfaceName ||
-            receipt.opt("interfaceIndex") != expected.interfaceIndex
-        ) {
-            return null
-        }
+        if (receipt.opt("interface") != expected.interfaceName) return null
+        if (receipt.opt("interfaceIndex") != expected.interfaceIndex) return null
         return (receipt.opt("installationFingerprint") as? String)?.takeIf { Regex("[0-9a-f]{64}").matches(it) }
     }
 
@@ -132,17 +128,16 @@ internal object KaringLinuxReceiver {
         (Files.getAttribute(path, "unix:$name", LinkOption.NOFOLLOW_LINKS) as Number).toLong()
 
     private fun fingerprint(directory: Path): String {
-        val material = (
-            "${directory}\u0000${attribute(directory, "dev")}\u0000" + attribute(directory, "ino")
-            ).toByteArray()
-        return MessageDigest.getInstance("SHA-256").digest(material).joinToString("") { "%02x".format(it) }
+        val material = "${directory}\u0000${attribute(directory, "dev")}\u0000" + attribute(directory, "ino")
+        return MessageDigest.getInstance("SHA-256").digest(material.toByteArray()).joinToString("") {
+            "%02x".format(it)
+        }
     }
 
     private fun securePath(executable: Path): Boolean = runCatching {
         if (!executable.isAbsolute || executable.fileName.toString() != "karing") return false
-        if (executable.toRealPath() != executable || !Files.isRegularFile(executable, LinkOption.NOFOLLOW_LINKS)) {
-            return false
-        }
+        if (executable.toRealPath() != executable) return false
+        if (!Files.isRegularFile(executable, LinkOption.NOFOLLOW_LINKS)) return false
         if (!Files.isExecutable(executable)) return false
         var current: Path? = executable
         while (current != null) {

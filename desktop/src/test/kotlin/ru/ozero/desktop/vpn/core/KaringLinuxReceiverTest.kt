@@ -34,8 +34,17 @@ class KaringLinuxReceiverTest {
         assertEquals(fingerprint, KaringLinuxReceiver.receiptFingerprint(receipt(), route))
         assertNull(KaringLinuxReceiver.receiptFingerprint(JSONObject(), route))
         assertNull(KaringLinuxReceiver.receiptFingerprint(receipt().put("interfaceIndex", 8), route))
+        assertNull(KaringLinuxReceiver.receiptFingerprint(receipt().put("interfaceIndex", "7"), route))
+        assertNull(KaringLinuxReceiver.receiptFingerprint(receipt().put("interface", "TUN0"), route))
+        assertNull(KaringLinuxReceiver.receiptFingerprint(receipt().put("interface", JSONObject.NULL), route))
         assertNull(KaringLinuxReceiver.receiptFingerprint(receipt().put("owner", "other"), route))
         assertNull(KaringLinuxReceiver.receiptFingerprint(receipt().put("extra", true), route))
         assertNull(KaringLinuxReceiver.receiptFingerprint(receipt().put("installationFingerprint", "/private"), route))
+        assertNull(
+            KaringLinuxReceiver.receiptFingerprint(receipt().put("installationFingerprint", "A".repeat(64)), route),
+        )
+        assertNull(
+            KaringLinuxReceiver.receiptFingerprint(receipt().put("installationFingerprint", "a".repeat(63)), route),
+        )
     }
 }
