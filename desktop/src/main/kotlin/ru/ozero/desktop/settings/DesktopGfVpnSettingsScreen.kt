@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -18,7 +17,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -229,33 +227,26 @@ fun DesktopGfVpnSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         if (showTitle) item("title") { Text("gfVPN", style = MaterialTheme.typography.titleLarge) }
-        item("fastest") {
-            DesktopGfVpnOverview(
-                GfVpnNodeSelector.canonicalSelection(nodes, settings.selection),
-                editingEnabled,
-                state != DesktopVpnController.State.STOPPED || feedback.operationPending,
-                runtimeSupported,
-                callbacks.onSelect,
-                callbacks.onOpenSplitTunnel,
-            )
-        }
-        item("connection") {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                GfVpnModeHint(GfVpnNodeSelector.canonicalSelection(nodes, settings.selection))
-                DesktopGfVpnConnectionControls(
-                    presentation = presentation.forSetup(setup != null, russian),
-                    state = state,
+        gfVpnOverviewItem(
+            GfVpnNodeSelector.canonicalSelection(nodes, settings.selection), editingEnabled,
+            state != DesktopVpnController.State.STOPPED || feedback.operationPending,
+            runtimeSupported, callbacks,
+        )
+        gfVpnConnectionItem(
+            GfVpnConnectionSection(
+                selection = GfVpnNodeSelector.canonicalSelection(nodes, settings.selection),
+                presentation = presentation.forSetup(setup != null, russian),
+                state = state,
+                availability = GfVpnConnectionAvailability(
                     connectEnabled = canConnect && (configured || setup != null && enabled),
-                    runtimeSupported = runtimeSupported,
                     disconnectEnabled = feedback.canCancelStart || !feedback.operationPending,
                     autoEnabled = autoEnabled,
                     autoToggleEnabled = editingEnabled && (runtimeSupported || autoEnabled),
-                    onConnect = setup ?: callbacks.onConnect,
-                    onDisconnect = callbacks.onDisconnect,
-                    onAutoEnabled = callbacks.onAutoEnabled,
-                )
-            }
-        }
+                    runtimeSupported = runtimeSupported,
+                ),
+            ),
+            callbacks, setup,
+        )
         if (!feedbackNearSources) gfVpnStatusItems(feedback.message, feedback.error)
         gfVpnServerItems(
             selection = GfVpnNodeSelector.canonicalSelection(nodes, settings.selection),
@@ -311,6 +302,59 @@ fun DesktopGfVpnSettingsScreen(
             actions.onLoadCyberportalPacks?.invoke()
         },
     )
+}
+
+private fun LazyListScope.gfVpnOverviewItem(
+    selection: String,
+    editingEnabled: Boolean,
+    operationPending: Boolean,
+    runtimeSupported: Boolean,
+    actions: DesktopGfVpnActions,
+) {
+    item("fastest") {
+        DesktopGfVpnOverview(
+            selection, editingEnabled, operationPending, runtimeSupported, actions.onSelect, actions.onOpenSplitTunnel,
+        )
+    }
+}
+
+private data class GfVpnConnectionSection(
+    val selection: String,
+    val presentation: DesktopGfVpnPresentation,
+    val state: DesktopVpnController.State,
+    val availability: GfVpnConnectionAvailability,
+)
+
+private data class GfVpnConnectionAvailability(
+    val connectEnabled: Boolean,
+    val disconnectEnabled: Boolean,
+    val autoEnabled: Boolean,
+    val autoToggleEnabled: Boolean,
+    val runtimeSupported: Boolean,
+)
+
+private fun LazyListScope.gfVpnConnectionItem(
+    section: GfVpnConnectionSection,
+    actions: DesktopGfVpnActions,
+    setup: (() -> Unit)?,
+) {
+    item("connection") {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            GfVpnModeHint(section.selection)
+            DesktopGfVpnConnectionControls(
+                presentation = section.presentation,
+                state = section.state,
+                connectEnabled = section.availability.connectEnabled,
+                runtimeSupported = section.availability.runtimeSupported,
+                disconnectEnabled = section.availability.disconnectEnabled,
+                autoEnabled = section.availability.autoEnabled,
+                autoToggleEnabled = section.availability.autoToggleEnabled,
+                onConnect = setup ?: actions.onConnect,
+                onDisconnect = actions.onDisconnect,
+                onAutoEnabled = actions.onAutoEnabled,
+            )
+        }
+    }
 }
 
 private fun DesktopGfVpnPresentation.forSetup(available: Boolean, russian: Boolean): DesktopGfVpnPresentation {
@@ -380,47 +424,6 @@ private fun LazyListScope.gfVpnSourceEditorItems(
             )
         }
     }
-}
-
-@Composable
-internal fun GfVpnCyberportalConsentDialog(
-    russian: Boolean,
-    loading: Boolean,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (russian) "Источник Cyberportal" else "Cyberportal source") },
-        text = {
-            Text(
-                if (russian) {
-                    "При загрузке каталога Cyberportal увидит ваш IP. Все сохранённые подписки и данные " +
-                        "с настроенного сервера обновятся при добавлении пакета. Эти источники тоже " +
-                        "увидят ваш IP. Выбранные серверы могут видеть трафик. Продолжайте, только " +
-                        "если доверяете им."
-                } else {
-                    "Cyberportal sees your IP when its catalogue is loaded. All saved subscriptions and " +
-                        "data from the configured server are also refreshed when you add a pack. Those " +
-                        "sources will see your IP too. Selected servers may see your traffic. Continue " +
-                        "only if you trust them."
-                },
-            )
-        },
-        confirmButton = {
-            TextButton(
-                enabled = !loading,
-                onClick = onConfirm,
-                modifier = Modifier.testTag("gfvpn-cyberportal-consent-confirm"),
-            ) { Text(if (russian) "Загрузить каталог" else "Load catalogue") }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.testTag("gfvpn-cyberportal-consent-cancel"),
-            ) { Text(if (russian) "Отмена" else "Cancel") }
-        },
-    )
 }
 
 @Composable
