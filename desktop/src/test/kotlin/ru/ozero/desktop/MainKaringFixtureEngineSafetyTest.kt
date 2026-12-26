@@ -166,6 +166,46 @@ internal class MainKaringFixtureEngineSafetyTest : MainDesktopActionFixture() {
         assertNull(state.policyRuntime.currentPolicySession)
     }
 
+    @ParameterizedTest(name = "gfVPN {0}: failed preparation restores Karing and permits another retry")
+    @ValueSource(booleans = [false, true])
+    fun `real gfVPN handover attempt restores the released owner after preparation fails`(automatic: Boolean) {
+        val (state, routes) = configure("GFVPN", AfterDisconnect.RELEASED)
+        val prompt = DesktopRouteConflictPrompt(
+            "GFVPN", karing.interfaceName, "karing", DesktopVpnHandoverManager.KARING, karing, 1,
+            remainingAutoPriority = listOf("GFVPN").takeIf { automatic },
+        )
+        repeat(2) { index ->
+            val result = state.retryDesktopHandover(prompt).get(5, TimeUnit.SECONDS)
+            assertTrue(result is DesktopEngineStartOutcome.Failed, "$automatic attempt $index: $result")
+            assertTrue((result as DesktopEngineStartOutcome.Failed).cleanupComplete)
+            awaitUi { !autoConnectPending && gfVpnStartOwner == null }
+            assertEquals(List((index + 1) * 2) { it % 2 != 0 }, routes.commands.toList())
+            assertEquals(setOf(karing), routes.snapshot())
+            assertNull(state.policyRuntime.currentPolicySession)
+            assertFalse(state.proxyConnectionSnapshot.operationPending)
+        }
+    }
+
+    @ParameterizedTest(name = "{0}: cancelled Auto handover restores Karing before retry")
+    @ValueSource(strings = ["GFVPN", "OPERA", "MASQUE"])
+    fun `automatic retry cancels after Karing release without starting a transport`(engine: String) {
+        val (state, routes) = configure(engine, AfterDisconnect.CANCELLED)
+        val prompt = DesktopRouteConflictPrompt(
+            engine, karing.interfaceName, "karing", DesktopVpnHandoverManager.KARING, karing, 1,
+            remainingAutoPriority = listOf(engine),
+        )
+        repeat(2) { index ->
+            assertEquals(
+                DesktopEngineStartOutcome.Cancelled,
+                state.retryDesktopHandover(prompt).get(5, TimeUnit.SECONDS),
+            )
+            awaitUi { !autoConnectPending && gfVpnStartOwner == null }
+            assertEquals(List((index + 1) * 2) { it % 2 != 0 }, routes.commands.toList())
+            assertEquals(setOf(karing), routes.snapshot())
+            assertNull(state.policyRuntime.currentPolicySession)
+        }
+    }
+
     @ParameterizedTest(name = "{0}: fixture owner remains or changes, no engine start")
     @ValueSource(
         strings = ["WARP", "FPTN", "URNETWORK", "SINGBOX", "BYEDPI", "OPERA", "MASQUE-H2", "MASQUE-H3", "GFVPN"],
