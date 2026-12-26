@@ -51,7 +51,7 @@ class DesktopEngineStartFeedbackTest {
             assertFalse(safe.contains('\n'))
             assertTrue(safe.startsWith("offline"))
         }
-        assertEquals(300, checkNotNull(engineStartError(null, IOException("x".repeat(500)), "fallback")).length)
+        assertEquals(300, checkNotNull(engineStartError(null, IOException("word ".repeat(100)), "fallback")).length)
     }
 
     @Test
