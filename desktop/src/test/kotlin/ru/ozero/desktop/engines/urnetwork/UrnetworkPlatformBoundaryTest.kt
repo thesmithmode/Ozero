@@ -148,6 +148,10 @@ class UrnetworkPlatformBoundaryTest {
             val home = root.resolve("System32/WindowsPowerShell/v1.0")
             assertEquals(home.resolve("powershell.exe").toString(), builder.command().first())
             assertTrue(builder.redirectErrorStream())
+            val encoded = builder.command().last()
+            val script = String(java.util.Base64.getDecoder().decode(encoded), Charsets.UTF_16LE)
+            assertTrue("\u0024ProgressPreference='SilentlyContinue'" in script)
+            assertTrue("\u0024ErrorActionPreference='Stop'" in script)
             val env = builder.environment()
             assertEquals(
                 setOf(

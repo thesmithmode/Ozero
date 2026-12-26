@@ -360,15 +360,23 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
             if (result.lineSequence().any { it.trim() == "ADDED" }) ownedAddresses += ip
         }
         originalMtu = listOf("IPv4", "IPv6").associateWith { family ->
-            val output = runCommand(
-                "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -ErrorAction Stop; " +
-                    adapterGuard +
-                    "(Get-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family -ErrorAction Stop).NlMtu",
-                commonEnvironment,
-            )
-            output.lineSequence().map(String::trim).filter(String::isNotEmpty).singleOrNull()
-                ?.toLongOrNull()?.takeIf { it in 1..0xffff_ffffL }
-                ?: throw IOException("Windows tunnel interface MTU snapshot is invalid")
+            val output = try {
+                runCommand(
+                    "\u0024ErrorActionPreference='Stop'; " +
+                        "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -ErrorAction Stop; " +
+                        adapterGuard +
+                        "\u0024matches=@(Get-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex " +
+                        "-AddressFamily $family -PolicyStore ActiveStore -ErrorAction Stop); " +
+                        "if (\u0024matches.Count -ne 1) { 'OZERO_MTU:$family:COUNT' } " +
+                        "elseif (\u0024null -eq \u0024matches[0].NlMtu) { 'OZERO_MTU:$family:MISSING' } " +
+                        "else { \u0024value=[uint32]\u0024matches[0].NlMtu; " +
+                        "'OZERO_MTU:$family:VALUE:' + \u0024value.ToString([Globalization.CultureInfo]::InvariantCulture) }",
+                    commonEnvironment,
+                )
+            } catch (_: IOException) {
+                throw IOException("Windows tunnel interface MTU snapshot is invalid ($family:QUERY_FAILED)")
+            }
+            parseWindowsTunnelMtuSnapshot(output, family)
         }
         listOf("IPv4", "IPv6").forEach { family ->
             runCommand(
@@ -411,9 +419,10 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
                     adapterGuard +
                     "Set-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family " +
                     "-NlMtuBytes \u0024env:OZERO_TUN_MTU -ErrorAction Stop | Out-Null; " +
-                    "\u0024actual=(Get-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family " +
-                    "-ErrorAction Stop).NlMtu; " +
-                    "if ([uint32]\u0024actual -ne [uint32]\u0024env:OZERO_TUN_MTU) { throw 'Original tunnel MTU was not restored' } }; 'OK'",
+                    "\u0024actual=@(Get-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family " +
+                    "-PolicyStore ActiveStore -ErrorAction Stop); " +
+                    "if (\u0024actual.Count -ne 1 -or \u0024null -eq \u0024actual[0].NlMtu) { throw 'Tunnel MTU restore snapshot invalid' }; " +
+                    "if ([uint32]\u0024actual[0].NlMtu -ne [uint32]\u0024env:OZERO_TUN_MTU) { throw 'Original tunnel MTU was not restored' } }; 'OK'",
                 environment + ("OZERO_TUN_MTU" to mtu.toString()),
             )
             originalMtu = originalMtu - family
@@ -433,7 +442,8 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
         val root = systemRoot ?: throw IOException("Windows system directory is unavailable")
         val executable = Path.of(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
         val encoded = java.util.Base64.getEncoder().encodeToString(
-            ("\u0024env:PSModulePath = \u0024env:OZERO_TRUSTED_PS_MODULE_PATH\r\n" + script)
+            ("\u0024ProgressPreference='SilentlyContinue'; \u0024ErrorActionPreference='Stop'; " +
+                "\u0024env:PSModulePath = \u0024env:OZERO_TRUSTED_PS_MODULE_PATH\r\n" + script)
                 .toByteArray(Charsets.UTF_16LE),
         )
         val builder = ProcessBuilder(
@@ -480,6 +490,24 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
     private companion object {
         const val MAX_COMMAND_OUTPUT_BYTES = 4096
     }
+}
+
+internal fun parseWindowsTunnelMtuSnapshot(output: String, family: String): Long {
+    require(family == "IPv4" || family == "IPv6")
+    val prefix = "OZERO_MTU:$family:"
+    val matches = output.lineSequence().map(String::trim).filter { it.startsWith(prefix) }.toList()
+    val code = when {
+        matches.isEmpty() -> "MISSING_MARKER"
+        matches.size != 1 -> "MULTIPLE_MARKERS"
+        matches.single() == "${prefix}COUNT" -> "INTERFACE_COUNT"
+        matches.single() == "${prefix}MISSING" -> "MISSING_PROPERTY"
+        else -> null
+    }
+    if (code != null) throw IOException("Windows tunnel interface MTU snapshot is invalid ($family:$code)")
+    val text = matches.single().removePrefix(prefix)
+    val value = if (text.startsWith("VALUE:")) text.removePrefix("VALUE:") else ""
+    return value.takeIf { it.matches(Regex("[0-9]{1,10}")) }?.toLongOrNull()?.takeIf { it in 1..0xffff_ffffL }
+        ?: throw IOException("Windows tunnel interface MTU snapshot is invalid ($family:VALUE)")
 }
 
 internal class UrnetworkTunnelFactory(
