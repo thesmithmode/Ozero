@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
@@ -26,6 +27,7 @@ import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopSessionStatus
+import ru.ozero.desktop.settings.DesktopSingboxProfileStore
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 
@@ -58,27 +60,33 @@ internal class MainRecoveryStorageTest : MainOrchestrationFixture() {
         val id = "00000000-0000-4000-8000-000000000000"
         val link = "vless://$id@$address:443?encryption=none&security=tls&sni=$address#Offline"
         app(SettingsDestination.Singbox) {
-            onNode(hasSetTextAction() and hasText("Ссылки серверов")).performTextReplacement(link)
+            locateSingbox(hasSetTextAction() and hasText("Ссылки серверов")).performTextReplacement(link)
             settle()
-            click("Разобрать ссылки")
-            click("Выбрать")
+            click(singboxText("Разобрать ссылки"))
+            click(singboxText("Выбрать"))
             blockWrites(DesktopPaths.current.preferences()) {
-                click("Сохранить выбранный профиль")
-                onNodeWithText("Не удалось сохранить выбор профиля в настройках ПК.").assertExists()
+                click(singboxText("Сохранить выбранный профиль"))
+                singboxText("Не удалось сохранить выбор профиля в настройках ПК.").assertExists()
             }
             assertEquals(before, store.load())
-            onNodeWithText("Импортированный профиль").assertExists()
-            click("Сохранить выбранный профиль")
-            onNodeWithText("Выбор сохранён").assertIsNotEnabled()
+            singboxText("Сохранить выбранный профиль").assertIsEnabled()
+            click(singboxText("Сохранить выбранный профиль"))
+            singboxText("Выбор сохранён").assertIsNotEnabled()
             val selected = checkNotNull(store.load().selectedServerId)
             assertTrue(selected.matches(Regex("sb-[a-f0-9]{48}")))
+            val savedProfile = checkNotNull(DesktopSingboxProfileStore().load())
+            assertTrue(address in savedProfile.sourceJson)
+            assertEquals(savedProfile.desktopSelectionId(), selected)
             assertEquals(before.copy(lastEngineId = "singbox", selectedServerId = selected), store.load())
             val contents = Files.readString(DesktopPaths.current.preferences())
             assertFalse(address in contents || id in contents)
         }
         app(SettingsDestination.Singbox) {
-            onNodeWithText("Импортированный профиль").assertExists()
-            onNodeWithText("Выбор сохранён").assertIsNotEnabled()
+            singboxText("Экспортировать JSON-профиль").assertIsEnabled()
+            val savedProfile = checkNotNull(DesktopSingboxProfileStore().load())
+            assertTrue(address in savedProfile.sourceJson)
+            assertEquals(savedProfile.desktopSelectionId(), store.load().selectedServerId)
+            singboxText("Выбор сохранён").assertIsNotEnabled()
         }
     }
 

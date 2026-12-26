@@ -3,6 +3,8 @@ package ru.ozero.desktop
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import java.io.File
 import java.nio.file.Files
@@ -531,19 +533,23 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
         val warp = DesktopUserPreferences(lastEngineId = "warp", selectedServerId = "warp-profile-selected")
         DesktopPreferencesStore().save(warp)
         content(SettingsDestination.Singbox) { state ->
-            awaitMessage("Импортированный профиль")
+            scrollLazy("profile")
+            awaitMessage("Сохранить выбранный профиль")
+            singboxText("Сохранить выбранный профиль").assertIsEnabled()
             assertNull(state.profile)
             assertEquals(warp, state.userPreferences)
             blockWrites(DesktopPaths.current.preferences()) {
-                click("Сохранить выбранный профиль")
-                awaitMessage("Не удалось сохранить выбор профиля в настройках ПК.")
+                click(singboxText("Сохранить выбранный профиль"))
+                singboxText("Не удалось сохранить выбор профиля в настройках ПК.").assertIsDisplayed()
                 assertNull(state.profile)
                 assertEquals(warp, state.userPreferences)
             }
             assertEquals(json, DesktopSingboxProfileStore().load()?.sourceJson)
-            click("Сохранить выбранный профиль")
+            click(singboxText("Сохранить выбранный профиль"))
             assertEquals(json, state.profile?.sourceJson)
+            assertEquals(saved.desktopSelectionId(), state.userPreferences.selectedServerId)
             assertEquals("singbox", state.userPreferences.lastEngineId)
+            singboxText("Выбор сохранён").assertIsNotEnabled()
         }
         DesktopAppTestFixture(home).use { fixture -> assertEquals(json, fixture.contentState().profile?.sourceJson) }
     }
@@ -582,7 +588,9 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
         DesktopPreferencesStore().save(preferences)
         app(SettingsDestination.Singbox) { fixture ->
             val state = fixture.contentState()
-            assertTrue(onAllNodesWithText("Импортированный профиль").fetchSemanticsNodes().isEmpty())
+            scrollLazy("subscription:${group.id}")
+            singboxText(group.name).assertIsDisplayed()
+            assertEquals(preferences, state.userPreferences)
             assertNull(state.profile)
             state.saveSavedSingboxPreview(local)
             assertNull(state.profile)

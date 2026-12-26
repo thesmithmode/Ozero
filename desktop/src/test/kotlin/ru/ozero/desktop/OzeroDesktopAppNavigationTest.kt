@@ -39,6 +39,7 @@ import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopSingboxProfileStore
 import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
@@ -435,21 +436,24 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             clickDock("Настройки")
             clickText("Sing-box")
             val shareLinks = onNode(hasSetTextAction() and hasText("Ссылки серверов"))
+            scrollTo(singboxScroll, shareLinks)
             shareLinks.performTextReplacement("not a supported link")
+            scrollTo(singboxScroll, onNodeWithText("Разобрать ссылки"))
             clickText("Разобрать ссылки")
             val invalidLinkError = onNodeWithText("Не найдены поддерживаемые серверы.")
             scrollTo(singboxScroll, invalidLinkError)
             invalidLinkError.assertIsDisplayed()
 
-            scrollToStart(singboxScroll)
+            scrollTo(singboxScroll, shareLinks)
             shareLinks.performTextReplacement("trojan://p@trojan.example:443#Trojan")
+            scrollTo(singboxScroll, onNodeWithText("Разобрать ссылки"))
             clickText("Разобрать ссылки")
             val importedProfile = onNodeWithText("Trojan")
             scrollTo(singboxScroll, importedProfile)
             importedProfile.assertIsDisplayed()
             clickText("Выбрать")
             scrollTo(singboxScroll, onNodeWithText("Сохранить выбранный профиль"))
-            onNodeWithText("Импортированный профиль").assertIsDisplayed()
+            onNodeWithText("Сохранить выбранный профиль").assertIsEnabled().assertIsDisplayed()
             clickText("Сохранить выбранный профиль")
             settle()
         }
@@ -459,11 +463,20 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
         assertTrue(savedPreferences.selectedServerId.orEmpty().startsWith("sb-"))
         assertTrue(savedPreferences.selectedServerId.orEmpty().length > "sb-".length)
         assertTrue("trojan.example" !in savedPreferences.selectedServerId.orEmpty())
+        val savedProfile = checkNotNull(DesktopSingboxProfileStore().load())
+        assertTrue("trojan.example" in savedProfile.sourceJson)
+        assertEquals(savedProfile.desktopSelectionId(), savedPreferences.selectedServerId)
 
-        withApp {
+        val reopenedScroll = LazyListState()
+        withApp(singboxSettingsScrollState = reopenedScroll) {
             clickDock("Настройки")
             clickText("Sing-box")
-            onNodeWithText("Импортированный профиль").assertIsDisplayed()
+            val savedSelection = onNodeWithText("Выбор сохранён")
+            scrollTo(reopenedScroll, savedSelection)
+            savedSelection.assertIsDisplayed().assertIsNotEnabled()
+            val export = onNodeWithText("Экспортировать JSON-профиль")
+            scrollTo(reopenedScroll, export)
+            export.assertIsEnabled().assertIsDisplayed()
         }
     }
 
