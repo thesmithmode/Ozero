@@ -2,6 +2,8 @@ package ru.ozero.desktop
 
 import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -17,14 +19,26 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.gfvpn.GfVpnCyberportalPack
+import ru.ozero.desktop.engines.gfvpn.GfVpnSubscriptionSource
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Catalog
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopGfVpnController
 import ru.ozero.desktop.settings.DesktopGfVpnSettingsStore
 
 internal class DesktopHomeGfVpnQuickStartTest : MainDesktopActionFixture() {
+    private val subscriptionEntered = CountDownLatch(1)
+    private val releaseSubscription = CountDownLatch(1)
+
     override fun createGfVpnController(store: DesktopGfVpnSettingsStore) = DesktopGfVpnController(
         store = store,
+        catalog = GfVpnV2Catalog(
+            GfVpnSubscriptionSource { _, _ ->
+                subscriptionEntered.countDown()
+                releaseSubscription.await()
+                throw IOException("offline subscription fixture")
+            },
+        ),
         runtime = {
             GfVpnV2Runtime(
                 resourceOpener = { ByteArrayInputStream(byteArrayOf(1)) },
@@ -62,6 +76,34 @@ internal class DesktopHomeGfVpnQuickStartTest : MainDesktopActionFixture() {
             assertEquals(1, starts)
             assertFalse(desktop.gfVpnBusy)
             assertFalse(desktop.gfVpnPublicPacksLoading)
+        }
+    }
+
+    @Test
+    fun `home quick start uses the coordinator and permits cancellation during subscription loading`() {
+        try {
+            runBlocking {
+                withContext(Dispatchers.Main) {
+                    selectGfVpn()
+                    desktop.homeDismissedFailure = true
+                    desktop.quickStartGfVpnFromHome(DesktopHomeAccess.Standard, fetch = { packs })
+                    assertFalse(desktop.homeDismissedFailure)
+                    assertTrue(desktop.autoConnectPending)
+                    assertTrue(desktop.homeShowsCancel(DesktopHomeAccess.Standard))
+                }
+            }
+            assertTrue(subscriptionEntered.await(5, TimeUnit.SECONDS))
+            runBlocking {
+                withContext(Dispatchers.Main) { assertTrue(desktop.autoConnectCoordinator.cancel()) }
+            }
+            releaseSubscription.countDown()
+            awaitUi { !autoConnectPending && gfVpnStartOwner == null }
+            assertTrue(desktop.homeCancelledAttempt)
+            assertFalse(desktop.gfVpnBusy)
+            assertEquals(3, desktop.gfVpnSettings.subscriptionUrls.size)
+            assertEquals(null, desktop.policyRuntime.currentPolicySession)
+        } finally {
+            releaseSubscription.countDown()
         }
     }
 
