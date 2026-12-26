@@ -162,11 +162,13 @@ internal fun stopCancelledLaunch(process: Process, nanoTime: () -> Long = System
             destroyFailure = failure
         }
         if (!interrupted && destroyFailure == null) {
-            try {
-                if (process.waitFor(STOP_GRACE_MILLIS, TimeUnit.MILLISECONDS)) return
+            val stopped = try {
+                process.waitFor(STOP_GRACE_MILLIS, TimeUnit.MILLISECONDS)
             } catch (_: InterruptedException) {
                 interrupted = true
+                false
             }
+            if (stopped) return
         }
         forceCancelledLaunchStop(process, destroyFailure, nanoTime)
         if (process.isAlive) {

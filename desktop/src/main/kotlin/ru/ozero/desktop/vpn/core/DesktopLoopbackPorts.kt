@@ -49,17 +49,26 @@ internal object DesktopLoopbackPorts {
             }
             try {
                 return start(port)
+            } catch (interrupted: InterruptedException) {
+                throw interrupted
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (failure: Exception) {
-                if (failure is InterruptedException || failure is CancellationException ||
-                    attempt >= attempts || Thread.currentThread().isInterrupted
-                ) {
-                    throw failure
-                }
-                if (!isTaken(port) || Thread.currentThread().isInterrupted) throw failure
+                requireRetryablePortCollision(failure, attempt < attempts, port, isTaken)
             } finally {
                 startingPorts.remove(port)
             }
             attempt++
         }
+    }
+
+    private fun requireRetryablePortCollision(
+        failure: Exception,
+        attemptsLeft: Boolean,
+        port: Int,
+        isTaken: (Int) -> Boolean,
+    ) {
+        if (!attemptsLeft || Thread.currentThread().isInterrupted) throw failure
+        if (!isTaken(port) || Thread.currentThread().isInterrupted) throw failure
     }
 }
