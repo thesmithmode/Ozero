@@ -245,8 +245,12 @@ internal fun SingboxProfileSettingsScreen(
                         onSaveSelection = onSaveSelection,
                         canSave = canImport,
                     )
-                } else if (!selection.automaticSelected) {
-                    val message = if (savedProfileId != null) {
+                } else if (!selection.automaticSelected &&
+                    subscriptionState.subscriptions.none { group ->
+                        group.profiles.any { it.id == selection.selectedSubscriptionProfileId }
+                    }
+                ) {
+                    val message = if (savedProfileId != null || selection.selectedSubscriptionProfileId != null) {
                         "Ранее выбранный профиль sing-box недоступен. Импортируйте JSON или выберите сервер подписки."
                     } else {
                         desktopString("desktop_tun_input_requirement")
