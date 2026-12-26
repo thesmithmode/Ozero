@@ -87,9 +87,31 @@ class LinuxPolicyProbeTest(unittest.TestCase):
         self.assertEqual(exited.exception.code, 0)
         data = json.loads(output.getvalue())
         self.assertEqual(data.pop("status"), status)
+        self.reason = data.pop("reason", None)
         if status not in ("ok", "nft-ok"):
+            self.assertIn(self.reason, (None, "dns", "tls", "http", "network", "timeout", "mixed", "checker", "checker_ca"))
             self.assertEqual(data, {})
         return data
+
+    def test_failure_categories_are_bounded_and_do_not_change_probe_status(self):
+        self.lookup.side_effect = socket.gaierror(socket.EAI_AGAIN, "private.example")
+        self.probe("unavailable")
+        self.assertEqual(self.reason, "dns")
+        self.lookup.side_effect = None
+        self.context.wrap_socket.side_effect = ssl.SSLCertVerificationError("private certificate")
+        self.probe("unavailable")
+        self.assertEqual(self.reason, "tls")
+        self.context.wrap_socket.side_effect = None
+        self.stream.makefile.return_value = response(b"private response", status=503)
+        self.probe("unavailable")
+        self.assertEqual(self.reason, "http")
+        self.raw.connect.side_effect = TimeoutError("private destination")
+        self.probe("endpoints")
+        self.assertEqual(self.reason, "timeout")
+        self.raw.connect.side_effect = None
+        self.context.cert_store_stats.return_value = {"x509_ca": 0}
+        self.probe("unavailable")
+        self.assertEqual(self.reason, "checker_ca")
 
     def test_https_is_bound_before_connect_and_uses_only_validated_metadata(self):
         self.resolv = "nameserver 127.0.0.54\n"

@@ -13,12 +13,13 @@ import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 /** Called by the local connection monitor. Traffic probes require changed evidence or a network event. */
 internal fun DesktopAppState.scheduleDesktopPolicyRecheck() {
     val probe = policyProbe ?: return
-    policyRuntime.schedulePolicyRecheck(probe, coroutineScope)
+    policyRuntime.schedulePolicyRecheck(probe, coroutineScope, onResult = { recordLinuxProbeReason(it) })
 }
 
 internal fun DesktopPolicyRuntime.schedulePolicyRecheck(
     probe: DesktopPolicyProbe,
     scope: CoroutineScope,
+    onResult: (LinuxPolicyProbeResult) -> Unit = {},
     physicalNetwork: () -> List<String>? = { DesktopPhysicalNetworkFingerprint.currentForPolicy() },
 ): Job? {
     val session = currentPolicySession ?: return null
@@ -46,6 +47,7 @@ internal fun DesktopPolicyRuntime.schedulePolicyRecheck(
         }
         currentCoroutineContext().ensureActive()
         completeRecheck(session, task, result)
+        if (currentPolicySession === session) onResult(result)
     }
     if (!recheck(session, task)) {
         task.cancel()

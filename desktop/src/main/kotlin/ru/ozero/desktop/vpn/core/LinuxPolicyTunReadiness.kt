@@ -27,7 +27,20 @@ internal sealed interface LinuxPolicyProbeResult {
         override fun toString(): String = "Verified"
     }
 
-    data class Failed(val message: String) : LinuxPolicyProbeResult
+    data class Failed(val message: String, val reason: Reason? = null) : LinuxPolicyProbeResult
+
+    enum class Reason(val code: String) {
+        DNS("dns"),
+        TLS("tls"),
+        HTTP("http"),
+        NETWORK("network"),
+        TIMEOUT("timeout"),
+        MIXED("mixed"),
+        CHECKER("checker"),
+        CHECKER_CA("checker_ca"),
+        PROCESS_TIMEOUT("process_timeout"),
+        ROUTE("route"),
+    }
     enum class UnavailableKind {
         CHECKER_UNAVAILABLE,
         TUNNEL_TRAFFIC_CONFIRMED,
@@ -38,6 +51,7 @@ internal sealed interface LinuxPolicyProbeResult {
     data class Unavailable(
         val message: String,
         val kind: UnavailableKind = UnavailableKind.CHECKER_UNAVAILABLE,
+        val reason: Reason? = null,
     ) : LinuxPolicyProbeResult
 }
 
@@ -69,7 +83,7 @@ internal class LinuxPolicyTunReadiness(
             }
             return LinuxPolicyProbeResult.Unavailable(reason, kind)
         }
-        val program = probeProgram() ?: return unavailable()
+        val program = probeProgram() ?: return unavailable(LinuxPolicyProbeResult.Reason.CHECKER)
         return withTimeoutOrNull(timeoutMillis) {
             runInterruptible(Dispatchers.IO) {
                 try {
@@ -83,23 +97,26 @@ internal class LinuxPolicyTunReadiness(
                     ) + listOfNotNull(receipt?.argument) + endpoints
                     execute(command, receipt, dnsServerAddress)
                 } catch (_: IOException) {
-                    unavailable()
+                    unavailable(LinuxPolicyProbeResult.Reason.CHECKER)
                 } catch (_: SecurityException) {
-                    unavailable()
+                    unavailable(LinuxPolicyProbeResult.Reason.CHECKER)
                 } catch (_: JSONException) {
-                    unavailable()
+                    unavailable(LinuxPolicyProbeResult.Reason.CHECKER)
                 }
             }
-        } ?: unavailable()
+        } ?: unavailable(LinuxPolicyProbeResult.Reason.PROCESS_TIMEOUT)
     }
 
     private fun execute(command: List<String>, receipt: DnsReceipt?, resolver: String): LinuxPolicyProbeResult {
         val process = launch(command)
         try {
             process.outputStream.close()
-            if (!process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS) || process.exitValue() != 0) return unavailable()
+            if (!process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS)) {
+                return unavailable(LinuxPolicyProbeResult.Reason.PROCESS_TIMEOUT)
+            }
+            if (process.exitValue() != 0) return unavailable(LinuxPolicyProbeResult.Reason.CHECKER)
             val bytes = process.inputStream.readNBytes(MAX_BYTES + 1)
-            if (bytes.size > MAX_BYTES) return unavailable()
+            if (bytes.size > MAX_BYTES) return unavailable(LinuxPolicyProbeResult.Reason.CHECKER)
             val response = JSONObject(bytes.toString(Charsets.UTF_8))
             return when (response.getString("status")) {
                 "ok" -> verified(response)
@@ -111,14 +128,19 @@ internal class LinuxPolicyTunReadiness(
                         unverifiedDns()
                     }
                 }
-                "route" -> LinuxPolicyProbeResult.Failed("Системный маршрут не проходит через туннель Ozero.")
-                "dns" -> LinuxPolicyProbeResult.Failed("Системный DNS не работает через туннель Ozero.")
+                "route" -> LinuxPolicyProbeResult.Failed(
+                    "Системный маршрут не проходит через туннель Ozero.", LinuxPolicyProbeResult.Reason.ROUTE,
+                )
+                "dns" -> LinuxPolicyProbeResult.Failed(
+                    "Системный DNS не работает через туннель Ozero.", LinuxPolicyProbeResult.Reason.DNS,
+                )
                 "egress" -> unverifiedDns()
                 "endpoints" -> LinuxPolicyProbeResult.Unavailable(
                     "Проверочные HTTPS-серверы недоступны через этот движок.",
                     LinuxPolicyProbeResult.UnavailableKind.PROBE_ENDPOINTS_UNREACHABLE,
+                    probeReason(response),
                 )
-                else -> unavailable()
+                else -> unavailable(probeReason(response))
             }
         } finally {
             if (process.isAlive) process.destroyForcibly()
@@ -127,8 +149,14 @@ internal class LinuxPolicyTunReadiness(
         }
     }
 
-    private fun unavailable() =
-        LinuxPolicyProbeResult.Unavailable("Не удалось подтвердить доступ в интернет через туннель.")
+    private fun unavailable(reason: LinuxPolicyProbeResult.Reason) = LinuxPolicyProbeResult.Unavailable(
+        "Не удалось подтвердить доступ в интернет через туннель.", reason = reason,
+    )
+
+    private fun probeReason(response: JSONObject): LinuxPolicyProbeResult.Reason =
+        LinuxPolicyProbeResult.Reason.entries.firstOrNull {
+            it.code == response.optString("reason") && it !in KOTLIN_ONLY_REASONS
+        } ?: LinuxPolicyProbeResult.Reason.CHECKER
 
     private fun verified(response: JSONObject) = LinuxPolicyProbeResult.Verified(
         DesktopIpInfo(
@@ -142,6 +170,7 @@ internal class LinuxPolicyTunReadiness(
     private fun unverifiedDns() = LinuxPolicyProbeResult.Unavailable(
         "Трафик через туннель подтверждён. Системный DNS не удалось проверить.",
         LinuxPolicyProbeResult.UnavailableKind.TUNNEL_TRAFFIC_CONFIRMED,
+        LinuxPolicyProbeResult.Reason.DNS,
     )
 
     private fun dnsReceipt(resolver: String): DnsReceipt? {
@@ -179,6 +208,9 @@ internal class LinuxPolicyTunReadiness(
     private companion object {
         val HOSTS = listOf("ipapi.co", "ifconfig.co", "www.cloudflare.com", "api.ipify.org")
         const val MAX_BYTES = 4096
+        val KOTLIN_ONLY_REASONS = setOf(
+            LinuxPolicyProbeResult.Reason.PROCESS_TIMEOUT, LinuxPolicyProbeResult.Reason.ROUTE,
+        )
     }
 }
 

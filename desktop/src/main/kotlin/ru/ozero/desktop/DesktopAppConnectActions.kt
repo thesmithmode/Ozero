@@ -481,7 +481,10 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                         probe = policyProbe,
                         // A manual handover must not strand the user after Karing was confirmed gone.
                         retryEndpointFailures = autoPriority != null || (linuxRouteHandover && karingReleased),
-                        onProbeResult = { verificationResult = it },
+                        onProbeResult = {
+                            verificationResult = it
+                            recordLinuxProbeReason(it)
+                        },
                         advance = { session, result ->
                             if (engineId == DesktopEngineOption.WARP.name && expectedPolicyEngineId == null) {
                                 val snapshot = warpConnection.snapshot()

@@ -38,8 +38,31 @@ class LinuxPolicyTunReadinessTest {
     fun `child wait timeout discards even valid output and kills the outstanding process`() = runBlocking {
         val process = ProbeProcess("""{"status":"ok","ip":"1.1.1.1"}""", blocked = true, timedOut = true)
         val probe = LinuxPolicyTunReadiness(launch = { process })
-        assertTrue(probe.verify(policy, "warp") is LinuxPolicyProbeResult.Unavailable)
+        val result = probe.verify(policy, "warp") as LinuxPolicyProbeResult.Unavailable
+        assertEquals(LinuxPolicyProbeResult.Reason.PROCESS_TIMEOUT, result.reason)
         assertTrue(process.destroyed)
+    }
+
+    @Test
+    fun `probe reason is restricted to known diagnostic categories`() = runBlocking {
+        val expected = mapOf(
+            "dns" to LinuxPolicyProbeResult.Reason.DNS,
+            "tls" to LinuxPolicyProbeResult.Reason.TLS,
+            "http" to LinuxPolicyProbeResult.Reason.HTTP,
+            "network" to LinuxPolicyProbeResult.Reason.NETWORK,
+            "timeout" to LinuxPolicyProbeResult.Reason.TIMEOUT,
+            "checker_ca" to LinuxPolicyProbeResult.Reason.CHECKER_CA,
+            "mixed" to LinuxPolicyProbeResult.Reason.MIXED,
+            "https://private.example/key" to LinuxPolicyProbeResult.Reason.CHECKER,
+            "process_timeout" to LinuxPolicyProbeResult.Reason.CHECKER,
+        )
+        for ((wire, reason) in expected) {
+            val output = JSONObject().put("status", "unavailable").put("reason", wire).toString()
+            val probe = LinuxPolicyTunReadiness(launch = { ProbeProcess(output) })
+            val result = probe.verify(policy, "warp") as LinuxPolicyProbeResult.Unavailable
+            assertEquals(reason, result.reason)
+            assertFalse(result.toString().contains("private.example"))
+        }
     }
 
     @Test

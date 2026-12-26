@@ -13,6 +13,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession
 import ru.ozero.desktop.engines.singbox.REALITY_VERIFICATION_FAILURE
+import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
@@ -57,6 +58,20 @@ internal fun desktopPolicyProbeFor(
         }
     }
     else -> null
+}
+
+/** Log only a fixed category; probe output and physical addresses are never included. */
+internal fun DesktopAppState.recordLinuxProbeReason(result: LinuxPolicyProbeResult?) {
+    val reason = when (result) {
+        is LinuxPolicyProbeResult.Failed -> result.reason
+        is LinuxPolicyProbeResult.Unavailable -> result.reason
+        is LinuxPolicyProbeResult.Verified, null -> null
+    } ?: return
+    try {
+        recordDesktopEvent(DesktopLogStore.Level.WARN, "PolicyProbe", "linux_probe reason=${reason.code}")
+    } catch (_: Exception) {
+        // Diagnostics must not change probe or cleanup outcomes.
+    }
 }
 
 private suspend fun DesktopPolicyRuntime.probeSession(

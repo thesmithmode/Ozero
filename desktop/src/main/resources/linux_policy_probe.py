@@ -227,11 +227,15 @@ def request(host, address, context):
 
 def probe():
     owner = identity()
-    context = ssl.create_default_context()
-    if not context.cert_store_stats()["x509_ca"]:
-        finish("unavailable")
+    try:
+        context = ssl.create_default_context()
+        if not context.cert_store_stats()["x509_ca"]:
+            finish("unavailable", reason="checker_ca")
+    except OSError:
+        finish("unavailable", reason="checker_ca")
     request_attempts = 0
     network_failures = 0
+    reasons = set()
     for host in probe_hosts:
         if host not in paths:
             finish("unavailable")
@@ -253,11 +257,13 @@ def probe():
                     static_verified = False
                 addresses = answers[0] if static_verified else scoped_dns_a(host)
         except PermissionError:
-            finish("unavailable")
+            finish("unavailable", reason="checker")
         except (OSError, ValueError):
+            reasons.add("dns")
             continue
         network = ipaddress.ip_network(fake_range)
         if not addresses or any(ipaddress.ip_address(ip) not in network for ip in addresses):
+            reasons.add("dns")
             continue
         route(addresses[0])
         if identity() != owner:
@@ -266,17 +272,23 @@ def probe():
         try:
             info = request(host, addresses[0], context)
         except PermissionError:
-            finish("unavailable")
+            finish("unavailable", reason="checker")
         except ssl.SSLError:
+            reasons.add("tls")
             continue
-        except (ConnectionError, TimeoutError):
+        except (ConnectionError, TimeoutError) as failure:
             network_failures += 1
+            reasons.add("timeout" if isinstance(failure, TimeoutError) else "network")
             continue
         except OSError as failure:
             if failure.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ECONNRESET, errno.ECONNREFUSED):
                 network_failures += 1
+                reasons.add("network")
+            else:
+                reasons.add("checker")
             continue
         except (http.client.HTTPException, ValueError, TypeError, KeyError):
+            reasons.add("http")
             continue
         if info:
             route(addresses[0])
@@ -293,15 +305,16 @@ def probe():
                 except (OSError, ValueError):
                     pass
             finish("egress")  # protected traffic proven; system resolver still unverified
+        reasons.add("http")
     # DNS skips, TLS/HTTP errors, and duplicate names are inconclusive: do not
     # turn them into evidence that every independent HTTPS endpoint is unreachable.
     if (network_failures >= 2 and request_attempts == network_failures == len(probe_hosts)
             and len(set(probe_hosts)) == len(probe_hosts)):
-        finish("endpoints")
-    finish("unavailable")
+        finish("endpoints", reason=next(iter(reasons)) if len(reasons) == 1 else "mixed")
+    finish("unavailable", reason=next(iter(reasons)) if len(reasons) == 1 else "mixed" if reasons else "checker")
 
 
 try:
     probe()
 except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, IndexError, AttributeError):
-    finish("unavailable")
+    finish("unavailable", reason="checker")

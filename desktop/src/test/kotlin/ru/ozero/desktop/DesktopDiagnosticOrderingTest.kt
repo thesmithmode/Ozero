@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DesktopLogStore
+import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 
 internal class DesktopDiagnosticOrderingTest : MainDesktopActionFixture() {
     @Test
@@ -41,6 +42,23 @@ internal class DesktopDiagnosticOrderingTest : MainDesktopActionFixture() {
             coroutineScope.coroutineContext.job.children.toList().joinAll()
             assertEquals(2, reads.get())
             assertTrue(desktopLogEntries.any { it.contains("visible-event") })
+        }
+    }
+
+    @Test
+    fun `probe diagnostic records only its allowlisted category`() = runBlocking {
+        with(desktop) {
+            withContext(Dispatchers.Main) {
+                recordLinuxProbeReason(
+                    LinuxPolicyProbeResult.Unavailable(
+                        "private.example 192.0.2.5 secret", reason = LinuxPolicyProbeResult.Reason.TLS,
+                    ),
+                )
+            }
+            coroutineScope.coroutineContext.job.children.toList().joinAll()
+            val stored = desktopLogStore.readRecent().joinToString("\n")
+            assertTrue("linux_probe reason=tls" in stored)
+            assertTrue("private.example" !in stored && "192.0.2.5" !in stored && "secret" !in stored)
         }
     }
 
