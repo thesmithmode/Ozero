@@ -55,6 +55,7 @@ internal class MainProfileFileImportTest : MainOrchestrationFixture() {
         val initial = DesktopUserPreferences(lastEngineId = "singbox", selectedServerId = "sb-${selected.id}")
         prefs.save(initial)
         app(SettingsDestination.Singbox) { fixture ->
+            scrollLazy("profile")
             val invalid = home.resolve("invalid.json").toFile()
             fixture.singboxProfileFile = invalid
             click("Выбрать другой JSON-профиль")

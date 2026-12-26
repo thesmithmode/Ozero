@@ -171,6 +171,9 @@ internal fun SingboxProfileSettingsScreen(
     val editor = remember { SubscriptionEditor() }
     val shareEditor = remember { ShareLinkEditor() }
     val expandedSubscriptions = remember { mutableStateMapOf<String, Boolean>() }
+    val importInputs = SingboxImportInputs(profile, profileId, savedProfileId, importError, preferencesError)
+    val importActions = SingboxImportActions(onImport, onSaveSelection, onSelectImportedProfile)
+    val importFirst = subscriptionState.subscriptions.isEmpty()
 
     LaunchedEffect(subscriptionState.subscriptionError) {
         if (subscriptionState.subscriptionError != null) scrollState.requestScrollToItem(0)
@@ -189,8 +192,6 @@ internal fun SingboxProfileSettingsScreen(
                 subscriptionState.tunStatusKey?.let { key ->
                     Text("TUN · ${desktopString(key)}", style = MaterialTheme.typography.bodyMedium)
                 }
-                importError?.let { ProfileMessageCard(it) }
-                preferencesError?.let { ProfileMessageCard(it) }
             }
         }
         item("chain") {
@@ -209,6 +210,9 @@ internal fun SingboxProfileSettingsScreen(
                 }
             }
         }
+        if (importFirst) {
+            singboxImportItem(importInputs, subscriptionState, selection, shareEditor, canImport, importActions)
+        }
         subscriptionItems(
             editor = editor,
             state = subscriptionState,
@@ -221,17 +225,12 @@ internal fun SingboxProfileSettingsScreen(
                 val beforeEditor = subscriptionState.subscriptions.sumOf { group ->
                     1 + if (expandedSubscriptions[group.id] ?: true) group.profiles.size else 0
                 }
-                scrollState.requestScrollToItem(3 + beforeEditor)
+                scrollState.requestScrollToItem(3 + beforeEditor + if (importFirst) 1 else 0)
             },
         )
-        singboxImportItem(
-            SingboxImportInputs(profile, profileId, savedProfileId),
-            subscriptionState,
-            selection,
-            shareEditor,
-            canImport,
-            SingboxImportActions(onImport, onSaveSelection, onSelectImportedProfile),
-        )
+        if (!importFirst) {
+            singboxImportItem(importInputs, subscriptionState, selection, shareEditor, canImport, importActions)
+        }
     }
     SubscriptionDialogs(editor, subscriptionState.subscriptions, access.canEditSubscriptions, subscriptionActions)
 }
@@ -240,6 +239,8 @@ private data class SingboxImportInputs(
     val profile: SingboxDesktopProfile?,
     val profileId: String?,
     val savedProfileId: String?,
+    val importError: String?,
+    val preferencesError: String?,
 )
 
 private data class SingboxImportActions(
@@ -256,7 +257,7 @@ private fun LazyListScope.singboxImportItem(
     canImport: Boolean,
     actions: SingboxImportActions,
 ) {
-    val (profile, profileId, savedProfileId) = inputs
+    val (profile, profileId, savedProfileId, importError, preferencesError) = inputs
     val (onImport, onSaveSelection, onSelectImportedProfile) = actions
     item("profile") {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -293,6 +294,8 @@ private fun LazyListScope.singboxImportItem(
                 onSelectProfile = onSelectImportedProfile,
             )
 
+            importError?.let { ProfileMessageCard(it) }
+            preferencesError?.let { ProfileMessageCard(it) }
             if (profile != null && profileId != null) {
                 SingboxProfileSummary(
                     profile = profile,
