@@ -18,11 +18,127 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.warp.UnsupportedDesktopWarpPeerException
 import ru.ozero.enginescore.settings.ByeDpiUiSettings
+import ru.ozero.shared.routingui.RoutingConfig
 
 @Suppress("LargeClass")
 class DesktopBackupArchiveTest {
     @TempDir
     lateinit var directory: Path
+
+    @Test
+    fun `archive version is the highest required by selected features`() {
+        val password = "file-test-password".toCharArray()
+        val base = DesktopBackupData(DesktopUserPreferences(), emptyList())
+        val partial = base.copy(categories = setOf(BackupCategory.CORE))
+        val combined = base.copy(
+            preferences = DesktopUserPreferences(singboxAutoSelect = true),
+            routingConfig = RoutingConfig(),
+            byeDpiSettings = DesktopByeDpiSettings(useUiMode = true),
+        )
+        val cases = listOf(
+            9 to base,
+            10 to partial,
+            11 to base.copy(masqueTransport = "H2"),
+            12 to base.copy(routingConfig = RoutingConfig()),
+            13 to base.copy(categories = BackupCategory.standard + BackupCategory.GFVPN),
+            14 to base.copy(preferences = DesktopUserPreferences(singboxAutoSelect = true)),
+            17 to base.copy(byeDpiSettings = DesktopByeDpiSettings(useUiMode = true)),
+            17 to combined,
+            18 to base.copy(preferences = DesktopUserPreferences(warpTransportId = "MASQUE")),
+            18 to combined.copy(preferences = combined.preferences.copy(warpTransportId = "MASQUE")),
+            10 to combined.copy(categories = setOf(BackupCategory.MASQUE)),
+        )
+        cases.forEach { (expected, data) ->
+            val archive = DesktopBackupArchive.encrypt(data, password)
+            assertEquals(expected, archive[4].toInt() and 0xff)
+            val restored = DesktopBackupArchive.decrypt(archive, password)
+            assertEquals(data.categories, restored.categories)
+            assertEquals(data.selectedData().byeDpiSettings, restored.byeDpiSettings)
+        }
+    }
+
+    @Test
+    fun `historical version remains readable and next unknown version is rejected`() {
+        val password = "file-test-password".toCharArray()
+        val historical = versionSixDocument()
+        val unsupported = JSONObject(historical.toString()).put("version", 19)
+        val cases = listOf(6 to historical, 19 to unsupported)
+        cases.forEach { (version, document) ->
+            val archive = legacyArchive(document.toString(), version, password)
+            if (version == 6) {
+                assertEquals(BackupCategory.standard, DesktopBackupArchive.decrypt(archive, password).categories)
+            } else {
+                assertThrows(java.io.IOException::class.java) { DesktopBackupArchive.decrypt(archive, password) }
+            }
+        }
+    }
+
+    @Test
+    fun `WARP transport choice survives backup without changing manual selection`() {
+        val password = "file-test-password".toCharArray()
+        val choices = listOf(
+            null to "MASQUE",
+            "WARP" to "MASQUE",
+            "MASQUE" to "WARP",
+            "MASQUE" to "MASQUE",
+            "WARP" to "WARP",
+        )
+        choices.forEach { (manual, transport) ->
+            val preferences = DesktopUserPreferences(manualEngineId = manual, warpTransportId = transport)
+            val source = DesktopBackupData(preferences, emptyList(), categories = setOf(BackupCategory.CORE))
+            val archive = DesktopBackupArchive.encrypt(source, password)
+            val legacyChoice = if (manual == "MASQUE") "MASQUE" else "WARP"
+            assertEquals(if (transport == legacyChoice) 10 else 18, archive[4].toInt())
+            assertEquals(preferences, DesktopBackupArchive.decrypt(archive, password).preferences)
+        }
+        val excluded = DesktopBackupData(
+            DesktopUserPreferences(warpTransportId = "MASQUE"),
+            emptyList(),
+            categories = setOf(BackupCategory.MASQUE),
+        )
+        val archive = DesktopBackupArchive.encrypt(excluded, password)
+        assertEquals(10, archive[4].toInt())
+        assertEquals("WARP", DesktopBackupArchive.decrypt(archive, password).preferences.warpTransportId)
+    }
+
+    @Test
+    fun `version eighteen requires a valid core WARP transport and complete schema`() {
+        val password = "file-test-password".toCharArray()
+        fun document(): JSONObject = versionSixDocument().apply {
+            remove("appMode")
+            put("version", 18)
+            put("categories", JSONArray().put("CORE"))
+            put("localSingboxProfile", JSONObject.NULL)
+            put("masqueTransport", "AUTO")
+            put("routingPolicy", JSONObject.NULL)
+            put("gfVpn", JSONObject.NULL)
+            getJSONObject("preferences").put("warpTransportId", "MASQUE")
+        }
+        fun decode(document: JSONObject, version: Int = 18) =
+            DesktopBackupArchive.decrypt(legacyArchive(document.toString(), version, password), password)
+
+        assertEquals("MASQUE", decode(document()).preferences.warpTransportId)
+        val warpDocument = document().also { it.getJSONObject("preferences").put("warpTransportId", "WARP") }
+        assertEquals("WARP", decode(warpDocument).preferences.warpTransportId)
+        val invalid = listOf(
+            document().also { it.getJSONObject("preferences").remove("warpTransportId") },
+            document().also { it.getJSONObject("preferences").put("warpTransportId", "invalid") },
+            document().also { it.getJSONObject("preferences").put("warpTransportId", 1) },
+            document().also { it.getJSONObject("preferences").put("warpTransportId", JSONObject.NULL) },
+            document().put("categories", JSONArray().put("MASQUE")),
+            document().also { it.remove("gfVpn") },
+            document().put("futureSection", true),
+        )
+        invalid.forEach { payload ->
+            assertThrows(java.io.IOException::class.java) { decode(payload) }
+        }
+        val old = document().put("version", 16)
+        assertThrows(java.io.IOException::class.java) { decode(old, 16) }
+        old.getJSONObject("preferences").remove("warpTransportId")
+        assertEquals("WARP", decode(old, 16).preferences.warpTransportId)
+        val historical = versionSixDocument().apply { getJSONObject("preferences").put("manualEngineId", "MASQUE") }
+        assertEquals("MASQUE", decode(historical, 6).preferences.warpTransportId)
+    }
 
     @Test
     fun `UI and command settings survive an encrypted backup in either selected mode`() {
@@ -1040,7 +1156,7 @@ class DesktopBackupArchiveTest {
             return "fptn:" + Base64.getEncoder().encodeToString(json.toByteArray(Charsets.UTF_8))
         }
 
-        const val PRIVATE_KEY = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+        val PRIVATE_KEY = Base64.getEncoder().encodeToString(ByteArray(32) { 1 })
         const val MAX_ARCHIVE_BYTES = 6_300_128
         const val MAX_PROFILE_BYTES = 65_536
         const val SINGBOX_UUID = "123e4567-e89b-12d3-a456-426614174000"
@@ -1051,9 +1167,9 @@ class DesktopBackupArchiveTest {
             """{"private_key":"private","endpoint_pub_key":"public","endpoint_v4":"192.0.2.1","ipv4":"172.16.0.2",""" +
                 """"ipv6":"2001:db8::2","id":"account-id","access_token":"masque-secret-token"}"""
         const val MASTER_DNS_TOML = "ENCRYPTION_KEY = \"masterdns-encryption-secret\"\nDOMAINS = [\"example.com\"]"
-        const val WARP_CONFIG = """
+        val WARP_CONFIG = """
             [Interface]
-            PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+            PrivateKey = $PRIVATE_KEY
             Address = 10.64.0.2/32
             DNS = 1.1.1.1
             MTU = 1280

@@ -103,20 +103,27 @@ internal object DesktopBackupArchive {
     fun encrypt(data: DesktopBackupData, password: CharArray): ByteArray {
         validatePassword(password)
         val selected = data.selectedData()
-        val version = when {
-            selected.byeDpiSettings.useUiMode || selected.byeDpiSettings.uiSettings != ByeDpiUiSettings.DEFAULT ->
-                BYEDPI_UI_VERSION
-            selected.warpProfiles.any { DesktopWarpProfileMetadata.hasStoredValues(it.profile) } ->
-                WARP_METADATA_VERSION
-            selected.byeDpiSettings.savedStrategies.isNotEmpty() -> SAVED_BYEDPI_VERSION
-            selected.preferences.singboxAutoSelect -> AUTOMATIC_SELECTION_VERSION
-            BackupCategory.GFVPN in selected.categories -> GFVPN_VERSION
-            selected.routingConfig != null -> ROUTING_VERSION
-            selected.masqueProfileJson == null && selected.masqueTransport != MasqueTransport.AUTO.name ->
-                STANDALONE_TRANSPORT_VERSION
-            selected.categories == BackupCategory.standard -> LOCAL_PROFILE_VERSION
-            else -> LOCAL_PROFILE_PARTIAL_VERSION
-        }
+        // Each feature declares its minimum compatible format; combined features need the highest one.
+        val version = listOfNotNull(
+            if (selected.categories == BackupCategory.standard) LOCAL_PROFILE_VERSION else LOCAL_PROFILE_PARTIAL_VERSION,
+            STANDALONE_TRANSPORT_VERSION.takeIf {
+                selected.masqueProfileJson == null && selected.masqueTransport != MasqueTransport.AUTO.name
+            },
+            ROUTING_VERSION.takeIf { selected.routingConfig != null },
+            GFVPN_VERSION.takeIf { BackupCategory.GFVPN in selected.categories },
+            AUTOMATIC_SELECTION_VERSION.takeIf { selected.preferences.singboxAutoSelect },
+            SAVED_BYEDPI_VERSION.takeIf { selected.byeDpiSettings.savedStrategies.isNotEmpty() },
+            WARP_METADATA_VERSION.takeIf {
+                selected.warpProfiles.any { DesktopWarpProfileMetadata.hasStoredValues(it.profile) }
+            },
+            BYEDPI_UI_VERSION.takeIf {
+                selected.byeDpiSettings.useUiMode || selected.byeDpiSettings.uiSettings != ByeDpiUiSettings.DEFAULT
+            },
+            WARP_TRANSPORT_CHOICE_VERSION.takeIf {
+                val legacyChoice = if (selected.preferences.manualEngineId == "MASQUE") "MASQUE" else "WARP"
+                selected.preferences.warpTransportId != legacyChoice
+            },
+        ).max()
         val plaintext = encode(selected, version)
         var key: ByteArray? = null
         return try {
@@ -335,7 +342,9 @@ internal object DesktopBackupArchive {
                     put("masqueTransport", MasqueTransport.valueOf(data.masqueTransport).name)
                 }
             }
-            .put("preferences", encodePreferences(data.preferences))
+            .put("preferences", encodePreferences(data.preferences).apply {
+                if (version >= WARP_TRANSPORT_CHOICE_VERSION) put("warpTransportId", data.preferences.warpTransportId)
+            })
             .put("warpProfiles", profiles)
             .put("singboxProfile", data.singboxProfileJson ?: JSONObject.NULL)
             .put("localSingboxProfile", data.localSingboxProfileJson ?: JSONObject.NULL)
@@ -369,6 +378,9 @@ internal object DesktopBackupArchive {
         val preferencesJson = root.optJSONObject("preferences")
             ?: throw IOException("Backup preferences are invalid")
         if (!PREFERENCE_FIELDS.containsAll(preferencesJson.keys().asSequence().toSet())) {
+            throw IOException("Backup preferences contain unsupported fields")
+        }
+        if (preferencesJson.has("warpTransportId") != (version >= WARP_TRANSPORT_CHOICE_VERSION)) {
             throw IOException("Backup preferences contain unsupported fields")
         }
         if (version < AUTOMATIC_SELECTION_VERSION && preferencesJson.has("singboxAutoSelect")) {
@@ -421,6 +433,13 @@ internal object DesktopBackupArchive {
                     DesktopSplitTunnelMode.valueOf(preferencesJson.optString("splitTunnelMode", "ALL"))
                 }.getOrDefault(DesktopSplitTunnelMode.ALL),
                 manualEngineId = manualEngineId,
+                warpTransportId = if (version >= WARP_TRANSPORT_CHOICE_VERSION) {
+                    preferencesJson.getString("warpTransportId")
+                } else if (manualEngineId == "MASQUE") {
+                    "MASQUE"
+                } else {
+                    "WARP"
+                },
                 engineAutoPriority = priority.order,
                 desktopProxyChainEnabled = preferencesJson.optBoolean("desktopProxyChainEnabled", false),
                 singboxChainProfileIds = preferencesJson.optString("singboxChainProfileIds")
@@ -558,7 +577,9 @@ internal object DesktopBackupArchive {
         val byeDpiObject = root.optJSONObject("byeDpiSettings")
         val hasSavedStrategies = version == SAVED_BYEDPI_VERSION ||
             (version >= WARP_METADATA_VERSION && byeDpiObject?.has("savedStrategies") == true)
-        if (version >= BYEDPI_UI_VERSION && !hasSavedStrategies) {
+        val hasUiState = version == BYEDPI_UI_VERSION ||
+            (version >= WARP_TRANSPORT_CHOICE_VERSION && byeDpiObject?.has("useUiMode") == true)
+        if (hasUiState && !hasSavedStrategies) {
             throw IOException("Backup ByeDPI settings are invalid")
         }
         val byeDpiSettings = if (version < BYEDPI_FORMAT_VERSION) {
@@ -567,7 +588,7 @@ internal object DesktopBackupArchive {
             decodeByeDpiSettings(
                 byeDpiObject ?: throw IOException("Backup ByeDPI settings are invalid"),
                 hasSavedStrategies,
-                version >= BYEDPI_UI_VERSION,
+                hasUiState,
             )
         }
         val categories = if (version == PARTIAL_VERSION || version >= LOCAL_PROFILE_PARTIAL_VERSION) {
@@ -598,6 +619,9 @@ internal object DesktopBackupArchive {
         }
         if (preferences.singboxAutoSelect && BackupCategory.CORE !in categories) {
             throw IOException("Sing-box auto-select must belong to core settings")
+        }
+        if (version >= WARP_TRANSPORT_CHOICE_VERSION && BackupCategory.CORE !in categories) {
+            throw IOException("WARP transport must belong to core settings")
         }
         return DesktopBackupData(
             categories = categories,
@@ -926,6 +950,7 @@ internal object DesktopBackupArchive {
     private const val SAVED_BYEDPI_VERSION = 15
     private const val WARP_METADATA_VERSION = 16
     private const val BYEDPI_UI_VERSION = 17
+    private const val WARP_TRANSPORT_CHOICE_VERSION = 18
     private const val SALT_BYTES = 16
     private const val NONCE_BYTES = 12
     private const val TAG_BYTES = 16
@@ -978,6 +1003,7 @@ internal object DesktopBackupArchive {
             SAVED_BYEDPI_VERSION to setOf(gfVpn),
             WARP_METADATA_VERSION to setOf(gfVpn),
             BYEDPI_UI_VERSION to setOf(gfVpn),
+            WARP_TRANSPORT_CHOICE_VERSION to setOf(gfVpn),
         )
     }
     private val BYEDPI_SETTINGS_FIELDS = setOf("args", "hostsMode", "hosts")
@@ -996,7 +1022,7 @@ internal object DesktopBackupArchive {
         "splitTunnelMode", "manualEngineId", "singboxChainProfileIds", "engineAutoPriority",
         "desktopProxyChainEnabled", "operaRegion", "operaSelection", "operaServerAddress",
         "singboxSortByName", "urNetworkTermsAccepted", "colorMode", "singboxAutoSelect", "singboxProbeTimeoutSeconds",
-        "urNetworkPerformance", "urNetworkLocation",
+        "urNetworkPerformance", "urNetworkLocation", "warpTransportId",
     )
     private val BOOLEAN_PREFERENCE_FIELDS = setOf(
         "autoConnect", "ipv6Enabled", "desktopProxyChainEnabled", "singboxSortByName", "urNetworkTermsAccepted",
