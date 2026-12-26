@@ -324,6 +324,110 @@ def require_retained_classifier_guard(policy_tun_state, uid, bridge_interface=No
         require_retained_dns_guard(route_state)
 
 
+def static_dns_proof_configuration():
+    """Admit only a completely understood, non-loopback IPv4 NSS/DNS setup."""
+    files = [read_resolver_config(path) for path in (RESOLV_CONF, "/etc/nsswitch.conf", "/etc/hosts")]
+    hosts_lines = [line.partition("#")[0].split() for line in files[1]]
+    hosts_lines = [line for line in hosts_lines if line and line[0] == "hosts:"]
+    # nss-mdns minimal returns UNAVAIL for non-.local names and does not read
+    # mdns.allow. Accept only the exact documented chain, never its fallback module.
+    supported_hosts = (["hosts:", "files", "dns"],
+                       ["hosts:", "files", "mdns4_minimal", "[NOTFOUND=return]", "dns"])
+    if len(hosts_lines) != 1 or hosts_lines[0] not in supported_hosts:
+        raise HelperError("System DNS proof is unavailable")
+    module_fingerprint = "none"
+    if hosts_lines[0] == supported_hosts[1]:
+        module = "/usr/lib/x86_64-linux-gnu/libnss_mdns4_minimal.so.2"
+        resolved = os.path.realpath(module)
+        if not resolved.startswith("/usr/lib/x86_64-linux-gnu/"):
+            raise HelperError("System DNS proof is unavailable")
+        for directory in ("/", "/usr", "/usr/lib", "/usr/lib/x86_64-linux-gnu"):
+            validate_root_directory(directory)
+        validate_installed_file(resolved)
+        module_fingerprint = file_sha256(resolved)
+    if any(os.path.lexists(path) for path in ("/run/nscd/socket", "/var/run/nscd/socket")):
+        raise HelperError("System DNS proof is unavailable")
+    probe_hosts = {"ipapi.co", "ifconfig.co", "www.cloudflare.com", "api.ipify.org"}
+    for line in files[2]:
+        fields = line.partition("#")[0].split()
+        if any(name.lower().rstrip(".") in probe_hosts for name in fields[1:]):
+            raise HelperError("System DNS proof is unavailable")
+    servers = []
+    seen_ndots = False
+    for line in files[0]:
+        fields = line.partition("#")[0].partition(";")[0].split()
+        if not fields:
+            continue
+        if fields[0] in ("search", "domain"):
+            raise HelperError("System DNS proof is unavailable")
+        if fields[0] == "options":
+            for option in fields[1:]:
+                if option.startswith("ndots:"):
+                    if seen_ndots or option not in ("ndots:0", "ndots:1"):
+                        raise HelperError("System DNS proof is unavailable")
+                    seen_ndots = True
+            continue
+        if fields[0] != "nameserver":
+            raise HelperError("System DNS proof is unavailable")
+        if len(fields) != 2:
+            raise HelperError("System DNS proof is unavailable")
+        try:
+            address = ipaddress.ip_address(fields[1])
+        except ValueError:
+            raise HelperError("System DNS proof is unavailable") from None
+        if (address.version != 4 or address.is_loopback or address.is_link_local or address.is_unspecified
+                or address.is_multicast or address.is_reserved):
+            raise HelperError("System DNS proof is unavailable")
+        servers.append(str(address))
+    if not servers or len(servers) > 3 or len(set(servers)) != len(servers):
+        raise HelperError("System DNS proof is unavailable")
+    return servers, hashlib.sha256(serialize_json(files)).hexdigest(), module_fingerprint
+
+
+def require_static_dns_packet_path(route_state, uid, servers):
+    """Reject unknown LOCAL_OUT hooks or foreign tunnels which can bypass the guard."""
+    for path in ("/proc/net/ip_tables_names", "/proc/net/ip6_tables_names"):
+        try:
+            if read_resolver_config(path):
+                raise HelperError("System DNS proof is unavailable")
+        except ResolverInspectionError:
+            if os.path.exists(path):
+                raise HelperError("System DNS proof is unavailable") from None
+    result = run_nft(["-j", "list", "ruleset"], stage="System DNS proof is unavailable")
+    try:
+        entries = json.loads(result.stdout)["nftables"]
+        if result.returncode != 0 or not isinstance(entries, list):
+            raise ValueError()
+        for item in entries:
+            if not isinstance(item, dict) or "flowtable" in item:
+                raise ValueError()
+            chain = item.get("chain")
+            if isinstance(chain, dict) and chain.get("hook") in ("output", "postrouting"):
+                if chain.get("family") != "inet" or chain.get("table") not in (NFT_DNS_TABLE, NFT_BOUND_TABLE):
+                    raise ValueError()
+                if chain.get("table") == NFT_BOUND_TABLE and not route_state.get("earlyLocalCapture"):
+                    raise ValueError()
+    except (ValueError, TypeError, KeyError):
+        raise HelperError("System DNS proof is unavailable") from None
+    links = query_ip_json(["-d", "link", "show"])
+    if not isinstance(links, list):
+        raise HelperError("System DNS proof is unavailable")
+    tunnel_kinds = {"tun", "wireguard", "amneziawg", "vti", "vti6", "xfrm", "ovpn"}
+    for link in links:
+        if not isinstance(link, dict) or not isinstance(link.get("ifname"), str):
+            raise HelperError("System DNS proof is unavailable")
+        if (link.get("ifname") != POLICY_TUN_INTERFACE and
+                isinstance(link.get("linkinfo"), dict) and link["linkinfo"].get("info_kind") in tunnel_kinds):
+            raise HelperError("System DNS proof is unavailable")
+    for address in [*servers, *route_state["plan"]["dnsServers"]]:
+        rows = query_ip_json(["-4", "route", "get", address, "uid", str(uid)])
+        if (not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict)
+                or not isinstance(rows[0].get("dev"), str) or rows[0]["dev"] == "lo"):
+            raise HelperError("System DNS proof is unavailable")
+        if address in route_state["plan"]["dnsServers"] and rows[0]["dev"] != POLICY_TUN_INTERFACE:
+            raise HelperError("System DNS proof is unavailable")
+
+
 def require_retained_dns_guard(route_state):
     require_bound_egress(route_state)
     plan = route_state["plan"]

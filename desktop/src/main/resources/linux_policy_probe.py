@@ -1,4 +1,5 @@
 import errno
+import hashlib
 import http.client
 import ipaddress
 import json
@@ -30,6 +31,8 @@ def find_ip_executable():
 
 
 IP_PATH = find_ip_executable()
+static_proof = sys.argv[5] if len(sys.argv) > 5 and sys.argv[5].startswith("--static-proof=") else None
+probe_hosts = sys.argv[6:] if static_proof else sys.argv[5:]
 
 
 def finish(status, **fields):
@@ -133,7 +136,7 @@ def parse_scoped_dns_a(packet, transaction, question):
     return addresses
 
 
-def scoped_dns_a(host):
+def scoped_dns_a(host, target=None):
     route(resolver)
     transaction = secrets.randbits(16)
     question = b"".join(bytes((len(label),)) + label.encode("ascii") for label in host.split(".")) + b"\0\0\1\0\1"
@@ -142,12 +145,40 @@ def scoped_dns_a(host):
         raw.settimeout(2)
         raw.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, device.encode() + b"\0")
         raw.bind((source, 0))
-        raw.connect((resolver, 53))
+        raw.connect((target or resolver, 53))
         raw.send(packet)
         response = raw.recv(4097)
     if len(response) > 4096:
         return []
     return parse_scoped_dns_a(response, transaction, question)
+
+
+def static_snapshot(owner):
+    if not static_proof:
+        return None
+    value = static_proof.removeprefix("--static-proof=").split(":")
+    if (len(value) != 3 or value[0] != owner[1].removeprefix("Ozero sing-box ") or
+            not value[1].isdigit() or int(value[1]) != owner[0] or not re.fullmatch(r"[a-f0-9]{64}", value[2])):
+        return None
+    files = [pathlib.Path(path).read_text(encoding="ascii", errors="replace").splitlines()
+             for path in ("/etc/resolv.conf", "/etc/nsswitch.conf", "/etc/hosts")]
+    encoded = json.dumps(files, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    if hashlib.sha256(encoded).hexdigest() != value[2]:
+        return None
+    servers = []
+    for line in files[0]:
+        fields = line.partition("#")[0].partition(";")[0].split()
+        if fields and fields[0] == "nameserver":
+            if len(fields) != 2:
+                return None
+            address = ipaddress.ip_address(fields[1])
+            if (address.version != 4 or address.is_loopback or address.is_link_local or address.is_unspecified
+                    or address.is_multicast or address.is_reserved):
+                return None
+            servers.append(str(address))
+    if not servers or len(servers) > 3 or len(set(servers)) != len(servers):
+        return None
+    return servers
 
 
 def trace(payload):
@@ -199,16 +230,26 @@ def probe():
         finish("unavailable")
     request_attempts = 0
     network_failures = 0
-    for host in sys.argv[5:]:
+    for host in probe_hosts:
         if host not in paths:
             finish("unavailable")
         system_dns_verified = check_dns(owner[0], host)
+        static_verified = False
         try:
             if system_dns_verified:
                 results = socket.getaddrinfo(host + ".", 443, socket.AF_INET, socket.SOCK_STREAM)
                 addresses = [entry[4][0] for entry in results]
             else:
-                addresses = scoped_dns_a(host)
+                try:
+                    servers = static_snapshot(owner)
+                    if servers:
+                        answers = [scoped_dns_a(host, server) for server in servers]
+                        network = ipaddress.ip_network(fake_range)
+                        static_verified = all(answer and all(ipaddress.ip_address(ip) in network for ip in answer)
+                                              for answer in answers)
+                except (OSError, ValueError):
+                    static_verified = False
+                addresses = answers[0] if static_verified else scoped_dns_a(host)
         except PermissionError:
             finish("unavailable")
         except (OSError, ValueError):
@@ -241,6 +282,12 @@ def probe():
                 finish("route")
             if system_dns_verified:
                 finish("ok", **info)
+            if static_verified:
+                try:
+                    if static_snapshot(owner) == servers:
+                        finish("nft-ok", **info)
+                except (OSError, ValueError):
+                    pass
             finish("egress")  # protected traffic proven; system resolver still unverified
     if network_failures >= 2 and request_attempts == network_failures:
         finish("endpoints")

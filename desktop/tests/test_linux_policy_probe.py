@@ -1,4 +1,5 @@
 import errno
+import hashlib
 import io
 import json
 import os
@@ -34,6 +35,9 @@ class LinuxPolicyProbeTest(unittest.TestCase):
     def setUp(self):
         self.alias = ALIAS
         self.resolv = "nameserver 127.0.0.53\n"
+        self.nss = "hosts: files dns\n"
+        self.hosts_file = "127.0.0.1 localhost\n"
+        self.static_proof = None
         self.domains = f"Global:\nLink 2 (eth0): lan\n{PREFIX}~."
         self.dns = PREFIX + DNS
         self.routes = {DNS: TUN, FAKE: TUN}
@@ -61,8 +65,9 @@ class LinuxPolicyProbeTest(unittest.TestCase):
         self.addCleanup(manager.stop)
         return manager.start()
 
-    def read(self, path):
-        return {"/sys/class/net/ozero-sbox/ifalias": self.alias, "/etc/resolv.conf": self.resolv}[str(path)]
+    def read(self, path, **_kwargs):
+        return {"/sys/class/net/ozero-sbox/ifalias": self.alias, "/etc/resolv.conf": self.resolv,
+                "/etc/nsswitch.conf": self.nss, "/etc/hosts": self.hosts_file}[str(path)]
 
     def query(self, command, **options):
         self.assertEqual(options, {"timeout": 1, "stderr": subprocess.DEVNULL, "text": True})
@@ -75,13 +80,14 @@ class LinuxPolicyProbeTest(unittest.TestCase):
 
     def probe(self, status):
         output = io.StringIO()
-        argv = [str(PROBE), TUN, SOURCE, "198.18.0.0/15", DNS, *self.hosts]
+        argv = [str(PROBE), TUN, SOURCE, "198.18.0.0/15", DNS,
+                *([self.static_proof] if self.static_proof else []), *self.hosts]
         with patch.object(sys, "argv", argv), redirect_stdout(output), self.assertRaises(SystemExit) as exited:
             runpy.run_path(str(PROBE), run_name="__main__")
         self.assertEqual(exited.exception.code, 0)
         data = json.loads(output.getvalue())
         self.assertEqual(data.pop("status"), status)
-        if status != "ok":
+        if status not in ("ok", "nft-ok"):
             self.assertEqual(data, {})
         return data
 
@@ -149,6 +155,37 @@ class LinuxPolicyProbeTest(unittest.TestCase):
         transaction = struct.unpack_from("!H", packet)[0]
         return (struct.pack("!6H", transaction, 0x8180, 1, 1, 0, 0) + packet[12:]
                 + b"\xc0\x0c" + struct.pack("!HHIH", 1, 1, 30, 4) + socket.inet_aton(FAKE))
+
+    def test_static_guard_proof_uses_each_system_server_and_preserves_bound_sockets(self):
+        self.resolv = "nameserver 192.168.1.1\nnameserver 8.8.8.8\n"
+        files = [item.splitlines() for item in (self.resolv, self.nss, self.hosts_file)]
+        digest = hashlib.sha256(json.dumps(files, separators=(",", ":"), sort_keys=True).encode()).hexdigest()
+        self.static_proof = "--static-proof=" + ALIAS.removeprefix("Ozero sing-box ") + ":15:" + digest
+        self.raw.recv.side_effect = self.static_dns_reply
+        self.probe("nft-ok")
+        self.lookup.assert_not_called()
+        self.assertEqual([call(("192.168.1.1", 53)), call(("8.8.8.8", 53)), call((FAKE, 443))],
+                         self.raw.connect.call_args_list)
+        self.assertEqual([call(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"ozero-sbox\0")] * 3,
+                         self.raw.setsockopt.call_args_list)
+
+    def test_changed_static_configuration_never_claims_verified_dns(self):
+        self.resolv = "nameserver 192.168.1.1\n"
+        self.static_proof = "--static-proof=" + ALIAS.removeprefix("Ozero sing-box ") + ":15:" + "0" * 64
+        self.raw.recv.side_effect = self.static_dns_reply
+        self.probe("egress")
+        self.assertEqual([call((DNS, 53)), call((FAKE, 443))], self.raw.connect.call_args_list)
+        self.lookup.assert_not_called()
+
+    def test_static_configuration_changed_during_https_downgrades_to_unverified(self):
+        self.resolv = "nameserver 192.168.1.1\n"
+        files = [item.splitlines() for item in (self.resolv, self.nss, self.hosts_file)]
+        digest = hashlib.sha256(json.dumps(files, separators=(",", ":"), sort_keys=True).encode()).hexdigest()
+        self.static_proof = "--static-proof=" + ALIAS.removeprefix("Ozero sing-box ") + ":15:" + digest
+        self.raw.recv.side_effect = self.static_dns_reply
+        self.stream.sendall.side_effect = lambda _: setattr(self, "hosts_file", "127.0.0.1 ipapi.co\n")
+        self.probe("egress")
+        self.lookup.assert_not_called()
 
     def test_static_dns_proves_bound_transport_without_claiming_system_dns_is_verified(self):
         self.dns = PREFIX

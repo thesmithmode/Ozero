@@ -9,12 +9,17 @@ import ru.ozero.desktop.DesktopIpInfo
 import ru.ozero.desktop.engines.singbox.REGION_PROBE_BLOCK
 import ru.ozero.desktop.engines.singbox.REGION_PROBE_HOST
 import ru.ozero.desktop.engines.singbox.SingboxPolicyTunConfig
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingMatchMode
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 import ru.ozero.desktop.vpn.routing.DesktopRoutingRule
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import java.io.IOException
+import java.net.NetworkInterface
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 internal sealed interface LinuxPolicyProbeResult {
@@ -40,6 +45,8 @@ internal class LinuxPolicyTunReadiness(
     private val launch: (List<String>) -> Process = ::startLinuxPolicyProbe,
     private val timeoutMillis: Long = 20_000L,
     private val probeProgram: () -> String? = { LINUX_POLICY_PROBE },
+    private val deviceIdentity: () -> Pair<String, Int>? = ::policyDeviceIdentity,
+    private val inspectDns: (String) -> JSONObject = { LinuxHelperSessionBroker.inspectPolicyDns(it, 3_000) },
 ) {
     suspend fun verify(
         policy: DesktopRoutingPolicy,
@@ -63,17 +70,18 @@ internal class LinuxPolicyTunReadiness(
             return LinuxPolicyProbeResult.Unavailable(reason, kind)
         }
         val program = probeProgram() ?: return unavailable()
-        val command = listOf(
-            "/usr/bin/python3", "-I", "-S", "-B", "-c", program,
-            RoutePlan.SINGBOX_LINUX_INTERFACE,
-            RoutePlan.SINGBOX_TUN_ADDRESSES.first().substringBefore('/'),
-            SingboxPolicyTunConfig.FAKEIP_INET4_RANGE,
-            dnsServerAddress,
-        ) + endpoints
         return withTimeoutOrNull(timeoutMillis) {
             runInterruptible(Dispatchers.IO) {
                 try {
-                    execute(command)
+                    val receipt = dnsReceipt(dnsServerAddress)
+                    val command = listOf(
+                        "/usr/bin/python3", "-I", "-S", "-B", "-c", program,
+                        RoutePlan.SINGBOX_LINUX_INTERFACE,
+                        RoutePlan.SINGBOX_TUN_ADDRESSES.first().substringBefore('/'),
+                        SingboxPolicyTunConfig.FAKEIP_INET4_RANGE,
+                        dnsServerAddress,
+                    ) + listOfNotNull(receipt?.argument) + endpoints
+                    execute(command, receipt, dnsServerAddress)
                 } catch (_: IOException) {
                     unavailable()
                 } catch (_: SecurityException) {
@@ -85,7 +93,7 @@ internal class LinuxPolicyTunReadiness(
         } ?: unavailable()
     }
 
-    private fun execute(command: List<String>): LinuxPolicyProbeResult {
+    private fun execute(command: List<String>, receipt: DnsReceipt?, resolver: String): LinuxPolicyProbeResult {
         val process = launch(command)
         try {
             process.outputStream.close()
@@ -94,20 +102,18 @@ internal class LinuxPolicyTunReadiness(
             if (bytes.size > MAX_BYTES) return unavailable()
             val response = JSONObject(bytes.toString(Charsets.UTF_8))
             return when (response.getString("status")) {
-                "ok" -> LinuxPolicyProbeResult.Verified(
-                    DesktopIpInfo(
-                        ip = response.getString("ip"),
-                        country = response.optString("country").ifBlank { null },
-                        countryCode = response.optString("countryCode").ifBlank { null },
-                        city = response.optString("city").ifBlank { null },
-                    ),
-                )
+                "ok" -> verified(response)
+                "nft-ok" -> {
+                    val after = if (receipt != null) dnsReceipt(resolver) else null
+                    if (receipt != null && after != null && receipt.value.similar(after.value)) {
+                        verified(response)
+                    } else {
+                        unverifiedDns()
+                    }
+                }
                 "route" -> LinuxPolicyProbeResult.Failed("Системный маршрут не проходит через туннель Ozero.")
                 "dns" -> LinuxPolicyProbeResult.Failed("Системный DNS не работает через туннель Ozero.")
-                "egress" -> LinuxPolicyProbeResult.Unavailable(
-                    "Трафик через туннель подтверждён. Системный DNS не удалось проверить.",
-                    LinuxPolicyProbeResult.UnavailableKind.TUNNEL_TRAFFIC_CONFIRMED,
-                )
+                "egress" -> unverifiedDns()
                 "endpoints" -> LinuxPolicyProbeResult.Unavailable(
                     "Проверочные HTTPS-серверы недоступны через этот движок.",
                     LinuxPolicyProbeResult.UnavailableKind.PROBE_ENDPOINTS_UNREACHABLE,
@@ -124,10 +130,65 @@ internal class LinuxPolicyTunReadiness(
     private fun unavailable() =
         LinuxPolicyProbeResult.Unavailable("Не удалось подтвердить доступ в интернет через туннель.")
 
+    private fun verified(response: JSONObject) = LinuxPolicyProbeResult.Verified(
+        DesktopIpInfo(
+            ip = response.getString("ip"),
+            country = response.optString("country").ifBlank { null },
+            countryCode = response.optString("countryCode").ifBlank { null },
+            city = response.optString("city").ifBlank { null },
+        ),
+    )
+
+    private fun unverifiedDns() = LinuxPolicyProbeResult.Unavailable(
+        "Трафик через туннель подтверждён. Системный DNS не удалось проверить.",
+        LinuxPolicyProbeResult.UnavailableKind.TUNNEL_TRAFFIC_CONFIRMED,
+    )
+
+    private fun dnsReceipt(resolver: String): DnsReceipt? {
+        return try {
+            val (id, index) = deviceIdentity() ?: return null
+            val value = inspectDns(id)
+            val keys = setOf(
+                "leaseId", "routeId", "classifierId", "ifIndex", "pid", "startTicks", "resolver",
+                "guardFingerprint", "guardHandle", "configFingerprint", "nssFingerprint",
+            )
+            check(value.keys().asSequence().toSet() == keys)
+            check(value.getString("leaseId") == id && value.getInt("ifIndex") == index && index > 0)
+            check(value.getString("resolver") == resolver)
+            for (key in listOf("routeId", "classifierId")) {
+                val text = value.getString(key)
+                check(UUID.fromString(text).toString() == text)
+            }
+            for (key in listOf("guardFingerprint", "configFingerprint")) {
+                check(value.getString(key).matches(Regex("[a-f0-9]{64}")))
+            }
+            check(value.getString("nssFingerprint").let { it == "none" || it.matches(Regex("[a-f0-9]{64}")) })
+            check(value.getLong("pid") > 0 && value.getLong("startTicks") >= 0 && value.getLong("guardHandle") > 0)
+            DnsReceipt(
+                JSONObject(value.toString()),
+                "--static-proof=$id:$index:${value.getString("configFingerprint")}",
+            )
+        } catch (failure: Exception) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            null
+        }
+    }
+
+    private class DnsReceipt(val value: JSONObject, val argument: String)
+
     private companion object {
         val HOSTS = listOf("ipapi.co", "ifconfig.co", "www.cloudflare.com", "api.ipify.org")
         const val MAX_BYTES = 4096
     }
+}
+
+private fun policyDeviceIdentity(): Pair<String, Int>? {
+    val name = RoutePlan.SINGBOX_LINUX_INTERFACE
+    val alias = Files.readString(Path.of("/sys/class/net", name, "ifalias")).trim()
+    val id = alias.removePrefix("Ozero sing-box ")
+    if (alias != "Ozero sing-box $id" || UUID.fromString(id).toString() != id) return null
+    val index = NetworkInterface.getByName(name)?.index ?: return null
+    return id to index
 }
 
 private fun startLinuxPolicyProbe(command: List<String>): Process =

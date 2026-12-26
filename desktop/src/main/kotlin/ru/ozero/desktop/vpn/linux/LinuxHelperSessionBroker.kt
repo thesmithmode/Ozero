@@ -789,6 +789,17 @@ internal class LinuxHelperSessionBrokerClient(
     fun karingPreflight(): JSONObject =
         request("karing-preflight", UUID.randomUUID().toString(), null, defaultRequestTimeoutMillis)
 
+    fun inspectPolicyDns(leaseId: String, timeoutMillis: Long): JSONObject {
+        validateLinuxHelperLeaseId(leaseId)
+        val owned = synchronized(stateLock) {
+            checkAvailable()
+            val state = checkNotNull(leases[leaseId])
+            check(state.mode == "singbox-tun" && !state.startPending && !state.stopped && state.stopFuture == null)
+            state
+        }
+        return request("inspect-policy-dns", leaseId, null, timeoutMillis, owned)
+    }
+
     fun start(
         leaseId: String,
         payload: JSONObject,
@@ -1097,7 +1108,11 @@ internal class LinuxHelperSessionBrokerClient(
         timeoutMillis: Long,
         leaseState: LeaseState? = null,
     ): JSONObject {
-        require(operation in setOf("start", "stop", "karing-preflight", "restart-singbox", "quiesce-singbox"))
+        require(
+            operation in setOf(
+                "start", "stop", "karing-preflight", "restart-singbox", "quiesce-singbox", "inspect-policy-dns",
+            ),
+        )
         require(timeoutMillis > 0)
         ensureReady(leaseState)
         checkAvailable()
@@ -1861,6 +1876,12 @@ internal object LinuxHelperSessionBroker {
     }.getOrDefault(false)
 
     fun karingPreflight(): JSONObject = getClient().karingPreflight()
+
+    fun inspectPolicyDns(leaseId: String, timeoutMillis: Long): JSONObject {
+        // Inspection is only meaningful for the already authorized broker and its live lease.
+        val active = checkNotNull(client) { "The owned Linux helper is unavailable" }
+        return active.inspectPolicyDns(leaseId, timeoutMillis)
+    }
 
     fun start(
         leaseId: String,

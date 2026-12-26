@@ -62,7 +62,7 @@ internal object InstalledLinuxPolicyTunSmoke {
         check(files.markedNamespace.trim() == files.currentNamespace) {
             "The policy smoke is outside its isolated client network namespace"
         }
-        requireLabResolver(files.resolverLines)
+        requireLabResolver(files.resolverLines, System.getenv("OZERO_INSTALLED_STATIC_DNS_PROOF_LAB") == "1")
         val fptn = System.getenv("OZERO_INSTALLED_POLICY_FPTN") == "1"
         requireLabNetwork(
             dependencies,
@@ -74,8 +74,9 @@ internal object InstalledLinuxPolicyTunSmoke {
         )
     }
 
-    internal fun requireLabResolver(lines: List<String>) {
-        check(lines.firstOrNull() == "nameserver 127.0.0.53")
+    internal fun requireLabResolver(lines: List<String>, staticDns: Boolean = false) {
+        val expected = if (staticDns) "nameserver 192.0.2.2" else "nameserver 127.0.0.53"
+        check(lines.firstOrNull() == expected)
         check(lines.drop(1).none { it.trimStart().matches(Regex("nameserver(?:\\s.*)?")) }) {
             "Unexpected additional lab DNS server"
         }
@@ -134,6 +135,10 @@ internal object InstalledLinuxPolicyTunSmoke {
     }
 
     fun exercise(dependencies: RunDependencies) {
+        if (System.getenv("OZERO_INSTALLED_STATIC_DNS_PROOF_LAB") == "1") {
+            InstalledLinuxStaticDnsProofSmoke.exercise(dependencies)
+            return
+        }
         if (System.getenv("OZERO_INSTALLED_URNETWORK_FIXTURE_HTTPS_LAB") == "1") {
             InstalledLinuxUrnetworkPacketFixtureSmoke.exercise(dependencies)
             return

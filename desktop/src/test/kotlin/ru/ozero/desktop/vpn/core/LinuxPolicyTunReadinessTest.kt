@@ -5,6 +5,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -170,6 +171,65 @@ class LinuxPolicyTunReadinessTest {
             val result = probe.verify(policy, "warp")
             assertTrue(result is LinuxPolicyProbeResult.Unavailable && result.kind == kind)
         }
+    }
+
+    @Test
+    fun `static DNS requires the same owned broker receipt before and after the probe`() = runBlocking {
+        val id = "76f8388f-317b-447c-9a9c-145e14858478"
+        fun receipt() = JSONObject()
+            .put("leaseId", id)
+            .put("routeId", "65f8388f-317b-447c-9a9c-145e14858478")
+            .put("classifierId", "54f8388f-317b-447c-9a9c-145e14858478")
+            .put("ifIndex", 15).put("pid", 123).put("startTicks", 42).put("guardHandle", 7)
+            .put("resolver", "1.1.1.1").put("guardFingerprint", "a".repeat(64))
+            .put("configFingerprint", "b".repeat(64)).put("nssFingerprint", "none")
+        val response = """{"status":"nft-ok","ip":"8.8.8.8"}"""
+        var calls = 0
+        val matching = LinuxPolicyTunReadiness(
+            launch = { command ->
+                assertTrue(command.any { it == "--static-proof=$id:15:${"b".repeat(64)}" })
+                ProbeProcess(response)
+            },
+            deviceIdentity = { id to 15 },
+            inspectDns = { calls++; receipt() },
+        )
+        assertTrue(matching.verify(policy, "warp", "1.1.1.1") is LinuxPolicyProbeResult.Verified)
+        assertEquals(2, calls)
+
+        calls = 0
+        val replaced = LinuxPolicyTunReadiness(
+            launch = { ProbeProcess(response) },
+            deviceIdentity = { id to 15 },
+            inspectDns = { if (calls++ == 0) receipt() else receipt().put("guardHandle", 8) },
+        )
+        val result = replaced.verify(policy, "warp", "1.1.1.1")
+        assertTrue(result is LinuxPolicyProbeResult.Unavailable &&
+            result.kind == LinuxPolicyProbeResult.UnavailableKind.TUNNEL_TRAFFIC_CONFIRMED)
+        for ((key, changed) in mapOf(
+            "ifIndex" to 16,
+            "pid" to 124,
+            "startTicks" to 43,
+            "guardFingerprint" to "c".repeat(64),
+            "configFingerprint" to "c".repeat(64),
+            "nssFingerprint" to "c".repeat(64),
+            "routeId" to "43f8388f-317b-447c-9a9c-145e14858478",
+        )) {
+            var current = 0
+            val changedOwner = LinuxPolicyTunReadiness(
+                launch = { ProbeProcess(response) },
+                deviceIdentity = { id to 15 },
+                inspectDns = { if (current++ == 0) receipt() else receipt().put(key, changed) },
+            )
+            val stale = changedOwner.verify(policy, "warp", "1.1.1.1")
+            assertTrue(stale is LinuxPolicyProbeResult.Unavailable &&
+                stale.kind == LinuxPolicyProbeResult.UnavailableKind.TUNNEL_TRAFFIC_CONFIRMED)
+        }
+        val unowned = LinuxPolicyTunReadiness(
+            launch = { ProbeProcess(response) },
+            deviceIdentity = { id to 15 },
+            inspectDns = { throw IOException("broker unavailable") },
+        )
+        assertTrue(unowned.verify(policy, "warp", "1.1.1.1") is LinuxPolicyProbeResult.Unavailable)
     }
 
     @Test

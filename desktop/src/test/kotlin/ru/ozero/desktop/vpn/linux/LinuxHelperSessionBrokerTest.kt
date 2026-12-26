@@ -33,6 +33,30 @@ class LinuxHelperSessionBrokerTest {
     lateinit var tempDir: Path
 
     @Test
+    fun `DNS inspection uses only the already owned device lease and no payload`() {
+        val requests = mutableListOf<JSONObject>()
+        val process = FakeBrokerProcess(responseOverride = { request ->
+            requests += request
+            val result = if (request.getString("operation") == "inspect-policy-dns") {
+                JSONObject().put("status", "unavailable")
+            } else {
+                JSONObject()
+            }
+            JSONObject().put("requestId", request.getString("requestId")).put("ok", true).put("result", result)
+        })
+        newClient(process).use { client ->
+            val id = uuid()
+            assertThrows(IllegalStateException::class.java) { client.inspectPolicyDns(id, 2_000) }
+            val lease = client.start(id, JSONObject().put("mode", "singbox-tun"))
+            assertEquals("unavailable", client.inspectPolicyDns(id, 2_000).getString("status"))
+            val inspection = requests.single { it.getString("operation") == "inspect-policy-dns" }
+            assertEquals(id, inspection.getString("leaseId"))
+            assertTrue(inspection.isNull("payload"))
+            lease.close()
+        }
+    }
+
+    @Test
     fun `Karing preflight uses a read-only request and preserves helper failures`() {
         val requests = mutableListOf<JSONObject>()
         val process = FakeBrokerProcess(responseOverride = { request ->
