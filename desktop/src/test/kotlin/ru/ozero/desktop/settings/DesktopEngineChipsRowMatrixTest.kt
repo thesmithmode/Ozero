@@ -23,8 +23,8 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -164,7 +164,7 @@ class DesktopEngineChipsRowMatrixTest {
             keyDown(Key.Enter)
             keyUp(Key.Enter)
         }
-        assertEquals(listOf("WARP"), chosen)
+        assertEquals(listOf<String?>("WARP"), chosen)
     }
 
     @Test
