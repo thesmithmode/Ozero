@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
+import ru.ozero.desktop.vpn.windows.service.WindowsDirectClassifierImage
 import ru.ozero.desktop.vpn.windows.service.WindowsPacketTunnelKind
 
 /** Real installed broker/Wintun exercise using only a fixed documentation-range UDP peer. */
@@ -20,6 +21,8 @@ internal object InstalledWindowsPacketSmoke {
     private val prefixes = setOf("$REMOTE/32", "198.51.100.2/32")
 
     fun run(reportStage: (String) -> Unit) {
+        check(WindowsDirectClassifierImage.bundledRuntimeAvailable()) { "Bundled classifier runtime is unavailable" }
+        reportStage("package:urnetwork-packet-classifier-resource-verified")
         val routesBefore = DesktopWindowsPackageSmoke.routeSnapshot(prefixes)
         check(routesBefore.isEmpty()) { "Packet smoke routes already exist" }
         repeat(2) {

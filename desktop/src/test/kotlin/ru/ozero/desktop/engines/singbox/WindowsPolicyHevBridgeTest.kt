@@ -4,6 +4,7 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.DatagramSocket
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
@@ -18,6 +19,17 @@ import ru.ozero.desktop.vpn.core.SocksCredentials
 import ru.ozero.desktop.vpn.forwarder.HevPrivilegedProvider
 
 class WindowsPolicyHevBridgeTest {
+    @Test
+    fun `Windows UDP table identifies the owner of a loopback datagram socket`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Windows", ignoreCase = true))
+        DatagramSocket(null).use { socket ->
+            socket.reuseAddress = false
+            socket.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0))
+            assertTrue(WindowsPolicySocksSocketOwnership.ownsUdpPort(socket.localPort, ProcessHandle.current().pid()))
+            assertFalse(WindowsPolicySocksSocketOwnership.ownsUdpPort(socket.localPort, 0))
+        }
+    }
+
     @Test
     fun `Windows TCP table identifies both halves of a live loopback pair`() {
         assumeTrue(System.getProperty("os.name").startsWith("Windows", ignoreCase = true))

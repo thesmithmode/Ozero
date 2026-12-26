@@ -30,7 +30,7 @@ function Get-SafeSmokeStages {
         'urnetwork-packet-service-start-requested', 'urnetwork-packet-service-start-accepted',
         'urnetwork-packet-data-open-started', 'urnetwork-packet-data-open-completed',
         'urnetwork-packet-device-ready', 'urnetwork-packet-echo-verified',
-        'urnetwork-packet-routes-restored',
+        'urnetwork-packet-routes-restored', 'urnetwork-packet-classifier-resource-verified',
         'warp-synthetic-connect-started', 'warp-synthetic-session-verified',
         'warp-synthetic-cleanup-verified', 'warp-installed-connect-started',
         'warp-installed-connect-verified', 'warp-installed-snapshot-verified',

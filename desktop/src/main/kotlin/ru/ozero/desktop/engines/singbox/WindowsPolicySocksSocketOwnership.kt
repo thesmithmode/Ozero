@@ -29,11 +29,23 @@ internal object WindowsPolicySocksSocketOwnership {
             tableClass: Int,
             reserved: Int,
         ): Int
+        fun getExtendedUdpTable(
+            table: Pointer?,
+            size: IntByReference,
+            order: Int,
+            family: Int,
+            tableClass: Int,
+            reserved: Int,
+        ): Int
     }
 
     private val api: IpHelperApi by lazy {
         val mapper = FunctionMapper { _, method ->
-            if (method.name == "getExtendedTcpTable") "GetExtendedTcpTable" else method.name
+            when (method.name) {
+                "getExtendedTcpTable" -> "GetExtendedTcpTable"
+                "getExtendedUdpTable" -> "GetExtendedUdpTable"
+                else -> method.name
+            }
         }
         Native.load("iphlpapi", IpHelperApi::class.java, mapOf(Library.OPTION_FUNCTION_MAPPER to mapper))
     }
@@ -42,6 +54,44 @@ internal object WindowsPolicySocksSocketOwnership {
         if (!socket.isConnected || socket.isClosed || socket.inetAddress?.isLoopbackAddress != true) return false
         return isOwnedPair(socket.localPort, ProcessHandle.current().pid(), socket.port, expectedServerPid)
     }
+
+    /** A loopback UDP sender must be the sole owner of its port, including wildcard bindings. */
+    internal fun ownsUdpPort(port: Int, expectedPid: Long): Boolean {
+        if (!System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) return false
+        if (port !in 1..65_535 || expectedPid <= 0) return false
+        if (!ProcessHandle.of(expectedPid).map { it.isAlive }.orElse(false)) return false
+        return readUdpOwners(port) == listOf(expectedPid)
+    }
+
+    private fun readUdpOwners(port: Int): List<Long>? = runCatching {
+        val size = IntByReference(0)
+        var result = api.getExtendedUdpTable(null, size, 0, AF_INET, UDP_OWNER_PID, 0)
+        if (result != ERROR_INSUFFICIENT_BUFFER) return@runCatching null
+        repeat(MAX_TABLE_ATTEMPTS) {
+            val byteCount = size.value
+            if (byteCount !in MIN_TABLE_BYTES..MAX_TABLE_BYTES) return@runCatching null
+            Memory(byteCount.toLong()).use { table ->
+                result = api.getExtendedUdpTable(table, size, 0, AF_INET, UDP_OWNER_PID, 0)
+                if (result == ERROR_INSUFFICIENT_BUFFER) return@repeat
+                if (result != NO_ERROR) return@runCatching null
+                val count = table.getInt(0)
+                if (count < 0 || count > (byteCount - TABLE_HEADER_BYTES) / UDP_ROW_BYTES) {
+                    return@runCatching null
+                }
+                val owners = mutableListOf<Long>()
+                repeat(count) { index ->
+                    val offset = TABLE_HEADER_BYTES + index.toLong() * UDP_ROW_BYTES
+                    val address = table.getInt(offset)
+                    val localPort = networkPort(table.getInt(offset + 4))
+                    if (localPort == port && (address == 0 || address == LOOPBACK_ADDRESS)) {
+                        owners += Integer.toUnsignedLong(table.getInt(offset + 8))
+                    }
+                }
+                return@runCatching owners
+            }
+        }
+        null
+    }.getOrNull()
 
     /** Verifies reciprocal established loopback rows for two specific live processes. */
     internal fun isOwnedPair(clientPort: Int, clientPid: Long, serverPort: Int, expectedServerPid: Long): Boolean {
@@ -108,12 +158,14 @@ internal object WindowsPolicySocksSocketOwnership {
 
     private const val AF_INET = 2
     private const val OWNER_PID_CONNECTIONS = 4
+    private const val UDP_OWNER_PID = 1
     private const val ERROR_INSUFFICIENT_BUFFER = 122
     private const val NO_ERROR = 0
     private const val TCP_ESTABLISHED = 5
     private const val LOOPBACK_ADDRESS = 0x0100007f
     private const val TABLE_HEADER_BYTES = 4
     private const val TCP_ROW_BYTES = 24
+    private const val UDP_ROW_BYTES = 12
     private const val MIN_TABLE_BYTES = TABLE_HEADER_BYTES
     private const val MAX_TABLE_BYTES = 8 * 1024 * 1024
     private const val MAX_TABLE_ATTEMPTS = 3

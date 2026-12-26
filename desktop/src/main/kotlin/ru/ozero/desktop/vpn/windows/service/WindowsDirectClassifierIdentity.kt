@@ -1,8 +1,6 @@
 package ru.ozero.desktop.vpn.windows.service
 
 import java.io.InputStream
-import java.nio.file.Files
-import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.time.Instant
@@ -15,6 +13,7 @@ internal class WindowsDirectClassifierIdentity(
     private val inspect: (Long) -> WindowsDirectProcessFacts? = ::inspectProcess,
     private val isPinnedImage: (Path) -> Boolean = WindowsDirectClassifierImage::isPinned,
     private val ownsPair: (Int, Long, Int, Long) -> Boolean = WindowsPolicySocksSocketOwnership::isOwnedPair,
+    private val ownsUdp: (Int, Long) -> Boolean = WindowsPolicySocksSocketOwnership::ownsUdpPort,
 ) {
     fun register(caller: WindowsPipeCaller, childPid: Long): Ticket {
         caller.requireInteractiveLocal()
@@ -36,6 +35,12 @@ internal class WindowsDirectClassifierIdentity(
             if (inspect(childPid) != facts) return false
             if (!ownsPair(uiPort, owner.processId.toLong(), childPort, childPid)) return false
             return inspect(childPid) == facts
+        }
+
+        fun authorizeDatagram(caller: WindowsPipeCaller, uiPort: Int, childPort: Int, udpPort: Int): Boolean {
+            if (!authorize(caller, uiPort, childPort) || udpPort !in 1..65_535) return false
+            if (!ownsUdp(udpPort, childPid)) return false
+            return inspect(childPid) == facts && authorize(caller, uiPort, childPort)
         }
     }
 
@@ -70,18 +75,10 @@ internal object WindowsDirectClassifierImage {
             security.verifyNotReparsePoint(current)
             current = current.parent
         }
-        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return false
-        val before = Files.readAttributes(
-            path, java.nio.file.attribute.BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS,
-        )
-        val observed = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use(::digest)
-        val after = Files.readAttributes(
-            path, java.nio.file.attribute.BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS,
-        )
-        before.fileKey() != null && before.fileKey() == after.fileKey() &&
-            before.size() == after.size() && before.lastModifiedTime() == after.lastModifiedTime() &&
-            MessageDigest.isEqual(pinnedDigest, observed)
+        WindowsLockedClassifierFile.matches(path, pinnedDigest)
     }.getOrDefault(false)
+
+    internal fun bundledRuntimeAvailable(): Boolean = runCatching { pinnedDigest.size == 32 }.getOrDefault(false)
 
     private fun digest(input: InputStream): ByteArray {
         val hash = MessageDigest.getInstance("SHA-256")

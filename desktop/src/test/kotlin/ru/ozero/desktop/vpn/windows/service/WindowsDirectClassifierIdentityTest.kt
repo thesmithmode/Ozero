@@ -65,4 +65,23 @@ class WindowsDirectClassifierIdentityTest {
         val ticket = identity.register(caller, 222)
         assertFalse(ticket.authorize(caller, 10001, 10002))
     }
+
+    @Test
+    fun `UDP requires both the live TCP control pair and the classifier datagram port`() {
+        var udpOwnerMatches = true
+        val identity = WindowsDirectClassifierIdentity(
+            inspect = { facts },
+            isPinnedImage = { true },
+            ownsPair = { uiPort, uiPid, childPort, childPid ->
+                uiPort == 10001 && uiPid == 111L && childPort == 10002 && childPid == 222L
+            },
+            ownsUdp = { port, pid -> udpOwnerMatches && port == 10003 && pid == 222L },
+        )
+        val ticket = identity.register(caller, 222)
+        assertTrue(ticket.authorizeDatagram(caller, 10001, 10002, 10003))
+        assertFalse(ticket.authorizeDatagram(caller, 10001, 10002, 0))
+        assertFalse(ticket.authorizeDatagram(caller, 10001, 10004, 10003))
+        udpOwnerMatches = false
+        assertFalse(ticket.authorizeDatagram(caller, 10001, 10002, 10003))
+    }
 }
