@@ -1,6 +1,7 @@
 """Non-privileged checks for the WARP lab's isolation and broker input."""
 
 import base64
+import ipaddress
 from pathlib import Path
 import runpy
 import secrets
@@ -14,6 +15,25 @@ helper = SimpleNamespace(**runpy.run_path(str(Path(__file__).resolve().parents[1
 
 
 class WarpLabTest(unittest.TestCase):
+    def test_bridge_pair_preserves_isolation_and_avoids_all_helper_return_addresses(self):
+        run_ip = mock.Mock()
+        with mock.patch.dict(smoke.create_bridge_pair.__globals__, create_pair=mock.Mock(return_value=("c", "p"))), \
+                mock.patch.object(smoke.deb, "run_ip", run_ip):
+            self.assertEqual(("c", "p"), smoke.create_bridge_pair())
+        self.assertEqual(run_ip.call_args_list, [
+            mock.call("c", "address", "del", "192.0.2.1/30", "dev", "lab0"),
+            mock.call("c", "address", "add", smoke.BRIDGE_CLIENT + "/30", "dev", "lab0"),
+            mock.call("p", "address", "del", smoke.ENDPOINT + "/30", "dev", "lab1"),
+            mock.call("p", "address", "add", smoke.BRIDGE_ENDPOINT + "/30", "dev", "lab1"),
+        ])
+        physical = ipaddress.ip_network(smoke.BRIDGE_CLIENT + "/30", strict=False)
+        self.assertIn(ipaddress.ip_address(smoke.BRIDGE_ENDPOINT), physical)
+        guards = helper.planned_bridge_return_guards({"bridgeRouteTables": [20300, 20301, 20302]})
+        for operation in guards:
+            address = ipaddress.ip_interface(operation["value"]).ip
+            if address.version == 4:
+                self.assertNotIn(address, physical)
+
     def test_client_peer_routes_reject_missing_changed_and_additional_prefixes_without_logging_keys(self):
         command = mock.Mock(return_value="peer-key\t0.0.0.0/0")
         with mock.patch.dict(smoke.require_client_peer_routes.__globals__, command=command):

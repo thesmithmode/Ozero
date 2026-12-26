@@ -42,6 +42,7 @@ HELPER_DIAGNOSTIC_FUNCTIONS = {
     "validate_session_start_payload", "startup_guard_for_broker", "owned_startup_guard",
     "require_startup_guard_blocked", "start_singbox_run_lease", "start_routes", "run_ip",
     "validate_tun_device_access", "find_active_urnetwork_tun_lease", "ensure_singbox_tun_interface",
+    "validate_bridge_return_ports_available", "planned_bridge_return_guards",
 }
 
 
@@ -126,7 +127,7 @@ def serve(descriptor, uid):
         lab.command(lab.deb.IP, "route", "add", TUNNEL_ADDRESS + "/32", "dev", PEER_TUN)
         lab.command(lab.deb.IP, "address", "add", DESTINATION + "/32", "dev", "lo")
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as packets, socket.socket() as listener:
-            packets.bind((lab.ENDPOINT, PORT))
+            packets.bind((lab.BRIDGE_ENDPOINT, PORT))
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             listener.bind((DESTINATION, 443))
             listener.listen(1)
@@ -146,7 +147,7 @@ def serve(descriptor, uid):
                         readable, _, _ = select.select([tun, packets], [], [], .1)
                         if packets in readable:
                             packet, source = packets.recvfrom(65535)
-                            require(source[0] == "192.0.2.1", "Unexpected fixture packet sender")
+                            require(source[0] == lab.BRIDGE_CLIENT, "Unexpected fixture packet sender")
                             require(packet_matches(packet, TUNNEL_ADDRESS, DESTINATION), "Unexpected fixture packet")
                             remote = source
                             os.write(tun.fileno(), packet)
@@ -184,7 +185,7 @@ def serve(descriptor, uid):
 def exercise(uid, launcher, channel, gate, handover_fixture=False):
     global stage
     user = pwd.getpwuid(uid)
-    client, peer = lab.create_pair()
+    client, peer = lab.create_bridge_pair()
     policy.LAB.mkdir()
     namespace = lab.command(*lab.netns(client), "/usr/bin/readlink", "/proc/self/ns/net")
     (policy.LAB / "client-netns").write_text(namespace)
@@ -192,8 +193,8 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
     calls, state = policy.install_private_resolver()
     # This gateway exists only inside the lab; the peer itself has no default route.
     require(not lab.deb.run_ip(peer, "route", "show", "default"), "Fixture peer has an external route")
-    lab.deb.run_ip(client, "route", "add", "default", "via", lab.ENDPOINT, "dev", "lab0")
-    lab.deb.run_ip(client, "route", "add", DESTINATION + "/32", "via", lab.ENDPOINT, "dev", "lab0")
+    lab.deb.run_ip(client, "route", "add", "default", "via", lab.BRIDGE_ENDPOINT, "dev", "lab0")
+    lab.deb.run_ip(client, "route", "add", DESTINATION + "/32", "via", lab.BRIDGE_ENDPOINT, "dev", "lab0")
     lab.command(*lab.netns(client), "/usr/sbin/nft", "-f", "-", data=rules())
     control = policy.LAB / "urnetwork-fixture-https-control"
     control.mkdir(mode=0o700)
@@ -218,7 +219,7 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
         stage = "direct_control_before"
         assert_direct_blocked(client, user.pw_name)
         # Do not let the control route outrank the policy TUN's split defaults.
-        lab.deb.run_ip(client, "route", "delete", DESTINATION + "/32", "via", lab.ENDPOINT, "dev", "lab0")
+        lab.deb.run_ip(client, "route", "delete", DESTINATION + "/32", "via", lab.BRIDGE_ENDPOINT, "dev", "lab0")
         with (policy.LAB / "urnetwork-fixture.log").open("w+", encoding="utf-8") as log:
             stage = "application_start"
             command = [*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--", "/usr/bin/env",
@@ -251,7 +252,8 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
                 location_prefix = "OZERO_URNETWORK_FIXTURE_HELPER_LOCATION="
                 reason_prefix = "OZERO_URNETWORK_FIXTURE_HELPER_REASON="
                 reasons = {"unavailable", "parent_unavailable", "parent_inactive", "parent_identity", "foreign_lease",
-                           "parent_required", "guard_parent_conflict", "guard_owner", "guard_unavailable"}
+                           "parent_required", "guard_parent_conflict", "guard_owner", "guard_unavailable",
+                           "bridge_return_in_use"}
                 for line in lines:
                     if line.startswith(reason_prefix):
                         if line[len(reason_prefix):] in reasons:
@@ -313,10 +315,10 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
         stage = "network_cleanup"
         policy.verify_cleanup(client, calls, state)
         lab.deb.assert_interface_absent(client, "ozero-urnet")
-        lab.deb.run_ip(client, "route", "add", DESTINATION + "/32", "via", lab.ENDPOINT, "dev", "lab0")
+        lab.deb.run_ip(client, "route", "add", DESTINATION + "/32", "via", lab.BRIDGE_ENDPOINT, "dev", "lab0")
         stage = "direct_control_after"
         assert_direct_blocked(client, user.pw_name)
-        lab.deb.run_ip(client, "route", "delete", DESTINATION + "/32", "via", lab.ENDPOINT, "dev", "lab0")
+        lab.deb.run_ip(client, "route", "delete", DESTINATION + "/32", "via", lab.BRIDGE_ENDPOINT, "dev", "lab0")
         lab.command(*lab.netns(client), "/usr/sbin/nft", "delete", "table", "inet", TABLE)
     print("OZERO_INSTALLED_URNETWORK_PACKET_FIXTURE_TUN_HTTPS_OK", flush=True)
 

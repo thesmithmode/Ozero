@@ -28,14 +28,14 @@ class Fixture:
             directory.chmod(0o700)
         script = str(Path(__file__).with_name('smoke_linux_handover_fixture.py').resolve())
         handover.start(stack, [*lab.netns(client), *handover.RUN, script, 'supervisor', str(executable),
-                               'fptn' if engine == 'fptn' else 'policy'],
+                               'fptn' if engine in ('fptn', 'urnetwork') else 'policy'],
                        'supervisor')
         ui = handover.start(stack, [*lab.netns(client), '/usr/bin/setpriv', '--reuid', str(uid),
                                     '--regid', str(user.pw_gid), '--clear-groups', str(handler)], 'handler')
         require(Path(f'/proc/{ui.pid}/exe').resolve() == handler.resolve(), 'Unexpected fixture handler')
         require(Path(f'/proc/{ui.pid}').stat().st_uid == uid, 'Unexpected fixture handler owner')
         lab.deb.run_ip(peer, 'address', 'add', '203.0.113.27/32', 'dev', 'lo')
-        expected_source = '192.0.2.129' if engine == 'fptn' else '192.0.2.1'
+        expected_source = '192.0.2.129' if engine in ('fptn', 'urnetwork') else '192.0.2.1'
         self.peer = subprocess.Popen(
             [*lab.netns(peer), '/usr/sbin/runuser', '-u', user.pw_name, '--', *handover.RUN, '-c',
              'import runpy,sys; runpy.run_path(sys.argv[1])["serve_peer"](sys.argv[2])',

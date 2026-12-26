@@ -29,6 +29,8 @@ CLIENT_IP = "10.64.0.2"
 PEER_IP = "10.64.0.1"
 SERVICE_IP = "198.51.100.50"
 ENDPOINT = "192.0.2.2"
+BRIDGE_CLIENT = "192.0.2.129"
+BRIDGE_ENDPOINT = "192.0.2.130"
 NS_TYPES = ("mnt", "net", "pid")
 
 
@@ -98,6 +100,16 @@ def create_pair():
         require({link["ifname"] for link in links} == {"lo", dev}, "Unexpected interface in WARP lab")
         for family in ("-4", "-6"):
             require(not deb.run_ip(namespace, family, "route", "show", "default"), "Unexpected external route")
+    return client, peer
+
+
+def create_bridge_pair():
+    """Create an isolated physical pair outside the reserved Bridge return pool."""
+    client, peer = create_pair()
+    for namespace, device, old, new in ((client, "lab0", "192.0.2.1", BRIDGE_CLIENT),
+                                        (peer, "lab1", ENDPOINT, BRIDGE_ENDPOINT)):
+        deb.run_ip(namespace, "address", "del", old + "/30", "dev", device)
+        deb.run_ip(namespace, "address", "add", new + "/30", "dev", device)
     return client, peer
 
 

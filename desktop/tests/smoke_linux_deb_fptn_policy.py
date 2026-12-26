@@ -27,7 +27,7 @@ policy = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("smoke_li
 native_path = Path(__file__).parent / "native/fptn/real_peer_smoke.py"
 native = SimpleNamespace(**runpy.run_path(str(native_path)))
 lab, require, RUN = policy.lab, policy.require, policy.RUN
-PEER, CLIENT, DESTINATION = "192.0.2.130", "192.0.2.129", "203.0.113.10"
+PEER, CLIENT, DESTINATION = lab.BRIDGE_ENDPOINT, lab.BRIDGE_CLIENT, "203.0.113.10"
 PORT, HTTP_PORTS, SNI = 4430, (18080, 18081), "example.test"
 # Each fresh installed FPTN session uses a distinct destination port so the
 # kernel never has to accept a repeated TCP tuple across teardown/restart.
@@ -545,13 +545,7 @@ def run_installed(client, peer, launcher, user, runtime_environment, https_probe
 
 def exercise(uid, launcher, server, passwd, prepare_https=None):
     user = pwd.getpwuid(uid)
-    client, peer = lab.create_pair()
-    # 192.0.2.1 through .3 are reserved native Bridge return addresses. Keep
-    # both synthetic endpoints outside that pool instead of weakening the helper.
-    for namespace, device, old, new in ((client, "lab0", "192.0.2.1", CLIENT),
-                                        (peer, "lab1", "192.0.2.2", PEER)):
-        lab.deb.run_ip(namespace, "address", "del", old + "/30", "dev", device)
-        lab.deb.run_ip(namespace, "address", "add", new + "/30", "dev", device)
+    client, peer = lab.create_bridge_pair()
     policy.LAB.mkdir()
     (policy.LAB / "client-netns").write_text(lab.command(*lab.netns(client), "/usr/bin/readlink", "/proc/self/ns/net"))
     runtime_environment = policy.isolated_native_workspace_environment(user, "fptn")

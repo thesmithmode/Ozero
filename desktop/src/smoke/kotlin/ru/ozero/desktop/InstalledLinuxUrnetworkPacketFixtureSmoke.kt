@@ -32,7 +32,7 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 
 /** Installed URnetwork packet bridge against a local fixture, not a provider or SDK session. */
 internal object InstalledLinuxUrnetworkPacketFixtureSmoke {
-    private const val PEER = "192.0.2.2"
+    private const val PEER = "192.0.2.130"
     private const val PORT = 19443
     private const val DESTINATION = "203.0.113.20"
 
@@ -141,6 +141,7 @@ internal object InstalledLinuxUrnetworkPacketFixtureSmoke {
             "validate_session_start_payload", "startup_guard_for_broker", "owned_startup_guard",
             "require_startup_guard_blocked", "start_singbox_run_lease", "start_routes", "run_ip",
             "validate_tun_device_access", "find_active_urnetwork_tun_lease", "ensure_singbox_tun_interface",
+            "validate_bridge_return_ports_available", "planned_bridge_return_guards",
         )
         val pattern = Regex("ozero\\.helper\\.([a-z_]+)\\(ozero-net-helper:([0-9]{1,6})\\)")
         var lastFrame: String? = null
@@ -187,6 +188,7 @@ internal object InstalledLinuxUrnetworkPacketFixtureSmoke {
             "Startup protection requires a separately scoped native target" to "guard_parent_conflict",
             "The startup guard belongs to another broker session" to "guard_owner",
             "The startup guard lease is unavailable" to "guard_unavailable",
+            "A reserved sing-box Bridge return address is already routed" to "bridge_return_in_use",
         )
         if ("Remote helper start" !in line) return null
         return known.entries.firstOrNull { (message, _) -> message in line }?.value
