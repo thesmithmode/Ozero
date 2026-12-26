@@ -55,14 +55,32 @@ class DesktopEngineOptionsTest {
     @Test
     fun `moving a grouped WARP row keeps the original transport order and ids`() {
         val original = listOf("SINGBOX", "MASQUE", "FPTN", "WARP")
-        assertEquals(listOf("MASQUE", "WARP", "SINGBOX", "FPTN"), desktopMoveAutoChoice(original, "MASQUE", -1))
-        assertEquals(listOf("SINGBOX", "FPTN", "MASQUE", "WARP"), desktopMoveAutoChoice(original, "MASQUE", 1))
-        assertEquals(original, desktopMoveAutoChoice(original, "WARP", -1))
+        val up = listOf("MASQUE", "WARP", "SINGBOX", "FPTN")
+        val down = listOf("SINGBOX", "FPTN", "MASQUE", "WARP")
+        for (id in listOf("MASQUE", "WARP")) {
+            assertEquals(up, desktopMoveAutoChoice(original, id, -1))
+            assertEquals(down, desktopMoveAutoChoice(original, id, 1))
+        }
         assertEquals(original, desktopMoveAutoChoice(original, "FPTN", 1))
         assertEquals(original, desktopMoveAutoChoice(original, "SINGBOX", -1))
         assertEquals(original, desktopMoveAutoChoice(original, "SINGBOX", 0))
+        assertEquals(original, desktopMoveAutoChoice(original, "WARP", 2))
+        assertEquals(original, desktopMoveAutoChoice(original, "MISSING", 1))
+        val alternate = listOf("SINGBOX", "WARP", "FPTN", "MASQUE", "UNKNOWN")
+        for (id in listOf("MASQUE", "WARP")) {
+            assertEquals(
+                listOf("WARP", "MASQUE", "SINGBOX", "FPTN", "UNKNOWN"),
+                desktopMoveAutoChoice(alternate, id, -1),
+            )
+            assertEquals(
+                listOf("SINGBOX", "FPTN", "WARP", "MASQUE", "UNKNOWN"),
+                desktopMoveAutoChoice(alternate, id, 1),
+            )
+        }
         val single = listOf("MASQUE", "FPTN")
         assertEquals(single.reversed(), desktopMoveAutoChoice(single, "FPTN", -1))
+        assertEquals(single.reversed(), desktopMoveAutoChoice(single, "WARP", 1))
+        assertEquals(single.reversed(), desktopMoveAutoChoice(single, "MASQUE", 1))
     }
 
     @Test

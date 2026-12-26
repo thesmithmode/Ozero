@@ -141,10 +141,11 @@ class UrnetworkBalanceCardComposeMatrixTest {
         composeRule.onAllNodesWithText(app.getString(R.string.urnetwork_referral_bonus, 0L)).assertCountEquals(0)
         assertEquals(25L * 1024L * 1024L * 1024L + 100L, state.value.availableBytes)
     }
+
     @Test
     fun `referral-only metrics show referral benefit without a reliability row`() {
         val state = UrnetworkBalanceState(
-            snapshot = SubscriptionBalanceSnapshot(100L, 0L, 200L, 0L, null, null),
+            snapshot = SubscriptionBalanceSnapshot(1_024L, 0L, 2_048L, 0L, null, null),
             isLoading = false,
             lastError = null,
             meanReliabilityWeight = 0.0,
@@ -155,7 +156,6 @@ class UrnetworkBalanceCardComposeMatrixTest {
         composeRule.onNodeWithText(app.getString(R.string.urnetwork_referrals_label, 2L)).assertIsDisplayed()
         composeRule.onNodeWithText(app.getString(R.string.urnetwork_referral_bonus, 60L)).assertIsDisplayed()
         composeRule.onAllNodesWithText(app.getString(R.string.urnetwork_reliability_label, 0.0)).assertCountEquals(0)
-        composeRule.onNodeWithText(formatBytes(100L)).assertIsDisplayed()
+        composeRule.onNodeWithText(formatBytes(1_024L)).assertIsDisplayed()
     }
-
 }
