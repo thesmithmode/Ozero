@@ -29,7 +29,7 @@ internal fun <T> prepareGfVpnStart(
     }
 }, DesktopIoExecutors.executor).thenCompose { result ->
     attempt.whileActive { result.fold(start, failure) }
-        ?: CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
+        ?: CompletableFuture.completedFuture(cleanedStartupCancellation(attempt))
 }
 
 internal fun DesktopAppState.startGfVpnEngine(
@@ -66,6 +66,7 @@ internal fun DesktopAppState.startGfVpnEngine(
                         consentHandover,
                         ipv6Enabled,
                         handoverIdentity = handoverRoute?.let(::desktopLinuxHandoverIdentity),
+                        cancellation = attempt,
                     )
                 },
                 onFailure = { failedBeforeStart("Не удалось подготовить runtime gfVPN.") },

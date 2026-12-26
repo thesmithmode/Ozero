@@ -275,11 +275,11 @@ private fun DesktopAppState.startSingleDesktopEngine(
             userPreferences.desktopProxyChainEnabled
         ) {
             resolveConfiguredSingbox().fold(
-                onSuccess = { startConfiguredByeDpiChain(it, consentHandover, handoverRoute) },
+                onSuccess = { startConfiguredByeDpiChain(it, consentHandover, handoverRoute, cancellation) },
                 onFailure = { failedBeforeStart(it.message ?: SINGBOX_SETUP) },
             )
         } else if (usesLinuxStandaloneByeDpiPolicy()) {
-            startMarkedByeDpiPolicy(consentHandover)
+            startMarkedByeDpiPolicy(consentHandover, cancellation)
         } else {
             startStandaloneByeDpi(
                 capabilities = byeDpiCapabilities,
@@ -294,7 +294,7 @@ private fun DesktopAppState.startSingleDesktopEngine(
             )
         }
     }
-    DesktopEngineOption.SINGBOX.name -> startConfiguredSingbox(consentHandover, handoverRoute)
+    DesktopEngineOption.SINGBOX.name -> startConfiguredSingbox(consentHandover, handoverRoute, cancellation)
     DesktopEngineOption.FPTN.name -> startFptnEngine(consentHandover, cancellation)
     DesktopEngineOption.OPERA.name -> {
         val opera = operaPolicyInput()
@@ -306,6 +306,7 @@ private fun DesktopAppState.startSingleDesktopEngine(
             consentHandover,
             userPreferences.ipv6Enabled,
             handoverIdentity = handoverRoute?.let(::desktopLinuxHandoverIdentity),
+            cancellation = cancellation,
         )
     }
     DesktopEngineOption.MASQUE.name -> {
@@ -327,6 +328,7 @@ private fun DesktopAppState.startSingleDesktopEngine(
                 consentHandover,
                 userPreferences.ipv6Enabled,
                 handoverIdentity = handoverRoute?.let(::desktopLinuxHandoverIdentity),
+                cancellation = cancellation,
             )
         }
     }
@@ -422,9 +424,9 @@ internal fun missingEgressTargetOutcome(engine: String, cleanup: () -> Boolean):
     return DesktopEngineStartOutcome.Failed(cleaned, "$engine egress target is not ready.")
 }
 
-// WARP's cancelPublication and explicit rollback before policy registration prove cleanup.
-// A cancellation from the later policy start does not carry the same guarantee.
-private fun cleanedStartupCancellation(cancellation: DesktopEngineSwitch.Cancellation?): DesktopEngineStartOutcome {
+// Use only before resource acquisition or after confirmed rollback. Once policy takes
+// ownership its runtime supplies cleanup confirmation separately from the generic outcome.
+internal fun cleanedStartupCancellation(cancellation: DesktopEngineSwitch.Cancellation?): DesktopEngineStartOutcome {
     cancellation?.confirmCancelledStartupCleanup()
     return DesktopEngineStartOutcome.Cancelled
 }
@@ -585,6 +587,7 @@ private fun DesktopAppState.startFptnEngine(
 
 private fun DesktopAppState.startMarkedByeDpiPolicy(
     consentHandover: Boolean,
+    cancellation: DesktopEngineSwitch.Cancellation?,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val config = runCatching { byeDpiSettings.runtimeConfig() }.getOrElse { return failedBeforeStart(BYEDPI_CONFIG) }
     val runtime = runCatching { BundledByeDpiRuntime() }.getOrElse {
@@ -594,13 +597,15 @@ private fun DesktopAppState.startMarkedByeDpiPolicy(
     return connectPolicyProxyEngine(
         runtime, config, emptyList(), userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
         "byedpi", consentHandover, userPreferences.ipv6Enabled,
+        cancellation = cancellation,
     )
 }
 
 private fun DesktopAppState.startConfiguredByeDpiChain(
     selected: SingboxDesktopProfile,
     consentHandover: Boolean,
-    handoverRoute: DesktopVpnRouteOwner? = null,
+    handoverRoute: DesktopVpnRouteOwner?,
+    cancellation: DesktopEngineSwitch.Cancellation?,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val config = runCatching { byeDpiSettings.runtimeConfig() }.getOrElse {
         return failedBeforeStart(BYEDPI_CONFIG)
@@ -626,6 +631,7 @@ private fun DesktopAppState.startConfiguredByeDpiChain(
         userPreferences.ipv6Enabled,
         policyDnsServerAddress,
         handoverRoute?.let(::desktopLinuxHandoverIdentity),
+        cancellation,
     )
 }
 
@@ -659,12 +665,13 @@ internal fun DesktopAppState.resolveConfiguredSingbox(
 private fun DesktopAppState.startConfiguredSingbox(
     consentHandover: Boolean,
     handoverRoute: DesktopVpnRouteOwner?,
+    cancellation: DesktopEngineSwitch.Cancellation?,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val composed = resolveConfiguredSingbox().getOrElse {
         return failedBeforeStart(it.message ?: SINGBOX_SETUP)
     }
     if (userPreferences.desktopProxyChainEnabled) {
-        return startConfiguredByeDpiChain(composed, consentHandover, handoverRoute)
+        return startConfiguredByeDpiChain(composed, consentHandover, handoverRoute, cancellation)
     }
     val runtime = runCatching { BundledSingboxRuntime.extract() }.getOrElse {
         return failedBeforeStart(it.message ?: "Не удалось подготовить sing-box runtime.")
@@ -689,6 +696,7 @@ private fun DesktopAppState.startConfiguredSingbox(
         consentHandover,
         userPreferences.ipv6Enabled,
         handoverIdentity = handoverRoute?.let(::desktopLinuxHandoverIdentity),
+        cancellation = cancellation,
     )
 }
 

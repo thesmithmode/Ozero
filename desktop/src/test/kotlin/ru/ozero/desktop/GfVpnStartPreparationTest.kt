@@ -42,6 +42,7 @@ class GfVpnStartPreparationTest {
         assertTrue(interrupted.await(5, TimeUnit.SECONDS))
         assertEquals(DesktopEngineStartOutcome.Cancelled, result.get(5, TimeUnit.SECONDS))
         assertFalse(started.get())
+        assertTrue(attempt.cancelledStartupCleaned)
     }
 
     @Test
@@ -60,5 +61,19 @@ class GfVpnStartPreparationTest {
         )
         assertEquals(DesktopEngineStartOutcome.Cancelled, result.get(5, TimeUnit.SECONDS))
         assertFalse(prepared.get())
+        assertTrue(attempt.cancelledStartupCleaned)
+    }
+
+    @Test
+    fun `an unknown cancellation after policy registration does not prove gfVPN cleanup`() {
+        val attempt = DesktopEngineSwitch.Cancellation("GFVPN")
+        val result = prepareGfVpnStart(
+            attempt = attempt,
+            prepare = { Result.success(Unit) },
+            start = { CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled) },
+            failure = { error("Preparation must succeed") },
+        )
+        assertEquals(DesktopEngineStartOutcome.Cancelled, result.get(5, TimeUnit.SECONDS))
+        assertFalse(attempt.cancelledStartupCleaned)
     }
 }

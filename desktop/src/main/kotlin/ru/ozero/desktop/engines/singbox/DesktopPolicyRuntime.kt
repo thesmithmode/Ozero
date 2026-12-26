@@ -307,6 +307,7 @@ internal class DesktopPolicyRuntime(
         ipv6Enabled: Boolean = true,
         dnsServerAddress: String = SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS,
         handoverIdentity: LinuxRouteHandoverIdentity? = null,
+        onCancelledCleanup: () -> Unit = {},
     ): CompletableFuture<DesktopProxyConnection.StartOutcome> {
         val primaryOwner = UnstartedPolicyProxyOwner(engine as? AutoCloseable)
         val proxy = PolicyTunTargetFactory(routingEngineId, primaryOwner) {
@@ -322,6 +323,7 @@ internal class DesktopPolicyRuntime(
             ipv6Enabled = ipv6Enabled,
             dnsServerAddress = dnsServerAddress,
             handoverIdentity = handoverIdentity,
+            onCancelledCleanup = onCancelledCleanup,
         )
     }
 
@@ -334,6 +336,7 @@ internal class DesktopPolicyRuntime(
         ipv6Enabled: Boolean = true,
         dnsServerAddress: String = SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS,
         handoverIdentity: LinuxRouteHandoverIdentity? = null,
+        onCancelledCleanup: () -> Unit = {},
     ): CompletableFuture<DesktopProxyConnection.StartOutcome> {
         val outcome = CompletableFuture<DesktopProxyConnection.StartOutcome>()
         val reservedEngineId = activeEngineId
@@ -369,7 +372,11 @@ internal class DesktopPolicyRuntime(
             ipv6Enabled, dnsServerAddress, handoverIdentity, outcome,
         )
         // A coroutine cancelling its await must not complete the operation tracked for shutdown.
-        return outcome.copy()
+        return outcome.thenApply { result ->
+            // Only handleStartupFailure emits Cancelled, after releasing both runner and targets.
+            if (result == DesktopProxyConnection.StartOutcome.Cancelled) onCancelledCleanup()
+            result
+        }
     }
 
     private fun executeTargetStartup(

@@ -20,6 +20,7 @@ internal fun startByeDpiSingboxChainWithOutcome(
     ipv6Enabled: Boolean = false,
     dnsServerAddress: String = "1.1.1.1",
     handoverIdentity: LinuxRouteHandoverIdentity? = null,
+    cancellation: DesktopEngineSwitch.Cancellation? = null,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     // Preserve the concrete platform refusal and perform no native allocation
     // before the policy accepts ownership.
@@ -46,6 +47,7 @@ internal fun startByeDpiSingboxChainWithOutcome(
         ipv6Enabled = ipv6Enabled,
         dnsServerAddress = dnsServerAddress,
         handoverIdentity = handoverIdentity,
+        onCancelledCleanup = { cancellation?.confirmCancelledStartupCleanup() },
     ).thenApply { result ->
         result.toPolicyOutcome(emptyList(), "Не удалось закрыть неиспользованную цепочку движков.")
     }

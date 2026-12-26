@@ -63,6 +63,7 @@ internal fun DesktopAppState.startLinuxNativePolicy(
             handoverIdentity = handoverIdentity,
             ipv6Enabled = ipv6,
             dnsServerAddress = policyDnsServerAddress,
+            onCancelledCleanup = { cancellation?.confirmCancelledStartupCleanup() },
         )
     }
 }

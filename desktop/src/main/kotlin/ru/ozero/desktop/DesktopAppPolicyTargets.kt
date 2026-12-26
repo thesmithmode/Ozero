@@ -230,6 +230,7 @@ internal fun DesktopAppState.connectPolicyProxyEngine(
     ipv6Enabled: Boolean = false,
     dnsServerAddress: String = policyDnsServerAddress,
     handoverIdentity: LinuxRouteHandoverIdentity? = null,
+    cancellation: DesktopEngineSwitch.Cancellation? = null,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val resources = listOfNotNull(engine as? AutoCloseable)
     if (!routingEditor.valid) return rejectInvalidRouting(resources)
@@ -273,6 +274,7 @@ internal fun DesktopAppState.connectPolicyProxyEngine(
         ipv6Enabled,
         dnsServerAddress,
         handoverIdentity,
+        onCancelledCleanup = { cancellation?.confirmCancelledStartupCleanup() },
     ).thenApply { result ->
         result.toPolicyOutcome(resources, "Не удалось закрыть неиспользованный runtime движка.")
     }
@@ -287,6 +289,7 @@ internal fun DesktopAppState.connectProxyEngine(
     ipv6Enabled: Boolean = false,
     dnsServerAddress: String = policyDnsServerAddress,
     handoverIdentity: LinuxRouteHandoverIdentity? = null,
+    cancellation: DesktopEngineSwitch.Cancellation? = null,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val engine = try {
         DesktopProxyEngineFactory.create(engineId)
@@ -305,6 +308,7 @@ internal fun DesktopAppState.connectProxyEngine(
         desktopIpv6EnabledForEngine(ipv6Enabled, engineId),
         dnsServerAddress,
         handoverIdentity,
+        cancellation,
     )
 }
 
@@ -345,6 +349,9 @@ internal fun DesktopAppState.startPolicyTargets(
             handoverIdentity = handoverIdentity,
             ipv6Enabled = ipv6Enabled,
             dnsServerAddress = dnsServerAddress,
+            onCancelledCleanup = {
+                if (cleanupComplete()) cancellation?.confirmCancelledStartupCleanup()
+            },
         )
     }
 }
