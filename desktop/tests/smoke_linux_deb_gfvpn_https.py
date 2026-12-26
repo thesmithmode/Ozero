@@ -87,6 +87,16 @@ def dropped_packets(peer):
     return counters[0]
 
 
+def vmess_peer_packets(peer):
+    output = lab.command(*lab.netns(peer), '/usr/sbin/nft', '-j', 'list', 'chain',
+                         'inet', 'ozero_vmess_fixture', 'input')
+    entries = json.loads(output)['nftables']
+    counters = [expr['counter']['packets'] for item in entries if 'rule' in item
+                for expr in item['rule']['expr'] if isinstance(expr.get('counter'), dict)]
+    require(len(counters) == 1 and type(counters[0]) is int, 'Missing VMess peer counter')
+    return counters[0]
+
+
 def assert_direct_blocked(client, peer, user):
     before = dropped_packets(peer)
     subprocess.run(client_command(client, user, 'direct_blocked'), check=True,
@@ -108,7 +118,31 @@ def wait_ready(path, process):
         time.sleep(.1)
 
 
-def exercise(uid, launcher, channel):
+def prepare_vmess_tls(user):
+    """Create an ephemeral peer CA inside the private mount namespace only."""
+    directory = policy.LAB / 'vmess-fixture'
+    directory.mkdir(mode=0o755)
+
+    def openssl(*args):
+        subprocess.run(['/usr/bin/openssl', *args], cwd=directory, check=True, timeout=20,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    openssl('req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
+            '-keyout', 'ca-key.pem', '-out', 'ca.pem', '-days', '2', '-subj', '/CN=Fixture CA',
+            '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign,cRLSign')
+    openssl('req', '-new', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
+            '-keyout', 'leaf-key.pem', '-out', 'leaf.csr', '-subj', '/CN=tls.fixture.test')
+    (directory / 'leaf.ext').write_text('subjectAltName=DNS:tls.fixture.test\nextendedKeyUsage=serverAuth\n')
+    openssl('x509', '-req', '-in', 'leaf.csr', '-CA', 'ca.pem', '-CAkey', 'ca-key.pem', '-CAcreateserial',
+            '-out', 'leaf.pem', '-days', '2', '-extfile', 'leaf.ext')
+    os.chown(directory / 'leaf-key.pem', user.pw_uid, user.pw_gid)
+    (directory / 'leaf-key.pem').chmod(0o600)
+    (directory / 'ca.pem').chmod(0o644)
+    (directory / 'leaf.pem').chmod(0o644)
+    return directory
+
+
+def exercise(uid, launcher, channel, vmess_fixture=False):
     global stage
     user = pwd.getpwuid(uid)
     stage = 'topology'
@@ -128,6 +162,13 @@ def exercise(uid, launcher, channel):
              f'add rule inet ozero_https_lab input iifname "lab1" ip daddr {policy.GF_DEST} tcp dport 443 counter drop\n')
     subprocess.run([*lab.netns(peer), '/usr/sbin/nft', '-f', '-'], input=rules, text=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=10)
+    if vmess_fixture:
+        fixture_rules = ('add table inet ozero_vmess_fixture\n'
+                         'add chain inet ozero_vmess_fixture input { type filter hook input priority 1; }\n'
+                         f'add rule inet ozero_vmess_fixture input iifname "lab1" '
+                         f'ip daddr {policy.GF_PEER} tcp dport 1084 counter\n')
+        subprocess.run([*lab.netns(peer), '/usr/sbin/nft', '-f', '-'], input=fixture_rules, text=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=10)
     control = policy.LAB / 'https-control'
     home = policy.LAB / 'home'
     for directory in (control, home):
@@ -137,7 +178,8 @@ def exercise(uid, launcher, channel):
         stage = 'peer'
         upstream = policy.start_service(stack, peer, user.pw_name, 'gf_primary_peer', uid)
         marker = policy.start_service(stack, peer, user.pw_name, 'gf_marker_peer', uid)
-        xray = policy.start_gf_xray_peer(stack, peer, user, allow_https=True)
+        tls_dir = prepare_vmess_tls(user) if vmess_fixture else None
+        xray = policy.start_gf_xray_peer(stack, peer, user, allow_https=True, vmess_tls=tls_dir)
         policy.start_service(stack, client, user.pw_name, 'stub', uid)
         policy.wait_ipv6_ready(client)
         # The first four bytes carry the public address to the WARP lab. Here
@@ -166,6 +208,7 @@ def exercise(uid, launcher, channel):
             command = [*lab.netns(client), '/usr/sbin/runuser', '-u', user.pw_name, '--', '/usr/bin/env',
                        'HOME=' + str(home), *runtime_environment, 'OZERO_INSTALLED_POLICY_LAB=1',
                        'OZERO_INSTALLED_POLICY_GFVPN_SECONDARY=1', 'OZERO_INSTALLED_GFVPN_HTTPS_LAB=1',
+                       'OZERO_INSTALLED_GFVPN_VMESS_FIXTURE=' + ('1' if vmess_fixture else '0'),
                        '/usr/bin/xvfb-run', '-a', launcher, '--linux-installed-vpn-smoke']
             app = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
             stack.callback(lab.stop_process, app)
@@ -175,6 +218,7 @@ def exercise(uid, launcher, channel):
             require(len(route) == 1 and route[0]['dev'] == policy.TUN, 'HTTPS route bypassed policy TUN')
             stage = 'https-connect'
             counters_before = proxy_https.tunnel_counters(lab, client, policy.TUN)
+            vmess_before = vmess_peer_packets(peer) if vmess_fixture else None
             result = subprocess.run(client_command(client, user.pw_name, 'client_https'), check=False,
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=30)
             progress = result.stdout.splitlines()
@@ -189,6 +233,8 @@ def exercise(uid, launcher, channel):
             counters_after = proxy_https.tunnel_counters(lab, client, policy.TUN)
             require(all(after > before for before, after in zip(counters_before, counters_after)),
                     'HTTPS did not transfer both ways through the policy TUN')
+            if vmess_fixture:
+                require(vmess_peer_packets(peer) > vmess_before, 'VMess peer did not carry HTTPS traffic')
             stage = 'https-relay'
             require(relay.wait(timeout=10) == 0 and relay.stdout.read().splitlines() == ['accepted', 'relayed'],
                     'HTTPS relay did not complete')
@@ -199,6 +245,8 @@ def exercise(uid, launcher, channel):
             require(app.wait(timeout=120) == 0, 'Installed policy smoke failed')
             log.seek(0)
             lines = log.read().splitlines()
+            if vmess_fixture:
+                require('OZERO_GFVPN_VMESS_WS_TLS_FIXTURE_OK' in lines, 'Missing VMess fixture assertion')
             for expected in ('OZERO_INSTALLED_LINUX_POLICY_TUN_OK', 'OZERO_GFVPN_SECONDARY_TRAFFIC_OK',
                              'OZERO_GFVPN_SECONDARY_CLEANUP_OK', 'OZERO_SINGBOX_AUTOMATIC_EGRESS_OK',
                              'OZERO_POLICY_PROCESS_ENGINE_PRECEDENCE_OK'):
@@ -215,15 +263,17 @@ def exercise(uid, launcher, channel):
         policy.verify_native_workspaces_retired()
         stage = 'direct-after'
         assert_direct_blocked(client, peer, user.pw_name)
-    print('OZERO_GFVPN_HTTPS_TUN_VLESS_OK', flush=True)
+    print('OZERO_GFVPN_HTTPS_TUN_VMESS_WS_TLS_FIXTURE_OK' if vmess_fixture
+          else 'OZERO_GFVPN_HTTPS_TUN_VLESS_OK', flush=True)
 
 
-def isolated(uid, descriptors, launcher):
+def isolated(uid, descriptors, launcher, vmess_fixture=False):
     global stage
     require(len(descriptors) == len(lab.NS_TYPES) + 1, 'Missing isolated HTTPS channel')
     channel = https.inherited_channel(descriptors[-1])
     try:
-        policy.isolated(uid, launcher, descriptors[:-1], scenario=lambda owner, app: exercise(owner, app, channel))
+        policy.isolated(uid, launcher, descriptors[:-1],
+                        scenario=lambda owner, app: exercise(owner, app, channel, vmess_fixture))
     except Exception:
         print('OZERO_GFVPN_HTTPS_FAILED stage=' + stage, flush=True)
         sys.exit(1)
@@ -236,6 +286,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--owner-uid', type=int, required=True)
     parser.add_argument('--launcher', required=True)
+    parser.add_argument('--vmess-fixture', action='store_true')
     args = parser.parse_args()
     require(os.geteuid() == 0 and args.owner_uid > 0, 'Expected root and a non-root owner')
     require(Path(args.launcher).is_absolute() and Path(args.launcher).name == 'Ozero', 'Invalid launcher')
@@ -261,8 +312,9 @@ def main():
         subprocess.run(['/usr/bin/unshare', '--mount', '--net', '--pid', '--fork', '--kill-child',
                         '--mount-proc', '--propagation', 'private', '--', *RUN, '-c',
                         'import runpy,sys; runpy.run_path(sys.argv[1])["isolated"]('
-                        'int(sys.argv[2]),list(map(int,sys.argv[4:])),sys.argv[3])',
-                        SCRIPT, str(args.owner_uid), args.launcher, *map(str, child_fds)],
+                        'int(sys.argv[2]),list(map(int,sys.argv[5:])),sys.argv[3],sys.argv[4]=="1")',
+                        SCRIPT, str(args.owner_uid), args.launcher, '1' if args.vmess_fixture else '0',
+                        *map(str, child_fds)],
                        pass_fds=child_fds, check=True, timeout=260, stderr=subprocess.DEVNULL,
                        env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C.UTF-8', 'HOME': '/'})
         right.close()

@@ -318,7 +318,7 @@ def gf_marker_peer():
                 )
 
 
-def start_gf_xray_peer(stack, namespace, user, *, allow_https=False):
+def start_gf_xray_peer(stack, namespace, user, *, allow_https=False, vmess_tls=None):
     directory = LAB / "gfvpn"
     directory.mkdir(mode=0o700)
     binary = directory / "xray"
@@ -335,7 +335,14 @@ def start_gf_xray_peer(stack, namespace, user, *, allow_https=False):
     config.write_text(json.dumps({
         "log": {"loglevel": "none"},
         "inbounds": [{"listen": GF_PEER, "port": GF_PORT, "protocol": "vless",
-                      "settings": {"clients": [{"id": GF_UUID}], "decryption": "none"}}],
+                      "settings": {"clients": [{"id": GF_UUID}], "decryption": "none"}},
+                     *([{"listen": GF_PEER, "port": 1084, "protocol": "vmess",
+                         "settings": {"clients": [{"id": GF_UUID, "alterId": 0}]},
+                         "streamSettings": {"network": "ws", "security": "tls",
+                             "wsSettings": {"path": "/vmess-fixture", "host": "ws.fixture.test"},
+                             "tlsSettings": {"rejectUnknownSni": True, "certificates": [{
+                                 "certificateFile": str(vmess_tls / "leaf.pem"),
+                                 "keyFile": str(vmess_tls / "leaf-key.pem")}]}}}] if vmess_tls else [])],
         "outbounds": [{"protocol": "freedom", **({"sendThrough": GF_DEST} if allow_https else {}),
                        "settings": {"finalRules": [
             {"action": "allow", "network": "tcp", "ip": [GF_DEST + "/32"], "port": 18080},
