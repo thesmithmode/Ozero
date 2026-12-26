@@ -165,6 +165,42 @@ class WindowsDirectSocketTest {
         }
     }
 
+    @Test
+    fun `UDP receive errors fail without publishing data and socket remains closable`() {
+        val api = FakeWinsock().apply { receiveError = 10040 }
+        val socket = WindowsDirectSocket.openBound(
+            api, 42, "192.168.1.10", "8.8.8.8", 53, WindowsDirectTransport.UDP,
+        ) {}
+        try {
+            socket.connect()
+            val response = ByteArray(65_507) { 42 }
+            assertThrows(IOException::class.java) { socket.receiveDatagram(response) }
+            assertTrue(response.all { it == 42.toByte() })
+            api.receiveError = 0
+            api.received = byteArrayOf(7, 8)
+            assertEquals(2, socket.receiveDatagram(response))
+        } finally {
+            socket.close()
+        }
+        assertEquals(listOf("shutdown", "socket-close", "cleanup"), api.events.takeLast(3))
+    }
+
+    @Test
+    fun `shutdown and Winsock cleanup failures retain each later stage for retry`() {
+        val api = FakeWinsock().apply { shutdownError = 10013 }
+        val socket = WindowsDirectSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8", 443) {}
+        assertThrows(IOException::class.java) { socket.close() }
+        assertEquals("shutdown", api.events.last())
+        api.shutdownError = 0
+        api.cleanupFailure = true
+        assertThrows(IOException::class.java) { socket.close() }
+        assertEquals(listOf("shutdown", "socket-close", "cleanup"), api.events.takeLast(3))
+        api.cleanupFailure = false
+        socket.close()
+        assertEquals(1, api.events.count { it == "socket-close" })
+        assertEquals(2, api.events.count { it == "cleanup" })
+    }
+
     private class FakeWinsock : WindowsDirectWinsock {
         val events = mutableListOf<String>()
         var interfaceValue = 0
@@ -175,9 +211,11 @@ class WindowsDirectSocketTest {
         var reportedInterface = 42
         var bindFailure = false
         var closeFailure = false
+        var cleanupFailure = false
         var pendingConnect = false
         var shutdownError = 0
         var received = byteArrayOf()
+        var receiveError = 0
         var sendLimit = Int.MAX_VALUE
         val sent = mutableListOf<Byte>()
         val selectEntered = CountDownLatch(1)
@@ -189,7 +227,7 @@ class WindowsDirectSocketTest {
         }
         override fun wsaCleanup(): Int {
             events += "cleanup"
-            return 0
+            return if (cleanupFailure) -1 else 0
         }
         override fun socket(family: Int, type: Int, protocol: Int): Pointer {
             events += "socket"
@@ -244,6 +282,10 @@ class WindowsDirectSocketTest {
             return 0
         }
         override fun recv(socket: Pointer, buffer: Pointer, length: Int, flags: Int): Int {
+            if (receiveError != 0) {
+                Native.setLastError(receiveError)
+                return -1
+            }
             if (received.isEmpty()) return 0
             val count = minOf(length, received.size)
             buffer.write(0, received, 0, count)

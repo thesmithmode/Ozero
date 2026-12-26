@@ -103,4 +103,30 @@ class WindowsDirectClassifierIdentityTest {
         udpOwnerMatches = false
         assertFalse(ticket.authorizeDatagram(caller, 10001, 10002, 10003))
     }
+
+    @Test
+    fun `UDP authorization rejects control ownership or process identity lost during the UDP check`() {
+        var pairOwned = true
+        var observed = facts
+        var replaceProcess = false
+        val identity = WindowsDirectClassifierIdentity(
+            inspect = { observed },
+            isPinnedImage = { true },
+            hold = hold,
+            ownsPair = { _, _, _, _ -> pairOwned },
+            ownsUdp = { _, _ ->
+                if (replaceProcess) {
+                    observed = facts.copy(started = facts.started.plusMillis(1))
+                } else {
+                    pairOwned = false
+                }
+                true
+            },
+        )
+        val ticket = identity.register(caller, 222, facts.executable)
+        assertFalse(ticket.authorizeDatagram(caller, 10001, 10002, 10003))
+        pairOwned = true
+        replaceProcess = true
+        assertFalse(ticket.authorizeDatagram(caller, 10001, 10002, 10003))
+    }
 }
