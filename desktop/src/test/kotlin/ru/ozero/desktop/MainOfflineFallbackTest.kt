@@ -2,12 +2,14 @@ package ru.ozero.desktop
 
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performSemanticsAction
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -48,9 +50,12 @@ internal class MainOfflineFallbackTest : MainOrchestrationFixture() {
             endpointResolver = { error("Unexpected endpoint lookup") },
         )
         val ur = UrnetworkDesktopConnection(host)
+        val routing = desktopPolicyTestStore()
+        val policy = DesktopPolicyRuntime(routing)
         app(
             fixture = DesktopAppTestFixture(
-                home, routingPolicyStore = desktopPolicyTestStore(), fptnConnection = fptn, urNetworkConnection = ur,
+                home, routingPolicyStore = routing, fptnConnection = fptn, urNetworkConnection = ur,
+                policyRuntime = policy,
             ),
         ) { fixture ->
             val failure = when {
@@ -62,8 +67,18 @@ internal class MainOfflineFallbackTest : MainOrchestrationFixture() {
             onNodeWithContentDescription("Подключить VPN").performSemanticsAction(SemanticsActions.OnClick)
             awaitState { fixture.logStore.readRecent().any { "Не удалось подключиться: $failure" in it } }
             assertEquals(1, starts.get())
-            assertEquals(UrnetworkDesktopConnection.State.STOPPED, ur.snapshot().state)
+            assertEquals(
+                if (accepted) UrnetworkDesktopConnection.State.FAILED else UrnetworkDesktopConnection.State.STOPPED,
+                ur.snapshot().state,
+            )
             assertFalse(ur.snapshot().cleanupPending)
+            assertNull(policy.currentPolicySession)
+            awaitState { onAllNodesWithContentDescription("Подключить VPN").fetchSemanticsNodes().size == 1 }
+            onNodeWithContentDescription("Подключить VPN").performSemanticsAction(SemanticsActions.OnClick)
+            awaitState { starts.get() == 2 }
+            awaitState { fixture.logStore.readRecent().count { "Не удалось подключиться: $failure" in it } >= 2 }
+            assertFalse(ur.snapshot().cleanupPending)
+            assertNull(policy.currentPolicySession)
             assertEquals(preferences, DesktopPreferencesStore().load())
         }
     }
