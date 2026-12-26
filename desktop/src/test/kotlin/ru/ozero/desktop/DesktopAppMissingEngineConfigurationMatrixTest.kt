@@ -67,7 +67,7 @@ class DesktopAppMissingEngineConfigurationMatrixTest {
                     onNodeWithContentDescription("Подключить VPN").performClick()
                     settle()
                     onNodeWithText("Подробнее").assertDoesNotExist()
-                    waitUntil(timeoutMillis = 5_000) {
+                    awaitUi(timeoutMillis = 5_000) {
                         fixture.logStore.readRecent().any { expectedMessage in it }
                     }
                     assertEquals(engineId, DesktopPreferencesStore().load().manualEngineId)

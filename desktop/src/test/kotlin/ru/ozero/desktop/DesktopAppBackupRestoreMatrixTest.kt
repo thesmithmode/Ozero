@@ -243,7 +243,7 @@ class DesktopAppBackupRestoreMatrixTest {
     private fun ComposeUiTest.waitForButton(tag: String): SemanticsNodeInteraction {
         val matcher = hasTestTag(tag) and isEnabled()
         val button = onNode(matcher)
-        waitUntil(timeoutMillis = 10_000) {
+        awaitUi(timeoutMillis = 10_000) {
             mainClock.advanceTimeBy(100)
             onAllNodes(matcher).fetchSemanticsNodes().size == 1 && button.isDisplayed()
         }

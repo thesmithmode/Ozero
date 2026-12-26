@@ -105,7 +105,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                     assertEquals("SINGBOX", DesktopPreferencesStore().load().manualEngineId)
                     assertEquals(preferences.engineAutoPriority, DesktopPreferencesStore().load().engineAutoPriority)
                     release.countDown()
-                    waitUntil(timeoutMillis = 10_000) {
+                    awaitUi(timeoutMillis = 10_000) {
                         mainClock.advanceTimeByFrame()
                         onAllNodesWithText("Проверяем доступность службы WARP…").fetchSemanticsNodes().isEmpty()
                     }

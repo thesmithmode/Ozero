@@ -50,6 +50,7 @@ internal class MainEngineConfigurationRecoveryTest : MainOrchestrationFixture() 
             for ((file, destination, error) in cases) {
                 runOnIdle { fixture.navigationState.openHomeDestination(destination) }
                 settle()
+                if (destination == SettingsDestination.Masque) click(onNodeWithTag("warp_transport_masque"))
                 onNodeWithText(error).assertExists()
                 click(onNodeWithContentDescription("Назад"))
                 assertEquals(DesktopTab.Home, fixture.navigationState.selectedTabState.value)

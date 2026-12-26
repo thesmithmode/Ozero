@@ -51,6 +51,7 @@ import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
 import ru.ozero.shared.routingui.RoutingNetwork
+import ru.ozero.desktop.awaitUi
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopRoutingScreenTest {
@@ -364,7 +365,7 @@ class DesktopRoutingScreenTest {
         show(state, processes = (0..40).map { DesktopRunningProcess("app$it", "/opt/app$it") })
         inside(DesktopRoutingScreenTags.GROUP + group.id, "Изменить").performScrollTo().performClick()
         onNodeWithText("Выбрать из запущенных процессов").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Поиск процесса").fetchSemanticsNodes().isNotEmpty() }
+        awaitUi(timeoutMillis = 5_000) { onAllNodesWithText("Поиск процесса").fetchSemanticsNodes().isNotEmpty() }
         field("Поиск процесса").performScrollTo().performTextReplacement("app0")
         onNodeWithTag("desktop_routing_selected_process_missing").performScrollTo().performClick()
         onNodeWithTag("desktop_routing_selected_process_app35").performScrollTo().assertExists()
@@ -450,20 +451,20 @@ class DesktopRoutingScreenTest {
         val result = onNodeWithTag(DesktopRoutingScreenTags.CHECK_RESULT)
         input.performScrollTo().performTextInput("youtube")
         onNodeWithText("Проверить").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 5_000) {
+        awaitUi(timeoutMillis = 5_000) {
             onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
         }
         input.performScrollTo().performTextReplacement("example2")
         result.assertDoesNotExist()
         onNodeWithText("Проверить").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 5_000) {
+        awaitUi(timeoutMillis = 5_000) {
             onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
         }
         runOnIdle { state.setPrivateDirect(!state.config.privateDirect) }
         result.assertDoesNotExist()
         input.assertTextContains("example2")
         onNodeWithText("Проверить").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 5_000) {
+        awaitUi(timeoutMillis = 5_000) {
             onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
         }
     }
@@ -495,7 +496,7 @@ class DesktopRoutingScreenTest {
         val result = onNodeWithTag(DesktopRoutingScreenTags.CHECK_RESULT)
         input.performScrollTo().performTextInput("example.org")
         onNodeWithText("Проверить").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 5_000) {
+        awaitUi(timeoutMillis = 5_000) {
             onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
         }
         result.assertTextContains(
@@ -504,13 +505,13 @@ class DesktopRoutingScreenTest {
         )
 
         onNodeWithText("Обновить").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 10_000) {
+        awaitUi(timeoutMillis = 10_000) {
             onAllNodesWithText("Обновлено списков:", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
         result.assertDoesNotExist()
         input.assertTextContains("example.org")
         onNodeWithText("Проверить").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 5_000) {
+        awaitUi(timeoutMillis = 5_000) {
             onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
         }
         result.assertTextContains("Группа «Списки» → Текущий движок\nПервое совпадение, приоритет 1")
@@ -522,14 +523,14 @@ class DesktopRoutingScreenTest {
         result.assertDoesNotExist()
         input.assertTextContains("example.org")
         onNodeWithText("Проверить").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 5_000) {
+        awaitUi(timeoutMillis = 5_000) {
             onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
         }
         result.assertTextContains("Группа «Домен» → Блокировать\nПервое совпадение, приоритет 1")
 
         input.performScrollTo().performTextReplacement("client.exe")
         onNodeWithText("Проверить").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 5_000) {
+        awaitUi(timeoutMillis = 5_000) {
             onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
         }
         result.assertTextContains("Группа 1: Домен. Результат не определён по одному процессу.", substring = true)
@@ -541,11 +542,11 @@ class DesktopRoutingScreenTest {
         val input = onNodeWithTag(DesktopRoutingScreenTags.CHECK_INPUT)
         input.performScrollTo().performTextInput("youtube.com")
         onNodeWithText("Проверить").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 5_000) {
+        awaitUi(timeoutMillis = 5_000) {
             onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithText("Обновить").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 10_000) {
+        awaitUi(timeoutMillis = 10_000) {
             onAllNodesWithText("Обновлено списков:", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithTag(DesktopRoutingScreenTags.CHECK_RESULT).assertDoesNotExist()
@@ -572,16 +573,16 @@ class DesktopRoutingScreenTest {
         try {
             input.performScrollTo().performTextInput("youtube")
             onNodeWithText("Проверить").performScrollTo().performClick()
-            waitUntil(timeoutMillis = 5_000) { started.count == 0L }
+            awaitUi(timeoutMillis = 5_000) { started.count == 0L }
             input.performScrollTo().performTextReplacement("example2")
         } finally {
             release.countDown()
         }
-        waitUntil(timeoutMillis = 5_000) { finished.count == 0L }
+        awaitUi(timeoutMillis = 5_000) { finished.count == 0L }
         waitForIdle()
         onNodeWithTag(DesktopRoutingScreenTags.CHECK_RESULT).assertDoesNotExist()
         onNodeWithText("Проверить").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 5_000) {
+        awaitUi(timeoutMillis = 5_000) {
             onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
         }
     }
@@ -592,7 +593,7 @@ class DesktopRoutingScreenTest {
         show(state, checker = DesktopRoutingChecker { _, _ -> throw java.io.IOException() })
         onNodeWithTag(DesktopRoutingScreenTags.CHECK_INPUT).performScrollTo().performTextInput("example")
         onNodeWithText("Проверить").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 5_000) {
+        awaitUi(timeoutMillis = 5_000) {
             onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithTag(DesktopRoutingScreenTags.CHECK_RESULT).assertTextEquals("Не удалось проверить.")

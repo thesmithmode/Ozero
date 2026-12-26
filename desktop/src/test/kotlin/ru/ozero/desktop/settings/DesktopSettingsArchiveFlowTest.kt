@@ -198,31 +198,31 @@ class DesktopSettingsArchiveFlowTest {
                 onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToNode(matcher)
                 return onNode(matcher)
             }
-            fun editField(label: String, value: String) {
-                val matcher = hasText(label) and hasSetTextAction()
-                onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToNode(matcher)
-                onNode(matcher).performTextReplacement(value)
+            fun editField(tag: String, value: String) {
+                onNodeWithTag(tag).assertIsDisplayed().performTextReplacement(value)
             }
+            val confirm = onNodeWithTag("singbox_add_group_confirm")
             action("Изменить").performScrollTo().performClick()
-            editField("Название", "Отменённое изменение")
-            action("Отменить изменение").performScrollTo().performClick()
+            editField("singbox_add_group_name", "Отменённое изменение")
+            onNodeWithText("Отмена").performClick()
             assertEquals(initial, store.load().single())
             action("Изменить").performScrollTo().performClick()
-            editField("Название", "  Новый источник  ")
-            editField("URL подписки", "  https://b.example/catalog  ")
+            editField("singbox_add_group_name", "  Новый источник  ")
+            editField("singbox_add_group_url", "  https://b.example/catalog  ")
             refreshing = initial.id
-            action("Сохранить подписку").assertIsNotEnabled()
+            confirm.assertIsNotEnabled()
             refreshing = null
             available = false
-            action("Сохранить подписку").assertIsNotEnabled()
+            confirm.assertIsNotEnabled()
             assertEquals(0, edits)
             available = true
-            action("Сохранить подписку").performScrollTo().assertIsEnabled().performClick()
-            action("Добавить подписку").assertIsNotEnabled()
+            confirm.assertIsEnabled().performClick()
+            confirm.assertDoesNotExist()
+            action("Добавить подписку").assertIsEnabled()
             assertEquals(1, edits)
             val saved = DesktopSubscriptionStore(file).load().single()
             assertEquals(initial.copy(name = "Новый источник", url = "https://b.example/catalog"), saved)
             action("Изменить").performScrollTo().performClick()
-            onNode(hasSetTextAction() and hasText(saved.url)).performScrollTo().assertIsDisplayed()
+            onNode(hasSetTextAction() and hasText(saved.url)).assertIsDisplayed()
         }
 }

@@ -146,7 +146,7 @@ class DesktopAppSubscriptionRefreshRecoveryTest {
                         responseWritten.await(5, TimeUnit.SECONDS),
                         "Manual refresh should finish its loopback response",
                     )
-                    waitUntil(timeoutMillis = 10_000) {
+                    awaitUi(timeoutMillis = 10_000) {
                         DesktopSubscriptionStore().load().single().profiles.single().name == "FreshPrimary"
                     }
                     settle()

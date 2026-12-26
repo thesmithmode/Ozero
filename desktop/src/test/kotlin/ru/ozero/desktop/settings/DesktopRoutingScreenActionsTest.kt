@@ -38,6 +38,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.awaitUi
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.vpn.routing.DesktopRoutingConfigJson
 import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
@@ -184,7 +185,7 @@ class DesktopRoutingScreenActionsTest {
         field("Домены с поддоменами").performScrollTo().performTextInput("t.me")
         field("Порты (443 или 1000:2000)").performScrollTo().performTextInput("443")
         onNodeWithText("Выбрать из запущенных процессов").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Поиск процесса").fetchSemanticsNodes().isNotEmpty() }
+        awaitUi(timeoutMillis = 5_000) { onAllNodesWithText("Поиск процесса").fetchSemanticsNodes().isNotEmpty() }
         waitForIdle()
         field("Поиск процесса").performScrollTo().performTextInput("telegram")
         waitForIdle()
@@ -260,7 +261,7 @@ class DesktopRoutingScreenActionsTest {
         show(state, exported = exported)
         onNodeWithTag(DesktopRoutingScreenTags.CHECK_INPUT).performScrollTo().performTextInput("t.me")
         onNodeWithText("Проверить").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 5_000) {
+        awaitUi(timeoutMillis = 5_000) {
             onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithTag(
@@ -270,10 +271,10 @@ class DesktopRoutingScreenActionsTest {
             DesktopRoutingScreenTags.RULE_SETS,
         ).assertTextEquals("Ещё не обновлялись — используются списки из пакета.")
         val summary = ruleSetSummary(ruleSets().status(state.config))
-        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(summary).fetchSemanticsNodes().isNotEmpty() }
+        awaitUi(timeoutMillis = 5_000) { onAllNodesWithText(summary).fetchSemanticsNodes().isNotEmpty() }
         onNodeWithText(summary).assertExists()
         onNodeWithText("Обновить").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 10_000) {
+        awaitUi(timeoutMillis = 10_000) {
             onAllNodesWithText("Обновлено списков:", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithTag(DesktopRoutingScreenTags.RULE_SETS).assertTextEquals("Обновлены: 14.12.2026 11:00")
@@ -336,12 +337,12 @@ class DesktopRoutingScreenActionsTest {
         )
         onNodeWithTag(DesktopRoutingScreenTags.CHECK_INPUT).performScrollTo().performTextInput("???")
         onNodeWithText("Проверить").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 5_000) {
+        awaitUi(timeoutMillis = 5_000) {
             onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithTag(DesktopRoutingScreenTags.CHECK_RESULT).assertTextEquals("Введите домен, например telegram.org")
         onNodeWithText("Обновить").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 10_000) {
+        awaitUi(timeoutMillis = 10_000) {
             onAllNodesWithText("не удалось:", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithTag(
@@ -371,7 +372,7 @@ class DesktopRoutingScreenActionsTest {
         ) { now }
         show(DesktopRoutingEditorState(store(), "Linux"), ruleSets = lists)
         onNodeWithText("Обновить").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 10_000) {
+        awaitUi(timeoutMillis = 10_000) {
             onAllNodesWithText(
                 DesktopRuleSetStore.REMOTE_CACHE_FULL_MESSAGE,
                 substring = true,
@@ -393,13 +394,13 @@ class DesktopRoutingScreenActionsTest {
         show(DesktopRoutingEditorState(store(), "Linux"), ruleSets = lists)
         try {
             onNodeWithText("Обновить").performScrollTo().performClick()
-            waitUntil(timeoutMillis = 5_000) { started.count == 0L }
+            awaitUi(timeoutMillis = 5_000) { started.count == 0L }
             onNodeWithText("Показать списки").performScrollTo().performClick()
             onNodeWithText("Скрыть списки").assertExists()
         } finally {
             release.countDown()
         }
-        waitUntil(timeoutMillis = 10_000) {
+        awaitUi(timeoutMillis = 10_000) {
             onAllNodesWithText("Обновлено списков:", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
     }
@@ -412,14 +413,14 @@ class DesktopRoutingScreenActionsTest {
         show(DesktopRoutingEditorState(store(), "Linux"), ruleSets = lists)
         onNodeWithText("Обновить").performScrollTo().performClick()
         val failure = "Не удалось обновить списки. Проверьте доступ к каталогу списков правил."
-        waitUntil(timeoutMillis = 10_000) {
+        awaitUi(timeoutMillis = 10_000) {
             onAllNodesWithText("Не удалось обновить списки", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithText(failure).assertExists()
         assertNull(lists.lastUpdate())
         Files.delete(lists.cacheDirectory)
         onNodeWithText("Обновить").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 10_000) {
+        awaitUi(timeoutMillis = 10_000) {
             onAllNodesWithText("Обновлено списков:", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithText(failure).assertDoesNotExist()

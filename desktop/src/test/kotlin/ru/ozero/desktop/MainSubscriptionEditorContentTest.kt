@@ -134,17 +134,18 @@ internal class MainSubscriptionEditorContentTest : MainAppContentFixture() {
             onNodeWithText("Повторить без проверки сертификата").assertDoesNotExist()
             click(groupAction(original, "Изменить"))
             onNode(hasSetTextAction() and hasText("Office")).assertIsDisplayed()
-            val cancel = singboxText("Отменить изменение")
+            val cancel = onNodeWithText("Отмена")
             cancel.assertIsEnabled()
             runOnIdle { state.refreshingSubscriptionId = original.id }
             settle()
-            cancel.assertIsNotEnabled()
-            singboxText("Сохранить подписку").assertIsNotEnabled()
+            cancel.assertIsEnabled()
+            onNodeWithTag("singbox_add_group_confirm").assertIsNotEnabled()
             runOnIdle { state.refreshingSubscriptionId = null }
             settle()
             click(cancel)
             cancel.assertDoesNotExist()
-            singboxText("Добавить подписку").assertIsNotEnabled()
+            onNodeWithTag("singbox_add_group_name").assertDoesNotExist()
+            singboxText("Добавить подписку").assertIsEnabled()
             assertEquals(listOf(original), state.subscriptionStore.load())
             assertNull(state.subscriptionError)
         }

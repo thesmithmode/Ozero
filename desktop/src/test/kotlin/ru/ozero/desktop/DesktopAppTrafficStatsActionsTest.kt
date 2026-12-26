@@ -117,7 +117,7 @@ class DesktopAppTrafficStatsActionsTest {
     private fun ComposeUiTest.awaitHistoryHeader(text: String) {
         // The IO operation can finish before its updated session list reaches the paused UI.
         scrollToNode("История сессий")
-        waitUntil(timeoutMillis = 10_000) {
+        awaitUi(timeoutMillis = 10_000) {
             mainClock.advanceTimeByFrame()
             onAllNodesWithText(text).fetchSemanticsNodes().size == 1
         }

@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
@@ -132,11 +133,12 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
         val cached = cachedSource("Stable").copy(url = "$base/fail")
         store.save(listOf(cached))
         app(SettingsDestination.Singbox) {
-            locateSingbox(hasSetTextAction() and hasText("Название")).performTextReplacement("New")
-            settle()
-            locateSingbox(hasSetTextAction() and hasText("URL подписки")).performTextReplacement("$base/fresh")
-            settle()
             click(singboxText("Добавить подписку"))
+            onNodeWithTag("singbox_add_group_name").performTextReplacement("New")
+            settle()
+            onNodeWithTag("singbox_add_group_url").performTextReplacement("$base/fresh")
+            settle()
+            click(onNodeWithTag("singbox_add_group_confirm"))
             awaitState { store.load().last().profiles.any { it.name == "Replacement" } }
             val saved = store.load().last()
             profileAction(saved, saved.profiles.single(), "Replacement").assertExists()
@@ -145,7 +147,7 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
             click(groupAction(saved, "Изменить"))
             locateSingbox(hasSetTextAction() and hasText("$base/fresh")).performTextReplacement("$base/changed")
             settle()
-            click(singboxText("Сохранить подписку"))
+            click(onNodeWithTag("singbox_add_group_confirm"))
             awaitState { requests.get() == 2 && store.load().last().profiles.isNotEmpty() }
             assertNull(preferences.load().selectedServerId)
             val (unchanged, edited) = store.load()

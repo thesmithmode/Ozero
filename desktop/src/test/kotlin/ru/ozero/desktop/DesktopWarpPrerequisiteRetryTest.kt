@@ -54,7 +54,7 @@ internal class DesktopWarpPrerequisiteRetryTest : OzeroDesktopAppNavigationTestF
                     settle()
                     clickDock("Настройки")
                     clickText("WARP")
-                    waitUntil(timeoutMillis = 10_000) {
+                    awaitUi(timeoutMillis = 10_000) {
                         mainClock.advanceTimeByFrame()
                         onAllNodesWithText("Проверить снова").fetchSemanticsNodes().isNotEmpty()
                     }
@@ -66,7 +66,7 @@ internal class DesktopWarpPrerequisiteRetryTest : OzeroDesktopAppNavigationTestF
                     onAllNodesWithText("Проверить снова").assertCountEquals(0)
                     onAllNodesWithText("Проверяем доступность службы WARP…").assertCountEquals(1)
                     release.countDown()
-                    waitUntil(timeoutMillis = 10_000) {
+                    awaitUi(timeoutMillis = 10_000) {
                         mainClock.advanceTimeByFrame()
                         onAllNodesWithText("Проверяем доступность службы WARP…").fetchSemanticsNodes().isEmpty()
                     }

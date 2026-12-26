@@ -39,6 +39,7 @@ import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
+import ru.ozero.desktop.awaitUi
 
 @OptIn(ExperimentalTestApi::class)
 class SharedRoutingPreviewRecoveryTest {
@@ -89,14 +90,14 @@ class SharedRoutingPreviewRecoveryTest {
         val input = onNodeWithTag("routing_rule_preview_domain")
         input.performTextReplacement("first.example")
         onNodeWithText("Проверить").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 5_000) {
+        awaitUi(timeoutMillis = 5_000) {
             onAllNodesWithTag("routing_rule_preview_result").fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithText("Результат first.example").assertExists()
         input.performTextReplacement("second.example")
         onNodeWithTag("routing_rule_preview_result").assertDoesNotExist()
         onNodeWithText("Проверить").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 5_000) {
+        awaitUi(timeoutMillis = 5_000) {
             onAllNodesWithTag("routing_rule_preview_result").fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithText("Результат second.example").assertExists()
@@ -142,12 +143,12 @@ class SharedRoutingPreviewRecoveryTest {
         }
         onNodeWithTag("routing_rule_preview_domain").performTextReplacement("example.org")
         onNodeWithText("Проверить").performClick()
-        waitUntil(timeoutMillis = 5_000) {
+        awaitUi(timeoutMillis = 5_000) {
             onAllNodesWithTag("routing_rule_preview_result").fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithText("Не удалось проверить правило. Повторите попытку.").assertExists()
         onNodeWithText("Проверить").assertIsEnabled().performClick()
-        waitUntil(timeoutMillis = 5_000) {
+        awaitUi(timeoutMillis = 5_000) {
             onAllNodesWithText("Проверка завершена").fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(2, attempts.get())

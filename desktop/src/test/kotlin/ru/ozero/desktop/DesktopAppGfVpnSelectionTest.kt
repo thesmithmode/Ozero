@@ -130,7 +130,7 @@ class DesktopAppGfVpnSelectionTest {
             settle()
         }
         // A popup can remain in semantics while its exit animation starts on the manual clock.
-        waitUntil(timeoutMillis = 5_000) {
+        awaitUi(timeoutMillis = 5_000) {
             mainClock.advanceTimeBy(16)
             onAllNodesWithTag(choiceTag).fetchSemanticsNodes().isEmpty()
         }

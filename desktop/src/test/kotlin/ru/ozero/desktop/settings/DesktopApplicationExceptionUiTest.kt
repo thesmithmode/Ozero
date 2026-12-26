@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.awaitUi
 
 @OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
 class DesktopApplicationExceptionUiTest {
@@ -66,7 +67,7 @@ class DesktopApplicationExceptionUiTest {
             LaunchedEffect(scope) { scope.launch { throw failure } }
         }
 
-        waitUntil(timeoutMillis = 5_000) {
+        awaitUi(timeoutMillis = 5_000) {
             val entries = store.readRecent()
             entries.any { it.contains("Unhandled coroutine failure") } &&
                 entries.any { it.contains("failure: java.lang.IllegalStateException") } &&

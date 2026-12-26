@@ -5,6 +5,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasSetTextAction
@@ -121,13 +123,11 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
 
         withApp {
             clickDock("Туннелирование")
-            onNodeWithText(
-                "Локальные и специальные адреса обходят туннель. " +
-                    "Для остальных действуют правила и маршрут по умолчанию.",
-            )
-                .assertExists()
-            onNodeWithText("Все приложения").performSemanticsAction(SemanticsActions.OnClick)
+            val bypass = onNodeWithTag("split_tunnel_bypass_lan")
+            bypass.assertIsOn()
+            bypass.performSemanticsAction(SemanticsActions.OnClick)
             settle()
+            bypass.assertIsOff()
             assertEquals(DesktopSplitTunnelMode.ALL, preferences.load().splitTunnelMode)
             val added = checkNotNull(original)
             onNodeWithTag(DesktopRoutingScreenTags.GROUP + added.id).assertExists()
@@ -272,7 +272,7 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
                 mainClock.autoAdvance = false
 
                 fun awaitLogText(text: String, present: Boolean = true) {
-                    waitUntil(timeoutMillis = 10_000) {
+                    awaitUi(timeoutMillis = 10_000) {
                         mainClock.advanceTimeByFrame()
                         onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() == present
                     }

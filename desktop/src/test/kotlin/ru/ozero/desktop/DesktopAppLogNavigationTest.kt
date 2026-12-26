@@ -128,7 +128,7 @@ class DesktopAppLogNavigationTest {
     }
 
     private fun androidx.compose.ui.test.ComposeUiTest.awaitText(text: String) {
-        waitUntil(timeoutMillis = 10_000) {
+        awaitUi(timeoutMillis = 10_000) {
             mainClock.advanceTimeByFrame()
             onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
         }

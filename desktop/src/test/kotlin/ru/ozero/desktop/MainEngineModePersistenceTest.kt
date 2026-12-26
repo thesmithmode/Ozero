@@ -62,6 +62,7 @@ internal class MainEngineModePersistenceTest : MainOrchestrationFixture() {
             for (case in cases) {
                 runOnIdle { fixture.navigationState.openHomeDestination(case.destination) }
                 settle()
+                if (case.destination == SettingsDestination.Masque) click(onNodeWithTag("warp_transport_masque"))
                 val toggle = onNode(isToggleable() and hasAnySibling(hasText(case.label)))
                 toggle.assertIsOff()
                 blockWrites(DesktopPaths.current.preferences()) {
@@ -93,6 +94,7 @@ internal class MainEngineModePersistenceTest : MainOrchestrationFixture() {
             )
             store.save(initial)
             app(case.destination) {
+                if (case.destination == SettingsDestination.Masque) click(onNodeWithTag("warp_transport_masque"))
                 val toggle = onNode(isToggleable() and hasAnySibling(hasText(case.label)))
                 toggle.assertIsOn()
                 click(toggle)
@@ -155,6 +157,7 @@ internal class MainEngineModePersistenceTest : MainOrchestrationFixture() {
         )
         store.save(DesktopMasqueSettings(profile, MasqueTransport.H2))
         app(SettingsDestination.Masque) {
+            click(onNodeWithTag("warp_transport_masque"))
             click("Удалить профиль")
             click("Отмена")
             assertEquals(profile.exportJson(), store.load().profile?.exportJson())

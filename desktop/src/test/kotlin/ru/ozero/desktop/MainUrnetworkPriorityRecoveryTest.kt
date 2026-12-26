@@ -45,16 +45,16 @@ internal class MainUrnetworkPriorityRecoveryTest : MainOrchestrationFixture() {
                 click(confirm)
                 if (accepted) {
                     onNodeWithText("Impossible d’enregistrer le mode Auto.").assertExists()
-                    onNodeWithText("Условия URnetwork").assertDoesNotExist()
+                    onNodeWithText("URnetwork terms").assertDoesNotExist()
                 } else {
-                    onNodeWithText("Не удалось сохранить подтверждение условий.").assertExists()
-                    onNodeWithText("Условия URnetwork").assertExists()
+                    onNodeWithText("Could not save acceptance of the terms.").assertExists()
+                    onNodeWithText("URnetwork terms").assertExists()
                 }
             }
             assertEquals(before, store.load())
             click(confirm)
             onNodeWithText(add).assertDoesNotExist()
-            onNodeWithText("Условия URnetwork").assertDoesNotExist()
+            onNodeWithText("URnetwork terms").assertDoesNotExist()
             assertEquals(after, store.load())
         }
         app(SettingsDestination.AutoMode) {

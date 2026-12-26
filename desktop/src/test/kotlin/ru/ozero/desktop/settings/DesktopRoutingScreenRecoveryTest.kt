@@ -34,6 +34,7 @@ import ru.ozero.shared.routingui.RoutingPresets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
+import ru.ozero.desktop.awaitUi
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopRoutingScreenRecoveryTest {
@@ -128,13 +129,13 @@ class DesktopRoutingScreenRecoveryTest {
             }
             onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performScrollTo().performClick()
             onNodeWithText("Выбрать из запущенных процессов").performScrollTo().performClick()
-            waitUntil(timeoutMillis = 5_000) {
+            awaitUi(timeoutMillis = 5_000) {
                 onAllNodesWithText("Не удалось прочитать список. Закройте и откройте его ещё раз.")
                     .fetchSemanticsNodes().isNotEmpty()
             }
             onNodeWithText("Скрыть список процессов").performScrollTo().performClick()
             onNodeWithText("Выбрать из запущенных процессов").performScrollTo().performClick()
-            waitUntil(timeoutMillis = 5_000) {
+            awaitUi(timeoutMillis = 5_000) {
                 onAllNodesWithText("Поиск процесса").fetchSemanticsNodes().isNotEmpty()
             }
             onNode(hasSetTextAction() and hasText("Поиск процесса")).performScrollTo().performTextReplacement("special")

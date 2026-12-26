@@ -257,7 +257,7 @@ class DesktopAppSubscriptionRefreshTest {
     }
 
     private fun ComposeUiTest.awaitText(text: String) {
-        waitUntil(timeoutMillis = 10_000) {
+        awaitUi(timeoutMillis = 10_000) {
             mainClock.advanceTimeByFrame()
             onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
         }

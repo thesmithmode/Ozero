@@ -75,7 +75,7 @@ class DesktopWindowsServiceHelpTest {
                 }
             }
         }
-        waitUntil(timeoutMillis = 5_000) {
+        awaitUi(timeoutMillis = 5_000) {
             onAllNodesWithText("Сетевая служба Ozero не установлена.").fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithText("Сетевая служба Ozero не установлена.").assertIsDisplayed()

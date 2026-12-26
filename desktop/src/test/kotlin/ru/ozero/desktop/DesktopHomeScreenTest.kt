@@ -795,7 +795,7 @@ class DesktopHomeScreenTest {
 
         fun render(next: Launch) {
             runOnIdle { state.value = next }
-            waitUntil(timeoutMillis = 2_000) {
+            awaitUi(timeoutMillis = 2_000) {
                 mainClock.advanceTimeByFrame()
                 runOnIdle { rendered == next }
             }

@@ -191,7 +191,7 @@ class UrnetworkDesktopSettingsScreenTest {
         }
 
     @Test
-    fun `runtime and connection state are explicit and unsupported settings are disclosed`() = runComposeUiTest {
+    fun `connected URnetwork shows traffic without desktop runtime notices`() = runComposeUiTest {
         setContent {
             OzeroDesktopTheme {
                 UrnetworkDesktopSettingsScreen(
@@ -210,8 +210,11 @@ class UrnetworkDesktopSettingsScreenTest {
         onNodeWithTag("urnetwork_runtime_card").assertDoesNotExist()
         val limitation = "Неоплаченный трафик по данным сервиса, не локальный трафик ПК. " +
             "Предоставление трафика и история пока недоступны."
-        onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasText(limitation))
-        onNodeWithText(limitation).performScrollTo().assertIsDisplayed()
+        val title = DesktopStrings.get("urnetwork_shared_traffic_title", "ru")
+        onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasText(title))
+        onNodeWithText(title).performScrollTo().assertIsDisplayed().assertHasNoClickAction()
+        onNodeWithTag("urnetwork_shared_traffic_value").assertDoesNotExist()
+        onNodeWithText(limitation).assertDoesNotExist()
     }
 
     @Test

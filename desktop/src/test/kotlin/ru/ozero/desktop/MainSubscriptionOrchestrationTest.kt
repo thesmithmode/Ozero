@@ -1,6 +1,8 @@
 package ru.ozero.desktop
 
 import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -154,7 +156,7 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
             assertEquals(initial, store.load())
             locateSingbox(hasSetTextAction() and hasText("Blocked")).performTextReplacement("  Renamed  ")
             settle()
-            click(singboxText("Сохранить подписку"))
+            click(onNodeWithTag("singbox_add_group_confirm"))
             assertEquals(listOf(initial.first().copy(name = "Renamed"), initial.last()), store.load())
         }
     }
@@ -178,23 +180,25 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
         val preferences = DesktopPreferencesStore()
         preferences.save(DesktopUserPreferences())
         app(SettingsDestination.Singbox) {
-            scrollLazy("subscriptions")
+            click(onNodeWithTag("singbox_advanced_settings_button"))
             val sort = onNode(hasTestTag("singbox-sort-name"))
             blockWrites(DesktopPaths.current.preferences()) {
                 click(sort)
-                singboxText("Не удалось сохранить порядок серверов sing-box.").assertExists()
+                onNodeWithText("Не удалось сохранить порядок серверов sing-box.").assertExists()
             }
             assertFalse(preferences.load().singboxSortByName)
-            scrollLazy("subscriptions")
             click(sort)
             assertTrue(preferences.load().singboxSortByName)
+            onNodeWithText("Не удалось сохранить порядок серверов sing-box.").assertDoesNotExist()
+            click(onNodeWithContentDescription("Назад"))
             scrollLazy("profile:${group.id}:${group.profiles.last().id}")
             assertTrue(
                 onNodeWithText("Local Alpha").fetchSemanticsNode().positionInRoot.y <
                     onNodeWithText("Local Zulu").fetchSemanticsNode().positionInRoot.y,
             )
-            scrollLazy("subscriptions")
+            click(onNodeWithTag("singbox_advanced_settings_button"))
             click(onNode(hasTestTag("singbox-sort-latency")))
+            click(onNodeWithContentDescription("Назад"))
             assertFalse(preferences.load().singboxSortByName)
 
             scrollLazy("subscription:${group.id}")
@@ -226,11 +230,12 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
     fun `invalid subscription URL fails local validation before scheduling any refresh`() {
         val store = DesktopSubscriptionStore()
         app(SettingsDestination.Singbox) {
-            locateSingbox(hasSetTextAction() and hasText("Название")).performTextReplacement("Offline")
-            settle()
-            locateSingbox(hasSetTextAction() and hasText("URL подписки")).performTextReplacement("invalid")
-            settle()
             click(singboxText("Добавить подписку"))
+            onNodeWithTag("singbox_add_group_name").performTextReplacement("Offline")
+            settle()
+            onNodeWithTag("singbox_add_group_url").performTextReplacement("invalid")
+            settle()
+            click(onNodeWithTag("singbox_add_group_confirm"))
             singboxText("Введите полный URL подписки, начинающийся с http:// или https://.").assertExists()
             locateSingbox(hasSetTextAction() and hasText("Offline")).assertExists()
             locateSingbox(hasSetTextAction() and hasText("invalid")).assertExists()
@@ -242,7 +247,7 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
         click(groupAction(group, "Изменить"))
         locateSingbox(hasSetTextAction() and hasText(group.name)).performTextReplacement(name)
         settle()
-        click(singboxText("Сохранить подписку"))
+        click(onNodeWithTag("singbox_add_group_confirm"))
     }
 
     private fun ComposeUiTest.removeSource(group: DesktopSubscriptionGroup) {

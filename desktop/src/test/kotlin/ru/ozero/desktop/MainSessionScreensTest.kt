@@ -3,6 +3,8 @@ package ru.ozero.desktop
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -62,6 +64,7 @@ internal class MainSessionScreensTest : MainAppContentFixture() {
                 errorMessage = "Proxy failure",
             )
         }) { state ->
+            click(onNodeWithContentDescription("Дополнительные настройки gfVPN"))
             onNodeWithText("Proxy failure").assertDoesNotExist()
             runOnIdle { state.proxyConnectionSnapshot = state.proxyConnectionSnapshot.copy(engineId = "gfvpn") }
             settle()
@@ -101,6 +104,7 @@ internal class MainSessionScreensTest : MainAppContentFixture() {
     @Test
     fun `MASQUE registration stays disabled until other proxy activity ends`() {
         content(SettingsDestination.Masque) { state ->
+            click(onNodeWithTag("warp_transport_masque"))
             val idle = state.proxyConnectionSnapshot
             val register = onNodeWithText("Зарегистрировать WARP")
             register.assertIsEnabled()
