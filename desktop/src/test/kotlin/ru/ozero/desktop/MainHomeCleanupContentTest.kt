@@ -3,19 +3,94 @@ package ru.ozero.desktop
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
+import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
 @OptIn(ExperimentalTestApi::class)
 internal class MainHomeCleanupContentTest : MainAppContentFixture() {
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `first Opera click waits for failed URnetwork owner and rejects a changed region`() {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val previous = AtomicReference(State.FAILED)
+        val stops = AtomicInteger()
+        val routes = AtomicInteger()
+        try {
+            content(configure = {
+                assertTrue(policyRuntime.stopAndClose())
+                userPreferences = userPreferences.copy(manualEngineId = "URNETWORK", urNetworkTermsAccepted = true)
+                urNetworkSnapshot = urNetworkSnapshot.copy(
+                    state = UrnetworkDesktopConnection.State.FAILED,
+                    cleanupPending = true,
+                )
+                switchSessionsByOwner["URNETWORK"] = DesktopEngineSwitch.Session(
+                    readState = previous::get,
+                    cancelStart = { error("Failed owner is not starting") },
+                    stop = {
+                        stops.incrementAndGet()
+                        entered.complete(Unit)
+                        release.await()
+                        previous.set(State.STOPPED)
+                    },
+                )
+                takeoverRouteSnapshot = {
+                    routes.incrementAndGet()
+                    emptySet()
+                }
+            }) { state ->
+                try {
+                    click(onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}OPERA"))
+                    assertEquals("OPERA", state.userPreferences.manualEngineId)
+                    assertTrue(state.homeDismissedFailure)
+                    runOnIdle { state.urNetworkSnapshot = state.urNetworkSnapshot.copy(cleanupPending = false) }
+                    settle()
+                    assertEquals(
+                        DesktopPowerAction.START,
+                        state.homeModel(DesktopHomeAccess.Standard, null).powerAction(),
+                    )
+                    click(onNodeWithContentDescription("Подключить VPN"))
+                    awaitState { entered.isCompleted }
+                    assertTrue(state.autoConnectPending)
+                    assertEquals(State.FAILED, previous.get())
+                    assertEquals(1, stops.get())
+                    assertEquals(0, routes.get())
+                    runOnIdle {
+                        state.userPreferences = state.userPreferences.copy(
+                            operaRegion = if (state.userPreferences.operaRegion == "AS") "EU" else "AS",
+                        )
+                    }
+                    release.complete(Unit)
+                    awaitState { !state.autoConnectPending && state.homeFailureCleanupComplete }
+                    assertEquals(State.STOPPED, previous.get())
+                    assertEquals(1, stops.get())
+                    assertTrue(state.profileError?.contains(OPERA_ATTEMPT_CHANGED) == true)
+                    assertNull(state.policyRuntime.currentPolicySession)
+                } finally {
+                    release.complete(Unit)
+                }
+            }
+        } finally {
+            release.complete(Unit)
+        }
+    }
+
     @Test
     fun `cancel during cleanup takes precedence over the pending proxy start`() {
         content(configure = {
