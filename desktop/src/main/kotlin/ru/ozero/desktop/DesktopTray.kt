@@ -93,7 +93,9 @@ internal fun desktopLauncherIcon(size: Int = 96): BufferedImage {
         g.color = Color(0x102539)
         g.fillRoundRect(0, 0, size, size, size / 4, size / 4)
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
-        g.drawImage(desktopIconLogo, inset, inset, extent, extent, null)
+        // Composite the translucent reflection twice for contrast on dark panels.
+        // The original alpha mask keeps the empty margin and rounded corners clear.
+        repeat(2) { g.drawImage(desktopIconLogo, inset, inset, extent, extent, null) }
     } finally {
         g.dispose()
     }

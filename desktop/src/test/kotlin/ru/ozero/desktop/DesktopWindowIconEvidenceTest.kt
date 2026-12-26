@@ -4,6 +4,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import org.json.JSONArray
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
@@ -40,7 +41,7 @@ internal class DesktopWindowIconEvidenceTest {
             assertTrue(process.exitValue() == 0, "Artwork comparator failed")
             val sizes = JSONArray(process.inputStream.bufferedReader().use { it.readText() })
             val widths = (0 until sizes.length()).map(sizes::getInt).toSet()
-            assertTrue(widths.size >= 2 && widths.any { it >= 64 }, "Actual artwork did not match at multiple sizes")
+            assertEquals(setOf(24, 32, 48, 64, 96, 128), widths, "Actual artwork did not match the panel sizes")
         } finally {
             if (process.isAlive) process.destroyForcibly()
         }
