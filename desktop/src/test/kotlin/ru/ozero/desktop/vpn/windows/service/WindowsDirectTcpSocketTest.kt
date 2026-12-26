@@ -1,0 +1,157 @@
+package ru.ozero.desktop.vpn.windows.service
+
+import com.sun.jna.Pointer
+import com.sun.jna.ptr.IntByReference
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class WindowsDirectTcpSocketTest {
+    @Test
+    fun `bind verifies exclusive source and interface before permitting and connecting`() {
+        val api = FakeWinsock()
+        val socket = WindowsDirectTcpSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8") {
+            api.events += "validated"
+        }
+        assertEquals(42, socket.flow.interfaceIndex)
+        assertEquals(50_000, socket.flow.localPort)
+        val permit = object : WindowsDirectPermit {
+            override fun install(socket: WindowsDirectBoundSocket) { api.events += "permit" }
+            override fun close() { api.events += "permit-close" }
+        }
+        val lease = WindowsDirectFlowLease.start(socket, permit)
+        lease.close()
+        assertEquals(
+            listOf(
+                "startup", "socket", "exclusive", "interface", "nonblocking", "bind", "interface-query",
+                "exclusive-query", "getsockname", "validated", "permit", "connect", "shutdown", "permit-close",
+                "socket-close", "cleanup",
+            ),
+            api.events,
+        )
+        assertEquals(Integer.reverseBytes(42), api.interfaceValue)
+    }
+
+    @Test
+    fun `interface mismatch rejects socket before permission and releases resources`() {
+        val api = FakeWinsock().apply { reportedInterface = 43 }
+        assertThrows(IOException::class.java) {
+            WindowsDirectTcpSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8") { error("must not validate") }
+        }
+        assertTrue("bind" in api.events)
+        assertEquals(listOf("socket-close", "cleanup"), api.events.takeLast(2))
+    }
+
+    @Test
+    fun `nonpublic or nonnumeric destination is rejected before Winsock setup`() {
+        for (destination in listOf("127.0.0.1", "192.0.2.1", "example.invalid")) {
+            val api = FakeWinsock()
+            assertThrows(IllegalArgumentException::class.java) {
+                WindowsDirectTcpSocket.openBound(api, 42, "192.168.1.10", destination) {}
+            }
+            assertTrue(api.events.isEmpty())
+        }
+    }
+
+    @Test
+    fun `failed socket cleanup is retained and retried after unsuccessful bind`() {
+        val api = FakeWinsock().apply { bindFailure = true; closeFailure = true }
+        val failure = assertThrows(WindowsDirectFlowStartFailure::class.java) {
+            WindowsDirectTcpSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8") {}
+        }
+        assertEquals("socket-close", api.events.last())
+        api.closeFailure = false
+        failure.retained.close()
+        assertEquals(listOf("socket-close", "socket-close", "cleanup"), api.events.takeLast(3))
+    }
+
+    @Test
+    fun `shutdown cancels a pending connect before socket close`() {
+        val api = FakeWinsock().apply { pendingConnect = true }
+        val socket = WindowsDirectTcpSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8") {}
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val future = executor.submit { runCatching(socket::connect) }
+            assertTrue(api.selectEntered.await(5, TimeUnit.SECONDS))
+            socket.shutdown()
+            future.get(5, TimeUnit.SECONDS)
+            socket.close()
+            assertTrue(api.events.indexOf("shutdown") < api.events.indexOf("socket-close"))
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    private class FakeWinsock : WindowsDirectWinsock {
+        val events = mutableListOf<String>()
+        var interfaceValue = 0
+        var reportedInterface = 42
+        var bindFailure = false
+        var closeFailure = false
+        var pendingConnect = false
+        val selectEntered = CountDownLatch(1)
+        private val selectReleased = CountDownLatch(1)
+        private val socket = Pointer.createConstant(1234)
+        override fun WSAStartup(version: Int, data: Pointer): Int { events += "startup"; return 0 }
+        override fun WSACleanup(): Int { events += "cleanup"; return 0 }
+        override fun WSAGetLastError(): Int = if (pendingConnect) 10035 else 10022
+        override fun socket(family: Int, type: Int, protocol: Int): Pointer { events += "socket"; return socket }
+        override fun setsockopt(socket: Pointer, level: Int, option: Int, value: Pointer, length: Int): Int {
+            if (level == 0) {
+                events += "interface"
+                interfaceValue = value.getInt(0)
+            } else {
+                events += "exclusive"
+            }
+            return 0
+        }
+        override fun getsockopt(socket: Pointer, level: Int, option: Int, value: Pointer, length: IntByReference): Int {
+            if (level == 0) {
+                events += "interface-query"
+                value.setInt(0, reportedInterface)
+            } else {
+                events += "exclusive-query"
+                value.setInt(0, 1)
+            }
+            return 0
+        }
+        override fun ioctlsocket(socket: Pointer, command: Int, value: IntByReference): Int {
+            events += "nonblocking"
+            return 0
+        }
+        override fun bind(socket: Pointer, address: Pointer, length: Int): Int {
+            events += "bind"
+            return if (bindFailure) -1 else 0
+        }
+        override fun getsockname(socket: Pointer, address: Pointer, length: IntByReference): Int {
+            events += "getsockname"
+            address.setShort(0, 2)
+            address.setShort(2, java.lang.Short.reverseBytes(50_000.toShort()))
+            address.write(4, byteArrayOf(192.toByte(), 168.toByte(), 1, 10), 0, 4)
+            return 0
+        }
+        override fun connect(socket: Pointer, address: Pointer, length: Int): Int {
+            events += "connect"
+            return if (pendingConnect) -1 else 0
+        }
+        override fun select(count: Int, read: Pointer?, write: Pointer?, except: Pointer?, timeout: Pointer): Int {
+            selectEntered.countDown()
+            selectReleased.await(5, TimeUnit.SECONDS)
+            return 0
+        }
+        override fun shutdown(socket: Pointer, how: Int): Int {
+            events += "shutdown"
+            selectReleased.countDown()
+            return 0
+        }
+        override fun closesocket(socket: Pointer): Int {
+            events += "socket-close"
+            return if (closeFailure) -1 else 0
+        }
+    }
+}
