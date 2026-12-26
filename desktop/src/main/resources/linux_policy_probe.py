@@ -226,6 +226,10 @@ def request(host, address, context):
 
 
 def probe():
+    # Reject the entire request before any DNS or HTTPS if Kotlin and this
+    # independently maintained endpoint allowlist ever disagree.
+    if not probe_hosts or any(host not in paths for host in probe_hosts):
+        finish("unavailable", reason="checker")
     owner = identity()
     try:
         context = ssl.create_default_context()
@@ -237,8 +241,6 @@ def probe():
     network_failures = 0
     reasons = set()
     for host in probe_hosts:
-        if host not in paths:
-            finish("unavailable")
         system_dns_verified = check_dns(owner[0], host)
         static_verified = False
         try:

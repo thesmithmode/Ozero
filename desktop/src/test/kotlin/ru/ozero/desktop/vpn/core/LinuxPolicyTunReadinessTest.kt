@@ -8,15 +8,18 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.DesktopIpInfo
+import ru.ozero.desktop.engines.singbox.PROBE_HOSTS
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingMatchMode
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 import ru.ozero.desktop.vpn.routing.DesktopRoutingRule
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.net.URI
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -63,6 +66,33 @@ class LinuxPolicyTunReadinessTest {
             assertEquals(reason, result.reason)
             assertFalse(result.toString().contains("private.example"))
         }
+    }
+
+    @Test
+    fun `policy hosts and independent Python paths match the pinned HTTPS endpoints`() {
+        val program = requireNotNull(javaClass.getResourceAsStream("/linux_policy_probe.py"))
+            .bufferedReader().use { it.readText() }
+        val body = program.substringAfter("paths = {", missingDelimiterValue = "")
+            .substringBefore("\n}", missingDelimiterValue = "")
+        val entry = Regex("""\s*"([^"]+)":\s*"([^"]+)",\s*""")
+        val rows = body.lineSequence().filter { it.isNotBlank() }.map { line ->
+            val match = requireNotNull(entry.matchEntire(line))
+            match.groupValues[1] to match.groupValues[2]
+        }.toList()
+        assertTrue(rows.isNotEmpty())
+        assertEquals(rows.size, rows.toMap().size)
+        val endpoints = DesktopInternetVerifier.DEFAULT_ENDPOINTS.map { value ->
+            val url = URI(value)
+            assertEquals("https", url.scheme)
+            assertEquals(-1, url.port)
+            assertNull(url.userInfo)
+            assertNull(url.fragment)
+            val path = url.rawPath + (url.rawQuery?.let { "?$it" } ?: "")
+            requireNotNull(url.host) to path
+        }
+        assertEquals(endpoints.size, endpoints.toMap().size)
+        assertEquals(endpoints, rows)
+        assertEquals(endpoints.map { it.first }, PROBE_HOSTS)
     }
 
     @Test

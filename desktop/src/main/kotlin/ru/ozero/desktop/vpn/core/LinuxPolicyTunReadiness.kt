@@ -6,6 +6,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONException
 import org.json.JSONObject
 import ru.ozero.desktop.DesktopIpInfo
+import ru.ozero.desktop.engines.singbox.PROBE_HOSTS
 import ru.ozero.desktop.engines.singbox.REGION_PROBE_BLOCK
 import ru.ozero.desktop.engines.singbox.REGION_PROBE_HOST
 import ru.ozero.desktop.engines.singbox.SingboxPolicyTunConfig
@@ -67,7 +68,7 @@ internal class LinuxPolicyTunReadiness(
         engineId: String,
         dnsServerAddress: String = SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS,
     ): LinuxPolicyProbeResult {
-        val endpoints = HOSTS.filter { policy.allowsProbe(it, engineId) }
+        val endpoints = PROBE_HOSTS.filter { policy.allowsProbe(it, engineId) }
         if (endpoints.isEmpty()) {
             val blockedByRegion = policy.rules.any { it.id == REGION_PROBE_BLOCK }
             val reason = if (blockedByRegion) {
@@ -206,7 +207,6 @@ internal class LinuxPolicyTunReadiness(
     private class DnsReceipt(val value: JSONObject, val argument: String)
 
     private companion object {
-        val HOSTS = listOf("ipapi.co", "ifconfig.co", "www.cloudflare.com", "api.ipify.org")
         const val MAX_BYTES = 4096
         val KOTLIN_ONLY_REASONS = setOf(
             LinuxPolicyProbeResult.Reason.PROCESS_TIMEOUT, LinuxPolicyProbeResult.Reason.ROUTE,

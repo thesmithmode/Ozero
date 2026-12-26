@@ -437,6 +437,13 @@ class LinuxPolicyProbeTest(unittest.TestCase):
         self.context.wrap_socket.side_effect = ssl.SSLCertVerificationError()
         self.probe("unavailable")
 
+    def test_unknown_endpoint_is_rejected_before_any_known_endpoint_is_contacted(self):
+        self.hosts = [HOSTS[0], "unsupported.example"]
+        self.probe("unavailable")
+        self.assertEqual(self.reason, "checker")
+        self.lookup.assert_not_called()
+        self.socket.assert_not_called()
+
     def test_network_failures_with_dns_skip_or_duplicate_host_are_inconclusive(self):
         self.hosts = ALL_HOSTS
         self.lookup.side_effect = [
