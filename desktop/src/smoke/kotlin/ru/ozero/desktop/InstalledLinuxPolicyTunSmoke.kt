@@ -134,6 +134,10 @@ internal object InstalledLinuxPolicyTunSmoke {
     }
 
     fun exercise(dependencies: RunDependencies) {
+        if (System.getenv("OZERO_INSTALLED_URNETWORK_FIXTURE_HTTPS_LAB") == "1") {
+            InstalledLinuxUrnetworkPacketFixtureSmoke.exercise(dependencies)
+            return
+        }
         if (System.getenv("OZERO_INSTALLED_POLICY_NATIVE_HTTPS") == "1") {
             when (System.getenv("OZERO_INSTALLED_POLICY_NATIVE_ENGINE")) {
                 "opera" -> InstalledLinuxNativeProxyPolicySmoke.exerciseOpera(dependencies)
