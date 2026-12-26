@@ -134,6 +134,8 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False, dns_fallback=
         channel.close()
         require(select.select([relay.stdout], [], [], 10)[0] and relay.stdout.readline() == 'ready\n',
                 'WARP HTTPS relay did not start')
+        stage = 'ipv6_ready'
+        policy.wait_ipv6_ready(client)
         stage = 'application'
         command = [*warp.netns(client), '/usr/sbin/runuser', '-u', user.pw_name, '--', '/usr/bin/env',
                    'HOME=' + user.pw_dir, *environment, 'OZERO_INSTALLED_POLICY_LAB=1',
@@ -189,10 +191,21 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False, dns_fallback=
             pending = control / 'result.pending'
             pending.write_text('ok', encoding='ascii')
             pending.replace(control / 'result')
-            stage = 'cleanup'
-            require(app.wait(timeout=120) == 0, 'Installed WARP policy smoke failed')
+            stage = 'application_cleanup'
+            exit_code = app.wait(timeout=120)
+            log.flush()
             log.seek(0)
             lines = log.read().splitlines()
+            if exit_code != 0:
+                prefix = 'OZERO_INSTALLED_LINUX_VPN_STAGE='
+                allowed = {'network-mismatch-links', 'network-mismatch-ipv4-routes',
+                           'network-mismatch-ipv6-routes', 'network-mismatch-ipv4-rules',
+                           'network-mismatch-ipv6-rules'}
+                for line in lines:
+                    if line.startswith(prefix) and line[len(prefix):] in allowed:
+                        print(line, flush=True)
+            require(exit_code == 0, 'Installed WARP policy smoke failed')
+            stage = 'cleanup_markers'
             if handover:
                 handover.verify('\n'.join(lines))
             if dns_fallback:
@@ -200,6 +213,7 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False, dns_fallback=
             require('OZERO_INSTALLED_WARP_POLICY_FIXTURE_CLEANUP_OK' in lines
                     and 'OZERO_INSTALLED_LINUX_POLICY_TUN_OK' in lines, 'Missing installed WARP cleanup')
         if dns_fallback:
+            stage = 'fallback_route_cleanup'
             after_route = json.loads(warp.deb.run_ip(client, '-j', 'route', 'show', 'exact', '192.0.2.10/32'))
             require(after_route == fallback_entry, 'Fixture first peer route changed during cleanup')
             warp.command(*warp.netns(client), '/usr/sbin/nft', 'delete', 'table', 'inet',
@@ -207,9 +221,13 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False, dns_fallback=
             warp.deb.run_ip(client, 'route', 'del', '192.0.2.10/32', 'via', warp.BRIDGE_ENDPOINT, 'dev', 'lab0')
             require(not json.loads(warp.deb.run_ip(client, '-j', 'route', 'show', 'exact', '192.0.2.10/32')),
                     'Fixture first peer route survived cleanup')
+        stage = 'dns_and_policy_cleanup'
         policy.verify_cleanup(client, calls, state)
+        stage = 'workspace_cleanup'
         policy.verify_native_workspaces_retired()
+        stage = 'warp_interface_cleanup'
         warp.deb.assert_interface_absent(client, identity[3])
+        stage = 'direct_control_after'
         singbox.assert_direct_blocked(client, user.pw_name)
     print('OZERO_INSTALLED_WARP_POLICY_TUN_FIXTURE_HTTPS_OK', flush=True)
     if dns_fallback:
