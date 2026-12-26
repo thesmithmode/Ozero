@@ -265,6 +265,10 @@ internal object WindowsNetworkServiceHost {
                     }
                     leases.startHev(authenticatedCaller, request)
                 }
+                is WindowsNetworkBrokerProtocol.Request.StartPacket ->
+                    leases.startPacket(authenticatedCaller, request.leaseId, request.kind)
+                is WindowsNetworkBrokerProtocol.Request.StopPacket ->
+                    leases.stopPacket(authenticatedCaller, request.leaseId)
                 is WindowsNetworkBrokerProtocol.Request.AttachWarpPolicy ->
                     throw IllegalArgumentException("Retired WARP scoped policy is unavailable")
                 is WindowsNetworkBrokerProtocol.Request.DetachWarpPolicy -> leases.detachWarpPolicy(

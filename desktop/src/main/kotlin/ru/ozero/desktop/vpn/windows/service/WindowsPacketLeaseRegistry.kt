@@ -76,6 +76,27 @@ internal class WindowsPacketLeaseRegistry(private val backend: WindowsPacketTunn
         }
     }
 
+    @Synchronized
+    fun requireCompatibleOwner(caller: WindowsPipeCaller) {
+        check(!starting) { "Packet tunnel startup is still in progress" }
+        active?.let { lease ->
+            require(lease.ready && !lease.disconnected && !lease.retiring && lease.caller == caller) {
+                "The active packet tunnel belongs to a different or retiring process"
+            }
+        }
+    }
+
+    @Synchronized
+    fun requireNoActivePacketTunnel() {
+        check(active == null && !starting) { "A Windows packet tunnel is already owned" }
+    }
+
+    @Synchronized
+    fun markDisconnected(caller: WindowsPipeCaller) {
+        active?.takeIf { it.caller == caller }?.disconnected = true
+        if (startingCaller == caller) disconnectedDuringStart = true
+    }
+
     fun stop(caller: WindowsPipeCaller, leaseId: UUID) {
         caller.requireInteractiveLocal()
         val lease = synchronized(this) {

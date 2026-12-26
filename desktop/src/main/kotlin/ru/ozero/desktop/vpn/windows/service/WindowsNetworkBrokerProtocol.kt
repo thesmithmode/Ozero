@@ -26,6 +26,8 @@ internal object WindowsNetworkBrokerProtocol {
     private const val START_HEV = 8
     private const val ATTACH_WARP_POLICY = 9
     private const val DETACH_WARP_POLICY = 10
+    private const val START_PACKET = 11
+    private const val STOP_PACKET = 12
     private const val MAX_WARP_CONFIG_BYTES = MAX_FRAME_BYTES - 64
 
     sealed interface Request {
@@ -34,6 +36,12 @@ internal object WindowsNetworkBrokerProtocol {
 
         data class Start(override val requestId: UUID, override val leaseId: UUID, val plan: RoutePlan) : Request
         data class Stop(override val requestId: UUID, override val leaseId: UUID) : Request
+        data class StartPacket(
+            override val requestId: UUID,
+            override val leaseId: UUID,
+            val kind: WindowsPacketTunnelKind,
+        ) : Request
+        data class StopPacket(override val requestId: UUID, override val leaseId: UUID) : Request
         data class PermitWarpFlow(
             override val requestId: UUID,
             override val leaseId: UUID,
@@ -105,6 +113,20 @@ internal object WindowsNetworkBrokerProtocol {
             }
             is Request.Stop -> {
                 out.writeByte(STOP)
+                writeUuid(out, request.requestId)
+                writeUuid(out, request.leaseId)
+            }
+            is Request.StartPacket -> {
+                out.writeByte(START_PACKET)
+                writeUuid(out, request.requestId)
+                writeUuid(out, request.leaseId)
+                out.writeByte(when (request.kind) {
+                    WindowsPacketTunnelKind.FPTN -> 1
+                    WindowsPacketTunnelKind.URNETWORK -> 2
+                })
+            }
+            is Request.StopPacket -> {
+                out.writeByte(STOP_PACKET)
                 writeUuid(out, request.requestId)
                 writeUuid(out, request.leaseId)
             }
@@ -199,6 +221,15 @@ internal object WindowsNetworkBrokerProtocol {
         val request = when (input.readUnsignedByte()) {
             START -> Request.Start(readUuid(input), readUuid(input), readPlan(input))
             STOP -> Request.Stop(readUuid(input), readUuid(input))
+            START_PACKET -> Request.StartPacket(
+                readUuid(input), readUuid(input),
+                when (input.readUnsignedByte()) {
+                    1 -> WindowsPacketTunnelKind.FPTN
+                    2 -> WindowsPacketTunnelKind.URNETWORK
+                    else -> throw IllegalArgumentException("Unsupported packet tunnel kind")
+                },
+            )
+            STOP_PACKET -> Request.StopPacket(readUuid(input), readUuid(input))
             PERMIT_WARP_FLOW -> Request.PermitWarpFlow(
                 requestId = readUuid(input),
                 leaseId = readUuid(input),
