@@ -118,7 +118,9 @@ class WindowsPacketPumpTest {
             received.add(packet)
             written.countDown()
         }
-        override fun close() { closed = true }
+        override fun close() {
+            closed = true
+        }
     }
 
     private fun ipv4(size: Int) = ByteArray(size).apply {

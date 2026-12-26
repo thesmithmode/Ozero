@@ -39,7 +39,9 @@ class WindowsSharedBrokerPipeNativeTest {
             val entered = CountDownLatch(1)
             val active = AtomicBoolean(false)
             val root = object : WindowsCancellableBrokerPipe {
-                override fun exchange(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response {
+                override fun exchange(
+                    request: WindowsNetworkBrokerProtocol.Request,
+                ): WindowsNetworkBrokerProtocol.Response {
                     val buffer = Memory(1)
                     val count = Memory(4)
                     active.set(true)

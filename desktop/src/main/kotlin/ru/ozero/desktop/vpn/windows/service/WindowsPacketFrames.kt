@@ -43,8 +43,8 @@ internal object WindowsPacketFrames {
         val valid = when (version) {
             4 -> {
                 val headerLength = (packet[0].toInt() and 0x0f) * 4
-                packet.size >= 20 && headerLength >= 20 && headerLength <= packet.size &&
-                    unsignedShort(packet, 2) == packet.size
+                val validHeader = packet.size >= 20 && headerLength >= 20 && headerLength <= packet.size
+                validHeader && unsignedShort(packet, 2) == packet.size
             }
             6 -> packet.size >= 40 && unsignedShort(packet, 4) + 40 == packet.size
             else -> false

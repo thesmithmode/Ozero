@@ -9,13 +9,18 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** One service-created named-pipe instance. Neither identity nor lease comes from a claimed PID. */
 internal interface WindowsPacketPipeSession : AutoCloseable {
     val channel: WindowsPacketChannel
+
     fun accept(cancelled: () -> Boolean): Boolean
+
     /** Reads only the fixed lease identifier, with a bounded deadline. */
     fun readLeaseId(cancelled: () -> Boolean): UUID?
+
     /** Obtains the native pipe client PID, impersonates it, and authenticates its token and image. */
     fun authenticate(): WindowsPipeCaller
+
     /** Interrupts pending operations without releasing a handle used by another thread. */
     fun abort()
+
     /** Releases the instance after all pumps have stopped; retryable on failure. */
     override fun close()
 }
@@ -33,8 +38,11 @@ internal class WindowsPacketListener(
 ) : AutoCloseable {
     private val stopping = AtomicBoolean(false)
     private val sessionLock = Any()
+
     @Volatile private var session: WindowsPacketPipeSession? = openPipe()
+
     @Volatile private var pump: WindowsPacketPump? = null
+
     private var closed = false
     val failure = CompletableFuture<Throwable>()
     private val worker = Thread(::run, "ozero-windows-packet-listener").apply { isDaemon = true }
@@ -55,21 +63,16 @@ internal class WindowsPacketListener(
 
     private fun run() {
         try {
-            while (!stopping.get()) {
+            while (!stopping.get() && pump == null) {
                 val candidate = checkNotNull(session)
                 val accepted = candidate.accept(stopping::get)
-                if (stopping.get()) break
-                if (!accepted || !isAuthorized(candidate)) {
-                    retireRejected(candidate)
-                    continue
+                if (!stopping.get()) {
+                    if (accepted && isAuthorized(candidate)) {
+                        if (!stopping.get()) runAuthorized(candidate)
+                    } else {
+                        retireRejected(candidate)
+                    }
                 }
-                if (stopping.get()) break
-                val activePump = WindowsPacketPump(device.tunnel, candidate.channel, device.awaitPacket)
-                pump = activePump
-                activePump.start()
-                val problem = activePump.failure.get()
-                if (!stopping.get()) failure.complete(problem)
-                break
             }
         } catch (error: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -79,6 +82,14 @@ internal class WindowsPacketListener(
         } catch (error: Throwable) {
             if (!stopping.get()) failure.complete(error)
         }
+    }
+
+    private fun runAuthorized(candidate: WindowsPacketPipeSession) {
+        val activePump = WindowsPacketPump(device.tunnel, candidate.channel, device.awaitPacket)
+        pump = activePump
+        activePump.start()
+        val problem = activePump.failure.get()
+        if (!stopping.get()) failure.complete(problem)
     }
 
     private fun isAuthorized(candidate: WindowsPacketPipeSession): Boolean {

@@ -51,11 +51,15 @@ class WindowsPacketListenerTest {
     fun `closing cancels an unconnected listener without waiting for a client`() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val session = Session(owner, id, awaitConnection = {
-            entered.countDown()
-            release.await(5, TimeUnit.SECONDS)
-            false
-        }, onAbort = { release.countDown() })
+        val session = Session(
+            owner, id,
+            awaitConnection = {
+                entered.countDown()
+                release.await(5, TimeUnit.SECONDS)
+                false
+            },
+            onAbort = { release.countDown() },
+        )
         val listener = WindowsPacketListener(owner, id, device(), { session }) { _, _ -> error("no client") }
         listener.start()
         assertTrue(entered.await(5, TimeUnit.SECONDS))
@@ -65,12 +69,15 @@ class WindowsPacketListenerTest {
         assertFalse(listener.failure.isDone)
     }
 
-    private fun device() = WindowsOwnedPacketDevice(object : PacketTunnelDevice {
-        override val name = "fixture"
-        override fun readPacket(): ByteArray? = null
-        override fun writePacket(packet: ByteArray) = error("unexpected packet")
-        override fun close() = Unit
-    }, 1) { timeout -> Thread.sleep(timeout) }
+    private fun device() = WindowsOwnedPacketDevice(
+        object : PacketTunnelDevice {
+            override val name = "fixture"
+            override fun readPacket(): ByteArray? = null
+            override fun writePacket(packet: ByteArray) = error("unexpected packet")
+            override fun close() = Unit
+        },
+        1,
+    ) { timeout -> Thread.sleep(timeout) }
 
     private class Session(
         private val actualCaller: WindowsPipeCaller,
@@ -92,6 +99,8 @@ class WindowsPacketListenerTest {
             return actualCaller
         }
         override fun abort() = onAbort()
-        override fun close() { released = true }
+        override fun close() {
+            released = true
+        }
     }
 }

@@ -16,16 +16,16 @@ class WindowsPacketTunnelServiceBackendTest {
 
     @Test
     fun `each engine gets fixed service controlled adapter settings`() {
-        for ((kind, name, mtu, addresses) in listOf(
+        for (expected in listOf(
             Expected(WindowsPacketTunnelKind.FPTN, "ozero-fptn", 1420, listOf("10.0.0.1/32", "fd00::1/126")),
             Expected(WindowsPacketTunnelKind.URNETWORK, "OzeroUrnet", 1500, listOf("10.88.0.2/32", "fd88::2/128")),
         )) {
             val calls = mutableListOf<String>()
             val fixture = Fixture(calls)
-            val resource = fixture.backend.start(caller, leaseId, kind)
-            assertEquals(name, fixture.options?.name)
-            assertEquals(mtu, fixture.options?.mtu)
-            assertEquals(addresses, fixture.options?.addresses)
+            val resource = fixture.backend.start(caller, leaseId, expected.kind)
+            assertEquals(expected.name, fixture.options?.name)
+            assertEquals(expected.mtu, fixture.options?.mtu)
+            assertEquals(expected.addresses, fixture.options?.addresses)
             assertEquals(123, fixture.configuredIndex)
             assertEquals(listOf("stage", "open", "configure", "listen"), calls)
             resource.close()
@@ -58,10 +58,13 @@ class WindowsPacketTunnelServiceBackendTest {
         val calls = mutableListOf<String>()
         var retry = false
         val fixture = Fixture(calls).apply {
-            listenerFailure = WindowsPacketListenerStartFailure(AutoCloseable {
-                calls += "listener"
-                if (!retry) error("busy")
-            }, IllegalStateException("listener start"))
+            listenerFailure = WindowsPacketListenerStartFailure(
+                AutoCloseable {
+                    calls += "listener"
+                    if (!retry) error("busy")
+                },
+                IllegalStateException("listener start"),
+            )
         }
         val failure = assertThrows(WindowsPacketStartFailure::class.java) {
             fixture.backend.start(caller, leaseId, WindowsPacketTunnelKind.URNETWORK)
@@ -92,7 +95,9 @@ class WindowsPacketTunnelServiceBackendTest {
             override val name = "fixture"
             override fun readPacket(): ByteArray? = null
             override fun writePacket(packet: ByteArray) = Unit
-            override fun close() { calls += "device" }
+            override fun close() {
+                calls += "device"
+            }
         }
         val backend = WindowsPacketTunnelServiceBackend(
             stage = { id ->

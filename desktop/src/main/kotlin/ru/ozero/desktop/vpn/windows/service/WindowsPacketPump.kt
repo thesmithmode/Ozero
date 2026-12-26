@@ -12,6 +12,7 @@ import ru.ozero.desktop.vpn.windows.WintunException
 internal interface WindowsPacketChannel : AutoCloseable {
     val input: DataInputStream
     val output: DataOutputStream
+
     /** Must interrupt pending reads and writes; retryable if it fails. */
     override fun close()
 }
@@ -59,15 +60,19 @@ internal class WindowsPacketPump(
     private fun readPackets() {
         while (!stopping.get()) {
             val packet = WindowsPacketFrames.read(channel.input) ?: return
-            var retries = MAX_SEND_RETRIES
-            while (!stopping.get()) {
-                try {
-                    tunnel.writePacket(packet)
-                    break
-                } catch (error: WintunException) {
-                    if (error.windowsError != ERROR_BUFFER_OVERFLOW || retries-- == 0) throw error
-                    Thread.sleep(RETRY_MILLIS)
-                }
+            writeWithBackpressure(packet)
+        }
+    }
+
+    private fun writeWithBackpressure(packet: ByteArray) {
+        var retries = MAX_SEND_RETRIES
+        while (!stopping.get()) {
+            try {
+                tunnel.writePacket(packet)
+                return
+            } catch (error: WintunException) {
+                if (error.windowsError != ERROR_BUFFER_OVERFLOW || retries-- == 0) throw error
+                Thread.sleep(RETRY_MILLIS)
             }
         }
     }

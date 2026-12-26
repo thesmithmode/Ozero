@@ -60,18 +60,27 @@ internal class WindowsPacketTunnelServiceBackend(
             configuration.configure(options)
             resource.listener = listen(caller, leaseId, device)
             return resource
+        } catch (failure: WindowsPacketListenerStartFailure) {
+            val cleanup = checkNotNull(owner)
+            cleanup.listener = failure.retained
+            failStart(failure, cleanup)
+        } catch (failure: WintunStartupCleanupException) {
+            val cleanup = owner ?: WindowsPacketTunnelResource(runtime, failure.pendingCleanup, null, options)
+            failStart(failure, cleanup)
         } catch (failure: Throwable) {
-            val partialDevice = (failure as? WintunStartupCleanupException)?.pendingCleanup
-            val cleanup = owner ?: WindowsPacketTunnelResource(runtime, partialDevice ?: device?.tunnel, null, options)
-            if (failure is WindowsPacketListenerStartFailure) cleanup.listener = failure.retained
-            try {
-                cleanup.close()
-            } catch (cleanupFailure: Throwable) {
-                failure.addSuppressed(cleanupFailure)
-                throw WindowsPacketStartFailure(cleanup, failure)
-            }
-            throw failure
+            val cleanup = owner ?: WindowsPacketTunnelResource(runtime, device?.tunnel, null, options)
+            failStart(failure, cleanup)
         }
+    }
+
+    private fun failStart(failure: Throwable, cleanup: WindowsPacketTunnelResource): Nothing {
+        try {
+            cleanup.close()
+        } catch (cleanupFailure: Throwable) {
+            failure.addSuppressed(cleanupFailure)
+            throw WindowsPacketStartFailure(cleanup, failure)
+        }
+        throw failure
     }
 
     internal fun options(kind: WindowsPacketTunnelKind): TunnelOptions = when (kind) {

@@ -56,28 +56,28 @@ internal class WindowsSharedBrokerPipe(private val pipe: WindowsBrokerPipe) {
         synchronized(state) { revoked = true }
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CANCEL_TIMEOUT_MILLIS)
         while (true) {
-            synchronized(closeLock) {
-                val shouldCancel = synchronized(state) { active != null && !pipeClosed }
-                if (shouldCancel) {
-                    val cancellable = pipe as? WindowsCancellableBrokerPipe
-                        ?: throw IllegalStateException("Windows broker RPC cannot be cancelled")
-                    cancellable.cancelPendingIo()
-                }
-            }
-            val done = synchronized(state) {
-                if (active == null) {
-                    true
-                } else {
-                    val remaining = deadline - System.nanoTime()
-                    check(remaining > 0) { "Windows broker RPC cancellation is incomplete" }
-                    val waitMillis = minOf(CANCEL_RETRY_MILLIS, TimeUnit.NANOSECONDS.toMillis(remaining).coerceAtLeast(1))
-                    state.wait(waitMillis)
-                    active == null
-                }
-            }
-            if (done) break
+            cancelActive()
+            if (awaitCancellation(deadline)) break
         }
         closePipe()
+    }
+
+    private fun cancelActive() = synchronized(closeLock) {
+        val shouldCancel = synchronized(state) { active != null && !pipeClosed }
+        if (shouldCancel) {
+            val cancellable = pipe as? WindowsCancellableBrokerPipe
+                ?: throw IllegalStateException("Windows broker RPC cannot be cancelled")
+            cancellable.cancelPendingIo()
+        }
+    }
+
+    private fun awaitCancellation(deadline: Long): Boolean = synchronized(state) {
+        if (active == null) return@synchronized true
+        val remaining = deadline - System.nanoTime()
+        check(remaining > 0) { "Windows broker RPC cancellation is incomplete" }
+        val waitMillis = minOf(CANCEL_RETRY_MILLIS, TimeUnit.NANOSECONDS.toMillis(remaining).coerceAtLeast(1))
+        state.wait(waitMillis)
+        active == null
     }
 
     private fun release(handle: Handle) {

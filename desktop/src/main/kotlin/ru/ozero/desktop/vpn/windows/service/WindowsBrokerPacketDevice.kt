@@ -22,16 +22,21 @@ internal class WindowsBrokerPacketDevice(
     private val outputPackets = ArrayBlockingQueue<ByteArray>(QUEUE_PACKETS)
     private val stopping = AtomicBoolean(false)
     private val stateLock = Any()
+
     @Volatile private var failure: Throwable? = null
+
     private var channelReleased = false
     private var closed = false
     private var started = false
-    private val reader = Thread({ runWorker(::readPackets) }, "ozero-windows-packet-client-input").apply {
+    private val reader = Thread(::runReader, "ozero-windows-packet-client-input").apply {
         isDaemon = true
     }
-    private val writer = Thread({ runWorker(::writePackets) }, "ozero-windows-packet-client-output").apply {
+    private val writer = Thread(::runWriter, "ozero-windows-packet-client-output").apply {
         isDaemon = true
     }
+
+    private fun runReader() = runWorker(::readPackets)
+    private fun runWriter() = runWorker(::writePackets)
 
     /** Construct first so a failed startup can retain this object for cleanup. */
     @Synchronized

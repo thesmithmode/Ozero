@@ -94,7 +94,10 @@ class WindowsOverlappedPacketIoTest {
             }
             "GetOverlappedResult" -> {
                 when (arguments[1]) {
-                    writeOverlap -> { (arguments[2] as Pointer).setInt(0, written); 1 }
+                    writeOverlap -> {
+                        (arguments[2] as Pointer).setInt(0, written)
+                        1
+                    }
                     readOverlap -> {
                         if (arguments[3] == 1) drains++
                         errorsByThread.set(995)
@@ -103,7 +106,10 @@ class WindowsOverlappedPacketIoTest {
                     else -> throw IOException("Unknown OVERLAPPED")
                 }
             }
-            "CloseHandle" -> { closedEvents++; 1 }
+            "CloseHandle" -> {
+                closedEvents++
+                1
+            }
             else -> error("Unexpected call: $name")
         }
 

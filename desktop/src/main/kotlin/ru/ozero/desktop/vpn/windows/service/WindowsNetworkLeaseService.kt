@@ -173,7 +173,7 @@ internal class WindowsNetworkLeaseService(
     private val warpJournal: WindowsWarpTunnelJournal? = null,
     private val warpBackend: WindowsWarpTunnelBackend? = null,
     private val hevBackend: WindowsHevTunnelBackend? = null,
-    private val packetRegistry: WindowsPacketLeaseRegistry? = null,
+    internal val packetRegistry: WindowsPacketLeaseRegistry? = null,
 ) : WindowsNetworkBrokerOperations {
     private data class FlowLease(val id: UUID, val resource: AutoCloseable)
     private data class Lease(
@@ -663,20 +663,6 @@ internal class WindowsNetworkLeaseService(
 
     /** Called before the pipe starts listening; backend recovery restores orphaned routes/WFP/DNS. */
     @Synchronized
-    fun recoverBeforeAcceptingClients(recover: () -> Unit) {
-        recoverBeforeAcceptingClients(recoverWarpTunnel = {}, recoverNetworkState = recover)
-    }
-
-    @Synchronized
-    fun recoverBeforeAcceptingClients(recoverWarpTunnel: () -> Unit, recoverNetworkState: () -> Unit) {
-        recoverBeforeAcceptingClients(
-            recoverHevProcesses = {},
-            recoverWarpTunnel = recoverWarpTunnel,
-            recoverNetworkState = recoverNetworkState,
-        )
-    }
-
-    @Synchronized
     fun recoverBeforeAcceptingClients(
         recoverHevProcesses: () -> Unit,
         recoverWarpTunnel: () -> Unit,
@@ -697,12 +683,7 @@ internal class WindowsNetworkLeaseService(
     }
 
     @Synchronized
-    fun stopForServiceShutdown() {
-        stopNetworkLease()
-        packetRegistry?.shutdown()
-    }
-
-    private fun stopNetworkLease() {
+    internal fun stopNetworkLease() {
         val lease = current ?: return
         check(!mutationInProgress) { "Windows network lease transition is already in progress" }
         mutationInProgress = true
@@ -815,6 +796,24 @@ internal class WindowsNetworkLeaseService(
         lease.policyAttachment = null
         lease.networkJournaled = false
     }
+}
+
+internal fun WindowsNetworkLeaseService.stopForServiceShutdown() = synchronized(this) {
+    stopNetworkLease()
+    packetRegistry?.shutdown()
+}
+
+internal fun WindowsNetworkLeaseService.recoverBeforeAcceptingClients(recover: () -> Unit) {
+    recoverBeforeAcceptingClients(recoverHevProcesses = {}, recoverWarpTunnel = {}, recoverNetworkState = recover)
+}
+
+internal fun WindowsNetworkLeaseService.recoverBeforeAcceptingClients(
+    recoverWarpTunnel: () -> Unit,
+    recoverNetworkState: () -> Unit,
+) {
+    recoverBeforeAcceptingClients(
+        recoverHevProcesses = {}, recoverWarpTunnel = recoverWarpTunnel, recoverNetworkState = recoverNetworkState,
+    )
 }
 
 /** Retain the next cleanup step when an earlier resource has already been released. */

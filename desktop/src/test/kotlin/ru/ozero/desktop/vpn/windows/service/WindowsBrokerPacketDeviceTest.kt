@@ -68,10 +68,13 @@ class WindowsBrokerPacketDeviceTest {
     fun `blocked service cannot grow outgoing packet queue without bound`() {
         val entered = CountDownLatch(1)
         val unblock = CountDownLatch(1)
-        val channel = Channel(blockOutput = {
-            entered.countDown()
-            check(unblock.await(5, TimeUnit.SECONDS))
-        }, onAbort = { unblock.countDown() })
+        val channel = Channel(
+            blockOutput = {
+                entered.countDown()
+                check(unblock.await(5, TimeUnit.SECONDS))
+            },
+            onAbort = { unblock.countDown() },
+        )
         val device = WindowsBrokerPacketDevice("OzeroUrnet", channel)
         try {
             device.start()
@@ -111,8 +114,14 @@ class WindowsBrokerPacketDeviceTest {
         val peerInput = DataInputStream(PipedInputStream(outbound, 65_536))
         override val input = DataInputStream(inbound)
         override val output = DataOutputStream(
-            if (blockOutput == null) outbound else object : OutputStream() {
-                override fun write(value: Int) { blockOutput() }
+            if (blockOutput == null) {
+                outbound
+            } else {
+                object : OutputStream() {
+                    override fun write(value: Int) {
+                        blockOutput()
+                    }
+                }
             },
         )
         var releases = 0
@@ -123,6 +132,8 @@ class WindowsBrokerPacketDeviceTest {
             outbound.close()
             peerInput.close()
         }
-        override fun release() { releases++ }
+        override fun release() {
+            releases++
+        }
     }
 }

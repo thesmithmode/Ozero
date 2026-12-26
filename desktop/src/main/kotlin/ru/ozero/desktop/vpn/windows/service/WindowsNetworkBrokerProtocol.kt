@@ -120,10 +120,12 @@ internal object WindowsNetworkBrokerProtocol {
                 out.writeByte(START_PACKET)
                 writeUuid(out, request.requestId)
                 writeUuid(out, request.leaseId)
-                out.writeByte(when (request.kind) {
-                    WindowsPacketTunnelKind.FPTN -> 1
-                    WindowsPacketTunnelKind.URNETWORK -> 2
-                })
+                out.writeByte(
+                    when (request.kind) {
+                        WindowsPacketTunnelKind.FPTN -> 1
+                        WindowsPacketTunnelKind.URNETWORK -> 2
+                    },
+                )
             }
             is Request.StopPacket -> {
                 out.writeByte(STOP_PACKET)

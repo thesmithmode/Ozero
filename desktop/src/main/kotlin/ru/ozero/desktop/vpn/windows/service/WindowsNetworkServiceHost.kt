@@ -390,7 +390,7 @@ internal object WindowsNetworkServiceHost {
     }
 
     internal class WinApi(
-        private val nativeCalls: WindowsNetworkServiceNativeCalls = JnaWindowsNetworkServiceNativeCalls(),
+        internal val nativeCalls: WindowsNetworkServiceNativeCalls = JnaWindowsNetworkServiceNativeCalls(),
         private val programFiles: () -> String? = { System.getenv("ProgramFiles") },
         private val pipeIoOverride: WindowsNetworkServicePipeIo? = null,
         private val callbackPointer: (StdCallLibrary.StdCallCallback) -> Pointer =
@@ -571,29 +571,6 @@ internal object WindowsNetworkServiceHost {
             return pipe
         }
 
-        private fun createNamedPipeForCaller(caller: WindowsPipeCaller, pipeName: String): Pointer {
-            caller.requireInteractiveLocal()
-            require(pipeName == PIPE_NAME || pipeName == PACKET_PIPE_NAME) { "Unsupported service pipe" }
-            val descriptorOut = Memory(Native.POINTER_SIZE.toLong())
-            val pipeSddl = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;${caller.userSid})"
-            val sddl = Memory((pipeSddl.length + 1L) * Native.WCHAR_SIZE)
-            sddl.setWideString(0, pipeSddl)
-            check(
-                nativeCalls.advapiInt(
-                    "ConvertStringSecurityDescriptorToSecurityDescriptorW",
-                    arrayOf(sddl, 1, descriptorOut, Pointer.NULL),
-                ) != 0
-            ) { "Could not create the local interactive pipe security descriptor" }
-            val descriptor = descriptorOut.getPointer(0)
-            val layout = WindowsProcessLayout(Native.POINTER_SIZE)
-            val attributes = Memory(layout.securitySize)
-            attributes.clear()
-            attributes.setInt(0, attributes.size().toInt())
-            attributes.setPointer(layout.descriptorOffset, descriptor)
-            attributes.setInt(layout.inheritOffset, 0)
-            return createPipe(descriptor, attributes, pipeName)
-        }
-
         internal fun openPacketPipe(caller: WindowsPipeCaller): WindowsPacketPipeSession {
             val pipe = createNamedPipeForCaller(caller, PACKET_PIPE_NAME)
             try {
@@ -669,7 +646,10 @@ internal object WindowsNetworkServiceHost {
                 io.cancel()
                 val disconnected = nativeCalls.kernelInt("DisconnectNamedPipe", arrayOf(pipe)) != 0
                 val disconnectError = if (disconnected) 0 else nativeCalls.lastError()
-                check(disconnected || disconnectError in setOf(ERROR_PIPE_NOT_CONNECTED, ERROR_NO_DATA, ERROR_BROKEN_PIPE)) {
+                val alreadyDisconnected = disconnectError in setOf(
+                    ERROR_PIPE_NOT_CONNECTED, ERROR_NO_DATA, ERROR_BROKEN_PIPE,
+                )
+                check(disconnected || alreadyDisconnected) {
                     "Could not disconnect packet pipe"
                 }
                 aborted = true
@@ -963,6 +943,29 @@ internal object WindowsNetworkServiceHost {
         internal class ControlHandler(private val body: (Int) -> Int) : StdCallLibrary.StdCallCallback {
             fun invoke(control: Int, eventType: Int, eventData: Pointer?, context: Pointer?): Int = body(control)
         }
+    }
+
+    private fun WinApi.createNamedPipeForCaller(caller: WindowsPipeCaller, pipeName: String): Pointer {
+        caller.requireInteractiveLocal()
+        require(pipeName == PIPE_NAME || pipeName == PACKET_PIPE_NAME) { "Unsupported service pipe" }
+        val descriptorOut = Memory(Native.POINTER_SIZE.toLong())
+        val pipeSddl = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;${caller.userSid})"
+        val sddl = Memory((pipeSddl.length + 1L) * Native.WCHAR_SIZE)
+        sddl.setWideString(0, pipeSddl)
+        check(
+            nativeCalls.advapiInt(
+                "ConvertStringSecurityDescriptorToSecurityDescriptorW",
+                arrayOf(sddl, 1, descriptorOut, Pointer.NULL),
+            ) != 0
+        ) { "Could not create the local interactive pipe security descriptor" }
+        val descriptor = descriptorOut.getPointer(0)
+        val layout = WindowsProcessLayout(Native.POINTER_SIZE)
+        val attributes = Memory(layout.securitySize)
+        attributes.clear()
+        attributes.setInt(0, attributes.size().toInt())
+        attributes.setPointer(layout.descriptorOffset, descriptor)
+        attributes.setInt(layout.inheritOffset, 0)
+        return createPipe(descriptor, attributes, pipeName)
     }
 
     private fun WinApi.pipeInputStream(pipe: Pointer): WindowsNetworkPipeInputStream =

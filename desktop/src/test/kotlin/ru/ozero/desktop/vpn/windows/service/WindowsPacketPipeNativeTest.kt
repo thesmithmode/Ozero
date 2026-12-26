@@ -78,7 +78,10 @@ class WindowsPacketPipeNativeTest {
                 failCancelOnce = false
                 0
             }
-            "DisconnectNamedPipe" -> { disconnectCount++; 1 }
+            "DisconnectNamedPipe" -> {
+                disconnectCount++
+                1
+            }
             "CloseHandle" -> {
                 if (arguments[0] == pipe) closeCount++
                 1
@@ -91,7 +94,10 @@ class WindowsPacketPipeNativeTest {
                 (arguments[2] as Pointer).setPointer(0, descriptor)
                 1
             }
-            "ImpersonateNamedPipeClient" -> { impersonated = true; 1 }
+            "ImpersonateNamedPipeClient" -> {
+                impersonated = true
+                1
+            }
             else -> error("Unexpected security call: $name")
         }
 

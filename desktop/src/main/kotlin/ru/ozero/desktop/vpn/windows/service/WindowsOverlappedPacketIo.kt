@@ -175,14 +175,17 @@ internal class WindowsOverlappedPacketIo(
     override fun close() {
         synchronized(readLock) {
             synchronized(writeLock) {
-                synchronized(gate) {
-                    check(cancelled) { "Cancel packet pipe I/O before releasing its events" }
-                    if (released) return
-                    read.close()
-                    write.close()
-                    released = true
-                }
+                releaseOperations()
             }
+        }
+    }
+
+    private fun releaseOperations() = synchronized(gate) {
+        check(cancelled) { "Cancel packet pipe I/O before releasing its events" }
+        if (!released) {
+            read.close()
+            write.close()
+            released = true
         }
     }
 

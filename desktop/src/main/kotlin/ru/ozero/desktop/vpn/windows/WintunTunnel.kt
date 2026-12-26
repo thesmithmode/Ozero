@@ -164,15 +164,9 @@ class WintunTunnel internal constructor(
             val api = load(dllPath)
             var adapter: Pointer? = null
             try {
-                val existing = api.openAdapter(config.adapterName)
-                if (existing != null) {
-                    adapter = existing
-                    throw WintunException("A Wintun adapter already uses the requested name")
-                }
-                val lookupFailure = api.failure("Wintun adapter lookup failed")
-                if (lookupFailure.windowsError != ERROR_NOT_FOUND) throw lookupFailure
-                adapter = api.createAdapter(config.adapterName, config.tunnelType)
-                    ?: throw api.failure("Unable to create the service-owned Wintun adapter")
+                adapter = api.openAdapter(config.adapterName)
+                requireMissingAdapter(api, adapter)
+                adapter = createAdapter(api, config)
                 val session = api.startSession(adapter, config.packetRingCapacity)
                     ?: throw api.failure("Unable to start the service-owned Wintun session")
                 return WintunTunnel(api, adapter, session, config, retryCleanup = true)
@@ -187,6 +181,16 @@ class WintunTunnel internal constructor(
                 throw failure
             }
         }
+
+        private fun requireMissingAdapter(api: WintunApi, adapter: Pointer?) {
+            if (adapter != null) throw WintunException("A Wintun adapter already uses the requested name")
+            val lookupFailure = api.failure("Wintun adapter lookup failed")
+            if (lookupFailure.windowsError != ERROR_NOT_FOUND) throw lookupFailure
+        }
+
+        private fun createAdapter(api: WintunApi, config: WintunConfig): Pointer =
+            api.createAdapter(config.adapterName, config.tunnelType)
+                ?: throw api.failure("Unable to create the service-owned Wintun adapter")
 
         /**
          * Open or create an adapter and start a packet session. Requires a matching, signed

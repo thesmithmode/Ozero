@@ -33,7 +33,10 @@ class WindowsPacketPipeClientTest {
 
     @Test
     fun `untrusted service receives no identifier and failed handle cleanup is retained`() {
-        val api = Api().apply { rejectServer = true; failCloseOnce = true }
+        val api = Api().apply {
+            rejectServer = true
+            failCloseOnce = true
+        }
         val failure = assertThrows(WindowsPacketStartFailure::class.java) {
             WindowsNetworkBrokerClient.PipeConnection.openPacket(api, UUID.randomUUID(), requireWindows = false)
         }
@@ -77,7 +80,9 @@ class WindowsPacketPipeClientTest {
             return object : WindowsPacketDuplexIo {
                 override val input: InputStream = ByteArrayInputStream(byteArrayOf())
                 override val output: OutputStream = bytes
-                override fun cancel() { cancels++ }
+                override fun cancel() {
+                    cancels++
+                }
                 override fun close() = Unit
             }
         }
