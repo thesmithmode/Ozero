@@ -9,6 +9,7 @@ socket; the only public egress is the existing unprivileged GitHub HTTPS relay.
 import argparse
 from contextlib import ExitStack
 import fcntl
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -116,6 +117,72 @@ def packet_matches(packet, source, destination):
             socket.inet_ntoa(packet[12:16]) == source and socket.inet_ntoa(packet[16:20]) == destination)
 
 
+def local_ipv6_control(packet):
+    """Drop only local host ICMPv6 maintenance; it is not fixture traffic evidence."""
+    if len(packet) < 48 or packet[0] >> 4 != 6:
+        return False
+    payload_size = int.from_bytes(packet[4:6], "big")
+    if payload_size != len(packet) - 40:
+        return False
+    source = ipaddress.IPv6Address(packet[8:24])
+    destination = ipaddress.IPv6Address(packet[24:40])
+    if not (source.is_link_local or source.is_unspecified):
+        return False
+    if packet[24:26] != b"\xff\x02":
+        return False
+    protocol, offset, has_hop_options, router_alert = packet[6], 40, False, False
+    if protocol == 0:
+        if len(packet) < 48:
+            return False
+        size = (packet[offset + 1] + 1) * 8
+        if offset + size > len(packet):
+            return False
+        options = packet[offset + 2:offset + size]
+        position = 0
+        while position < len(options):
+            kind = options[position]
+            if kind == 0:  # Pad1
+                position += 1
+                continue
+            if position + 2 > len(options):
+                return False
+            length = options[position + 1]
+            end = position + 2 + length
+            if end > len(options) or kind not in (1, 5):  # PadN or Router Alert
+                return False
+            if kind == 5:
+                if length != 2 or options[position + 2:end] != b"\0\0" or router_alert:
+                    return False
+                router_alert = True
+            if kind == 1 and any(options[position + 2:end]):
+                return False
+            position = end
+        protocol, offset, has_hop_options = packet[offset], offset + size, True
+    if protocol != 58 or len(packet) < offset + 8 or packet[offset + 1] != 0:
+        return False
+    kind, hop_limit = packet[offset], packet[7]
+    if kind in (131, 132, 143):  # multicast listener reports and done
+        if not has_hop_options or not router_alert or hop_limit != 1:
+            return False
+        if kind == 143:
+            return destination == ipaddress.IPv6Address("ff02::16")
+        if len(packet) < offset + 24:
+            return False
+        group = ipaddress.IPv6Address(packet[offset + 8:offset + 24])
+        return destination == (group if kind == 131 else ipaddress.IPv6Address("ff02::2"))
+    if has_hop_options or hop_limit != 255:
+        return False
+    if kind == 133:  # router solicitation
+        return destination == ipaddress.IPv6Address("ff02::2")
+    if kind == 135:  # neighbour solicitation, including duplicate-address detection
+        if len(packet) < offset + 24 or destination not in ipaddress.IPv6Network("ff02::1:ff00:0/104"):
+            return False
+        return packet[37:40] == packet[offset + 21:offset + 24]
+    if kind == 136:  # unsolicited neighbour advertisement
+        return len(packet) >= offset + 24 and destination == ipaddress.IPv6Address("ff02::1")
+    return False
+
+
 def serve(descriptor, uid):
     user = pwd.getpwuid(int(uid))
     fd = os.open("/dev/net/tun", os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
@@ -139,6 +206,7 @@ def serve(descriptor, uid):
             stop = threading.Event()
             failures = []
             counts = [0, 0]
+            local_ipv6_dropped = [0]
 
             def pump():
                 remote = None
@@ -148,6 +216,10 @@ def serve(descriptor, uid):
                         if packets in readable:
                             packet, source = packets.recvfrom(65535)
                             require(source[0] == lab.BRIDGE_CLIENT, "Unexpected fixture packet sender")
+                            require(remote is None or source == remote, "Fixture sender changed")
+                            if local_ipv6_control(packet):
+                                local_ipv6_dropped[0] += 1
+                                continue
                             require(packet_matches(packet, TUNNEL_ADDRESS, DESTINATION), "Unexpected fixture packet")
                             remote = source
                             os.write(tun.fileno(), packet)
@@ -180,6 +252,7 @@ def serve(descriptor, uid):
                 stop.set()
                 thread.join(2)
                 require(not thread.is_alive(), "Fixture packet pump did not stop")
+                print("OZERO_URNETWORK_FIXTURE_LOCAL_IPV6_DROPPED=" + str(local_ipv6_dropped[0]), flush=True)
 
 
 def exercise(uid, launcher, channel, gate, handover_fixture=False):
@@ -289,6 +362,12 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
             require(client_probe.wait(timeout=30) == 0, "GitHub TLS or HTTPS failed")
             require(relay.wait(timeout=10) == 0 and relay.stdout.readline() == "relayed\n",
                     "Fixture HTTPS relay did not complete")
+            local_control = relay.stdout.readline().strip()
+            prefix = "OZERO_URNETWORK_FIXTURE_LOCAL_IPV6_DROPPED="
+            count = local_control.removeprefix(prefix)
+            require(local_control.startswith(prefix) and count.isascii() and count.isdigit() and len(count) <= 9,
+                    "Invalid local IPv6 control counter")
+            print(prefix + count, flush=True)
             for name, before in ((policy.TUN, classifier_before), ("ozero-urnet", urnet_before)):
                 after = tunnel_counters(client, name)
                 require(all(end > start for start, end in zip(before, after)), "TUN did not transfer both ways")
