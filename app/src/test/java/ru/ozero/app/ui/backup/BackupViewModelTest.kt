@@ -248,6 +248,19 @@ class BackupViewModelTest {
     }
 
     @Test
+    fun `late picker cancellation cannot abandon a newer request`() = runTest(dispatcher) {
+        val vm = BackupViewModel(manager, dispatcher)
+        val old = requireNotNull(vm.requestImportDocument())
+        vm.abandonDocumentRequest(old)
+        val current = requireNotNull(vm.requestExportDocument())
+        vm.abandonDocumentRequest(old)
+        assertEquals(null, vm.requestImportDocument())
+        vm.abandonDocumentRequest(current)
+        vm.abandonDocumentRequest(current)
+        assertTrue(requireNotNull(vm.requestImportDocument()) > current)
+    }
+
+    @Test
     fun `confirmImport without pending data does nothing`() = runTest(dispatcher) {
         val vm = BackupViewModel(manager, dispatcher)
         vm.confirmImport(setOf(BackupCategory.GENERAL_SETTINGS))

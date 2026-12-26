@@ -342,6 +342,40 @@ class AndroidRuleSetStoreTest {
     }
 
     @Test
+    fun `expired bootstrap still permits a valid stale file but never starts a missing download`() = runTest {
+        var elapsed = 0L
+        var now = 1_800_000_000_000L
+        val fetched = mutableListOf<String>()
+        val store = AndroidRuleSetStore(
+            directory,
+            nowMillis = { now },
+            nowNanos = { elapsed },
+        ) { url, file, timeout ->
+            fetched += url
+            assertEquals(30_000L, timeout)
+            file.writeBytes(testRuleSetBytes())
+            elapsed += 61_000_000_000L
+        }
+        store.prepare(config)
+        now += AndroidRuleSetStore.REFRESH_INTERVAL_MS
+        val required = remote.copy(id = "second", url = "https://example.org/second.srs")
+        val third = remote.copy(id = "third", url = "https://example.org/third.srs")
+        val fourth = remote.copy(id = "fourth", url = "https://example.org/fourth.srs")
+        val group = config.groups.single()
+        val mixed = group.copy(sources = RoutingGroupSources(remoteRuleSets = listOf(remote, required)))
+        store.prepare(config.copy(groups = listOf(mixed)))
+        assertEquals(listOf(remote.url, required.url), fetched)
+        assertNotNull(store.remotePath(remote))
+        assertNotNull(store.remotePath(required))
+
+        val missing = group.copy(sources = RoutingGroupSources(remoteRuleSets = listOf(third, fourth)))
+        assertFailsWith<IllegalStateException> { store.prepare(config.copy(groups = listOf(missing))) }
+        assertEquals(listOf(remote.url, required.url, third.url), fetched)
+        assertNotNull(store.remotePath(third))
+        assertEquals(null, store.remotePath(fourth))
+    }
+
+    @Test
     fun `cancellation after download cannot publish over the previous cache`() = runTest {
         var now = 1_800_000_000_000L
         var cancel = false

@@ -78,6 +78,7 @@ class DomainListStoreTest {
             """{"id":"row","name":"List","domains":["ok.example"],"isActive":"true"}""",
             """{"id":"row","name":"List","domains":["ok.example"],"isBuiltIn":1}""",
             """{"id":"row","name":"List","domains":[7]}""",
+            """{"id":"row","name":"List","domains":["ok.example",null]}""",
             """{"id":"row","name":"List","domains":["bad host"]}""",
         )
         invalidRows.forEach { row ->

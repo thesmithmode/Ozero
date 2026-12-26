@@ -32,6 +32,7 @@ import javax.net.SocketFactory
 internal class AndroidRuleSetStore(
     private val directory: File,
     private val nowMillis: () -> Long = System::currentTimeMillis,
+    private val nowNanos: () -> Long = System::nanoTime,
     private val fetch: (String, File, Long) -> Unit = ::downloadRuleSet,
 ) : RoutingRuleSetFiles {
     private val prepareMutex = Mutex()
@@ -48,7 +49,7 @@ internal class AndroidRuleSetStore(
             group.sources.ruleSets.map { id -> requireNotNull(RuleSetCatalog.find(id)).url } +
                 group.sources.remoteRuleSets.map(RemoteRuleSet::url)
         }.distinct()
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(BOOTSTRAP_TIMEOUT_MS)
+        val deadline = nowNanos() + TimeUnit.MILLISECONDS.toNanos(BOOTSTRAP_TIMEOUT_MS)
         val (missing, cached) = urls.partition { !valid(fileFor(it)) }
         for (url in missing) {
             currentCoroutineContext().ensureActive()
@@ -61,7 +62,7 @@ internal class AndroidRuleSetStore(
     }
 
     private suspend fun refresh(url: String, deadline: Long, required: Boolean) {
-        val remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+        val remaining = TimeUnit.NANOSECONDS.toMillis(deadline - nowNanos())
         if (remaining <= 0 && !required) return
         try {
             check(remaining > 0) { "Rule-set preparation timed out" }

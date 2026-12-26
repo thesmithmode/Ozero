@@ -82,14 +82,14 @@ class FileDomainListStore(
         (0 until array.length()).map { i ->
             val o = array.getJSONObject(i)
             val domainsArr = o.getJSONArray("domains")
-            val domains = (0 until domainsArr.length()).map { domainsArr.getString(it) }
             if (strict) {
                 require(o.opt("id") is String && o.opt("name") is String)
                 require(!o.has("isActive") || o.opt("isActive") is Boolean)
                 require(!o.has("isBuiltIn") || o.opt("isBuiltIn") is Boolean)
                 require((0 until domainsArr.length()).all { domainsArr.opt(it) is String })
-                require(domains.all(::isValidDomainListEntry))
             }
+            val domains = (0 until domainsArr.length()).map { domainsArr.getString(it) }
+            if (strict) require(domains.all(::isValidDomainListEntry))
             DomainList(
                 id = o.getString("id"),
                 name = o.getString("name"),
