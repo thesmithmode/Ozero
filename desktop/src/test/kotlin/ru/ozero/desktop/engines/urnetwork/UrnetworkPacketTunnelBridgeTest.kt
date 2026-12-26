@@ -2,6 +2,7 @@ package ru.ozero.desktop.engines.urnetwork
 
 import com.sun.jna.LastErrorException
 import java.io.IOException
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -15,6 +16,46 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 
 class UrnetworkPacketTunnelBridgeTest {
+    @Test
+    fun `interrupted close waits for sender and restores interrupt after cleanup`() {
+        val entered = CountDownLatch(1)
+        val senderInterrupted = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val tunnel = InMemoryPacketTunnel()
+        val port = EchoPacketBatchPort()
+        val bridge = UrnetworkPacketTunnelBridge(tunnel, port)
+        bridge.start {
+            entered.countDown()
+            try {
+                release.await(5, TimeUnit.SECONDS)
+            } catch (_: InterruptedException) {
+                senderInterrupted.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            }
+            false
+        }
+        try {
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            val close = CompletableFuture.supplyAsync {
+                Thread.currentThread().interrupt()
+                try {
+                    bridge.close()
+                    Thread.currentThread().isInterrupted
+                } finally {
+                    Thread.interrupted()
+                }
+            }
+            assertTrue(senderInterrupted.await(3, TimeUnit.SECONDS))
+            release.countDown()
+            assertTrue(close.get(3, TimeUnit.SECONDS))
+            assertTrue(port.subscriptionClosed)
+            assertEquals(1, tunnel.closeCount)
+        } finally {
+            release.countDown()
+            bridge.close()
+        }
+    }
+
     @Test
     fun `sender failure during a rejected receive preserves the original packet error`() {
         val firstFailure = ru.ozero.desktop.vpn.windows.WintunException("missing error code")
@@ -80,7 +121,7 @@ class UrnetworkPacketTunnelBridgeTest {
             assertTrue(entered.await(3, TimeUnit.SECONDS))
             Thread.currentThread().interrupt()
             val failure = assertThrows(IllegalStateException::class.java) { bridge.close() }
-            assertTrue(failure.cause is InterruptedException)
+            assertEquals("URnetwork packet sender did not stop", failure.cause?.message)
             assertTrue(Thread.currentThread().isInterrupted)
             assertFalse(tunnel.closed)
         } finally {
@@ -419,7 +460,7 @@ class UrnetworkPacketTunnelBridgeTest {
             Thread.currentThread().interrupt()
             val failure = assertThrows(IllegalStateException::class.java) { bridge.close() }
             assertSame(unsubscribe, failure.cause)
-            assertTrue(unsubscribe.suppressed.single() is InterruptedException)
+            assertEquals("URnetwork packet sender did not stop", unsubscribe.suppressed.single().message)
             assertTrue(Thread.currentThread().isInterrupted)
             assertEquals(0, tunnel.closeCount)
         } finally {

@@ -100,7 +100,18 @@ internal class UrnetworkPacketTunnelBridge(
         }
         senderThread?.interrupt()
         attemptClose {
-            senderThread?.join(SENDER_STOP_TIMEOUT_MILLIS)
+            val sender = senderThread
+            val startedAt = System.nanoTime()
+            val timeoutNanos = TimeUnit.MILLISECONDS.toNanos(SENDER_STOP_TIMEOUT_MILLIS)
+            while (sender?.isAlive == true) {
+                val remaining = timeoutNanos - (System.nanoTime() - startedAt)
+                if (remaining <= 0) break
+                try {
+                    TimeUnit.NANOSECONDS.timedJoin(sender, remaining)
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                }
+            }
             if (senderThread?.isAlive == true) {
                 throw IllegalStateException("URnetwork packet sender did not stop")
             }

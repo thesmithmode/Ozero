@@ -92,6 +92,12 @@ class InstalledLinuxCoverageTest(unittest.TestCase):
                     cov.collect(root, logs, receipt)
                 self.assertFalse((receipt / "completed.json").exists())
                 missing.write_text(original)
+                policy = logs / cov.POLICY_LOG
+                policy_original = policy.read_text()
+                policy.write_text(policy_original.replace("OZERO_INSTALLED_DIRECT_UDP_NFT_OK\n", ""))
+                with self.assertRaisesRegex(RuntimeError, "Direct UDP nft workload"):
+                    cov.collect(root, logs, receipt)
+                policy.write_text(policy_original)
                 cov.collect(root, logs, receipt)
             self.assertEqual(set(json.loads((receipt / "completed.json").read_text())), set(cov.SCENARIOS))
 

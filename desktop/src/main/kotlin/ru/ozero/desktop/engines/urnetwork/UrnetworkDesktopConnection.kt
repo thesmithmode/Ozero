@@ -41,6 +41,7 @@ internal class UrnetworkDesktopConnection(
 
     @Volatile private var startupThread: Thread? = null
     private var startupCompletion: CompletableFuture<Unit>? = null
+    private var startupCleanupInProgress = false
 
     @Synchronized
     fun connect(termsAccepted: Boolean): ConnectResult {
@@ -65,7 +66,7 @@ internal class UrnetworkDesktopConnection(
             }
             if (cancelled) {
                 try {
-                    started.close()
+                    cleanupAfterCancellation { started.close() }
                     state.set(State.STOPPED)
                     return ConnectResult.CANCELLED
                 } catch (cleanupFailure: Throwable) {
@@ -103,7 +104,7 @@ internal class UrnetworkDesktopConnection(
             check(started.isReady()) { "URnetwork packet bridge is not ready" }
         } catch (failure: Throwable) {
             try {
-                started.close()
+                cleanupAfterCancellation { started.close() }
             } catch (cleanupFailure: Throwable) {
                 session = started
                 if (cleanupFailure !== failure) failure.addSuppressed(cleanupFailure)
@@ -112,11 +113,26 @@ internal class UrnetworkDesktopConnection(
         }
     }
 
+    private inline fun cleanupAfterCancellation(cleanup: () -> Unit) {
+        val interrupted = synchronized(startupLock) {
+            startupCleanupInProgress = true
+            Thread.interrupted()
+        }
+        try {
+            cleanup()
+        } finally {
+            synchronized(startupLock) { startupCleanupInProgress = false }
+            if (interrupted) Thread.currentThread().interrupt()
+        }
+    }
+
     fun cancelConnect(): Boolean = synchronized(startupLock) {
         if (state.get() != State.STARTING) return@synchronized false
         if (!cancelConnectRequested) {
             cancelConnectRequested = true
-            startupThread?.takeUnless { it === Thread.currentThread() }?.interrupt()
+            if (!startupCleanupInProgress) {
+                startupThread?.takeUnless { it === Thread.currentThread() }?.interrupt()
+            }
         }
         true
     }
@@ -288,7 +304,7 @@ internal class UrnetworkDesktopConnection(
             }
             if (!cancelled) return target
             try {
-                target.close()
+                cleanupAfterCancellation { target.close() }
                 egressTarget = null
                 state.set(State.STOPPED)
             } catch (failure: Throwable) {

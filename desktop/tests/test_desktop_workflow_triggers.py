@@ -780,6 +780,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_OK", step)
         self.assertIn("desktop/tests/smoke_linux_deb_policy.py", step)
         self.assertIn("OZERO_INSTALLED_LINUX_POLICY_LAB_OK", step)
+        self.assertIn("OZERO_INSTALLED_DIRECT_UDP_NFT_OK", step)
         self.assertIn("InstalledLinuxPolicyTunSmoke.requireIsolatedLab(dependencies)", smoke)
         self.assertIn("InstalledLinuxPolicyTunSmoke.exercise(dependencies)", smoke)
         for invariant in (

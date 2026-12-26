@@ -43,13 +43,16 @@ class HandoverRouteSnapshotTest(unittest.TestCase):
         expected = [mock.call(handover.signal.SIGTERM, handover.signal.SIG_DFL),
                     mock.call(handover.signal.SIGINT, handover.signal.SIG_DFL)]
         for isolated, args in scenarios:
+            output = io.StringIO()
             with self.subTest(scenario=isolated.__module__), \
+                    contextlib.redirect_stdout(output), \
                     mock.patch.object(handover.os, "getpid", return_value=2), \
                     mock.patch.object(handover.signal, "signal") as reset, \
                     self.assertRaises(RuntimeError):
                 isolated(*args)
             reset.assert_not_called()
             with self.subTest(scenario=isolated.__module__), \
+                    contextlib.redirect_stdout(output), \
                     mock.patch.object(handover.os, "getpid", return_value=1), \
                     mock.patch.object(handover.signal, "signal") as reset, \
                     mock.patch.object(handover.os, "fstat", return_value=mock.Mock(st_ino=1)), \
@@ -58,6 +61,7 @@ class HandoverRouteSnapshotTest(unittest.TestCase):
                 isolated(*args)
             reset.assert_not_called()
             with self.subTest(scenario=isolated.__module__), \
+                    contextlib.redirect_stdout(output), \
                     mock.patch.object(handover.os, "getpid", return_value=1), \
                     mock.patch.object(handover.signal, "signal") as reset, \
                     mock.patch.object(handover.os, "fstat", return_value=mock.Mock(st_ino=1)), \
@@ -67,6 +71,8 @@ class HandoverRouteSnapshotTest(unittest.TestCase):
                     self.assertRaisesRegex(RuntimeError, "stop"):
                 isolated(*args)
             self.assertEqual(expected, reset.call_args_list)
+            if isolated is handover.isolated:
+                self.assertEqual("OZERO_HANDOVER_ERROR isolation runtime\n" * 3, output.getvalue())
 
     def test_teardown_timeout_kills_process_reports_fixed_code_and_continues(self):
         output = io.StringIO()

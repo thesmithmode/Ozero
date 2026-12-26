@@ -497,7 +497,7 @@ def stub(uid):
                 print("forwarded", flush=True)
 
 
-def install_private_resolver():
+def install_private_resolver(*, static=False):
     calls, _, _, _, _, state, shim = lab.deb.write_resolvectl_shim(LAB)
     lab.prepare_resolver(Path("/run"), Path("/etc"))
     target = Path("/etc/resolv.conf").resolve()
@@ -505,7 +505,8 @@ def install_private_resolver():
                        Path("/run/systemd/resolve/resolv.conf")), "Unexpected resolver target")
     lab.command("/usr/bin/mount", "--bind", str(shim), "/usr/bin/resolvectl")
     private = LAB / "resolv.conf"
-    private.write_text("nameserver 127.0.0.53\noptions timeout:4 attempts:1\n")
+    private.write_text(("nameserver 192.0.2.2\n" if static else "nameserver 127.0.0.53\n")
+                       + "options timeout:4 attempts:1\n")
     lab.command("/usr/bin/mount", "--bind", str(private), str(target))
     return calls, state
 
@@ -526,7 +527,7 @@ def start_service(stack, namespace, user, action, uid):
     return process
 
 
-def verify_cleanup(client, calls, state, cycles=1, *, guarded=False):
+def verify_cleanup(client, calls, state, cycles=1, *, guarded=False, static=False):
     journal = lab.deb.read_dns_calls(calls)
     expected = [["dns", TUN, DNS], ["domain", TUN, "~."], ["default-route", TUN, "yes"]]
     if guarded:
@@ -536,7 +537,7 @@ def verify_cleanup(client, calls, state, cycles=1, *, guarded=False):
         expected.extend([["dns", TUN], ["domain", TUN], ["default-route", TUN]])
     expected.append(["revert", TUN])
     operations = [op for op in journal if len(op) >= 2 and op[1] == TUN]
-    require(operations == expected * cycles and not state.exists() and not state.with_suffix(".metadata").exists(),
+    require(operations == ([] if static else expected * cycles) and not state.exists() and not state.with_suffix(".metadata").exists(),
             "Policy DNS settings were not installed and reverted")
     lab.deb.assert_interface_absent(client, TUN)
     lab.deb.assert_network_state(client, clean=True)
@@ -596,17 +597,18 @@ def verify_native_workspaces_retired():
     print("OZERO_INSTALLED_NATIVE_NOEXEC_TRAFFIC_AND_CLEANUP_OK", flush=True)
 
 
-def exercise(uid, launcher, groups=False, gfvpn=False, prepare_https=None, coverage_scenario=None):
+def exercise(uid, launcher, groups=False, gfvpn=False, prepare_https=None, coverage_scenario=None, static=False):
     user = pwd.getpwuid(uid)
     client, server = lab.create_pair()
     LAB.mkdir()
     namespace = lab.command(*lab.netns(client), "/usr/bin/readlink", "/proc/self/ns/net")
     (LAB / "client-netns").write_text(namespace)
-    scenario = coverage_scenario or ("policy-groups" if groups else "policy-gfvpn" if gfvpn else "policy-ordinary")
+    scenario = "policy-direct-nft" if static else (coverage_scenario or ("policy-groups" if groups else "policy-gfvpn" if gfvpn else "policy-ordinary"))
     runtime_environment = isolated_native_workspace_environment(user, scenario)
-    calls, state = install_private_resolver()
+    calls, state = install_private_resolver(static=static)
     helper = SimpleNamespace(**runpy.run_path(lab.deb.HELPER))
-    require(helper.warp_dns_backend() == "resolved", "Isolated resolver fixture is not active")
+    require(helper.warp_dns_backend() == ("nftables" if static else "resolved"),
+            "Unexpected isolated DNS backend")
     if groups or gfvpn:
         configure_direct_peer(client, server)
     if gfvpn:
@@ -673,7 +675,12 @@ def exercise(uid, launcher, groups=False, gfvpn=False, prepare_https=None, cover
         else:
             require(resolver.poll() is None and select.select([resolver.stdout], [], [], 5)[0]
                     and resolver.stdout.readline() == "forwarded\n", "System DNS did not use the test stub")
-        verify_cleanup(client, calls, state, cycles=2 if groups else 1, guarded=not groups and not gfvpn)
+        verify_cleanup(client, calls, state, cycles=2 if groups else 1, guarded=not groups and not gfvpn, static=static)
+        if static:
+            table = subprocess.run([*lab.netns(client), "/usr/sbin/nft", "list", "table", "inet",
+                                    helper.NFT_DNS_TABLE], capture_output=True, text=True, timeout=10)
+            require(table.returncode == 1 and not table.stdout.strip() and "No such file or directory" in table.stderr,
+                    "The nft DNS guard survived cleanup")
         if not groups and not gfvpn:
             guard = subprocess.run([*lab.netns(client), "/usr/sbin/nft", "-j", "list", "table", "inet",
                                     "ozero_startup_guard"], capture_output=True, text=True, timeout=10)
@@ -683,10 +690,10 @@ def exercise(uid, launcher, groups=False, gfvpn=False, prepare_https=None, cover
             verify_native_workspaces_retired()
         if https_fixture is not None:
             https_fixture.finish(upstream)
-    print("OZERO_INSTALLED_LINUX_POLICY_LAB_OK", flush=True)
+    print("OZERO_INSTALLED_DIRECT_UDP_NFT_OK" if static else "OZERO_INSTALLED_LINUX_POLICY_LAB_OK", flush=True)
 
 
-def isolated(uid, launcher, descriptors, groups=False, gfvpn=False, scenario=None):
+def isolated(uid, launcher, descriptors, groups=False, gfvpn=False, scenario=None, static=False):
     require(os.getpid() == 1 and len(descriptors) == len(lab.NS_TYPES), "Missing private PID namespace")
     for kind, fd in zip(lab.NS_TYPES, descriptors):
         require(os.fstat(fd).st_ino != os.stat("/proc/self/ns/" + kind).st_ino, "Missing private " + kind)
@@ -700,7 +707,7 @@ def isolated(uid, launcher, descriptors, groups=False, gfvpn=False, scenario=Non
     lab.command("/usr/bin/mount", "-n", "-t", "tmpfs", "-o", "mode=0755,nosuid,nodev", "tmpfs", "/run")
     installed_coverage.mount_offline_instrumentation(uid)
     if scenario is None:
-        exercise(uid, launcher, groups, gfvpn)
+        exercise(uid, launcher, groups, gfvpn, static=static)
     else:
         scenario(uid, launcher)
 
@@ -718,12 +725,12 @@ def main():
             fd = os.open("/proc/self/ns/" + kind, os.O_RDONLY)
             stack.callback(os.close, fd)
             descriptors.append(fd)
-        for mode in (0, 1, 2):
+        for mode in (0, 1, 2, 3):
             subprocess.run(
                 ["/usr/bin/unshare", "--mount", "--net", "--pid", "--fork", "--kill-child", "--mount-proc",
                  "--propagation", "private", "--", *RUN, "-c",
                  'import runpy,sys; runpy.run_path(sys.argv[1])["isolated"]('
-                 'int(sys.argv[2]),sys.argv[3],list(map(int,sys.argv[5:])),sys.argv[4]=="1",sys.argv[4]=="2")',
+                 'int(sys.argv[2]),sys.argv[3],list(map(int,sys.argv[5:])),sys.argv[4] in ("1","3"),sys.argv[4]=="2",static=sys.argv[4]=="3")',
                  str(Path(__file__).resolve()), str(args.owner_uid), args.launcher, str(mode), *map(str, descriptors)],
                 check=True, pass_fds=descriptors, timeout=350,
                 env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8", "HOME": "/",

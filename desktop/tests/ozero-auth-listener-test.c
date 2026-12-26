@@ -334,6 +334,30 @@ static void check_embedded_channel(void) {
     g_object_unref(listener);
 }
 
+static void check_embedded_rejects_duplicate_answer(void) {
+    int pair[2];
+    g_assert_cmpint(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, pair), ==, 0);
+    OzeroListener *listener = g_object_new(ozero_listener_get_type(), NULL);
+    listener->channel = pair[0];
+    listener->channel_input = g_byte_array_new();
+    Result result = {0};
+    begin(listener, NULL, &result, OZERO_AUTH_ACTION);
+    request(listener->session, "Password:", FALSE, listener);
+    const char *answer = "A dGVzdC1pbnB1dA==\n";
+    unsigned prior = responses;
+    g_assert_cmpint(write(pair[1], answer, strlen(answer)), ==, (ssize_t)strlen(answer));
+    g_assert_true(embedded_read(pair[0], G_IO_IN, listener));
+    g_assert_cmpuint(responses, ==, prior + 1);
+    g_assert_cmpint(write(pair[1], answer, strlen(answer)), ==, (ssize_t)strlen(answer));
+    g_assert_true(embedded_read(pair[0], G_IO_IN, listener));
+    assert_error(&result, POLKIT_ERROR_CANCELLED);
+    g_assert_cmpuint(responses, ==, prior + 1);
+    close(pair[0]); close(pair[1]);
+    g_byte_array_unref(listener->channel_input);
+    listener->channel_input = NULL;
+    g_object_unref(listener);
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--stream-echo") == 0) {
         char value;
@@ -413,6 +437,7 @@ int main(int argc, char **argv) {
     g_assert_no_error(success.error);
     g_object_unref(listener);
     check_embedded_channel();
+    check_embedded_rejects_duplicate_answer();
     check_embedded_handshake(FALSE);
     check_embedded_handshake(TRUE);
     return 0;

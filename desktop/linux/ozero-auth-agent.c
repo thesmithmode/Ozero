@@ -384,7 +384,7 @@ static gboolean embedded_read(gint fd, GIOCondition condition, gpointer data) {
         if (byte == '\n') {
             g_byte_array_append(self->channel_input, (guint8 *)"", 1);
             gchar *line = (gchar *)self->channel_input->data;
-            if (!self->task || !self->session || self->channel_input->len < 3 ||
+            if (!self->task || !self->session || !self->channel_timeout || self->channel_input->len < 3 ||
                 line[0] != 'A' || line[1] != ' ') {
                 explicit_bzero(line, self->channel_input->len);
                 g_byte_array_set_size(self->channel_input, 0);

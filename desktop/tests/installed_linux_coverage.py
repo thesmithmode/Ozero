@@ -28,6 +28,7 @@ SCENARIOS = {
     "policy-ordinary": (POLICY_LOG, "OZERO_INSTALLED_URNETWORK_TUN_PREPARATION_RECONNECT_OK",
                         "InstalledLinuxUrnetworkPreparationSmoke"),
     "policy-groups": (POLICY_LOG, "OZERO_INSTALLED_LINUX_POLICY_GROUPS_OK", "InstalledLinuxPolicyGroupsSmoke"),
+    "policy-direct-nft": (POLICY_LOG, "OZERO_INSTALLED_DIRECT_UDP_NFT_OK", "InstalledLinuxPolicyGroupsSmoke"),
     "policy-gfvpn": (POLICY_LOG, "OZERO_GFVPN_SECONDARY_CLEANUP_OK", "InstalledLinuxGfVpnPolicySmoke"),
     "fptn": ("installed-linux-fptn-policy-smoke.log", "OZERO_INSTALLED_FPTN_POLICY_LAB_OK",
              "InstalledLinuxFptnPolicySmoke"),
@@ -66,7 +67,7 @@ SCENARIOS = {
 }
 
 
-BASE_SCENARIOS = frozenset({"policy-ordinary", "policy-groups", "policy-gfvpn", "fptn", "ipv6-block"})
+BASE_SCENARIOS = frozenset({"policy-ordinary", "policy-groups", "policy-direct-nft", "policy-gfvpn", "fptn", "ipv6-block"})
 
 
 def required_scenarios():
@@ -388,6 +389,8 @@ def collect(root, logs, output):
     policy_lines = (logs / POLICY_LOG).read_text(errors="replace").splitlines()
     require(policy_lines.count("OZERO_INSTALLED_LINUX_POLICY_LAB_OK") == 3,
             "The three installed policy peer/cleanup workloads did not all complete")
+    require(policy_lines.count("OZERO_INSTALLED_DIRECT_UDP_NFT_OK") == 1,
+            "The installed Direct UDP nft workload did not complete exactly once")
     receipt = {}
     for scenario, (log, marker, _) in scenarios.items():
         log_path = logs / log

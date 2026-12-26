@@ -439,10 +439,12 @@ class RoutingV3ValidationTest(unittest.TestCase):
         for index, changes in ((2, {"server": "192.0.2.42"}), (2, {"detour": "engine"}), (2, {"type": "tcp"})):
             cfg = v3_config()
             cfg["dns"]["servers"][index].update(changes)
-            before = copy.deepcopy(cfg)
+            expected = copy.deepcopy(cfg)
+            expected["outbounds"][1]["routing_mark"] = self.helper.FWMARK
+            if "detour" not in expected["dns"]["servers"][index]:
+                expected["dns"]["servers"][index]["routing_mark"] = self.helper.FWMARK
             self.helper.materialize_policy_direct_mark(cfg)
-            cfg["dns"]["servers"][index].pop("routing_mark", None)
-            self.assertEqual(before, cfg)
+            self.assertEqual(expected, cfg)
 
     def test_https_dns_rejects_invalid_tls_identity_and_transport(self):
         config = v3_config()
