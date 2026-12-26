@@ -42,6 +42,25 @@ class AuthorizationRulesTest(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(helper.HelperError):
                 helper.authorization_rule_text(1001, name)
 
+    def test_only_bookworm_polkitd_can_own_the_private_rules_directory(self):
+        def trusted(component="rules.d", uid=995, gid=0, mode=0o700):
+            info = types.SimpleNamespace(st_uid=uid, st_gid=gid, st_mode=mode)
+            return helper.trusted_authorization_directory(component, info)
+
+        with mock.patch.object(helper.pwd, "getpwnam", return_value=types.SimpleNamespace(pw_uid=995)) as lookup:
+            self.assertTrue(trusted())
+            lookup.assert_called_once_with("polkitd")
+            self.assertFalse(trusted(uid=1000))
+            self.assertFalse(trusted(gid=995))
+            self.assertFalse(trusted(mode=0o755))
+            self.assertFalse(trusted(mode=0o770))
+            self.assertFalse(trusted("polkit-1"))
+            self.assertFalse(trusted("etc"))
+        with mock.patch.object(helper.pwd, "getpwnam", side_effect=KeyError):
+            self.assertFalse(trusted())
+            self.assertTrue(trusted(uid=0, mode=0o755))
+            self.assertFalse(trusted(uid=0, mode=0o777))
+
     def test_open_directory_creates_rules_and_rejects_unsafe_parent(self):
         (self.directory / "etc" / "polkit-1").mkdir(parents=True)
         def redirected_open(path, flags, *args, **kwargs):

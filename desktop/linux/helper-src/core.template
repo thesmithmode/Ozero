@@ -373,6 +373,21 @@ def authorization_rule_text(uid, username):
     )
 
 
+def trusted_authorization_directory(component, info):
+    if info.st_mode & 0o022:
+        return False
+    if info.st_uid == 0:
+        return True
+    # Debian 12 polkitd installs only this leaf as polkitd:root 0700.
+    # The parents and each rule must still be owned by root.
+    if component != "rules.d" or info.st_gid != 0 or stat.S_IMODE(info.st_mode) != 0o700:
+        return False
+    try:
+        return pwd.getpwnam("polkitd").pw_uid == info.st_uid
+    except KeyError:
+        return False
+
+
 def open_authorization_directory(create=False):
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     fd = os.open("/", flags)
@@ -387,7 +402,7 @@ def open_authorization_directory(create=False):
             os.close(fd)
             fd = child
             info = os.fstat(fd)
-            if info.st_uid != 0 or info.st_mode & 0o022:
+            if not trusted_authorization_directory(component, info):
                 raise HelperError("Unsafe authorization directory")
         return fd
     except BaseException:
