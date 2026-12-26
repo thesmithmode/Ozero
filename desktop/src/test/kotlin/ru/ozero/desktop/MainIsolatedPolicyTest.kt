@@ -180,10 +180,13 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                     val provider = data.rememberedAppState().desktopIpInfoProvider
                     val field = DesktopIpInfoProvider::class.java.getDeclaredField("client")
                     field.isAccessible = true
-                    field.set(provider, OkHttpClient.Builder().addInterceptor {
-                        requests.incrementAndGet()
-                        throw java.io.IOException("Unbound metadata lookup is forbidden")
-                    }.build())
+                    field.set(
+                        provider,
+                        OkHttpClient.Builder().addInterceptor {
+                            requests.incrementAndGet()
+                            throw java.io.IOException("Unbound metadata lookup is forbidden")
+                        }.build(),
+                    )
                 }
                 click(onNodeWithContentDescription("Подключить VPN"))
                 awaitState { probes.get() == 1 }
