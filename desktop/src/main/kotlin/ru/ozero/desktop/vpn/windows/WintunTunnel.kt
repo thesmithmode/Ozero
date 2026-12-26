@@ -12,6 +12,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 
 /** Configuration for a Wintun adapter and its packet session. */
 data class WintunConfig(
@@ -57,23 +60,23 @@ class WintunTunnel internal constructor(
 ) : PacketTunnelDevice {
     override val name: String get() = config.adapterName
     private val closed = AtomicBoolean(false)
-    private val apiLock = Any()
+    private val apiLock = ReentrantReadWriteLock()
 
     /** Return the next packet without waiting, or null when the receive ring is empty. */
-    override fun readPacket(): ByteArray? = synchronized(apiLock) {
+    override fun readPacket(): ByteArray? = apiLock.read {
         checkOpen()
         api.receive(session)
     }
 
     /** Wait for a receive event. Returns false on timeout; true means readPacket may have data. */
-    fun awaitPacket(timeout: Duration): Boolean = synchronized(apiLock) {
+    fun awaitPacket(timeout: Duration): Boolean = apiLock.read {
         checkOpen()
         require(!timeout.isNegative) { "Timeout cannot be negative" }
         api.awaitPacket(session, timeout.toMillis().coerceAtMost(UINT32_MAX.toLong()).toInt())
     }
 
     /** Send one IP packet through the Wintun ring. */
-    override fun writePacket(packet: ByteArray) = synchronized(apiLock) {
+    override fun writePacket(packet: ByteArray) = apiLock.read {
         checkOpen()
         require(packet.isNotEmpty() && packet.size <= WintunConfig.MAX_IP_PACKET_SIZE) {
             "Packet size ${packet.size} is outside the IPv4/IPv6 packet range"
@@ -82,8 +85,8 @@ class WintunTunnel internal constructor(
     }
 
     override fun close() {
-        synchronized(apiLock) {
-            if (!closed.compareAndSet(false, true)) return@synchronized
+        apiLock.write {
+            if (!closed.compareAndSet(false, true)) return@write
             var failure: Throwable? = null
             fun attempt(action: () -> Unit) {
                 try {

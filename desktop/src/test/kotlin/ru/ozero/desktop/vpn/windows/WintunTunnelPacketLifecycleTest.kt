@@ -4,6 +4,9 @@ import com.sun.jna.Pointer
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -14,6 +17,43 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
 class WintunTunnelPacketLifecycleTest {
+    @Test
+    fun `waiting for receive does not block sends or allow close to release an active session`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val closeStarted = CountDownLatch(1)
+        val api = FakeWintunApi().apply {
+            awaitHook = {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+            }
+        }
+        val tunnel = tunnel(api)
+        val executor = Executors.newFixedThreadPool(3)
+        try {
+            val waiting = executor.submit<Boolean> { tunnel.awaitPacket(Duration.ofSeconds(5)) }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val sent = executor.submit { tunnel.writePacket(byteArrayOf(0x45)) }
+            sent.get(5, TimeUnit.SECONDS)
+            assertArrayEquals(byteArrayOf(0x45), api.sentPackets.single())
+
+            val closing = executor.submit {
+                closeStarted.countDown()
+                tunnel.close()
+            }
+            assertTrue(closeStarted.await(5, TimeUnit.SECONDS))
+            assertFalse(closing.isDone)
+            assertTrue(api.calls.isEmpty())
+            release.countDown()
+            waiting.get(5, TimeUnit.SECONDS)
+            closing.get(5, TimeUnit.SECONDS)
+            assertEquals(listOf("end-session", "close-adapter", "close-library"), api.calls)
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+        }
+    }
+
     @Test
     fun `read returns packets and empty receive while await converts and bounds timeout`() {
         val api = FakeWintunApi().apply {
@@ -196,6 +236,7 @@ class WintunTunnelPacketLifecycleTest {
         val sentPackets = mutableListOf<ByteArray>()
         var receivedPacket: ByteArray? = null
         var awaitResult = false
+        var awaitHook: (() -> Unit)? = null
         var sendFailure: Throwable? = null
         var endFailure: Throwable? = null
         var closeAdapterFailure: Throwable? = null
@@ -233,6 +274,7 @@ class WintunTunnelPacketLifecycleTest {
 
         override fun awaitPacket(session: Pointer, timeoutMs: Int): Boolean {
             awaitTimeouts += timeoutMs
+            awaitHook?.invoke()
             return awaitResult
         }
 
