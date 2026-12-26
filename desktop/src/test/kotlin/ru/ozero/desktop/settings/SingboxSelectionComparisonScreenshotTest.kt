@@ -2,6 +2,7 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -9,7 +10,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -43,11 +43,14 @@ class SingboxSelectionComparisonScreenshotTest {
                         cancelLabel = "Cancel",
                         onConfirm = { confirmed++ },
                         onDismiss = { dismissed++ },
+                        modifier = Modifier.width(360.dp).testTag("singbox_confirm_dialog"),
                     )
                 }
             }
         }
-        val dialog = onNode(isDialog()).assertIsDisplayed()
+        val dialog = onNodeWithTag("singbox_confirm_dialog").assertIsDisplayed()
+        val bounds = dialog.getUnclippedBoundsInRoot()
+        assertEquals(360.dp, bounds.right - bounds.left)
         saveComparisonScreenshot(dialog, "singbox-confirm-dialog-360.png")
         onNodeWithText("Cancel").performClick()
         assertEquals(1, dismissed)
