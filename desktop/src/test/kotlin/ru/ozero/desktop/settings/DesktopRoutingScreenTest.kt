@@ -7,6 +7,8 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
@@ -115,6 +117,37 @@ class DesktopRoutingScreenTest {
         assertEquals("ca", ru.ozero.shared.routingui.RoutingRegionSelection.selectedCountry(state.config))
         assertEquals(state.config, store().loadConfig())
         onNodeWithTag("routing_region_selector.dialog").assertDoesNotExist()
+    }
+
+    @Test
+    fun `regional HTTPS option is explicit saved and removed with the region`() = runComposeUiTest {
+        val policyStore = store()
+        val regional = ru.ozero.shared.routingui.RoutingRegionSelection.select(RoutingConfig(), "RU", true)
+        policyStore.saveConfig(regional)
+        val state = DesktopRoutingEditorState(policyStore, "Linux")
+        show(state, width = 360, height = 640)
+        onNodeWithTag("desktop_region_probe_option").performScrollTo().assertIsDisplayed()
+        onNodeWithText("Правило действует для всех приложений", substring = true).assertExists()
+        onNodeWithText("ipapi.co", substring = true).assertExists()
+        onNodeWithText("ifconfig.co", substring = true).assertExists()
+        onNodeWithTag("desktop_region_probe_toggle").assertIsOff().performClick().assertIsOn()
+        assertEquals(DesktopRegionProbeRules.Status.ENABLED, DesktopRegionProbeRules.status(policyStore.loadConfig()))
+        onNodeWithTag("routing_region_selector.open").performScrollTo().performClick()
+        onNodeWithTag("routing_region_selector.search").performScrollTo().performTextInput("DE")
+        onNodeWithTag("routing_region_selector.dialog").performScrollTo()
+        onNodeWithTag("routing_region_selector.country.DE").performScrollTo().performClick()
+        assertEquals(DesktopRegionProbeRules.Status.ENABLED, DesktopRegionProbeRules.status(policyStore.loadConfig()))
+        onNodeWithTag("routing_region_selector.open").performScrollTo().performClick()
+        onNodeWithTag("routing_region_selector.clear").performScrollTo().performClick()
+        assertEquals(emptyList<RoutingGroup>(), policyStore.loadConfig().groups)
+        onNodeWithTag("desktop_region_probe_option").assertDoesNotExist()
+    }
+
+    @Test
+    fun `regional HTTPS option is absent on Windows`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Windows 11")
+        show(state)
+        onNodeWithTag("desktop_region_probe_option").assertDoesNotExist()
     }
 
     @Test

@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.settings.DesktopRegionProbeRules
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.core.LinuxPolicyTunReadiness
 import ru.ozero.desktop.vpn.core.allowsProbe
@@ -122,6 +123,73 @@ class PolicyProbeRoutingTest {
             if (bridge) assertEquals("selected", routes[explicitIndex].getJSONArray("preferred_by").getString(0))
             val dns = (0 until compiled.dnsRules.length()).map(compiled.dnsRules::getJSONObject)
             assertEquals("fake", dns.first().getString("server"), engine)
+        }
+    }
+
+    @Test
+    fun `opted in regional rule preserves priorities and compiles all probe domains through active engine`() {
+        val engines = listOf("warp", "fptn", "urnetwork", "singbox", "byedpi", "opera", "masque", "gfvpn")
+        for (country in listOf("RU", "CN", "DE")) {
+            val region = RoutingRegionSelection.select(RoutingPresets.russia(), country, directAllowed = true)
+            val chosen = checkNotNull(DesktopRegionProbeRules.change(region, true))
+            for (engine in engines) {
+                val allowed = PROBE_HOSTS.filter { publicHealthProbePolicy(chosen, engine).allowsProbe(it, engine) }
+                assertEquals(PROBE_HOSTS, allowed, "$country $engine")
+                val compiled = RoutingConfigSingboxCompiler.compile(
+                    config = chosen,
+                    activeEngine = DesktopRoutingEngineOutbound(
+                        "selected", isBridge = engine in setOf("warp", "fptn", "urnetwork"),
+                    ),
+                    files = AvailableRoutingRuleSetFiles,
+                    fakeipServerTag = "fake",
+                    directDnsServerTag = "direct-dns",
+                    resolveServerTag = "resolve",
+                    probeHosts = PROBE_HOSTS,
+                )
+                val routes = (0 until compiled.routeRules.length()).map(compiled.routeRules::getJSONObject)
+                val rule = routes.first { it.optJSONArray("domain")?.optString(0) == PROBE_HOSTS.first() }
+                assertEquals("selected", rule.getString("outbound"), engine)
+                assertEquals(
+                    PROBE_HOSTS,
+                    (0 until rule.getJSONArray("domain").length()).map {
+                        rule.getJSONArray("domain").getString(it)
+                    },
+                )
+                val dns = (0 until compiled.dnsRules.length()).map(compiled.dnsRules::getJSONObject)
+                val dnsRule = dns.firstOrNull { it.optJSONArray("domain")?.optString(0) == PROBE_HOSTS.first() }
+                    ?: dns.last()
+                assertEquals("fake", dnsRule.getString("server"), engine)
+                val earlierActions = listOf(
+                    RoutingGroupAction.Block, RoutingGroupAction.Direct, RoutingGroupAction.engine("different"),
+                )
+                for (action in earlierActions) {
+                    val early = group("earlier", action, RoutingGroupSources(domains = listOf(PROBE_HOSTS.first())))
+                    val guarded = chosen.copy(groups = listOf(early) + chosen.groups)
+                    val remaining = PROBE_HOSTS.filter {
+                        publicHealthProbePolicy(guarded, engine).allowsProbe(it, engine)
+                    }
+                    assertTrue(PROBE_HOSTS.first() !in remaining)
+                    assertTrue(remaining.size >= 2)
+                    val guardedRules = RoutingConfigSingboxCompiler.compile(
+                        config = guarded,
+                        activeEngine = DesktopRoutingEngineOutbound("selected"),
+                        engineOutbounds = mapOf("different" to DesktopRoutingEngineOutbound("other")),
+                        files = AvailableRoutingRuleSetFiles,
+                        fakeipServerTag = "fake",
+                        directDnsServerTag = "direct-dns",
+                        resolveServerTag = "resolve",
+                    ).routeRules
+                    val ordered = (0 until guardedRules.length()).map(guardedRules::getJSONObject)
+                    val matching = ordered.filter { it.optJSONArray("domain")?.optString(0) == PROBE_HOSTS.first() }
+                    val expected = when (action) {
+                        RoutingGroupAction.Block -> "block"
+                        RoutingGroupAction.Direct -> "direct"
+                        else -> "other"
+                    }
+                    assertEquals(expected, matching.first().getString("outbound"))
+                    assertEquals("selected", matching.last().getString("outbound"))
+                }
+            }
         }
     }
 

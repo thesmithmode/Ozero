@@ -24,6 +24,7 @@ internal class DesktopRoutingEditorState(
 ) {
     /** Windows keeps the kill switch on, so a direct route cannot exist there. */
     val directAllowed: Boolean = !osName.startsWith("Windows", ignoreCase = true)
+    val linux: Boolean = osName.startsWith("Linux", ignoreCase = true)
     private val defaultConfig = DesktopRoutingPolicyStore.defaultConfig(osName)
 
     var config: RoutingConfig by mutableStateOf(defaultConfig)

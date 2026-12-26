@@ -18,6 +18,7 @@ import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
 import ru.ozero.shared.routingui.RoutingModelRules
 import ru.ozero.shared.routingui.RoutingPresets
+import ru.ozero.shared.routingui.RoutingRegionSelection
 
 class DesktopRoutingEditorStateTest {
     @TempDir
@@ -60,6 +61,26 @@ class DesktopRoutingEditorStateTest {
         assertTrue(state.insert(telegram))
         assertEquals(listOf(telegram), store().loadConfig().groups)
         assertTrue(state.valid)
+    }
+
+    @Test
+    fun `failed regional probe group save blocks use until the exact policy is persisted`() {
+        val original = RoutingRegionSelection.select(RoutingConfig(), "RU", true)
+        store().saveConfig(original)
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        val optedIn = checkNotNull(DesktopRegionProbeRules.change(state.config, true))
+        val bytes = Files.readAllBytes(file)
+        Files.delete(file)
+        Files.createDirectory(file)
+        assertFalse(state.applyImport(optedIn))
+        assertFalse(state.valid)
+        assertEquals(DesktopRoutingEditorState.SAVE_FAILED, state.error)
+        Files.delete(file)
+        Files.write(file, bytes)
+        assertEquals(original, store().loadConfig())
+        assertTrue(state.applyImport(optedIn))
+        assertTrue(state.valid)
+        assertEquals(optedIn, store().loadConfig())
     }
 
     @Test

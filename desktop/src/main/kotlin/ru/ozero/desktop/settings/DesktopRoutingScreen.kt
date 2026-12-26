@@ -20,6 +20,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,6 +35,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.ZoneId
@@ -44,6 +47,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.OzeroDesktopPalette
+import ru.ozero.desktop.engines.singbox.PROBE_HOSTS
 import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
 import ru.ozero.desktop.vpn.routing.RoutingCheckResult
 import ru.ozero.desktop.vpn.routing.RuleSetStatus
@@ -288,11 +292,61 @@ private fun RoutingRegionSection(state: DesktopRoutingEditorState, languageTag: 
             config = state.config,
             directAllowed = state.directAllowed,
             enabled = !state.saving,
-            onChange = state::applyImport,
+            onChange = { next ->
+                state.applyImport(DesktopRegionProbeRules.afterRegionChange(state.config, next))
+            },
             languageTag = languageTag,
             localizedText = { key -> DesktopStrings.get(key, languageTag) },
             modifier = Modifier.bringIntoViewRequester(picker).onPreviewKeyEvent(back::handle),
         )
+    }
+    if (state.linux) DesktopRegionProbeOption(state, languageTag)
+}
+
+@Composable
+private fun DesktopRegionProbeOption(state: DesktopRoutingEditorState, languageTag: String) {
+    val status = DesktopRegionProbeRules.status(state.config)
+    if (status == DesktopRegionProbeRules.Status.NO_REGION) return
+    val russian = languageTag.startsWith("ru", ignoreCase = true)
+    Card(Modifier.fillMaxWidth().padding(top = 8.dp).testTag("desktop_region_probe_option")) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                if (russian) "Проверять интернет через VPN" else "Check internet through the VPN",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                if (russian) {
+                    "Добавить редактируемую группу «Текущий движок» для точных доменов: " +
+                        PROBE_HOSTS.joinToString(", ") + ". Правило действует для всех приложений. " +
+                        "Более ранние правила сохраняют приоритет; при удалении региона неизменённая группа удаляется."
+                } else {
+                    "Add an editable Current engine group for these exact domains: " + PROBE_HOSTS.joinToString(", ") +
+                        ". The rule applies to all applications. Earlier rules keep priority; removing the region " +
+                        "removes the unchanged group."
+                },
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (status == DesktopRegionProbeRules.Status.CONFLICT || status == DesktopRegionProbeRules.Status.FULL) {
+                Text(
+                    if (russian) "Нельзя изменить настройку: проверьте существующую группу или лимит групп."
+                    else "Cannot change this setting: check the existing group or the group limit.",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Switch(
+                checked = status == DesktopRegionProbeRules.Status.ENABLED,
+                onCheckedChange = { enabled ->
+                    DesktopRegionProbeRules.change(state.config, enabled)?.let(state::applyImport)
+                },
+                enabled = !state.saving && status in setOf(
+                    DesktopRegionProbeRules.Status.AVAILABLE, DesktopRegionProbeRules.Status.ENABLED,
+                ),
+                modifier = Modifier.testTag("desktop_region_probe_toggle").semantics {
+                    contentDescription = if (russian) "Проверять интернет через VPN" else "Check internet through the VPN"
+                },
+            )
+        }
     }
 }
 
