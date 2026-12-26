@@ -199,16 +199,25 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
     def test_service_pipe_accept_observes_stop_and_restores_blocking_io(self):
         source = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
         accept = source[source.index("internal fun awaitPipeClient"):source.index("internal fun activeConsoleCaller")]
+        serve = source[source.index("internal fun serveOnePipe"):source.index("internal fun awaitPipeClient")]
         self.assertIn("PIPE_NOWAIT", source)
         self.assertIn("while (!stopRequested.get())", accept)
         self.assertIn("ERROR_PIPE_LISTENING -> Thread.sleep(50)", accept)
         self.assertIn("ERROR_PIPE_CONNECTED -> return true", accept)
-        self.assertIn("SetNamedPipeHandleState", source)
-        stop_check = source.index("if (!pipeIo.awaitClient(pipe) || stopRequested.get()) return")
-        restore_mode = source.index("SetNamedPipeHandleState")
-        authenticate = source.index("pipeIo.authenticate(pipe, allowedCaller, authenticatedProcessId)")
+        stop_check = serve.index("if (!pipeIo.awaitClient(pipe) || stopRequested.get()) return")
+        restore_mode = serve.index("SetNamedPipeHandleState")
+        authenticate = serve.index("pipeIo.authenticate(pipe, allowedCaller, authenticatedProcessId)")
         self.assertLess(stop_check, restore_mode)
         self.assertLess(restore_mode, authenticate)
+
+    def test_packet_pipe_authenticates_native_process_before_accepting_owner(self):
+        source = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
+        packet = source[source.index("private inner class PacketPipeSession"):source.index("internal fun serveOnePipe")]
+        native_pid = packet.index("namedPipeClientProcessId(pipe)")
+        owner_check = packet.index("pid == expected.processId")
+        authenticate = packet.index("authenticateCaller(pipe, expected, pid)")
+        self.assertLess(native_pid, owner_check)
+        self.assertLess(owner_check, authenticate)
 
     def test_service_reads_only_bounded_frame_length_before_authenticating_each_request(self):
         host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
