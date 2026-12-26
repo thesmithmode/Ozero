@@ -8,6 +8,7 @@ import java.nio.file.Path
 internal class WindowsClassifierRuntimeSecurity(
     private val environment: (String) -> String?,
     private val requireSecureDirectory: (Path) -> Unit,
+    private val security: WindowsNetworkServiceJournalSecurity = NativeWindowsNetworkServiceJournalSecurity(),
     private val runAcl: (Path, Path, String, Array<out String>) -> Unit,
 ) {
     fun grantRead(directory: Path, sid: String, inherit: Boolean) {
@@ -23,14 +24,32 @@ internal class WindowsClassifierRuntimeSecurity(
         requireWriteProtection(directory)
     }
 
-    fun requireFile(path: Path) {
+    fun protectCreatedDirectory(directory: Path) {
+        requireSecureDirectory(directory)
+        protectCreatedEntry(directory)
+    }
+
+    fun protectCreatedFile(path: Path) {
         require(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) { "Classifier runtime file is invalid" }
-        NativeWindowsNetworkServiceJournalSecurity().verifyNotReparsePoint(path)
+        security.verifyNotReparsePoint(path)
+        protectCreatedEntry(path)
+    }
+
+    // LocalSystem can create objects with BUILTIN\Administrators as the default owner.
+    // This path is reserved for CREATE_NEW under a verified parent, never recovery.
+    private fun protectCreatedEntry(path: Path) {
+        val system = security.systemPrincipal()
+        val owner = security.owner(path)
+        if (!sameWindowsPrincipal(owner, system)) {
+            val administrators = security.administratorsPrincipal()
+            require(sameWindowsPrincipal(owner, administrators)) { "Unexpected classifier runtime owner" }
+            validateWindowsJournalWriteAcl(security.aclEntries(path), system, administrators)
+            security.setOwner(path, system)
+        }
         requireWriteProtection(path)
     }
 
     private fun requireWriteProtection(path: Path) {
-        val security = NativeWindowsNetworkServiceJournalSecurity()
         val system = security.systemPrincipal()
         val administrators = security.administratorsPrincipal()
         require(sameWindowsPrincipal(security.owner(path), system)) { "Classifier runtime owner is not LocalSystem" }

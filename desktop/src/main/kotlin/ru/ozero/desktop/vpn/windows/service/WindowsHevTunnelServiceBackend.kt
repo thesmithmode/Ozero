@@ -95,15 +95,18 @@ internal class WindowsHevTunnelServiceBackend(
             secureDirectory(parent, create = true)
             classifierSecurity.requireDirectory(parent)
             val root = parent.resolve("ClassifierRuntime")
-            if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) Files.createDirectory(root)
-            classifierSecurity.requireDirectory(root)
+            if (Files.exists(root, LinkOption.NOFOLLOW_LINKS)) {
+                classifierSecurity.requireDirectory(root)
+            } else {
+                classifierSecurity.protectCreatedDirectory(Files.createDirectory(root))
+            }
             restrictDirectoryAcl(root)
             classifierSecurity.grantRead(root, "S-1-5-11", inherit = false)
             classifierSecurity.requireDirectory(root)
             root
         },
         protectSession = { directory, sid ->
-            requireSecureDirectory(directory)
+            classifierSecurity.protectCreatedDirectory(directory)
             restrictDirectoryAcl(directory)
             classifierSecurity.grantRead(directory, sid, inherit = true)
             classifierSecurity.requireDirectory(directory)
@@ -113,7 +116,7 @@ internal class WindowsHevTunnelServiceBackend(
             javaClass.getResourceAsStream(name) ?: throw IOException("Bundled classifier resource is missing")
         },
         verifyFile = { path, digest ->
-            classifierSecurity.requireFile(path)
+            classifierSecurity.protectCreatedFile(path)
             WindowsLockedClassifierFile.matches(path, digest)
         },
         deleteTree = ::deleteTree,

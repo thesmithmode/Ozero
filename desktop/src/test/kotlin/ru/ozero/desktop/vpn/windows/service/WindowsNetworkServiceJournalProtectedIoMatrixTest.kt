@@ -1,5 +1,6 @@
 package ru.ozero.desktop.vpn.windows.service
 
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.AclEntry
@@ -205,6 +206,80 @@ class WindowsNetworkServiceJournalProtectedIoMatrixTest {
         assertFalse(stages.contains(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_VALIDATED))
     }
 
+    private fun classifier(security: FakeSecurity): WindowsClassifierRuntimeSecurity =
+        WindowsClassifierRuntimeSecurity({ null }, security::verifyNotReparsePoint, security) { _, _, _, _ ->
+            error("Verifying owner and ACL must not execute a command")
+        }
+
+    @Test
+    fun `only newly created classifier paths can be handed from Administrators to LocalSystem`() {
+        val (directory, security) = fixture()
+        val executable = Files.createFile(directory.resolve("sing-box.exe"))
+        val protection = classifier(security)
+        security.ownerOverrides[directory] = security.administrators
+        security.ownerOverrides[executable] = security.administrators
+        assertThrows(IllegalArgumentException::class.java) { protection.requireDirectory(directory) }
+        assertTrue(security.ownershipChanges.isEmpty())
+        protection.protectCreatedDirectory(directory)
+        protection.protectCreatedFile(executable)
+        assertEquals(listOf(directory, executable), security.ownershipChanges)
+        assertEquals(security.system, security.owner(executable))
+        protection.requireDirectory(directory)
+        assertEquals(listOf(directory, directory, executable, executable, directory), security.checkedAclPaths)
+    }
+
+    @Test
+    fun `unsafe ownership or ACL prevents taking possession of new classifier code`() {
+        val (directory, security) = fixture()
+        val executable = Files.createFile(directory.resolve("sing-box.exe"))
+        val protection = classifier(security)
+        security.ownerOverrides[executable] = security.untrusted
+        assertThrows(IllegalArgumentException::class.java) { protection.protectCreatedFile(executable) }
+        security.ownerOverrides[executable] = security.administrators
+        security.aclOverrides[executable] = listOf(acl(security.untrusted, AclEntryPermission.WRITE_OWNER))
+        assertThrows(IllegalArgumentException::class.java) { protection.protectCreatedFile(executable) }
+        security.ownerOverrides[executable] = security.system
+        assertThrows(IllegalArgumentException::class.java) { protection.protectCreatedFile(executable) }
+        assertTrue(security.ownershipChanges.isEmpty())
+    }
+
+    @Test
+    fun `classifier checks the entry type reparse flags and effective owner after assignment`() {
+        val (directory, security) = fixture()
+        val protection = classifier(security)
+        assertThrows(IllegalArgumentException::class.java) { protection.protectCreatedFile(directory) }
+        val library = Files.createFile(directory.resolve("libcronet.dll"))
+        security.reparsePath = library
+        assertThrows(IllegalArgumentException::class.java) { protection.protectCreatedFile(library) }
+        security.reparsePath = null
+        security.ownerOverrides[library] = security.administrators
+        security.ignoreOwnershipChange = true
+        assertThrows(IllegalArgumentException::class.java) { protection.protectCreatedFile(library) }
+        assertEquals(listOf(library), security.ownershipChanges)
+        security.ownerOverrides[library] = security.system
+        protection.protectCreatedFile(library)
+        assertEquals(listOf(library), security.ownershipChanges)
+    }
+
+    @Test
+    fun `classifier grants read and execute only with the requested inheritance and a valid SID`() {
+        val (directory, security) = fixture()
+        val grants = mutableListOf<List<String>>()
+        val protection = WindowsClassifierRuntimeSecurity({ temp.toString() }, {}, security) { exe, path, _, args ->
+            assertEquals(temp.resolve("System32/icacls.exe"), exe)
+            assertEquals(directory, path)
+            grants += args.toList()
+        }
+        assertThrows(IllegalArgumentException::class.java) { protection.grantRead(directory, "bad", false) }
+        assertThrows(IOException::class.java) { classifier(security).grantRead(directory, OWNER_SID, false) }
+        protection.grantRead(directory, "S-1-5-11", false)
+        protection.grantRead(directory, OWNER_SID, true)
+        assertEquals(
+            listOf(listOf("/grant:r", "*S-1-5-11:RX"), listOf("/grant:r", "*$OWNER_SID:(OI)(CI)RX")),
+            grants,
+        )
+    }
+
     private fun fixture(
         directory: Path = temp.resolve("Ozero/NetworkService"),
         programData: Path = temp,
@@ -232,6 +307,8 @@ class WindowsNetworkServiceJournalProtectedIoMatrixTest {
         val untrusted = Principal("untrusted")
         val checkedReparsePaths = mutableListOf<Path>()
         val checkedAclPaths = mutableListOf<Path>()
+        val ownershipChanges = mutableListOf<Path>()
+        var ignoreOwnershipChange = false
         val ownerOverrides = mutableMapOf<Path, UserPrincipal>()
         val ownerReadCounts = mutableMapOf<Path, Int>()
         val aclOverrides = mutableMapOf<Path, List<AclEntry>>()
@@ -275,7 +352,8 @@ class WindowsNetworkServiceJournalProtectedIoMatrixTest {
         override fun administratorsPrincipal(): UserPrincipal = administrators
 
         override fun setOwner(path: Path, owner: UserPrincipal) {
-            // Fake the ownership change while leaving host filesystem ownership untouched.
+            ownershipChanges.add(path)
+            if (!ignoreOwnershipChange) ownerOverrides[path] = owner
         }
     }
 
