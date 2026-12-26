@@ -440,16 +440,7 @@ internal class DesktopPolicyRuntime(
                     }
                     activeRunner = null
                 }
-                val snapshot = snapshot()
-                if (result == SingboxPolicyTunRunner.State.Active) {
-                    DesktopProxyConnection.StartOutcome.Started
-                } else {
-                    DesktopProxyConnection.StartOutcome.Failed(
-                        snapshot.errorMessage ?: "The desktop routing policy did not become active.",
-                        cleanupComplete = runner == null,
-                        failure = snapshot.diagnosticFailure,
-                    )
-                }
+                policyStartupOutcome(result, snapshot(), cleanupComplete = runner == null)
             } catch (failure: Throwable) {
                 handleStartupFailure(
                     failure,
@@ -1007,3 +998,17 @@ private fun DesktopVpnController.State.isActive(): Boolean =
 /** Connectivity-probe hosts used when the configured final action permits the override. */
 internal val PROBE_HOSTS: List<String> =
     DesktopInternetVerifier.DEFAULT_ENDPOINTS.map { java.net.URI(it).host }.distinct()
+
+private fun policyStartupOutcome(
+    result: SingboxPolicyTunRunner.State,
+    snapshot: DesktopProxyConnection.Snapshot,
+    cleanupComplete: Boolean,
+): DesktopProxyConnection.StartOutcome = if (result == SingboxPolicyTunRunner.State.Active) {
+    DesktopProxyConnection.StartOutcome.Started
+} else {
+    DesktopProxyConnection.StartOutcome.Failed(
+        snapshot.errorMessage ?: "The desktop routing policy did not become active.",
+        cleanupComplete = cleanupComplete,
+        failure = snapshot.diagnosticFailure,
+    )
+}

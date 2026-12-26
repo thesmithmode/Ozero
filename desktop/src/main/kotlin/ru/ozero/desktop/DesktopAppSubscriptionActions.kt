@@ -205,10 +205,9 @@ internal fun DesktopAppState.moveSingboxChainMember(id: String, delta: Int) {
         removeAt(index)
         add(destination, id)
     }
-    if (singboxAutomaticSelected && singboxAutomaticCatalog.plan(
-            subscriptionGroups, updated, userPreferences.ipv6Enabled,
-        ).isFailure
-    ) {
+    val autoPlanFailed = singboxAutomaticSelected &&
+        singboxAutomaticCatalog.plan(subscriptionGroups, updated, userPreferences.ipv6Enabled).isFailure
+    if (autoPlanFailed) {
         profileSaveError = "После изменения цепочки нет доступного маршрута для авто-выбора."
         return
     }

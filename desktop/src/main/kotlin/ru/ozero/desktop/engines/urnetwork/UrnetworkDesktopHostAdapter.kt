@@ -386,7 +386,8 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
                     "-NlMtuBytes \u0024env:OZERO_TUN_MTU -PolicyStore ActiveStore -ErrorAction Stop | Out-Null; " +
                     "\u0024actual=@(Get-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family " +
                     "-PolicyStore ActiveStore -ErrorAction Stop); " +
-                    "if (\u0024actual.Count -ne 1 -or \u0024null -eq \u0024actual[0].NlMtu) { throw 'Tunnel MTU apply snapshot invalid' }; " +
+                    "if (\u0024actual.Count -ne 1 -or \u0024null -eq \u0024actual[0].NlMtu) { " +
+                    "throw 'Tunnel MTU apply snapshot invalid' }; " +
                     "if ([uint32]\u0024actual[0].NlMtu -ne [uint32]\u0024env:OZERO_TUN_MTU) { throw 'Tunnel MTU was not applied' }",
                 commonEnvironment + ("OZERO_TUN_MTU" to options.mtu.toString()),
             )
@@ -425,7 +426,8 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
                     "-NlMtuBytes \u0024env:OZERO_TUN_MTU -PolicyStore ActiveStore -ErrorAction Stop | Out-Null; " +
                     "\u0024actual=@(Get-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family " +
                     "-PolicyStore ActiveStore -ErrorAction Stop); " +
-                    "if (\u0024actual.Count -ne 1 -or \u0024null -eq \u0024actual[0].NlMtu) { throw 'Tunnel MTU restore snapshot invalid' }; " +
+                    "if (\u0024actual.Count -ne 1 -or \u0024null -eq \u0024actual[0].NlMtu) { " +
+                    "throw 'Tunnel MTU restore snapshot invalid' }; " +
                     "if ([uint32]\u0024actual[0].NlMtu -ne [uint32]\u0024env:OZERO_TUN_MTU) { throw 'Original tunnel MTU was not restored' } }; 'OK'",
                 environment + ("OZERO_TUN_MTU" to mtu.toString()),
             )
@@ -445,11 +447,9 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
     private fun runPowerShell(script: String, environment: Map<String, String>): String {
         val root = systemRoot ?: throw IOException("Windows system directory is unavailable")
         val executable = Path.of(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-        val encoded = java.util.Base64.getEncoder().encodeToString(
-            ("\u0024ProgressPreference='SilentlyContinue'; \u0024ErrorActionPreference='Stop'; " +
-                "\u0024env:PSModulePath = \u0024env:OZERO_TRUSTED_PS_MODULE_PATH\r\n" + script)
-                .toByteArray(Charsets.UTF_16LE),
-        )
+        val command = "\u0024ProgressPreference='SilentlyContinue'; \u0024ErrorActionPreference='Stop'; " +
+            "\u0024env:PSModulePath = \u0024env:OZERO_TRUSTED_PS_MODULE_PATH\r\n" + script
+        val encoded = java.util.Base64.getEncoder().encodeToString(command.toByteArray(Charsets.UTF_16LE))
         val builder = ProcessBuilder(
             executable.toString(),
             "-NoLogo",

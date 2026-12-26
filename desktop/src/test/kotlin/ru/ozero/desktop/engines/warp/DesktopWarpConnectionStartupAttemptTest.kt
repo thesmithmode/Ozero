@@ -44,7 +44,9 @@ class DesktopWarpConnectionStartupAttemptTest {
             assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, connection.connect(profile(), "one").get())
             val first = checkNotNull(connection.windowsProbeLease())
             assertEquals(listOf("1.1.1.1", "2606:4700:4700::1111"), first.dnsServers)
-            assertTrue(connection.completeWindowsProbe(first.generation, LinuxPolicyProbeResult.Unavailable("No proof")))
+            assertTrue(
+                connection.completeWindowsProbe(first.generation, LinuxPolicyProbeResult.Unavailable("No proof")),
+            )
             assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, connection.snapshot().state)
             connection.disconnect()
             awaitSnapshot(connection) { it.state == DesktopWarpConnection.State.STOPPED && !it.operationPending }

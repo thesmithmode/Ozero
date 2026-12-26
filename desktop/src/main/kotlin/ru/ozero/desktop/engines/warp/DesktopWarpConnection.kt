@@ -205,18 +205,19 @@ class DesktopWarpConnection internal constructor(
     private var activeProbeDnsServers: List<String> = emptyList()
 
     internal fun windowsProbeLease(): WindowsProbeLease? = synchronized(lock) {
-        if (state != State.ACTIVE_UNVERIFIED || operation != null || physicalNetworkChanged || egressOnlySession) {
-            return@synchronized null
-        }
+        val unavailable = state != State.ACTIVE_UNVERIFIED || operation != null
+        val invalidNetwork = physicalNetworkChanged || egressOnlySession
+        if (unavailable || invalidNetwork) return@synchronized null
         val active = session as? WindowsNetworkBrokerClient.WindowsWarpBrokerSession ?: return@synchronized null
         if (activeProbeDnsServers.isEmpty()) return@synchronized null
         WindowsProbeLease(generation, active.interfaceName, activeProbeDnsServers.toList(), active::verifyWarpLease)
     }
 
     internal fun completeWindowsProbe(generation: Long, result: LinuxPolicyProbeResult): Boolean = synchronized(lock) {
-        if (this.generation != generation || state != State.ACTIVE_UNVERIFIED || operation != null ||
-            physicalNetworkChanged || egressOnlySession
-        ) return@synchronized false
+        if (this.generation != generation) return@synchronized false
+        val unavailable = state != State.ACTIVE_UNVERIFIED || operation != null
+        val invalidNetwork = physicalNetworkChanged || egressOnlySession
+        if (unavailable || invalidNetwork) return@synchronized false
         state = if (result is LinuxPolicyProbeResult.Verified) State.VERIFIED else State.ACTIVE_UNVERIFIED
         errorMessage = (result as? LinuxPolicyProbeResult.Unavailable)?.message
         publishSnapshot()
@@ -224,9 +225,9 @@ class DesktopWarpConnection internal constructor(
     }
 
     internal fun withCurrentWindowsVerifiedProbe(generation: Long, action: () -> Unit): Boolean = synchronized(lock) {
-        if (this.generation != generation || state != State.VERIFIED || operation != null || physicalNetworkChanged) {
-            return@synchronized false
-        }
+        if (this.generation != generation) return@synchronized false
+        val unavailable = state != State.VERIFIED || operation != null
+        if (unavailable || physicalNetworkChanged) return@synchronized false
         action()
         true
     }

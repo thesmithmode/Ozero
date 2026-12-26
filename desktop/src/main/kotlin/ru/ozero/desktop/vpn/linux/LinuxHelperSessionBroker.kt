@@ -1036,7 +1036,6 @@ internal class LinuxHelperSessionBrokerClient(
             exitCode in AUTH_AGENT_EXIT_CODES ||
                 exitCode == PKEXEC_AUTHORIZATION_DENIED ||
                 exitCode == PKEXEC_ERROR
-
     }
 }
 

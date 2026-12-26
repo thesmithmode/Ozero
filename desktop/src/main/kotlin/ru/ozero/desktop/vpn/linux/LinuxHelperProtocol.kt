@@ -17,18 +17,8 @@ internal fun parseLinuxHelperReady(result: JSONObject): LinuxHelperReady {
     } else {
         null
     }
-    val pid = if (result.has("pid")) {
-        result.integer("pid")?.takeIf { it > 0 }
-            ?: throw LinuxHelperBrokerException("Linux helper returned an invalid process identity")
-    } else {
-        null
-    }
-    val port = if (result.has("port")) {
-        result.integer("port")?.takeIf { it in 1L..65_535 }?.toInt()
-            ?: throw LinuxHelperBrokerException("Linux helper returned an invalid port")
-    } else {
-        null
-    }
+    val pid = result.optionalReadyPid()
+    val port = result.optionalReadyPort()
     val encodedToken = if (result.has("token")) {
         result.opt("token") as? String
             ?: throw LinuxHelperBrokerException("Linux helper returned invalid session credentials")
@@ -40,6 +30,20 @@ internal fun parseLinuxHelperReady(result: JSONObject): LinuxHelperReady {
             ?: throw LinuxHelperBrokerException("Linux helper returned invalid session credentials")
     }
     return LinuxHelperReady(readyValue, pid, port, token)
+}
+
+private fun JSONObject.optionalReadyPid(): Long? = if (has("pid")) {
+    integer("pid")?.takeIf { it > 0 }
+        ?: throw LinuxHelperBrokerException("Linux helper returned an invalid process identity")
+} else {
+    null
+}
+
+private fun JSONObject.optionalReadyPort(): Int? = if (has("port")) {
+    integer("port")?.takeIf { it in 1L..65_535 }?.toInt()
+        ?: throw LinuxHelperBrokerException("Linux helper returned an invalid port")
+} else {
+    null
 }
 
 internal fun readLinuxHelperBoundedLine(input: InputStream, maxBytes: Int): String {

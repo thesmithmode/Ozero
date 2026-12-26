@@ -22,11 +22,13 @@ internal class MainGfVpnHandoverRefreshTest : MainDesktopActionFixture() {
 
     override fun createGfVpnController(store: DesktopGfVpnSettingsStore) = DesktopGfVpnController(
         store = store,
-        catalog = GfVpnV2Catalog(GfVpnSubscriptionSource { _, _ ->
-            entered.countDown()
-            CountDownLatch(1).await()
-            error("Cancelled refresh must not finish")
-        }),
+        catalog = GfVpnV2Catalog(
+            GfVpnSubscriptionSource { _, _ ->
+                entered.countDown()
+                CountDownLatch(1).await()
+                error("Cancelled refresh must not finish")
+            },
+        ),
         runtime = {
             GfVpnV2Runtime(
                 resourceOpener = { ByteArrayInputStream(byteArrayOf(1)) },

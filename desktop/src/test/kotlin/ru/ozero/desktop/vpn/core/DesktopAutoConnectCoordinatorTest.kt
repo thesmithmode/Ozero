@@ -25,7 +25,11 @@ class DesktopAutoConnectCoordinatorTest {
             first.get(5, TimeUnit.SECONDS)
             val second = coordinator.connect(
                 priority = listOf("WARP"), eligible = { true }, allowFallback = false,
-                start = { entered.countDown(); release }, cancelEngine = { true },
+                start = {
+                    entered.countDown()
+                    release
+                },
+                cancelEngine = { true },
             )
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             assertFalse(coordinator.cancel(first))
@@ -38,6 +42,7 @@ class DesktopAutoConnectCoordinatorTest {
             coordinator.close()
         }
     }
+
     @Test
     fun `shutdown cancels the current attempt and rejects subsequent connections`() {
         val coordinator = DesktopAutoConnectCoordinator()
