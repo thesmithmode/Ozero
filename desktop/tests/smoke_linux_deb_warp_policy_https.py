@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Installed WARP policy TUN and a private AWG peer carrying verified public HTTPS.
+
+The AWG peer and its keys are synthetic; the only external channel is the
+existing one-destination unprivileged GitHub relay.
+"""
+import argparse
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import pwd
+import runpy
+import select
+import socket
+import subprocess
+import sys
+from types import SimpleNamespace
+
+policy = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name('smoke_linux_deb_policy.py'))))
+warp = policy.lab
+https = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name('smoke_linux_deb_warp_https.py'))))
+proxy = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name('smoke_linux_deb_proxy_https.py'))))
+gfvpn = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name('smoke_linux_deb_gfvpn_https.py'))))
+singbox = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name('smoke_linux_deb_singbox_https.py'))))
+require = policy.require
+SCRIPT = str(Path(__file__).resolve())
+DESTINATION = policy.GF_DEST
+stage = 'setup'
+
+
+def worker(action, *arguments):
+    return [*policy.RUN, '-c', 'import runpy,sys; runpy.run_path(sys.argv[1])[sys.argv[2]](*sys.argv[3:])',
+            SCRIPT, action, *map(str, arguments)]
+
+
+def serve(descriptor, uid):
+    user = pwd.getpwuid(int(uid))
+    with https.inherited_channel(descriptor) as channel, socket.socket() as listener:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, warp.PEER.encode() + b'\0')
+        listener.bind((DESTINATION, 443))
+        listener.listen(1)
+        listener.settimeout(540)
+        os.setgroups([])
+        os.setgid(user.pw_gid)
+        os.setuid(user.pw_uid)
+        print('ready', flush=True)
+        connection, source = listener.accept()
+        with connection:
+            require(source[0] == warp.CLIENT_IP, 'HTTPS bypassed the fixture WARP tunnel')
+            proxy.read_egress_address(channel)
+            channel.sendall(b'H')
+            connection.settimeout(15)
+            channel.settimeout(15)
+            https.bridge(connection, channel)
+        print('relayed', flush=True)
+
+
+def owned_warp(uid, client, expected_public):
+    helper = runpy.run_path(warp.deb.HELPER)
+    states = [helper['read_state'](lease) for lease in helper['lease_files']()]
+    parents = [state for state in states if state and state.get('mode') == 'warp'
+               and state.get('phase') == 'active' and state.get('uid') == uid]
+    classifiers = [state for state in states if state and state.get('mode') == 'singbox-tun'
+                   and state.get('phase') == 'active' and state.get('uid') == uid]
+    require(len(parents) == len(classifiers) == 1, 'Expected one active WARP and policy TUN lease')
+    parent, classifier = parents[0], classifiers[0]
+    require(helper['policy_parent_ids'](classifier) == [parent['uuid']], 'Policy TUN lost its WARP parent')
+    interface = parent['interfaceName']
+    links = json.loads(warp.deb.run_ip(client, '-j', 'link', 'show', 'dev', interface))
+    require(len(links) == 1 and links[0]['ifindex'] == parent['linkIndex'], 'WARP interface identity changed')
+    require(warp.handshake(client, helper['AWG_PATH'], interface, expected_public) > 0,
+            'Fixture WARP peer handshake was not confirmed')
+    return parent['uuid'], parent['linkIndex'], classifier['uuid'], interface
+
+
+def exercise(uid, launcher, channel, gate, handover_fixture=False):
+    global stage
+    user = pwd.getpwuid(uid)
+    client, peer = warp.create_pair()
+    policy.LAB.mkdir()
+    namespace = warp.command(*warp.netns(client), '/usr/bin/readlink', '/proc/self/ns/net')
+    (policy.LAB / 'client-netns').write_text(namespace)
+    environment = policy.isolated_native_workspace_environment(user, 'policy-warp-fixture')
+    calls, state = policy.install_private_resolver()
+    helper = SimpleNamespace(**runpy.run_path(warp.deb.HELPER))
+    private, public = warp.keypair(helper.AWG_PATH)
+    peer_private, peer_public = warp.keypair(helper.AWG_PATH)
+    config = warp.request(helper, private, peer_public)['profile']
+    profile = policy.LAB / 'warp-fixture.conf'
+    profile.write_text(config, encoding='ascii')
+    os.chown(profile, 0, user.pw_gid)
+    profile.chmod(0o640)
+    warp.deb.run_ip(peer, 'address', 'add', DESTINATION + '/32', 'dev', 'lo')
+    control = policy.LAB / 'warp-https-control'
+    control.mkdir(mode=0o700)
+    os.chown(control, uid, user.pw_gid)
+    singbox.assert_direct_blocked(client, user.pw_name)
+    with ExitStack() as stack:
+        stage = 'peer'
+        warp.start_peer(stack, peer, helper, peer_private, public)
+        handover = None
+        if handover_fixture:
+            fixture = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name('smoke_linux_fixture_handover.py'))))
+            handover = fixture.Fixture(stack, client, peer, uid, 'warp')
+        policy.start_service(stack, client, user.pw_name, 'stub', uid)
+        relay = subprocess.Popen([*warp.netns(peer), *worker('serve', channel.fileno(), uid)],
+                                 pass_fds=(channel.fileno(),), stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        stack.callback(relay.stdout.close)
+        stack.callback(warp.stop_process, relay)
+        channel.close()
+        require(select.select([relay.stdout], [], [], 10)[0] and relay.stdout.readline() == 'ready\n',
+                'WARP HTTPS relay did not start')
+        stage = 'application'
+        command = [*warp.netns(client), '/usr/sbin/runuser', '-u', user.pw_name, '--', '/usr/bin/env',
+                   'HOME=' + user.pw_dir, *environment, 'OZERO_INSTALLED_POLICY_LAB=1',
+                   'OZERO_INSTALLED_WARP_FIXTURE_HTTPS=1', *(handover.environment if handover else []),
+                   '/usr/bin/xvfb-run', '-a', launcher, '--linux-installed-vpn-smoke']
+        with (policy.LAB / 'warp-application.log').open('w+', encoding='utf-8') as log:
+            app = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
+            stack.callback(warp.stop_process, app)
+            gfvpn.wait_ready(control / 'ready', app)
+            stage = 'owner'
+            identity = owned_warp(uid, client, peer_public)
+            route = json.loads(warp.deb.run_ip(client, '-j', 'route', 'get', DESTINATION, 'uid', str(uid)))
+            require(len(route) == 1 and route[0]['dev'] == policy.TUN, 'HTTPS bypassed policy TUN')
+            classifier_before = proxy.tunnel_counters(warp, client, policy.TUN)
+            warp_before = json.loads(warp.deb.run_ip(client, '-j', '-s', 'link', 'show', 'dev', identity[3]))
+            gate.sendall(b'G')
+            gate.close()
+            stage = 'https'
+            subprocess.run(gfvpn.client_command(client, user.pw_name, 'client_https', DESTINATION),
+                           check=True, timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            require(relay.wait(timeout=10) == 0 and relay.stdout.readline() == 'relayed\n',
+                    'HTTPS did not pass the AWG peer')
+            classifier_after = proxy.tunnel_counters(warp, client, policy.TUN)
+            require(all(end > start for start, end in zip(classifier_before, classifier_after)),
+                    'Policy TUN did not transfer HTTPS in both directions')
+            warp_after = json.loads(warp.deb.run_ip(client, '-j', '-s', 'link', 'show', 'dev', identity[3]))
+            for direction in ('rx', 'tx'):
+                before = warp_before[0].get('stats64', warp_before[0].get('stats', {}))[direction]['bytes']
+                after = warp_after[0].get('stats64', warp_after[0].get('stats', {}))[direction]['bytes']
+                require(after > before, 'WARP TUN did not transfer HTTPS in both directions')
+            require(owned_warp(uid, client, peer_public) == identity, 'WARP lease changed during HTTPS')
+            pending = control / 'result.pending'
+            pending.write_text('ok', encoding='ascii')
+            pending.replace(control / 'result')
+            stage = 'cleanup'
+            require(app.wait(timeout=120) == 0, 'Installed WARP policy smoke failed')
+            log.seek(0)
+            lines = log.read().splitlines()
+            if handover:
+                handover.verify('\n'.join(lines))
+            require('OZERO_INSTALLED_WARP_POLICY_FIXTURE_CLEANUP_OK' in lines
+                    and 'OZERO_INSTALLED_LINUX_POLICY_TUN_OK' in lines, 'Missing installed WARP cleanup')
+        policy.verify_cleanup(client, calls, state)
+        policy.verify_native_workspaces_retired()
+        warp.deb.assert_interface_absent(client, identity[3])
+        singbox.assert_direct_blocked(client, user.pw_name)
+    print('OZERO_INSTALLED_WARP_POLICY_TUN_FIXTURE_HTTPS_OK', flush=True)
+
+
+def isolated(uid, launcher, handover_fixture, descriptors):
+    require(len(descriptors) == len(warp.NS_TYPES) + 2, 'Missing isolated HTTPS channels')
+    with https.inherited_channel(descriptors[-2]) as channel, https.inherited_channel(descriptors[-1]) as gate:
+        try:
+            policy.isolated(uid, launcher, descriptors[:-2],
+                            scenario=lambda owner, app: exercise(owner, app, channel, gate, handover_fixture == '1'))
+        except Exception:
+            print('OZERO_WARP_POLICY_FIXTURE_FAILED stage=' + stage, flush=True)
+            sys.exit(1)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--owner-uid', type=int, required=True)
+    parser.add_argument('--launcher', required=True)
+    parser.add_argument('--handover-fixture', action='store_true')
+    args = parser.parse_args()
+    launcher = Path(args.launcher).resolve(strict=True)
+    require(launcher.name == 'Ozero', 'Expected installed Ozero launcher')
+    proxy.launch_delayed(args.owner_uid, SCRIPT, launcher, '1' if args.handover_fixture else '0')
+
+
+if __name__ == '__main__':
+    main()

@@ -16,7 +16,7 @@ policy, lab, require = handover.policy, handover.lab, handover.require
 
 class Fixture:
     def __init__(self, stack, client, peer, uid, engine):
-        require(engine in ('gfvpn', 'singbox', 'fptn', 'byedpi', 'opera', 'masque', 'urnetwork'), 'Unexpected fixture handover engine')
+        require(engine in ('gfvpn', 'singbox', 'fptn', 'byedpi', 'opera', 'masque', 'urnetwork', 'warp'), 'Unexpected fixture handover engine')
         self.engine = engine
         self.attempt = str(uuid.uuid4())
         user = pwd.getpwuid(uid)

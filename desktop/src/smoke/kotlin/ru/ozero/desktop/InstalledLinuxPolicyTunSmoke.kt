@@ -137,6 +137,7 @@ internal object InstalledLinuxPolicyTunSmoke {
     fun exercise(dependencies: RunDependencies) {
         if (System.getenv("OZERO_INSTALLED_FIXTURE_HANDOVER") == "1") {
             val engine = when {
+                System.getenv("OZERO_INSTALLED_WARP_FIXTURE_HTTPS") == "1" -> "warp"
                 System.getenv("OZERO_INSTALLED_POLICY_FPTN") == "1" -> "fptn"
                 System.getenv("OZERO_INSTALLED_POLICY_BYEDPI") == "1" -> "byedpi"
                 System.getenv("OZERO_INSTALLED_URNETWORK_FIXTURE_HTTPS_LAB") == "1" -> "urnetwork"
@@ -153,6 +154,10 @@ internal object InstalledLinuxPolicyTunSmoke {
     }
 
     private fun exerciseSelected(dependencies: RunDependencies) {
+        if (System.getenv("OZERO_INSTALLED_WARP_FIXTURE_HTTPS") == "1") {
+            InstalledLinuxWarpPolicyFixtureSmoke.exercise(dependencies)
+            return
+        }
         if (System.getenv("OZERO_INSTALLED_STATIC_DNS_PROOF_LAB") == "1") {
             InstalledLinuxStaticDnsProofSmoke.exercise(dependencies)
             return

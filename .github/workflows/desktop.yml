@@ -2582,6 +2582,28 @@ jobs:
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
           sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER"
+      - name: Verify installed WARP policy TUN HTTPS through AWG fixture
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 9
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_warp_policy_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER"
+      - name: Verify synthetic VPN handover and WARP policy TUN HTTPS through AWG fixture
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 9
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_warp_policy_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --handover-fixture
       - name: Verify synthetic VPN handover and gfVPN policy TUN HTTPS
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
