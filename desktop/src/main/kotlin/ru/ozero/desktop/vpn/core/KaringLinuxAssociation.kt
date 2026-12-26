@@ -28,9 +28,8 @@ internal object KaringLinuxAssociation {
     fun officialUnassociated(desktop: KaringScheme.DesktopEntry): Boolean = runCatching {
         if (desktop.path != officialDesktop.toString() || !secureRootFile(officialDesktop)) return false
         val candidate = KaringLinuxDesktop.candidate(desktop) ?: return false
-        if (!candidate.packageProof || KaringLinuxExecutable.resolveLinuxExecutable(candidate.token) != officialExecutable) {
-            return false
-        }
+        if (!candidate.packageProof) return false
+        if (KaringLinuxExecutable.resolveLinuxExecutable(candidate.token) != officialExecutable) return false
         if (!KaringLinuxExecutable.verifiedKaringDeb(officialExecutable)) return false
         val owner = KaringLinuxExecutable.linuxPackageQuery(listOf("/usr/bin/dpkg-query", "-S", desktop.path)).trim()
         if (owner != "karing: ${desktop.path}") return false
@@ -50,7 +49,8 @@ internal object KaringLinuxAssociation {
             if (line.startsWith("[")) {
                 if (!line.endsWith("]")) return false
                 section = line.substring(1, line.length - 1)
-            } else if (section in mimeSections && '=' in line &&
+            } else if (section in mimeSections &&
+                '=' in line &&
                 line.substringBefore('=').trim().equals(scheme, ignoreCase = true)
             ) {
                 return false
@@ -64,9 +64,11 @@ internal object KaringLinuxAssociation {
         for (raw in content.lineSequence()) {
             val line = raw.trim()
             if (line.startsWith("[")) section = line.removePrefix("[").removeSuffix("]")
-            if (section == "Desktop Entry" && line.substringBefore('=').trim() == "MimeType" && '=' in line &&
-                line.substringAfter('=').split(';').any { it.trim().equals(scheme, ignoreCase = true) }
-            ) return true
+            val isMimeLine = section == "Desktop Entry" && '=' in line &&
+                line.substringBefore('=').trim() == "MimeType"
+            if (isMimeLine && line.substringAfter('=').split(';').any { it.trim().equals(scheme, ignoreCase = true) }) {
+                return true
+            }
         }
         return false
     }

@@ -79,10 +79,12 @@ internal object KaringLinuxReceiver {
     }
 
     internal fun receiptFingerprint(receipt: JSONObject, expected: DesktopVpnRouteOwner): String? {
-        if (receipt.length() != 4 || receipt.opt("owner") != "karing" ||
-            receipt.opt("interface") != expected.interfaceName ||
+        if (receipt.length() != 4 || receipt.opt("owner") != "karing") return null
+        if (receipt.opt("interface") != expected.interfaceName ||
             receipt.opt("interfaceIndex") != expected.interfaceIndex
-        ) return null
+        ) {
+            return null
+        }
         return (receipt.opt("installationFingerprint") as? String)?.takeIf { Regex("[0-9a-f]{64}").matches(it) }
     }
 
@@ -130,16 +132,18 @@ internal object KaringLinuxReceiver {
         (Files.getAttribute(path, "unix:$name", LinkOption.NOFOLLOW_LINKS) as Number).toLong()
 
     private fun fingerprint(directory: Path): String {
-        val material = ("${directory}\u0000${attribute(directory, "dev")}\u0000" +
-            attribute(directory, "ino")).toByteArray()
+        val material = (
+            "${directory}\u0000${attribute(directory, "dev")}\u0000" + attribute(directory, "ino")
+            ).toByteArray()
         return MessageDigest.getInstance("SHA-256").digest(material).joinToString("") { "%02x".format(it) }
     }
 
     private fun securePath(executable: Path): Boolean = runCatching {
-        if (!executable.isAbsolute || executable.fileName.toString() != "karing" ||
-            executable.toRealPath() != executable || !Files.isRegularFile(executable, LinkOption.NOFOLLOW_LINKS) ||
-            !Files.isExecutable(executable)
-        ) return false
+        if (!executable.isAbsolute || executable.fileName.toString() != "karing") return false
+        if (executable.toRealPath() != executable || !Files.isRegularFile(executable, LinkOption.NOFOLLOW_LINKS)) {
+            return false
+        }
+        if (!Files.isExecutable(executable)) return false
         var current: Path? = executable
         while (current != null) {
             val uid = attribute(current, "uid")
