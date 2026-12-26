@@ -78,6 +78,9 @@ internal class MainWindowsWarpRoutingGateTest : MainDesktopActionFixture() {
             profileError,
         )
         assertFalse(autoConnectPending)
+        val log = desktopLogStore.readRecent().joinToString("\n")
+        assertTrue(log.contains("connect_blocked reason=unsupported_warp_routing engine=WARP"))
+        assertFalse(log.contains("198.51.100.11"))
         assertEquals(0, starts.get())
         assertEquals(0, routeChecks.get())
     }

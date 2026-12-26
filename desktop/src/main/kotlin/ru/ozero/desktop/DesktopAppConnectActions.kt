@@ -774,6 +774,11 @@ private fun DesktopAppState.desktopConnectAction(
     if (manualEngineId == DesktopEngineOption.WARP.name) {
         windowsWarpRoutingFailure(manualEngineId, selectedWarpProfile)?.let { failure ->
             profileError = failure
+            recordDesktopEvent(
+                DesktopLogStore.Level.WARN,
+                desktopEngineLogLabel(manualEngineId),
+                "connect_blocked reason=unsupported_warp_routing engine=$manualEngineId; $failure",
+            )
             return@connectDesktopEngine
         }
     }
