@@ -80,7 +80,8 @@ internal fun desktopEngineForSelection(choice: String?, current: String?): Strin
 
 /** Keep saved transport order until the user explicitly moves that row. */
 internal fun desktopMoveAutoChoice(priority: List<String>, id: String, delta: Int): List<String> {
-    if (priority.distinctBy(::desktopVisibleEngineId).none { it == id }) return priority
+    val choice = desktopVisibleEngineId(id) ?: return priority
+    if (priority.none { desktopVisibleEngineId(it) == choice }) return priority
     return moveVisibleTransportPriorityIds(priority, id, delta)
 }
 

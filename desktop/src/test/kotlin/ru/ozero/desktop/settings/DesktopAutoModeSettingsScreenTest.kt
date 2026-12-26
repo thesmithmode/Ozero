@@ -215,6 +215,31 @@ class DesktopAutoModeSettingsScreenTest {
     }
 
     @Test
+    fun `both priority arrows move the visible WARP row without changing transport order`() = runComposeUiTest {
+        val priority = mutableStateOf(listOf("FPTN", "MASQUE", "WARP"))
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(900.dp, 900.dp)) {
+                    DesktopAutoModeSettingsScreen(
+                        priority = priority.value,
+                        manualEngineId = null,
+                        onMove = { id, delta -> priority.value = desktopMoveAutoChoice(priority.value, id, delta) },
+                        proxyChainEnabled = false,
+                        onProxyChainEnabledChange = {},
+                    )
+                }
+            }
+        }
+        for (block in listOf(listOf("MASQUE", "WARP"), listOf("WARP", "MASQUE"))) {
+            runOnIdle { priority.value = listOf("FPTN") + block }
+            onAllNodesWithContentDescription("Выше")[1].performSemanticsAction(SemanticsActions.OnClick)
+            runOnIdle { assertEquals(block + "FPTN", priority.value) }
+            onAllNodesWithContentDescription("Ниже")[0].performSemanticsAction(SemanticsActions.OnClick)
+            runOnIdle { assertEquals(listOf("FPTN") + block, priority.value) }
+        }
+    }
+
+    @Test
     fun `unknown priority ids are omitted while valid row callbacks keep their ids`() = runComposeUiTest {
         val moves = mutableListOf<Pair<String, Int>>()
         setContent {
