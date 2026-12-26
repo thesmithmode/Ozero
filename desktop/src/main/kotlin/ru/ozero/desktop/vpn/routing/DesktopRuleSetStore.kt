@@ -494,11 +494,11 @@ class DesktopRuleSetStore(
                 metadata,
                 entry.takeIf { it.bundled }?.let { bundledDirectory?.resolve(it.fileName) },
                 entry.bundled &&
-                    isValidPackagedRuleSet(
+                    readPackagedRuleSet(
                         resourceReader,
                         "/rulesets/${entry.fileName}",
                         MAX_BYTES,
-                    ),
+                    ) != null,
             )
         }
         val remote = config.groups.flatMap { it.sources.remoteRuleSets }.distinctBy { it.id }.map { remote ->
@@ -520,11 +520,8 @@ class DesktopRuleSetStore(
     }
 
     private fun materializeBundledResource(entry: RuleSetEntry): String? {
-        val bytes = resourceReader("/rulesets/${entry.fileName}")?.use {
-            it.readNBytes(MAX_BYTES + 1)
-        } ?: return null
+        val bytes = readPackagedRuleSet(resourceReader, "/rulesets/${entry.fileName}", MAX_BYTES) ?: return null
         return try {
-            if (bytes.size > MAX_BYTES || !isRuleSet(bytes)) return null
             val digest = sha256(bytes)
             val target = cacheDirectory.resolve("bundled-$digest-${entry.fileName}")
             val existing = validFile(target)
@@ -547,8 +544,7 @@ class DesktopRuleSetStore(
     private fun packagedRegionRuleSet(remote: RemoteRuleSet, materializeClasspath: Boolean): PackagedRegionRuleSet? {
         val fileName = packagedRegionFileName(remote) ?: return null
         bundledDirectory?.let { validFile(it.resolve(fileName)) }?.let { return PackagedRegionRuleSet(it, false) }
-        val bytes = resourceReader("/rulesets/$fileName")?.use { it.readNBytes(MAX_BYTES + 1) } ?: return null
-        if (bytes.size > MAX_BYTES || !isRuleSet(bytes)) return null
+        val bytes = readPackagedRuleSet(resourceReader, "/rulesets/$fileName", MAX_BYTES) ?: return null
         if (!materializeClasspath) return PackagedRegionRuleSet(null, true)
         return try {
             val digest = sha256(bytes)
@@ -684,11 +680,13 @@ private fun DesktopRuleSetStore.missingCatalogRuleSets(config: RoutingConfig): L
 internal fun DesktopRuleSetStore.missingRemote(config: RoutingConfig): List<RemoteRuleSet> = config.enabledGroups
     .flatMap { it.sources.remoteRuleSets }.distinctBy { it.id }.filter { remotePath(it) == null }
 
-private fun isValidPackagedRuleSet(
+private fun readPackagedRuleSet(
     resourceReader: (String) -> java.io.InputStream?,
     resourcePath: String,
     maximumBytes: Int,
-): Boolean {
-    val bytes = resourceReader(resourcePath)?.use { it.readNBytes(maximumBytes + 1) } ?: return false
-    return bytes.size <= maximumBytes && DesktopRuleSetStore.isRuleSet(bytes)
+): ByteArray? = try {
+    val bytes = resourceReader(resourcePath)?.use { it.readNBytes(maximumBytes + 1) }
+    bytes?.takeIf { it.size <= maximumBytes && DesktopRuleSetStore.isRuleSet(it) }
+} catch (_: IOException) {
+    null
 }

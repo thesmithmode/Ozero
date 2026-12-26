@@ -2,6 +2,7 @@ package ru.ozero.desktop.vpn.routing
 
 import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
@@ -17,6 +18,7 @@ import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
+import ru.ozero.shared.routingui.RuleSetCatalog
 import ru.ozero.shared.routingui.RuleSetKind
 
 class DesktopRuleSetAccessBoundaryTest {
@@ -108,5 +110,49 @@ class DesktopRuleSetAccessBoundaryTest {
             )
             assertNull(store.remotePath(remote))
         }
+    }
+
+    @Test
+    fun `unreadable classpath resources are missing until validated downloads replace them`() {
+        val entry = checkNotNull(RuleSetCatalog.find("geoip:ru"))
+        val remote = RemoteRuleSet(
+            "region-geoip-ca",
+            "https://raw.githubusercontent.com/Loyalsoldier/geoip/release/srs/ca.srs",
+            RuleSetKind.IP,
+        )
+        val config = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "selected", "Selected", true, RoutingGroupAction.Auto,
+                    RoutingGroupSources(ruleSets = listOf(entry.id), remoteRuleSets = listOf(remote)),
+                ),
+            ),
+        )
+        val fetched = mutableListOf<String>()
+        var validated = 0
+        val store = DesktopRuleSetStore(
+            root.resolve("ozero/rulesets"),
+            bundledDirectory = null,
+            fetcher = { url, _ ->
+                fetched += url
+                "SRSdownload".toByteArray()
+            },
+            validatorFactory = { RuleSetValidator { validated++ } },
+            resourceReader = {
+                object : InputStream() {
+                    override fun read(): Int = throw IOException("unreadable fixture")
+                }
+            },
+        )
+        assertNull(store.catalogPath(entry))
+        assertNull(store.remotePath(remote))
+        val status = store.status(config)
+        assertEquals(RuleSetStatus.Source.MISSING, status.single { it.fileName == entry.cacheFileName }.source)
+        assertEquals(RuleSetStatus.Source.MISSING, status.single { it.title == remote.url }.source)
+        store.prepare(config)
+        assertEquals(listOf(entry.url, remote.url), fetched)
+        assertEquals(2, validated)
+        assertEquals("SRSdownload", Files.readString(Path.of(checkNotNull(store.catalogPath(entry)))))
+        assertEquals("SRSdownload", Files.readString(Path.of(checkNotNull(store.remotePath(remote)))))
     }
 }
