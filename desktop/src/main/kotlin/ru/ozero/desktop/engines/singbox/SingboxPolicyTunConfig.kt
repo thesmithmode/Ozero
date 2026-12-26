@@ -70,6 +70,13 @@ private fun scanWindowsProcessSelectors(values: JSONArray): Boolean =
 
 private data class PolicyAddressFamilies(val tunnelIpv6: Boolean, val upstreamIpv6: Boolean)
 
+/** Runtime-only credentials for the authenticated, service-owned Windows Direct listener. */
+internal data class WindowsDirectSocksEndpoint(val port: Int, val credentials: SocksCredentials) {
+    init {
+        require(port in 1..65_535) { "The Windows Direct SOCKS port is invalid." }
+    }
+}
+
 /** Redacted, structurally validated config for the helper-owned desktop policy TUN. */
 internal class SingboxPolicyTunConfig private constructor(
     val interfaceName: String,
@@ -86,6 +93,7 @@ internal class SingboxPolicyTunConfig private constructor(
     private val addressFamilies: PolicyAddressFamilies,
     val dnsServerAddress: String,
     internal val requiresWindowsWarpHevAttachment: Boolean,
+    internal val requiresWindowsDirect: Boolean,
     internal val sourceJson: String,
 ) {
     val ipv6Enabled: Boolean get() = addressFamilies.tunnelIpv6
@@ -121,9 +129,10 @@ internal class SingboxPolicyTunConfig private constructor(
             ruleSetFiles: RoutingRuleSetFiles = ru.ozero.shared.routing.RoutingRuleSetFiles.None,
             probeHosts: List<String> = emptyList(),
             directDnsAddress: String = DIRECT_DNS_ADDRESS,
+            allowWindowsDirect: Boolean = false,
         ): String = buildRoutingConfig(
             config, activeTarget, availableTargets, ipv6Enabled, dnsServerAddress, ruleSetFiles, probeHosts,
-            directDnsAddress,
+            directDnsAddress, allowWindowsDirect,
         )
 
         fun build(
@@ -132,6 +141,7 @@ internal class SingboxPolicyTunConfig private constructor(
             availableTargets: List<DesktopPolicyTunOutboundTarget> = listOf(activeTarget),
             ipv6Enabled: Boolean = true,
             dnsServerAddress: String = RESOLVE_DNS_ADDRESS,
+            allowWindowsDirect: Boolean = false,
         ): String {
             require(isIpv4Literal(dnsServerAddress)) { "The policy DNS resolver must be an IPv4 address." }
             require(!activeTarget.isBridge || activeTarget.interfaceName != null) {
@@ -142,7 +152,7 @@ internal class SingboxPolicyTunConfig private constructor(
                 WINDOWS_PROCESS_SELECTOR_UNSUPPORTED
             }
             targets.forEach(::requirePolicyTargetUpstreams)
-            require(!isWindowsHost() || !usesDirect(policy)) {
+            require(!isWindowsHost() || allowWindowsDirect || !usesDirect(policy)) {
                 "Direct routing is unavailable on Windows while the full-tunnel kill switch is active. Remove Direct rules or use a tunnel action."
             }
             val tagsByEngineId = targets.associate { target ->
@@ -284,6 +294,7 @@ internal class SingboxPolicyTunConfig private constructor(
             availableTargets: List<DesktopPolicyTunOutboundTarget> = listOf(target),
             bypassLan: Boolean = false,
             ipv6Enabled: Boolean = true,
+            allowWindowsDirect: Boolean = false,
         ): SingboxPolicyTunConfig {
             require(sourceJson.toByteArray(Charsets.UTF_8).size <= MAX_CONFIG_BYTES) {
                 "sing-box policy TUN configuration exceeds the size limit."
@@ -447,7 +458,7 @@ internal class SingboxPolicyTunConfig private constructor(
             }
             val dns = root.optJSONObject("dns")
                 ?: throw IllegalArgumentException("sing-box policy TUN must contain DNS settings.")
-            require(!isWindowsHost() || !hasDirectDns(dns)) {
+            require(!isWindowsHost() || allowWindowsDirect || !hasDirectDns(dns)) {
                 "Direct DNS is unavailable on Windows while the full-tunnel kill switch is active."
             }
             require(dns.opt("reverse_mapping") == true) {
@@ -554,7 +565,8 @@ internal class SingboxPolicyTunConfig private constructor(
             require(protectedResolver) {
                 "Real-DNS resolution must use the active protected engine, never physical direct egress."
             }
-            require(!isWindowsHost() || "direct" !in usedTags) {
+            val requiresDirect = hasDirectRoute(route) || hasDirectDns(dns)
+            require(!isWindowsHost() || allowWindowsDirect || !requiresDirect) {
                 "Direct routing is unavailable on Windows while the full-tunnel kill switch is active. Remove Direct rules or use a tunnel action."
             }
             validateOutboundReferences(tags)
@@ -599,6 +611,7 @@ internal class SingboxPolicyTunConfig private constructor(
                 addressFamilies = PolicyAddressFamilies(effectiveIpv6Enabled, ipv6Enabled),
                 dnsServerAddress = dnsServerAddress,
                 requiresWindowsWarpHevAttachment = usesWarpBridge,
+                requiresWindowsDirect = requiresDirect,
                 sourceJson = sourceJson,
             )
         }
@@ -608,13 +621,21 @@ internal class SingboxPolicyTunConfig private constructor(
     }
 
     /** Replaces only the validated TUN ingress with a loopback-only authenticated SOCKS ingress. */
-    internal fun windowsHevSourceJson(port: Int, credentials: SocksCredentials): String {
+    internal fun windowsHevSourceJson(
+        port: Int,
+        credentials: SocksCredentials,
+        directEndpoint: WindowsDirectSocksEndpoint? = null,
+    ): String {
         require(!requiresWindowsWarpHevAttachment) { WINDOWS_WARP_HEV_ATTACHMENT_UNSUPPORTED }
         require(port in 1..65_535) { "The Windows HEV SOCKS port is invalid." }
         require(!containsWindowsProcessSelector(JSONObject(sourceJson).optJSONObject("route")?.optJSONArray("rules"))) {
             WINDOWS_PROCESS_SELECTOR_UNSUPPORTED
         }
         val root = JSONObject(sourceJson)
+        require(!requiresWindowsDirect || directEndpoint != null) {
+            "Windows Direct requires the protected service-owned endpoint."
+        }
+        if (directEndpoint != null) applyWindowsDirectEndpoint(root, directEndpoint)
         val inbound = JSONObject()
             .put("type", "socks")
             .put("tag", "ozero-policy-hev")
@@ -640,6 +661,7 @@ private fun buildRoutingConfig(
     ruleSetFiles: RoutingRuleSetFiles,
     probeHosts: List<String>,
     directDnsAddress: String,
+    allowWindowsDirect: Boolean,
 ): String {
     require(isIpv4Literal(dnsServerAddress) && isIpv4Literal(directDnsAddress)) {
         "The policy DNS resolver must be an IPv4 address."
@@ -674,7 +696,7 @@ private fun buildRoutingConfig(
         directDnsServerTag = SingboxPolicyTunConfig.DIRECT_DNS_TAG,
         resolveServerTag = realDnsTag,
         probeHosts = probeHosts,
-        directAllowed = !isWindowsHost(),
+        directAllowed = !isWindowsHost() || allowWindowsDirect,
     )
     val routeRules = withNumericByeDpiResolution(compiled.routeRules, tagsByEngineId["byedpi"], realDnsTag)
     val usedTags = compiledOutboundTags(routeRules) + compiled.finalTag
@@ -1002,6 +1024,41 @@ private fun targetTag(engineId: String): String {
 
 private fun isWindowsHost(): Boolean = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
 private fun isLinuxHost(): Boolean = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
+
+private fun applyWindowsDirectEndpoint(root: JSONObject, endpoint: WindowsDirectSocksEndpoint) {
+    val outbounds = root.getJSONArray("outbounds")
+    val matches = (0 until outbounds.length()).filter { outbounds.getJSONObject(it).opt("tag") == "direct" }
+    require(matches.size == 1) { "The direct policy outbound is invalid." }
+    val index = matches.single()
+    val original = outbounds.getJSONObject(index)
+    require(original.keySet() == setOf("type", "tag") && original.opt("type") == "direct") {
+        "The direct policy outbound is invalid."
+    }
+    outbounds.put(
+        index,
+        JSONObject().put("type", "socks").put("tag", "direct").put("server", "127.0.0.1")
+            .put("server_port", endpoint.port).put("version", "5")
+            .put("username", endpoint.credentials.username).put("password", endpoint.credentials.password),
+    )
+    val servers = root.getJSONObject("dns").getJSONArray("servers")
+    for (position in 0 until servers.length()) {
+        val server = servers.getJSONObject(position)
+        if (server.opt("tag") == SingboxPolicyTunConfig.DIRECT_DNS_TAG) {
+            require(!server.has("detour") && !server.has("bind_interface")) { "The direct DNS resolver is invalid." }
+            server.put("detour", "direct")
+        }
+    }
+}
+
+private fun hasDirectRoute(value: Any?, depth: Int = 0): Boolean = when {
+    depth >= 32 && (value is JSONObject || value is JSONArray) -> true
+    value is JSONObject -> value.keys().asSequence().any { key ->
+        (key in setOf("final", "outbound", "detour") && value.opt(key) == "direct") ||
+            hasDirectRoute(value.opt(key), depth + 1)
+    }
+    value is JSONArray -> (0 until value.length()).any { hasDirectRoute(value.opt(it), depth + 1) }
+    else -> false
+}
 
 private fun hasDirectDns(value: Any?, depth: Int = 0): Boolean = when {
     depth >= 32 && (value is JSONObject || value is JSONArray) -> true
