@@ -848,10 +848,9 @@ class WindowsNetworkBrokerClient internal constructor(
             poller.shutdown()
             lease.close()
             val publish = synchronized(stateLock) {
-                if (outcomeClaimed) false else {
-                    outcomeClaimed = true
-                    true
-                }
+                if (outcomeClaimed) return@synchronized false
+                outcomeClaimed = true
+                true
             }
             if (publish) exit.complete(0)
         }
