@@ -159,9 +159,9 @@ class EvidenceTests(unittest.TestCase):
 
     def test_default_path_uses_only_absolute_xdg_state(self):
         self.assertEqual(Path('/state/ozero/logs/desktop.log'),
-                         evidence.default_log({'XDG_STATE_HOME': '/state'}, '/home/test'))
-        self.assertEqual(Path('/home/test/.local/state/ozero/logs/desktop.log'),
-                         evidence.default_log({'XDG_STATE_HOME': 'relative'}, '/home/test'))
+                         evidence.default_log({'XDG_STATE_HOME': '/state'}, '/home/example'))
+        self.assertEqual(Path('/home/example/.local/state/ozero/logs/desktop.log'),
+                         evidence.default_log({'XDG_STATE_HOME': 'relative'}, '/home/example'))
 
     def test_rotation_and_cli_do_not_print_private_log_lines(self):
         with tempfile.TemporaryDirectory() as directory:
