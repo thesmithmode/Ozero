@@ -20,11 +20,17 @@
 #include "common/network/net_interface.h"
 
 #if defined(OZERO_FPTN_REQUIRE_OWNED_TUN) && !defined(OZERO_FPTN_OWNED_TUN_DEVICE)
-#error "The Linux desktop host must use the Ozero owned TUN device"
+#error "The desktop host must use the Ozero owned TUN device"
 #endif
 #include "fptn-protocol-lib/https/connection_config.h"
 #include "http/client.h"
 #include "vpn/vpn_manager.h"
+
+#ifdef _WIN32
+int fptn_host_windows_set_packet_channel(uint16_t port, const char* secret, size_t size) {
+  return fptn::common::network::ConfigurePacketChannel(port, secret, size) ? 1 : 0;
+}
+#endif
 
 namespace {
 using fptn::common::network::IPv4Address;

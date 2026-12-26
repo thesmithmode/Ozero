@@ -37,8 +37,8 @@ class FptnRuntimeStagingTest {
     }
 
     @Test
-    fun `Windows staging requires the client library and Wintun beside the host`() {
-        val files = listOf("fptn-desktop-host.exe", "fptn_desktop_host.dll", "wintun.dll")
+    fun `Windows staging requires the host and client library`() {
+        val files = listOf("fptn-desktop-host.exe", "fptn_desktop_host.dll")
         val workspace = Files.createDirectory(root.resolve("complete"))
         val executable = stage("Windows 11", "amd64", workspace, "windows-x86_64", files)
         assertEquals(workspace.resolve(files.first()), executable)

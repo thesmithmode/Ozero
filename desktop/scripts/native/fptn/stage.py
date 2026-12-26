@@ -604,6 +604,9 @@ def copy_overlay(source: Path) -> None:
         "fptn_host_api.h",
         "fptn_host_runner.cpp",
         "ozero_linux_owned_tun_device.h",
+        "ozero_windows_packet_tun_device.h",
+        "windows_packet_fixture.cpp",
+        "windows_packet_fixture_smoke.py",
     ):
         shutil.copy2(OVERLAY / name, host_dir / name)
 
@@ -1019,6 +1022,14 @@ def build(
             ],
             env=env,
         )
+
+        if target.startswith("windows"):
+            run(["cmake", "--build", str(cmake_build), "--config", "Release",
+                 "--target", "fptn-packet-fixture", "--parallel", "2"], env=env)
+            fixtures = list(cmake_build.rglob("fptn-packet-fixture.exe"))
+            if len(fixtures) != 1:
+                raise RuntimeError("Windows FPTN packet fixture build did not produce one executable")
+            run([sys.executable, str(OVERLAY / "windows_packet_fixture_smoke.py"), str(fixtures[0])], env=env)
 
         library_name = "fptn_desktop_host.dll" if target.startswith("windows") else "libfptn_desktop_host.so"
         matches = list(cmake_build.rglob(library_name))

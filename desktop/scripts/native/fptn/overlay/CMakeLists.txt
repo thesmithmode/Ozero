@@ -30,8 +30,7 @@ target_include_directories(
   PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
           ${CMAKE_CURRENT_SOURCE_DIR}/..
           ${CMAKE_CURRENT_SOURCE_DIR}/../vpn)
-# Only the Linux desktop host attaches to the helper-owned persistent TUN.
-# The upstream server/peer and the Windows device implementation stay unchanged.
+# Override only the desktop host. Upstream server and peer remain unchanged.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   set(OZERO_FPTN_TUN_INCLUDE "${CMAKE_CURRENT_BINARY_DIR}/ozero-owned-tun-overlay")
   file(MAKE_DIRECTORY "${OZERO_FPTN_TUN_INCLUDE}/common/network/tun")
@@ -41,6 +40,21 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     COPYONLY)
   target_include_directories(fptn-desktop-host BEFORE PRIVATE "${OZERO_FPTN_TUN_INCLUDE}")
   target_compile_definitions(fptn-desktop-host PRIVATE OZERO_FPTN_REQUIRE_OWNED_TUN=1)
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+  set(OZERO_FPTN_TUN_INCLUDE "${CMAKE_CURRENT_BINARY_DIR}/ozero-owned-tun-overlay")
+  file(MAKE_DIRECTORY "${OZERO_FPTN_TUN_INCLUDE}/common/network/tun")
+  configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/ozero_windows_packet_tun_device.h"
+    "${OZERO_FPTN_TUN_INCLUDE}/common/network/tun/win_tun_device.h"
+    COPYONLY)
+  target_include_directories(fptn-desktop-host BEFORE PRIVATE "${OZERO_FPTN_TUN_INCLUDE}")
+  target_compile_definitions(fptn-desktop-host PRIVATE OZERO_FPTN_REQUIRE_OWNED_TUN=1)
+  target_link_libraries(fptn-desktop-host PRIVATE ws2_32)
+  # Built and run only by staging; this harness is never installed or packaged.
+  add_executable(fptn-packet-fixture EXCLUDE_FROM_ALL windows_packet_fixture.cpp)
+  target_link_libraries(fptn-packet-fixture PRIVATE OpenSSL::Crypto ws2_32)
+  set_target_properties(fptn-packet-fixture PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 endif()
 set_target_properties(
   fptn-desktop-host

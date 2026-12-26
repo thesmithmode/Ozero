@@ -18,6 +18,9 @@ import ru.ozero.desktop.vpn.routing.DesktopLanRoutePolicy
 import ru.ozero.desktop.vpn.routing.LinuxHelperLease
 import ru.ozero.desktop.vpn.routing.LinuxRouteConfigurator
 import ru.ozero.desktop.vpn.routing.RouteInputs
+import ru.ozero.desktop.vpn.windows.service.WindowsBrokerPacketSession
+import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
+import ru.ozero.desktop.vpn.windows.service.WindowsPacketTunnelKind
 import java.io.BufferedReader
 import java.io.IOException
 import java.nio.charset.StandardCharsets
@@ -466,8 +469,22 @@ class FptnDesktopConnection private constructor(
         var process: Process? = null
         var routeLease: AutoCloseable? = null
         var tunLease: AutoCloseable? = null
+        var windowsSession: WindowsBrokerPacketSession? = null
+        var windowsCleanup: WindowsFptnPacketCleanup? = null
         try {
-            if (!isWindows()) {
+            if (isWindows()) {
+                val session = try {
+                    WindowsNetworkBrokerClient.shared.startPacketSession(WindowsPacketTunnelKind.FPTN)
+                } catch (failure: RouteConfigurationException) {
+                    tunLease = failure.pendingCleanup
+                    pendingTunLease = tunLease
+                    throw failure
+                }
+                windowsSession = session
+                windowsCleanup = WindowsFptnPacketCleanup(session.lease)
+                tunLease = windowsCleanup
+                pendingTunLease = tunLease
+            } else {
                 tunLease = try {
                     LinuxRouteConfigurator().createFptnTunLease(policyGroupId)
                 } catch (failure: RouteConfigurationException) {
@@ -480,8 +497,10 @@ class FptnDesktopConnection private constructor(
             checkConnectCancellation()
             val child = launchRunnerProcessForTesting?.invoke(workspace) ?: launchRunnerProcess(workspace)
             process = child
+            val relay = windowsSession?.let { WindowsFptnPacketRelay.start(it.device, child) }
+            windowsCleanup?.relay = relay
             ru.ozero.desktop.settings.DesktopEngineOutputLogger("FPTN").drain(child.errorStream)
-            writeFptnStartupRequest(child, token, server, serverIpv4, sni)
+            writeFptnStartupRequest(child, token, server, serverIpv4, sni, relay)
             val output = child.inputStream.bufferedReader(StandardCharsets.UTF_8)
             val ready = if (automatic) readEvent(output, child, true) else readEvent(output, child)
             requireFptnReadyEvent(ready, ::errorForCode)
@@ -517,8 +536,10 @@ class FptnDesktopConnection private constructor(
                 tunLease ?: NO_ROUTE_LEASE,
                 workspace,
                 egressTarget,
+                relay?.failure,
             )
             check(child.isAlive) { "FPTN host runner exited during route activation" }
+            check(relay?.failure?.isDone != true) { "FPTN packet channel failed during startup" }
             routeLease = null
             pendingTunLease = null
             tunLease = null
@@ -590,6 +611,9 @@ class FptnDesktopConnection private constructor(
     }
 
     private fun watchUnexpectedExit(active: FptnRunnerSession) {
+        active.packetFailure?.whenComplete { _, _ ->
+            scheduleUnexpectedExitCleanup(active, "FPTN packet channel disconnected")
+        }
         active.process.onExit().whenComplete { exitedProcess, exitFailure ->
             val exitCode = if (exitFailure == null) runCatching { exitedProcess.exitValue() }.getOrNull() else null
             scheduleUnexpectedExitCleanup(
@@ -716,6 +740,7 @@ private fun writeFptnStartupRequest(
     server: FptnDesktopServer,
     serverIpv4: String,
     sni: String,
+    relay: WindowsFptnPacketRelay?,
 ) {
     val request = JSONObject()
         .put("version", 1)
@@ -727,6 +752,10 @@ private fun writeFptnStartupRequest(
         .put("password", token.password)
         .put("interfaceName", "ozero-fptn")
         .put("mtu", DEFAULT_MTU)
+    if (relay != null) {
+        request.put("packetPort", relay.port)
+        request.put("packetSecret", relay.secretHex())
+    }
     child.outputStream.write((request.toString() + "\n").toByteArray(StandardCharsets.UTF_8))
     child.outputStream.flush()
 }
@@ -955,7 +984,7 @@ private fun stageFptnRuntime(workspace: Path, resourceClass: Class<*>): Path {
     }
     val runnerName = if (windows) "fptn-desktop-host.exe" else "fptn-desktop-host"
     val libraryName = if (windows) "fptn_desktop_host.dll" else "libfptn_desktop_host.so"
-    val resources = listOf(runnerName, libraryName) + if (windows) listOf("wintun.dll") else emptyList()
+    val resources = listOf(runnerName, libraryName)
     resources.forEach { name ->
         val resource = "/native/fptn/$platform/$name"
         val bytes = resourceClass.getResourceAsStream(resource)?.use { it.readBytes() }
@@ -1021,6 +1050,7 @@ internal data class FptnRunnerSession(
     val tunLease: AutoCloseable,
     val workspace: Path,
     val egressTarget: DesktopFptnEgressTarget?,
+    val packetFailure: CompletableFuture<Throwable>? = null,
 ) {
     private var routeReleased = false
     private var tunReleased = false
@@ -1036,6 +1066,21 @@ internal data class FptnRunnerSession(
         if (!tunReleased) {
             tunLease.close()
             tunReleased = true
+        }
+    }
+}
+
+private class WindowsFptnPacketCleanup(private val lease: AutoCloseable) : AutoCloseable {
+    var relay: WindowsFptnPacketRelay? = null
+    private var leaseClosed = false
+
+    @Synchronized
+    override fun close() {
+        relay?.close()
+        relay = null
+        if (!leaseClosed) {
+            lease.close()
+            leaseClosed = true
         }
     }
 }
