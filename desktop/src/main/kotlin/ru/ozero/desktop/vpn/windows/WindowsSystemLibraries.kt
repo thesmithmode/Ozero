@@ -7,4 +7,5 @@ internal object WindowsSystemLibraries {
     val advapi32: NativeLibrary by lazy { NativeLibrary.getInstance("advapi32") }
     val rasapi32: NativeLibrary by lazy { NativeLibrary.getInstance("rasapi32") }
     val crypt32: NativeLibrary by lazy { NativeLibrary.getInstance("crypt32") }
+    val iphlpapi: NativeLibrary by lazy { NativeLibrary.getInstance("iphlpapi") }
 }

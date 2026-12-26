@@ -88,6 +88,12 @@ class WintunTunnel internal constructor(
         api.send(session, packet)
     }
 
+    /** OS index derived from this adapter handle, not from an independently resolved name. */
+    internal fun interfaceIndex(): Int = apiLock.read {
+        checkOpen()
+        api.interfaceIndex(adapter)
+    }
+
     override fun close() {
         apiLock.write {
             if (retryCleanup) {
@@ -511,6 +517,7 @@ internal interface WintunApi : AutoCloseable {
     fun openAdapter(name: String): Pointer?
     fun createAdapter(name: String, type: String): Pointer?
     fun startSession(adapter: Pointer, capacity: Long): Pointer?
+    fun interfaceIndex(adapter: Pointer): Int = throw UnsupportedOperationException("Wintun index unavailable")
     fun receive(session: Pointer): ByteArray?
     fun send(session: Pointer, bytes: ByteArray)
     fun awaitPacket(session: Pointer, timeoutMs: Int): Boolean
@@ -523,6 +530,10 @@ internal interface WintunApi : AutoCloseable {
 internal class JnaWintunApi(
     private val resolve: (String) -> Function,
     kernel: (String) -> Function,
+    private val convertLuidToIndex: (Pointer, Pointer) -> Int = { luid, index ->
+        WindowsSystemLibraries.iphlpapi.getFunction("ConvertInterfaceLuidToIndex", Function.ALT_CONVENTION)
+            .invokeInt(arrayOf(luid, index))
+    },
     private val releaseLibrary: () -> Unit,
 ) : WintunApi {
     private val closeAdapterFn = fn("WintunCloseAdapter")
@@ -535,6 +546,7 @@ internal class JnaWintunApi(
     private val startSessionFn = fn("WintunStartSession")
     private val openAdapterFn = fn("WintunOpenAdapter")
     private val createAdapterFn = fn("WintunCreateAdapter")
+    private val getAdapterLuidFn = fn("WintunGetAdapterLUID")
     private val getLastErrorFn = kernel("GetLastError")
     private val waitForSingleObjectFn = kernel("WaitForSingleObject")
 
@@ -545,6 +557,19 @@ internal class JnaWintunApi(
 
     override fun startSession(adapter: Pointer, capacity: Long): Pointer? =
         startSessionFn.invokePointer(arrayOf(adapter, capacity.toInt()))
+
+    override fun interfaceIndex(adapter: Pointer): Int = Memory(8).use { luid ->
+        Memory(4).use { index ->
+            luid.clear()
+            index.clear()
+            getAdapterLuidFn.invokeVoid(arrayOf(adapter, luid))
+            val status = convertLuidToIndex(luid, index)
+            if (status != 0 || index.getInt(0) <= 0) {
+                throw WintunException("Could not resolve the service-owned Wintun interface index", status)
+            }
+            index.getInt(0)
+        }
+    }
 
     override fun receive(session: Pointer): ByteArray? = Memory(Int.SIZE_BYTES.toLong()).use { size ->
         size.clear()
