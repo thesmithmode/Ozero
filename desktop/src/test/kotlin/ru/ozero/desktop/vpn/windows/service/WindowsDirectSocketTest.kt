@@ -21,8 +21,12 @@ class WindowsDirectSocketTest {
         assertEquals(42, socket.flow.interfaceIndex)
         assertEquals(50_000, socket.flow.localPort)
         val permit = object : WindowsDirectPermit {
-            override fun install(socket: WindowsDirectBoundSocket) { api.events += "permit" }
-            override fun close() { api.events += "permit-close" }
+            override fun install(socket: WindowsDirectBoundSocket) {
+                api.events += "permit"
+            }
+            override fun close() {
+                api.events += "permit-close"
+            }
         }
         val lease = WindowsDirectFlowLease.start(socket, permit)
         lease.close()
@@ -60,7 +64,10 @@ class WindowsDirectSocketTest {
 
     @Test
     fun `failed socket cleanup is retained and retried after unsuccessful bind`() {
-        val api = FakeWinsock().apply { bindFailure = true; closeFailure = true }
+        val api = FakeWinsock().apply {
+            bindFailure = true
+            closeFailure = true
+        }
         val failure = assertThrows(WindowsDirectFlowStartFailure::class.java) {
             WindowsDirectSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8", 443) {}
         }
@@ -144,10 +151,19 @@ class WindowsDirectSocketTest {
         val selectEntered = CountDownLatch(1)
         private val selectReleased = CountDownLatch(1)
         private val socket = Pointer.createConstant(1234)
-        override fun WSAStartup(version: Int, data: Pointer): Int { events += "startup"; return 0 }
-        override fun WSACleanup(): Int { events += "cleanup"; return 0 }
+        override fun WSAStartup(version: Int, data: Pointer): Int {
+            events += "startup"
+            return 0
+        }
+        override fun WSACleanup(): Int {
+            events += "cleanup"
+            return 0
+        }
         override fun WSAGetLastError(): Int = if (pendingConnect) 10035 else 10022
-        override fun socket(family: Int, type: Int, protocol: Int): Pointer { events += "socket"; return socket }
+        override fun socket(family: Int, type: Int, protocol: Int): Pointer {
+            events += "socket"
+            return socket
+        }
         override fun setsockopt(socket: Pointer, level: Int, option: Int, value: Pointer, length: Int): Int {
             if (level == 0) {
                 events += "interface"

@@ -127,8 +127,12 @@ class WindowsFptnPacketRelayTest {
         val written = LinkedBlockingQueue<ByteArray>()
         var closed = false
         override fun readPacket(): ByteArray? = pending.poll()
-        override fun writePacket(packet: ByteArray) { written.put(packet) }
-        override fun close() { closed = true }
+        override fun writePacket(packet: ByteArray) {
+            written.put(packet)
+        }
+        override fun close() {
+            closed = true
+        }
     }
 
     private fun ipv4(size: Int) = ByteArray(size).apply {

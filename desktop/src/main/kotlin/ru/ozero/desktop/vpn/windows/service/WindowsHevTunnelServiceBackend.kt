@@ -45,7 +45,9 @@ internal class WindowsHevTunnelServiceBackend(
         leaseId: java.util.UUID,
         onStage: (WindowsPacketStartupStage) -> Unit = {},
     ): WindowsStagedWintun {
-        fun report(stage: WindowsPacketStartupStage) { runCatching { onStage(stage) } }
+        fun report(stage: WindowsPacketStartupStage) {
+            runCatching { onStage(stage) }
+        }
         check(isWindowsHost()) { "Windows packet tunnel backend is available only on Windows" }
         val runtime = runtimeProvider()
         require(runtime.platform == HevRuntimePlatform.WINDOWS_X86_64) { "Unsupported Wintun runtime" }

@@ -13,12 +13,15 @@ class WindowsDirectFlowLeaseTest {
         val events = mutableListOf<String>()
         val socket = Socket(events)
         var fail = true
-        val lease = WindowsDirectFlowLease.start(socket, Permit(
-            close = {
-                events += "permit-close"
-                if (fail) throw IOException("filter busy")
-            },
-        ))
+        val lease = WindowsDirectFlowLease.start(
+            socket,
+            Permit(
+                close = {
+                    events += "permit-close"
+                    if (fail) throw IOException("filter busy")
+                },
+            ),
+        )
         assertThrows(IOException::class.java) { lease.close() }
         assertEquals(listOf("connect", "shutdown", "permit-close"), events)
         fail = false
@@ -34,13 +37,16 @@ class WindowsDirectFlowLeaseTest {
         val cause = IOException("install failed")
         var permitBusy = true
         val failure = assertThrows(WindowsDirectFlowStartFailure::class.java) {
-            WindowsDirectFlowLease.start(socket, Permit(
-                install = { throw cause },
-                close = {
-                    events += "permit-close"
-                    if (permitBusy) throw IOException("filter busy")
-                },
-            ))
+            WindowsDirectFlowLease.start(
+                socket,
+                Permit(
+                    install = { throw cause },
+                    close = {
+                        events += "permit-close"
+                        if (permitBusy) throw IOException("filter busy")
+                    },
+                ),
+            )
         }
         assertSame(cause, failure.cause)
         assertEquals(listOf("shutdown", "permit-close"), events)
@@ -54,9 +60,12 @@ class WindowsDirectFlowLeaseTest {
         val events = mutableListOf<String>()
         val failure = IOException("connect failed")
         val socket = Socket(events).apply { connectFailure = failure }
-        assertSame(failure, assertThrows(IOException::class.java) {
-            WindowsDirectFlowLease.start(socket, Permit(close = { events += "permit-close" }))
-        })
+        assertSame(
+            failure,
+            assertThrows(IOException::class.java) {
+                WindowsDirectFlowLease.start(socket, Permit(close = { events += "permit-close" }))
+            },
+        )
         assertEquals(listOf("connect", "shutdown", "permit-close", "socket-close"), events)
     }
 
@@ -82,7 +91,9 @@ class WindowsDirectFlowLeaseTest {
             events += "shutdown"
             shutdownFailure?.let { throw it }
         }
-        override fun close() { events += "socket-close" }
+        override fun close() {
+            events += "socket-close"
+        }
     }
 
     private class Permit(

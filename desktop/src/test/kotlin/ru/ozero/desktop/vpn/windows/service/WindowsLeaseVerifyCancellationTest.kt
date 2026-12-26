@@ -44,7 +44,11 @@ class WindowsLeaseVerifyCancellationTest {
             stops++
             return true
         }
-        override fun cancelPendingIo() { cancelled.countDown() }
-        override fun close() { closes++ }
+        override fun cancelPendingIo() {
+            cancelled.countDown()
+        }
+        override fun close() {
+            closes++
+        }
     }
 }

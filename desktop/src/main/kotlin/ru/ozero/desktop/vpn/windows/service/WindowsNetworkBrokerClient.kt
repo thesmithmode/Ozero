@@ -204,9 +204,9 @@ class WindowsNetworkBrokerClient internal constructor(
 
     @Synchronized
     private fun reserveNetworkConnection(allowPacket: Boolean = true): WindowsBrokerPipe? {
-        if (packetStarting || networkStarting || packetRetiring || activeLease != null ||
-            (!allowPacket && activePacket != null)
-        ) {
+        val startupBusy = packetStarting || networkStarting || packetRetiring
+        val leaseBusy = activeLease != null || (!allowPacket && activePacket != null)
+        if (startupBusy || leaseBusy) {
             throw RouteConfigurationException("Windows network service is already in use")
         }
         networkStarting = true
@@ -270,22 +270,6 @@ class WindowsNetworkBrokerClient internal constructor(
         }
     }
 
-    private fun rollbackPacketAfterNetworkFailure(
-        packet: WindowsBrokerPacketLease?,
-        failure: Throwable,
-    ): AutoCloseable? {
-        packet ?: return null
-        repeat(2) {
-            try {
-                packet.close()
-                return null
-            } catch (cleanupFailure: Throwable) {
-                failure.addSuppressed(cleanupFailure)
-            }
-        }
-        return packet
-    }
-
     internal fun startPacketSession(
         kind: WindowsPacketTunnelKind,
         onStage: (String) -> Unit = {},
@@ -311,7 +295,9 @@ class WindowsNetworkBrokerClient internal constructor(
         onStage: (String) -> Unit,
         openData: (UUID) -> WindowsPacketClientChannel,
     ): WindowsBrokerPacketSession {
-        fun report(stage: String) { runCatching { onStage(stage) } }
+        fun report(stage: String) {
+            runCatching { onStage(stage) }
+        }
         val id = UUID.randomUUID()
         report("control-open-started")
         val shared = WindowsSharedBrokerPipe(pipeFactory {})
@@ -603,13 +589,9 @@ class WindowsNetworkBrokerClient internal constructor(
             val result = CompletableFuture<String>()
             try {
                 Thread({
-                    try {
-                        result.complete(verifyOnPipe(pipe, kind, expectedInterfaceName))
-                    } catch (failure: Throwable) {
-                        result.completeExceptionally(failure)
-                    } finally {
-                        verificationInFlight.set(false)
-                    }
+                    val outcome = runCatching { verifyOnPipe(pipe, kind, expectedInterfaceName) }
+                    verificationInFlight.set(false)
+                    outcome.fold(result::complete, result::completeExceptionally)
                 }, "ozero-windows-lease-verifier").apply { isDaemon = true }.start()
             } catch (failure: Throwable) {
                 verificationInFlight.set(false)
@@ -1262,6 +1244,22 @@ private fun retireFailedPipe(connection: WindowsBrokerPipe, failure: Throwable) 
 
 private fun retainedPacketStartCleanup(failure: Throwable): AutoCloseable? =
     (failure as? WindowsPacketStartFailure)?.retained
+
+private fun rollbackPacketAfterNetworkFailure(
+    packet: WindowsBrokerPacketLease?,
+    failure: Throwable,
+): AutoCloseable? {
+    packet ?: return null
+    repeat(2) {
+        try {
+            packet.close()
+            return null
+        } catch (cleanupFailure: Throwable) {
+            failure.addSuppressed(cleanupFailure)
+        }
+    }
+    return packet
+}
 
 private fun failPacketOpen(failure: Throwable, cleanup: AutoCloseable, cause: Throwable): Nothing {
     try {
