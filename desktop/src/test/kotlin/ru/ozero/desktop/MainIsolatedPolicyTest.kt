@@ -56,6 +56,10 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
     @ParameterizedTest
     @ValueSource(strings = ["retrieved", "unavailable", "cancelled", "superseded"])
     fun metadataAvailabilityDoesNotChangeVerifiedPolicyOwnership(expected: String) {
+        if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+            linuxPolicyProbeDoesNotStartAnUnboundMetadataLookup(expected)
+            return
+        }
         saveLocalFptnToken()
         val traffic = DesktopTrafficStatsStore()
         val events = CopyOnWriteArrayList<String>()
@@ -142,6 +146,77 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         assertEquals(1, events.count { it == "egress:tun" })
         assertEquals(1, events.count { it == "routes:close" })
         assertTrue(events.indexOf("routes:close") < events.indexOf("egress:tun"))
+    }
+
+    private fun linuxPolicyProbeDoesNotStartAnUnboundMetadataLookup(expected: String) {
+        saveLocalFptnToken()
+        DesktopPreferencesStore().save(DesktopUserPreferences(engineAutoPriority = listOf("FPTN")))
+        val events = CopyOnWriteArrayList<String>()
+        val policy = desktopPolicyTestStore()
+        val runtime = DesktopPolicyRuntime(policy) { desktopPolicyRuntimeFakeRunner(home.resolve("policy"), events) }
+        val fixture = DesktopAppTestFixture(home, policy, policyRuntime = runtime, fptnConnection = offlineFptn(events))
+        val requests = AtomicInteger()
+        val probes = AtomicInteger()
+        val finished = AtomicBoolean(false)
+        val answer = CompletableDeferred<LinuxPolicyProbeResult>()
+        val probe = DesktopPolicyProbe {
+            probes.incrementAndGet()
+            try {
+                answer.await()
+            } finally {
+                finished.set(true)
+            }
+        }
+        fixture.use {
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                lateinit var data: CompositionData
+                setContent {
+                    data = currentComposer.compositionData
+                    fixture.Content(policyProbe = probe)
+                }
+                settle()
+                runOnIdle {
+                    val provider = data.rememberedAppState().desktopIpInfoProvider
+                    val field = DesktopIpInfoProvider::class.java.getDeclaredField("client")
+                    field.isAccessible = true
+                    field.set(provider, OkHttpClient.Builder().addInterceptor {
+                        requests.incrementAndGet()
+                        throw java.io.IOException("Unbound metadata lookup is forbidden")
+                    }.build())
+                }
+                click(onNodeWithContentDescription("Подключить VPN"))
+                awaitState { probes.get() == 1 }
+                assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+                val info = DesktopIpInfo("192.0.2.2", "Test", "DE", null)
+                when (expected) {
+                    "retrieved" -> answer.complete(LinuxPolicyProbeResult.Verified(info))
+                    "unavailable" -> answer.complete(LinuxPolicyProbeResult.Unavailable("Нет DNS proof"))
+                    "superseded" -> {
+                        runtime.networkChanged()
+                        answer.complete(LinuxPolicyProbeResult.Verified(info))
+                    }
+                    "cancelled" -> click(onNodeWithContentDescription("Отменить подключение"))
+                }
+                if (expected != "cancelled") {
+                    awaitState { runtime.currentPolicySession?.probeResult != null }
+                    val wanted = if (expected == "retrieved") {
+                        DesktopVpnController.State.VERIFIED
+                    } else {
+                        DesktopVpnController.State.ACTIVE_UNVERIFIED
+                    }
+                    assertEquals(wanted, runtime.snapshot().state)
+                    awaitMessage(if (expected == "retrieved") "192.0.2.2" else "Доступ в интернет не подтверждён")
+                    click(onNodeWithContentDescription("Отключить VPN"))
+                }
+                awaitState { runtime.snapshot().state == DesktopVpnController.State.STOPPED && finished.get() }
+                assertEquals(0, requests.get())
+                assertNull(runtime.currentPolicySession)
+            }
+        }
+        assertEquals(1, events.count { it == "process:stop" })
+        assertEquals(1, events.count { it == "routes:close" })
+        assertEquals(1, events.count { it == "egress:tun" })
     }
 
     private fun offlineFptn(events: MutableList<String>): FptnDesktopConnection {
