@@ -321,11 +321,21 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertLess(running, loop.index("leases.retryDisconnectedOwnerCleanup()"))
         self.assertLess(loop.index("leases.retryDisconnectedOwnerCleanup()"), loop.index("acceptClient()"))
         lease = (SERVICE_SOURCE / "WindowsNetworkLeaseService.kt").read_text(encoding="utf-8")
-        steps = lease[lease.index("recoverHevProcesses: () -> Unit"):lease.index("fun stopForServiceShutdown")]
+        steps = lease[lease.index("recoverHevProcesses: () -> Unit"):lease.index("internal fun stopNetworkLease")]
         self.assertLess(steps.index("recoverHevProcesses()"), steps.index("recoverWarpTunnel()"))
         self.assertLess(steps.index("recoverWarpTunnel()"), steps.index("recoverNetworkState()"))
         self.assertLess(steps.index("recoverNetworkState()"), steps.index("clearRecovered()"))
         self.assertIn("releaseOwner = leases::releaseAfterPipeDisconnect", serve_method)
+        release = lease[lease.index("override fun releaseAfterPipeDisconnect"):lease.index("fun retryDisconnectedOwnerCleanup")]
+        self.assertLess(release.index("markDisconnected(caller)"), release.index("stopNetworkLease()"))
+        self.assertLess(release.index("stopNetworkLease()"), release.index("retryDisconnected()"))
+        self.assertIn("lease.owner == caller", release)
+        self.assertIn("current == null", release)
+        shutdown = lease[
+            lease.index("internal fun WindowsNetworkLeaseService.stopForServiceShutdown"):
+            lease.index("internal fun WindowsNetworkLeaseService.recoverBeforeAcceptingClients")
+        ]
+        self.assertLess(shutdown.index("stopNetworkLease()"), shutdown.index("packetRegistry?.shutdown()"))
 
     def test_installer_and_updater_enable_scm_restart_for_process_failures(self):
         installer = INSTALLER.read_text(encoding="utf-8")
