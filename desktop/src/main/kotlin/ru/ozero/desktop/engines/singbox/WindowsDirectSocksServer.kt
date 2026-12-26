@@ -72,10 +72,10 @@ internal class WindowsDirectSocksServer(
     )
 
     private val lock = Any()
-    private val resources = ConcurrentHashMap.newKeySet<AutoCloseable>()
+    private val resources = mutableSetOf<AutoCloseable>()
     private val closings = mutableMapOf<AutoCloseable, CompletableFuture<Boolean>>()
     private val closeSlots = Semaphore(MAX_CLOSE_WORKERS)
-    private val threads = ConcurrentHashMap.newKeySet<Thread>()
+    private val threads = mutableSetOf<Thread>()
     private var cleanupFailed = false
     private val clients = Semaphore(MAX_CLIENTS)
     private val udpFlows = Semaphore(MAX_UDP_FLOWS)
@@ -503,7 +503,7 @@ internal class WindowsDirectSocksServer(
             try {
                 action()
             } finally {
-                threads.remove(Thread.currentThread())
+                synchronized(lock) { threads.remove(Thread.currentThread()) }
             }
         }, name).apply {
             isDaemon = true
@@ -528,7 +528,9 @@ internal class WindowsDirectSocksServer(
         var failed = false
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(closeTimeoutMillis)
         val remaining = { (deadline - System.nanoTime()).coerceAtLeast(0) }
-        val snapshot = resources.sortedBy {
+        // Snapshot membership under the same lock as registration and retirement.
+        // Never hold it during close, join or a blocking wait for a late flow.
+        val snapshot = synchronized(lock) { resources.toList() }.sortedBy {
             when (it) {
                 is ServerSocket, is Socket, is DatagramSocket -> 0
                 else -> 1
@@ -541,14 +543,15 @@ internal class WindowsDirectSocksServer(
                 if (result == null || nanos == 0L || !result.get(nanos, TimeUnit.NANOSECONDS)) failed = true
             }
             if (!workers.awaitTermination(remaining(), TimeUnit.NANOSECONDS)) failed = true
-            for (thread in threads.toList()) {
+            for (thread in synchronized(lock) { threads.toList() }) {
                 if (thread == Thread.currentThread()) continue
                 val nanos = remaining()
                 if (nanos > 0) thread.join(TimeUnit.NANOSECONDS.toMillis(nanos).coerceAtLeast(1))
                 if (thread.isAlive) failed = true
             }
             // A worker may have registered a late flow after the initial snapshot.
-            for (result in resources.toList().map(::requestClose)) {
+            val late = synchronized(lock) { resources.toList() }
+            for (result in late.map(::requestClose)) {
                 val nanos = remaining()
                 if (result == null || nanos == 0L || !result.get(nanos, TimeUnit.NANOSECONDS)) failed = true
             }

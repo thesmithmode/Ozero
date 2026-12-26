@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.RepeatedTest
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.windows.service.WindowsDirectClientFlow
@@ -302,7 +303,7 @@ class WindowsDirectSocksServerTest {
         }
     }
 
-    @Test
+    @RepeatedTest(5)
     fun `close awaits a flow that returns while shutdown is in progress`() {
         val entered = CountDownLatch(1)
         val cancelled = CountDownLatch(1)
