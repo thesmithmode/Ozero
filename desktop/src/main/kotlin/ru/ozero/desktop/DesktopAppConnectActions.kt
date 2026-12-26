@@ -475,7 +475,12 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                                     markPolicyRuntime = { policyRuntime.markVerified(session, result) },
                                     markWarp = warpConnection::markVerified,
                                     markFptn = fptnConnection::markVerified,
-                                    markByeDpi = byeDpiRuntime::markVerified,
+                                    markByeDpi = {
+                                        desktopAcceptByeDpiSession(
+                                            linuxRouteHandover, expectedPolicyEngineId, byeDpiRuntime.selectedEngineId,
+                                            byeDpiRuntime.state, byeDpiRuntime::markVerified,
+                                        )
+                                    },
                                     markUrNetwork = urNetworkConnection::markVerified,
                                 )
                             }
@@ -505,6 +510,8 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                                         is LinuxPolicyProbeResult.Unavailable -> result.message
                                         else -> if (engineId == DesktopEngineOption.WARP.name) {
                                             "WARP подключён; доступ в интернет пока не проверен."
+                                        } else if (engineId == DesktopEngineOption.BYEDPI.name && systemVpn) {
+                                            "ByeDPI подключён; доступ в интернет пока не проверен."
                                         } else {
                                             "Локальный режим ByeDPI без внешнего VPN."
                                         }

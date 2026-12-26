@@ -15,6 +15,7 @@ import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession
 import ru.ozero.desktop.engines.singbox.REALITY_VERIFICATION_FAILURE
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopInternetVerifier
+import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.core.LinuxPolicyTunReadiness
 
@@ -50,6 +51,19 @@ private suspend fun DesktopPolicyRuntime.probeSession(
         throw CancellationException("Policy session changed before verification")
     }
     task.await()
+}
+
+/** A live HEV session may start, but its process readiness is not internet evidence. */
+internal fun desktopAcceptByeDpiSession(
+    linux: Boolean,
+    policyEngineId: String?,
+    engineId: String?,
+    state: DesktopVpnController.State,
+    markVerified: () -> Boolean,
+): Boolean = if (linux && policyEngineId == null) {
+    engineId == "byedpi" && state == DesktopVpnController.State.ACTIVE_UNVERIFIED
+} else {
+    markVerified()
 }
 
 private fun PolicySession?.rejectedRealityWithoutTraffic(result: LinuxPolicyProbeResult?): Boolean {
