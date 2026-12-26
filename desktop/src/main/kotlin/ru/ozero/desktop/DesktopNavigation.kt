@@ -81,7 +81,7 @@ internal enum class SettingsDestination(val title: String, val titleKey: String?
     Fptn("FPTN", "fptn_settings_title"),
     GfVpn("gfVPN"),
 
-    Masque("WARP 2 (MASQUE)", "masque_title"),
+    Masque("WARP (MASQUE)", "masque_title"),
     Opera("Opera Proxy"),
     Urnetwork("URnetwork", "urnetwork_settings_title"),
     Warp("WARP"),

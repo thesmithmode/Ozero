@@ -51,7 +51,7 @@ internal data class DesktopEngineReadiness(
         if (!isSupported(engineId) || isAvailable(engineId)) return null
         return when (engineId) {
             DesktopEngineOption.SINGBOX.name -> "Импортируйте или выберите профиль Sing-box в его настройках."
-            DesktopEngineOption.MASQUE.name -> "Добавьте профиль WARP 2 (MASQUE) в настройках движка."
+            DesktopEngineOption.MASQUE.name -> "Добавьте профиль WARP (MASQUE): Настройки → WARP → транспорт MASQUE."
             DesktopEngineOption.FPTN.name -> "Импортируйте токен FPTN и выберите сервер в настройках движка."
             DesktopEngineOption.GFVPN.name -> "Добавьте ссылку на сервер или подписку в настройках gfVPN."
             else -> null

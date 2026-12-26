@@ -10,7 +10,7 @@ class DesktopEngineReadinessTest {
         val readiness = DesktopEngineReadiness(byeDpiUnavailableReason = "  ")
         val fallback = "Нет доступного протокола: включите или настройте хотя бы один движок " +
             "в настройках."
-        val masque = "Добавьте профиль WARP 2 (MASQUE) в настройках движка."
+        val masque = "Добавьте профиль WARP (MASQUE): Настройки → WARP → транспорт MASQUE."
         val fptn = "Импортируйте токен FPTN и выберите сервер в настройках движка."
         assertEquals(fallback, readiness.unavailableReason(listOf("WARP", "BYEDPI", "unknown"), " "))
         assertEquals(masque, readiness.unavailableReason(listOf("BYEDPI", "MASQUE", "FPTN"), ""))
@@ -103,7 +103,7 @@ class DesktopEngineReadinessTest {
     fun `setup guidance is only shown for supported engines missing configuration`() {
         val expected = mapOf(
             DesktopEngineOption.SINGBOX.name to "Импортируйте или выберите профиль Sing-box в его настройках.",
-            DesktopEngineOption.MASQUE.name to "Добавьте профиль WARP 2 (MASQUE) в настройках движка.",
+            DesktopEngineOption.MASQUE.name to "Добавьте профиль WARP (MASQUE): Настройки → WARP → транспорт MASQUE.",
             DesktopEngineOption.FPTN.name to "Импортируйте токен FPTN и выберите сервер в настройках движка.",
         )
         val unconfigured = DesktopEngineReadiness()

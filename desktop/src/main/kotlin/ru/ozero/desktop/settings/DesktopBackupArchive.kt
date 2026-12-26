@@ -36,7 +36,7 @@ import javax.crypto.spec.SecretKeySpec
 
 internal enum class BackupCategory(val label: String) {
     CORE("Настройки, WARP, FPTN, sing-box и подписки"),
-    MASQUE("Профиль и транспорт WARP 2"),
+    MASQUE("Профиль и транспорт WARP (MASQUE)"),
     BYEDPI("Параметры и списки ByeDPI"),
     GFVPN("gfVPN v2: серверы, подписки и ключ API");
 

@@ -34,7 +34,7 @@ internal class DesktopBackupRestoreBoundaryTest : MainOrchestrationFixture() {
             )
             assertEquals(
                 "Восстановлено: Настройки, WARP, FPTN и sing-box. Нет в файле: " +
-                    "Профиль и транспорт WARP 2, Параметры и списки ByeDPI.",
+                    "Профиль и транспорт WARP (MASQUE), Параметры и списки ByeDPI.",
                 restored.message(BackupCategory.standard),
             )
         }

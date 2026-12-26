@@ -7,6 +7,6 @@ enum class EngineId(val displayName: String, val isStub: Boolean) {
     SINGBOX(displayName = "Sing-box", isStub = false),
     FPTN(displayName = "FPTN", isStub = false),
     OPERA(displayName = "Opera Proxy", isStub = false),
-    MASQUE(displayName = "WARP 2 (MASQUE)", isStub = false),
+    MASQUE(displayName = "WARP (MASQUE)", isStub = false),
     GFVPN(displayName = "gfVPN", isStub = false),
 }

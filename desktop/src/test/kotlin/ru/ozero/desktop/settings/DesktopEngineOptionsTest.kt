@@ -17,7 +17,7 @@ class DesktopEngineOptionsTest {
         assertEquals(
             listOf(
                 "ByeDPI", "URnetwork", "WARP", "Sing-box",
-                "FPTN", "Opera Proxy", "WARP 2 (MASQUE)", "gfVPN",
+                "FPTN", "Opera Proxy", "WARP (MASQUE)", "gfVPN",
             ),
             DesktopEngineOption.entries.map { it.displayName },
         )

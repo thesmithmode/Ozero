@@ -73,7 +73,7 @@ internal class DesktopGfVpnBackupTest : MainOrchestrationFixture() {
             val missing = state.restoreDesktopBackup(absent, more, onboardingImport = false).message(more)
             assertEquals(
                 "В файле нет сохранённых настроек gfVPN; текущие настройки gfVPN не изменены. " +
-                    "Нет в файле: Профиль и транспорт WARP 2.",
+                    "Нет в файле: Профиль и транспорт WARP (MASQUE).",
                 missing,
             )
             assertEquals(

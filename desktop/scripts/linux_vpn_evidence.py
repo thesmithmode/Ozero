@@ -12,7 +12,7 @@ import sys
 ENGINES = ('BYEDPI', 'WARP', 'FPTN', 'URNETWORK', 'SINGBOX', 'OPERA', 'MASQUE', 'GFVPN')
 POLICIES = {engine: engine.lower() for engine in ENGINES}
 LABELS = dict(zip(ENGINES, ('ByeDPI', 'WARP', 'FPTN', 'URnetwork', 'Sing-box',
-                            'Opera Proxy', 'WARP 2 (MASQUE)', 'gfVPN')))
+                            'Opera Proxy', 'WARP (MASQUE)', 'gfVPN')))
 VALID_POLICIES = set(POLICIES.values()) | {'none', 'byedpi-singbox'}
 STATUSES = {
     'karing': {'confirmed', 'unconfirmed'},
