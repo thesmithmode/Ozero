@@ -15,6 +15,7 @@ import javax.net.ssl.SSLContext
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertArrayEquals
@@ -125,7 +126,7 @@ class BundledSingboxRealityLifecycleTest {
     }
 
     private fun verifyTraffic(port: Int, http: MockWebServer, dns: LoopbackDnsResponder) {
-        http.enqueue(MockResponse().setBody("routed-reality"))
+        http.enqueue(MockResponse().setBody("routed-reality").setSocketPolicy(SocketPolicy.DISCONNECT_AT_END))
         val response = throughSocks(port, 80) { socket ->
             val request = "GET /reality HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n"
             socket.getOutputStream().write(request.toByteArray())
