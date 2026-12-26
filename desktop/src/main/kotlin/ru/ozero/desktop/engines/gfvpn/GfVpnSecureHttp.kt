@@ -50,7 +50,7 @@ internal class GfVpnSecureHttp(
         .followSslRedirects(false)
         .apply {
             if (socketFactory != null) {
-                socketFactory(socketFactory)
+                this.socketFactory(socketFactory)
             }
         }
         .build()
