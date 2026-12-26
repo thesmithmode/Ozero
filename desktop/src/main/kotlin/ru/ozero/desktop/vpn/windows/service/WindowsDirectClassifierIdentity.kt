@@ -14,7 +14,7 @@ internal class WindowsDirectClassifierIdentity(
     private val isPinnedImage: (Path) -> Boolean = WindowsDirectClassifierImage::isPinned,
     private val ownsPair: (Int, Long, Int, Long) -> Boolean = WindowsPolicySocksSocketOwnership::isOwnedPair,
     private val ownsUdp: (Int, Long) -> Boolean = WindowsPolicySocksSocketOwnership::ownsUdpPort,
-    private val isAlive: (Long) -> Boolean = { ProcessHandle.of(it).map(ProcessHandle::isAlive).orElse(false) },
+    private val hold: (WindowsPipeCaller, Long, Instant) -> WindowsDirectProcessGuard = WindowsDirectOwnedProcess::open,
 ) {
     fun register(caller: WindowsPipeCaller, childPid: Long, expectedExecutable: Path): Ticket {
         caller.requireInteractiveLocal()
@@ -24,33 +24,55 @@ internal class WindowsDirectClassifierIdentity(
         require(facts.executable == expectedExecutable.toAbsolutePath().normalize()) {
             "Classifier process is outside its protected runtime"
         }
-        require(isPinnedImage(facts.executable)) { "Classifier process image is not the pinned runtime" }
-        require(inspect(childPid) == facts) { "Classifier process identity changed" }
-        return Ticket(caller, childPid, facts)
+        val process = hold(caller, childPid, facts.started)
+        try {
+            require(isPinnedImage(facts.executable)) { "Classifier process image is not the pinned runtime" }
+            require(inspect(childPid) == facts && !process.hasExited()) { "Classifier process identity changed" }
+            return Ticket(caller, childPid, facts, process)
+        } catch (failure: Throwable) {
+            try {
+                process.close()
+            } catch (closeFailure: Throwable) {
+                failure.addSuppressed(closeFailure)
+                throw WindowsDirectProcessCleanupFailure(process, failure)
+            }
+            throw failure
+        }
     }
 
     inner class Ticket internal constructor(
         private val owner: WindowsPipeCaller,
         private val childPid: Long,
         private val facts: WindowsDirectProcessFacts,
+        private val process: WindowsDirectProcessGuard,
     ) {
+        private var closed = false
+
+        @Synchronized
         fun authorize(caller: WindowsPipeCaller, uiPort: Int, childPort: Int): Boolean {
+            if (closed || process.hasExited()) return false
             if (caller != owner || uiPort !in 1..65_535 || childPort !in 1..65_535) return false
             if (inspect(childPid) != facts) return false
             if (!ownsPair(uiPort, owner.processId.toLong(), childPort, childPid)) return false
-            return inspect(childPid) == facts
+            return inspect(childPid) == facts && !process.hasExited()
         }
 
+        @Synchronized
         fun authorizeDatagram(caller: WindowsPipeCaller, uiPort: Int, childPort: Int, udpPort: Int): Boolean {
             if (!authorize(caller, uiPort, childPort) || udpPort !in 1..65_535) return false
             if (!ownsUdp(udpPort, childPid)) return false
             return inspect(childPid) == facts && authorize(caller, uiPort, childPort)
         }
 
-        fun hasStopped(): Boolean {
-            if (!isAlive(childPid)) return true
-            val observed = inspect(childPid) ?: return false
-            return observed.started != facts.started
+        @Synchronized
+        fun close(terminateOwned: Boolean) {
+            if (closed) return
+            if (!process.hasExited()) {
+                check(terminateOwned) { "Classifier process is still active" }
+                process.terminate()
+            }
+            process.close()
+            closed = true
         }
     }
 

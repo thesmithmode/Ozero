@@ -8,6 +8,13 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class WindowsDirectClassifierIdentityTest {
+    private val hold: (WindowsPipeCaller, Long, Instant) -> WindowsDirectProcessGuard = { _, _, _ ->
+        object : WindowsDirectProcessGuard {
+            override fun hasExited() = false
+            override fun terminate() = Unit
+            override fun close() = Unit
+        }
+    }
     private val caller = WindowsPipeCaller("S-1-5-21-10", 1, 111, true)
     private val facts = WindowsDirectProcessFacts(
         111, Instant.parse("2026-01-01T00:00:00Z"), Path.of("sing-box.exe").toAbsolutePath().normalize(),
@@ -20,6 +27,7 @@ class WindowsDirectClassifierIdentityTest {
         val identity = WindowsDirectClassifierIdentity(
             inspect = { if (it == 222L) observed else null },
             isPinnedImage = { it == facts.executable },
+            hold = hold,
             ownsPair = { uiPort, uiPid, childPort, childPid ->
                 matchingSocket && uiPort == 10001 && uiPid == 111L && childPort == 10002 && childPid == 222L
             },
@@ -38,15 +46,15 @@ class WindowsDirectClassifierIdentityTest {
     @Test
     fun `untrusted parent image or process replacement is rejected during registration`() {
         assertThrows(IllegalArgumentException::class.java) {
-            WindowsDirectClassifierIdentity(inspect = { facts.copy(parentPid = 999) }, isPinnedImage = { true })
+            WindowsDirectClassifierIdentity(inspect = { facts.copy(parentPid = 999) }, isPinnedImage = { true }, hold = hold)
                 .register(caller, 222, facts.executable)
         }
         assertThrows(IllegalArgumentException::class.java) {
-            WindowsDirectClassifierIdentity(inspect = { facts }, isPinnedImage = { false })
+            WindowsDirectClassifierIdentity(inspect = { facts }, isPinnedImage = { false }, hold = hold)
                 .register(caller, 222, facts.executable)
         }
         assertThrows(IllegalArgumentException::class.java) {
-            WindowsDirectClassifierIdentity(inspect = { facts }, isPinnedImage = { true })
+            WindowsDirectClassifierIdentity(inspect = { facts }, isPinnedImage = { true }, hold = hold)
                 .register(caller, 222, facts.executable.resolveSibling("other.exe"))
         }
         var inspections = 0
@@ -54,6 +62,7 @@ class WindowsDirectClassifierIdentityTest {
             WindowsDirectClassifierIdentity(
                 inspect = { if (inspections++ == 0) facts else facts.copy(started = facts.started.plusMillis(1)) },
                 isPinnedImage = { true },
+                hold = hold,
             ).register(caller, 222, facts.executable)
         }
     }
@@ -64,6 +73,7 @@ class WindowsDirectClassifierIdentityTest {
         val identity = WindowsDirectClassifierIdentity(
             inspect = { observed },
             isPinnedImage = { true },
+            hold = hold,
             ownsPair = { _, _, _, _ ->
                 observed = facts.copy(started = facts.started.plusMillis(1))
                 true
@@ -79,6 +89,7 @@ class WindowsDirectClassifierIdentityTest {
         val identity = WindowsDirectClassifierIdentity(
             inspect = { facts },
             isPinnedImage = { true },
+            hold = hold,
             ownsPair = { uiPort, uiPid, childPort, childPid ->
                 uiPort == 10001 && uiPid == 111L && childPort == 10002 && childPid == 222L
             },

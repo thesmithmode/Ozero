@@ -27,7 +27,13 @@ class WindowsDirectClassifierRegistryTest {
             inspect = { facts },
             isPinnedImage = { true },
             ownsPair = { ui, uiPid, child, childPid -> ui == 111 && uiPid == 123L && child == 222 && childPid == 333L },
-            isAlive = { alive },
+            hold = { _, _, _ ->
+                object : WindowsDirectProcessGuard {
+                    override fun hasExited() = !alive
+                    override fun terminate() { alive = false }
+                    override fun close() = Unit
+                }
+            },
         )
         val registry = WindowsDirectClassifierRegistry(
             stage = { _, _ -> WindowsStagedClassifierRuntime(executable, executable.parent) { removed++ } },
@@ -69,6 +75,64 @@ class WindowsDirectClassifierRegistryTest {
         assertThrows(IllegalStateException::class.java) { registry.prepare(owner, UUID.randomUUID()) }
         registry.disconnect(owner)
         assertEquals(2, cleanupAttempts)
+    }
+
+    @Test
+    fun `disconnect terminates only the registered child before deleting its runtime`() {
+        var alive = true
+        var terminated = 0
+        var removed = 0
+        val facts = WindowsDirectProcessFacts(123, Instant.parse("2026-01-01T00:00:00Z"), executable)
+        val identity = WindowsDirectClassifierIdentity(
+            inspect = { facts },
+            isPinnedImage = { true },
+            hold = { _, pid, _ ->
+                assertEquals(333L, pid)
+                object : WindowsDirectProcessGuard {
+                    override fun hasExited() = !alive
+                    override fun terminate() { terminated++; alive = false }
+                    override fun close() = Unit
+                }
+            },
+        )
+        val registry = WindowsDirectClassifierRegistry(
+            stage = { _, _ -> WindowsStagedClassifierRuntime(executable, executable.parent) { removed++ } },
+            register = identity::register,
+            runtimeInUse = { alive },
+        )
+        registry.prepare(owner, id)
+        awaitState(registry, WindowsDirectClassifierState.READY)
+        registry.register(owner, id, 333)
+        awaitState(registry, WindowsDirectClassifierState.REGISTERED)
+        registry.disconnect(owner.copy(processId = 124))
+        assertEquals(0, terminated)
+        registry.disconnect(owner)
+        assertEquals(1, terminated)
+        assertEquals(1, removed)
+    }
+
+    @Test
+    fun `failed registration retains handle cleanup without terminating an unverified process`() {
+        var closes = 0
+        var removed = 0
+        val retained = AutoCloseable {
+            closes++
+            if (closes == 1) throw IOException("handle close failed")
+        }
+        val registry = WindowsDirectClassifierRegistry(
+            stage = { _, _ -> WindowsStagedClassifierRuntime(executable, executable.parent) { removed++ } },
+            register = { _, _, _ -> throw WindowsDirectProcessCleanupFailure(retained, IOException("invalid image")) },
+            runtimeInUse = { false },
+        )
+        registry.prepare(owner, id)
+        awaitState(registry, WindowsDirectClassifierState.READY)
+        registry.register(owner, id, 333)
+        awaitState(registry, WindowsDirectClassifierState.FAILED)
+        assertThrows(IOException::class.java) { registry.disconnect(owner) }
+        assertEquals(0, removed)
+        registry.disconnect(owner)
+        assertEquals(2, closes)
+        assertEquals(1, removed)
     }
 
     @Test

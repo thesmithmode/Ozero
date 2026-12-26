@@ -16,6 +16,7 @@ internal class WindowsDirectClassifierRegistry(
         var worker: Thread? = null
         var runtime: WindowsStagedClassifierRuntime? = null
         var cleanup: AutoCloseable? = null
+        var pendingProcess: AutoCloseable? = null
         var ticket: WindowsDirectClassifierIdentity.Ticket? = null
         var state = WindowsDirectClassifierState.PREPARING
         var retiring = false
@@ -89,7 +90,10 @@ internal class WindowsDirectClassifierRegistry(
                 entry.ticket = it
                 entry.state = WindowsDirectClassifierState.REGISTERED
             }
-                .onFailure { entry.state = WindowsDirectClassifierState.FAILED }
+                .onFailure {
+                    entry.pendingProcess = (it as? WindowsDirectProcessCleanupFailure)?.retained
+                    entry.state = WindowsDirectClassifierState.FAILED
+                }
         }
     }
 
@@ -109,7 +113,9 @@ internal class WindowsDirectClassifierRegistry(
         }
     }
 
-    fun close(caller: WindowsPipeCaller, id: UUID) {
+    fun close(caller: WindowsPipeCaller, id: UUID) = close(caller, id, terminateOwned = false)
+
+    private fun close(caller: WindowsPipeCaller, id: UUID, terminateOwned: Boolean) {
         val entry = synchronized(this) {
             val active = current ?: return
             require(active.caller == caller && active.id == id) { "Classifier runtime ownership mismatch" }
@@ -124,7 +130,10 @@ internal class WindowsDirectClassifierRegistry(
                 worker.join(TimeUnit.SECONDS.toMillis(5))
                 check(!worker.isAlive) { "Classifier staging has not stopped" }
             }
-            check(entry.ticket?.hasStopped() != false) { "Classifier process is still active" }
+            entry.ticket?.close(terminateOwned)
+            entry.ticket = null
+            entry.pendingProcess?.close()
+            entry.pendingProcess = null
             entry.runtime?.let { check(!runtimeInUse(it.executable)) { "Classifier runtime is still in use" } }
             // A running classifier holds its protected executable open on Windows. Deletion must
             // fail and remain retryable until the actual process exits; no unrelated PID is killed.
@@ -140,7 +149,7 @@ internal class WindowsDirectClassifierRegistry(
 
     fun disconnect(caller: WindowsPipeCaller) {
         val id = synchronized(this) { current?.takeIf { it.caller == caller }?.id } ?: return
-        close(caller, id)
+        close(caller, id, terminateOwned = true)
     }
 
     @Synchronized
