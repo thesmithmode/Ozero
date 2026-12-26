@@ -1,7 +1,9 @@
 package ru.ozero.app.ui.settings.engines
 
 import android.app.Application
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
@@ -31,6 +33,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import ru.ozero.app.ui.settings.EngineSettingsLink
+import ru.ozero.app.ui.settings.EngineSettingsList
 import ru.ozero.app.ui.settings.LanguageList
 import ru.ozero.app.ui.theme.OzeroTheme
 
@@ -414,5 +418,73 @@ class SharedEngineHostTest {
         rule.onNodeWithText("Used").assertIsDisplayed()
         rule.onNodeWithText("Pending").assertIsDisplayed()
         rule.onNodeWithText("Left 0").assertIsDisplayed()
+    }
+
+    @Test
+    fun largeGfVpnCountryKeepsServerIdentityAndRespectsTheDisabledState() {
+        val choices = List(80) { "id-$it" to "Server $it" }
+        val country = gfVpnCountryItems(listOf("DE" to choices)).single()
+        var selected by mutableStateOf("DE")
+        var enabled by mutableStateOf(true)
+        rule.setContent {
+            val state = GfVpnCountrySelectionState(
+                country = country,
+                label = { "Germany" },
+                selected = true,
+                selection = selected,
+                enabled = enabled,
+                serverLabel = { "Server" },
+                anyLabel = { "Automatic" },
+                dropdownLimit = 20,
+            )
+            OzeroTheme {
+                LazyColumn(Modifier.testTag("countries")) {
+                    gfVpnCountrySelectionItems(
+                        state,
+                        GfVpnCountrySelectionActions(
+                            onSelectCountry = { selected = it },
+                            onSelectServer = { selected = it },
+                            choiceModifier = { Modifier.testTag(it) },
+                        ),
+                    )
+                }
+            }
+        }
+        rule.onNodeWithText("Server").assertIsDisplayed()
+        rule.onNodeWithTag("countries").performScrollToIndex(81)
+        rule.onNodeWithTag("id-79").performClick().assertIsSelected()
+        rule.runOnIdle {
+            assertEquals("id-79", selected)
+            enabled = false
+        }
+        rule.onNodeWithTag("id-79").assertIsNotEnabled().assertIsSelected()
+    }
+
+    @Test
+    fun combinedTransportSettingsKeepOneEntryAndOpenTheWarpHost() {
+        val opened = mutableListOf<String>()
+        fun entry(name: String) = EngineSettingsLink(name, "") { opened += name }
+        var standalone by mutableStateOf(false)
+        rule.setContent {
+            OzeroTheme {
+                Column {
+                    EngineSettingsList(
+                        byeDpi = entry("ByeDPI"),
+                        urnetwork = entry("URnetwork"),
+                        warp = entry("WARP"),
+                        masque = if (standalone) entry("MASQUE") else null,
+                        fptn = entry("FPTN"),
+                        singbox = entry("Sing-box"),
+                        opera = entry("Opera"),
+                        gfVpn = entry("gfVPN"),
+                    )
+                }
+            }
+        }
+        rule.onNodeWithTag("settings_masque_row").assertDoesNotExist()
+        rule.onNodeWithTag("settings_warp_row").assertIsDisplayed().performClick()
+        rule.runOnIdle { standalone = true }
+        rule.onNodeWithTag("settings_masque_row").assertIsDisplayed().performClick()
+        assertEquals(listOf("WARP", "MASQUE"), opened)
     }
 }
