@@ -9,6 +9,46 @@ import org.junit.jupiter.api.Test
 
 class WindowsScopedFlowLeaseRegistryTest {
     @Test
+    fun `prepared failed installation retains its tuple until cleanup succeeds`() {
+        val events = mutableListOf<String>()
+        val resource = FakeResource("prepared", events, listOf(IllegalStateException("close failed")))
+        val failure = IllegalStateException("install failed")
+        val registry = WindowsScopedFlowLeaseRegistry<String, FakeResource>(
+            resourceFactory = { resource },
+            installResource = { _, _ ->
+                events += "install"
+                throw failure
+            },
+            pendingCleanupFailureMessage = "pending cleanup",
+        )
+        val prepared = registry.prepare("tuple")
+        assertSame(failure, assertThrows(IllegalStateException::class.java) { prepared.install() })
+        assertThrows(IllegalStateException::class.java) { prepared.install() }
+        assertThrows(IllegalStateException::class.java) { prepared.close() }
+        assertThrows(IllegalStateException::class.java) { registry.prepare("tuple") }
+        assertThrows(IllegalStateException::class.java) { registry.requireNoLiveLeases() }
+        prepared.close()
+        prepared.close()
+        assertEquals(listOf("install", "close.prepared.1", "close.prepared.2"), events)
+        assertDoesNotThrow { registry.requireNoLiveLeases() }
+    }
+
+    @Test
+    fun `prepared lease may close before installation and cannot install afterwards`() {
+        val events = mutableListOf<String>()
+        val registry = WindowsScopedFlowLeaseRegistry<String, FakeResource>(
+            resourceFactory = { FakeResource("unused", events) },
+            installResource = { _, _ -> events += "install" },
+            pendingCleanupFailureMessage = "pending cleanup",
+        )
+        val prepared = registry.prepare("tuple")
+        prepared.close()
+        assertThrows(IllegalStateException::class.java) { prepared.install() }
+        assertEquals(listOf("close.unused.1"), events)
+        assertDoesNotThrow { registry.requireNoLiveLeases() }
+    }
+
+    @Test
     fun `partial flow install cleanup is retried before another lease is installed`() {
         val events = mutableListOf<String>()
         val firstResource = FakeResource(

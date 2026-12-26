@@ -1850,7 +1850,7 @@ internal class WindowsScopedFlowLeaseRegistry<Flow, Resource : AutoCloseable>(
     private val installResource: (Resource, Flow) -> Unit,
     private val pendingCleanupFailureMessage: String,
 ) {
-    private val activeLeases = mutableMapOf<Flow, ResourceLease>()
+    private val activeLeases = mutableMapOf<Flow, AutoCloseable>()
     private val pendingResourceCleanup = mutableSetOf<Resource>()
 
     @Synchronized
@@ -1871,6 +1871,18 @@ internal class WindowsScopedFlowLeaseRegistry<Flow, Resource : AutoCloseable>(
             throw failure
         }
         return ResourceLease(resource) {
+            synchronized(this) { activeLeases.remove(flow) }
+        }.also { activeLeases[flow] = it }
+    }
+
+    /** Retains ownership before installation so a partially installed filter is always releasable. */
+    @Synchronized
+    fun prepare(flow: Flow, validate: (Flow) -> Unit = {}): PreparedLease {
+        closePendingResources()
+        validate(flow)
+        check(flow !in activeLeases) { "This scoped socket tuple already has a live WFP lease" }
+        val resource = resourceFactory()
+        return PreparedLease(resource, flow) {
             synchronized(this) { activeLeases.remove(flow) }
         }.also { activeLeases[flow] = it }
     }
@@ -1897,6 +1909,30 @@ internal class WindowsScopedFlowLeaseRegistry<Flow, Resource : AutoCloseable>(
     @Synchronized
     fun requireNoLiveLeases() {
         check(activeLeases.isEmpty()) { "Windows WFP guard cannot close while scoped socket flows are active" }
+    }
+
+    internal inner class PreparedLease(
+        private val resource: Resource,
+        private val flow: Flow,
+        private val onClose: () -> Unit,
+    ) : AutoCloseable {
+        private var attempted = false
+        private var closed = false
+
+        @Synchronized
+        fun install() {
+            check(!closed && !attempted) { "A prepared WFP lease can be installed only once" }
+            attempted = true
+            installResource(resource, flow)
+        }
+
+        @Synchronized
+        override fun close() {
+            if (closed) return
+            resource.close()
+            closed = true
+            onClose()
+        }
     }
 
     private inner class ResourceLease(
