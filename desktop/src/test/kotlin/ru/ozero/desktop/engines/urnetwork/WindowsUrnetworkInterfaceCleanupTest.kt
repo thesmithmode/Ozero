@@ -140,7 +140,7 @@ class WindowsUrnetworkInterfaceCleanupTest {
                     mtu[family] = requested
                     return "OK"
                 }
-                "NlMtuBytes" in script -> {
+                ").NlMtu" in script -> {
                     val family = if ("IPv6" in script) "IPv6" else "IPv4"
                     return mtu.getValue(family).toString()
                 }
@@ -188,5 +188,34 @@ class WindowsUrnetworkInterfaceCleanupTest {
         configurator.cleanup(options())
         configurator.cleanup(options())
         assertEquals(listOf("fd89::1"), removed)
+    }
+
+    @Test
+    fun `MTU uses the observed NlMtu property and restores unsigned values`() {
+        val restores = mutableListOf<Pair<String, String>>()
+        val configurator = WindowsUrnetworkInterfaceConfigurator { script, env ->
+            when {
+                "New-NetIPAddress" in script -> "ADDED"
+                "Remove-NetIPAddress" in script -> "OK"
+                "Set-NetIPInterface" in script -> {
+                    assertTrue("-NlMtuBytes" in script)
+                    if ("Original tunnel MTU was not restored" in script) {
+                        assertTrue(").NlMtu;" in script)
+                        assertTrue("[uint32]" in script)
+                        restores += (if ("IPv6" in script) "IPv6" else "IPv4") to
+                            env.getValue("OZERO_TUN_MTU")
+                    }
+                    "OK"
+                }
+                "Get-NetIPInterface" in script -> {
+                    assertTrue(script.endsWith(").NlMtu"))
+                    if ("IPv6" in script) " 4294967295 \r\n" else " 1500 \r\n"
+                }
+                else -> error("Unexpected command")
+            }
+        }
+        configurator.configure(options())
+        configurator.cleanup(options())
+        assertEquals(listOf("IPv4" to "1500", "IPv6" to "4294967295"), restores)
     }
 }

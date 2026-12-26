@@ -321,7 +321,7 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
         }
 
     private val ownedAddresses = linkedSetOf<String>()
-    private var originalMtu: Map<String, Int> = emptyMap()
+    private var originalMtu: Map<String, Long> = emptyMap()
 
     fun requireExpectedWintunAdapter(options: TunnelOptions, expectedDescription: String) {
         val result = runCommand(
@@ -363,10 +363,11 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
             val output = runCommand(
                 "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -ErrorAction Stop; " +
                     adapterGuard +
-                    "(Get-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family -ErrorAction Stop).NlMtuBytes",
+                    "(Get-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family -ErrorAction Stop).NlMtu",
                 commonEnvironment,
             )
-            output.lineSequence().mapNotNull(String::toIntOrNull).lastOrNull()
+            output.lineSequence().map(String::trim).filter(String::isNotEmpty).singleOrNull()
+                ?.toLongOrNull()?.takeIf { it in 1..0xffff_ffffL }
                 ?: throw IOException("Windows tunnel interface MTU snapshot is invalid")
         }
         listOf("IPv4", "IPv6").forEach { family ->
@@ -411,8 +412,8 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
                     "Set-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family " +
                     "-NlMtuBytes \u0024env:OZERO_TUN_MTU -ErrorAction Stop | Out-Null; " +
                     "\u0024actual=(Get-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family " +
-                    "-ErrorAction Stop).NlMtuBytes; " +
-                    "if ([int]\u0024actual -ne [int]\u0024env:OZERO_TUN_MTU) { throw 'Original tunnel MTU was not restored' } }; 'OK'",
+                    "-ErrorAction Stop).NlMtu; " +
+                    "if ([uint32]\u0024actual -ne [uint32]\u0024env:OZERO_TUN_MTU) { throw 'Original tunnel MTU was not restored' } }; 'OK'",
                 environment + ("OZERO_TUN_MTU" to mtu.toString()),
             )
             originalMtu = originalMtu - family
