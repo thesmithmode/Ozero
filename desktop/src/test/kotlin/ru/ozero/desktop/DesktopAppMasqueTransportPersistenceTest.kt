@@ -92,7 +92,7 @@ class DesktopAppMasqueTransportPersistenceTest {
                 assertEquals("MASQUE", store.load().warpTransportId)
                 onNodeWithContentDescription("Назад").assertIsDisplayed().performClick()
                 settle()
-                onAllNodesWithText("Главная").filterToOne(hasClickAction()).assertIsDisplayed().performClick()
+                onNodeWithContentDescription("Назад").assertIsDisplayed().performClick()
                 settle()
                 onNodeWithText("Отключено").assertIsDisplayed()
             }

@@ -2,9 +2,12 @@ package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -13,6 +16,8 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopAppSettingsDestinationCoverageMatrixTest {
@@ -37,6 +42,7 @@ class DesktopAppSettingsDestinationCoverageMatrixTest {
 
     @Test
     fun `every settings destination selects its desktop screen without external actions`() {
+        DesktopPreferencesStore().save(DesktopUserPreferences(manualEngineId = null, warpTransportId = "WARP"))
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
@@ -57,7 +63,12 @@ class DesktopAppSettingsDestinationCoverageMatrixTest {
                         "No visible screen title found for ${destination.name}",
                     )
                     if (destination == SettingsDestination.Masque) {
+                        onNodeWithTag("warp_transport_awg").assertIsDisplayed().assertIsSelected()
+                        onNodeWithTag("warp_transport_masque").performClick()
+                        settle()
                         onNodeWithTag("warp_transport_masque").assertIsDisplayed().assertIsSelected()
+                        onNodeWithText("Зарегистрировать WARP").assertExists()
+                        assertTrue(DesktopPreferencesStore().load().warpTransportId == "WARP")
                     }
                 }
             }
