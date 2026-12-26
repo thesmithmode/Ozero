@@ -502,7 +502,7 @@ internal class KaringHandover(
         onStarting: () -> Unit = {},
         onHandoverReleased: () -> Unit = {},
         validateBeforeHandover: () -> String? = { null },
-        prepareBeforeHandover: suspend () -> DesktopEngineStartOutcome? = { null },
+        prepareBeforeHandover: (suspend () -> DesktopEngineStartOutcome?)? = null,
         expectedRoute: DesktopVpnRouteOwner? = null,
         retryCancelledWithoutStart: () -> Boolean = { false },
         onRestoreResult: (KaringRestoreResult) -> Unit = {},
@@ -537,9 +537,11 @@ internal class KaringHandover(
             else -> null
         }
         if (blocked != null) return blocked
-        prepareBeforeHandover()?.let { return it }
-        if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
-        validateBeforeHandover()?.let { return DesktopEngineStartOutcome.Failed(true, it) }
+        if (prepareBeforeHandover != null) {
+            prepareBeforeHandover()?.let { return it }
+            if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
+            validateBeforeHandover()?.let { return DesktopEngineStartOutcome.Failed(true, it) }
+        }
         return performHandover(
             failure, preflightRoutes, preflightOwner, isCancelled, onRestoreFailed, onStarting,
             onHandoverReleased, validateBeforeHandover, retryCancelledWithoutStart, onRestoreResult, start,
@@ -754,8 +756,7 @@ internal class KaringHandover(
             // Verify on the dispatch thread after acquiring ownership. The IO queue can
             // otherwise delay a previously verified disconnect until the owner changes.
             val invalid = withContext(Dispatchers.IO) {
-                val changed = validateBeforeHandover()?.let { DesktopEngineStartOutcome.Failed(true, it) }
-                    ?: validateConflict(failure, preflightRoutes, preflightOwner)
+                val changed = validateConflict(failure, preflightRoutes, preflightOwner)
                 if (changed == null && !isCancelled() && job.isActive) {
                     withContext(NonCancellable) {
                         if (!isCancelled() && job.isActive) progress.dispatched = send(false)
@@ -985,7 +986,7 @@ internal suspend fun startWithKaringHandover(
     handover: KaringHandover = defaultKaringHandover,
     onHandoverReleased: () -> Unit = {},
     validateBeforeHandover: () -> String? = { null },
-    prepareBeforeHandover: suspend () -> DesktopEngineStartOutcome? = { null },
+    prepareBeforeHandover: (suspend () -> DesktopEngineStartOutcome?)? = null,
     expectedRoute: DesktopVpnRouteOwner? = null,
     retryCancelledWithoutStart: () -> Boolean = { false },
     onRestoreResult: (KaringRestoreResult) -> Unit = {},
