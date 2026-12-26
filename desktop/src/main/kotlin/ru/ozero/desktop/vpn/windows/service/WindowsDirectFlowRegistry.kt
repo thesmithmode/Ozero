@@ -26,19 +26,21 @@ internal class WindowsDirectFlowRegistry(
         address: String,
         port: Int,
         transport: WindowsDirectTransport,
-        authorized: () -> Boolean,
+        authorized: (Boolean) -> Boolean,
     ) {
         caller.requireInteractiveLocal()
-        require(port in 1..65_535 && authorized()) { "Direct flow is not authorized" }
+        require(port in 1..65_535 && authorized(false)) { "Direct flow is not authorized" }
         val entry = synchronized(state) {
             check(entries.size < MAX_FLOWS && flowId !in entries) { "Direct flow capacity is exhausted" }
             Entry(caller, routeId, flowId).also { entries[flowId] = it }
         }
         try {
             val pipe = openPipe(caller, flowId)
+            val ready = AtomicBoolean(false)
             val flow = WindowsDirectFlow(
                 caller, flowId, transport, pipe,
-                authorized = { entry.allowed.get() && authorized() },
+                authorized = { entry.allowed.get() && authorized(ready.get()) },
+                onReady = { ready.set(true) },
                 openSocket = { openSocket(address, port, transport) },
                 preparePermit = permit,
             )

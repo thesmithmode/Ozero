@@ -13,6 +13,8 @@ internal class WindowsDirectClassifierIdentity(
     private val inspect: (Long) -> WindowsDirectProcessFacts? = ::inspectProcess,
     private val isPinnedImage: (Path) -> Boolean = WindowsDirectClassifierImage::isPinned,
     private val ownsPair: (Int, Long, Int, Long) -> Boolean = WindowsPolicySocksSocketOwnership::isOwnedPair,
+    private val ownsContinuingPair: (Int, Long, Int, Long) -> Boolean =
+        WindowsPolicySocksSocketOwnership::isOwnedPairContinuing,
     private val ownsUdp: (Int, Long) -> Boolean = WindowsPolicySocksSocketOwnership::ownsUdpPort,
     private val hold: (WindowsPipeCaller, Long, Instant) -> WindowsDirectProcessGuard = WindowsDirectOwnedProcess::open,
 ) {
@@ -49,11 +51,12 @@ internal class WindowsDirectClassifierIdentity(
         private var closed = false
 
         @Synchronized
-        fun authorize(caller: WindowsPipeCaller, uiPort: Int, childPort: Int): Boolean {
+        fun authorize(caller: WindowsPipeCaller, uiPort: Int, childPort: Int, continuing: Boolean = false): Boolean {
             if (closed || process.hasExited()) return false
             if (caller != owner || uiPort !in 1..65_535 || childPort !in 1..65_535) return false
             if (inspect(childPid) != facts) return false
-            if (!ownsPair(uiPort, owner.processId.toLong(), childPort, childPid)) return false
+            val checkPair = if (continuing) ownsContinuingPair else ownsPair
+            if (!checkPair(uiPort, owner.processId.toLong(), childPort, childPid)) return false
             return inspect(childPid) == facts && !process.hasExited()
         }
 

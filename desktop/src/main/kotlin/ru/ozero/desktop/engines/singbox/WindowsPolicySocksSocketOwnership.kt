@@ -86,16 +86,31 @@ internal object WindowsPolicySocksSocketOwnership {
 
     /** Verifies reciprocal established loopback rows for two specific live processes. */
     internal fun isOwnedPair(clientPort: Int, clientPid: Long, serverPort: Int, expectedServerPid: Long): Boolean {
+        return isOwnedPair(clientPort, clientPid, serverPort, expectedServerPid, allowHalfClosed = false)
+    }
+
+    internal fun isOwnedPairContinuing(clientPort: Int, clientPid: Long, serverPort: Int, serverPid: Long): Boolean =
+        isOwnedPair(clientPort, clientPid, serverPort, serverPid, allowHalfClosed = true)
+
+    private fun isOwnedPair(
+        clientPort: Int,
+        clientPid: Long,
+        serverPort: Int,
+        expectedServerPid: Long,
+        allowHalfClosed: Boolean,
+    ): Boolean {
         if (!System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) return false
         if (clientPid <= 0 || expectedServerPid <= 0) return false
         if (!ProcessHandle.of(clientPid).map { it.isAlive }.orElse(false) ||
             !ProcessHandle.of(expectedServerPid).map { it.isAlive }.orElse(false)
         ) return false
         if (clientPort !in 1..65_535 || serverPort !in 1..65_535) return false
-        return readMatchingPair(clientPort, clientPid, serverPort, expectedServerPid)
+        return readMatchingPair(clientPort, clientPid, serverPort, expectedServerPid, allowHalfClosed)
     }
 
-    private fun readMatchingPair(clientPort: Int, clientPid: Long, serverPort: Int, serverPid: Long): Boolean = runCatching {
+    private fun readMatchingPair(
+        clientPort: Int, clientPid: Long, serverPort: Int, serverPid: Long, allowHalfClosed: Boolean,
+    ): Boolean = runCatching {
         val size = IntByReference(0)
         var result = api.getExtendedTcpTable(null, size, 0, AF_INET, OWNER_PID_CONNECTIONS, 0)
         if (result != ERROR_INSUFFICIENT_BUFFER) return@runCatching false
@@ -106,7 +121,9 @@ internal object WindowsPolicySocksSocketOwnership {
                 result = api.getExtendedTcpTable(table, size, 0, AF_INET, OWNER_PID_CONNECTIONS, 0)
                 if (result == ERROR_INSUFFICIENT_BUFFER) return@repeat
                 if (result != NO_ERROR) return@runCatching false
-                return@runCatching matchesTcpTable(table, byteCount, clientPort, clientPid, serverPort, serverPid)
+                return@runCatching matchesTcpTable(
+                    table, byteCount, clientPort, clientPid, serverPort, serverPid, allowHalfClosed,
+                )
             }
         }
         false
@@ -119,15 +136,18 @@ internal object WindowsPolicySocksSocketOwnership {
         clientPid: Long,
         serverPort: Int,
         serverPid: Long,
+        allowHalfClosed: Boolean = false,
     ): Boolean {
         if (byteCount < TABLE_HEADER_BYTES) return false
         val count = table.getInt(0)
         if (count < 0 || count > (byteCount - TABLE_HEADER_BYTES) / TCP_ROW_BYTES) return false
         var clients = 0
         var servers = 0
+        var clientState = 0
+        var serverState = 0
         repeat(count) { index ->
             val offset = TABLE_HEADER_BYTES + index.toLong() * TCP_ROW_BYTES
-            if (table.getInt(offset) != TCP_ESTABLISHED || table.getInt(offset + 4) != LOOPBACK_ADDRESS ||
+            if (table.getInt(offset + 4) != LOOPBACK_ADDRESS ||
                 table.getInt(offset + 12) != LOOPBACK_ADDRESS
             ) {
                 return@repeat
@@ -135,10 +155,21 @@ internal object WindowsPolicySocksSocketOwnership {
             val localPort = networkPort(table.getInt(offset + 8))
             val remotePort = networkPort(table.getInt(offset + 16))
             val pid = Integer.toUnsignedLong(table.getInt(offset + 20))
-            if (localPort == clientPort && remotePort == serverPort && pid == clientPid) clients++
-            if (localPort == serverPort && remotePort == clientPort && pid == serverPid) servers++
+            if (localPort == clientPort && remotePort == serverPort && pid == clientPid) {
+                clients++
+                clientState = table.getInt(offset)
+            }
+            if (localPort == serverPort && remotePort == clientPort && pid == serverPid) {
+                servers++
+                serverState = table.getInt(offset)
+            }
         }
-        return clients == 1 && servers == 1
+        if (clients != 1 || servers != 1) return false
+        if (clientState == TCP_ESTABLISHED && serverState == TCP_ESTABLISHED) return true
+        if (!allowHalfClosed) return false
+        val clientClosing = clientState == TCP_FIN_WAIT_1 || clientState == TCP_FIN_WAIT_2
+        val serverClosing = serverState == TCP_FIN_WAIT_1 || serverState == TCP_FIN_WAIT_2
+        return clientClosing && serverState == TCP_CLOSE_WAIT || serverClosing && clientState == TCP_CLOSE_WAIT
     }
 
     private fun networkPort(value: Int): Int =
@@ -150,6 +181,9 @@ internal object WindowsPolicySocksSocketOwnership {
     private const val ERROR_INSUFFICIENT_BUFFER = 122
     private const val NO_ERROR = 0
     private const val TCP_ESTABLISHED = 5
+    private const val TCP_FIN_WAIT_1 = 6
+    private const val TCP_FIN_WAIT_2 = 7
+    private const val TCP_CLOSE_WAIT = 8
     private const val LOOPBACK_ADDRESS = 0x0100007f
     private const val TABLE_HEADER_BYTES = 4
     private const val TCP_ROW_BYTES = 24

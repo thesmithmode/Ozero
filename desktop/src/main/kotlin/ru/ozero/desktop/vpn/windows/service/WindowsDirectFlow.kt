@@ -14,6 +14,7 @@ internal class WindowsDirectFlow(
     private val transport: WindowsDirectTransport,
     private val session: WindowsPacketPipeSession,
     private val authorized: () -> Boolean,
+    private val onReady: () -> Unit,
     private val openSocket: () -> WindowsDirectDuplexSocket,
     private val preparePermit: () -> WindowsDirectPermit,
 ) : AutoCloseable {
@@ -79,6 +80,7 @@ internal class WindowsDirectFlow(
                 throw failure
             }
             check(!stopping.get() && authorized()) { "Direct flow was revoked" }
+            onReady()
             session.channel.output.writeByte(1)
             session.channel.output.flush()
             val activePump = WindowsDirectFlowPump(bound, session.channel, transport, authorized)

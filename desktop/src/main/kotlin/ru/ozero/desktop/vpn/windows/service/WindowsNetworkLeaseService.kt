@@ -269,11 +269,11 @@ internal class WindowsNetworkLeaseService(
             verifyLease(caller, request.leaseId, WindowsVerifiedLeaseKind.HEV)
             val route = requireOwnedLease(caller, request.leaseId)
             val classifier = checkNotNull(classifierRegistry) { "Windows classifier is unavailable" }
-            val authorized: () -> Boolean = {
+            val authorized: (Boolean) -> Boolean = { continuing ->
                 route.directActive.get() && route.hevProcess?.isAlive() == true &&
                     classifier.authorize(
                         caller, request.classifierId, request.identity.uiPort, request.identity.classifierPort,
-                        request.identity.classifierUdpPort,
+                        request.identity.classifierUdpPort, continuing,
                     )
             }
             authorized

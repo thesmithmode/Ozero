@@ -24,6 +24,32 @@ class WindowsPolicySocksSocketOwnershipTableTest {
         assertFalse(matches())
     }
 
+    @Test
+    fun `only an existing verified pair may continue in complementary half-close states`() {
+        val table = Memory(4 + 2 * 24L).apply { clear() }
+        table.setInt(0, 2)
+        row(table, 0, 10001, 10002, 123)
+        row(table, 1, 10002, 10001, 456)
+        table.setInt(4, 6)
+        table.setInt(4 + 24L, 8)
+        assertFalse(WindowsPolicySocksSocketOwnership.matchesTcpTable(table, table.size().toInt(), 10001, 123, 10002, 456))
+        assertTrue(
+            WindowsPolicySocksSocketOwnership.matchesTcpTable(table, table.size().toInt(), 10001, 123, 10002, 456, true),
+        )
+        assertFalse(
+            WindowsPolicySocksSocketOwnership.matchesTcpTable(table, table.size().toInt(), 10001, 999, 10002, 456, true),
+        )
+        table.setInt(4, 8)
+        table.setInt(4 + 24L, 7)
+        assertTrue(
+            WindowsPolicySocksSocketOwnership.matchesTcpTable(table, table.size().toInt(), 10001, 123, 10002, 456, true),
+        )
+        table.setInt(4 + 24L, 10)
+        assertFalse(
+            WindowsPolicySocksSocketOwnership.matchesTcpTable(table, table.size().toInt(), 10001, 123, 10002, 456, true),
+        )
+    }
+
     private fun row(table: Memory, index: Int, local: Int, remote: Int, pid: Int) {
         val offset = 4 + index * 24L
         table.setInt(offset, 5)

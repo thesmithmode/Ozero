@@ -115,7 +115,14 @@ internal class WindowsDirectClassifierRegistry(
         }
     }
 
-    fun authorize(caller: WindowsPipeCaller, id: UUID, uiPort: Int, childPort: Int, udpPort: Int?): Boolean {
+    fun authorize(
+        caller: WindowsPipeCaller,
+        id: UUID,
+        uiPort: Int,
+        childPort: Int,
+        udpPort: Int?,
+        continuing: Boolean = false,
+    ): Boolean {
         val entry: Entry
         val ticket: WindowsDirectClassifierIdentity.Ticket
         synchronized(this) {
@@ -124,7 +131,7 @@ internal class WindowsDirectClassifierRegistry(
             ticket = entry.ticket ?: return false
         }
         val authorized = if (udpPort == null) {
-            ticket.authorize(caller, uiPort, childPort)
+            ticket.authorize(caller, uiPort, childPort, continuing)
         } else {
             ticket.authorizeDatagram(caller, uiPort, childPort, udpPort)
         }
