@@ -73,6 +73,15 @@ class DesktopGfVpnSettingsScreenTest {
     }
 
     @Test
+    fun onlyOwnedEarlyStartOffersCancellation() {
+        val waiting = desktopGfVpnPresentation(DesktopVpnController.State.STARTING, "en")
+        val owned = desktopGfVpnPresentation(DesktopVpnController.State.STARTING, "en", canCancelStart = true)
+        assertNull(waiting.connectAction)
+        assertEquals(false, owned.connectAction)
+        assertEquals("Cancel", owned.label)
+    }
+
+    @Test
     fun presentationCoversEveryConnectionState() {
         val expected = mapOf(
             DesktopVpnController.State.STOPPED to DesktopGfVpnPresentation("Отключено", true, "Подключить gfVPN"),

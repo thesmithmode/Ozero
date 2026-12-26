@@ -619,6 +619,7 @@ internal fun DesktopAppState.AppSettingsGfVpn(modifier: Modifier) {
                 .takeIf { gfVpnSessionActive || gfVpnSharedPolicyOwned } ?: gfVpnAutoRefreshError,
             busy = gfVpnBusy || desktopBackupRestoring,
             operationPending = gfVpnOperationPending || gfVpnSharedPolicyOwned,
+            canCancelStart = gfVpnStartOwner != null && !gfVpnStartCancelling,
         ),
         runtimeSupported = gfVpnController.supported,
         cyberportalCatalog = DesktopGfVpnCatalogState(gfVpnPublicPacks, gfVpnPublicPacksLoading),
@@ -648,9 +649,15 @@ internal fun DesktopAppState.AppSettingsGfVpn(modifier: Modifier) {
             },
             onConnect = connectGfVpn,
             onDisconnect = {
-                cancelHomeSwitch()
-                cancelDesktopIpMetadataLookup()
-                policyRuntime.disconnectIfOwnedBy(GFVPN_ENGINE_ID)
+                val owner = gfVpnStartOwner
+                if (owner != null) {
+                    gfVpnStartCancelling = true
+                    cancelGfVpnStart(owner)
+                } else {
+                    cancelHomeSwitch()
+                    cancelDesktopIpMetadataLookup()
+                    policyRuntime.disconnectIfOwnedBy(GFVPN_ENGINE_ID)
+                }
             },
         ),
     )

@@ -242,6 +242,10 @@ internal class DesktopAppState(
     var gfVpnSettings by run {
         mutableStateOf(loadedGfVpnSettings.getOrDefault(GfVpnV2Settings()))
     }
+    val gfVpnStartGeneration = AtomicLong()
+    var gfVpnStartInputs: GfVpnAttemptInputs? = null
+    var gfVpnStartOwner by mutableStateOf<DesktopEngineSwitch.Cancellation?>(null)
+    var gfVpnStartCancelling by mutableStateOf(false)
     var gfVpnLatencies by run { mutableStateOf<Map<String, Long?>>(emptyMap()) }
     var gfVpnBusy by run { mutableStateOf(false) }
     var gfVpnPublicPacks by run { mutableStateOf<List<GfVpnCyberportalPack>>(emptyList()) }

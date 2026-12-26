@@ -66,6 +66,7 @@ internal data class DesktopGfVpnPresentation(val status: String, val connectActi
 internal fun desktopGfVpnPresentation(
     state: DesktopVpnController.State,
     languageTag: String = "ru",
+    canCancelStart: Boolean = false,
 ): DesktopGfVpnPresentation {
     fun label(key: String): String = DesktopStrings.get(key, languageTag)
     fun presentation(status: String, action: Boolean?, button: String) =
@@ -75,7 +76,15 @@ internal fun desktopGfVpnPresentation(
         DesktopVpnController.State.STOPPED ->
             presentation("main_status_disconnected", true, "desktop_gfvpn_connect")
         DesktopVpnController.State.STARTING ->
-            presentation("main_status_connecting", null, "main_status_connecting")
+            if (canCancelStart) {
+                DesktopGfVpnPresentation(
+                    label("main_status_connecting"),
+                    false,
+                    if (languageTag.startsWith("ru")) "Отмена" else "Cancel",
+                )
+            } else {
+                presentation("main_status_connecting", null, "main_status_connecting")
+            }
         DesktopVpnController.State.ACTIVE_UNVERIFIED ->
             presentation("desktop_status_checking", false, "desktop_gfvpn_disconnect")
         DesktopVpnController.State.VERIFIED ->
@@ -158,6 +167,7 @@ data class DesktopGfVpnScreenFeedback(
     val error: String? = null,
     val busy: Boolean = false,
     val operationPending: Boolean = false,
+    val canCancelStart: Boolean = false,
 )
 
 @Composable
@@ -191,7 +201,7 @@ fun DesktopGfVpnSettingsScreen(
         !feedback.operationPending &&
         !feedback.busy
     val languageTag = LocalDesktopLanguageTag.current
-    val presentation = desktopGfVpnPresentation(state, languageTag)
+    val presentation = desktopGfVpnPresentation(state, languageTag, feedback.canCancelStart)
     val configured = hasGfVpnStartInput(settings, nodes)
     val russian = languageTag.startsWith("ru", ignoreCase = true)
     val canConnect = runtimeSupported && !unsaved && editingEnabled
@@ -222,7 +232,7 @@ fun DesktopGfVpnSettingsScreen(
                 state = state,
                 connectEnabled = canConnect && (configured || setup != null && enabled),
                 runtimeSupported = runtimeSupported,
-                disconnectEnabled = !feedback.operationPending,
+                disconnectEnabled = feedback.canCancelStart || !feedback.operationPending,
                 autoEnabled = autoEnabled,
                 autoToggleEnabled = editingEnabled && (runtimeSupported || autoEnabled),
                 onConnect = setup ?: callbacks.onConnect,

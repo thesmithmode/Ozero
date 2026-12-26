@@ -313,7 +313,7 @@ internal val DesktopAppState.setMasqueAutoEnabled: (Boolean) -> Unit get() = sav
 internal val DesktopAppState.gfVpnNodes get() = gfVpnController.nodes(gfVpnSettings)
 
 internal val DesktopAppState.saveGfVpnSettings: (GfVpnV2Settings) -> Unit get() = save@{ updated ->
-    if (desktopBackupRestoring) return@save
+    if (desktopBackupRestoring || gfVpnOperationPending) return@save
     gfVpnController.save(updated)
         .onSuccess {
             if (gfVpnSettings.subscriptionUrls != it.subscriptionUrls) gfVpnPublicPacks = emptyList()
@@ -351,8 +351,9 @@ internal fun DesktopAppState.cacheInitialGfVpnRefresh(
 }
 
 internal val DesktopAppState.refreshGfVpn: () -> Unit get() = refresh@{
-    if (desktopBackupRestoring || gfVpnBusy || gfVpnAutoRefreshPending) return@refresh
+    if (desktopBackupRestoring || gfVpnBusy || gfVpnAutoRefreshPending || gfVpnOperationPending) return@refresh
     val current = gfVpnSettings
+    val startGeneration = gfVpnStartGeneration.get()
     gfVpnBusy = true
     gfVpnError = null
     gfVpnMessage = "Обновление подписок…"
@@ -363,7 +364,9 @@ internal val DesktopAppState.refreshGfVpn: () -> Unit get() = refresh@{
         SwingUtilities.invokeLater {
             gfVpnBusy = false
             val refreshed = result?.getOrNull()
-            if (!gfVpnInputsUnchanged(current, ipv6Enabled)) {
+            if (gfVpnOperationPending || gfVpnStartGeneration.get() != startGeneration ||
+                !gfVpnInputsUnchanged(current, ipv6Enabled)
+            ) {
                 if (gfVpnMessage == "Обновление подписок…") gfVpnMessage = null
             } else if (refreshed != null && gfVpnController.save(refreshed.first).isSuccess) {
                 gfVpnSettings = refreshed.first
@@ -387,6 +390,7 @@ internal val DesktopAppState.refreshGfVpn: () -> Unit get() = refresh@{
 internal val DesktopAppState.loadGfVpnCyberportalPacks: () -> Unit get() = load@{
     if (gfVpnPublicPackLoadBlocked()) return@load
     val original = gfVpnSettings
+    val startGeneration = gfVpnStartGeneration.get()
     val ipv6Enabled = userPreferences.ipv6Enabled
     gfVpnBusy = true
     gfVpnPublicPacksLoading = true
@@ -399,7 +403,9 @@ internal val DesktopAppState.loadGfVpnCyberportalPacks: () -> Unit get() = load@
                 gfVpnController.cyberportalPacks(ipv6Enabled).getOrThrow()
             }
             withContext(Dispatchers.Main) {
-                if (gfVpnInputsUnchanged(original, ipv6Enabled)) {
+                if (!gfVpnOperationPending && gfVpnStartGeneration.get() == startGeneration &&
+                    gfVpnInputsUnchanged(original, ipv6Enabled)
+                ) {
                     gfVpnPublicPacks = packs
                     gfVpnMessage = "Пакетов Cyberportal: ${packs.size}."
                 } else if (gfVpnMessage == "Загрузка каталога Cyberportal…") {
@@ -410,7 +416,9 @@ internal val DesktopAppState.loadGfVpnCyberportalPacks: () -> Unit get() = load@
             throw cancelled
         } catch (_: Exception) {
             withContext(Dispatchers.Main) {
-                if (gfVpnInputsUnchanged(original, ipv6Enabled)) {
+                if (!gfVpnOperationPending && gfVpnStartGeneration.get() == startGeneration &&
+                    gfVpnInputsUnchanged(original, ipv6Enabled)
+                ) {
                     gfVpnMessage = null
                     gfVpnError = "Не удалось загрузить каталог Cyberportal. Проверьте сеть и повторите попытку."
                 }
@@ -448,6 +456,7 @@ internal fun DesktopAppState.refreshDueGfVpn(now: Long = System.currentTimeMilli
     if (blocked || gfVpnOperationPending) return
     if (!gfVpnController.supported || !gfVpnAutomaticRefreshDue(current, now, gfVpnLastAutoRefreshAttemptMs)) return
     val ipv6Enabled = userPreferences.ipv6Enabled
+    val startGeneration = gfVpnStartGeneration.get()
     gfVpnLastAutoRefreshAttemptMs = now
     gfVpnAutoRefreshPending = true
     coroutineScope.launch {
@@ -455,7 +464,9 @@ internal fun DesktopAppState.refreshDueGfVpn(now: Long = System.currentTimeMilli
             val refresh = runInterruptible(Dispatchers.IO) {
                 gfVpnController.refresh(current, persist = false, ipv6Enabled = ipv6Enabled)
             }.getOrNull()
-            if (gfVpnInputsUnchanged(current, ipv6Enabled)) {
+            if (!gfVpnOperationPending && gfVpnStartGeneration.get() == startGeneration &&
+                gfVpnInputsUnchanged(current, ipv6Enabled)
+            ) {
                 if (refresh != null && gfVpnController.save(refresh.first).isSuccess) {
                     gfVpnSettings = refresh.first
                     gfVpnLatencies = emptyMap()
@@ -471,15 +482,20 @@ internal fun DesktopAppState.refreshDueGfVpn(now: Long = System.currentTimeMilli
 }
 
 internal val DesktopAppState.measureGfVpn: () -> Unit get() = measure@{
-    if (desktopBackupRestoring || gfVpnBusy) return@measure
+    if (desktopBackupRestoring || gfVpnBusy || gfVpnOperationPending) return@measure
     val current = gfVpnSettings
+    val startGeneration = gfVpnStartGeneration.get()
     gfVpnBusy = true
     gfVpnMessage = "Проверка задержки…"
     val ipv6Enabled = userPreferences.ipv6Enabled
     CompletableFuture.supplyAsync { gfVpnController.measure(current, ipv6Enabled) }.whenComplete { result, _ ->
         SwingUtilities.invokeLater {
             gfVpnBusy = false
-            if (gfVpnInputsUnchanged(current, ipv6Enabled)) gfVpnLatencies = result.orEmpty()
+            if (!gfVpnOperationPending && gfVpnStartGeneration.get() == startGeneration &&
+                gfVpnInputsUnchanged(current, ipv6Enabled)
+            ) {
+                gfVpnLatencies = result.orEmpty()
+            }
             if (gfVpnMessage == "Проверка задержки…") gfVpnMessage = null
         }
     }
@@ -522,20 +538,26 @@ internal fun DesktopProxyConnection.Snapshot.sharedPolicyOwns(id: String): Boole
 internal val DesktopAppState.gfVpnSharedPolicyOwned: Boolean
     get() = proxyConnectionSnapshot.sharedPolicyOwns(GFVPN_ENGINE_ID)
 
-internal val DesktopAppState.gfVpnConnectionState get() = if (gfVpnSessionActive || gfVpnSharedPolicyOwned) {
+internal val DesktopAppState.gfVpnConnectionState get() = if (gfVpnStartCancelling) {
+    DesktopVpnController.State.STOPPING
+} else if (gfVpnSessionActive || gfVpnSharedPolicyOwned) {
     when {
         proxyConnectionSnapshot.disconnecting -> DesktopVpnController.State.STOPPING
-        proxyConnectionSnapshot.operationPending &&
-            proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED ->
+        (proxyConnectionSnapshot.operationPending || gfVpnStartOwner != null) &&
+            proxyConnectionSnapshot.state in setOf(
+                DesktopVpnController.State.STOPPED, DesktopVpnController.State.FAILED,
+            ) ->
             DesktopVpnController.State.STARTING
         else -> proxyConnectionSnapshot.state
     }
+} else if (gfVpnStartOwner != null) {
+    DesktopVpnController.State.STARTING
 } else {
     DesktopVpnController.State.STOPPED
 }
 
-internal val DesktopAppState.gfVpnOperationPending get() = (gfVpnSessionActive || gfVpnSharedPolicyOwned) &&
-    proxyConnectionSnapshot.operationPending
+internal val DesktopAppState.gfVpnOperationPending get() = gfVpnStartOwner != null ||
+    (gfVpnSessionActive || gfVpnSharedPolicyOwned) && proxyConnectionSnapshot.operationPending
 
 internal val DesktopAppState.awaitingWarp get() = userPreferences.awaitingWarpSupport(warpRuntimeSupport)
 

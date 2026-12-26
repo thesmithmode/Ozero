@@ -190,6 +190,12 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
         engineSwitch.releaseCancellation(cancellation)
         return@attempt CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
     }
+    if (engineId == DesktopEngineOption.GFVPN.name) {
+        gfVpnStartGeneration.incrementAndGet()
+        gfVpnStartInputs = gfVpnAttemptInputs()
+        gfVpnStartOwner = cancellation
+        gfVpnStartCancelling = false
+    }
     onRegistered(cancellation)
     val resumed = selection.resumed
     val autoPriority = selection.autoPriority
@@ -399,8 +405,12 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                         isCancelled = { cancellation.isCancelled },
                         retryCancelledWithoutStart = { cancellation.cancelledStartupCleaned },
                         validateBeforeHandover = {
-                            karingStartupSetupFailure(engineId)
-                                ?: expectedPolicyEngineId?.let { karingPolicySetupFailure(it) }
+                            if (engineId == DesktopEngineOption.GFVPN.name && gfVpnAttemptInputsChanged(cancellation)) {
+                                "Настройки gfVPN изменились. Повторите подключение."
+                            } else {
+                                karingStartupSetupFailure(engineId)
+                                    ?: expectedPolicyEngineId?.let { karingPolicySetupFailure(it) }
+                            }
                         },
                         onRestoreFailed = onRestoreFailed,
                         onRestoreResult = progress.evidence::karingRestore,
@@ -637,6 +647,11 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
         if (connectProgress === progress) connectProgress = null
         // Cancellation can happen before the coroutine starts. Release ownership on future completion.
         if (warpCancellation != null) warpFirstConnectCancellation.compareAndSet(warpCancellation, null)
+        if (gfVpnStartOwner === cancellation) {
+            gfVpnStartOwner = null
+            gfVpnStartInputs = null
+            gfVpnStartCancelling = false
+        }
         engineSwitch.releaseCancellation(cancellation)
     }.whenComplete { result, _ ->
         val failedOutcome = result as? DesktopEngineStartOutcome.Failed
@@ -731,7 +746,8 @@ internal fun engineStartError(
     }
 }
 
-internal val DesktopAppState.connectGfVpn: () -> Unit get() = {
+internal val DesktopAppState.connectGfVpn: () -> Unit get() = connect@{
+    if (gfVpnOperationPending || gfVpnBusy || gfVpnAutoRefreshPending) return@connect
     gfVpnError = null
     startDesktopEngine(DesktopEngineOption.GFVPN.name).whenComplete { result, failure ->
         SwingUtilities.invokeLater {
@@ -1015,6 +1031,15 @@ internal fun autoConnectFeedback(
     result == DesktopAutoConnectCoordinator.Result.AlreadyRunning ->
         "Auto-подключение уже выполняется."
     else -> "Не удалось подключиться."
+}
+
+internal fun DesktopAppState.cancelGfVpnStart(owner: DesktopEngineSwitch.Cancellation) {
+    Thread({
+        engineSwitch.cancelAttempt(owner) {
+            cancelKaringHandover(DesktopEngineOption.GFVPN.name)
+            cancelDesktopEngineOwner(DesktopEngineOption.GFVPN.name)
+        }
+    }, "ozero-gfvpn-cancel").apply { isDaemon = true }.start()
 }
 
 internal fun DesktopAppState.cancelEngineStart(engineId: String): Boolean {
