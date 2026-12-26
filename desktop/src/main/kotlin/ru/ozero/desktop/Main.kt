@@ -315,27 +315,50 @@ private fun rememberDesktopUiOverrides(initialOnboarding: Boolean) = remember(in
     )
 }
 
+internal class DesktopAuthPromptDelivery(
+    private val enqueue: (() -> Unit) -> Unit,
+    private val display: (LinuxAuthPrompt?) -> Unit,
+) {
+    private var active = true
+    private var current: LinuxAuthPrompt? = null
+
+    fun deliver(request: LinuxAuthPrompt?) {
+        enqueue {
+            if (active) {
+                current = request
+                display(request)
+            } else {
+                request?.cancel()
+            }
+        }
+    }
+
+    fun dispose() {
+        active = false
+        current?.cancel()
+        current = null
+        display(null)
+    }
+}
+
 @Composable
 private fun DesktopAuthPromptEffect(
     host: DesktopTrayHost,
     authRequest: androidx.compose.runtime.MutableState<LinuxAuthPrompt?>,
 ) {
     DisposableEffect(host) {
-        var active = true
-        val listener: (LinuxAuthPrompt?) -> Unit = { request ->
-            SwingUtilities.invokeLater {
-                if (active) {
-                    authRequest.value = request
-                    if (request != null) host.show()
-                }
-            }
-        }
+        val delivery = DesktopAuthPromptDelivery(
+            enqueue = { SwingUtilities.invokeLater(it) },
+            display = { request ->
+                authRequest.value = request
+                if (request != null) host.show()
+            },
+        )
+        val listener: (LinuxAuthPrompt?) -> Unit = delivery::deliver
         LinuxAuthPromptBridge.prompt = listener
         onDispose {
-            active = false
             if (LinuxAuthPromptBridge.prompt === listener) LinuxAuthPromptBridge.prompt = null
-            authRequest.value?.cancel()
-            authRequest.value = null
+            delivery.dispose()
         }
     }
 }
