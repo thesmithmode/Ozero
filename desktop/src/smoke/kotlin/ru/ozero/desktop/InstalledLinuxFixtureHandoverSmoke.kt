@@ -30,7 +30,7 @@ internal object InstalledLinuxFixtureHandoverSmoke {
         val fields = Files.readString(marker).trim().split(" ")
         check(fields.size == 2 && fields[0] == engine && UUID.fromString(fields[1]).toString() == fields[1])
         val attempt = fields[1]
-        command("connect")
+        startFixtureCompetitor()
         val owner = checkNotNull(DesktopVpnRoutes.snapshot()).single()
         check(owner.interfaceName == "foreign0" && (owner.interfaceIndex ?: 0) > 0)
         verifyFixtureTraffic(dependencies)
@@ -69,7 +69,7 @@ internal object InstalledLinuxFixtureHandoverSmoke {
         check(restored.interfaceName == verified.interfaceName && restored.interfaceIndex == verified.interfaceIndex)
         verifyFixtureTraffic(dependencies)
         println("OZERO_FIXTURE_HANDOVER_RESTORED engine=$engine attempt=$attempt")
-        check(KaringScheme.send(false))
+        check(KaringScheme.sendVerified(false, restored))
         awaitOwner(false)
         println("OZERO_FIXTURE_HANDOVER_CLEANUP engine=$engine attempt=$attempt")
     }
@@ -96,12 +96,11 @@ internal object InstalledLinuxFixtureHandoverSmoke {
         error("Fixture owner did not reach the expected state")
     }
 
-    private fun command(value: String) {
-        check(value == "connect")
+    internal fun startFixtureCompetitor() {
         SocketChannel.open(StandardProtocolFamily.UNIX).use { socket ->
             socket.connect(UnixDomainSocketAddress.of("/run/ozero-handover/control.sock"))
             val output = Channels.newOutputStream(socket)
-            output.write("$value\n".toByteArray(Charsets.US_ASCII))
+            output.write("connect\n".toByteArray(Charsets.US_ASCII))
             output.flush()
             check(Channels.newInputStream(socket).bufferedReader(Charsets.US_ASCII).readLine() == "ok")
         }

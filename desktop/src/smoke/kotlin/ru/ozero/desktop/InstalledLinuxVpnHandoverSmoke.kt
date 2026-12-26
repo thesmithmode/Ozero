@@ -141,7 +141,15 @@ internal object InstalledLinuxVpnHandoverSmoke {
         override fun stopped(): Boolean = runtime.snapshot().state == DesktopVpnController.State.STOPPED
         override fun currentOwner(): Boolean = session != null && runtime.currentPolicySession === session
         override fun snapshot(): Set<DesktopVpnRouteOwner>? = DesktopVpnRoutes.snapshot()
-        override fun send(connect: Boolean): Boolean = KaringScheme.send(connect)
+        override fun send(connect: Boolean): Boolean = if (connect) {
+            KaringScheme.send(true)
+        } else {
+            KaringScheme.sendVerified(false, snapshot()?.singleOrNull())
+        }
+        override fun simulateTakeover(): Boolean = runCatching {
+            InstalledLinuxFixtureHandoverSmoke.startFixtureCompetitor()
+            true
+        }.getOrDefault(false)
         override fun markYield() = LinuxHelperSessionBroker.markYieldForActiveLeases()
         override fun route(address: String, device: String) =
             InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, address, device)
@@ -179,6 +187,7 @@ internal interface InstalledLinuxHandoverPorts {
     fun currentOwner(): Boolean
     fun snapshot(): Set<DesktopVpnRouteOwner>?
     fun send(connect: Boolean): Boolean
+    fun simulateTakeover(): Boolean = send(true)
     fun markYield()
     fun route(address: String, device: String)
     fun request(address: String): String
@@ -332,8 +341,8 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
             },
             baseline = takeoverBaseline,
         )
-        // URI delivery can finish before the handler installs its routes.
-        handoverStep("takeover-dispatch") { check(ports.send(true)) }
+        // The private fixture controller simulates an independently started VPN.
+        handoverStep("takeover-dispatch") { check(ports.simulateTakeover()) }
         handoverStep("takeover-owner") { awaitOwner(foreign, attempts = 150) }
         repeat(20) {
             if (!yielded) {
