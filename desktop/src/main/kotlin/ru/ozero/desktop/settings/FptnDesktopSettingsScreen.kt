@@ -5,36 +5,35 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import ru.ozero.app.ui.settings.engines.FptnAboutCard
 import ru.ozero.app.ui.settings.engines.FptnCard
 import ru.ozero.app.ui.settings.engines.FptnCardHeader
+import ru.ozero.app.ui.settings.engines.FptnServerChoice
+import ru.ozero.app.ui.settings.engines.FptnServerChoices
+import ru.ozero.app.ui.settings.engines.FptnServersCard
 import ru.ozero.app.ui.settings.engines.FptnTokenCard
 import ru.ozero.app.ui.settings.engines.FptnTokenLabels
 import ru.ozero.desktop.SHARED_POLICY_ENGINE_MESSAGE
@@ -106,17 +105,7 @@ fun FptnDesktopSettingsScreen(
             )
         }
         if (servers.isNotEmpty()) {
-            FptnCard("fptn_server_list") {
-                FptnCardHeader(Icons.Filled.LocationOn, desktopString("fptn_section_servers"))
-                tokenActions.selectAuto?.let { selectAuto ->
-                    FptnAutoServerRow(tokenActions.autoSelect, canSelectServer, selectAuto)
-                }
-                servers.forEach { server ->
-                    FptnServerRow(server, !tokenActions.autoSelect && server == selectedServer, canSelectServer) {
-                        onSelectServer(server)
-                    }
-                }
-            }
+            DesktopFptnServersCard(servers, selectedServer, canSelectServer, tokenActions, onSelectServer)
         }
         tokenActions.connectionError?.takeUnless { it == failure }?.let { StatusCard(it) }
         failure?.let { StatusCard(it) }
@@ -151,38 +140,56 @@ fun FptnDesktopSettingsScreen(
 }
 
 @Composable
-private fun FptnAutoServerRow(selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().testTag("fptn_server_auto")
-            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = selected, onClick = null, enabled = enabled)
-        Text(desktopString("fptn_server_auto"), modifier = Modifier.padding(start = 8.dp))
-    }
-}
-
-@Composable
-private fun FptnServerRow(server: FptnDesktopServer, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth()
-            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = selected, onClick = null, enabled = enabled)
-        server.countryCode?.let {
-            Text(it, modifier = Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyLarge)
-        }
-        Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
-            Text(server.name, style = MaterialTheme.typography.bodyMedium)
-            Text(
-                "${server.host}:${server.port}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+private fun DesktopFptnServersCard(
+    servers: List<FptnDesktopServer>,
+    selectedServer: FptnDesktopServer?,
+    enabled: Boolean,
+    actions: FptnTokenActions,
+    onSelect: (FptnDesktopServer) -> Unit,
+) {
+    var open by remember(enabled, servers) { mutableStateOf(false) }
+    val autoLabel = desktopString("fptn_server_auto")
+    val selectedLabel = if (actions.autoSelect) autoLabel else selectedServer?.name ?: autoLabel
+    FptnServersCard(
+        hasToken = true,
+        title = desktopString("fptn_section_servers"),
+        currentLabel = selectedLabel,
+        onOpen = if (enabled) ({ open = true }) else null,
+    )
+    if (open && enabled) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text(desktopString("fptn_section_servers")) },
+            text = {
+                FptnServerChoices(
+                    autoLabel = autoLabel,
+                    autoSelected = actions.autoSelect,
+                    onAutoSelect = actions.selectAuto?.let { selectAuto ->
+                        {
+                            open = false
+                            selectAuto()
+                        }
+                    },
+                    servers = servers.map { server ->
+                        FptnServerChoice(
+                            key = server,
+                            label = server.name,
+                            flag = server.countryCode.orEmpty(),
+                            selected = !actions.autoSelect && server == selectedServer,
+                            tag = "fptn_server_${FptnDesktopServerSelection.serverId(server)}",
+                            detail = "${server.host}:${server.port}",
+                            onSelect = {
+                                open = false
+                                onSelect(server)
+                            },
+                        )
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { open = false }) { Text(desktopString("backup_cancel")) }
+            },
+        )
     }
 }
 

@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -122,7 +123,8 @@ class FptnDesktopSettingsScreenTest {
         onNodeWithText("Подключить FPTN").assertIsNotEnabled()
         onNodeWithTag("fptn_server_list").assertExists()
         onNodeWithTag("fptn_bypass_card").assertExists()
-        onNodeWithText("Primary server").performScrollTo().assertIsDisplayed().performClick()
+        onNodeWithTag("fptn_server_list").performScrollTo().performClick()
+        onNodeWithTag("fptn_server_${FptnDesktopServerSelection.serverId(server)}").performClick()
         waitForIdle()
         runOnIdle { assertEquals(server, selectedServer) }
         onNodeWithText("Подключить FPTN").assertIsEnabled()
@@ -186,23 +188,34 @@ class FptnDesktopSettingsScreenTest {
                 }
             }
         }
-        onNodeWithText("backup.example:8443").performScrollTo().performClick()
+        onNodeWithTag("fptn_server_list").performScrollTo().performClick()
+        onNodeWithTag("fptn_server_${FptnDesktopServerSelection.serverId(backup)}").performClick()
         waitForIdle()
-        onNodeWithText("Backup").assertIsSelected()
+        onNodeWithText("Backup").assertExists()
+        onNodeWithTag("fptn_server_list").performScrollTo().performClick()
+        onNodeWithTag("fptn_server_${FptnDesktopServerSelection.serverId(backup)}").assertIsSelected()
+        pending = true
+        waitForIdle()
+        onNodeWithTag("fptn_server_${FptnDesktopServerSelection.serverId(backup)}").assertDoesNotExist()
+        pending = false
+        waitForIdle()
+        onNodeWithTag("fptn_server_${FptnDesktopServerSelection.serverId(backup)}").assertDoesNotExist()
         onNodeWithText("Подключить FPTN").performScrollTo().performClick()
         pending = true
         waitForIdle()
         onNodeWithText("Подождите…").assertIsNotEnabled()
-        onNodeWithText("First").assertIsNotEnabled()
+        onNodeWithTag("fptn_server_list").assertHasNoClickAction()
         onNodeWithText("Заменить токен").assertIsNotEnabled()
         state = DesktopVpnController.State.ACTIVE_UNVERIFIED
         pending = false
         waitForIdle()
-        onNodeWithText("Backup").assertIsSelected().assertIsNotEnabled()
+        onNodeWithText("Backup").assertExists()
+        onNodeWithTag("fptn_server_list").assertHasNoClickAction()
         onNodeWithText("Проверка подключения…").performScrollTo().assertIsEnabled().performClick()
         state = DesktopVpnController.State.STOPPED
         waitForIdle()
-        onNodeWithText("Backup").assertIsSelected().assertIsEnabled()
+        onNodeWithTag("fptn_server_list").performScrollTo().performClick()
+        onNodeWithTag("fptn_server_${FptnDesktopServerSelection.serverId(backup)}").assertIsSelected().performClick()
         onNodeWithText("Подключить FPTN").performScrollTo().performClick()
         waitForIdle()
         assertEquals(listOf("backup.example", "disconnect", "backup.example"), events)

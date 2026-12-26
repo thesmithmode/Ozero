@@ -13,7 +13,9 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import io.mockk.every
 import io.mockk.mockk
@@ -109,6 +111,34 @@ class SharedUiContractTest {
     }
 
     @Test
+    fun sharedFptnServerChoicesAt360Dp() {
+        lateinit var view: View
+        val selected = mutableStateOf("Automatic")
+        rule.setContent {
+            view = LocalView.current
+            FptnServersComparisonFixture(selected)
+        }
+        val viewport = rule.onNodeWithTag("fptn_servers_viewport").assertIsDisplayed()
+        assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().right - viewport.getUnclippedBoundsInRoot().left)
+        val bounds = viewport.fetchSemanticsNode().boundsInRoot
+        rule.runOnIdle { saveComparisonScreenshot(view, bounds, "fptn-servers-shared-360.png") }
+        rule.onNodeWithTag("fptn_server_auto").assertIsSelected()
+        rule.onNodeWithTag("fptn_fixture_South").performClick().assertIsSelected()
+        assertEquals("South", selected.value)
+    }
+
+    @Test
+    fun fptnServerChoicesRemainKeyedAndScrollable() {
+        val selected = mutableStateOf("Automatic")
+        val names = mutableStateOf((1..20).map { "Server $it" })
+        rule.setContent { FptnServersComparisonFixture(selected, names.value) }
+        rule.onNodeWithTag("fptn_fixture_Server 20").performScrollTo().performClick().assertIsSelected()
+        rule.runOnIdle { names.value = names.value.reversed() }
+        rule.onNodeWithTag("fptn_fixture_Server 20").performScrollTo().assertIsSelected()
+    }
+
+    @Test
+    @Config(qualifiers = "en-w360dp-h800dp")
     fun combinedWarpSettingsScreenAt360Dp() {
         lateinit var view: View
         val warp = mockk<WarpEngineSettingsViewModel>(relaxed = true)
@@ -132,9 +162,11 @@ class SharedUiContractTest {
         }
 
         val screen = rule.onNodeWithTag("warp_settings").assertIsDisplayed()
-        val bounds = screen.fetchSemanticsNode().boundsInRoot
         assertEquals(360.dp, screen.getUnclippedBoundsInRoot().right - screen.getUnclippedBoundsInRoot().left)
         rule.onNodeWithTag("warp_transport_apply").assertIsDisplayed().assertIsEnabled()
+        rule.onNodeWithTag("warp_transport_masque").performClick().assertIsSelected()
+        rule.onNodeWithText("No registered profile").assertIsDisplayed()
+        val bounds = rule.onRoot().fetchSemanticsNode().boundsInRoot
         rule.runOnIdle {
             val bitmap = Bitmap.createBitmap(bounds.width.toInt(), bounds.height.toInt(), Bitmap.Config.ARGB_8888)
             try {
@@ -150,7 +182,6 @@ class SharedUiContractTest {
                 bitmap.recycle()
             }
         }
-        rule.onNodeWithTag("warp_transport_masque").performClick().assertIsSelected()
         rule.onNodeWithText("WARP").assertIsDisplayed()
         rule.onNodeWithTag("warp_transport_apply").performClick()
     }

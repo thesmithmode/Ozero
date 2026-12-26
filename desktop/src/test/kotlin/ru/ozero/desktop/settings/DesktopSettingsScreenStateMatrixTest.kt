@@ -7,9 +7,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
@@ -89,10 +91,12 @@ class DesktopSettingsScreenStateMatrixTest {
             val selectionEnabled = nextState == DesktopVpnController.State.STOPPED && !isPending
             onNodeWithText(server.name).performScrollTo().assertIsDisplayed()
             if (selectionEnabled) {
-                onNodeWithText(server.name).performClick()
+                onNodeWithTag("fptn_server_list").performScrollTo().performClick()
+                onNodeWithTag("fptn_server_${FptnDesktopServerSelection.serverId(server)}").performClick()
                 assertEquals("select", actions.last())
                 onNodeWithText("Заменить токен").assertIsEnabled()
             } else {
+                onNodeWithTag("fptn_server_list").assertHasNoClickAction()
                 onNodeWithText("Заменить токен").assertIsNotEnabled()
             }
         }
