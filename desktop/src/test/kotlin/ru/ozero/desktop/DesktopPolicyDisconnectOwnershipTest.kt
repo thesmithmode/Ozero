@@ -2,7 +2,11 @@ package ru.ozero.desktop
 
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -83,6 +87,40 @@ class DesktopPolicyDisconnectOwnershipTest {
             assertTrue(cleaned)
             assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
             assertEquals(listOf(id), stops)
+            assertEquals(1, events.count { it == "routes:close" })
+        }
+    }
+
+    @Test
+    fun `cancelling the caller does not abandon confirmed owner cleanup`() = runBlocking {
+        runtime().use { runtime ->
+            val session = start(runtime, "warp")
+            val entered = CountDownLatch(1)
+            val release = CompletableDeferred<Unit>()
+            var state = DesktopVpnController.State.VERIFIED
+            var cleaned = false
+            val owner = DesktopEngineSwitch.Session(
+                readState = { state },
+                cancelStart = { error("Unexpected cancellation") },
+                stop = {
+                    entered.countDown()
+                    release.await()
+                    state = DesktopVpnController.State.STOPPED
+                },
+            )
+            val job = launch(Dispatchers.Default) {
+                disconnectDesktopStartupOwner(
+                    runtime, session, "WARP", "warp", DesktopEngineSwitch(), mapOf("WARP" to owner),
+                ) {
+                    cleaned = true
+                }
+            }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            job.cancel()
+            release.complete(Unit)
+            job.join()
+            assertTrue(cleaned)
+            assertEquals(DesktopVpnController.State.STOPPED, state)
             assertEquals(1, events.count { it == "routes:close" })
         }
     }

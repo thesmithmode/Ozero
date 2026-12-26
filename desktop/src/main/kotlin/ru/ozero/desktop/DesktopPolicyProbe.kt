@@ -155,24 +155,26 @@ internal suspend fun disconnectDesktopStartupOwner(
     engineSwitch: DesktopEngineSwitch,
     owners: Map<String, DesktopEngineSwitch.Session>,
     onOwnedCleanupComplete: () -> Unit = {},
-): Boolean = DesktopEngineSessionVerifier.disconnectIfCurrentOwner(
-    attemptedEngineId = engineId,
-    activePolicyEngineId = runtime.snapshot().engineId,
-    expectedPolicyEngineId = expectedPolicyEngineId,
-) {
-    val policyStopped = session == null ||
-        withTimeoutOrNull(30_000) {
-            runtime.disconnectSession(session).await()
-        } == true
-    if (!policyStopped) return@disconnectIfCurrentOwner false
-    val owner = when (engineId) {
-        "WARP", "FPTN", "URNETWORK" -> engineId
-        "BYEDPI" -> engineId.takeIf { expectedPolicyEngineId == null }
-        else -> null
+): Boolean = withContext(NonCancellable + Dispatchers.IO) {
+    DesktopEngineSessionVerifier.disconnectIfCurrentOwner(
+        attemptedEngineId = engineId,
+        activePolicyEngineId = runtime.snapshot().engineId,
+        expectedPolicyEngineId = expectedPolicyEngineId,
+    ) {
+        val policyStopped = session == null ||
+            withTimeoutOrNull(30_000) {
+                runtime.disconnectSession(session).await()
+            } == true
+        if (!policyStopped) return@disconnectIfCurrentOwner false
+        val owner = when (engineId) {
+            "WARP", "FPTN", "URNETWORK" -> engineId
+            "BYEDPI" -> engineId.takeIf { expectedPolicyEngineId == null }
+            else -> null
+        }
+        val stopped = owner == null || engineSwitch.disconnectSessions(listOf(owners.getValue(owner)))
+        // disconnectSession checks the captured session under the runtime lock. A skipped
+        // owner or failed stop cannot establish that this startup was cleaned up.
+        if (stopped && session != null && runtime.currentPolicySession == null) onOwnedCleanupComplete()
+        stopped
     }
-    val stopped = owner == null || engineSwitch.disconnectSessions(listOf(owners.getValue(owner)))
-    // disconnectSession checks the captured session under the runtime lock. A skipped
-    // owner or failed stop cannot establish that this startup was cleaned up.
-    if (stopped && session != null && runtime.currentPolicySession == null) onOwnedCleanupComplete()
-    stopped
 }
