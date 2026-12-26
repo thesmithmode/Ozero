@@ -4,7 +4,6 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -16,7 +15,6 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopLiveTraffic
-import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 @OptIn(ExperimentalTestApi::class)
@@ -40,9 +38,7 @@ class DesktopHomeErrorCardTest {
     @Test
     fun `regional probe guidance names the English routing controls`() = runComposeUiTest {
         setContent {
-            CompositionLocalProvider(LocalDesktopLanguageTag provides "en") {
-                HomeErrorPage(HomeErrorPageFixture(policyGuidance = "regional guidance"))
-            }
+            HomeErrorPage(HomeErrorPageFixture(policyGuidance = "regional guidance", languageTag = "en"))
         }
         onNodeWithText("domain rule for ipapi.co", substring = true).assertIsDisplayed()
         onNodeWithText("Current engine", substring = true).assertIsDisplayed()
@@ -71,6 +67,7 @@ private data class HomeErrorPageFixture(
     val engineAutoPriority: List<String> = listOf("WARP", "SINGBOX"),
     val width: Dp = 460.dp,
     val height: Dp = 800.dp,
+    val languageTag: String = "ru",
 )
 
 @Composable
@@ -80,7 +77,7 @@ private fun HomeErrorPage(
     onConnect: () -> Unit = {},
 ) {
     Box(Modifier.size(fixture.width, fixture.height)) {
-        OzeroDesktopTheme {
+        OzeroDesktopTheme(languageTag = fixture.languageTag) {
             HomePage(
                 homeScrollState = homeScrollState,
                 model = DesktopHomePageModel(

@@ -174,16 +174,28 @@ internal class MainEngineStarterOwnershipTest : MainOrchestrationFixture() {
         val connection = UrnetworkDesktopConnection(host)
         DesktopAppTestFixture(home, urNetworkConnection = connection).use { fixture ->
             val state = fixture.contentState()
-            state.userPreferences = state.userPreferences.copy(urNetworkTermsAccepted = true, ipv6Enabled = false)
+            state.userPreferences = state.userPreferences.copy(
+                urNetworkTermsAccepted = true, ipv6Enabled = false, manualEngineId = "URNETWORK",
+            )
             repeat(2) {
                 val outcome = state.startIdleDesktopEngine("URNETWORK", false, null).get(5, TimeUnit.SECONDS)
                 assertTrue(outcome is DesktopEngineStartOutcome.Failed)
                 assertTrue((outcome as DesktopEngineStartOutcome.Failed).cleanupComplete)
                 assertNull(state.policyRuntime.currentPolicySession)
                 assertFalse(connection.snapshot().cleanupPending)
-                assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
+                assertEquals(UrnetworkDesktopConnection.State.FAILED, connection.snapshot().state)
+                assertTrue(connection.snapshot().failure?.isNotBlank() == true)
                 // Completion schedules UI publication; observe the UI only after its prior events.
-                SwingUtilities.invokeAndWait { assertEquals(connection.snapshot(), state.urNetworkSnapshot) }
+                SwingUtilities.invokeAndWait {
+                    assertEquals(connection.snapshot(), state.urNetworkSnapshot)
+                    state.finishDesktopConnect(
+                        DesktopAutoConnectCoordinator.Result.Exhausted("preparation failed", true),
+                        null,
+                        "URNETWORK",
+                        listOf("URNETWORK"),
+                    )
+                    assertEquals(DesktopPowerAction.START, state.homeModel(DesktopHomeAccess.Standard, null).powerAction())
+                }
             }
         }
         val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
