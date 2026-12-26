@@ -12,6 +12,7 @@ import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopRouteConflictPrompt
 import ru.ozero.desktop.vpn.core.DesktopVpnHandoverManager
+import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
 internal class DesktopDelayedHandoverPromptTest : MainDesktopActionFixture() {
     private val prompt = DesktopRouteConflictPrompt("FPTN", "tun0", "Office", DesktopVpnHandoverManager.NETWORK_MANAGER)
@@ -46,6 +47,24 @@ internal class DesktopDelayedHandoverPromptTest : MainDesktopActionFixture() {
             assertEquals(prompt, state.handoverPrompt)
             assertFalse(state.handoverRetryInProgress)
         }
+    }
+
+    @Test
+    fun `a displayed stale prompt cannot stop a newer connection`() {
+        val state = desktop
+        SwingUtilities.invokeAndWait { queueCompletedConflict() }
+        SwingUtilities.invokeAndWait { assertEquals(prompt, state.handoverPrompt) }
+        runBlocking {
+            state.engineSwitch.connect("WARP", emptyList()) { DesktopEngineStartOutcome.Started }
+        }
+        var stopped = false
+        state.switchSessionsByOwner["POLICY"] = DesktopEngineSwitch.Session(
+            readState = { State.VERIFIED },
+            cancelStart = {},
+            stop = { stopped = true },
+        )
+        assertEquals(DesktopEngineStartOutcome.Rejected, state.retryDesktopManualHandover(prompt).join())
+        assertFalse(stopped)
     }
 
     private fun queueCompletedConflict() {

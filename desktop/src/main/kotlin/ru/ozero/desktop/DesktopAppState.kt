@@ -159,6 +159,7 @@ internal class DesktopAppState(
     var profileError by run { mutableStateOf<String?>(null) }
     var homeDismissedFailure by run { mutableStateOf(false) }
     var handoverPrompt by run { mutableStateOf<DesktopRouteConflictPrompt?>(null) }
+    var handoverRetryGuard: Pair<DesktopRouteConflictPrompt, DesktopEngineSwitch.RetryGuard>? = null
     var handoverRetryInProgress by run { mutableStateOf(false) }
     var handoverRetryError by run { mutableStateOf<String?>(null) }
     val subscriptionStore = run { DesktopSubscriptionStore() }
