@@ -81,8 +81,9 @@ class UrnetworkSettingsScreen360Test {
             }
         }
         val viewport = onNodeWithTag("ur_screen_360").assertIsDisplayed()
-        assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().width)
-        assertEquals(720.dp, viewport.getUnclippedBoundsInRoot().height)
+        val bounds = viewport.getUnclippedBoundsInRoot()
+        assertEquals(360.dp, bounds.right - bounds.left)
+        assertEquals(720.dp, bounds.bottom - bounds.top)
         onNodeWithText(desktopString("urnetwork_balance_empty")).assertIsDisplayed()
         onNodeWithText(desktopString("urnetwork_location_connect_first")).assertIsDisplayed()
         saveComparisonScreenshot(viewport, "urnetwork-offline-360.png")

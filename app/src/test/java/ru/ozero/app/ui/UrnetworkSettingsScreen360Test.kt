@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -75,8 +76,9 @@ class UrnetworkSettingsScreen360Test {
         }
         val app = ApplicationProvider.getApplicationContext<Application>()
         val viewport = rule.onNodeWithTag("ur_screen_360").assertIsDisplayed()
-        assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().width)
-        assertEquals(720.dp, viewport.getUnclippedBoundsInRoot().height)
+        val bounds = viewport.getUnclippedBoundsInRoot()
+        assertEquals(360.dp, bounds.right - bounds.left)
+        assertEquals(720.dp, bounds.bottom - bounds.top)
         rule.onNodeWithText(app.getString(R.string.urnetwork_balance_empty)).assertIsDisplayed()
         rule.onNodeWithText(app.getString(R.string.urnetwork_location_connect_first)).assertIsDisplayed()
         val offlineBounds = viewport.fetchSemanticsNode().boundsInRoot
@@ -95,6 +97,7 @@ class UrnetworkSettingsScreen360Test {
         rule.runOnIdle { assertEquals("Berlin", query.value) }
         rule.onNode(hasSetTextAction()).performTextReplacement("")
         val auto = app.getString(R.string.urnetwork_location_best_available)
+        scroll.performScrollToNode(hasText(auto))
         rule.onNodeWithText(auto).assertIsSelected().performClick()
         verify(exactly = 1) { locations.selectLocation(null) }
     }
