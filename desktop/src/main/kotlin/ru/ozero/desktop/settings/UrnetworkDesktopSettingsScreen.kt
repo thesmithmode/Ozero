@@ -35,8 +35,8 @@ import ru.ozero.app.ui.settings.engines.UrnetworkLocationSearch
 import ru.ozero.app.ui.settings.engines.UrnetworkLocationTitle
 import ru.ozero.app.ui.settings.engines.UrnetworkModeLabels
 import ru.ozero.app.ui.settings.engines.UrnetworkModeSection
-import ru.ozero.app.ui.settings.engines.UrnetworkSectionDivider
-import ru.ozero.app.ui.settings.engines.UrnetworkSettingsFrame
+import ru.ozero.app.ui.settings.engines.UrnetworkSettingsCard
+import ru.ozero.app.ui.settings.engines.UrnetworkSharedTrafficRow
 import ru.ozero.desktop.LocalDesktopSessionStatus
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
@@ -96,26 +96,26 @@ internal fun UrnetworkDesktopSettingsScreen(
             Box(Modifier.padding(bottom = 12.dp)) { UrnetworkTermsCard(termsAccepted) { showTerms = true } }
         }
         item("settings") {
-            UrnetworkSettingsFrame {
-                UrnetworkSharedTrafficSection(visibleServices, connected)
-                UrnetworkSectionDivider()
-                UrnetworkPerformanceControls(
-                    performance = performance ?: UrnetworkDesktopPerformanceSettings(),
-                    enabled = canChoose,
-                    onChange = onPerformanceChange,
-                )
-                Text(
-                    if (connection.state == UrnetworkDesktopConnection.State.STOPPED) {
-                        "Настройки применяются перед следующим подключением."
-                    } else {
-                        "Изменения вступят в силу после переподключения."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                UrnetworkSectionDivider()
-                UrnetworkCheckIpSection()
-            }
+            UrnetworkSettingsCard(
+                traffic = { UrnetworkSharedTrafficSection(visibleServices, connected) },
+                mode = {
+                    UrnetworkPerformanceControls(
+                        performance = performance ?: UrnetworkDesktopPerformanceSettings(),
+                        enabled = canChoose,
+                        onChange = onPerformanceChange,
+                    )
+                    Text(
+                        if (connection.state == UrnetworkDesktopConnection.State.STOPPED) {
+                            "Настройки применяются перед следующим подключением."
+                        } else {
+                            "Изменения вступят в силу после переподключения."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                checkIp = { UrnetworkCheckIpSection() },
+            )
         }
         item("location") {
             UrnetworkLocationHeader(
@@ -137,43 +137,41 @@ internal fun UrnetworkDesktopSettingsScreen(
 
 @Composable
 private fun UrnetworkSharedTrafficSection(services: UrnetworkDesktopServices?, connected: Boolean) {
-    Column {
-        Text(
-            desktopString("urnetwork_shared_traffic_title"),
-            style = MaterialTheme.typography.bodyMedium,
-            color = ru.ozero.app.ui.theme.OzeroPalette.Text,
-        )
-        val traffic = services?.sharedTraffic.takeIf { connected }
-        when {
-            traffic != null -> {
-                Text(
-                    formatTrafficTotal(traffic.unpaidBytes),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ru.ozero.app.ui.theme.OzeroPalette.Text2,
-                    modifier = Modifier.testTag("urnetwork_shared_traffic_value"),
-                )
-                if (traffic.stale) {
+    UrnetworkSharedTrafficRow(
+        title = desktopString("urnetwork_shared_traffic_title"),
+        value = {
+            val traffic = services?.sharedTraffic.takeIf { connected }
+            when {
+                traffic != null -> {
                     Text(
-                        "Данные не обновлены. Показано последнее значение.",
+                        formatTrafficTotal(traffic.unpaidBytes),
                         style = MaterialTheme.typography.bodySmall,
+                        color = ru.ozero.app.ui.theme.OzeroPalette.Text2,
+                        modifier = Modifier.testTag("urnetwork_shared_traffic_value"),
                     )
+                    if (traffic.stale) {
+                        Text(
+                            "Данные не обновлены. Показано последнее значение.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
+                !connected -> Text(
+                    "Подключитесь к URnetwork, чтобы получить данные.", style = MaterialTheme.typography.bodySmall,
+                )
+                services?.sharedTrafficLoad == UrnetworkServiceLoad.ERROR -> Text(
+                    "Не удалось получить статистику.", style = MaterialTheme.typography.bodySmall,
+                )
+                else -> Text("Загружаем статистику…", style = MaterialTheme.typography.bodySmall)
             }
-            !connected -> Text(
-                "Подключитесь к URnetwork, чтобы получить данные.", style = MaterialTheme.typography.bodySmall,
+            Text(
+                "Неоплаченный трафик по данным сервиса, не локальный трафик ПК. " +
+                    "Предоставление трафика и история пока недоступны.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            services?.sharedTrafficLoad == UrnetworkServiceLoad.ERROR -> Text(
-                "Не удалось получить статистику.", style = MaterialTheme.typography.bodySmall,
-            )
-            else -> Text("Загружаем статистику…", style = MaterialTheme.typography.bodySmall)
-        }
-        Text(
-            "Неоплаченный трафик по данным сервиса, не локальный трафик ПК. " +
-                "Предоставление трафика и история пока недоступны.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
+        },
+    )
 }
 
 @Composable
@@ -198,7 +196,7 @@ private fun UrnetworkRuntimeCard(
     connection: UrnetworkDesktopConnection.Snapshot,
     runtimeSupported: Boolean,
 ) {
-    UrnetworkSettingsCard("Состояние встроенного компонента") {
+    DesktopUrnetworkInfoCard("Состояние встроенного компонента") {
         Text(
             if (runtimeSupported) {
                 "Встроенный runtime доступен на Windows и Linux x64."
@@ -216,7 +214,7 @@ private fun UrnetworkRuntimeCard(
 
 @Composable
 private fun UrnetworkTermsCard(termsAccepted: Boolean, onReview: () -> Unit) {
-    UrnetworkSettingsCard("Условия сервиса") {
+    DesktopUrnetworkInfoCard("Условия сервиса") {
         Text(if (termsAccepted) "Условия подтверждены." else "Условия ещё не подтверждены.")
         if (!termsAccepted) {
             Button(onClick = onReview, modifier = Modifier.testTag("urnetwork_review_terms")) {
@@ -438,7 +436,7 @@ internal fun UrnetworkTermsDialog(onAcceptTerms: () -> Boolean, onDismiss: () ->
 }
 
 @Composable
-private fun UrnetworkSettingsCard(title: String?, content: @Composable () -> Unit) {
+private fun DesktopUrnetworkInfoCard(title: String?, content: @Composable () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(

@@ -25,6 +25,7 @@ import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import ru.ozero.app.ui.UrnetworkSettingsComparisonFixture
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationChoice
@@ -37,6 +38,17 @@ import ru.ozero.desktop.saveComparisonScreenshot
 
 @OptIn(ExperimentalTestApi::class)
 class UrnetworkSettingsScreen360Test {
+    @Test
+    fun `shared settings card matches Android at 360dp`() = runComposeUiTest {
+        var clicks = 0
+        setContent { UrnetworkSettingsComparisonFixture { clicks++ } }
+        val viewport = onNodeWithTag("urnetwork_card_viewport").assertIsDisplayed()
+        assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().right - viewport.getUnclippedBoundsInRoot().left)
+        saveComparisonScreenshot(viewport, "urnetwork-card-shared-360.png")
+        onNodeWithText("Shared traffic").performClick()
+        assertEquals(1, clicks)
+    }
+
     @Test
     fun `offline and ready screens stay usable at 360dp`() = runComposeUiTest {
         var connected by mutableStateOf(false)

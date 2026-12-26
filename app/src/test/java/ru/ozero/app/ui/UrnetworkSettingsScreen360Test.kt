@@ -50,6 +50,22 @@ class UrnetworkSettingsScreen360Test {
     @get:Rule val rule = createComposeRule()
 
     @Test
+    fun sharedSettingsCardMatchesDesktopAt360Dp() {
+        lateinit var view: View
+        var clicks = 0
+        rule.setContent {
+            view = LocalView.current
+            UrnetworkSettingsComparisonFixture { clicks++ }
+        }
+        val viewport = rule.onNodeWithTag("urnetwork_card_viewport").assertIsDisplayed()
+        assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().right - viewport.getUnclippedBoundsInRoot().left)
+        val bounds = viewport.fetchSemanticsNode().boundsInRoot
+        rule.runOnIdle { saveComparisonScreenshot(view, bounds, "urnetwork-card-shared-360.png") }
+        rule.onNodeWithText("Shared traffic").performClick()
+        rule.runOnIdle { assertEquals(1, clicks) }
+    }
+
+    @Test
     fun notConnectedAndReadyShowRealScreensAt360Dp() {
         val settings = mockk<UrnetworkEngineSettingsViewModel>(relaxed = true)
         every { settings.insufficientBalance } returns MutableStateFlow(false)

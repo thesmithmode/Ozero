@@ -2,10 +2,8 @@ package ru.ozero.app.ui.settings.engines
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -336,27 +334,26 @@ private fun SettingsCard(
     onSelectProvideNetworkMode: (UrnetworkProvideNetworkMode) -> Unit,
     onOpenSharedTraffic: () -> Unit,
 ) {
-    UrnetworkSettingsFrame {
-        ProvideSection(
-            provideNetworkMode = provideNetworkMode,
-            onSelectProvideNetworkMode = onSelectProvideNetworkMode,
-        )
-        SharedTrafficSection(
-            sharedTrafficBytes = sharedTrafficBytes,
-            onClick = onOpenSharedTraffic,
-        )
-        UrnetworkSectionDivider()
-        ModeSection(
-            selected = windowType,
-            fixedIp = fixedIp,
-            allowDirect = allowDirect,
-            onSelect = onSelectWindowType,
-            onToggleFixedIp = onToggleFixedIp,
-            onToggleAllowDirect = onToggleAllowDirect,
-        )
-        UrnetworkSectionDivider()
-        CheckIpRow()
-    }
+    UrnetworkSettingsCard(
+        provide = {
+            ProvideSection(
+                provideNetworkMode = provideNetworkMode,
+                onSelectProvideNetworkMode = onSelectProvideNetworkMode,
+            )
+        },
+        traffic = { SharedTrafficSection(sharedTrafficBytes, onOpenSharedTraffic) },
+        mode = {
+            ModeSection(
+                selected = windowType,
+                fixedIp = fixedIp,
+                allowDirect = allowDirect,
+                onSelect = onSelectWindowType,
+                onToggleFixedIp = onToggleFixedIp,
+                onToggleAllowDirect = onToggleAllowDirect,
+            )
+        },
+        checkIp = { CheckIpRow() },
+    )
 }
 
 @Composable
@@ -447,28 +444,17 @@ private fun CheckIpRow() {
 
 @Composable
 private fun SharedTrafficSection(sharedTrafficBytes: Long, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = stringResource(R.string.urnetwork_shared_traffic_title),
-                style = MaterialTheme.typography.bodyMedium,
-                color = OzeroPalette.Text,
-            )
+    UrnetworkSharedTrafficRow(
+        title = stringResource(R.string.urnetwork_shared_traffic_title),
+        onClick = onClick,
+        value = {
             Text(
                 text = formatBytes(sharedTrafficBytes),
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroPalette.Text2,
             )
-        }
-        Text(text = "›", style = MaterialTheme.typography.bodyLarge, color = OzeroPalette.Text3)
-    }
+        },
+    )
 }
 
 @Composable

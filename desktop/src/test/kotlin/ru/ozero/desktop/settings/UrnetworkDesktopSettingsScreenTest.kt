@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -215,6 +216,7 @@ class UrnetworkDesktopSettingsScreenTest {
         }
         val scroll = onNodeWithTag("urnetwork_desktop_settings")
         scroll.performScrollToNode(hasText("Загружаем статистику…"))
+        onNodeWithText(DesktopStrings.get("urnetwork_shared_traffic_title", "ru")).assertHasNoClickAction()
         onNodeWithTag("urnetwork_shared_traffic_value").assertDoesNotExist()
         runOnIdle {
             assertEquals(emptyList<String>(), opened)
