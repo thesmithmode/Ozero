@@ -1,5 +1,6 @@
 package ru.ozero.desktop.vpn.core
 
+import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -68,6 +69,61 @@ class KaringLinuxAssociationTest {
         proof = false
         assertNull(admit())
         assertEquals(listOf("xdg", "desktop", "package"), calls)
+    }
+
+    @Test
+    fun `official 3212 entry without mime requires intact package and empty handler`() {
+        val executable = Path.of("/opt/karing/karing")
+        var handler = ""
+        var packageOwner = "karing: $executable"
+        var packageVerified = true
+        var secure = true
+        val queries = mutableListOf<String>()
+        fun admit() = KaringLinuxAssociation.admittedCandidate(
+            connect = false,
+            expected = route,
+            handler = { handler },
+            desktop = { official },
+            verify = {
+                KaringLinuxExecutable.verifiedKaringDeb(
+                    executable,
+                    regularFile = { true },
+                    query = { command ->
+                        when {
+                            "-W" in command -> {
+                                queries += "status"
+                                "install ok installed\n1.2.29+3212\namd64\n"
+                            }
+                            "-S" in command -> {
+                                queries += "owner"
+                                packageOwner
+                            }
+                            else -> {
+                                queries += "verify"
+                                if (packageVerified) "" else "changed"
+                            }
+                        }
+                    },
+                    secureFile = { secure },
+                    legacyNobody = { false },
+                )
+            },
+        )
+        assertNotNull(admit())
+        assertEquals(listOf("status", "owner", "verify"), queries)
+        queries.clear()
+        handler = "other.desktop"
+        assertNull(admit())
+        assertTrue(queries.isEmpty())
+        handler = ""
+        packageOwner = "another-package: $executable"
+        assertNull(admit())
+        packageOwner = "karing: $executable"
+        secure = false
+        assertNull(admit())
+        secure = true
+        packageVerified = false
+        assertNull(admit())
     }
 
     @Test
