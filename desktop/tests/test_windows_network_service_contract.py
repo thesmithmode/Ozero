@@ -283,7 +283,11 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         loop_start = host.index("internal fun runServiceLoop")
         production = host[host.index("private fun runService()"):loop_start]
         binding = production[production.index("runServiceLoop("):]
-        self.assertIn("recoverHev = hevBackend::recoverBeforeNetworkRestoration", binding)
+        self.assertRegex(
+            binding,
+            r"recoverHev\s*=\s*\{\s*classifierStager\.recover\(\)\s*"
+            r"hevBackend\.recoverBeforeNetworkRestoration\(\)\s*\},",
+        )
         self.assertIn("recoverWarp = { journal.recoverWarpTunnel(warpBackend) }", binding)
         self.assertIn("recoverNetwork = configurator::recoverServiceNetworkState", binding)
         self.assertIn("acceptClient = { serveOnePipe(leases, journal) }", binding)
@@ -338,6 +342,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("releaseOwner = leases::releaseAfterPipeDisconnect", serve_method)
         release = lease[lease.index("override fun releaseAfterPipeDisconnect"):lease.index("fun retryDisconnectedOwnerCleanup")]
         self.assertLess(release.index("markDisconnected(caller)"), release.index("stopNetworkLease()"))
+        self.assertLess(release.index("classifierRegistry?.disconnect(caller)"), release.index("stopNetworkLease()"))
         self.assertLess(release.index("stopNetworkLease()"), release.index("retryDisconnected()"))
         self.assertIn("lease.owner == caller", release)
         self.assertIn("current == null", release)
