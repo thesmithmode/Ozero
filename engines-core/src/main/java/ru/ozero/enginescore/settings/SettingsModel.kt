@@ -31,6 +31,13 @@ data class SettingsModel(
     val engineConfirmationRequired: Boolean = false,
     val warpTransport: EngineId = if (manualEngine == EngineId.MASQUE) EngineId.MASQUE else EngineId.WARP,
 ) {
+    fun withSelectedWarpTransport(): SettingsModel =
+        if (manualEngine == EngineId.WARP || manualEngine == EngineId.MASQUE) {
+            copy(manualEngine = warpTransport)
+        } else {
+            this
+        }
+
     companion object {
         val DEFAULT_SPLIT_MODE: SplitTunnelMode = SplitTunnelMode.ALL
         const val DEFAULT_IPV6_ENABLED: Boolean = false

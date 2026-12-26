@@ -16,6 +16,20 @@ import kotlin.test.assertTrue
 class SettingsModelCoverageTest {
 
     @Test
+    fun `selected warp transport replaces only warp and masque manual choices`() {
+        for (manual in listOf(EngineId.WARP, EngineId.MASQUE)) {
+            for (transport in listOf(EngineId.WARP, EngineId.MASQUE)) {
+                val saved = SettingsModel(manualEngine = manual, warpTransport = transport, killswitchEnabled = true)
+                assertEquals(saved.copy(manualEngine = transport), saved.withSelectedWarpTransport())
+            }
+        }
+        for (manual in listOf(null) + EngineId.values().filterNot { it == EngineId.WARP || it == EngineId.MASQUE }) {
+            val saved = SettingsModel(manualEngine = manual, warpTransport = EngineId.MASQUE, killswitchEnabled = true)
+            assertEquals(saved, saved.withSelectedWarpTransport())
+        }
+    }
+
+    @Test
     fun `settings defaults expose product baseline`() {
         val model = SettingsModel.DEFAULT
 

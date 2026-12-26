@@ -57,7 +57,11 @@ class StartSequenceCoordinatorBehaviorTest {
             )
             val fixture = startFixture(
                 engine,
-                settings = SettingsModel(trafficMode = mode, manualEngine = EngineId.MASQUE, warpTransport = EngineId.MASQUE),
+                settings = SettingsModel(
+                    trafficMode = mode,
+                    manualEngine = EngineId.MASQUE,
+                    warpTransport = EngineId.MASQUE,
+                ),
             )
             if (mode == TrafficMode.TUN) {
                 fixture.establishedTunFd()
@@ -207,7 +211,12 @@ class StartSequenceCoordinatorBehaviorTest {
     @Test
     fun `platform always-on with saved proxy uses the real TUN path not a local-only Connected event`() = runTest {
         val engine = FakeEnginePlugin(EngineId.MASQUE, 2080, capabilities = standaloneProxyCapabilities())
-        val saved = SettingsModel(trafficMode = TrafficMode.PROXY, manualEngine = EngineId.MASQUE, warpTransport = EngineId.MASQUE)
+        val saved =
+            SettingsModel(
+                trafficMode = TrafficMode.PROXY,
+                manualEngine = EngineId.MASQUE,
+                warpTransport = EngineId.MASQUE,
+            )
         val fixture = startFixture(engine, settings = saved)
         val fd = fixture.establishedTunFd()
         every { fixture.tunnelGateway.start(any()) } returns 0
