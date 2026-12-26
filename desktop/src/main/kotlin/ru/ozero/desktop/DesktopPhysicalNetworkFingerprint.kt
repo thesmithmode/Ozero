@@ -9,8 +9,15 @@ import ru.ozero.desktop.vpn.windows.BoundedProcessOutput
 
 /** Physical link and default-gateway evidence used to ignore Ozero's own tunnel route events. */
 internal object DesktopPhysicalNetworkFingerprint {
-    fun current(osName: String = System.getProperty("os.name").orEmpty()): List<String>? = runCatching {
-        val interfaces = physicalInterfaces()
+    fun current(osName: String = System.getProperty("os.name").orEmpty()): List<String>? =
+        read(osName, includeAddresses = false)
+
+    // Policy verification also needs to notice address changes on the same physical link.
+    fun currentForPolicy(osName: String = System.getProperty("os.name").orEmpty()): List<String>? =
+        read(osName, includeAddresses = true)
+
+    private fun read(osName: String, includeAddresses: Boolean): List<String>? = runCatching {
+        val interfaces = physicalInterfaces(includeAddresses)
         val routes = when {
             osName.startsWith("Linux", ignoreCase = true) -> linuxDefaultRoutes()
             osName.startsWith("Windows", ignoreCase = true) -> windowsDefaultRoutes()
@@ -60,7 +67,7 @@ internal object DesktopPhysicalNetworkFingerprint {
         }.sorted()
     }
 
-    private fun physicalInterfaces(): List<String> {
+    private fun physicalInterfaces(includeAddresses: Boolean): List<String> {
         val availableInterfaces = NetworkInterface.getNetworkInterfaces() ?: return emptyList()
         val physical = Collections.list(availableInterfaces).filterNot {
             isExcludedPhysicalInterface(it)
@@ -69,7 +76,13 @@ internal object DesktopPhysicalNetworkFingerprint {
             if (!network.isUp) return@mapNotNull null
             val hardwareAddress = network.hardwareAddress?.joinToString("") { "%02x".format(it.toInt() and 0xff) }
                 .orEmpty()
-            "link:${network.name}:${network.displayName.orEmpty()}:$hardwareAddress"
+            val addresses = if (includeAddresses) {
+                Collections.list(network.inetAddresses).map { it.hostAddress }.sorted().joinToString(",")
+            } else {
+                ""
+            }
+            val link = "link:${network.name}:${network.displayName.orEmpty()}:$hardwareAddress"
+            if (includeAddresses) "$link:$addresses" else link
         }
     }
 

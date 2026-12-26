@@ -4,6 +4,8 @@ import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -40,6 +42,9 @@ class DesktopPolicyRecheckTest {
         return session
     }
 
+    private fun DesktopPolicyRuntime.scheduleTestRecheck(probe: DesktopPolicyProbe, scope: CoroutineScope): Job? =
+        schedulePolicyRecheck(probe, scope) { listOf("physical-route") }
+
     @Test
     fun `failed startup verification cannot publish a verified session`() {
         runtime().use { runtime ->
@@ -68,19 +73,19 @@ class DesktopPolicyRecheckTest {
                     release.await()
                     verified
                 }
-                assertNull(runtime.schedulePolicyRecheck(probe, this))
+                assertNull(runtime.scheduleTestRecheck(probe, this))
                 runtime.networkChanged()
-                val first = checkNotNull(runtime.schedulePolicyRecheck(probe, this))
+                val first = checkNotNull(runtime.scheduleTestRecheck(probe, this))
                 try {
                     withTimeout(5_000) { entered.await() }
                     runtime.networkChanged()
-                    assertNull(runtime.schedulePolicyRecheck(probe, this))
+                    assertNull(runtime.scheduleTestRecheck(probe, this))
                 } finally {
                     release.complete(Unit)
                 }
                 withTimeout(5_000) { first.join() }
                 assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
-                val second = checkNotNull(runtime.schedulePolicyRecheck(DesktopPolicyProbe { verified }, this))
+                val second = checkNotNull(runtime.scheduleTestRecheck(DesktopPolicyProbe { verified }, this))
                 withTimeout(5_000) { second.join() }
                 assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
                 assertFalse(events.contains("routes:close"))
@@ -92,7 +97,7 @@ class DesktopPolicyRecheckTest {
         runtime().use { runtime ->
             val session = runtime.start()
             runtime.networkChanged()
-            val task = checkNotNull(runtime.schedulePolicyRecheck(DesktopPolicyProbe { error("offline") }, this))
+            val task = checkNotNull(runtime.scheduleTestRecheck(DesktopPolicyProbe { error("offline") }, this))
             withTimeout(5_000) { task.join() }
             assertTrue(session.probeResult is LinuxPolicyProbeResult.Unavailable)
             assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
@@ -106,9 +111,42 @@ class DesktopPolicyRecheckTest {
             val session = runtime.start()
             runtime.networkChanged()
             val probe = DesktopPolicyProbe { withTimeout(0L) { verified } }
-            val task = checkNotNull(runtime.schedulePolicyRecheck(probe, this))
+            val task = checkNotNull(runtime.scheduleTestRecheck(probe, this))
             withTimeout(5_000) { task.join() }
             assertFalse(task.isCancelled)
+            assertTrue(session.probeResult is LinuxPolicyProbeResult.Unavailable)
+            assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+            assertFalse(events.contains("routes:close"))
+        }
+    }
+
+    @Test
+    fun `missing physical network does not probe or publish verification`() = runBlocking {
+        runtime().use { runtime ->
+            val session = runtime.start()
+            runtime.networkChanged()
+            var calls = 0
+            val probe = DesktopPolicyProbe { calls++; verified }
+            val task = checkNotNull(runtime.schedulePolicyRecheck(probe, this) { null })
+            withTimeout(5_000) { task.join() }
+            assertEquals(0, calls)
+            assertTrue(session.probeResult is LinuxPolicyProbeResult.Unavailable)
+            assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+            assertFalse(events.contains("routes:close"))
+        }
+    }
+
+    @Test
+    fun `physical network change rejects a successful probe`() = runBlocking {
+        runtime().use { runtime ->
+            val session = runtime.start()
+            runtime.networkChanged()
+            var reads = 0
+            val task = checkNotNull(runtime.schedulePolicyRecheck(DesktopPolicyProbe { verified }, this) {
+                if (reads++ == 0) listOf("old-network") else listOf("new-network")
+            })
+            withTimeout(5_000) { task.join() }
+            assertEquals(2, reads)
             assertTrue(session.probeResult is LinuxPolicyProbeResult.Unavailable)
             assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
             assertFalse(events.contains("routes:close"))
@@ -131,7 +169,7 @@ class DesktopPolicyRecheckTest {
                 }
                 verified
             }
-            val task = checkNotNull(runtime.schedulePolicyRecheck(probe, this))
+            val task = checkNotNull(runtime.scheduleTestRecheck(probe, this))
             try {
                 withTimeout(5_000) { entered.await() }
                 task.cancel()
