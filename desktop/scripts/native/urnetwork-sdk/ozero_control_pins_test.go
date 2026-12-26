@@ -117,6 +117,11 @@ func ozeroTestPinnedManager(t *testing.T, pins map[string][]string, key *Network
         Bundled: true, NetExposeServerIps: true, NetExposeServerHostNames: true,
         LinkHostName: "ur.io", MigrationHostName: "bringyour.com", Wallet: "solana",
     }
+    unpinned := ozeroNewNetworkSpaceManager(ctx, "", true, nil)
+    if unpinned == nil { t.Fatal("ordinary manager rejected") }
+    unpinnedSpace := unpinned.UpdateNetworkSpaceValues(key, values)
+    ozeroAssertSafeLoggers(t, unpinnedSpace)
+    unpinned.Close()
     manager := ozeroNewNetworkSpaceManager(ctx, storage, true, pins)
     if manager == nil { t.Fatal("fresh manager rejected") }
     space := manager.UpdateNetworkSpaceValues(key, values)
@@ -173,11 +178,19 @@ func ozeroAssertApiPins(t *testing.T, space *NetworkSpace, address string) {
     if space == nil || space.GetApi() == nil || space.GetApi().clientStrategy != space.clientStrategy {
         t.Fatal("API does not use the pinned client strategy")
     }
-    if space.GetApi().log == nil { t.Fatal("pinned API must have a safe logger") }
+    ozeroAssertSafeLoggers(t, space)
     settings := space.GetApi().clientStrategy.DohSettings()
     if settings == nil || settings.DnsResolverSettings == nil ||
         len(settings.DnsResolverSettings.DohServerHostAddrs["api.bringyour.com"]) != 1 ||
         settings.DnsResolverSettings.DohServerHostAddrs["api.bringyour.com"][0] != address {
         t.Fatal("API strategy lacks the initial pinned address")
+    }
+}
+
+func ozeroAssertSafeLoggers(t *testing.T, space *NetworkSpace) {
+    t.Helper()
+    if space == nil || space.log == nil || space.clientStrategySettings == nil ||
+        space.clientStrategySettings.Log == nil || space.clientStrategySettings.ConnectSettings.Log == nil {
+        t.Fatal("space and client settings must carry a safe logger")
     }
 }
