@@ -574,7 +574,7 @@ class WindowsNetworkBrokerClient internal constructor(
     internal class PipeConnection private constructor(
         private val handle: Pointer,
         private val api: Api,
-    ) : WindowsNetworkBrokerTransport {
+    ) : WindowsNetworkBrokerTransport, WindowsCancellableBrokerPipe {
         private val input = DataInputStream(HandleInputStream(handle, api))
         private val output = DataOutputStream(HandleOutputStream(handle, api))
 
@@ -620,6 +620,10 @@ class WindowsNetworkBrokerClient internal constructor(
 
         override fun close() {
             api.close(handle)
+        }
+
+        override fun cancelPendingIo() {
+            api.cancelControlIo(handle)
         }
 
         companion object {
@@ -829,6 +833,12 @@ class WindowsNetworkBrokerClient internal constructor(
 
         internal open fun newPacketIo(handle: Pointer): WindowsPacketDuplexIo =
             WindowsOverlappedPacketIo(handle, nativeCalls)
+
+        open fun cancelControlIo(handle: Pointer) {
+            val cancelled = nativeCalls.kernelInt("CancelIoEx", arrayOf(handle, Pointer.NULL)) != 0
+            val error = if (cancelled) 0 else nativeCalls.lastError()
+            check(cancelled || error == 1168) { "Could not cancel Windows broker control I/O" }
+        }
 
         open fun closePacketHandle(handle: Pointer) {
             check(nativeCalls.kernelInt("CloseHandle", arrayOf(handle)) != 0) {

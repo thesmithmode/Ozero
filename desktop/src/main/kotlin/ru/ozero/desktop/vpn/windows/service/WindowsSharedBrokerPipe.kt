@@ -1,80 +1,136 @@
 package ru.ozero.desktop.vpn.windows.service
 
-/** A failed shared RPC must revoke the whole pipe, not merely release one borrower. */
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+
 internal interface WindowsAbortableBrokerPipe : WindowsBrokerPipe {
     fun abort()
 }
 
-/** Serializes control RPCs and keeps the authenticated pipe alive while either dependent lease owns it. */
+/** Implementations must request cancellation without waiting for the RPC's own monitor. */
+internal interface WindowsCancellableBrokerPipe : WindowsBrokerPipe {
+    fun cancelPendingIo()
+}
+
+/** Serializes RPCs while allowing revocation to cancel an in-flight control operation. */
 internal class WindowsSharedBrokerPipe(private val pipe: WindowsBrokerPipe) {
+    private val state = java.lang.Object()
+    private val rpcLock = ReentrantLock()
+    private val closeLock = Any()
     private var references = 0
     private var revoked = false
     private var pipeClosed = false
+    private var active: Handle? = null
 
-    @Synchronized
-    fun acquire(): WindowsAbortableBrokerPipe {
+    fun acquire(): WindowsAbortableBrokerPipe = synchronized(state) {
         check(!revoked && !pipeClosed) { "Windows shared broker connection is unavailable" }
         references++
-        return Handle()
+        Handle()
     }
 
-    @Synchronized
-    private fun exchange(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response {
-        check(!revoked && !pipeClosed) { "Windows shared broker connection is unavailable" }
-        return pipe.exchange(request)
+    private fun <T> call(handle: Handle, action: () -> T): T {
+        check(rpcLock.tryLock(CANCEL_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)) {
+            "Windows broker request queue is unavailable"
+        }
+        try {
+            synchronized(state) {
+                check(!handle.retiring && !handle.released && !revoked && !pipeClosed) {
+                    "Windows shared broker connection is unavailable"
+                }
+                active = handle
+            }
+            try {
+                return action()
+            } finally {
+                synchronized(state) {
+                    active = null
+                    state.notifyAll()
+                }
+            }
+        } finally {
+            rpcLock.unlock()
+        }
     }
 
-    @Synchronized
-    private fun stop(request: WindowsNetworkBrokerProtocol.Request.Stop): Boolean {
-        check(!revoked && !pipeClosed) { "Windows shared broker connection is unavailable" }
-        return pipe.stop(request)
-    }
-
-    @Synchronized
     private fun abortPipe() {
-        revoked = true
+        synchronized(state) { revoked = true }
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CANCEL_TIMEOUT_MILLIS)
+        while (true) {
+            if (synchronized(state) { active == null }) break
+            val cancellable = pipe as? WindowsCancellableBrokerPipe
+                ?: throw IllegalStateException("Windows broker RPC cannot be cancelled")
+            cancellable.cancelPendingIo()
+            synchronized(state) {
+                if (active != null) {
+                    val remaining = deadline - System.nanoTime()
+                    check(remaining > 0) { "Windows broker RPC cancellation is incomplete" }
+                    val waitMillis = minOf(CANCEL_RETRY_MILLIS, TimeUnit.NANOSECONDS.toMillis(remaining).coerceAtLeast(1))
+                    state.wait(waitMillis)
+                }
+            }
+        }
         closePipe()
     }
 
-    @Synchronized
-    private fun release() {
-        check(references > 0) { "Windows shared broker reference was already released" }
-        if (references == 1) closePipe()
-        references--
+    private fun release(handle: Handle) {
+        val last = synchronized(state) {
+            if (handle.released) return
+            handle.retiring = true
+            check(!handle.closing) { "Windows broker reference cleanup is already in progress" }
+            check(active !== handle) { "Windows broker reference still has an active RPC" }
+            check(references > 0) { "Windows broker reference count is invalid" }
+            if (references == 1) {
+                check(active == null) { "Windows broker connection still has an active RPC" }
+                revoked = true
+                handle.closing = true
+                true
+            } else {
+                references--
+                handle.released = true
+                false
+            }
+        }
+        if (last) {
+            try {
+                closePipe()
+            } catch (failure: Throwable) {
+                synchronized(state) { handle.closing = false }
+                throw failure
+            }
+            synchronized(state) {
+                references--
+                handle.closing = false
+                handle.released = true
+            }
+        }
     }
 
-    private fun closePipe() {
-        if (!pipeClosed) {
-            pipe.close()
-            pipeClosed = true
-        }
+    private fun closePipe() = synchronized(closeLock) {
+        if (synchronized(state) { pipeClosed }) return@synchronized
+        pipe.close()
+        synchronized(state) { pipeClosed = true }
     }
 
     private inner class Handle : WindowsAbortableBrokerPipe {
-        private var released = false
+        var retiring = false
+        var released = false
+        var closing = false
 
-        @Synchronized
-        override fun exchange(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response {
-            check(!released) { "Windows shared broker reference is closed" }
-            return this@WindowsSharedBrokerPipe.exchange(request)
-        }
+        override fun exchange(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response =
+            call(this) { pipe.exchange(request) }
 
-        @Synchronized
-        override fun stop(request: WindowsNetworkBrokerProtocol.Request.Stop): Boolean {
-            check(!released) { "Windows shared broker reference is closed" }
-            return this@WindowsSharedBrokerPipe.stop(request)
-        }
+        override fun stop(request: WindowsNetworkBrokerProtocol.Request.Stop): Boolean =
+            call(this) { pipe.stop(request) }
 
-        @Synchronized
         override fun abort() {
-            if (!released) abortPipe()
+            synchronized(state) { if (released) return }
+            abortPipe()
         }
+        override fun close() = release(this)
+    }
 
-        @Synchronized
-        override fun close() {
-            if (released) return
-            release()
-            released = true
-        }
+    private companion object {
+        const val CANCEL_TIMEOUT_MILLIS = 5_000L
+        const val CANCEL_RETRY_MILLIS = 25L
     }
 }
