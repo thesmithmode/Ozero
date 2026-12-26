@@ -39,7 +39,7 @@ class WindowsDirectWfpPermitTest {
     }
 
     private class Socket(private val events: MutableList<String>) : WindowsDirectBoundSocket {
-        override val flow = WindowsEgressGuard.UnderlayFlow(3, "192.168.1.10", 50_000, "8.8.8.8", 443)
+        override val flow = WindowsEgressGuard.DirectFlow(3, "192.168.1.10", 50_000, "8.8.8.8", 443, 6)
         override fun connect() { events += "connect" }
         override fun shutdown() { events += "shutdown" }
         override fun close() { events += "socket-close" }

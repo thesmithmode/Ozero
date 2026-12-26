@@ -15,11 +15,11 @@ import kotlin.concurrent.withLock
 import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 
-/** Service-owned IPv4 TCP/443 socket. It is not exposed as a general broker operation. */
+/** Service-owned IPv4 TCP socket. It is not exposed as a general broker operation. */
 internal class WindowsDirectTcpSocket private constructor(
     private val api: WindowsDirectWinsock,
     private val handle: Pointer,
-    override val flow: WindowsEgressGuard.UnderlayFlow,
+    override val flow: WindowsEgressGuard.DirectFlow,
 ) : WindowsDirectBoundSocket {
     private val lifecycle = ReentrantLock()
     private val idle = lifecycle.newCondition()
@@ -203,7 +203,7 @@ internal class WindowsDirectTcpSocket private constructor(
 
     companion object {
         /** Opens only on the guard's current verified physical IPv4 interface. */
-        fun open(destination: String): WindowsDirectTcpSocket {
+        fun open(destination: String, remotePort: Int): WindowsDirectTcpSocket {
             check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true))
             val remote = RouteInputs.ip(destination)
             require(remote.family == 4 && remote.literal == destination) { "Direct endpoint must be a numeric IPv4 address" }
@@ -212,7 +212,9 @@ internal class WindowsDirectTcpSocket private constructor(
             val source = adapter.inetAddresses.asSequence().filterIsInstance<Inet4Address>().firstOrNull {
                 !it.isAnyLocalAddress && !it.isLoopbackAddress && !it.isLinkLocalAddress && !it.isMulticastAddress
             } ?: throw IOException("Direct physical adapter has no usable IPv4 address")
-            return openBound(loadWinsock(), index, source.hostAddress, destination) { it.validatePhysicalInterface() }
+            return openBound(loadWinsock(), index, source.hostAddress, destination, remotePort) {
+                it.validatePhysicalInterface()
+            }
         }
 
         internal fun openBound(
@@ -220,7 +222,8 @@ internal class WindowsDirectTcpSocket private constructor(
             interfaceIndex: Int,
             source: String,
             destination: String,
-            validate: (WindowsEgressGuard.UnderlayFlow) -> Unit,
+            remotePort: Int,
+            validate: (WindowsEgressGuard.DirectFlow) -> Unit,
         ): WindowsDirectTcpSocket {
             require(interfaceIndex in 1..0x00ff_ffff) { "Direct interface index is invalid" }
             val localIp = RouteInputs.ip(source)
@@ -228,7 +231,7 @@ internal class WindowsDirectTcpSocket private constructor(
             require(localIp.family == 4 && localIp.literal == source && remoteIp.family == 4 && remoteIp.literal == destination) {
                 "Direct socket addresses must be canonical IPv4 literals"
             }
-            WindowsEgressGuard.UnderlayFlow(interfaceIndex, source, 1, destination, 443).validate(0)
+            WindowsEgressGuard.DirectFlow(interfaceIndex, source, 1, destination, remotePort, IPPROTO_TCP).validate(0)
             val startup = Memory(512)
             val startupStatus = api.WSAStartup(0x0202, startup)
             if (startupStatus != 0) throw IOException("Winsock startup failed ($startupStatus)")
@@ -261,7 +264,7 @@ internal class WindowsDirectTcpSocket private constructor(
                     throw IOException("Direct socket source could not be verified")
                 }
                 val port = java.lang.Short.toUnsignedInt(java.lang.Short.reverseBytes(local.getShort(2)))
-                val flow = WindowsEgressGuard.UnderlayFlow(interfaceIndex, source, port, destination, 443)
+                val flow = WindowsEgressGuard.DirectFlow(interfaceIndex, source, port, destination, remotePort, IPPROTO_TCP)
                 flow.validate(0)
                 validate(flow)
                 return WindowsDirectTcpSocket(api, handle, flow)

@@ -15,7 +15,7 @@ class WindowsDirectTcpSocketTest {
     @Test
     fun `bind verifies exclusive source and interface before permitting and connecting`() {
         val api = FakeWinsock()
-        val socket = WindowsDirectTcpSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8") {
+        val socket = WindowsDirectTcpSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8", 443) {
             api.events += "validated"
         }
         assertEquals(42, socket.flow.interfaceIndex)
@@ -41,7 +41,7 @@ class WindowsDirectTcpSocketTest {
     fun `interface mismatch rejects socket before permission and releases resources`() {
         val api = FakeWinsock().apply { reportedInterface = 43 }
         assertThrows(IOException::class.java) {
-            WindowsDirectTcpSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8") { error("must not validate") }
+            WindowsDirectTcpSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8", 443) { error("must not validate") }
         }
         assertTrue("bind" in api.events)
         assertEquals(listOf("socket-close", "cleanup"), api.events.takeLast(2))
@@ -52,7 +52,7 @@ class WindowsDirectTcpSocketTest {
         for (destination in listOf("127.0.0.1", "192.0.2.1", "example.invalid")) {
             val api = FakeWinsock()
             assertThrows(IllegalArgumentException::class.java) {
-                WindowsDirectTcpSocket.openBound(api, 42, "192.168.1.10", destination) {}
+                WindowsDirectTcpSocket.openBound(api, 42, "192.168.1.10", destination, 443) {}
             }
             assertTrue(api.events.isEmpty())
         }
@@ -62,7 +62,7 @@ class WindowsDirectTcpSocketTest {
     fun `failed socket cleanup is retained and retried after unsuccessful bind`() {
         val api = FakeWinsock().apply { bindFailure = true; closeFailure = true }
         val failure = assertThrows(WindowsDirectFlowStartFailure::class.java) {
-            WindowsDirectTcpSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8") {}
+            WindowsDirectTcpSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8", 443) {}
         }
         assertEquals("socket-close", api.events.last())
         api.closeFailure = false
@@ -73,7 +73,7 @@ class WindowsDirectTcpSocketTest {
     @Test
     fun `shutdown cancels a pending connect before socket close`() {
         val api = FakeWinsock().apply { pendingConnect = true }
-        val socket = WindowsDirectTcpSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8") {}
+        val socket = WindowsDirectTcpSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8", 443) {}
         val executor = Executors.newSingleThreadExecutor()
         try {
             val future = executor.submit { runCatching(socket::connect) }
@@ -93,7 +93,7 @@ class WindowsDirectTcpSocketTest {
             received = byteArrayOf(3, 4, 5)
             sendLimit = 2
         }
-        val socket = WindowsDirectTcpSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8") {}
+        val socket = WindowsDirectTcpSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8", 443) {}
         try {
             socket.connect()
             val destination = ByteArray(8)

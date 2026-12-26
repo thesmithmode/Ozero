@@ -157,6 +157,34 @@ internal object WindowsEgressGuard {
         val protocol: Int = IPPROTO_TCP,
     )
 
+    /** A single service-owned socket, never a destination-wide or process-wide exemption. */
+    internal data class DirectFlow(
+        val interfaceIndex: Int,
+        val localAddress: String,
+        val localPort: Int,
+        val remoteAddress: String,
+        val remotePort: Int,
+        val protocol: Int,
+    ) {
+        fun validate(tunnelInterfaceIndex: Int) {
+            require(interfaceIndex > 0 && interfaceIndex != tunnelInterfaceIndex)
+            require(localPort in 1..65_535 && remotePort in 1..65_535)
+            require(protocol == IPPROTO_TCP || protocol == IPPROTO_UDP)
+            val local = RouteInputs.ip(localAddress)
+            val remote = RouteInputs.ip(remoteAddress)
+            require(local.family == 4 && remote.family == 4)
+            require(local.literal == localAddress && remote.literal == remoteAddress)
+            val localInet = java.net.InetAddress.getByName(local.literal)
+            require(!localInet.isAnyLocalAddress && !localInet.isLoopbackAddress &&
+                !localInet.isLinkLocalAddress && !localInet.isMulticastAddress)
+            require(isGlobalUnicast(remote.literal))
+        }
+
+        fun validatePhysicalInterface() {
+            UnderlayFlow(interfaceIndex, localAddress, localPort, remoteAddress, 443).validatePhysicalInterface()
+        }
+    }
+
     private const val IPPROTO_TCP = 6
     private const val IPPROTO_UDP = 17
 
@@ -288,6 +316,12 @@ internal object WindowsEgressGuard {
         val lease = activeGuardLease
             ?: throw WindowsEgressGuardException("A Windows underlay flow requires an active egress guard")
         return lease.prepareUnderlayFlow(flow)
+    }
+
+    internal fun prepareDirectFlow(flow: DirectFlow): WindowsPreparedScopedPermit {
+        val lease = activeGuardLease
+            ?: throw WindowsEgressGuardException("A Windows direct flow requires an active egress guard")
+        return lease.prepareDirectFlow(flow)
     }
 
     fun permitWarpTelegramFlow(flow: WarpTelegramFlow): AutoCloseable {
@@ -863,18 +897,33 @@ internal object WindowsEgressGuard {
         interfaceLuid: Long? = null,
     ): FilterSpec {
         flow.validate(tunnelInterfaceIndex)
-        val remote = RouteInputs.ip(flow.remoteAddress)
-        val layer = if (remote.family == 4) layerTransportOutboundV4 else layerTransportOutboundV6
+        return buildPhysicalFlowPermit(
+            DirectFlow(
+                flow.interfaceIndex, flow.localAddress, flow.localPort,
+                flow.remoteAddress, flow.remotePort, flow.protocol,
+            ),
+            "permit one scoped TCP underlay flow",
+            interfaceLuid,
+        )
+    }
+
+    internal fun buildDirectFlowPermit(
+        tunnelInterfaceIndex: Int,
+        flow: DirectFlow,
+        interfaceLuid: Long? = null,
+    ): FilterSpec {
+        flow.validate(tunnelInterfaceIndex)
+        return buildPhysicalFlowPermit(flow, "permit one scoped direct flow", interfaceLuid)
+    }
+
+    private fun buildPhysicalFlowPermit(flow: DirectFlow, label: String, interfaceLuid: Long?): FilterSpec {
         return FilterSpec(
             UUID.randomUUID(),
-            layer,
-            "permit one scoped TCP underlay flow",
+            layerTransportOutboundV4,
+            label,
             FWP_ACTION_PERMIT,
             FWP_UINT8,
             WEIGHT_SCOPED_PERMIT,
-            // A lower-weight full-tunnel block clears the action right. This permit is
-            // safe to terminate arbitration only because every socket tuple condition
-            // below is mandatory and validated before the filter is installed.
             FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
             listOf(
                 interfaceCondition(interfaceLuid ?: interfaceLuid(flow.interfaceIndex), FWP_MATCH_EQUAL),
@@ -1171,6 +1220,14 @@ internal object WindowsEgressGuard {
             pendingCleanupFailureMessage =
             "Could not close a failed WARP scoped WFP session; refusing another socket lease",
         )
+        private val directFlowLeases = WindowsScopedFlowLeaseRegistry<DirectFlow, WfpEngine>(
+            resourceFactory = { WfpEngine(dynamicSession = true) },
+            installResource = { engine, flow ->
+                ensureProviderAndSublayer(engine)
+                engine.addFilters(listOf(buildDirectFlowPermit(tunnelInterfaceIndex, flow)))
+            },
+            pendingCleanupFailureMessage = "Could not close a failed Windows direct WFP session",
+        )
 
         @Synchronized
         fun permitUnderlayFlow(flow: UnderlayFlow): AutoCloseable {
@@ -1197,6 +1254,16 @@ internal object WindowsEgressGuard {
         }
 
         @Synchronized
+        fun prepareDirectFlow(flow: DirectFlow): WindowsPreparedScopedPermit {
+            check(!closed && !lifecycleLease.isFiltersRemoved) { "The Windows egress guard is closing" }
+            return directFlowLeases.prepare(flow) {
+                it.validate(tunnelInterfaceIndex)
+                it.validatePhysicalInterface()
+                require(it.interfaceIndex == underlayInterfaceIndex) { "Windows underlay interface changed" }
+            }
+        }
+
+        @Synchronized
         fun permitWarpTelegramFlow(flow: WarpTelegramFlow): AutoCloseable {
             check(!closed && !lifecycleLease.isFiltersRemoved) { "The Windows egress guard is closing" }
             return warpTelegramFlowLeases.acquire(flow) {
@@ -1208,9 +1275,11 @@ internal object WindowsEgressGuard {
         override fun close() {
             if (closed) return
             underlayFlowLeases.requireNoLiveLeases()
+            directFlowLeases.requireNoLiveLeases()
             warpTelegramFlowLeases.requireNoLiveLeases()
             try {
                 underlayFlowLeases.closePendingResources()
+                directFlowLeases.closePendingResources()
                 warpTelegramFlowLeases.closePendingResources()
                 lifecycleLease.close()
                 closed = true

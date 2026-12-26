@@ -5,8 +5,8 @@ import ru.ozero.desktop.vpn.windows.WindowsPreparedScopedPermit
 
 /** A prepared session stays reachable even if the native filter installation partially fails. */
 internal class WindowsDirectWfpPermit(
-    private val prepare: (WindowsEgressGuard.UnderlayFlow) -> WindowsPreparedScopedPermit =
-        WindowsEgressGuard::prepareUnderlayFlow,
+    private val prepare: (WindowsEgressGuard.DirectFlow) -> WindowsPreparedScopedPermit =
+        WindowsEgressGuard::prepareDirectFlow,
 ) : WindowsDirectPermit {
     private var prepared: WindowsPreparedScopedPermit? = null
     private var attempted = false

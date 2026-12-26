@@ -21,7 +21,7 @@ class WindowsDirectTcpSocketNativeTest {
             }.firstOrNull() ?: error("Windows test runner has no usable IPv4 interface")
         val api = Native.load("Ws2_32", WindowsDirectWinsock::class.java)
         val socket = WindowsDirectTcpSocket.openBound(
-            api, candidate.first.index, candidate.second.hostAddress, "8.8.8.8",
+            api, candidate.first.index, candidate.second.hostAddress, "8.8.8.8", 443,
         ) {}
         try {
             assertEquals(candidate.first.index, socket.flow.interfaceIndex)
