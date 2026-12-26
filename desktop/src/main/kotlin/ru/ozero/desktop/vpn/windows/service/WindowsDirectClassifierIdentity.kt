@@ -14,6 +14,7 @@ internal class WindowsDirectClassifierIdentity(
     private val isPinnedImage: (Path) -> Boolean = WindowsDirectClassifierImage::isPinned,
     private val ownsPair: (Int, Long, Int, Long) -> Boolean = WindowsPolicySocksSocketOwnership::isOwnedPair,
     private val ownsUdp: (Int, Long) -> Boolean = WindowsPolicySocksSocketOwnership::ownsUdpPort,
+    private val isAlive: (Long) -> Boolean = { ProcessHandle.of(it).map(ProcessHandle::isAlive).orElse(false) },
 ) {
     fun register(caller: WindowsPipeCaller, childPid: Long, expectedExecutable: Path): Ticket {
         caller.requireInteractiveLocal()
@@ -44,6 +45,12 @@ internal class WindowsDirectClassifierIdentity(
             if (!authorize(caller, uiPort, childPort) || udpPort !in 1..65_535) return false
             if (!ownsUdp(udpPort, childPid)) return false
             return inspect(childPid) == facts && authorize(caller, uiPort, childPort)
+        }
+
+        fun hasStopped(): Boolean {
+            if (!isAlive(childPid)) return true
+            val observed = inspect(childPid) ?: return false
+            return observed.started != facts.started
         }
     }
 
