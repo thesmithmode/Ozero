@@ -526,7 +526,8 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                         },
                         onActive = active@{ result ->
                             val effectiveResult = if (
-                                engineId == DesktopEngineOption.WARP.name && expectedPolicyEngineId == null &&
+                                engineId == DesktopEngineOption.WARP.name &&
+                                expectedPolicyEngineId == null &&
                                 System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
                             ) {
                                 verifyStandaloneWindowsWarp(cancellation, metadataRequestGeneration) ?: result

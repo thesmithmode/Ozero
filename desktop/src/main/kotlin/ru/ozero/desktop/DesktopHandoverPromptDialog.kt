@@ -20,93 +20,98 @@ import ru.ozero.desktop.vpn.core.DesktopVpnHandoverManager
 import ru.ozero.desktop.vpn.core.desktopRouteConflictInstructions
 import ru.ozero.desktop.vpn.core.desktopRouteConflictTitle
 
+private class HandoverDialogAttempt {
+    val gate = DesktopHandoverRetryGate()
+    var control by mutableStateOf<DesktopHandoverRetryControl?>(null)
+    var cancelRequested by mutableStateOf(false)
+}
+
 @Composable
 internal fun DesktopAppState.HandoverPromptDialog() {
     handoverPrompt?.let { prompt ->
-        val retryGate = remember(prompt) { DesktopHandoverRetryGate() }
-        var retryControl by remember(prompt) { mutableStateOf<DesktopHandoverRetryControl?>(null) }
-        var cancelRequested by remember(prompt) { mutableStateOf(false) }
-        val automaticHandover = canAutomaticallyHandover(prompt)
-
-        // A second click can be queued before Compose disables the buttons.
-        fun canRespond() = handoverPrompt === prompt && !handoverRetryInProgress
+        val attempt = remember(prompt) { HandoverDialogAttempt() }
+        val automatic = canAutomaticallyHandover(prompt)
         fun dismiss() {
-            if (canRespond()) handoverPrompt = null
+            if (handoverPrompt === prompt && !handoverRetryInProgress) handoverPrompt = null
         }
         AlertDialog(
             onDismissRequest = ::dismiss,
-            title = {
-                Text(desktopRouteConflictTitle(prompt))
-            },
+            title = { Text(desktopRouteConflictTitle(prompt)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(desktopRouteConflictInstructions(prompt, automaticHandover))
-                    handoverRetryError?.let {
-                        Text(it, color = MaterialTheme.colorScheme.error)
-                    }
+                    Text(desktopRouteConflictInstructions(prompt, automatic))
+                    handoverRetryError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             },
             confirmButton = {
                 Button(
                     enabled = !handoverRetryInProgress,
-                    onClick = {
-                        if (!retryGate.begin(canRespond())) return@Button
-                        handoverRetryInProgress = true
-                        handoverRetryError = null
-                        val control = DesktopHandoverRetryControl()
-                        retryControl = control
-                        cancelRequested = false
-                        // Consent requires both the action shown to the user and
-                        // the current policy to authorize automatic handover.
-                        val retry = if (automaticHandover && canAutomaticallyHandover(prompt)) {
-                            retryDesktopHandover(prompt, control)
-                        } else {
-                            retryDesktopManualHandover(prompt, control)
-                        }
-                        retry.whenComplete { result, failure ->
-                            SwingUtilities.invokeLater {
-                                if (handoverPrompt !== prompt || retryControl !== control) return@invokeLater
-                                retryGate.finish()
-                                retryControl = null
-                                handoverRetryInProgress = false
-                                if (result == DesktopEngineStartOutcome.Started) handoverPrompt = null
-                                handoverRetryError = engineStartError(
-                                    result,
-                                    failure,
-                                    fallback = "Не удалось запустить выбранный движок.",
-                                    exceptionFallback = "Не удалось повторить подключение.",
-                                    cancelled = "Подключение отменено.",
-                                )
-                            }
-                        }
-                    },
+                    onClick = { retryHandoverPrompt(prompt, automatic, attempt) },
                 ) {
-                    Text(
-                        when {
-                            handoverRetryInProgress -> "Подключение…"
-                            automaticHandover -> "Отключить и продолжить"
-                            else -> "Повторить"
-                        },
-                    )
+                    Text(handoverRetryLabel(handoverRetryInProgress, automatic))
                 }
             },
             dismissButton = {
                 if (handoverRetryInProgress) {
                     TextButton(
-                        enabled = !cancelRequested && retryControl != null,
-                        onClick = {
-                            if (handoverPrompt !== prompt || cancelRequested) return@TextButton
-                            val control = retryControl ?: return@TextButton
-                            cancelRequested = true
-                            Thread({ control.cancel() }, "ozero-handover-cancel").apply { isDaemon = true }.start()
-                        },
-                    ) { Text(if (cancelRequested) "Отмена…" else "Отменить подключение") }
+                        enabled = !attempt.cancelRequested && attempt.control != null,
+                        onClick = { cancelHandoverPrompt(prompt, attempt) },
+                    ) { Text(if (attempt.cancelRequested) "Отмена…" else "Отменить подключение") }
                 } else {
                     TextButton(onClick = ::dismiss) { Text("Оставить как есть") }
                 }
             },
         )
     }
+}
+
+private fun handoverRetryLabel(inProgress: Boolean, automatic: Boolean): String = when {
+    inProgress -> "Подключение…"
+    automatic -> "Отключить и продолжить"
+    else -> "Повторить"
+}
+
+private fun DesktopAppState.retryHandoverPrompt(
+    prompt: DesktopRouteConflictPrompt,
+    automatic: Boolean,
+    attempt: HandoverDialogAttempt,
+) {
+    // A second click can be queued before Compose disables the buttons.
+    if (!attempt.gate.begin(handoverPrompt === prompt && !handoverRetryInProgress)) return
+    handoverRetryInProgress = true
+    handoverRetryError = null
+    val control = DesktopHandoverRetryControl()
+    attempt.control = control
+    attempt.cancelRequested = false
+    // Consent requires both the action shown and the current policy to authorize handover.
+    val retry = if (automatic && canAutomaticallyHandover(prompt)) {
+        retryDesktopHandover(prompt, control)
+    } else {
+        retryDesktopManualHandover(prompt, control)
+    }
+    retry.whenComplete { result, failure ->
+        SwingUtilities.invokeLater {
+            if (handoverPrompt !== prompt || attempt.control !== control) return@invokeLater
+            attempt.gate.finish()
+            attempt.control = null
+            handoverRetryInProgress = false
+            if (result == DesktopEngineStartOutcome.Started) handoverPrompt = null
+            handoverRetryError = engineStartError(
+                result,
+                failure,
+                fallback = "Не удалось запустить выбранный движок.",
+                exceptionFallback = "Не удалось повторить подключение.",
+                cancelled = "Подключение отменено.",
+            )
+        }
+    }
+}
+
+private fun DesktopAppState.cancelHandoverPrompt(prompt: DesktopRouteConflictPrompt, attempt: HandoverDialogAttempt) {
+    if (handoverPrompt !== prompt || attempt.cancelRequested) return
+    val control = attempt.control ?: return
+    attempt.cancelRequested = true
+    Thread({ control.cancel() }, "ozero-handover-cancel").apply { isDaemon = true }.start()
 }
 
 internal fun DesktopAppState.canAutomaticallyHandover(prompt: DesktopRouteConflictPrompt): Boolean =
