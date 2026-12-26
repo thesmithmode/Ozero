@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
@@ -18,14 +20,64 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+
+internal enum class OnboardingPage { Language, Intro, Backup, Permissions }
+
+@Composable
+internal fun SharedOnboardingPager(
+    pageIndex: Int,
+    enabled: Boolean,
+    skipLabel: String,
+    nextLabel: String,
+    finishLabel: String,
+    onSkip: () -> Unit,
+    onNext: () -> Unit,
+    onFinish: () -> Unit,
+    message: @Composable () -> Unit = {},
+    page: @Composable (OnboardingPage) -> Unit,
+) {
+    val pager = rememberPagerState(initialPage = pageIndex, pageCount = { OnboardingPage.entries.size })
+    LaunchedEffect(pageIndex) {
+        if (kotlin.math.abs(pager.currentPage - pageIndex) > 1) {
+            pager.scrollToPage(pageIndex)
+        } else if (pager.currentPage != pageIndex) {
+            pager.animateScrollToPage(pageIndex)
+        }
+    }
+    Scaffold(modifier = Modifier.testTag("onboarding")) { padding ->
+        Column(
+            modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            HorizontalPager(
+                state = pager,
+                userScrollEnabled = false,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+            ) { page(OnboardingPage.entries[it]) }
+            message()
+            OnboardingNavigation(
+                finish = pageIndex == OnboardingPage.entries.lastIndex,
+                skipLabel = skipLabel,
+                nextLabel = nextLabel,
+                finishLabel = finishLabel,
+                enabled = enabled && !pager.isScrollInProgress,
+                onSkip = onSkip,
+                onNext = onNext,
+                onFinish = onFinish,
+            )
+        }
+    }
+}
 
 @Composable
 internal fun OnboardingNavigation(

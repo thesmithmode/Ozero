@@ -68,13 +68,13 @@ internal class WarpProfileSettingsDraftAndRuntimeTest : WarpProfileSettingsScree
             calls,
         )
 
-        onNodeWithText("Состояние: требуется очистка").assertIsDisplayed()
+        onNodeWithText("Состояние: требуется очистка").assertDoesNotExist()
         onNodeWithText("Не удалось остановить интерфейс").assertIsDisplayed()
-        onNodeWithText("Подключить").assertIsNotEnabled()
-        onNodeWithText("Отключить").assertIsEnabled().performClick()
+        onNodeWithText("Подключить").assertDoesNotExist()
+        onNodeWithText("Отключить").assertDoesNotExist()
         onNodeWithText("Изменить").assertIsNotEnabled()
         onNodeWithText("Создать копию").assertIsNotEnabled()
-        assertEquals(listOf("disconnect"), calls.events)
+        assertEquals(emptyList<String>(), calls.events)
     }
 
     @Test
@@ -152,7 +152,7 @@ internal class WarpProfileSettingsDraftAndRuntimeTest : WarpProfileSettingsScree
         val update = render(initial, calls)
         onNodeWithText("Проверка компонентов").assertExists()
         onNodeWithText("Платформа: Linux x64").assertExists()
-        onNodeWithText("Подключить").assertIsNotEnabled()
+        onNodeWithText("Подключить").assertDoesNotExist()
         onNodeWithTag("warp_import_button").assertIsEnabled()
         val unsupported = runtime.copy(
             state = DesktopWarpRuntimeState.PROFILE_IMPORT_ONLY,
@@ -163,14 +163,13 @@ internal class WarpProfileSettingsDraftAndRuntimeTest : WarpProfileSettingsScree
         onNodeWithText("Проверка компонентов").assertDoesNotExist()
         onNodeWithText("Платформа: неподдерживаемая платформа").assertExists()
         unsupported.missingRequirements.forEach { onNodeWithText("• $it").assertExists() }
-        onNodeWithText("Подключить").assertIsNotEnabled()
+        onNodeWithText("Подключить").assertDoesNotExist()
         click("Импорт из файла .conf")
         val ready = runtime.copy(state = DesktopWarpRuntimeState.CONNECT_READY)
         update(initial.copy(runtime = ready))
         onNodeWithText("Что потребуется для подключения:").assertDoesNotExist()
-        onNodeWithText("Подключить").assertIsEnabled()
-        click("Подключить")
-        assertEquals(listOf("import", "connect"), calls.events)
+        onNodeWithText("Подключить").assertDoesNotExist()
+        assertEquals(listOf("import"), calls.events)
     }
 
     @Test

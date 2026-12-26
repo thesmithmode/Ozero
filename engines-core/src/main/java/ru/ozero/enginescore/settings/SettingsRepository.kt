@@ -19,6 +19,8 @@ interface SettingsRepository {
 
     suspend fun setTrafficMode(mode: TrafficMode) = Unit
 
+    suspend fun setWarpTransport(engine: EngineId) = Unit
+
     suspend fun setManualEngine(engine: EngineId?)
 
     suspend fun setEngineAutoPriority(priority: List<EngineId>) = Unit

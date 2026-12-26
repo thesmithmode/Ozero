@@ -64,7 +64,7 @@ class DesktopRoutingNarrowLayoutTest {
                     color = OzeroDesktopPalette.Bg0,
                 ) {
                     Column(Modifier.fillMaxSize()) {
-                        DesktopHeader(desktopScreenTitle(DesktopTab.SplitTunnel, null), {})
+                        DesktopHeader(desktopScreenTitle(DesktopTab.SplitTunnel, null), onBack = {})
                         DesktopRoutingScreen(
                             state, listOf("warp"), DesktopRuleSetStore(root.resolve("ozero/rulesets")),
                             DesktopRoutingChecker { _, _ -> error("Unexpected check") },

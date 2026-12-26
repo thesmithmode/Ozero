@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -21,10 +23,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import ru.ozero.app.ui.components.PowerDiscState
 import ru.ozero.commonnet.IpInfo
 import ru.ozero.commonnet.IpInfoProvider
 import ru.ozero.commonvpn.HealthMonitor
-import ru.ozero.app.ui.components.PowerDiscState
 import ru.ozero.commonvpn.SwitchingTransition
 import ru.ozero.commonvpn.TunnelController
 import ru.ozero.commonvpn.TunnelState
@@ -417,7 +419,20 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    private var manualEngineSelectionJob: Job? = null
+
     fun onManualEngineSelect(engine: EngineId?) {
+        manualEngineSelectionJob?.cancel()
+        if (engine == EngineId.WARP || engine == EngineId.MASQUE) {
+            manualEngineSelectionJob = viewModelScope.launch {
+                selectManualEngine(settingsRepository.settings.first().warpTransport)
+            }
+        } else {
+            selectManualEngine(engine)
+        }
+    }
+
+    private fun selectManualEngine(engine: EngineId?) {
         val current = tunnelController.state.value
         val runningEngine = when (current) {
             is TunnelState.Connected -> current.engineId

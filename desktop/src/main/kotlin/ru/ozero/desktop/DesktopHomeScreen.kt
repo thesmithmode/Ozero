@@ -14,15 +14,12 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,7 +46,6 @@ import ru.ozero.app.ui.components.ProxyEndpointContent
 import ru.ozero.app.ui.components.SharedPowerDisc
 import ru.ozero.app.ui.resolveHomeStatusEngine
 import ru.ozero.commonnet.CountryFlag
-import ru.ozero.enginescore.settings.TrafficMode
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.desktopCanSelectEngine
@@ -111,18 +107,13 @@ internal fun HomePage(
                 dock = { dock(true) },
             )
         } else {
-            Box(
-                modifier = Modifier.fillMaxSize().verticalScroll(homeScrollState).heightIn(min = maxHeight),
-                propagateMinConstraints = true,
-            ) {
-                RegularHomeLayout(
-                    status = status,
-                    power = power,
-                    controls = { controls() },
-                    dock = { dock(false) },
-                    controlsDockGap = { DesktopEngineScrollbar(engineScroll, thin = true) },
-                )
-            }
+            RegularHomeLayout(
+                status = status,
+                power = power,
+                controls = { controls() },
+                dock = { dock(false) },
+                controlsDockGap = { DesktopEngineScrollbar(engineScroll, thin = true) },
+            )
         }
     }
 }
@@ -142,8 +133,11 @@ private fun HomeStatus(
             model.session.access,
             model.session.switching,
             model.session.switchingFrom,
-            hasError = listOfNotNull(model.profileError, connection.errorMessage,
-                model.session.warpSnapshot.errorMessage).isNotEmpty(),
+            hasError = listOfNotNull(
+                model.profileError,
+                connection.errorMessage,
+                model.session.warpSnapshot.errorMessage,
+            ).isNotEmpty(),
         )
     }
 }
@@ -266,13 +260,15 @@ internal class DesktopHomePageConnection(
     val snapshot: SingboxDesktopConnection.Snapshot,
     val activeProxyEndpoint: SocksEndpoint?,
     val ipMetadata: DesktopConnectionIpMetadata?,
-    val trafficMode: TrafficMode = TrafficMode.TUN,
+    val proxyMode: Boolean = false,
 )
 
 internal fun DesktopHomePageConnection.visibleProxyEndpoint(switching: Boolean): SocksEndpoint? =
     activeProxyEndpoint?.takeIf {
-        trafficMode == TrafficMode.PROXY && !switching &&
-            snapshot.state == DesktopVpnController.State.VERIFIED && !snapshot.disconnecting &&
+        proxyMode &&
+            !switching &&
+            snapshot.state == DesktopVpnController.State.VERIFIED &&
+            !snapshot.disconnecting &&
             it.port in 1..65535
     }
 
@@ -432,11 +428,13 @@ private fun homeDesktopConnectionStatus(
     access == DesktopHomeAccess.Checking -> if (otherSessionLabel == "WARP") "Подключение к WARP…" else "Подключение…"
     access == DesktopHomeAccess.Local -> "Подключение…"
     access == DesktopHomeAccess.RecoveryExhausted -> "Ошибка"
-    access == DesktopHomeAccess.Unconfirmed -> if (otherSessionLabel == "WARP") "Подключение к WARP…" else "Подключение…"
+    access == DesktopHomeAccess.Unconfirmed ->
+        if (otherSessionLabel == "WARP") "Подключение к WARP…" else "Подключение…"
     otherSessionLabel == null -> connectionStatusText(snapshot)
     otherSessionState == DesktopVpnController.State.STOPPING -> "Отключение…"
     otherSessionOperationPending -> "Подключение…"
-    otherSessionState == DesktopVpnController.State.ACTIVE_UNVERIFIED -> if (otherSessionLabel == "WARP") "Подключение к WARP…" else "Подключение…"
+    otherSessionState == DesktopVpnController.State.ACTIVE_UNVERIFIED ->
+        if (otherSessionLabel == "WARP") "Подключение к WARP…" else "Подключение…"
     otherSessionState == DesktopVpnController.State.VERIFIED -> "Подключено"
     otherSessionState == DesktopVpnController.State.FAILED -> "Ошибка"
     else -> "Подключение…"

@@ -59,7 +59,8 @@ internal class MainEngineSwitchLifecycleTest : MainOrchestrationFixture() {
             onNodeWithContentDescription("Подключить VPN").assertIsEnabled()
             click(onNodeWithContentDescription("Подключить VPN"))
             awaitState {
-                events.size == 3 && fptn.snapshot().state == DesktopVpnController.State.FAILED &&
+                events.size == 3 &&
+                    fptn.snapshot().state == DesktopVpnController.State.FAILED &&
                     !fptn.snapshot().operationPending &&
                     onAllNodesWithContentDescription("Подключить VPN").fetchSemanticsNodes().size == 1
             }

@@ -20,8 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -72,8 +70,8 @@ import ru.ozero.app.ui.settings.engines.SingboxChainStepPresentation
 import ru.ozero.app.ui.settings.engines.SingboxChainStepRow
 import ru.ozero.app.ui.settings.engines.SingboxProfileSelectionRow
 import ru.ozero.app.ui.settings.engines.SingboxConfirmDialog
+import ru.ozero.app.ui.settings.engines.SingboxSubscriptionEditorDialog
 import ru.ozero.app.ui.settings.engines.SingboxSubscriptionFieldLabels
-import ru.ozero.app.ui.settings.engines.SingboxSubscriptionFields
 import ru.ozero.app.ui.settings.engines.SingboxSubscriptionHeader
 import ru.ozero.app.util.InputTooLargeException
 import ru.ozero.app.util.readTextBounded
@@ -215,75 +213,76 @@ private fun SingboxSettingsContent(
             onDismiss = { pendingDeleteGroup = null },
         )
     }
-    Column(
-        modifier = modifier
-            .padding(horizontal = 16.dp)
-            .verticalScroll(rememberScrollState()),
-    ) {
-        Spacer(Modifier.height(8.dp))
-
-        if (state.groups.isNotEmpty()) {
-            AutoSelectModeItem(
-                isSelected = state.isAutoSelectMode,
-                onClick = { viewModel.onSetAutoSelect(true) },
-            )
-            if (!state.isAutoSelectMode) {
-                state.allProfiles.firstOrNull { it.id == state.selectedProfileId }?.let { selectedProfile ->
-                    Text(
-                        text = stringResource(R.string.singbox_current_server, selectedProfile.name),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 12.dp, bottom = 4.dp),
-                    )
+    ru.ozero.app.ui.settings.engines.SingboxSettingsContent(
+        modifier = modifier.padding(horizontal = 16.dp),
+        leading = { Spacer(Modifier.height(8.dp)) },
+        autoSelection = {
+            if (state.groups.isNotEmpty()) {
+                AutoSelectModeItem(
+                    isSelected = state.isAutoSelectMode,
+                    onClick = { viewModel.onSetAutoSelect(true) },
+                )
+                if (!state.isAutoSelectMode) {
+                    state.allProfiles.firstOrNull { it.id == state.selectedProfileId }?.let { selectedProfile ->
+                        Text(
+                            text = stringResource(R.string.singbox_current_server, selectedProfile.name),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 12.dp, bottom = 4.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(8.dp))
+            }
+        },
+        chain = {
+            if (state.allProfiles.isNotEmpty()) {
+                SingboxChainSection(
+                    allProfiles = state.allProfiles,
+                    chainProfileIds = state.chainProfileIds,
+                    selectedProfileId = state.selectedProfileId,
+                    onAdd = viewModel::onChainProfileAdd,
+                    onRemove = viewModel::onChainProfileRemove,
+                    onMove = viewModel::onChainProfileMove,
+                )
+                Spacer(Modifier.height(8.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(8.dp))
+            }
+        },
+        groups = {
+            items(state.groups, key = { it.id }) { group ->
+                val groupUiState = SubscriptionGroupUiState(
+                    group = group,
+                    isExpanded = state.expandedGroupId == group.id,
+                    profiles = state.groupProfiles[group.id] ?: emptyList(),
+                    selectedProfileId = state.selectedProfileId,
+                    isRefreshing = group.id in state.isRefreshing,
+                    isPinging = group.id in state.isPinging,
+                    refreshError = state.groupRefreshErrors[group.id],
+                    testingProfileIds = state.testingProfileIds,
+                    pendingProfileIds = state.pendingProfileIds,
+                )
+                val groupActions = SubscriptionGroupActions(
+                    onToggle = { viewModel.onGroupExpand(group.id) },
+                    onRefresh = { viewModel.onRefresh(group.id) },
+                    onPing = { viewModel.onPing(group.id) },
+                    onCancelRefresh = { viewModel.onCancel(refresh = true) },
+                    onCancelPing = { viewModel.onCancel(ping = true) },
+                    onDelete = { pendingDeleteGroup = group },
+                    onProfileSelect = { viewModel.onProfileSelect(it) },
+                    onAllowInsecureTls = { viewModel.onAllowInsecureSubscriptionTls(group, it) },
+                )
+                Column {
+                    SubscriptionGroupItem(groupUiState, groupActions)
+                    Spacer(Modifier.height(4.dp))
                 }
             }
-            Spacer(Modifier.height(4.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(8.dp))
-        }
-
-        if (state.allProfiles.isNotEmpty()) {
-            SingboxChainSection(
-                allProfiles = state.allProfiles,
-                chainProfileIds = state.chainProfileIds,
-                selectedProfileId = state.selectedProfileId,
-                onAdd = viewModel::onChainProfileAdd,
-                onRemove = viewModel::onChainProfileRemove,
-                onMove = viewModel::onChainProfileMove,
-            )
-            Spacer(Modifier.height(8.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(8.dp))
-        }
-
-        state.groups.forEach { group ->
-            val groupUiState = SubscriptionGroupUiState(
-                group = group,
-                isExpanded = state.expandedGroupId == group.id,
-                profiles = state.groupProfiles[group.id] ?: emptyList(),
-                selectedProfileId = state.selectedProfileId,
-                isRefreshing = group.id in state.isRefreshing,
-                isPinging = group.id in state.isPinging,
-                refreshError = state.groupRefreshErrors[group.id],
-                testingProfileIds = state.testingProfileIds,
-                pendingProfileIds = state.pendingProfileIds,
-            )
-            val groupActions = SubscriptionGroupActions(
-                onToggle = { viewModel.onGroupExpand(group.id) },
-                onRefresh = { viewModel.onRefresh(group.id) },
-                onPing = { viewModel.onPing(group.id) },
-                onCancelRefresh = { viewModel.onCancel(refresh = true) },
-                onCancelPing = { viewModel.onCancel(ping = true) },
-                onDelete = { pendingDeleteGroup = group },
-                onProfileSelect = { viewModel.onProfileSelect(it) },
-                onAllowInsecureTls = { viewModel.onAllowInsecureSubscriptionTls(group, it) },
-            )
-            SubscriptionGroupItem(groupUiState, groupActions)
-            Spacer(Modifier.height(4.dp))
-        }
-
-        Spacer(Modifier.height(24.dp))
-    }
+        },
+        trailing = { Spacer(Modifier.height(24.dp)) },
+    )
 }
 
 @Composable
@@ -603,44 +602,28 @@ private fun AddGroupDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.singbox_add_group_title)) },
-        text = {
-            SingboxSubscriptionFields(
-                name = name,
-                url = url,
-                labels = SingboxSubscriptionFieldLabels(
-                    name = stringResource(R.string.singbox_group_name_hint),
-                    url = stringResource(R.string.singbox_group_url_hint),
-                    namePlaceholder = stringResource(R.string.singbox_group_name_auto_hint),
-                ),
-                onNameChange = onNameChanged,
-                onUrlChange = onUrlChanged,
-                urlError = error?.let {
-                    if (it == "invalid_url") {
-                        stringResource(R.string.singbox_refresh_error_invalid_url)
-                    } else {
-                        stringResource(R.string.singbox_add_error_empty_fields)
-                    }
-                },
-                nameTag = "singbox_add_group_name",
-                urlTag = "singbox_add_group_url",
-            )
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onConfirm,
-                modifier = Modifier.testTag("singbox_add_group_confirm"),
-            ) {
-                Text(stringResource(R.string.singbox_add_group_button))
+    SingboxSubscriptionEditorDialog(
+        name = name,
+        url = url,
+        labels = SingboxSubscriptionFieldLabels(
+            name = stringResource(R.string.singbox_group_name_hint),
+            url = stringResource(R.string.singbox_group_url_hint),
+            namePlaceholder = stringResource(R.string.singbox_group_name_auto_hint),
+        ),
+        title = stringResource(R.string.singbox_add_group_title),
+        confirmLabel = stringResource(R.string.singbox_add_group_button),
+        cancelLabel = stringResource(R.string.singbox_cancel),
+        error = error?.let {
+            if (it == "invalid_url") {
+                stringResource(R.string.singbox_refresh_error_invalid_url)
+            } else {
+                stringResource(R.string.singbox_add_error_empty_fields)
             }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.singbox_cancel))
-            }
-        },
+        onNameChanged = onNameChanged,
+        onUrlChanged = onUrlChanged,
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
     )
 }
 

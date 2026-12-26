@@ -93,77 +93,81 @@ fun FptnEngineSettingsScreen(
             )
         },
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            val invalid = if (tokenEditing) tokenDraftInvalid else state.tokenInvalid
-            FptnTokenCard(
-                tokenDraft = tokenDraft,
-                error = if (invalid) stringResource(R.string.fptn_token_invalid) else null,
-                labels = FptnTokenLabels(
-                    title = stringResource(R.string.fptn_section_token),
-                    description = stringResource(R.string.fptn_section_token_description),
-                    hint = stringResource(R.string.fptn_token_hint),
-                    save = stringResource(R.string.fptn_token_save),
-                    edit = stringResource(R.string.fptn_token_edit),
-                    botHint = stringResource(R.string.fptn_bot_hint),
-                ),
-                maskDraft = true,
-                tokenEditing = tokenEditing,
-                tokenSaving = tokenSaving,
-                onDraftChange = {
-                    tokenDraft = it
-                    tokenDraftInvalid = false
-                },
-                onEdit = {
-                    tokenEditing = true
-                    tokenDraftInvalid = state.tokenInvalid
-                },
-                onSave = {
-                    val token = tokenDraft.trim()
-                    if (FptnToken.parse(token) == null) {
-                        tokenDraftInvalid = true
-                    } else {
-                        coroutineScope.launch {
-                            tokenSaving = true
-                            try {
-                                viewModel.onTokenSave(token)
-                                tokenDraft = token
-                                tokenEditing = false
-                                tokenDraftInvalid = false
-                                snackbarHostState.showSnackbar(tokenSavedMessage)
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                snackbarHostState.showSnackbar(tokenSaveErrorMessage)
-                            } finally {
-                                tokenSaving = false
+        FptnSettingsContent(
+            modifier = Modifier.padding(padding),
+            scrollState = rememberScrollState(),
+            token = {
+                val invalid = if (tokenEditing) tokenDraftInvalid else state.tokenInvalid
+                FptnTokenCard(
+                    tokenDraft = tokenDraft,
+                    error = if (invalid) stringResource(R.string.fptn_token_invalid) else null,
+                    labels = FptnTokenLabels(
+                        title = stringResource(R.string.fptn_section_token),
+                        description = stringResource(R.string.fptn_section_token_description),
+                        hint = stringResource(R.string.fptn_token_hint),
+                        save = stringResource(R.string.fptn_token_save),
+                        edit = stringResource(R.string.fptn_token_edit),
+                        botHint = stringResource(R.string.fptn_bot_hint),
+                    ),
+                    maskDraft = true,
+                    tokenEditing = tokenEditing,
+                    tokenSaving = tokenSaving,
+                    onDraftChange = {
+                        tokenDraft = it
+                        tokenDraftInvalid = false
+                    },
+                    onEdit = {
+                        tokenEditing = true
+                        tokenDraftInvalid = state.tokenInvalid
+                    },
+                    onSave = {
+                        val token = tokenDraft.trim()
+                        if (FptnToken.parse(token) == null) {
+                            tokenDraftInvalid = true
+                        } else {
+                            coroutineScope.launch {
+                                tokenSaving = true
+                                try {
+                                    viewModel.onTokenSave(token)
+                                    tokenDraft = token
+                                    tokenEditing = false
+                                    tokenDraftInvalid = false
+                                    snackbarHostState.showSnackbar(tokenSavedMessage)
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    snackbarHostState.showSnackbar(tokenSaveErrorMessage)
+                                } finally {
+                                    tokenSaving = false
+                                }
                             }
                         }
-                    }
-                },
-            )
-            FptnBypassCard(
-                selected = state.bypassMethod,
-                sniDomain = state.sniDomain,
-                onSelect = { viewModel.onBypassMethodChange(it) },
-                onSniDomainChange = { viewModel.onSniDomainChange(it) },
-            )
-            FptnAndroidServersCard(
-                hasToken = state.hasToken,
-                servers = state.servers,
-                selectedServerName = state.selectedServerName,
-                autoSelect = state.autoSelect,
-                onAutoSelect = { viewModel.onAutoSelect() },
-                onServerSelect = { viewModel.onServerSelect(it) },
-            )
-            ExperimentalSettingsButton { experimentalVisible = true }
-            Spacer(modifier = Modifier.height(16.dp))
-        }
+                    },
+                )
+            },
+            bypass = {
+                FptnBypassCard(
+                    selected = state.bypassMethod,
+                    sniDomain = state.sniDomain,
+                    onSelect = { viewModel.onBypassMethodChange(it) },
+                    onSniDomainChange = { viewModel.onSniDomainChange(it) },
+                )
+            },
+            servers = {
+                FptnAndroidServersCard(
+                    hasToken = state.hasToken,
+                    servers = state.servers,
+                    selectedServerName = state.selectedServerName,
+                    autoSelect = state.autoSelect,
+                    onAutoSelect = { viewModel.onAutoSelect() },
+                    onServerSelect = { viewModel.onServerSelect(it) },
+                )
+            },
+            footer = {
+                    ExperimentalSettingsButton { experimentalVisible = true }
+                    Spacer(modifier = Modifier.height(16.dp))
+            },
+        )
     }
 
     if (experimentalVisible) {

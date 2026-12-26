@@ -35,14 +35,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 import ru.ozero.app.ui.settings.SettingsOptionCard
 import ru.ozero.app.ui.settings.SettingsToggle
+import ru.ozero.app.ui.settings.engines.GfVpnAdvancedButton
+import ru.ozero.app.ui.settings.engines.GfVpnCountrySelectionActions
+import ru.ozero.app.ui.settings.engines.GfVpnCountrySelectionState
+import ru.ozero.app.ui.settings.engines.GfVpnMainActions
+import ru.ozero.app.ui.settings.engines.GfVpnMainState
 import ru.ozero.app.ui.settings.engines.GfVpnOverviewLabels
-import ru.ozero.app.ui.settings.engines.GfVpnSettingsOverview
-import ru.ozero.app.ui.settings.engines.GfVpnCountryCard
-import ru.ozero.app.ui.settings.engines.GfVpnCountryDropdown
 import ru.ozero.app.ui.settings.engines.GfVpnSectionTitle
 import ru.ozero.app.ui.settings.engines.gfVpnCountryItems
+import ru.ozero.app.ui.settings.engines.gfVpnCountrySelectionItems
+import ru.ozero.app.ui.settings.engines.gfVpnMainScreen
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
 import ru.ozero.desktop.engines.gfvpn.GfVpnCountries
 import ru.ozero.desktop.engines.gfvpn.GfVpnCyberportalPack
@@ -54,7 +59,6 @@ import ru.ozero.desktop.engines.gfvpn.GfVpnRuntimeKind
 import ru.ozero.desktop.engines.gfvpn.GfVpnTcpLatencyProbe
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.vpn.core.DesktopVpnController
-import java.util.Locale
 
 internal const val DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG = "desktop-gfvpn-settings-scroll"
 internal const val DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX = "desktop-gfvpn-node-"
@@ -183,6 +187,8 @@ fun DesktopGfVpnSettingsScreen(
     modifier: Modifier = Modifier,
     scrollState: LazyListState = rememberLazyListState(),
     showTitle: Boolean = true,
+    advanced: Boolean? = null,
+    onAdvancedChanged: (Boolean) -> Unit = {},
     runtimeSupported: Boolean = true,
     cyberportalCatalog: DesktopGfVpnCatalogState = DesktopGfVpnCatalogState(),
 ) {
@@ -192,6 +198,12 @@ fun DesktopGfVpnSettingsScreen(
     }
     var backend by remember(settings.backendSpec) { mutableStateOf(settings.backendSpec) }
     var apiKey by remember(settings.backendApiKey) { mutableStateOf(settings.backendApiKey) }
+    var localAdvanced by remember { mutableStateOf(false) }
+    val showAdvanced = advanced ?: localAdvanced
+    fun setAdvanced(value: Boolean) {
+        if (advanced == null) localAdvanced = value else onAdvancedChanged(value)
+        scrollState.requestScrollToItem(0)
+    }
     var sourceFeedback by remember { mutableStateOf(false) }
     var pendingPublicSource by remember { mutableStateOf<GfVpnV2Settings?>(null) }
     var consentCyberportalVisible by remember { mutableStateOf(false) }
@@ -205,7 +217,6 @@ fun DesktopGfVpnSettingsScreen(
     val presentation = desktopGfVpnPresentation(state, languageTag, feedback.canCancelStart)
     val configured = hasGfVpnStartInput(settings, nodes)
     val russian = languageTag.startsWith("ru", ignoreCase = true)
-    val canConnect = runtimeSupported && !unsaved && editingEnabled
     val enabled = editingEnabled && !unsaved && pendingPublicSource == null && callbacks.onRefresh != null
     val openCyberportal = rememberGfVpnBrowser(
         cyberportalCatalog, settings, enabled && !cyberportalCatalog.loading, russian, actions, runtimeSupported,
@@ -216,9 +227,23 @@ fun DesktopGfVpnSettingsScreen(
             actions.onSave(it)
         },
     )
-    val setup = openCyberportal?.takeIf { !configured && actions.onQuickStart != null }
     ObservePendingGfVpnSource(settings, pendingPublicSource, feedback.error, actions.onRefresh) {
         pendingPublicSource = it
+    }
+    val mainState = GfVpnMainState(
+        labels = GfVpnOverviewLabels(
+            summary = desktopString("gfvpn_summary"),
+            availability = desktopString(if (runtimeSupported) "gfvpn_installed" else "gfvpn_missing"),
+            editingWarning = desktopString("gfvpn_disconnect_to_edit")
+                .takeIf { state != DesktopVpnController.State.STOPPED || feedback.operationPending },
+            splitTunnel = desktopString("settings_split_tunnel_title"),
+        ),
+        editable = editingEnabled,
+        countryTitle = desktopString("gfvpn_country"),
+        advancedTitle = desktopString("gfvpn_advanced_title"),
+    )
+    val mainActions = GfVpnMainActions(callbacks.onOpenSplitTunnel) {
+        setAdvanced(true)
     }
     LazyColumn(
         modifier = modifier.fillMaxWidth().testTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG),
@@ -226,71 +251,101 @@ fun DesktopGfVpnSettingsScreen(
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        if (showTitle) item("title") { Text("gfVPN", style = MaterialTheme.typography.titleLarge) }
-        gfVpnOverviewItem(
-            GfVpnNodeSelector.canonicalSelection(nodes, settings.selection), editingEnabled,
-            state != DesktopVpnController.State.STOPPED || feedback.operationPending,
-            runtimeSupported, callbacks,
-        )
-        gfVpnConnectionItem(
-            GfVpnConnectionSection(
-                selection = GfVpnNodeSelector.canonicalSelection(nodes, settings.selection),
-                presentation = presentation.forSetup(setup != null, russian),
-                state = state,
-                availability = GfVpnConnectionAvailability(
-                    connectEnabled = canConnect && (configured || setup != null && enabled),
-                    disconnectEnabled = feedback.canCancelStart || !feedback.operationPending,
-                    autoEnabled = autoEnabled,
-                    autoToggleEnabled = editingEnabled && (runtimeSupported || autoEnabled),
-                    runtimeSupported = runtimeSupported,
-                ),
-            ),
-            callbacks, setup,
-        )
-        if (!feedbackNearSources) gfVpnStatusItems(feedback.message, feedback.error)
-        gfVpnServerItems(
-            selection = GfVpnNodeSelector.canonicalSelection(nodes, settings.selection),
-            nodes = nodes,
-            emptyTextKey = if (configured) "desktop_gfvpn_load_source" else "desktop_gfvpn_add_source",
-            latencies = latencies,
-            languageTag = languageTag,
-            enabled = editingEnabled,
-            onSelect = callbacks.onSelect,
-            onMeasure = callbacks.onMeasure,
-            scrollState = scrollState,
-        )
-        gfVpnPublicItems(
-            settings = settings,
-            callbacks = callbacks,
-            russian = russian,
-            enabled = enabled,
-            packs = cyberportalCatalog.packs,
-            loading = cyberportalCatalog.loading,
-            onLoadPacks = openCyberportal,
-            onPending = { pendingPublicSource = it },
-            shortcuts = scrollState.takeIf { nodes.isNotEmpty() },
-        )
-        gfVpnSourceEditorItems(
-            GfVpnSourceEditorState(
+        if (showTitle) item("title") {
+            Row(
+                horizontalArrangement = if (showTitle || showAdvanced) Arrangement.SpaceBetween else Arrangement.End,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (showAdvanced) {
+                    TextButton(onClick = {
+                        setAdvanced(false)
+                    }) { Text(desktopString("settings_back")) }
+                    Text(mainState.advancedTitle, style = MaterialTheme.typography.titleLarge)
+                } else {
+                    if (showTitle) Text("gfVPN", style = MaterialTheme.typography.titleLarge)
+                    GfVpnAdvancedButton(mainState.advancedTitle, mainActions.onOpenAdvanced)
+                }
+            }
+        }
+        if (!showAdvanced) {
+            gfVpnMainScreen(
+                state = mainState,
+                actions = mainActions,
+                modes = {
+                    DesktopGfVpnServerModes(
+                        GfVpnNodeSelector.canonicalSelection(nodes, settings.selection), editingEnabled, callbacks.onSelect,
+                    )
+                },
+            ) {
+                gfVpnServerItems(
+                    selection = GfVpnNodeSelector.canonicalSelection(nodes, settings.selection),
+                    nodes = nodes,
+                    emptyTextKey = if (configured) "desktop_gfvpn_load_source" else "desktop_gfvpn_add_source",
+                    latencies = latencies,
+                    languageTag = languageTag,
+                    enabled = editingEnabled,
+                    onSelect = callbacks.onSelect,
+                    onMeasure = callbacks.onMeasure,
+                    onOpenSources = mainActions.onOpenAdvanced,
+                )
+            }
+        } else {
+            item("connection") {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Text(desktopString("gfvpn_trust_warning"), style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        presentation.status,
+                        color = if (state == DesktopVpnController.State.FAILED) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                    )
+                    if (!runtimeSupported) {
+                        Text(desktopString("desktop_gfvpn_unavailable"), style = MaterialTheme.typography.bodySmall)
+                    }
+                    SettingsToggle(
+                        desktopString("desktop_gfvpn_auto_toggle"), autoEnabled,
+                        editingEnabled && (runtimeSupported || autoEnabled), callbacks.onAutoEnabled,
+                    )
+                }
+            }
+            if (!feedbackNearSources) gfVpnStatusItems(feedback.message, feedback.error)
+            gfVpnPublicItems(
                 settings = settings,
-                manual = manual,
-                subscriptions = subscriptions,
-                backend = backend,
-                apiKey = apiKey,
-                editingEnabled = editingEnabled,
-                unsaved = unsaved,
-                message = feedback.message,
-                error = feedback.error,
-                feedbackNearSources = feedbackNearSources,
-            ),
-            callbacks,
-            GfVpnSourceDraftCallbacks(
-                onManual = { manual = it },
-                onSubscriptions = { subscriptions = it },
-                onBackend = { backend = it },
-                onApiKey = { apiKey = it },
-            ),
-        )
+                callbacks = callbacks,
+                russian = russian,
+                enabled = enabled,
+                packs = cyberportalCatalog.packs,
+                loading = cyberportalCatalog.loading,
+                onLoadPacks = openCyberportal,
+                onPending = { pendingPublicSource = it },
+                onBackToModes = {
+                    setAdvanced(false)
+                },
+            )
+            gfVpnSourceEditorItems(
+                GfVpnSourceEditorState(
+                    settings = settings,
+                    manual = manual,
+                    subscriptions = subscriptions,
+                    backend = backend,
+                    apiKey = apiKey,
+                    editingEnabled = editingEnabled,
+                    unsaved = unsaved,
+                    message = feedback.message,
+                    error = feedback.error,
+                    feedbackNearSources = feedbackNearSources,
+                ),
+                callbacks,
+                GfVpnSourceDraftCallbacks(
+                    onManual = { manual = it },
+                    onSubscriptions = { subscriptions = it },
+                    onBackend = { backend = it },
+                    onApiKey = { apiKey = it },
+                ),
+            )
+        }
     }
     GfVpnCyberportalConsentOverlay(
         visible = consentCyberportalVisible,
@@ -302,64 +357,6 @@ fun DesktopGfVpnSettingsScreen(
             actions.onLoadCyberportalPacks?.invoke()
         },
     )
-}
-
-private fun LazyListScope.gfVpnOverviewItem(
-    selection: String,
-    editingEnabled: Boolean,
-    operationPending: Boolean,
-    runtimeSupported: Boolean,
-    actions: DesktopGfVpnActions,
-) {
-    item("fastest") {
-        DesktopGfVpnOverview(
-            selection, editingEnabled, operationPending, runtimeSupported, actions.onSelect, actions.onOpenSplitTunnel,
-        )
-    }
-}
-
-private data class GfVpnConnectionSection(
-    val selection: String,
-    val presentation: DesktopGfVpnPresentation,
-    val state: DesktopVpnController.State,
-    val availability: GfVpnConnectionAvailability,
-)
-
-private data class GfVpnConnectionAvailability(
-    val connectEnabled: Boolean,
-    val disconnectEnabled: Boolean,
-    val autoEnabled: Boolean,
-    val autoToggleEnabled: Boolean,
-    val runtimeSupported: Boolean,
-)
-
-private fun LazyListScope.gfVpnConnectionItem(
-    section: GfVpnConnectionSection,
-    actions: DesktopGfVpnActions,
-    setup: (() -> Unit)?,
-) {
-    item("connection") {
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            GfVpnModeHint(section.selection)
-            DesktopGfVpnConnectionControls(
-                presentation = section.presentation,
-                state = section.state,
-                connectEnabled = section.availability.connectEnabled,
-                runtimeSupported = section.availability.runtimeSupported,
-                disconnectEnabled = section.availability.disconnectEnabled,
-                autoEnabled = section.availability.autoEnabled,
-                autoToggleEnabled = section.availability.autoToggleEnabled,
-                onConnect = setup ?: actions.onConnect,
-                onDisconnect = actions.onDisconnect,
-                onAutoEnabled = actions.onAutoEnabled,
-            )
-        }
-    }
-}
-
-private fun DesktopGfVpnPresentation.forSetup(available: Boolean, russian: Boolean): DesktopGfVpnPresentation {
-    if (!available || connectAction != true) return this
-    return copy(label = if (russian) "Выбрать сервер Cyberportal" else "Choose a Cyberportal server")
 }
 
 @Composable
@@ -439,10 +436,6 @@ private fun GfVpnCyberportalConsentOverlay(
     }
 }
 
-// The fixed tail has a heading, two public cards, four editor fields and one actions row.
-// Counting from the end keeps the jump independent of expanded countries and feedback.
-private const val GFVPN_SOURCE_ROW_COUNT = 8
-
 private fun LazyListScope.gfVpnPublicItems(
     settings: GfVpnV2Settings,
     callbacks: DesktopGfVpnActions,
@@ -452,18 +445,16 @@ private fun LazyListScope.gfVpnPublicItems(
     loading: Boolean,
     onLoadPacks: (() -> Unit)?,
     onPending: (GfVpnV2Settings) -> Unit,
-    shortcuts: LazyListState?,
+    onBackToModes: () -> Unit,
 ) {
     item("sources") {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             GfVpnSectionTitle(desktopString("desktop_gfvpn_sources"), Modifier.weight(1f))
-            if (shortcuts != null) {
-                IconButton(
-                    onClick = { shortcuts.requestScrollToItem(0) },
-                    modifier = Modifier.testTag("gfvpn-back-to-modes"),
-                ) {
-                    Icon(Icons.Filled.KeyboardArrowUp, contentDescription = desktopString("gfvpn_server_selection"))
-                }
+            IconButton(
+                onClick = onBackToModes,
+                modifier = Modifier.testTag("gfvpn-back-to-modes"),
+            ) {
+                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = desktopString("gfvpn_server_selection"))
             }
         }
     }
@@ -823,68 +814,6 @@ private fun GfVpnSourceActions(
     }
 }
 
-@Composable
-private fun DesktopGfVpnOverview(
-    selection: String,
-    editable: Boolean,
-    connectionBusy: Boolean,
-    runtimeSupported: Boolean,
-    onSelect: (String) -> Unit,
-    onOpenSplitTunnel: () -> Unit,
-) {
-    GfVpnSettingsOverview(
-        labels = GfVpnOverviewLabels(
-            summary = desktopString("desktop_gfvpn_runtime_description"),
-            availability = desktopString(if (runtimeSupported) "gfvpn_installed" else "gfvpn_missing"),
-            editingWarning = desktopString("gfvpn_disconnect_to_edit").takeIf { connectionBusy },
-            splitTunnel = desktopString("settings_split_tunnel_title"),
-        ),
-        splitTunnelEnabled = editable,
-        onOpenSplitTunnel = onOpenSplitTunnel,
-    ) {
-        DesktopGfVpnServerModes(selection, editable, onSelect)
-    }
-}
-
-@Composable
-private fun DesktopGfVpnConnectionControls(
-    presentation: DesktopGfVpnPresentation,
-    state: DesktopVpnController.State,
-    connectEnabled: Boolean,
-    disconnectEnabled: Boolean,
-    autoEnabled: Boolean,
-    autoToggleEnabled: Boolean,
-    runtimeSupported: Boolean,
-    onConnect: () -> Unit,
-    onDisconnect: () -> Unit,
-    onAutoEnabled: (Boolean) -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text(desktopString("gfvpn_trust_warning"), style = MaterialTheme.typography.bodySmall)
-        Text(
-            presentation.status,
-            color = if (state == DesktopVpnController.State.FAILED) {
-                MaterialTheme.colorScheme.error
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
-        )
-        if (!runtimeSupported) {
-            Text(desktopString("desktop_gfvpn_unavailable"), style = MaterialTheme.typography.bodySmall)
-        }
-        when (presentation.connectAction) {
-            true -> Button(onClick = onConnect, enabled = connectEnabled) { Text(presentation.label) }
-            false -> OutlinedButton(
-                onClick = onDisconnect,
-                enabled = disconnectEnabled,
-                colors = desktopSurfaceOutlinedButtonColors(),
-            ) { Text(presentation.label) }
-            null -> OutlinedButton(onClick = {}, enabled = false) { Text(presentation.label) }
-        }
-        SettingsToggle(desktopString("desktop_gfvpn_auto_toggle"), autoEnabled, autoToggleEnabled, onAutoEnabled)
-    }
-}
-
 private const val GFVPN_DROPDOWN_LIMIT = 40
 
 private fun desktopGfVpnNodeLabel(node: GfVpnNode, latencies: Map<String, Long?>, languageTag: String): String {
@@ -907,9 +836,8 @@ private fun LazyListScope.gfVpnServerItems(
     enabled: Boolean,
     onSelect: (String) -> Unit,
     onMeasure: () -> Unit,
-    scrollState: LazyListState,
+    onOpenSources: () -> Unit,
 ) {
-    item("server-heading") { GfVpnSectionTitle(desktopString("gfvpn_country")) }
     if (nodes.isEmpty()) {
         item("empty") { Text(desktopString(emptyTextKey), style = MaterialTheme.typography.bodyMedium) }
         return
@@ -920,10 +848,7 @@ private fun LazyListScope.gfVpnServerItems(
                 Text(desktopString("desktop_gfvpn_measure"))
             }
             TextButton(
-                onClick = {
-                    val index = scrollState.layoutInfo.totalItemsCount - GFVPN_SOURCE_ROW_COUNT
-                    scrollState.requestScrollToItem(index.coerceAtLeast(0))
-                },
+                onClick = onOpenSources,
                 modifier = Modifier.testTag("gfvpn-go-to-sources"),
             ) { Text(desktopString("desktop_gfvpn_sources")) }
         }
@@ -943,39 +868,26 @@ private fun LazyListScope.gfVpnServerItems(
     }
     countries.forEach { country ->
         val selected = country.code == selectedCountry
-        item("country:${country.code}") {
-            GfVpnCountryCard(
-                item = country,
+        gfVpnCountrySelectionItems(
+            state = GfVpnCountrySelectionState(
+                country = country,
+                label = {
+                    desktopString("gfvpn_country_entry", country.flag, country.name, country.choices.size)
+                },
                 selected = selected,
+                selection = if (selection == "country:${country.code}") country.code else selection,
                 enabled = enabled,
-                label = desktopString(
-                    "gfvpn_country_entry", country.flag, country.name, country.choices.size,
-                ),
-                onSelect = { onSelect("country:$it") },
-                modifier = Modifier.testTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "country:" + country.code),
-            )
-        }
-        if (selected && country.choices.size <= GFVPN_DROPDOWN_LIMIT) {
-            item("country-menu:${country.code}") {
-                GfVpnCountryDropdown(
-                    item = country,
-                    selection = if (selection == "country:${country.code}") country.code else selection,
-                    enabled = enabled,
-                    serverLabel = desktopString("gfvpn_server"),
-                    anyLabel = desktopString("gfvpn_any_server"),
-                    onSelect = { value -> onSelect(if (value == country.code) "country:$value" else value) },
-                    choiceModifier = { Modifier.testTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + it) },
-                )
-            }
-        } else if (selected) {
-            // Very large countries must remain virtualized in the surrounding LazyColumn.
-            item("country-menu:${country.code}") {
-                Text(desktopString("gfvpn_server"), style = MaterialTheme.typography.titleSmall)
-            }
-            items(groups[country.code].orEmpty(), key = { "node:" + it.key }) { node ->
-                GfVpnOption(node.key, desktopGfVpnNodeLabel(node, latencies, languageTag), selection, enabled, onSelect)
-            }
-        }
+                serverLabel = { desktopString("gfvpn_server") },
+                anyLabel = { desktopString("gfvpn_any_server") },
+                dropdownLimit = GFVPN_DROPDOWN_LIMIT,
+            ),
+            actions = GfVpnCountrySelectionActions(
+                onSelectCountry = { onSelect("country:$it") },
+                onSelectServer = { onSelect(if (it == country.code) "country:$it" else it) },
+                countryModifier = { Modifier.testTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "country:" + it) },
+                choiceModifier = { Modifier.testTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + it) },
+            ),
+        )
     }
     items(groups[null].orEmpty(), key = { "node:" + it.key }) { node ->
         GfVpnOption(node.key, desktopGfVpnNodeLabel(node, latencies, languageTag), selection, enabled, onSelect)

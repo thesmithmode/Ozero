@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -84,31 +83,26 @@ fun UrnetworkEngineSettingsScreen(
                 val allowDirect by settingsVm.allowDirect.collectAsStateWithLifecycle()
                 val provideNetworkMode by settingsVm.provideNetworkMode.collectAsStateWithLifecycle()
                 val balanceState by settingsVm.balanceState.collectAsStateWithLifecycle()
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding)
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    if (insufficientBalance) {
-                        InsufficientBalanceBanner()
-                    }
-                    UrnetworkBalanceCard(state = balanceState)
-                    UrnetworkConnectFirstCard(stringResource(R.string.urnetwork_location_connect_first))
-                    SettingsCard(
-                        windowType = windowType,
-                        fixedIp = fixedIp,
-                        allowDirect = allowDirect,
-                        provideNetworkMode = provideNetworkMode,
-                        sharedTrafficBytes = 0L,
-                        onSelectWindowType = settingsVm::selectWindowType,
-                        onToggleFixedIp = settingsVm::toggleFixedIpSize,
-                        onToggleAllowDirect = settingsVm::toggleAllowDirect,
-                        onSelectProvideNetworkMode = settingsVm::selectProvideNetworkMode,
-                        onOpenSharedTraffic = onOpenSharedTraffic,
-                    )
-                }
+                UrnetworkDisconnectedContent(
+                    modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
+                    banner = if (insufficientBalance) ({ InsufficientBalanceBanner() }) else null,
+                    balance = { UrnetworkBalanceCard(state = balanceState) },
+                    connectFirst = { UrnetworkConnectFirstCard(stringResource(R.string.urnetwork_location_connect_first)) },
+                    settings = {
+                        SettingsCard(
+                            windowType = windowType,
+                            fixedIp = fixedIp,
+                            allowDirect = allowDirect,
+                            provideNetworkMode = provideNetworkMode,
+                            sharedTrafficBytes = 0L,
+                            onSelectWindowType = settingsVm::selectWindowType,
+                            onToggleFixedIp = settingsVm::toggleFixedIpSize,
+                            onToggleAllowDirect = settingsVm::toggleAllowDirect,
+                            onSelectProvideNetworkMode = settingsVm::selectProvideNetworkMode,
+                            onOpenSharedTraffic = onOpenSharedTraffic,
+                        )
+                    },
+                )
             }
             is UrnetworkSettingsUiState.Ready -> {
                 val searchQuery by locationsVm.searchQuery.collectAsStateWithLifecycle()
@@ -172,22 +166,17 @@ private fun LocationListContent(
     onOpenSharedTraffic: () -> Unit,
 ) {
     val isBestAvailable = selectedLocation == null || selectedLocation.bestAvailable
-    LazyColumn(
-        modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(0.dp),
-    ) {
-        if (insufficientBalance) {
-            item {
-                InsufficientBalanceBanner(modifier = Modifier.padding(top = 12.dp))
+    UrnetworkLocationScreen(
+        modifier = modifier.padding(horizontal = 16.dp),
+        before = {
+            if (insufficientBalance) {
+                item { InsufficientBalanceBanner(modifier = Modifier.padding(top = 12.dp)) }
             }
-        }
-        item {
-            UrnetworkBalanceCard(
-                state = balanceState,
-                modifier = Modifier.padding(top = 12.dp),
-            )
-        }
-        item {
+        },
+        balance = {
+            UrnetworkBalanceCard(state = balanceState, modifier = Modifier.padding(top = 12.dp))
+        },
+        settings = {
             Column(modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)) {
                 SettingsCard(
                     windowType = windowType,
@@ -208,110 +197,112 @@ private fun LocationListContent(
                     onQueryChange = onSearchQueryChange,
                 )
             }
-        }
-        if (searchQuery.isEmpty()) {
-            item {
-                UrnetworkLocationListItem(
-                    name = stringResource(R.string.urnetwork_location_best_available),
-                    flag = "",
-                    providerCount = 0,
-                    selected = isBestAvailable,
-                    onClick = { onSelect(null) },
-                )
+        },
+        locations = {
+            if (searchQuery.isEmpty()) {
+                item {
+                    UrnetworkLocationListItem(
+                        name = stringResource(R.string.urnetwork_location_best_available),
+                        flag = "",
+                        providerCount = 0,
+                        selected = isBestAvailable,
+                        onClick = { onSelect(null) },
+                    )
+                }
             }
-        }
-        if (bestMatches.isNotEmpty()) {
-            item {
-                Text(
-                    text = stringResource(R.string.urnetwork_location_best_matches),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = OzeroPalette.Text2,
-                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
-                )
+            if (bestMatches.isNotEmpty()) {
+                item {
+                    Text(
+                        text = stringResource(R.string.urnetwork_location_best_matches),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = OzeroPalette.Text2,
+                        modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+                    )
+                }
+                items(bestMatches, key = { "bm/${System.identityHashCode(it.location)}" }) { item ->
+                    val selected = !isBestAvailable &&
+                        selectedLocation?.countryCode == item.location.countryCode &&
+                        selectedLocation?.region == item.location.region &&
+                        selectedLocation?.city == item.location.city
+                    UrnetworkLocationListItem(
+                        name = item.name,
+                        flag = item.flag,
+                        providerCount = item.providerCount,
+                        selected = selected,
+                        isStable = item.isStable,
+                        isStrongPrivacy = item.isStrongPrivacy,
+                        onClick = { onSelect(item.location) },
+                    )
+                }
             }
-            items(bestMatches, key = { "bm/${System.identityHashCode(it.location)}" }) { item ->
-                val selected = !isBestAvailable &&
-                    selectedLocation?.countryCode == item.location.countryCode &&
-                    selectedLocation?.region == item.location.region &&
-                    selectedLocation?.city == item.location.city
-                UrnetworkLocationListItem(
-                    name = item.name,
-                    flag = item.flag,
-                    providerCount = item.providerCount,
-                    selected = selected,
-                    isStable = item.isStable,
-                    isStrongPrivacy = item.isStrongPrivacy,
-                    onClick = { onSelect(item.location) },
-                )
+            if (countries.isNotEmpty()) {
+                items(countries, key = { "c/${System.identityHashCode(it.location)}" }) { item ->
+                    val selected = !isBestAvailable &&
+                        selectedLocation?.countryCode == item.location.countryCode &&
+                        selectedLocation?.region == null &&
+                        selectedLocation?.city == null
+                    UrnetworkLocationListItem(
+                        name = item.name,
+                        flag = item.flag,
+                        providerCount = item.providerCount,
+                        selected = selected,
+                        isStable = item.isStable,
+                        isStrongPrivacy = item.isStrongPrivacy,
+                        onClick = { onSelect(item.location) },
+                    )
+                }
             }
-        }
-        if (countries.isNotEmpty()) {
-            items(countries, key = { "c/${System.identityHashCode(it.location)}" }) { item ->
-                val selected = !isBestAvailable &&
-                    selectedLocation?.countryCode == item.location.countryCode &&
-                    selectedLocation?.region == null &&
-                    selectedLocation?.city == null
-                UrnetworkLocationListItem(
-                    name = item.name,
-                    flag = item.flag,
-                    providerCount = item.providerCount,
-                    selected = selected,
-                    isStable = item.isStable,
-                    isStrongPrivacy = item.isStrongPrivacy,
-                    onClick = { onSelect(item.location) },
-                )
+            if (regions.isNotEmpty()) {
+                item {
+                    Text(
+                        text = stringResource(R.string.urnetwork_location_regions),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = OzeroPalette.Text2,
+                        modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+                    )
+                }
+                items(regions, key = { "r/${System.identityHashCode(it.location)}" }) { item ->
+                    val selected = !isBestAvailable &&
+                        selectedLocation?.countryCode == item.location.countryCode &&
+                        selectedLocation?.region == item.location.region &&
+                        selectedLocation?.city == null
+                    UrnetworkLocationListItem(
+                        name = item.name,
+                        flag = item.flag,
+                        providerCount = item.providerCount,
+                        selected = selected,
+                        isStable = item.isStable,
+                        isStrongPrivacy = item.isStrongPrivacy,
+                        onClick = { onSelect(item.location) },
+                    )
+                }
             }
-        }
-        if (regions.isNotEmpty()) {
-            item {
-                Text(
-                    text = stringResource(R.string.urnetwork_location_regions),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = OzeroPalette.Text2,
-                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
-                )
+            if (cities.isNotEmpty()) {
+                item {
+                    Text(
+                        text = stringResource(R.string.urnetwork_location_cities),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = OzeroPalette.Text2,
+                        modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+                    )
+                }
+                items(cities, key = { "ct/${System.identityHashCode(it.location)}" }) { item ->
+                    val selected = !isBestAvailable &&
+                        selectedLocation?.countryCode == item.location.countryCode &&
+                        selectedLocation?.city == item.location.city
+                    UrnetworkLocationListItem(
+                        name = item.name,
+                        flag = item.flag,
+                        providerCount = item.providerCount,
+                        selected = selected,
+                        isStable = item.isStable,
+                        isStrongPrivacy = item.isStrongPrivacy,
+                        onClick = { onSelect(item.location) },
+                    )
+                }
             }
-            items(regions, key = { "r/${System.identityHashCode(it.location)}" }) { item ->
-                val selected = !isBestAvailable &&
-                    selectedLocation?.countryCode == item.location.countryCode &&
-                    selectedLocation?.region == item.location.region &&
-                    selectedLocation?.city == null
-                UrnetworkLocationListItem(
-                    name = item.name,
-                    flag = item.flag,
-                    providerCount = item.providerCount,
-                    selected = selected,
-                    isStable = item.isStable,
-                    isStrongPrivacy = item.isStrongPrivacy,
-                    onClick = { onSelect(item.location) },
-                )
-            }
-        }
-        if (cities.isNotEmpty()) {
-            item {
-                Text(
-                    text = stringResource(R.string.urnetwork_location_cities),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = OzeroPalette.Text2,
-                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
-                )
-            }
-            items(cities, key = { "ct/${System.identityHashCode(it.location)}" }) { item ->
-                val selected = !isBestAvailable &&
-                    selectedLocation?.countryCode == item.location.countryCode &&
-                    selectedLocation?.city == item.location.city
-                UrnetworkLocationListItem(
-                    name = item.name,
-                    flag = item.flag,
-                    providerCount = item.providerCount,
-                    selected = selected,
-                    isStable = item.isStable,
-                    isStrongPrivacy = item.isStrongPrivacy,
-                    onClick = { onSelect(item.location) },
-                )
-            }
-        }
-    }
+        },
+    )
 }
 
 @Suppress("LongParameterList")

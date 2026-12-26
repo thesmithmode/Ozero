@@ -180,6 +180,7 @@ class UrnetworkSettingsScreen360Test {
         onNodeWithText(DesktopStrings.get("urnetwork_balance_empty", "en")).assertIsDisplayed()
         val connectFirst = onNodeWithText(DesktopStrings.get("urnetwork_location_connect_first", "en"))
         connectFirst.assertIsDisplayed()
+        onNodeWithTag("urnetwork-location-auto").assertDoesNotExist()
         saveComparisonScreenshot(viewport, "urnetwork-offline-360.png")
         scroll.performScrollToNode(hasTestTag("urnetwork-mode-quality"))
         onNodeWithTag("urnetwork-mode-quality")

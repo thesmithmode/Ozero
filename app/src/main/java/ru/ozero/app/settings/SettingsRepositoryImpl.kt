@@ -126,8 +126,21 @@ class SettingsRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun setWarpTransport(engine: EngineId) {
+        require(engine == EngineId.WARP || engine == EngineId.MASQUE)
+        dataStore.edit { it[SettingsKeys.WARP_TRANSPORT] = engine.name }
+    }
+
     override suspend fun setManualEngine(engine: EngineId?) {
         dataStore.edit { prefs ->
+            if (prefs[SettingsKeys.WARP_TRANSPORT] == null) {
+                prefs[SettingsKeys.WARP_TRANSPORT] =
+                    if (prefs.readManualEngine() == EngineId.MASQUE || engine == EngineId.MASQUE) {
+                        EngineId.MASQUE.name
+                    } else {
+                        EngineId.WARP.name
+                    }
+            }
             if (engine == null) {
                 prefs.remove(SettingsKeys.MANUAL_ENGINE)
             } else {
@@ -257,6 +270,11 @@ class SettingsRepositoryImpl @Inject constructor(
             (this[SettingsKeys.AUTO_START] ?: SettingsModel.DEFAULT_AUTO_START),
         trafficMode = readTrafficMode(),
         manualEngine = readManualEngine(),
+        warpTransport = when (this[SettingsKeys.WARP_TRANSPORT]) {
+            EngineId.MASQUE.name -> EngineId.MASQUE
+            EngineId.WARP.name -> EngineId.WARP
+            else -> if (readManualEngine() == EngineId.MASQUE) EngineId.MASQUE else EngineId.WARP
+        },
         operaRegion = this[SettingsKeys.OPERA_REGION]?.takeIf { it in setOf("EU", "AS", "AM") } ?: "EU",
         operaSelection = this[SettingsKeys.OPERA_SELECTION]
             ?.takeIf { it in setOf("first", "random", "fastest") } ?: "fastest",

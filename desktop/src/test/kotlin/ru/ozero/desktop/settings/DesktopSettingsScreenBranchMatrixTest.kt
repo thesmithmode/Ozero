@@ -247,7 +247,7 @@ class DesktopSettingsScreenBranchMatrixTest {
     }
 
     @Test
-    fun `WARP verified states render handshake variants and keep disconnect available`() = runComposeUiTest {
+    fun `WARP verified state keeps diagnostics without duplicate connection controls`() = runComposeUiTest {
         var snapshot by mutableStateOf(
             DesktopWarpConnection.Snapshot(
                 state = DesktopWarpConnection.State.VERIFIED,
@@ -261,7 +261,6 @@ class DesktopSettingsScreenBranchMatrixTest {
             ),
         )
         var importError by mutableStateOf<String?>("Import fallback")
-        val disconnectCalls = mutableListOf<String>()
         setContent {
             Box(Modifier.size(900.dp, 900.dp)) {
                 OzeroDesktopTheme {
@@ -280,8 +279,6 @@ class DesktopSettingsScreenBranchMatrixTest {
                             onGenerate = {},
                             onCancelGenerate = {},
                             onImport = {},
-                            onConnect = {},
-                            onDisconnect = { disconnectCalls += "disconnect" },
                             onCreateCopy = {},
                             onSelect = {},
                             onEdit = { false },
@@ -292,13 +289,13 @@ class DesktopSettingsScreenBranchMatrixTest {
             }
         }
 
-        onNodeWithText("Состояние: подключён, handshake подтверждён").assertIsDisplayed()
-        onNodeWithText("Профиль туннеля: Verified profile").assertIsDisplayed()
-        onNodeWithText("Подключить").assertIsNotEnabled()
-        onNodeWithText("Отключить").assertIsEnabled().performClick()
+        onNodeWithText("Состояние: подключён, handshake подтверждён").assertDoesNotExist()
+        onNodeWithText("Профиль туннеля: Verified profile").assertDoesNotExist()
+        onNodeWithText("Подключить").assertDoesNotExist()
+        onNodeWithText("Отключить").assertDoesNotExist()
         snapshot = snapshot.copy(peerHandshakeConfirmed = false, errorMessage = "Connection diagnostic")
         waitForIdle()
-        onNodeWithText("Состояние: подключён").assertIsDisplayed()
+        onNodeWithText("Состояние: подключён").assertDoesNotExist()
         onNodeWithText("Connection diagnostic\nImport fallback").assertIsDisplayed()
         importError = "Connection diagnostic"
         waitForIdle()
@@ -308,8 +305,7 @@ class DesktopSettingsScreenBranchMatrixTest {
         importError = null
         waitForIdle()
         onNodeWithText("Connection diagnostic").assertDoesNotExist()
-        onNodeWithText("Отключить").assertIsEnabled()
-        assertTrue(disconnectCalls.isNotEmpty())
+        onNodeWithText("Отключить").assertDoesNotExist()
     }
 
     private fun diagnosticSubscriptions(mainProfileJson: String): List<DesktopSubscriptionGroup> {

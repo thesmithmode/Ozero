@@ -25,7 +25,17 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
 internal class MainConnectActionsTest : MainDesktopActionFixture() {
     @Test
-    fun `manual empty gfVPN opens its settings without starting a connection while auto does not`() {
+    fun `manual WARP power action checks the saved MASQUE transport`() {
+        with(desktop) {
+            userPreferences = userPreferences.copy(manualEngineId = "WARP", warpTransportId = "MASQUE")
+            connectDesktopEngine()
+            assertTrue(profileError.orEmpty().contains("MASQUE"))
+            assertEquals("WARP", userPreferences.manualEngineId)
+        }
+    }
+
+    @Test
+    fun `empty gfVPN reports missing input without leaving home for manual and auto connection`() {
         with(desktop) {
             assumeTrue(gfVpnController.supported)
             userPreferences = userPreferences.copy(manualEngineId = DesktopEngineOption.GFVPN.name)
@@ -33,12 +43,11 @@ internal class MainConnectActionsTest : MainDesktopActionFixture() {
 
             connectDesktopEngine()
 
-            assertEquals(DesktopTab.Settings, navigationState.selectedTabState.value)
-            assertEquals(SettingsDestination.GfVpn, navigationState.settingsDestinationState.value)
-            assertNull(profileError)
+            assertEquals(DesktopTab.Home, navigationState.selectedTabState.value)
+            assertNull(navigationState.settingsDestinationState.value)
+            assertTrue(profileError.orEmpty().contains("Добавьте ссылку"))
             assertFalse(autoConnectPending)
 
-            navigationState.back()
             autoConnectDesktopEngine()
             assertEquals(DesktopTab.Home, navigationState.selectedTabState.value)
             assertNull(navigationState.settingsDestinationState.value)

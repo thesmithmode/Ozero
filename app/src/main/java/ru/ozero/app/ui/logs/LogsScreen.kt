@@ -18,12 +18,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
@@ -39,7 +35,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -243,69 +238,31 @@ private fun LogsBody(
     onExport: () -> Unit,
     onClear: () -> Unit,
 ) {
-    val listState = rememberLazyListState()
-    val filtered = state.filteredEntries
-
-    LaunchedEffect(filtered.size) {
-        if (filtered.isNotEmpty()) listState.animateScrollToItem(filtered.size - 1)
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(padding),
-    ) {
-        FilterChipRow(
-            items = state.availableTags,
-            selected = state.tagFilter,
-            onPick = onTagFilter,
-            modifier = Modifier.padding(vertical = 4.dp),
-        )
-        FilterChipRow(
-            items = LEVEL_FILTERS,
-            wrap = true,
-            selected = state.levelFilter,
-            onPick = onLevelFilter,
-            modifier = Modifier.padding(bottom = 6.dp),
-        )
-
-        SharedLogPanel(
-            colors = androidLogColors(),
-            modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
-        ) {
-            if (filtered.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = stringResource(R.string.logs_empty),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = OzeroPalette.Text3,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(1.dp),
-                ) {
-                    itemsIndexed(filtered, key = ::logEntryLazyKey) { _, entry ->
-                        LogEntryRow(entry)
-                    }
-                }
-            }
-        }
-
-        LogFooter(
-            filtered = filtered.size,
-            total = state.entries.size,
-            onExport = onExport,
-            onClear = onClear,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-        )
-    }
+    SharedLogsScreen(
+        state = SharedLogsState(
+            entries = state.filteredEntries,
+            components = state.availableTags.map { LogFilterOption(it, it, LogsScreenTestTags.filterChip(it)) },
+            selectedComponent = state.tagFilter,
+            levels = LEVEL_FILTERS.map { LogFilterOption(it, it, LogsScreenTestTags.filterChip(it)) },
+            selectedLevel = state.levelFilter,
+            emptyLabel = stringResource(R.string.logs_empty),
+        ),
+        actions = SharedLogsActions(onTagFilter, onLevelFilter),
+        colors = androidLogColors(),
+        emptyColor = OzeroPalette.Text3,
+        key = ::logEntryLazyKey,
+        modifier = Modifier.padding(padding),
+        footer = {
+            LogFooter(
+                filtered = state.filteredEntries.size,
+                total = state.entries.size,
+                onExport = onExport,
+                onClear = onClear,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        },
+        row = { LogEntryRow(it) },
+    )
 }
 
 @Composable
@@ -319,24 +276,6 @@ private fun androidLogColors(): LogVisualColors = LogVisualColors(
     message = OzeroPalette.Text,
     panel = Color(0xFF04091A),
 )
-
-@Composable
-private fun FilterChipRow(
-    items: List<String>,
-    selected: String,
-    onPick: (String) -> Unit,
-    modifier: Modifier = Modifier,
-    wrap: Boolean = false,
-) {
-    SharedLogFilterRow(
-        items = items.map { LogFilterOption(it, it, LogsScreenTestTags.filterChip(it)) },
-        selected = selected,
-        colors = androidLogColors(),
-        onPick = onPick,
-        modifier = modifier,
-        wrap = wrap,
-    )
-}
 
 @Composable
 private fun LogEntryRow(entry: LogEntry) {

@@ -90,6 +90,26 @@ class DesktopHomeScreenStateMatrixTest {
     }
 
     @Test
+    fun `connected regular home keeps dock visible at 460 by 763 dp`() = runComposeUiTest {
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(460.dp, 763.dp)) {
+                    HomePage(
+                        model = model(retry = RetryScenario(DesktopVpnController.State.VERIFIED)),
+                        actions = actions(),
+                        dock = { compact -> DesktopDock(DesktopTab.Home, compact) {} },
+                    )
+                }
+            }
+        }
+        val dock = onNodeWithTag("bottom_dock").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val scrollbar = onNodeWithTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG).assertIsDisplayed()
+            .getUnclippedBoundsInRoot()
+        assertTrue(dock.bottom <= 763.dp)
+        assertTrue(scrollbar.bottom <= dock.top)
+    }
+
+    @Test
     fun `small failed window keeps the dock and engine selection reachable`() = runComposeUiTest {
         val selectedTabs = mutableListOf<DesktopTab>()
         setContent {

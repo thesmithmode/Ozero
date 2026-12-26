@@ -1,11 +1,7 @@
 package ru.ozero.app.ui.settings
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,19 +62,16 @@ fun LanguageScreenContent(
         },
     ) { padding ->
         LanguageList(
-            padding = padding,
+            locales = languageLabels(),
             currentTag = currentTag,
             onSelect = onSelect,
+            modifier = Modifier.padding(padding),
         )
     }
 }
 
 @Composable
-private fun LanguageList(
-    padding: PaddingValues,
-    currentTag: String?,
-    onSelect: (String?) -> Unit,
-) {
+private fun languageLabels(): List<Pair<String?, String>> {
     val allLocales = listOf(
         null to R.string.settings_language_system,
         SettingsModel.LOCALE_RU to R.string.settings_language_ru,
@@ -94,16 +87,8 @@ private fun LanguageList(
         SettingsModel.LOCALE_JA to R.string.settings_language_ja,
     )
     val supported = LocaleApplier.SUPPORTED_TAGS.toSet()
-    val locales = allLocales.filter { (tag, _) -> (tag ?: "") in supported }
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(padding),
-    ) {
-        items(locales) { (tag, labelRes) ->
-            LanguageRow(tag, stringResource(labelRes), currentTag, LanguageScreenTestTags.rowTag(tag), onSelect)
-        }
-    }
+    return allLocales.filter { (tag, _) -> (tag ?: "") in supported }
+        .map { (tag, labelRes) -> tag to stringResource(labelRes) }
 }
 
 object LanguageScreenTestTags {

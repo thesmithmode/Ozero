@@ -67,6 +67,7 @@ data class DesktopUserPreferences(
     val singboxProbeTimeoutSeconds: Int = 3,
     val urNetworkPerformance: UrnetworkDesktopPerformanceSettings? = null,
     val urNetworkLocation: UrnetworkDesktopLocationChoice? = null,
+    val warpTransportId: String = if (manualEngineId == "MASQUE") "MASQUE" else "WARP",
 ) {
     init {
         require(singboxProbeTimeoutSeconds in 1..10) { "sing-box probe timeout must be 1–10 seconds" }
@@ -79,6 +80,7 @@ data class DesktopUserPreferences(
         require(selectedServerId == null || isIdentifier(selectedServerId)) {
             "selectedServerId must be a bounded identifier"
         }
+        require(warpTransportId == "WARP" || warpTransportId == "MASQUE")
         require(manualEngineId == null || manualEngineId in DESKTOP_SELECTABLE_ENGINE_IDS) {
             "manualEngineId must match a desktop engine identifier"
         }
@@ -257,6 +259,9 @@ class DesktopPreferencesStore(
                 ?.takeIf { id -> DnsPresets.ALL.any { it.id == id } } ?: "cf",
             manualEngineId = properties.getProperty(KEY_MANUAL_ENGINE_ID)
                 ?.takeIf { it in DESKTOP_SELECTABLE_ENGINE_IDS },
+            warpTransportId = properties.getProperty(KEY_WARP_TRANSPORT_ID)
+                ?.takeIf { it == "WARP" || it == "MASQUE" }
+                ?: if (properties.getProperty(KEY_MANUAL_ENGINE_ID) == "MASQUE") "MASQUE" else "WARP",
             singboxChainProfileIds = properties.getProperty(KEY_SINGBOX_CHAIN_PROFILE_IDS)
                 ?.split(',')
                 ?.takeIf { ids ->
@@ -322,6 +327,7 @@ class DesktopPreferencesStore(
                 setProperty(KEY_SINGBOX_CHAIN_PROFILE_IDS, preferences.singboxChainProfileIds.joinToString(","))
             }
             preferences.manualEngineId?.let { setProperty(KEY_MANUAL_ENGINE_ID, it) }
+            setProperty(KEY_WARP_TRANSPORT_ID, preferences.warpTransportId)
             setProperty(KEY_ENGINE_AUTO_PRIORITY, preferences.engineAutoPriority.joinToString(","))
             setProperty(KEY_DESKTOP_PROXY_CHAIN_ENABLED, preferences.desktopProxyChainEnabled.toString())
             setProperty(KEY_OPERA_REGION, preferences.operaRegion)
@@ -598,6 +604,7 @@ class DesktopPreferencesStore(
             AUTOMATIC_BACKUP_SCHEMA_VERSION,
         )
         private const val KEY_MANUAL_ENGINE_ID = "manualEngineId"
+        private const val KEY_WARP_TRANSPORT_ID = "warpTransportId"
         private const val KEY_SINGBOX_CHAIN_PROFILE_IDS = "singboxChainProfileIds"
         private const val KEY_ENGINE_AUTO_PRIORITY = "engineAutoPriority"
         private const val KEY_DESKTOP_PROXY_CHAIN_ENABLED = "desktopProxyChainEnabled"

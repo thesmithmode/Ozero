@@ -8,7 +8,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -17,6 +16,7 @@ import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopByeDpiSettingsEditor
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
+@Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun ByeDpiDesktopSettingsScreen(
     modifier: Modifier = Modifier,
@@ -42,61 +42,23 @@ internal fun ByeDpiDesktopSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (!available) InfoCard(unavailableReason)
-        failure?.takeIf(String::isNotBlank)?.let { InfoCard(it) }
-        if (onOpenStrategy != null) {
-            OutlinedButton(
-                onClick = onOpenStrategy,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(ru.ozero.desktop.settings.desktopString("strategy_test_open"))
-            }
-        }
         DesktopByeDpiSettingsEditor(
             settings = settings,
             error = settingsError,
             enabled = settingsEditable,
             onSave = onSaveSettings,
         )
-        Text(
-            text = when (state) {
-                DesktopVpnController.State.STOPPED -> "Отключено"
-                DesktopVpnController.State.STARTING -> "Подключение…"
-                DesktopVpnController.State.ACTIVE_UNVERIFIED -> if (presentation.unconfirmed && !operationPending) {
-                    "Доступ в интернет не подтверждён"
-                } else {
-                    "Проверка подключения…"
-                }
-                DesktopVpnController.State.VERIFIED -> LocalDesktopSessionStatus.current ?: "Подключено"
-                DesktopVpnController.State.STOPPING -> "Отключение…"
-                DesktopVpnController.State.FAILED -> "Ошибка соединения"
-            },
-            color = OzeroDesktopPalette.Aqua,
-            style = MaterialTheme.typography.titleMedium,
-        )
-        Text(
-            "ByeDPI запускается через системный туннель. " +
-                "Цепочку с Sing-box можно включить в настройках Auto-режима.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (presentation.sharedPolicy) {
-            InfoCard(SHARED_POLICY_ENGINE_MESSAGE)
-        } else if (state == DesktopVpnController.State.STOPPED) {
+        if (onOpenStrategy != null) {
             Button(
-                onClick = onConnect,
-                enabled = available && !operationPending,
+                onClick = onOpenStrategy,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(if (operationPending) "Подготовка…" else "Подключить ByeDPI")
+                Text(ru.ozero.desktop.settings.desktopString("strategy_test_open"))
             }
-        } else {
-            OutlinedButton(
-                onClick = onDisconnect,
-                enabled = !operationPending,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(if (operationPending) "Остановка…" else "Отключить ByeDPI")
-            }
+            Text(
+                ru.ozero.desktop.settings.desktopString("strategy_test_summary"),
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
     }
 }

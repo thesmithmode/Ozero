@@ -1,16 +1,10 @@
 package ru.ozero.app.ui.onboarding
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -18,7 +12,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -56,50 +49,21 @@ fun OnboardingContent(
     onSkip: () -> Unit,
     onFinish: () -> Unit,
 ) {
-    val totalPages = OnboardingViewModel.TOTAL_PAGES
-    val pagerState = rememberPagerState(initialPage = pageIndex, pageCount = { totalPages })
-    LaunchedEffect(pageIndex) {
-        if (kotlin.math.abs(pagerState.currentPage - pageIndex) > 1) {
-            pagerState.scrollToPage(pageIndex)
-        } else if (pagerState.currentPage != pageIndex) {
-            pagerState.animateScrollToPage(pageIndex)
-        }
-    }
-    Scaffold(modifier = Modifier.testTag("onboarding")) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(24.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            HorizontalPager(
-                state = pagerState,
-                userScrollEnabled = false,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-            ) { page ->
-                when (page) {
-                    0 -> LanguageStep(
-                        currentTag = currentLocaleTag,
-                        onSelect = onLocaleSelect,
-                    )
-                    1 -> StaticPage(R.string.onboarding_title_1, R.string.onboarding_body_1)
-                    2 -> BackupImportStep()
-                    3 -> StaticPage(R.string.onboarding_title_3, R.string.onboarding_body_3)
-                }
-            }
-            OnboardingNavigation(
-                finish = pageIndex == totalPages - 1,
-                skipLabel = stringResource(R.string.onboarding_skip),
-                nextLabel = stringResource(R.string.onboarding_next),
-                finishLabel = stringResource(R.string.onboarding_finish),
-                enabled = !pagerState.isScrollInProgress,
-                onSkip = onSkip,
-                onNext = onNext,
-                onFinish = onFinish,
-            )
+    SharedOnboardingPager(
+        pageIndex = pageIndex,
+        enabled = true,
+        skipLabel = stringResource(R.string.onboarding_skip),
+        nextLabel = stringResource(R.string.onboarding_next),
+        finishLabel = stringResource(R.string.onboarding_finish),
+        onSkip = onSkip,
+        onNext = onNext,
+        onFinish = onFinish,
+    ) { page ->
+        when (page) {
+            OnboardingPage.Language -> LanguageStep(currentTag = currentLocaleTag, onSelect = onLocaleSelect)
+            OnboardingPage.Intro -> StaticPage(R.string.onboarding_title_1, R.string.onboarding_body_1)
+            OnboardingPage.Backup -> BackupImportStep()
+            OnboardingPage.Permissions -> StaticPage(R.string.onboarding_title_3, R.string.onboarding_body_3)
         }
     }
 }

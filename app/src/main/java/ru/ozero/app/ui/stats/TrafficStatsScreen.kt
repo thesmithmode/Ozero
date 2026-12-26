@@ -1,23 +1,18 @@
 package ru.ozero.app.ui.stats
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -31,7 +26,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,23 +46,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.R
-import ru.ozero.app.ui.components.addPolyline
 import ru.ozero.app.ui.components.chartAxisLabels
 import ru.ozero.app.ui.components.chartNiceMax
 import ru.ozero.app.ui.theme.OzeroPalette
@@ -193,12 +180,11 @@ internal fun TrafficStatsScreenContent(
             )
         },
     ) { padding ->
-        LazyColumn(
+        TrafficStatsList(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
                 TimeframeRow(
@@ -208,11 +194,13 @@ internal fun TrafficStatsScreenContent(
             }
             if (state.availableEngines.size > 1 || state.engineFilter.isNotEmpty()) {
                 item {
-                    EngineFilterRow(
+                    StatsEngineFilterRow(
                         engines = (state.availableEngines + state.engineFilter).distinct().sorted(),
                         selected = state.engineFilter,
                         onToggle = callbacks.onEngineToggle,
                         onClear = callbacks.onEngineClear,
+                        clearLabel = stringResource(R.string.stats_history_filter_clear),
+                        colorForEngine = ::engineLineColor,
                     )
                 }
             }
@@ -231,11 +219,15 @@ internal fun TrafficStatsScreenContent(
                     )
                 }
                 item {
-                    ChartLegend(
+                    StatsChartLegend(
                         engineIds = state.chartData.lines.keys
                             .filter { it != ENGINE_ID_ALL }
                             .sorted(),
                         showAll = state.chartData.lines.size > 2,
+                        allLabel = stringResource(R.string.stats_traffic_all_engines),
+                        allColor = ALL_LINE_COLOR,
+                        textColor = OzeroPalette.Text2,
+                        colorForEngine = ::engineLineColor,
                     )
                 }
             }
@@ -276,45 +268,6 @@ private fun TimeframeRow(
     StatsPeriods(TrafficTimeframe.entries, current, onSelect) { stringResource(it.labelRes) }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun EngineFilterRow(
-    engines: List<String>,
-    selected: Set<String>,
-    onToggle: (String) -> Unit,
-    onClear: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        engines.forEach { engineId ->
-            val color = engineLineColor(engineId)
-            FilterChip(
-                selected = engineId in selected,
-                onClick = { onToggle(engineId) },
-                label = { Text(engineId) },
-                leadingIcon = {
-                    Surface(
-                        modifier = Modifier.size(8.dp),
-                        shape = CircleShape,
-                        color = color,
-                        content = {},
-                    )
-                },
-                modifier = Modifier.testTag("engine_filter_$engineId"),
-            )
-        }
-        if (selected.isNotEmpty()) {
-            TextButton(onClick = onClear) {
-                Text(stringResource(R.string.stats_history_filter_clear))
-            }
-        }
-    }
-}
 
 @Composable
 private fun SummaryRow(summary: TrafficSummary) {
@@ -331,95 +284,30 @@ private fun TrafficLineChart(
     timeframe: TrafficTimeframe,
     modifier: Modifier = Modifier,
 ) {
-    val density = LocalDensity.current
-    val largeText = density.fontScale > 1f
+    val largeText = LocalDensity.current.fontScale > 1f
     val axisSteps = if (largeText) LARGE_TEXT_CHART_AXIS_STEPS else CHART_AXIS_STEPS
-    val axisWidth = if (largeText) 56.dp else 44.dp
-    val gridColor = OzeroPalette.Text3.copy(alpha = 0.2f)
-    val borderColor = OzeroPalette.Text3.copy(alpha = 0.3f)
-    val axisStyle = MaterialTheme.typography.labelSmall.copy(
-        color = OzeroPalette.Text3,
-        fontSize = 8.sp,
-        lineHeight = 9.sp,
-    )
-
-    val allValues = data.lines.values.flatten()
     val niceMax = remember(data) {
-        val raw = if (allValues.isEmpty()) 0f else allValues.maxOf { it }.toFloat()
-        chartNiceMax(raw)
+        chartNiceMax(data.lines.values.flatten().maxOrNull()?.toFloat() ?: 0f)
     }
     val axisLabels = remember(niceMax, axisSteps) {
         chartAxisLabels(niceMax, axisSteps).map(BytesFormatter::humanReadable)
     }
-
-    val bucketLabels = remember(data.buckets, timeframe) {
-        buildBucketLabels(data.buckets, timeframe)
-    }
-
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-    ) {
-        Column(modifier = modifier.padding(8.dp)) {
-            Row(modifier = Modifier.weight(1f)) {
-                Column(
-                    modifier = Modifier
-                        .width(axisWidth)
-                        .fillMaxHeight()
-                        .testTag(TrafficStatsTestTags.CHART_Y_AXIS),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                    horizontalAlignment = Alignment.End,
-                ) {
-                    axisLabels.forEach { label ->
-                        Text(label, style = axisStyle)
-                    }
-                }
-                Spacer(modifier = Modifier.width(4.dp))
-                Canvas(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .testTag(TrafficStatsTestTags.CHART_PLOT),
-                ) {
-                    val w = size.width
-                    val h = size.height
-                    val linePx = with(density) { 1.dp.toPx() }
-                    for (i in 1 until axisSteps) {
-                        val y = h * i / axisSteps.toFloat()
-                        drawLine(gridColor, Offset(0f, y), Offset(w, y), linePx)
-                    }
-                    drawRect(borderColor, style = Stroke(width = linePx))
-                    if (data.buckets.size < 2 || niceMax <= 0f) return@Canvas
-                    val step = w / (data.buckets.size - 1)
-                    val curvePx = with(density) { 2.dp.toPx() }
-                    val stroke = Stroke(width = curvePx, cap = StrokeCap.Butt, join = StrokeJoin.Miter)
-                    data.lines.forEach { (engineId, values) ->
-                        val color = if (engineId == ENGINE_ID_ALL) {
-                            ALL_LINE_COLOR
-                        } else {
-                            engineLineColor(engineId)
-                        }
-                        val path = Path()
-                        path.addPolyline(values.map { it.toFloat() }, step, h, niceMax)
-                        drawPath(path, color, style = stroke)
-                    }
-                }
-            }
-            if (bucketLabels.isNotEmpty()) {
-                val displayLabels = displayBucketLabels(bucketLabels, largeText)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = axisWidth + 4.dp)
-                        .testTag(TrafficStatsTestTags.CHART_X_AXIS),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    displayLabels.forEach { label ->
-                        Text(label, style = axisStyle)
-                    }
-                }
-            }
-        }
-    }
+    val bucketLabels = remember(data.buckets, timeframe) { buildBucketLabels(data.buckets, timeframe) }
+    StatsTrafficChart(
+        data = StatsChartData(
+            bucketCount = data.buckets.size,
+            lines = data.lines,
+            maximum = niceMax,
+            axisSteps = axisSteps,
+            axisLabels = axisLabels,
+            bucketLabels = displayBucketLabels(bucketLabels, largeText),
+            colors = data.lines.keys.associateWith { engineId ->
+                if (engineId == ENGINE_ID_ALL) ALL_LINE_COLOR else engineLineColor(engineId)
+            },
+            axisColor = OzeroPalette.Text3,
+        ),
+        modifier = modifier,
+    )
 }
 
 private fun displayBucketLabels(bucketLabels: List<String>, largeText: Boolean): List<String> =
@@ -428,44 +316,6 @@ private fun displayBucketLabels(bucketLabels: List<String>, largeText: Boolean):
     } else {
         bucketLabels
     }
-
-@Composable
-private fun ChartLegend(engineIds: List<String>, showAll: Boolean) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (showAll) {
-            LegendItem(color = ALL_LINE_COLOR, label = stringResource(R.string.stats_traffic_all_engines))
-        }
-        engineIds.forEach { engineId ->
-            LegendItem(color = engineLineColor(engineId), label = engineId)
-        }
-    }
-}
-
-@Composable
-private fun LegendItem(color: Color, label: String) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Surface(
-            modifier = Modifier.size(8.dp),
-            shape = CircleShape,
-            color = color,
-            content = {},
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = OzeroPalette.Text2,
-        )
-    }
-}
 
 @Composable
 private fun EngineBreakdown(engineSummaries: List<EngineSummary>) {

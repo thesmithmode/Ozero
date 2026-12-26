@@ -102,8 +102,10 @@ internal fun desktopHomeBackdropState(
 ): OzeroDesktopBackdropState = when {
     access == DesktopHomeAccess.RecoveryExhausted ||
         access == DesktopHomeAccess.Failed -> OzeroDesktopBackdropState.Off
-    access == DesktopHomeAccess.Checking || access == DesktopHomeAccess.Recovering ||
-        access == DesktopHomeAccess.Local || access == DesktopHomeAccess.Unconfirmed ->
+    access == DesktopHomeAccess.Checking ||
+        access == DesktopHomeAccess.Recovering ||
+        access == DesktopHomeAccess.Local ||
+        access == DesktopHomeAccess.Unconfirmed ->
         OzeroDesktopBackdropState.Connecting
     warp.state == DesktopWarpConnection.State.VERIFIED && !proxy.isStoppingPolicyFor("WARP") ->
         OzeroDesktopBackdropState.Connected

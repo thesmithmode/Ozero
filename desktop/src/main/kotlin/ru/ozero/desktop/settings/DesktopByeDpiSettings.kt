@@ -335,9 +335,10 @@ fun DesktopByeDpiSettingsEditor(
         )
         if (commandLineMode) {
             Text(
-                "Поддерживаются только безопасные аргументы движка; listener и порт задаёт приложение.",
+                desktopString("byedpi_mode_cmd_hint"),
                 style = MaterialTheme.typography.bodySmall,
             )
+            Text(desktopString("byedpi_args_description"), style = MaterialTheme.typography.bodyMedium)
             OutlinedTextField(
                 args,
                 {

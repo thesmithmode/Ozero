@@ -121,9 +121,9 @@ class EngineSettingsScreensComposeMatrixTest {
         composeRule.onNodeWithText(WARP_MASQUE_TRANSPORT_LABEL).assertIsDisplayed()
         composeRule.onNodeWithText(app.getString(R.string.warp_no_config)).assertIsDisplayed()
         composeRule.onNodeWithTag("warp_transport_masque").performClick().assertIsSelected()
-        composeRule.onNodeWithText(app.getString(R.string.settings_warp_title)).assertIsDisplayed()
+        composeRule.onNodeWithTag("warp_transport_awg").assertIsDisplayed()
         composeRule.onNodeWithTag("warp_transport_apply").performClick()
-        verify { settings.onManualEngineSelect(EngineId.MASQUE) }
+        verify { settings.onWarpTransportSelect(EngineId.MASQUE) }
         composeRule.onNodeWithText(app.getString(R.string.masque_register)).assertIsDisplayed()
         composeRule.onNodeWithTag("warp_transport_awg").performClick().assertIsSelected()
         composeRule.onNodeWithText(app.getString(R.string.warp_no_config)).assertIsDisplayed()
@@ -139,7 +139,7 @@ class EngineSettingsScreensComposeMatrixTest {
         every { masque.state } returns MutableStateFlow(MasqueSettingsUiState(loaded = true))
         val settings = mockk<SettingsViewModel>(relaxed = true)
         every { settings.uiState } returns MutableStateFlow(
-            SettingsUiState.Content(SettingsModel(manualEngine = EngineId.MASQUE)),
+            SettingsUiState.Content(SettingsModel(manualEngine = EngineId.MASQUE, warpTransport = EngineId.MASQUE)),
         )
 
         composeRule.setContent {
@@ -158,7 +158,7 @@ class EngineSettingsScreensComposeMatrixTest {
         composeRule.onNodeWithTag("warp_transport_awg").performClick().assertIsSelected()
         composeRule.onNodeWithTag("warp_transport_apply").assertIsDisplayed().performClick()
 
-        verify(exactly = 1) { settings.onManualEngineSelect(EngineId.WARP) }
+        verify(exactly = 1) { settings.onWarpTransportSelect(EngineId.WARP) }
         val app = ApplicationProvider.getApplicationContext<Application>()
         composeRule.onNodeWithText(app.getString(R.string.warp_no_config)).assertIsDisplayed()
     }

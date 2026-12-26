@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Base64
 import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -78,7 +79,7 @@ class DesktopSettingsWriteRecoveryTest {
                             state = DesktopVpnController.State.STOPPED,
                             operationPending = busy,
                             failure = null,
-                            onImport = {}, onSelectServer = {}, onConnect = {}, onDisconnect = {},
+                            onSelectServer = {},
                         )
                     }
                 }
@@ -141,8 +142,8 @@ class DesktopSettingsWriteRecoveryTest {
                             registrationInProgress = false, registrationProgress = null,
                             registrationCurrent = 0, registrationTotal = 0, cooldownRemainingMs = 0,
                             actions = WarpProfileActions(
-                                onGenerate = {}, onCancelGenerate = {}, onImport = {}, onConnect = {},
-                                onDisconnect = {}, onCreateCopy = {}, onSelect = {},
+                                onGenerate = {}, onCancelGenerate = {}, onImport = {},
+                                onCreateCopy = {}, onSelect = {},
                                 onEdit = { draft ->
                                     val next = editDesktopWarpProfile(profiles.single(), draft)
                                     if (next != null) {
@@ -191,7 +192,7 @@ class DesktopSettingsWriteRecoveryTest {
             val parsed = DesktopWarpProfile.parse(
                 """
                 [Interface]
-                PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+                PrivateKey = ${Base64.getEncoder().encodeToString(ByteArray(32) { 1 })}
                 Address = 10.64.0.2/32
                 DNS = 1.1.1.1
                 MTU = 1280

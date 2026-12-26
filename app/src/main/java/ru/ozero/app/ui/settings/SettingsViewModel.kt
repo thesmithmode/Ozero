@@ -53,6 +53,10 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { repository.setAlwaysOnBannerDismissed(true) }
     }
 
+    fun onWarpTransportSelect(engine: EngineId) {
+        viewModelScope.launch { repository.setWarpTransport(engine) }
+    }
+
     fun onManualEngineSelect(engine: EngineId?) {
         viewModelScope.launch { repository.setManualEngine(engine) }
     }

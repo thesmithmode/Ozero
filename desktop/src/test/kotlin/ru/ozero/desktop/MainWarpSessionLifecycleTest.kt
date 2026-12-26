@@ -4,9 +4,11 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextReplacement
 import java.io.IOException
+import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -29,7 +31,7 @@ internal fun localWarpSlot(name: String): DesktopWarpProfileSlot {
     val parsed = DesktopWarpProfile.parse(
         """
         [Interface]
-        PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+        PrivateKey = ${Base64.getEncoder().encodeToString(ByteArray(32) { 1 })}
         Address = 10.64.0.2/32
         DNS = 1.1.1.1
         MTU = 1280
@@ -84,9 +86,9 @@ internal class MainWarpSessionLifecycleTest : MainOrchestrationFixture() {
             settle()
             confirmBackupImport()
             awaitMessage("Перед восстановлением завершите все операции VPN и подписок.")
-            runOnIdle { fixture.navigationState.openHomeDestination(SettingsDestination.Warp) }
+            runOnIdle { fixture.navigationState.openTab(DesktopTab.Home) }
             settle()
-            click("Отключить")
+            click(onNodeWithContentDescription("Отключить VPN"))
             awaitState { traffic.load().singleOrNull()?.status == DesktopSessionStatus.DISCONNECTED }
             val first = traffic.load().single()
             assertEquals("WARP", first.engineId)

@@ -2,6 +2,7 @@ package ru.ozero.desktop.settings
 
 import ru.ozero.desktop.windowsWarpSupport
 import java.net.URI
+import java.util.Base64
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
@@ -58,6 +59,7 @@ internal abstract class WarpProfileSettingsScreenTestFixture {
         val sessionStatus: String? = null,
         val access: DesktopHomeAccess = DesktopHomeAccess.Standard,
         val runtime: DesktopWarpRuntimeSupport? = null,
+        val sharedPolicy: Boolean = false,
     )
 
     protected fun ComposeUiTest.render(
@@ -95,11 +97,10 @@ internal abstract class WarpProfileSettingsScreenTestFixture {
                             registrationTotal = state.total,
                             cooldownRemainingMs = state.cooldownMs,
                             actions = WarpProfileActions(
+                                sharedPolicy = state.sharedPolicy,
                                 onGenerate = { calls.events += "generate" },
                                 onCancelGenerate = { calls.events += "cancel" },
                                 onImport = { calls.events += "import" },
-                                onConnect = { calls.events += "connect" },
-                                onDisconnect = { calls.events += "disconnect" },
                                 onCreateCopy = { calls.events += "copy" },
                                 onSelect = { calls.events += "select:$it" },
                                 onEdit = { draft ->
@@ -143,7 +144,7 @@ internal abstract class WarpProfileSettingsScreenTestFixture {
             val parsed = DesktopWarpProfile.parse(
                 """
                 [Interface]
-                PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+                PrivateKey = ${Base64.getEncoder().encodeToString(ByteArray(32) { 1 })}
                 Address = 10.64.0.2/32${if (ipv6) ", $ipv6Address/128" else ""}
                 DNS = 1.1.1.1
                 MTU = 1280

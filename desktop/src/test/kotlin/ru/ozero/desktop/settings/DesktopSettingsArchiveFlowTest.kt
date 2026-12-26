@@ -117,8 +117,8 @@ class DesktopSettingsArchiveFlowTest {
             showBackup = true
             busy = true
             onNodeWithTag("desktop-backup-progress").assertIsDisplayed()
-            onNodeWithText("Обработка резервной копии…").assertIsNotEnabled()
-            onNodeWithText(restore).assertIsNotEnabled()
+            onNodeWithText("Обработка резервной копии…").assertDoesNotExist()
+            onNodeWithText(restore).assertDoesNotExist()
             busy = false
             onNodeWithText(export).performScrollTo().performClick()
             onNodeWithText("Копия сохранена").assertIsDisplayed()

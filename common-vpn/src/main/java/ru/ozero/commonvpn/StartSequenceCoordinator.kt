@@ -110,7 +110,14 @@ class StartSequenceCoordinator(
 
     suspend fun run(explicit: Boolean = false) {
         if (state.stopping.get()) return
-        val settings = readConfirmedSettings(explicit)?.let(state.platformRequest::select)
+        val settings = readConfirmedSettings(explicit)?.let { saved ->
+            val manual = saved.manualEngine
+            if (manual == EngineId.WARP || manual == EngineId.MASQUE) {
+                saved.copy(manualEngine = saved.warpTransport)
+            } else {
+                saved
+            }
+        }?.let(state.platformRequest::select)
         if (state.stopping.get()) return
         val effectiveSettings = settings ?: run {
             PersistentLoggers.error(TAG, "Settings unavailable; startup aborted")

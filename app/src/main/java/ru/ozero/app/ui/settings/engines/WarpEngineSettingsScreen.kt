@@ -18,18 +18,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -70,7 +65,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import ru.ozero.app.R
 import ru.ozero.app.ui.theme.OzeroPalette
-import ru.ozero.enginewarp.WarpConfigSlot
 import ru.ozero.enginewarp.WarpEditDraft
 import ru.ozero.enginewarp.WarpSettingsUiState
 
@@ -155,7 +149,7 @@ fun WarpEngineSettingsScreen(
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             contentHeader()
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                WarpScreenContent(
+                AndroidWarpScreenContent(
                     state = state,
                     cooldownRemainingMs = cooldownRemainingMs,
                     modifier = Modifier.fillMaxSize(),
@@ -374,7 +368,7 @@ private fun WarpDoHSection(
 }
 
 @Composable
-private fun WarpScreenContent(
+private fun AndroidWarpScreenContent(
     state: WarpSettingsUiState,
     cooldownRemainingMs: Long,
     modifier: Modifier = Modifier,
@@ -385,9 +379,11 @@ private fun WarpScreenContent(
     onStartEdit: (String) -> Unit,
     onDeleteSlot: (String) -> Unit,
 ) {
-    Box(modifier = modifier.fillMaxSize()) {
-        val resolvedError = state.errorMessageRes?.let { stringResource(it) } ?: state.errorMessage
-        if (state.slots.isEmpty()) {
+    val resolvedError = state.errorMessageRes?.let { stringResource(it) } ?: state.errorMessage
+    WarpScreenContent(
+        hasProfiles = state.slots.isNotEmpty(),
+        modifier = modifier.fillMaxSize(),
+        empty = {
             val progressLabel = state.progressMirror?.let {
                 stringResource(R.string.warp_progress_mirror_fmt, it)
             }
@@ -403,14 +399,28 @@ private fun WarpScreenContent(
                 onImportFile = onImportFile,
                 modifier = Modifier.padding(16.dp),
             )
-        } else {
-            SlotListContent(
-                state = state,
-                errorMessage = resolvedError,
-                onSetActive = onSetActive,
-                onStartEdit = onStartEdit,
-                onDeleteSlot = onDeleteSlot,
+        },
+        profiles = {
+            WarpProfileListContent(
+                profiles = state.slots.map { slot ->
+                    WarpProfilePresentation(
+                        id = slot.id,
+                        name = slot.name,
+                        endpoint = slot.config.peerEndpoint,
+                        selected = slot.isActive,
+                        detail = if (slot.endpointList.size > 1) {
+                            stringResource(R.string.warp_endpoint_count, slot.endpointList.size)
+                        } else {
+                            null
+                        },
+                    )
+                },
+                callbacks = WarpProfileCallbacks(onSetActive, onStartEdit, onDeleteSlot),
+                error = resolvedError,
+                lazy = true,
             )
+        },
+        profileActions = {
             if (state.isRegistering) {
                 val mirrorText = state.progressMirror?.let {
                     stringResource(R.string.warp_progress_mirror_fmt, it)
@@ -424,16 +434,20 @@ private fun WarpScreenContent(
                 )
             } else {
                 WarpActionRow(
-                    isRegistering = false,
-                    cooldownRemainingMs = cooldownRemainingMs,
+                    generate = stringResource(R.string.warp_generate),
+                    importFile = stringResource(R.string.warp_import_file),
+                    cooldown = if (cooldownRemainingMs > 0) {
+                        stringResource(R.string.warp_next_generation_in_fmt, formatCooldown(cooldownRemainingMs))
+                    } else {
+                        null
+                    },
                     onGenerate = onGenerate,
-                    onCancelGenerate = onCancelGenerate,
-                    onImportFile = onImportFile,
+                    onImport = onImportFile,
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -463,106 +477,6 @@ private fun WarpProgressCard(
                 modifier = Modifier.fillMaxWidth().testTag("warp_cancel_button"),
             ) {
                 Text(stringResource(R.string.warp_cancel_generation))
-            }
-        }
-    }
-}
-
-@Composable
-private fun SlotListContent(
-    state: WarpSettingsUiState,
-    errorMessage: String?,
-    onSetActive: (String) -> Unit,
-    onStartEdit: (String) -> Unit,
-    onDeleteSlot: (String) -> Unit,
-) {
-    val resolvedError = state.errorMessageRes?.let { stringResource(it) } ?: state.errorMessage
-    LazyColumn(
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(
-            start = 16.dp, end = 16.dp, top = 8.dp, bottom = 80.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (resolvedError != null) {
-            item {
-                Text(
-                    text = resolvedError,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-            }
-        }
-        items(state.slots, key = { it.id }) { slot ->
-            WarpConfigSlotCard(
-                slot = slot,
-                onSetActive = { onSetActive(slot.id) },
-                onStartEdit = { onStartEdit(slot.id) },
-                onDelete = { onDeleteSlot(slot.id) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun WarpGenerateButton(
-    isRegistering: Boolean,
-    onGenerate: () -> Unit,
-    onCancelGenerate: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Button(
-        onClick = if (isRegistering) onCancelGenerate else onGenerate,
-        modifier = modifier.testTag("warp_generate_button"),
-    ) {
-        if (isRegistering) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp).padding(end = 8.dp),
-                    strokeWidth = 2.dp,
-                )
-                Text(stringResource(R.string.warp_cancel_generation))
-            }
-        } else {
-            Text(stringResource(R.string.warp_generate))
-        }
-    }
-}
-
-@Composable
-private fun WarpActionRow(
-    isRegistering: Boolean,
-    cooldownRemainingMs: Long = 0L,
-    onGenerate: () -> Unit,
-    onCancelGenerate: () -> Unit,
-    onImportFile: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(modifier = modifier.fillMaxWidth()) {
-        if (cooldownRemainingMs > 0) {
-            Text(
-                text = stringResource(R.string.warp_next_generation_in_fmt, formatCooldown(cooldownRemainingMs)),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            WarpGenerateButton(
-                isRegistering = isRegistering,
-                onGenerate = onGenerate,
-                onCancelGenerate = onCancelGenerate,
-                modifier = Modifier.weight(1f),
-            )
-            OutlinedButton(
-                onClick = onImportFile,
-                enabled = !isRegistering,
-                modifier = Modifier.weight(1f).testTag("warp_import_button"),
-            ) {
-                Text(stringResource(R.string.warp_import_file))
             }
         }
     }
@@ -610,35 +524,4 @@ private fun EmptyConfigCard(
 private fun formatCooldown(ms: Long): String {
     val s = ms / 1000
     return "${s / 60}:${(s % 60).toString().padStart(2, '0')}"
-}
-
-@Composable
-private fun WarpConfigSlotCard(
-    slot: WarpConfigSlot,
-    onSetActive: () -> Unit,
-    onStartEdit: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    WarpProfileCard(
-        name = slot.name,
-        endpoint = slot.config.peerEndpoint,
-        selected = slot.isActive,
-        onSelect = onSetActive,
-        detail = {
-            if (slot.endpointList.size > 1) {
-                Text(
-                    text = stringResource(R.string.warp_endpoint_count, slot.endpointList.size),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-        },
-    ) {
-        IconButton(onClick = onStartEdit) {
-            Icon(Icons.Filled.Edit, contentDescription = null)
-        }
-        IconButton(onClick = onDelete) {
-            Icon(Icons.Filled.Delete, contentDescription = null)
-        }
-    }
 }

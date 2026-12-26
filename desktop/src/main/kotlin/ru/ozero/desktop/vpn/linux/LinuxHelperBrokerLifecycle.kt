@@ -207,7 +207,7 @@ internal object LinuxHelperSessionBroker {
     }
 
     private fun getClient(): LinuxHelperSessionBrokerClient = synchronized(lock) {
-        client ?: createClient().also { broker ->
+        client ?: createClient(embeddedAuth = true).also { broker ->
             client = broker
             if (shutdownHookInstalled.compareAndSet(false, true)) {
                 Runtime.getRuntime().addShutdownHook(
@@ -223,6 +223,7 @@ internal object LinuxHelperSessionBroker {
     }
 
     internal fun createClient(
+        embeddedAuth: Boolean = false,
         pkexecPath: Path = Path.of(PKEXEC),
         helperPath: Path = Path.of(HELPER),
         authorizationTimeoutMillis: Long = 120_000,
@@ -261,13 +262,19 @@ internal object LinuxHelperSessionBroker {
                         )
                     }
                 }
-                processLauncher(
-                    if (installedAgent) {
-                        listOf(agent.toString())
-                    } else {
-                        listOf(pkexecPath.toString(), helperPath.toString(), "session")
-                    },
-                )
+                if (installedAgent && embeddedAuth) {
+                    LinuxEmbeddedAuthLauncher.launch(listOf(agent.toString())) { builder ->
+                        configureAuthAgentDisplay(builder.environment())
+                    }
+                } else {
+                    processLauncher(
+                        if (installedAgent) {
+                            listOf(agent.toString())
+                        } else {
+                            listOf(pkexecPath.toString(), helperPath.toString(), "session")
+                        },
+                    )
+                }
             },
             authorizationTimeoutMillis = authorizationTimeoutMillis,
             startupTimeoutMillis = startupTimeoutMillis,

@@ -170,7 +170,6 @@ class DesktopSettingsRecompositionTest {
                     SingboxProfileSummary(
                         profile = profile,
                         selectionSaved = false,
-                        subscriptionProfile = false,
                         onSaveSelection = {},
                         chooseExportFile = {
                             requests++

@@ -376,8 +376,7 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                         consentHandover || selection.allowVerifiedKaring,
                         registrationRequired, routesBeforeRegistration, observed,
                     ) && (confirmedRoute == null || confirmedRoute.handoverManager == "karing")
-                    var helperConsent = effectiveConsent &&
-                        (
+                    var helperConsent = effectiveConsent && (
                             !systemVpn ||
                                 (!linuxRouteHandover && confirmedRoute == null) ||
                                 (linuxRouteHandover && linuxHandoverIdentity != null && identityCapablePath)
@@ -918,20 +917,8 @@ private fun DesktopAppState.desktopConnectAction(
         profileError = desktopProbeBusyMessage
         return@connectDesktopEngine
     }
-    val manualEngineId = userPreferences.manualEngineId
+    val manualEngineId = userPreferences.effectiveManualEngineId()
     val readiness = manualEngineId?.let { desktopEngineReadiness }
-    if (shouldOpenEmptyGfVpnSetupFromHome(
-            userInitiated = userInitiated,
-            manualEngineId = manualEngineId,
-            selectedTab = navigationState.selectedTabState.value,
-            runtimeSupported = readiness?.gfVpnSupported == true,
-            hasStartInput = readiness?.gfVpnConfigured == true,
-        )
-    ) {
-        profileError = null
-        navigationState.openHomeDestination(SettingsDestination.GfVpn)
-        return@connectDesktopEngine
-    }
     homeFailureCleanupComplete = false
     homeCancelledAttempt = false
     val setupMessage = manualEngineId?.let { readiness?.setupMessage(it) }

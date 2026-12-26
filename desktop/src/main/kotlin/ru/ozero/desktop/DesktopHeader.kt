@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.settings.desktopString
 
 @Composable
-internal fun DesktopHeader(title: String, onBack: () -> Unit) {
+internal fun DesktopHeader(title: String, actions: @Composable () -> Unit = {}, onBack: () -> Unit) {
     // Match the small top app bar, allowing extra height for wrapped titles at large font scales.
     Row(
         modifier = Modifier.fillMaxWidth()
@@ -36,9 +36,10 @@ internal fun DesktopHeader(title: String, onBack: () -> Unit) {
         }
         Text(
             text = title,
-            modifier = Modifier.padding(start = 12.dp).semantics { heading() },
+            modifier = Modifier.weight(1f).padding(start = 12.dp).semantics { heading() },
             color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.titleLarge,
         )
+        actions()
     }
 }

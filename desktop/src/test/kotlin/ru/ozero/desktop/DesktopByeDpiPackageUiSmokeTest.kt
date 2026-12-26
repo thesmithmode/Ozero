@@ -35,7 +35,7 @@ internal class DesktopByeDpiPackageUiSmokeTest {
             setContent { OzeroDesktopTheme { smoke.ByeDpiPackageUiSmokeContent() } }
             onRoot().captureToImage()
             assertEquals("rendered", Files.readString(rendered))
-            onNodeWithText("Подключить ByeDPI").performScrollTo().assertIsDisplayed()
+            onNodeWithText("Фильтр hosts").performScrollTo().assertIsDisplayed()
             onRoot().captureToImage()
             smoke.verifyRendered()
         }

@@ -1,32 +1,37 @@
 package ru.ozero.desktop.parity
 
+import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Properties
 import java.util.zip.ZipInputStream
 import kotlin.io.path.extension
 import kotlin.io.path.readText
+import org.jetbrains.kotlin.cli.jvm.compiler.EnvironmentConfigFiles
+import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment
 import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-import org.jetbrains.kotlin.cli.jvm.compiler.EnvironmentConfigFiles
-import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment
 import org.jetbrains.kotlin.config.CompilerConfiguration
 import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtPsiFactory
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /** The snapshot is existing debt, not permission to introduce further platform UI. */
-private const val BASELINE = "7302bbe4b0ecd84f33998b18fdb13de8e6393ff9"
+private const val BASELINE = "a794968555bf555b9b9dd05c14a762094b68e108"
+private const val ANDROID = "app/src/main/java/"
 private const val DESKTOP = "desktop/src/main/kotlin/"
 private const val SHARED = "shared-ui/src/main/kotlin/"
 private const val RESOURCES = "desktop/src/main/resources/"
 
 private data class Snapshot(val kotlin: Map<String, String>, val resources: Map<String, String>)
+private data class RequiredRoute(val path: String, val host: String, val target: String)
 
 private class UiGuard(private val factory: KtPsiFactory) {
     private fun parse(sources: Map<String, String>): Map<String, KtFile> =
@@ -44,14 +49,43 @@ private class UiGuard(private val factory: KtPsiFactory) {
             }.mapNotNull { it.name }
         }
 
+    private val layoutCalls = setOf(
+        "Box", "Column", "Row", "LazyColumn", "LazyRow", "Scaffold", "Surface", "Card", "Text",
+        "Button", "TextButton", "OutlinedButton", "IconButton", "TextField", "OutlinedTextField",
+    )
+
+    private fun compositors(files: Map<String, KtFile>): List<String> = files.flatMap { (path, file) ->
+        children<KtNamedFunction>(file).filter { function ->
+            // Linux polkit prompts require a platform-specific credential surface.
+            !(path == "${DESKTOP}ru/ozero/desktop/LinuxAuthOverlay.kt" &&
+                function.name == "LinuxAuthOverlayContent") &&
+                function.annotationEntries.any { it.shortName?.asString() == "Composable" } &&
+                children<KtCallExpression>(function).any { it.calleeExpression?.text in layoutCalls }
+        }.mapNotNull { it.name }
+    }
+
     private fun literalValues(files: Map<String, KtFile>): Set<String> = files.values.flatMap { file ->
         children<KtStringTemplateExpression>(file).map { it.text }
     }.toSet()
 
     private fun textLiterals(files: Map<String, KtFile>): Set<String> = files.values.flatMap { file ->
+        val properties = children<KtProperty>(file).mapNotNull { property ->
+            val name = property.name
+            val value = property.initializer as? KtStringTemplateExpression
+            if (value == null || name == null) null else name to value.text
+        }.toMap()
+        val resourceKeys = children<KtCallExpression>(file)
+            .filter { it.calleeExpression?.text == "desktopString" }
+            .flatMap { children<KtStringTemplateExpression>(it).map { literal -> literal.text } }.toSet()
         children<KtCallExpression>(file).filter { it.calleeExpression?.text == "Text" }.flatMap { call ->
-            call.valueArguments.mapNotNull { argument ->
-                (argument.getArgumentExpression() as? KtStringTemplateExpression)?.text
+            call.valueArguments.flatMap arguments@{ argument ->
+                val expression = argument.getArgumentExpression() ?: return@arguments emptyList()
+                if (expression is KtStringTemplateExpression) return@arguments listOf(expression.text)
+                if (expression is KtCallExpression && expression.calleeExpression?.text == "desktopString") {
+                    return@arguments emptyList()
+                }
+                (children<KtStringTemplateExpression>(expression).map { it.text } - resourceKeys) +
+                    listOfNotNull(properties[expression.text])
             }
         }
     }.toSet()
@@ -61,17 +95,73 @@ private class UiGuard(private val factory: KtPsiFactory) {
 
     // Preserve each already established direct connection from a desktop host to a shared screen.
     private fun sharedRoutes(desktop: Map<String, KtFile>, shared: Map<String, KtFile>): Set<String> {
-        val canonical = screens(shared, shared = true).toSet()
-        return desktop.values.flatMap { file ->
-            val imported = file.importDirectives.mapNotNull { it.importedFqName?.asString() }
-                .filter { it.substringAfterLast('.') in canonical }.map { it.substringAfterLast('.') }.toSet()
+        val canonicalNames = screens(shared, shared = true).toSet()
+        val canonical = shared.values.flatMap { file ->
+            children<KtNamedFunction>(file).mapNotNull { function ->
+                val name = function.name
+                if (name != null && name in canonicalNames) "${file.packageFqName.asString()}.$name" else null
+            }
+        }.toSet()
+        val warpPackage = "ru.ozero.app.ui.settings.engines"
+        val warpSelector = "$warpPackage.WarpMasqueTransportSelector"
+        val warpWrapper = "$warpPackage.WarpMasqueSettingsContent"
+        val wrapperCallsSelector = shared.values.any { file ->
+            file.packageFqName.asString() == warpPackage &&
+                children<KtNamedFunction>(file).any { function ->
+                    function.name == "WarpMasqueSettingsContent" &&
+                        children<KtCallExpression>(function).any {
+                            it.calleeExpression?.text == "WarpMasqueTransportSelector"
+                        }
+                }
+        }
+        return desktop.flatMap { (path, file) ->
+            val imported = file.importDirectives.mapNotNull { directive ->
+                val fqName = directive.importedFqName?.asString()
+                when {
+                    fqName != null && fqName in canonical ->
+                        (directive.aliasName ?: fqName.substringAfterLast('.')) to fqName
+                    fqName == warpWrapper && wrapperCallsSelector ->
+                        (directive.aliasName ?: "WarpMasqueSettingsContent") to warpSelector
+                    else -> null
+                }
+            }.toMap()
             children<KtNamedFunction>(file).flatMap { function ->
                 children<KtCallExpression>(function).mapNotNull { call ->
-                    val name = call.calleeExpression?.text
-                    if (name != null && name in imported) "${function.name}:$name" else null
+                    val target = imported[call.calleeExpression?.text]
+                    if (target == null) null else "$path:${function.name}:$target"
                 }
             }
         }.toSet()
+    }
+
+    fun missingRequiredRoutes(snapshot: Snapshot, routes: List<RequiredRoute>): List<String> {
+        val files = parse(snapshot.kotlin)
+        return routes.filterNot { route ->
+            val file = files[route.path] ?: return@filterNot false
+            val targetName = route.target.substringAfterLast('.')
+            val targetPackage = route.target.substringBeforeLast('.')
+            val targetExists = files.filterKeys { it.startsWith(SHARED) }.values.any { source ->
+                source.packageFqName.asString() == targetPackage &&
+                    source.declarations.filterIsInstance<KtNamedFunction>().any { it.name == targetName }
+            }
+            val imports = file.importDirectives.mapNotNull { directive ->
+                if (directive.importedFqName?.asString() == route.target) directive.aliasName ?: targetName else null
+            }.toSet()
+            val localNames = file.declarations.filterIsInstance<KtNamedFunction>().mapNotNull { it.name }.toSet()
+            targetExists && children<KtNamedFunction>(file).filter { it.name == route.host }.any { host ->
+                children<KtCallExpression>(host).any { call ->
+                    val name = call.calleeExpression?.text
+                    val qualified = call.parent as? KtDotQualifiedExpression
+                    val target = qualified?.takeIf { it.selectorExpression == call }?.let {
+                        "${it.receiverExpression.text}.$name"
+                    }
+                    target == route.target ||
+                        (target == null && name != null && name !in localNames &&
+                            (name in imports ||
+                                (name == targetName && file.packageFqName.asString() == targetPackage)))
+                }
+            }
+        }.map { "missing shared connection: ${it.path}:${it.host} -> ${it.target}" }
     }
 
     private fun resourceEntries(resources: Map<String, String>): Set<String> = resources.flatMap { (path, content) ->
@@ -82,6 +172,7 @@ private class UiGuard(private val factory: KtPsiFactory) {
 
     private data class Facts(
         val screens: Map<String, Int>,
+        val compositors: Map<String, Int>,
         val literals: Set<String>,
         val textLiterals: Set<String>,
         val routes: Set<String>,
@@ -93,6 +184,7 @@ private class UiGuard(private val factory: KtPsiFactory) {
         val shared = parse(snapshot.kotlin.filterKeys { it.startsWith(SHARED) })
         return Facts(
             screens(desktop).groupingBy { it }.eachCount(),
+            compositors(desktop).groupingBy { it }.eachCount(),
             literalValues(desktop) + literalValues(shared),
             textLiterals(desktop),
             sharedRoutes(desktop, shared),
@@ -107,12 +199,14 @@ private class UiGuard(private val factory: KtPsiFactory) {
         current.screens.forEach { (name, count) ->
             if (count > (old.screens[name] ?: 0)) violations += "new desktop screen: $name"
         }
+        current.compositors.forEach { (name, count) ->
+            if (count > (old.compositors[name] ?: 0)) violations += "new desktop compositor: $name"
+        }
         (current.textLiterals - old.literals).forEach { violations += "new desktop Text literal: $it" }
         (current.resources - old.resources).forEach { violations += "new or changed resource: $it" }
         (old.routes - current.routes).forEach { violations += "removed shared screen connection: $it" }
         return violations.sorted()
     }
-
 }
 
 class SharedUiArchitectureTest {
@@ -139,12 +233,15 @@ class SharedUiArchitectureTest {
         ZipInputStream(process.inputStream).use { archive ->
             while (true) {
                 val entry = archive.nextEntry ?: break
-                if (!entry.isDirectory && (entry.name.endsWith(".kt") || entry.name.endsWith(".properties"))) {
-                    val text = archive.readBytes().toString(Charsets.UTF_8)
-                    if (entry.name.endsWith(".kt")) kotlin[entry.name] = text else resources[entry.name] = text
+                val name = entry.name
+                if (!entry.isDirectory && name.endsWith(".kt")) {
+                    kotlin[name] = archive.readBytes().toString(Charsets.UTF_8)
+                } else if (!entry.isDirectory && name.endsWith(".properties")) {
+                    resources[name] = archive.readBytes().toString(Charsets.UTF_8)
                 }
                 archive.closeEntry()
             }
+            process.inputStream.transferTo(OutputStream.nullOutputStream())
         }
         val error = process.errorStream.bufferedReader(Charsets.UTF_8).readText()
         check(process.waitFor() == 0) { "Could not read UI baseline $BASELINE: $error" }
@@ -161,13 +258,117 @@ class SharedUiArchitectureTest {
                     .associate { root.relativize(it).toString().replace('\\', '/') to it.readText() }
             }
         }
-        return Snapshot(read(DESKTOP, "kt") + read(SHARED, "kt"), read(RESOURCES, "properties"))
+        return Snapshot(read(ANDROID, "kt") + read(DESKTOP, "kt") + read(SHARED, "kt"), read(RESOURCES, "properties"))
     }
 
     @Test
     fun `desktop ui stays within shared screen baseline`() = withGuard { guard ->
         val violations = guard.violations(baseline(), current())
         assertTrue(violations.isEmpty(), violations.joinToString("\n"))
+    }
+
+    @Test
+    fun `both platforms keep their new shared ui connections`() = withGuard { guard ->
+        val android = "${ANDROID}ru/ozero/app/ui/"
+        val desktop = "${DESKTOP}ru/ozero/desktop/"
+        val engines = "ru.ozero.app.ui.settings.engines."
+        fun a(path: String, host: String, target: String) = RequiredRoute(android + path, host, target)
+        fun d(path: String, host: String, target: String) = RequiredRoute(desktop + path, host, target)
+        val routes = listOf(
+            a("settings/engines/GfVpnSettingsScreen.kt", "GfVpnSettingsScreen", engines + "gfVpnMainScreen"),
+            d("settings/DesktopGfVpnSettingsScreen.kt", "DesktopGfVpnSettingsScreen", engines + "gfVpnMainScreen"),
+            a(
+                "settings/engines/singbox/SingboxEngineSettingsScreen.kt",
+                "SingboxSettingsContent",
+                engines + "SingboxSettingsContent",
+            ),
+            d(
+                "settings/SingboxProfileSettingsScreen.kt",
+                "SingboxProfileSettingsScreen",
+                engines + "SingboxSettingsContent",
+            ),
+            a(
+                "settings/engines/WarpEngineSettingsScreen.kt",
+                "AndroidWarpScreenContent",
+                engines + "WarpScreenContent",
+            ),
+            d("settings/WarpProfileSettingsScreen.kt", "WarpProfileList", engines + "WarpScreenContent"),
+            a(
+                "settings/engines/WarpEngineSettingsScreen.kt",
+                "AndroidWarpScreenContent",
+                engines + "WarpProfileListContent",
+            ),
+            d("settings/WarpProfileSettingsScreen.kt", "WarpProfileList", engines + "WarpProfileListContent"),
+            a(
+                "settings/engines/WarpMasqueSettingsScreen.kt",
+                "WarpMasqueSettingsScreen",
+                engines + "WarpMasqueSettingsContent",
+            ),
+            d("DesktopWarpTransportSettings.kt", "AppSettingsWarpTransports", engines + "WarpMasqueSettingsContent"),
+            a(
+                "settings/engines/FptnEngineSettingsScreen.kt",
+                "FptnEngineSettingsScreen",
+                engines + "FptnSettingsContent",
+            ),
+            d("settings/FptnDesktopSettingsScreen.kt", "FptnDesktopSettingsScreen", engines + "FptnSettingsContent"),
+            a(
+                "settings/engines/UrnetworkEngineSettingsScreen.kt",
+                "LocationListContent",
+                engines + "UrnetworkLocationScreen",
+            ),
+            d(
+                "settings/UrnetworkDesktopSettingsScreen.kt",
+                "UrnetworkDesktopSettingsScreen",
+                engines + "UrnetworkLocationScreen",
+            ),
+            a("backup/BackupScreen.kt", "BackupScreen", "ru.ozero.app.ui.backup.BackupScreenContent"),
+            d("DesktopBackupScreen.kt", "DesktopBackupScreen", "ru.ozero.app.ui.backup.BackupScreenContent"),
+            a("settings/LanguageScreen.kt", "LanguageScreenContent", "ru.ozero.app.ui.settings.LanguageList"),
+            d("settings/DesktopLanguageScreen.kt", "DesktopLanguageScreen", "ru.ozero.app.ui.settings.LanguageList"),
+            a("logs/LogsScreen.kt", "LogsBody", "ru.ozero.app.ui.logs.SharedLogsScreen"),
+            d("DesktopLogsScreen.kt", "DesktopLogsScreen", "ru.ozero.app.ui.logs.SharedLogsScreen"),
+            a("stats/TrafficStatsScreen.kt", "TrafficStatsScreenContent", "ru.ozero.app.ui.stats.TrafficStatsList"),
+            d(
+                "settings/DesktopTrafficStatsScreen.kt",
+                "DesktopTrafficStatsScreen",
+                "ru.ozero.app.ui.stats.TrafficStatsList",
+            ),
+            a(
+                "settings/engines/singbox/SingboxAdvancedSettingsScreen.kt",
+                "SingboxAdvancedSettingsScreen",
+                engines + "SingboxAdvancedContent",
+            ),
+            d(
+                "settings/SingboxProfileSettingsScreen.kt",
+                "SingboxProfileSettingsScreen",
+                engines + "SingboxAdvancedContent",
+            ),
+        )
+        val violations = guard.missingRequiredRoutes(current(), routes)
+        assertTrue(violations.isEmpty(), violations.joinToString("\n"))
+    }
+
+    @Test
+    fun `required connection rejects missing wrong host and wrong import`() = withGuard { guard ->
+        val route = RequiredRoute("${DESKTOP}Host.kt", "Host", "shared.Content")
+        val shared = "${SHARED}Content.kt"
+        val valid = Snapshot(
+            mapOf(shared to "package shared\nfun Content() {}",
+                route.path to "import shared.Content\nfun Host() { Content() }"),
+            emptyMap(),
+        )
+        assertTrue(guard.missingRequiredRoutes(valid, listOf(route)).isEmpty())
+        listOf(
+            "import shared.Content\nfun Other() { Content() }\nfun Host() {}",
+            "import elsewhere.Content\nfun Host() { Content() }",
+            "import shared.Content\nfun Host() {}",
+        ).forEach { changed ->
+            val detached = valid.copy(kotlin = valid.kotlin + (route.path to changed))
+            assertTrue(guard.missingRequiredRoutes(detached, listOf(route)).isNotEmpty())
+        }
+        val qualified = valid.copy(kotlin = valid.kotlin + (route.path to "fun Host() { shared.Content() }"))
+        assertTrue(guard.missingRequiredRoutes(qualified, listOf(route)).isEmpty())
+        assertTrue(guard.missingRequiredRoutes(valid.copy(kotlin = valid.kotlin - shared), listOf(route)).isNotEmpty())
     }
 
     @Test
@@ -188,6 +389,29 @@ class SharedUiArchitectureTest {
     }
 
     @Test
+    fun `standalone desktop compositor without Screen suffix is rejected`() = withGuard { guard ->
+        val old = Snapshot(emptyMap(), emptyMap())
+        val changed = Snapshot(mapOf("${DESKTOP}New.kt" to "@Composable fun Extra() { Column {} }"), emptyMap())
+        assertTrue(guard.violations(old, changed).any { it.contains("new desktop compositor") })
+    }
+
+    @Test
+    fun `new literal through variable and wrapper is rejected`() = withGuard { guard ->
+        val path = "${DESKTOP}Existing.kt"
+        val old = Snapshot(mapOf(path to "@Composable fun ExistingScreen() { Text(\"Old\") }"), emptyMap())
+        val variable = Snapshot(
+            mapOf(path to "@Composable fun ExistingScreen() { val label = \"New\"; Text(label) }"),
+            emptyMap(),
+        )
+        val wrapper = Snapshot(
+            mapOf(path to "@Composable fun ExistingScreen() { Text(localize(\"New\")) }"),
+            emptyMap(),
+        )
+        assertTrue(guard.violations(old, variable).any { it.contains("new desktop Text literal") })
+        assertTrue(guard.violations(old, wrapper).any { it.contains("new desktop Text literal") })
+    }
+
+    @Test
     fun `new resource is rejected`() = withGuard { guard ->
         val old = Snapshot(emptyMap(), mapOf("${RESOURCES}desktop-ui_ru.properties" to "old=Old"))
         val changed = old.copy(resources = mapOf("${RESOURCES}desktop-ui_ru.properties" to "old=Old\nnew=New"))
@@ -198,11 +422,51 @@ class SharedUiArchitectureTest {
     fun `replacing a shared screen connection is rejected`() = withGuard { guard ->
         val desktop = "${DESKTOP}Host.kt"
         val shared = "${SHARED}Shared.kt"
-        val old = Snapshot(mapOf(
-            shared to "package shared\n@Composable fun CanonicalScreen() {}",
-            desktop to "import shared.CanonicalScreen\nfun Host() { CanonicalScreen() }",
-        ), emptyMap())
+        val old = Snapshot(
+            mapOf(
+                shared to "package shared\n@Composable fun CanonicalScreen() {}",
+                desktop to "import shared.CanonicalScreen\nfun Host() { CanonicalScreen() }",
+            ),
+            emptyMap(),
+        )
         val changed = old.copy(kotlin = old.kotlin + (desktop to "fun Host() { OtherScreen() }"))
         assertTrue(guard.violations(old, changed).any { it.contains("removed shared screen connection") })
     }
+    @Test
+    fun `linux authorization exemption applies only to its credential surface`() = withGuard { guard ->
+        val old = Snapshot(emptyMap(), emptyMap())
+        val path = "${DESKTOP}ru/ozero/desktop/LinuxAuthOverlay.kt"
+        val authorized = Snapshot(
+            mapOf(path to "@Composable fun LinuxAuthOverlayContent() { Column {} }"), emptyMap(),
+        )
+        val extra = authorized.copy(kotlin = mapOf(path to "@Composable fun OtherContent() { Column {} }"))
+        assertTrue(guard.violations(old, authorized).none { it.contains("new desktop compositor") })
+        assertTrue(guard.violations(old, extra).any { it.contains("new desktop compositor") })
+    }
+
+    @Test
+    fun `warp wrapper must actually call the canonical selector`() = withGuard { guard ->
+        val desktop = "${DESKTOP}Host.kt"
+        val shared = "${SHARED}Warp.kt"
+        val packageName = "ru.ozero.app.ui.settings.engines"
+        val old = Snapshot(
+            mapOf(
+                shared to "package $packageName\n@Composable fun WarpMasqueTransportSelector() {}",
+                desktop to "import $packageName.WarpMasqueTransportSelector\n" +
+                    "fun Host() { WarpMasqueTransportSelector() }",
+            ),
+            emptyMap(),
+        )
+        val desktopWrapper = "import $packageName.WarpMasqueSettingsContent\n" +
+            "fun Host() { WarpMasqueSettingsContent() }"
+        val wrapper = "package $packageName\n@Composable fun WarpMasqueTransportSelector() {}\n" +
+            "@Composable fun WarpMasqueSettingsContent() { WarpMasqueTransportSelector() }"
+        val valid = old.copy(kotlin = mapOf(shared to wrapper, desktop to desktopWrapper))
+        val detached = valid.copy(
+            kotlin = valid.kotlin + (shared to wrapper.replace("{ WarpMasqueTransportSelector() }", "{}")),
+        )
+        assertTrue(guard.violations(old, valid).none { it.contains("removed shared screen connection") })
+        assertTrue(guard.violations(old, detached).any { it.contains("removed shared screen connection") })
+    }
+
 }

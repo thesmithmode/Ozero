@@ -10,7 +10,6 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingEngineOutbound
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
-import ru.ozero.desktop.vpn.routing.DesktopRoutingRule
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicySingboxCompiler
 import ru.ozero.desktop.vpn.routing.DesktopRoutingProxyTarget
 import ru.ozero.desktop.vpn.routing.WarpTelegramRoute
@@ -34,45 +33,9 @@ private fun usesOperaEngineDns(target: DesktopPolicyTunOutboundTarget): Boolean 
 private fun operaEngineDns(tag: String): JSONObject =
     checkNotNull(DnsProvider.CLOUDFLARE.toSingboxServer(tag, detour = "engine"))
 
-private const val WINDOWS_PROCESS_SELECTOR_UNSUPPORTED =
-    "Windows policy routing cannot use active process name or path rules because the HEV SOCKS bridge " +
-        "cannot identify the originating application. Disable or remove those rules."
 private const val WINDOWS_WARP_HEV_ATTACHMENT_UNSUPPORTED =
     "Windows policy routing with WARP selected requires a service-owned HEV attachment to the active WARP lease; " +
         "this attachment is not available yet. Stop the WARP lease or remove WARP from the active policy targets."
-
-private val WINDOWS_PROCESS_SELECTOR_KEYS = setOf(
-    "process_name",
-    "process_name_regex",
-    "process_path",
-    "process_path_regex",
-)
-
-private fun usesWindowsProcessSelector(rule: DesktopRoutingRule): Boolean =
-    rule.enabled && (rule.processNames.isNotEmpty() || rule.processPaths.isNotEmpty())
-
-private fun containsWindowsProcessSelector(rules: JSONArray?): Boolean = rules?.let { values ->
-    scanWindowsProcessSelectors(values)
-} == true
-
-private fun containsWindowsProcessSelector(value: JSONObject): Boolean =
-    value.keySet().any { key ->
-        key in WINDOWS_PROCESS_SELECTOR_KEYS ||
-            when (val nested = value.opt(key)) {
-                is JSONObject -> containsWindowsProcessSelector(nested)
-                is JSONArray -> scanWindowsProcessSelectors(nested)
-                else -> false
-            }
-    }
-
-private fun scanWindowsProcessSelectors(values: JSONArray): Boolean =
-    (0 until values.length()).any { index ->
-        when (val nested = values.opt(index)) {
-            is JSONObject -> containsWindowsProcessSelector(nested)
-            is JSONArray -> scanWindowsProcessSelectors(nested)
-            else -> false
-        }
-    }
 
 private data class PolicyAddressFamilies(val tunnelIpv6: Boolean, val upstreamIpv6: Boolean)
 
@@ -834,8 +797,9 @@ private fun buildRoutingConfig(
         "The active bridge must provide its protected DNS interface."
     }
     val realDns = if (
-        config.dnsProvider == DnsProvider.ENGINE && usesOperaEngineDns(activeTarget) &&
-            dnsServerAddress == SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS
+        config.dnsProvider == DnsProvider.ENGINE &&
+        usesOperaEngineDns(activeTarget) &&
+        dnsServerAddress == SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS
     ) {
         operaEngineDns(realDnsTag)
     } else {

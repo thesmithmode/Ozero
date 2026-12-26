@@ -3,32 +3,18 @@ package ru.ozero.app.ui.backup
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,10 +25,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -102,45 +86,17 @@ fun BackupScreen(
         },
         snackbarHost = { SnackbarHost(snackbar, modifier = Modifier.padding(bottom = 80.dp)) },
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 24.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            if (showWarning) {
-                Text(
-                    text = stringResource(R.string.backup_warning),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                Spacer(Modifier.height(8.dp))
-            }
-
-            if (state == BackupUiState.InProgress) {
-                CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
-            } else {
-                if (!importOnly) {
-                    Button(
-                        onClick = { showExportDialog = true },
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = state == BackupUiState.Idle && !durableBlocked,
-                    ) {
-                        Text(stringResource(R.string.backup_export_button))
-                    }
-                }
-
-                OutlinedButton(
-                    onClick = documents.openImport,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = state == BackupUiState.Idle && !durableBlocked,
-                ) {
-                    Text(stringResource(R.string.backup_import_button))
-                }
-            }
-        }
+        BackupScreenContent(
+            warning = if (showWarning) stringResource(R.string.backup_warning) else null,
+            exportLabel = stringResource(R.string.backup_export_button),
+            importLabel = stringResource(R.string.backup_import_button),
+            busy = state == BackupUiState.InProgress,
+            enabled = state == BackupUiState.Idle && !durableBlocked,
+            importOnly = importOnly,
+            onExport = { showExportDialog = true },
+            onImport = documents.openImport,
+            modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 24.dp, vertical = 16.dp),
+        )
     }
 
     if (showExportDialog) {
@@ -270,63 +226,36 @@ internal fun CategoryPickerDialog(
 ) {
     var selected by rememberSaveable(stateSaver = backupCategoryDraftSaver) { mutableStateOf(initiallySelected) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                val replacingSingbox = BackupCategory.SINGBOX in selected && BackupCategory.SINGBOX in available
-                if (warnSingboxReplacement && replacingSingbox) {
-                    Text(
-                        stringResource(R.string.backup_singbox_replace_warning),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                BackupCategory.ALL.forEach { category ->
-                    val enabled = category in available
-                    val checked = enabled && category in selected
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(
-                            checked = checked,
-                            enabled = enabled,
-                            onCheckedChange = { isChecked ->
-                                selected = if (isChecked) selected + category else selected - category
-                            },
-                            modifier = Modifier.testTag(BackupTestTags.CATEGORY_CHECKBOX_PREFIX + category.name),
-                        )
-                        Spacer(Modifier.padding(end = 8.dp))
-                        Text(
-                            text = stringResource(category.labelRes()),
-                            color = if (enabled) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
-                    }
-                }
-            }
+    BackupCategoryPicker(
+        title = title,
+        options = BackupCategory.ALL.map { category ->
+            val enabled = category in available
+            BackupCategoryOption(
+                id = category.name,
+                label = stringResource(category.labelRes()),
+                checked = enabled && category in selected,
+                enabled = enabled,
+                checkboxTag = BackupTestTags.CATEGORY_CHECKBOX_PREFIX + category.name,
+            )
         },
-        confirmButton = {
-            TextButton(
-                onClick = { onConfirm(selected.intersect(available)) },
-                enabled = confirmEnabled && selected.intersect(available).isNotEmpty(),
-                modifier = Modifier.testTag(BackupTestTags.CATEGORY_CONFIRM),
-            ) {
-                Text(stringResource(R.string.backup_confirm))
-            }
+        confirmLabel = stringResource(R.string.backup_confirm),
+        cancelLabel = stringResource(R.string.backup_cancel),
+        confirmEnabled = confirmEnabled && selected.intersect(available).isNotEmpty(),
+        confirmTag = BackupTestTags.CATEGORY_CONFIRM,
+        cancelTag = BackupTestTags.CATEGORY_CANCEL,
+        onToggle = { id, checked ->
+            val category = BackupCategory.ALL.first { it.name == id }
+            selected = if (checked) selected + category else selected - category
         },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.testTag(BackupTestTags.CATEGORY_CANCEL),
-            ) {
-                Text(stringResource(R.string.backup_cancel))
+        onConfirm = { onConfirm(selected.intersect(available)) },
+        onDismiss = onDismiss,
+        before = {
+            val replacingSingbox = BackupCategory.SINGBOX in selected && BackupCategory.SINGBOX in available
+            if (warnSingboxReplacement && replacingSingbox) {
+                Text(
+                    stringResource(R.string.backup_singbox_replace_warning),
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         },
     )

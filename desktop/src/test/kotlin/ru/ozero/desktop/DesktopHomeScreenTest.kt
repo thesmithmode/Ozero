@@ -240,7 +240,11 @@ class DesktopHomeScreenTest {
     fun `empty gfVPN power button starts the selected engine without catalogue interception`() = runComposeUiTest {
         var starts = 0
         setContent {
-            home(manualEngineId = DesktopEngineOption.GFVPN.name, selectedEngineAvailable = false, onConnect = { starts++ })
+            home(
+                manualEngineId = DesktopEngineOption.GFVPN.name,
+                selectedEngineAvailable = false,
+                onConnect = { starts++ },
+            )
         }
         onNodeWithContentDescription("Подключить VPN").performClick()
         onNodeWithTag("gfvpn-cyberportal-consent-confirm").assertDoesNotExist()

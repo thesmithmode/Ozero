@@ -7,28 +7,28 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
-import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollToKey
-import androidx.compose.ui.test.ComposeUiTest
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.SemanticsNodeInteraction
-import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.text.AnnotatedString
@@ -89,11 +89,11 @@ class DesktopGfVpnSettingsScreenTest {
             )
         }
         gfVpnText("Раздельное туннелирование").assertIsNotEnabled()
+        openGfVpnAdvanced()
         gfVpnNodeTag("gfvpn-load-public-source").assertIsNotEnabled()
         gfVpnText("Обновить подписки").assertIsNotEnabled()
-        gfVpnText("Отмена").assertIsEnabled().performClick()
-        assertEquals(1, cancellations)
-        gfVpnNode(hasText("Отключение…") and hasClickAction()).assertIsNotEnabled()
+        onNodeWithText("Отмена").assertDoesNotExist()
+        assertEquals(0, cancellations)
         assertEquals(0, refreshes)
 
         runOnIdle {
@@ -102,12 +102,14 @@ class DesktopGfVpnSettingsScreenTest {
             error = "Ошибка подготовки"
         }
         gfVpnText("Ошибка подготовки").assertIsDisplayed()
+        gfVpnNodeTag("gfvpn-back-to-modes").performClick()
         gfVpnText("Раздельное туннелирование").assertIsNotEnabled()
         runOnIdle {
             state = DesktopVpnController.State.STOPPED
             error = null
         }
         gfVpnText("Раздельное туннелирование").assertIsEnabled()
+        openGfVpnAdvanced()
         gfVpnNodeTag("gfvpn-load-public-source").assertIsEnabled()
         gfVpnText("Обновить подписки").assertIsEnabled()
     }
@@ -120,7 +122,8 @@ class DesktopGfVpnSettingsScreenTest {
         }
         onAllNodesWithText("gfVPN").assertCountEquals(1)
         gfVpnText("Добавьте ссылку на сервер или подписку.").assertIsDisplayed()
-        gfVpnText("Подключить gfVPN").assertIsNotEnabled()
+        onNodeWithContentDescription("Дополнительные настройки gfVPN").performClick()
+        onNodeWithText("Подключить gfVPN").assertDoesNotExist()
         gfVpnText("Обновить подписки").assertIsNotEnabled()
         gfVpnText("Сохранить").assertIsNotEnabled()
         gfVpnNodeTag("gfvpn-load-cyberportal-catalog").performClick()
@@ -138,6 +141,7 @@ class DesktopGfVpnSettingsScreenTest {
         setContent {
             Screen(settings, emptyList(), onSave = { settings = it }, onRefresh = { refreshes += settings })
         }
+        openGfVpnAdvanced()
         gfVpnText("Бесплатный список Pawdroid", substring = true).assertIsDisplayed()
         assertTrue(refreshes.isEmpty())
         gfVpnNodeTag("gfvpn-load-public-source").assertIsEnabled().performClick()
@@ -157,6 +161,7 @@ class DesktopGfVpnSettingsScreenTest {
                 onSave = { error = "Не удалось сохранить настройки gfVPN." }, onRefresh = { refreshes++ }
             )
         }
+        openGfVpnAdvanced()
         gfVpnNodeTag("gfvpn-load-public-source").performClick()
         waitForIdle()
         assertEquals(0, refreshes)
@@ -187,6 +192,7 @@ class DesktopGfVpnSettingsScreenTest {
                 onRefresh = { refreshes += settings },
             )
         }
+        openGfVpnAdvanced()
         gfVpnNodeTag("gfvpn-load-public-source").assertIsEnabled().performClick()
         onNodeWithText("Обновятся все подписки", substring = true).assertIsDisplayed()
         onNodeWithText("GitHub и другие источники увидят ваш IP", substring = true).assertIsDisplayed()
@@ -241,6 +247,7 @@ class DesktopGfVpnSettingsScreenTest {
                 onRefresh = { refreshed += settings },
             )
         }
+        openGfVpnAdvanced()
         gfVpnNodeTag("gfvpn-load-cyberportal-catalog").performClick()
         onNodeWithText("При загрузке каталога Cyberportal увидит ваш IP.", substring = true).assertIsDisplayed()
         assertEquals(0, catalogueRequests)
@@ -273,12 +280,16 @@ class DesktopGfVpnSettingsScreenTest {
         setContent {
             Screen(settings, emptyList(), onConnect = { connected++ })
         }
-        gfVpnText("Подключить gfVPN").assertIsEnabled().performClick()
-        assertEquals(1, connected)
+        openGfVpnAdvanced()
+        onNodeWithText("Подключить gfVPN").assertDoesNotExist()
+        assertEquals(0, connected)
+        gfVpnNodeTag("gfvpn-back-to-modes").performClick()
         gfVpnText("Подключитесь или обновите подписки, чтобы загрузить серверы.").assertIsDisplayed()
+        openGfVpnAdvanced()
         settings = GfVpnV2Settings(subscriptionUrls = listOf("invalid"))
         waitForIdle()
-        gfVpnText("Подключить gfVPN").assertIsNotEnabled()
+        onNodeWithText("Подключить gfVPN").assertDoesNotExist()
+        gfVpnNodeTag("gfvpn-back-to-modes").performClick()
         gfVpnText("Добавьте ссылку на сервер или подписку.").assertIsDisplayed()
     }
 
@@ -294,9 +305,10 @@ class DesktopGfVpnSettingsScreenTest {
                 onRefresh = { requests += "refresh" },
             )
         }
-        gfVpnText("Подключить gfVPN").assertIsEnabled().performClick()
+        openGfVpnAdvanced()
+        onNodeWithText("Подключить gfVPN").assertDoesNotExist()
         gfVpnText("Обновить подписки").assertIsNotEnabled()
-        assertEquals(listOf("connect"), requests)
+        assertTrue(requests.isEmpty())
         gfVpnText("Подписки обновляются в фоне.").assertIsDisplayed()
     }
 
@@ -334,8 +346,9 @@ class DesktopGfVpnSettingsScreenTest {
         assertEquals(listOf("country:DE", nodes[0].key, "country:DE", "country:NL", nodes[2].key), selected)
         gfVpnText("Проверить задержку").performClick()
         assertEquals(1, measured)
-        gfVpnText("Подключить gfVPN").performClick()
-        assertEquals(1, connected)
+        openGfVpnAdvanced()
+        onNodeWithText("Подключить gfVPN").assertDoesNotExist()
+        assertEquals(0, connected)
         gfVpnText("Готово").assertIsDisplayed()
         gfVpnText("Сбой источника").assertIsDisplayed()
     }
@@ -363,6 +376,7 @@ class DesktopGfVpnSettingsScreenTest {
                 onRefresh = { refreshed++ },
             )
         }
+        openGfVpnAdvanced()
         gfVpnText("Обновить подписки").assertIsEnabled().performClick()
         assertEquals(1, refreshed)
         setText("Адреса подписок (по одному на строку)", " https://sub.example/a \n\n https://sub.example/b ")
@@ -373,7 +387,7 @@ class DesktopGfVpnSettingsScreenTest {
         setText("Ключ доступа к get_config (необязательно)", " secret ")
         setText("Ссылки серверов (по одной на строку)", " " + links[1] + " ")
         gfVpnText("Сохраните изменения перед подключением.").assertIsDisplayed()
-        gfVpnText("Подключить gfVPN").assertIsNotEnabled()
+        onNodeWithText("Подключить gfVPN").assertDoesNotExist()
         gfVpnText("Обновить подписки").assertIsNotEnabled()
         gfVpnText("Сохранить").assertIsEnabled().performClick()
         assertEquals(
@@ -401,7 +415,8 @@ class DesktopGfVpnSettingsScreenTest {
                 operationPending = true,
             )
         }
-        gfVpnText("Отключить gfVPN").assertIsNotEnabled()
+        openGfVpnAdvanced()
+        onNodeWithText("Отключить gfVPN").assertDoesNotExist()
         gfVpnText(message).assertIsDisplayed()
         gfVpnNode(isToggleable()).assertIsNotEnabled()
     }
@@ -418,24 +433,27 @@ class DesktopGfVpnSettingsScreenTest {
                 onDisconnect = { disconnected++ },
             )
         }
+        openGfVpnAdvanced()
         gfVpnText("Подключено; внешний трафик проверен").assertIsDisplayed()
-        gfVpnText("Отключить gfVPN").performClick()
-        assertEquals(1, disconnected)
+        onNodeWithText("Отключить gfVPN").assertDoesNotExist()
+        assertEquals(0, disconnected)
         gfVpnNode(isToggleable()).assertIsNotEnabled()
+        gfVpnNodeTag("gfvpn-back-to-modes").performClick()
         gfVpnText("Проверить задержку").assertIsNotEnabled()
+        openGfVpnAdvanced()
         state = DesktopVpnController.State.STARTING
         waitForIdle()
         gfVpnNode(hasText("Подключение…"))
-        onAllNodesWithText("Подключение…").assertCountEquals(2)
+        onAllNodesWithText("Подключение…").assertCountEquals(1)
         state = DesktopVpnController.State.FAILED
         waitForIdle()
         gfVpnText("Ошибка соединения").assertIsDisplayed()
         onNodeWithText("Подключить gfVPN").assertDoesNotExist()
-        gfVpnText("Завершить отключение").assertIsEnabled().performClick()
-        assertEquals(2, disconnected)
+        onNodeWithText("Завершить отключение").assertDoesNotExist()
+        assertEquals(0, disconnected)
         state = DesktopVpnController.State.STOPPED
         waitForIdle()
-        gfVpnText("Подключить gfVPN").assertIsEnabled()
+        onNodeWithText("Подключить gfVPN").assertDoesNotExist()
         gfVpnNode(isToggleable()).assertIsEnabled()
     }
 
@@ -452,10 +470,12 @@ class DesktopGfVpnSettingsScreenTest {
                 onConnect = { connected++ },
             )
         }
+        openGfVpnAdvanced()
         gfVpnText("gfVPN v2 на ПК пока доступен только в Linux x64 / Windows x64").assertIsDisplayed()
-        gfVpnText("Подключить gfVPN").assertIsNotEnabled()
+        onNodeWithText("Подключить gfVPN").assertDoesNotExist()
         gfVpnNode(isToggleable()).assertIsEnabled().performClick()
         gfVpnNode(isToggleable()).assertIsNotEnabled()
+        gfVpnNodeTag("gfvpn-back-to-modes").performClick()
         gfVpnNodeTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "auto").assertIsEnabled()
         assertEquals(0, connected)
     }
@@ -473,11 +493,12 @@ class DesktopGfVpnSettingsScreenTest {
                 onAutoEnabled = { toggles += it },
             )
         }
+        openGfVpnAdvanced()
         gfVpnNode(isToggleable()).performClick()
         assertEquals(listOf(false), toggles)
         busy = true
         waitForIdle()
-        gfVpnText("Подключить gfVPN").assertIsNotEnabled()
+        onNodeWithText("Подключить gfVPN").assertDoesNotExist()
         gfVpnNode(isToggleable()).assertIsNotEnabled()
     }
 
@@ -499,10 +520,11 @@ class DesktopGfVpnSettingsScreenTest {
                 onConnect = { events += "connect" },
             )
         }
+        openGfVpnAdvanced()
         gfVpnText("Обновить подписки").assertIsNotEnabled()
         val spec = "https://api.example/get_config;front.example;"
         setText("Источник get_config: url;front;pubkey (необязательно)", spec)
-        gfVpnText("Подключить gfVPN").assertIsNotEnabled()
+        onNodeWithText("Подключить gfVPN").assertDoesNotExist()
         gfVpnText("Сохранить").assertIsEnabled().performClick()
         waitForIdle()
         assertEquals(spec, settings.backendSpec)
@@ -510,21 +532,21 @@ class DesktopGfVpnSettingsScreenTest {
 
         setText("Ключ доступа к get_config (необязательно)", " demo-key ")
         gfVpnNodeTag("gfvpn-load-public-source").assertIsNotEnabled()
-        gfVpnText("Подключить gfVPN").assertIsNotEnabled()
+        onNodeWithText("Подключить gfVPN").assertDoesNotExist()
         gfVpnText("Обновить подписки").assertIsNotEnabled()
         gfVpnText("Сохранить").performClick()
         waitForIdle()
         assertEquals("demo-key", settings.backendApiKey)
         pending = true
         waitForIdle()
-        gfVpnText("Подключить gfVPN").assertIsNotEnabled()
+        onNodeWithText("Подключить gfVPN").assertDoesNotExist()
         gfVpnText("Обновить подписки").assertIsNotEnabled()
         gfVpnNode(isToggleable()).assertIsNotEnabled()
         pending = false
         waitForIdle()
-        gfVpnText("Подключить gfVPN").assertIsEnabled().performClick()
+        onNodeWithText("Подключить gfVPN").assertDoesNotExist()
         waitForIdle()
-        assertEquals(listOf("save", "refresh", "save", "connect"), events)
+        assertEquals(listOf("save", "refresh", "save"), events)
     }
 
     @Test
@@ -559,6 +581,7 @@ class DesktopGfVpnSettingsScreenTest {
         assertEquals(full.last().key, selection)
         onNodeWithTag(lastTag).assertIsSelected()
         assertTrue(onAllNodes(rows).fetchSemanticsNodes().size < 50)
+        gfVpnNodeTag("gfvpn-go-to-sources").performClick()
         onNodeWithTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("source-actions")
         gfVpnText("Сохранить").assertIsNotEnabled()
         gfVpnText("Обновить подписки").assertIsEnabled().performClick()
@@ -598,6 +621,11 @@ class DesktopGfVpnSettingsScreenTest {
         onNodeWithTag(lastTag).assertIsDisplayed().performClick()
         assertEquals(last.key, selection)
         onNodeWithTag(lastTag).assertIsSelected()
+    }
+
+    private fun ComposeUiTest.openGfVpnAdvanced() {
+        onNodeWithTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("title")
+        onNodeWithContentDescription("Дополнительные настройки gfVPN").performClick()
     }
 
     private fun androidx.compose.ui.test.ComposeUiTest.setText(label: String, value: String) {

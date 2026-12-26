@@ -45,10 +45,7 @@ class DesktopSettingsScreenStateMatrixTest {
                         state = state,
                         operationPending = pending,
                         failure = null,
-                        onImport = { actions += "import" },
                         onSelectServer = { actions += "select" },
-                        onConnect = { actions += "connect" },
-                        onDisconnect = { actions += "disconnect" },
                     )
                 }
             }
@@ -110,31 +107,14 @@ class DesktopSettingsScreenStateMatrixTest {
             }
         }
 
-        val labels = mapOf(
-            UrnetworkDesktopConnection.State.STOPPED to "отключён",
-            UrnetworkDesktopConnection.State.STARTING to "подключение",
-            UrnetworkDesktopConnection.State.CONNECTED to (
-                "подключён, сквозной трафик " +
-                    "не подтверждён"
-                ),
-            UrnetworkDesktopConnection.State.VERIFIED to (
-                "подключён, сквозной трафик " +
-                    "подтверждён"
-                ),
-            UrnetworkDesktopConnection.State.STOPPING to "отключение",
-            UrnetworkDesktopConnection.State.FAILED to "ошибка",
-        )
-
-        labels.forEach { (nextState, label) ->
+        UrnetworkDesktopConnection.State.entries.forEach { nextState ->
             runOnIdle { state = nextState }
             waitForIdle()
-            onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasTestTag("urnetwork_runtime_card"))
-            onNodeWithText("Сеанс: $label").assertIsDisplayed()
-            val failureText = onNodeWithText("Ошибка. Подробности смотрите в журнале.")
             if (nextState == UrnetworkDesktopConnection.State.FAILED) {
-                failureText.assertIsDisplayed()
+                onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasTestTag("urnetwork_runtime_card"))
+                onNodeWithText("Ошибка. Подробности смотрите в журнале.").assertIsDisplayed()
             } else {
-                failureText.assertDoesNotExist()
+                onNodeWithTag("urnetwork_runtime_card").assertDoesNotExist()
             }
             onNodeWithText("private runtime detail").assertDoesNotExist()
         }

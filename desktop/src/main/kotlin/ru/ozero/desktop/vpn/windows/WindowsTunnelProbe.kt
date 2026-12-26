@@ -145,7 +145,8 @@ internal fun windowsProbeDnsMatches(expected: List<String>, actual: WindowsDnsSn
 
 private fun invalidProbeDnsAddress(address: InetAddress): Boolean =
     address.isAnyLocalAddress ||
-        address.isLoopbackAddress || isSpecialProbeDnsAddress(address)
+        address.isLoopbackAddress ||
+        isSpecialProbeDnsAddress(address)
 
 private fun isSpecialProbeDnsAddress(address: InetAddress): Boolean =
     address.isLinkLocalAddress || address.isMulticastAddress

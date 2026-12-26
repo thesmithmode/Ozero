@@ -2,9 +2,6 @@ package ru.ozero.app.ui.settings.engines
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -21,34 +18,31 @@ fun WarpMasqueSettingsScreen(
     settingsViewModel: ru.ozero.app.ui.settings.SettingsViewModel = hiltViewModel(),
 ) {
     val state by settingsViewModel.uiState.collectAsStateWithLifecycle()
-    val currentEngine = (state as? ru.ozero.app.ui.settings.SettingsUiState.Content)?.model?.manualEngine
+    val currentEngine = (state as? ru.ozero.app.ui.settings.SettingsUiState.Content)?.model?.warpTransport
     val initialChoice = when (currentEngine) {
         EngineId.MASQUE -> WarpMasqueChoice.MASQUE
         EngineId.WARP -> WarpMasqueChoice.WARP
         else -> if (initialMasque) WarpMasqueChoice.MASQUE else WarpMasqueChoice.WARP
     }
-    var selected by rememberSaveable(initialMasque, currentEngine?.name) { mutableStateOf(initialChoice) }
-    val target = if (selected == WarpMasqueChoice.MASQUE) EngineId.MASQUE else EngineId.WARP
-    val controls: @Composable () -> Unit = {
-        WarpMasqueTransportSelector(
-            selected = selected,
-            warpLabel = "WARP",
-            masqueLabel = WARP_MASQUE_TRANSPORT_LABEL,
-            applyLabel = stringResource(R.string.strategy_test_apply),
-            applyVisible = true,
-            applyEnabled = currentEngine != target,
-            onSelect = { selected = it },
-            onApply = { settingsViewModel.onManualEngineSelect(target) },
-        )
-    }
-    if (selected == WarpMasqueChoice.MASQUE) {
-        MasqueSettingsScreen(
-            onBack = onBack,
-            viewModel = masqueViewModel,
-            contentHeader = controls,
-            titleRes = R.string.settings_warp_title,
-        )
-    } else {
-        WarpEngineSettingsScreen(onBack = onBack, viewModel = warpViewModel, contentHeader = controls)
-    }
+    WarpMasqueSettingsContent(
+        savedChoice = initialChoice,
+        applyLabel = stringResource(R.string.strategy_test_apply),
+        applyAllowed = currentEngine != null,
+        onApply = { choice ->
+            settingsViewModel.onWarpTransportSelect(
+                if (choice == WarpMasqueChoice.MASQUE) EngineId.MASQUE else EngineId.WARP,
+            )
+        },
+        warp = { controls ->
+            WarpEngineSettingsScreen(onBack = onBack, viewModel = warpViewModel, contentHeader = controls)
+        },
+        masque = { controls ->
+            MasqueSettingsScreen(
+                onBack = onBack,
+                viewModel = masqueViewModel,
+                contentHeader = controls,
+                titleRes = R.string.settings_warp_title,
+            )
+        },
+    )
 }

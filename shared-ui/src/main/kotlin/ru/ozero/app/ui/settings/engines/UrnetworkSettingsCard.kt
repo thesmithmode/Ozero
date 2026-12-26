@@ -14,6 +14,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import ru.ozero.app.ui.theme.OzeroPalette
 
+/** Disconnected content from the Android URnetwork settings screen. */
+@Composable
+fun UrnetworkDisconnectedContent(
+    balance: @Composable () -> Unit,
+    connectFirst: @Composable () -> Unit,
+    settings: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    banner: (@Composable () -> Unit)? = null,
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        banner?.invoke()
+        balance()
+        connectFirst()
+        settings()
+    }
+}
+
 /** Android's settings card layout; platform adapters provide only supported controls. */
 @Composable
 fun UrnetworkSettingsCard(

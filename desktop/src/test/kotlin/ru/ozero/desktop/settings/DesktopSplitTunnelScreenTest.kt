@@ -12,7 +12,8 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -43,7 +44,6 @@ import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
-import ru.ozero.shared.routingui.SplitTunnelContentTags
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopSplitTunnelScreenTest {
@@ -92,19 +92,16 @@ class DesktopSplitTunnelScreenTest {
     }
 
     @Test
-    fun `mode descriptions follow the selected mode in a narrow window`() = runComposeUiTest {
+    fun `all applications remain covered when LAN bypass is toggled`() = runComposeUiTest {
         val state = DesktopRoutingEditorState(store(), "Linux")
         val mode = mutableStateOf(DesktopSplitTunnelMode.ALL)
         show(state, mode)
-        val all = "Правила действуют для всех приложений. Если совпадений нет, используется маршрут по умолчанию."
-        val lan = "Локальные и специальные адреса обходят туннель. " +
-            "Для остальных действуют правила и маршрут по умолчанию."
-        onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertTextEquals(all)
-        onNodeWithTag(SplitTunnelContentTags.MODE_SEGMENT_PREFIX + "bypass_lan").performClick()
-        onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertTextEquals(lan)
-        onAllNodesWithText(all).assertCountEquals(0)
-        onAllNodesWithText(lan).assertCountEquals(1)
+        onNodeWithText("Все приложения").assertExists()
+        onNodeWithTag("split_tunnel_bypass_lan").assertIsOff().performClick().assertIsOn()
         assertEquals(DesktopSplitTunnelMode.BYPASS_LAN, mode.value)
+        onNodeWithText("Все приложения").assertExists()
+        onNodeWithTag("split_tunnel_bypass_lan").performClick().assertIsOff()
+        assertEquals(DesktopSplitTunnelMode.ALL, mode.value)
     }
 
     @Test
@@ -128,9 +125,7 @@ class DesktopSplitTunnelScreenTest {
         val state = DesktopRoutingEditorState(store(), "Linux")
         state.showMessage("Policy failure")
         show(state, error = "Mode failure", fontScale = 1.8f)
-        onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertTextEquals(
-            "Правила действуют для всех приложений. Если совпадений нет, используется маршрут по умолчанию.",
-        )
+        onNodeWithText("Все приложения").assertExists()
         onNodeWithText("Mode failure").assertExists()
         onNodeWithText("Policy failure").performScrollTo().assertExists()
         runOnIdle { state.showMessage(null) }

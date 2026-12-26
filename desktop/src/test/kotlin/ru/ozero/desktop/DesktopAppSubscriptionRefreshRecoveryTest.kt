@@ -188,5 +188,4 @@ class DesktopAppSubscriptionRefreshRecoveryTest {
         mainClock.advanceTimeBy(600)
         waitForIdle()
     }
-
 }

@@ -69,6 +69,29 @@ class SettingsRepositoryTest {
     }
 
     @Test
+    fun `legacy MASQUE preference survives changing manual engine before transport is saved`() = runTest {
+        dataStore.edit { it[SettingsKeys.MANUAL_ENGINE] = EngineId.MASQUE.name }
+        assertEquals(EngineId.MASQUE, repository.settings.first().warpTransport)
+
+        repository.setManualEngine(EngineId.FPTN)
+
+        assertEquals(EngineId.MASQUE, repository.settings.first().warpTransport)
+        assertEquals(EngineId.MASQUE.name, dataStore.data.first()[SettingsKeys.WARP_TRANSPORT])
+    }
+
+    @Test
+    fun `transport preference persists without changing manual or Auto selection`() = runTest {
+        repository.setManualEngine(EngineId.WARP)
+        repository.setWarpTransport(EngineId.MASQUE)
+        assertEquals(EngineId.WARP, repository.settings.first().manualEngine)
+        assertEquals(EngineId.MASQUE, repository.settings.first().warpTransport)
+        repository.setManualEngine(null)
+        repository.setWarpTransport(EngineId.WARP)
+        assertNull(repository.settings.first().manualEngine)
+        assertEquals(EngineId.WARP, repository.settings.first().warpTransport)
+    }
+
+    @Test
     fun `setSplitMode persists and emits new value`() = runTest {
         repository.setSplitMode(SplitTunnelMode.BYPASS_LAN)
 

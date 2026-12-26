@@ -10,11 +10,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.settings.AppMode
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.TrafficMode
-import ru.ozero.app.ui.theme.OzeroTheme
 
 @RunWith(AndroidJUnit4::class)
 class SettingsScreenTest {
@@ -115,6 +115,29 @@ class SettingsScreenTest {
             .performClick()
 
         assertEquals(true, clicked)
+    }
+
+    @Test
+    fun manualWarpUsesSavedTransportAndLaterChoicesRemainOrdered() {
+        val selected = mutableListOf<EngineId?>()
+        composeRule.setContent {
+            OzeroTheme {
+                SettingsScreenContent(
+                    state = SettingsUiState.Content(SettingsModel.DEFAULT.copy(warpTransport = EngineId.MASQUE)),
+                    onBack = {},
+                    onIpv6Toggle = {},
+                    onAutoStartToggle = {},
+                    onManualEngineSelect = { selected += it },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(SettingsTestTags.MANUAL_ENGINE_PREFIX + EngineId.WARP.name)
+            .performScrollTo().performClick()
+        composeRule.onNodeWithTag(SettingsTestTags.MANUAL_ENGINE_AUTO).performScrollTo().performClick()
+        composeRule.onNodeWithTag(SettingsTestTags.MANUAL_ENGINE_PREFIX + EngineId.BYEDPI.name)
+            .performScrollTo().performClick()
+        assertEquals(listOf(EngineId.MASQUE, null, EngineId.BYEDPI), selected)
     }
 
     @Test

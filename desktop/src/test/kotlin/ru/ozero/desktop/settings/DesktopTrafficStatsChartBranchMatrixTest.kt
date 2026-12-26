@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
@@ -84,6 +85,9 @@ class DesktopTrafficStatsChartBranchMatrixTest {
             }
         }
 
+        onNodeWithTag("traffic_chart_y_axis").assertExists()
+        onNodeWithTag("traffic_chart_plot").assertExists()
+        onNodeWithTag("traffic_chart_x_axis").assertExists()
         onNodeWithText("1000 B").assertExists()
         onNodeWithText("Все").assertExists()
 

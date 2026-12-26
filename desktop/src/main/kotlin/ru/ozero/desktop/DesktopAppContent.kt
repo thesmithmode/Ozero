@@ -2,15 +2,24 @@ package ru.ozero.desktop
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -20,6 +29,7 @@ import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.settings.desktopString
 import ru.ozero.desktop.settings.resolveDesktopWarpProfile
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
@@ -190,20 +200,21 @@ internal fun DesktopAppState.selectManualEngine(
     engineId: String?,
     startSwitch: () -> Unit = { connectDesktopEngine() },
 ): Boolean {
+    val selectedEngineId = userPreferences.effectiveManualEngineId(engineId)
     val previous = userPreferences.manualEngineId
     val other = homeOtherSession()
     val state = if (other.active) other.state else connectionSnapshot.state
-    if (!saveManualEngine(engineId)) return false
-    if (engineId != previous) {
+    if (!saveManualEngine(selectedEngineId)) return false
+    if (selectedEngineId != previous) {
         homeDismissedFailure = state == DesktopVpnController.State.FAILED ||
             warpConnectionSnapshot.state == DesktopWarpConnection.State.FAILED
     }
     warpConnection.clearRecoverableFailure()
     profileError = null
     warpProfileError = null
-    if (engineId == previous) return true
-    val target = homeSelectionSwitchTarget(previous, engineId, state)
-    requestHomeSelectionSwitch(engineId, previous, target, startSwitch)
+    if (selectedEngineId == previous) return true
+    val target = homeSelectionSwitchTarget(previous, selectedEngineId, state)
+    requestHomeSelectionSwitch(selectedEngineId, previous, target, startSwitch)
     return true
 }
 
@@ -407,11 +418,11 @@ internal fun DesktopAppState.homeModel(
             engineAutoPriority = userPreferences.engineAutoPriority,
             selectedEngineAvailable = !awaitingWarp &&
                 (
-                    userPreferences.manualEngineId?.let(desktopEngineAvailable)
+                    userPreferences.effectiveManualEngineId()?.let(desktopEngineAvailable)
                         ?: userPreferences.engineAutoPriority.any(desktopEngineAvailable)
                     ),
             gfVpnSupported = gfVpnController.supported,
-            selectedEngineSupported = userPreferences.manualEngineId
+            selectedEngineSupported = userPreferences.effectiveManualEngineId()
                 ?.let(desktopEngineSupported) == true,
         ),
         autoConnectAtLaunch = autoConnectAtLaunch &&
@@ -504,6 +515,9 @@ internal fun DesktopAppState.DesktopAppContent() {
             }
             DesktopHomeSessionContent(access, home, actions)
         }
+        LocalLinuxAuthPrompt.current?.let { request ->
+            key(request) { LinuxAuthOverlay(request) }
+        }
     }
 }
 
@@ -527,12 +541,42 @@ private fun DesktopAppState.DesktopHomeSessionContent(
             )
         }
         Column(modifier = Modifier.fillMaxSize()) {
+            var singboxAdvanced by remember(selectedTab, settingsDestination) { mutableStateOf(false) }
+            var gfVpnAdvanced by remember(selectedTab, settingsDestination) { mutableStateOf(false) }
+            val gfVpnPage = selectedTab == DesktopTab.Servers ||
+                (selectedTab == DesktopTab.Settings && settingsDestination == SettingsDestination.GfVpn)
+            val singboxPage = selectedTab == DesktopTab.Settings && settingsDestination == SettingsDestination.Singbox
             val warpPage = selectedTab == DesktopTab.Settings &&
                 (settingsDestination == SettingsDestination.Warp || settingsDestination == SettingsDestination.Masque)
             if (selectedTab != DesktopTab.Home && !warpPage) {
                 DesktopHeader(
-                    title = desktopScreenTitle(selectedTab, settingsDestination),
-                    onBack = navigationState::back,
+                    title = if (singboxPage && singboxAdvanced) {
+                        desktopString("singbox_advanced_title")
+                    } else if (gfVpnPage && gfVpnAdvanced) {
+                        desktopString("gfvpn_advanced_title")
+                    } else {
+                        desktopScreenTitle(selectedTab, settingsDestination)
+                    },
+                    actions = {
+                        if (singboxPage && !singboxAdvanced) {
+                            IconButton(
+                                onClick = { singboxAdvanced = true },
+                                modifier = Modifier.testTag("singbox_advanced_settings_button"),
+                            ) { Icon(Icons.Filled.Settings, contentDescription = desktopString("singbox_advanced_title")) }
+                        }
+                        if (gfVpnPage && !gfVpnAdvanced) {
+                            IconButton(onClick = { gfVpnAdvanced = true }) {
+                                Icon(Icons.Filled.Settings, contentDescription = desktopString("gfvpn_advanced_title"))
+                            }
+                        }
+                    },
+                    onBack = {
+                        when {
+                            singboxAdvanced -> singboxAdvanced = false
+                            gfVpnAdvanced -> gfVpnAdvanced = false
+                            else -> navigationState.back()
+                        }
+                    },
                 )
             }
             when (selectedTab) {
@@ -548,9 +592,9 @@ private fun DesktopAppState.DesktopHomeSessionContent(
                         )
                     },
                 )
-                DesktopTab.Servers -> AppSettingsGfVpn(Modifier.weight(1f))
+                DesktopTab.Servers -> AppSettingsGfVpn(Modifier.weight(1f), gfVpnAdvanced) { gfVpnAdvanced = it }
                 DesktopTab.SplitTunnel -> AppSplitTunnel(Modifier.weight(1f))
-                DesktopTab.Settings -> AppSettings(Modifier.weight(1f))
+                DesktopTab.Settings -> AppSettings(Modifier.weight(1f), singboxAdvanced, gfVpnAdvanced) { gfVpnAdvanced = it }
             }
         }
         HandoverPromptDialog()

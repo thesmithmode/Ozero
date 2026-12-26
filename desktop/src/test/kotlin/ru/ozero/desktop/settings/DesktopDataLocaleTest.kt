@@ -36,7 +36,6 @@ internal class DesktopDataLocaleTest {
                 }
             }
         }
-        onNodeWithText(label("desktop_backup_title")).assertIsDisplayed()
         onNodeWithText(label("desktop_backup_password_warning")).assertIsDisplayed()
         onNodeWithText(label("desktop_backup_categories_count", 3, 4)).assertIsDisplayed()
         onNodeWithTag("backup-categories").performClick()

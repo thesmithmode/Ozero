@@ -3,14 +3,12 @@ package ru.ozero.desktop.settings
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -31,7 +29,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.DesktopHomeAccess
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpGeneratorPreset
@@ -63,8 +60,6 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
                             onGenerateFromCyberportal = generated::add,
                             onCancelGenerate = {},
                             onImport = {},
-                            onConnect = {},
-                            onDisconnect = {},
                             onCreateCopy = {},
                             onSelect = {},
                             onEdit = { false },
@@ -80,7 +75,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         onNodeWithTag("warp_cyberportal_consent_dialog").assertIsDisplayed()
         onNodeWithText("The third-party server", substring = true).assertIsDisplayed()
         onNodeWithText("Create standard profile").assertIsDisplayed()
-        onNodeWithText("Create AmneziaWG profile").assertIsDisplayed()
+        onNodeWithText("Create WARP profile").assertIsDisplayed()
         val dialog = onNodeWithTag("warp_cyberportal_consent_dialog").captureToImage()
         val pixels = IntArray(dialog.width * dialog.height)
         dialog.readPixels(pixels)
@@ -90,7 +85,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         directory.mkdirs()
         assertTrue(ImageIO.write(screenshot, "png", directory.resolve("warp-cyberportal-consent-360.png")))
         assertTrue(generated.isEmpty())
-        onNodeWithText("Create AmneziaWG profile").performClick()
+        onNodeWithText("Create WARP profile").performClick()
         assertEquals(listOf(DesktopWarpGeneratorPreset.AMNEZIA_ADVANCED), generated)
     }
 
@@ -117,8 +112,6 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
                             onGenerateFromCyberportal = { generated = true },
                             onCancelGenerate = {},
                             onImport = {},
-                            onConnect = {},
-                            onDisconnect = {},
                             onCreateCopy = {},
                             onSelect = {},
                             onEdit = { false },
@@ -132,7 +125,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         onNodeWithTag("warp_generate_cyberportal_button").performScrollTo().performClick()
         onNodeWithText("Сторонний сервер", substring = true).assertIsDisplayed()
         onNodeWithText("Создать стандартный профиль").assertIsDisplayed()
-        onNodeWithText("Создать профиль AmneziaWG").assertIsDisplayed()
+        onNodeWithText("Создать профиль WARP").assertIsDisplayed()
         assertFalse(generated)
         onNodeWithText("Отмена").performClick()
         onNodeWithTag("warp_cyberportal_consent_dialog").assertDoesNotExist()
@@ -161,14 +154,15 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
     }
 
     @Test
-    fun `failed sessions must be cleaned up before editing or connecting again`() = runComposeUiTest {
+    fun `active and failed sessions lock profile edits without duplicate connection controls`() = runComposeUiTest {
         val calls = Calls()
         val profile = slot("home", "Home", ipv6 = false)
-        val initial = State(listOf(profile), "missing", stopped)
+        val initial = State(listOf(profile), profile.id, stopped)
         val update = render(initial, calls)
 
-        onNodeWithText("Подключить").assertIsEnabled()
-        onNodeWithText("Отключить").assertIsNotEnabled()
+        onNodeWithText("Подключить").assertDoesNotExist()
+        onNodeWithText("Отключить").assertDoesNotExist()
+        onNodeWithText("Изменить").assertIsEnabled()
         update(
             initial.copy(
                 snapshot = stopped.copy(
@@ -179,18 +173,27 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
             ),
         )
         onNodeWithText("Cleanup required").assertExists()
-        onNodeWithText("Подключить").assertIsNotEnabled()
         onNodeWithText("Изменить").assertIsNotEnabled()
         onNodeWithText("Сгенерировать").assertIsNotEnabled()
         onNodeWithText("Импорт из файла .conf").assertIsNotEnabled()
-        onNodeWithText("Отключить").assertIsEnabled().performClick()
         update(initial.copy(snapshot = stopped.copy(state = DesktopWarpConnection.State.FAILED)))
-        onNodeWithText("Подключить").assertIsEnabled()
         onNodeWithText("Изменить").assertIsEnabled()
         onNodeWithText("Сгенерировать").assertIsEnabled()
         onNodeWithText("Импорт из файла .conf").assertIsEnabled()
-        onNodeWithText("Отключить").assertIsNotEnabled()
-        assertEquals(listOf("disconnect"), calls.events)
+        assertTrue(calls.events.isEmpty())
+    }
+
+    @Test
+    fun `shared policy disables profile operations without showing a policy notice`() = runComposeUiTest {
+        val calls = Calls()
+        val profile = slot("home", "Home", ipv6 = false)
+        render(State(listOf(profile), profile.id, stopped, sharedPolicy = true), calls)
+
+        onNodeWithText(ru.ozero.desktop.SHARED_POLICY_ENGINE_MESSAGE).assertDoesNotExist()
+        onNodeWithText("Изменить").assertIsNotEnabled()
+        onNodeWithText("Сгенерировать").assertIsNotEnabled()
+        onNodeWithText("Импорт из файла .conf").assertIsNotEnabled()
+        onNodeWithText("Подключить").assertDoesNotExist()
     }
 
     @Test
@@ -429,7 +432,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
                 total = 5,
             ),
         )
-        onNodeWithText("Подключение…").assertIsDisplayed()
+        onNodeWithText("Подключение…").assertDoesNotExist()
         onNodeWithText("Регистрация устройства", substring = true).assertExists()
         onNodeWithText("Создать копию").assertIsNotEnabled()
         onAllNodesWithTag("warp_import_button").assertCountEquals(0)
@@ -448,7 +451,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
                 cooldownMs = 95_000L,
             ),
         )
-        onNodeWithText("Отключение…").assertIsDisplayed()
+        onNodeWithText("Отключение…").assertDoesNotExist()
         onNodeWithText("Следующая генерация через", substring = true).assertExists()
         onNodeWithText("Сгенерировать").assertIsNotEnabled()
 
@@ -465,24 +468,11 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
             ),
         )
         onNodeWithText("Туннель потерял handshake").assertIsDisplayed()
-        onNodeWithTag(WARP_SELECTED_ENDPOINT_TEST_TAG).assertTextEquals("198.51.100.1:2408")
         onNodeWithText("Изменить").assertIsNotEnabled()
-        onNodeWithText("Отключить").assertIsEnabled()
-        click("Отключить")
-        assertTrue("disconnect" in calls.events)
-
-        update(
-            State(
-                listOf(profile),
-                "only",
-                stopped.copy(state = DesktopWarpConnection.State.ACTIVE_UNVERIFIED, peerHandshakeConfirmed = false),
-            ),
-        )
+        onNodeWithText("Отключить").assertDoesNotExist()
+        onNodeWithText(DESKTOP_WARP_RUNTIME_TITLE).assertDoesNotExist()
         update(State(listOf(profile), "only", stopped))
-        val connect = onNodeWithText("Подключить")
-        connect.assertIsEnabled()
-        click("Подключить")
-        assertTrue("connect" in calls.events)
+        onNodeWithText("Изменить").assertIsEnabled()
     }
 
     @Test
@@ -492,172 +482,9 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         render(State(listOf(profile), "only", stopped), calls, serviceAvailable = false)
         onNodeWithText("Импорт профиля").assertExists()
         onNodeWithText("• The privileged Windows VPN service is not installed or unavailable").assertExists()
-        onNodeWithText("Подключить").assertIsNotEnabled()
+        onNodeWithText("Подключить").assertDoesNotExist()
         click("Импорт из файла .conf")
         assertEquals(listOf("import"), calls.events)
-    }
-
-    @Test
-    fun `selected profile values wrap in a narrow window`() = runComposeUiTest {
-        val endpoint = "${"vpn-endpoint-subdomain.".repeat(7)}cloudflareclient.com:2408"
-        val ipv6Address = "2001:0db8:0000:0000:0000:0000:0000:1234"
-        val profile = slot(
-            "narrow",
-            "Narrow WARP",
-            ipv6 = true,
-            endpoint = endpoint,
-            ipv6Address = ipv6Address,
-        )
-        var densityScale = 1f
-
-        setContent {
-            Box(Modifier.size(360.dp, 1200.dp)) {
-                OzeroDesktopTheme {
-                    densityScale = LocalDensity.current.density
-                    WarpProfileSettingsScreen(
-                        runtimeSupport = windowsWarpSupport(serviceAvailable = true),
-                        profiles = listOf(profile),
-                        selectedProfileId = profile.id,
-                        importError = null,
-                        connectionSnapshot = stopped,
-                        registrationInProgress = false,
-                        registrationProgress = null,
-                        registrationCurrent = 0,
-                        registrationTotal = 0,
-                        cooldownRemainingMs = 0L,
-                        actions = WarpProfileActions(
-                            onGenerate = {},
-                            onCancelGenerate = {},
-                            onImport = {},
-                            onConnect = {},
-                            onDisconnect = {},
-                            onCreateCopy = {},
-                            onSelect = {},
-                            onEdit = { false },
-                            onDelete = {},
-                        ),
-                    )
-                }
-            }
-        }
-
-        onAllNodesWithTag(WARP_SELECTED_ENDPOINT_TEST_TAG).assertCountEquals(1)
-        val endpointNode = onNodeWithTag(WARP_SELECTED_ENDPOINT_TEST_TAG)
-        endpointNode.performScrollTo()
-        endpointNode.assertIsDisplayed()
-        endpointNode.assertTextEquals(endpoint)
-        assertTrue(
-            endpointNode.fetchSemanticsNode().boundsInRoot.height / densityScale > 60f,
-            "Long profile values must wrap instead of being clipped to one line",
-        )
-        val ipv6Node = onNodeWithText("$ipv6Address/128")
-        ipv6Node.performScrollTo()
-        ipv6Node.assertIsDisplayed()
-        assertTrue(
-            ipv6Node.fetchSemanticsNode().boundsInRoot.height / densityScale > 40f,
-            "Long IPv6 values must wrap instead of being clipped to one line",
-        )
-    }
-
-    @Test
-    fun `confirmed WARP handshake does not override unavailable internet verification`() = runComposeUiTest {
-        val calls = Calls()
-        val profile = slot("linux", "Linux", ipv6 = false)
-        val state = State(
-            profiles = listOf(profile),
-            selected = profile.id,
-            snapshot = stopped.copy(
-                state = DesktopWarpConnection.State.VERIFIED,
-                peerHandshakeConfirmed = true,
-                sessionPresent = true,
-            ),
-            sessionStatus = "Доступ в интернет не подтверждён",
-        )
-        val update = render(state, calls)
-        onNodeWithText("Состояние: Доступ в интернет не подтверждён, handshake подтверждён").assertIsDisplayed()
-        onNodeWithText("Состояние: подключён", substring = true).assertDoesNotExist()
-        onNodeWithText("Отключить").assertIsEnabled()
-        update(state.copy(sessionStatus = "Интернет проверен при запуске"))
-        onNodeWithText("Состояние: Интернет проверен при запуске, handshake подтверждён").assertIsDisplayed()
-    }
-
-    @Test
-    fun `unconfirmed WARP settings distinguish an active check from its final state`() = runComposeUiTest {
-        val calls = Calls()
-        val profile = slot("active", "WARP", ipv6 = false)
-        val state = State(
-            profiles = listOf(profile),
-            selected = profile.id,
-            snapshot = stopped.copy(
-                state = DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
-                operationPending = true,
-                sessionPresent = true,
-            ),
-            sessionStatus = "Доступ в интернет не подтверждён",
-            access = DesktopHomeAccess.Unconfirmed,
-        )
-        val update = render(state, calls)
-        onNodeWithText("Состояние: проверка внешнего трафика…").assertIsDisplayed()
-        update(state.copy(snapshot = state.snapshot.copy(operationPending = false)))
-        onNodeWithText("Состояние: Доступ в интернет не подтверждён").assertIsDisplayed()
-        onNodeWithText("Отключить").assertIsEnabled()
-        update(
-            state.copy(snapshot = state.snapshot.copy(operationPending = false), access = DesktopHomeAccess.Checking),
-        )
-        onNodeWithText("Состояние: проверка внешнего трафика…").assertIsDisplayed()
-        update(state.copy(snapshot = stopped))
-        onNodeWithText("Состояние: отключён").assertIsDisplayed()
-    }
-
-    @Test
-    fun `verified handshake and pending shutdown render distinct connection policies`() = runComposeUiTest {
-        val calls = Calls()
-        val profile = slot("verified", "Verified", ipv6 = false)
-        val update = render(
-            State(
-                listOf(profile),
-                profile.id,
-                stopped.copy(
-                    state = DesktopWarpConnection.State.VERIFIED,
-                    activeProfileName = profile.name,
-                    peerHandshakeConfirmed = true,
-                    sessionPresent = true,
-                ),
-            ),
-            calls,
-        )
-
-        onNodeWithText("Состояние: подключён, handshake подтверждён").assertIsDisplayed()
-        onNodeWithText("Профиль туннеля: ${profile.name}").assertIsDisplayed()
-        onNodeWithText("Подключить").assertIsNotEnabled()
-        onNodeWithText("Отключить").assertIsEnabled().performClick()
-        assertEquals(listOf("disconnect"), calls.events)
-
-        update(
-            State(
-                listOf(profile),
-                profile.id,
-                stopped.copy(
-                    state = DesktopWarpConnection.State.VERIFIED,
-                    activeProfileName = profile.name,
-                    peerHandshakeConfirmed = false,
-                    sessionPresent = true,
-                ),
-            ),
-        )
-        onNodeWithText("Состояние: подключён").assertIsDisplayed()
-
-        update(
-            State(
-                listOf(profile),
-                profile.id,
-                stopped.copy(state = DesktopWarpConnection.State.STOPPING, operationPending = true),
-            ),
-        )
-        onNodeWithText("Состояние: остановка").assertIsDisplayed()
-        onNodeWithText("Отключение…").assertIsNotEnabled()
-        onNodeWithText("Изменить").assertIsNotEnabled()
-        onNodeWithText("Импорт из файла .conf").assertIsNotEnabled()
     }
 
     @Test

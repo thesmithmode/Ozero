@@ -12,7 +12,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -41,20 +41,24 @@ class DesktopLanguageScreenTest {
         onNodeWithTag(DesktopLanguageScreenTestTags.rowTag(null)).assertIsSelected()
         onNodeWithText("Системный").assertIsDisplayed()
         val order = DesktopStrings.SUPPORTED_TAGS.map { it.ifEmpty { null } }
-        val tops = order.map { tag ->
-            onNodeWithTag(DesktopLanguageScreenTestTags.rowTag(tag)).fetchSemanticsNode().positionInRoot.y
+        order.forEachIndexed { index, tag ->
+            onNodeWithTag(DesktopLanguageScreenTestTags.SCREEN).performScrollToIndex(index)
+            onNodeWithTag(DesktopLanguageScreenTestTags.rowTag(tag)).assertIsDisplayed()
         }
-        assertEquals(tops.sorted(), tops)
+        onNodeWithTag(DesktopLanguageScreenTestTags.SCREEN).performScrollToIndex(0)
 
         onNodeWithText("English").performClick()
         onNodeWithTag(DesktopLanguageScreenTestTags.rowTag("en")).assertIsSelected()
         onNodeWithTag(DesktopLanguageScreenTestTags.rowTag(null)).assertIsNotSelected()
         // The system row label is translated once English is active.
         onNodeWithText("System").assertIsDisplayed()
-        onNodeWithText("Deutsch").performScrollTo().performClick()
+        onNodeWithTag(DesktopLanguageScreenTestTags.SCREEN).performScrollToIndex(order.indexOf("de"))
+        onNodeWithText("Deutsch").performClick()
         onNodeWithText("Sprache", substring = true).assertDoesNotExist()
         onNodeWithTag(DesktopLanguageScreenTestTags.rowTag("de")).assertIsSelected()
-        onNodeWithText("日本語").performScrollTo().performClick()
+        onNodeWithTag(DesktopLanguageScreenTestTags.SCREEN).performScrollToIndex(order.indexOf("ja"))
+        onNodeWithText("日本語").performClick()
+        onNodeWithTag(DesktopLanguageScreenTestTags.SCREEN).performScrollToIndex(0)
         onNodeWithText("Не удалось сохранить язык интерфейса.").assertIsDisplayed()
 
         runOnIdle { assertEquals(listOf("en", "de", "ja"), selections) }

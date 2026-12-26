@@ -108,7 +108,7 @@ internal fun routingActionLabel(action: RoutingGroupAction, languageTag: String 
     }
 }
 
-private val warpTransports = mapOf("warp" to "AmneziaWG", "masque" to "MASQUE")
+private val warpTransports = mapOf("warp" to "WARP", "masque" to "MASQUE")
 
 internal fun desktopEngineLabel(id: String): String = when (id) {
     "singbox" -> "Sing-box"
@@ -167,6 +167,8 @@ internal fun DesktopRoutingScreen(
     var creating by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<DesktopRoutingGroupDraft?>(null) }
     var editingError by remember { mutableStateOf<String?>(null) }
+    var editingDefaultsExpanded by remember { mutableStateOf(false) }
+    var editingGroupsExpanded by remember { mutableStateOf(false) }
     var importError by remember { mutableStateOf<String?>(null) }
     var ruleSetRevision by remember { mutableStateOf(0) }
     val regionLanguageTag = LocalDesktopLanguageTag.current
@@ -181,20 +183,38 @@ internal fun DesktopRoutingScreen(
         ).padding(16.dp).testTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        RoutingScreenHeader(state, error, editingError, importError, selectedMode, onModeChange)
-        DefaultRouteCard(
-            state = state,
-            availableEngineIds = availableEngineIds,
-            checker = checker,
-            ruleSetRevision = ruleSetRevision,
-            bypassLan = selectedMode == DesktopSplitTunnelMode.BYPASS_LAN,
-        ) {
-            creating = false
-            editing = null
-            editingError = null
+        val editingExisting = editing != null && !creating
+        if (editingExisting) {
+            TextButton(
+                onClick = { editingDefaultsExpanded = !editingDefaultsExpanded },
+                modifier = Modifier.testTag("desktop_routing_edit_defaults"),
+            ) {
+                Text(desktopString("desktop_route_default"))
+            }
+            TextButton(
+                onClick = { editingGroupsExpanded = !editingGroupsExpanded },
+                modifier = Modifier.testTag("desktop_routing_edit_groups"),
+            ) {
+                Text(desktopString("desktop_route_groups"))
+            }
+        } else {
+            RoutingScreenHeader(state, error, editingError, importError, selectedMode, onModeChange)
         }
-        RoutingRegionSection(state, regionLanguageTag)
-        RoutingGroupSection(
+        if (!editingExisting || editingDefaultsExpanded) {
+            DefaultRouteCard(
+                state = state,
+                availableEngineIds = availableEngineIds,
+                checker = checker,
+                ruleSetRevision = ruleSetRevision,
+                bypassLan = selectedMode == DesktopSplitTunnelMode.BYPASS_LAN,
+            ) {
+                creating = false
+                editing = null
+                editingError = null
+            }
+        }
+        if (!editingExisting) RoutingRegionSection(state, regionLanguageTag)
+        if (!editingExisting || editingGroupsExpanded) RoutingGroupSection(
             state = state,
             editing = editing,
             editingError = editingError,
@@ -203,6 +223,8 @@ internal fun DesktopRoutingScreen(
                     creating = false
                     editing = DesktopRoutingGroupDraft(group)
                     editingError = null
+                    editingDefaultsExpanded = false
+                    editingGroupsExpanded = false
                 }
                 editorOpenRequest++
             },
@@ -247,23 +269,25 @@ internal fun DesktopRoutingScreen(
                 },
             )
         }
-        RuleSetsCard(state.config, ruleSets, zone) { ruleSetRevision++ }
-        ImportExportCard(
-            state = state,
-            onExport = onExport,
-            importError = importError,
-            onImportError = { importError = it },
-            onImported = {
-                creating = false
-                editing = null
-                editingError = null
-            },
-        )
-        Text(
-            desktopString("desktop_route_apply"),
-            style = MaterialTheme.typography.bodySmall,
-            color = OzeroDesktopPalette.Text2,
-        )
+        if (!editingExisting) {
+            RuleSetsCard(state.config, ruleSets, zone) { ruleSetRevision++ }
+            ImportExportCard(
+                state = state,
+                onExport = onExport,
+                importError = importError,
+                onImportError = { importError = it },
+                onImported = {
+                    creating = false
+                    editing = null
+                    editingError = null
+                },
+            )
+            Text(
+                desktopString("desktop_route_apply"),
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text2,
+            )
+        }
     }
 }
 

@@ -33,7 +33,7 @@ internal class DesktopConnectQueueRegressionTest : MainDesktopActionFixture() {
     @Test
     fun `completed and cancelled attempts resume the latest selection without starting an unconfigured engine`() {
         with(desktop) {
-            userPreferences = userPreferences.copy(manualEngineId = "MASQUE")
+            userPreferences = userPreferences.copy(manualEngineId = "MASQUE", warpTransportId = "MASQUE")
             for (result in listOf(Result.Cancelled, Result.Connected("SINGBOX"))) {
                 homeSwitchQueued = true
                 homeSwitchSelection = DesktopHomeSwitchSelection("MASQUE", "SINGBOX")
@@ -51,7 +51,7 @@ internal class DesktopConnectQueueRegressionTest : MainDesktopActionFixture() {
     @Test
     fun `failed or missing results never resume a queued selection`() {
         with(desktop) {
-            userPreferences = userPreferences.copy(manualEngineId = "MASQUE")
+            userPreferences = userPreferences.copy(manualEngineId = "MASQUE", warpTransportId = "MASQUE")
             val outcomes = listOf(
                 Result.Exhausted("offline") to null,
                 Result.Blocked("SINGBOX", "blocked") to null,

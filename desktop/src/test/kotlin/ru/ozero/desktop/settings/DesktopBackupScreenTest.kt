@@ -10,8 +10,9 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -127,7 +128,7 @@ class DesktopBackupScreenTest {
         onNodeWithTag("backup-categories").performScrollTo().performClick()
         BackupCategory.standard.forEach { onNodeWithTag("backup-${it.name}").performScrollTo().performClick() }
         onNodeWithText("Применить").assertIsNotEnabled()
-        onNodeWithTag("backup-BYEDPI").performScrollTo().performClick()
+        onNodeWithTag("backup-BYEDPI").performScrollTo().performClick().assertIsOn()
         onNodeWithText("Применить").assertIsEnabled().performClick()
         onNodeWithTag("backup-categories").performScrollTo().performClick()
         onNodeWithTag("backup-CORE").performScrollTo().performClick()
@@ -155,8 +156,8 @@ class DesktopBackupScreenTest {
         }
 
         onNodeWithTag("desktop-backup-progress").assertIsDisplayed()
-        onNodeWithText("Обработка резервной копии…").assertIsDisplayed().assertIsNotEnabled()
-        onNodeWithText("Импортировать настройки").assertIsNotEnabled()
+        onNodeWithText("Обработка резервной копии…").assertDoesNotExist()
+        onNodeWithText("Импортировать настройки").assertDoesNotExist()
         runOnIdle { assertEquals(emptyList<String>(), actions) }
 
         busy = false

@@ -76,11 +76,6 @@ internal fun DesktopByeDpiStrategyScreen(
         item("heading") {
             TextButton(onClick = onBack) { Text(desktopString("settings_back")) }
             Text(desktopString("strategy_test_title"), style = MaterialTheme.typography.titleLarge)
-            Text(
-                desktopString("desktop_bye_strategy_note"),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
         item("controls") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

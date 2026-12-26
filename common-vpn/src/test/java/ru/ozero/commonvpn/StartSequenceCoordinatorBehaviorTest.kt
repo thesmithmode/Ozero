@@ -9,6 +9,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -56,7 +57,7 @@ class StartSequenceCoordinatorBehaviorTest {
             )
             val fixture = startFixture(
                 engine,
-                settings = SettingsModel(trafficMode = mode, manualEngine = EngineId.MASQUE),
+                settings = SettingsModel(trafficMode = mode, manualEngine = EngineId.MASQUE, warpTransport = EngineId.MASQUE),
             )
             if (mode == TrafficMode.TUN) {
                 fixture.establishedTunFd()
@@ -68,6 +69,42 @@ class StartSequenceCoordinatorBehaviorTest {
             verify(exactly = 0) { fixture.engineWatchdog.startPeerWatchdog(any()) }
             verify(exactly = if (mode == TrafficMode.TUN) 1 else 0) { fixture.tunnelGateway.start(any()) }
         }
+    }
+
+    @Test
+    fun `manual WARP starts saved MASQUE transport on the next connection`() = runTest {
+        val engine = FakeEnginePlugin(EngineId.MASQUE, 2080, capabilities = standaloneProxyCapabilities())
+        val saved = SettingsModel(
+            trafficMode = TrafficMode.PROXY,
+            manualEngine = EngineId.WARP,
+            warpTransport = EngineId.MASQUE,
+        )
+        val fixture = startFixture(engine, settings = saved)
+        fixture.coordinator.run()
+        assertIs<TunnelState.Connected>(fixture.tunnelController.state.value)
+        assertEquals(listOf("MASQUE:PROXY"), fixture.sessionRecorder.startedEngines)
+        assertEquals(EngineId.WARP, saved.manualEngine)
+    }
+
+    @Test
+    fun `transport saved during connection is used after stop and next start`() = runTest {
+        val warp = FakeEnginePlugin(EngineId.WARP, 2080, capabilities = standaloneProxyCapabilities())
+        val masque = FakeEnginePlugin(EngineId.MASQUE, 2081, capabilities = standaloneProxyCapabilities())
+        val initial = SettingsModel(trafficMode = TrafficMode.PROXY, manualEngine = EngineId.WARP)
+        val settings = MutableStateFlow(initial)
+        val first = startFixture(warp, masque, settings = initial, settingsFlow = settings)
+        first.coordinator.run()
+        assertEquals(EngineId.WARP, (first.tunnelController.state.value as TunnelState.Connected).engineId)
+
+        settings.value = initial.copy(warpTransport = EngineId.MASQUE)
+        assertEquals(EngineId.WARP, (first.tunnelController.state.value as TunnelState.Connected).engineId)
+        first.tunnelController.onDisconnecting()
+        first.tunnelController.reset()
+
+        val next = startFixture(warp, masque, settings = initial, settingsFlow = settings)
+        next.coordinator.run()
+        assertEquals(EngineId.MASQUE, (next.tunnelController.state.value as TunnelState.Connected).engineId)
+        assertEquals(EngineId.WARP, settings.value.manualEngine)
     }
 
     @Test
@@ -148,7 +185,7 @@ class StartSequenceCoordinatorBehaviorTest {
     fun `only an explicit start may resume after the active transport was retired`() = runTest {
         val saved = SettingsModel(
             trafficMode = TrafficMode.PROXY,
-            manualEngine = EngineId.MASQUE,
+            manualEngine = EngineId.MASQUE, warpTransport = EngineId.MASQUE,
             engineConfirmationRequired = true,
         )
         val engine = FakeEnginePlugin(EngineId.MASQUE, 2080, capabilities = standaloneProxyCapabilities())
@@ -170,7 +207,7 @@ class StartSequenceCoordinatorBehaviorTest {
     @Test
     fun `platform always-on with saved proxy uses the real TUN path not a local-only Connected event`() = runTest {
         val engine = FakeEnginePlugin(EngineId.MASQUE, 2080, capabilities = standaloneProxyCapabilities())
-        val saved = SettingsModel(trafficMode = TrafficMode.PROXY, manualEngine = EngineId.MASQUE)
+        val saved = SettingsModel(trafficMode = TrafficMode.PROXY, manualEngine = EngineId.MASQUE, warpTransport = EngineId.MASQUE)
         val fixture = startFixture(engine, settings = saved)
         val fd = fixture.establishedTunFd()
         every { fixture.tunnelGateway.start(any()) } returns 0

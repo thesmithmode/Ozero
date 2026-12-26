@@ -104,7 +104,8 @@ class DesktopAppSubscriptionRemovalTest {
                 }
                 settle()
                 openSingboxSettings(settingsScroll)
-                onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("profile:$groupId:${profile.id}")
+                onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG)
+                    .performScrollToKey("profile:$groupId:${profile.id}")
                 onNodeWithText("Cached primary").assertIsDisplayed()
                 onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("subscription:$groupId")
 
@@ -148,5 +149,4 @@ class DesktopAppSubscriptionRemovalTest {
         mainClock.advanceTimeBy(600)
         waitForIdle()
     }
-
 }

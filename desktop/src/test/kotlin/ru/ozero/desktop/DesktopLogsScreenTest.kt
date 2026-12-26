@@ -269,6 +269,29 @@ class DesktopLogsScreenTest {
     }
 
     @Test
+    fun `clear and export failures remain visible with the log list`() = runComposeUiTest {
+        setContent {
+            Box(Modifier.size(360.dp, 700.dp)) {
+                OzeroDesktopTheme {
+                    DesktopLogsScreen(
+                        entries = listOf("2026-12-08T10:00:00Z INFO [WARP] connected"),
+                        error = "Clear failed",
+                        actionMessage = "Export failed",
+                        logLocation = "logs/app.log",
+                        onRefresh = {},
+                        onClear = {},
+                        onCopy = {},
+                        onExport = {},
+                    )
+                }
+            }
+        }
+        onNodeWithText("Clear failed").assertExists()
+        onNodeWithText("Export failed").assertExists()
+        onNodeWithText("connected").assertExists()
+    }
+
+    @Test
     fun `empty logs keep action controls disabled`() = runComposeUiTest {
         setContent {
             Box(Modifier.size(360.dp, 700.dp)) {

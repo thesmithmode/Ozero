@@ -1,18 +1,13 @@
 package ru.ozero.desktop.settings
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import ru.ozero.app.ui.settings.LanguageRow
+import ru.ozero.app.ui.settings.LanguageList
 
 /** Android string resource with the language name shown in the «Язык» list, per supported tag. */
 internal fun desktopLanguageLabelKey(tag: String?): String = when (tag) {
@@ -43,28 +38,21 @@ internal fun DesktopLanguageScreen(
     modifier: Modifier = Modifier,
     saveError: String? = null,
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .selectableGroup()
-            .testTag(DesktopLanguageScreenTestTags.SCREEN),
-    ) {
-        saveError?.let {
-            Text(
-                text = it,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
-        }
-        DesktopStrings.SUPPORTED_TAGS.map { it.ifEmpty { null } }.forEach { tag ->
-            LanguageRow(
-                tag = tag,
-                label = desktopString(desktopLanguageLabelKey(tag)),
-                currentTag = currentTag,
-                rowTag = DesktopLanguageScreenTestTags.rowTag(tag),
-                onSelect = onSelect,
-            )
-        }
-    }
+    LanguageList(
+        locales = DesktopStrings.SUPPORTED_TAGS.map { it.ifEmpty { null } }
+            .map { tag -> tag to desktopString(desktopLanguageLabelKey(tag)) },
+        currentTag = currentTag,
+        onSelect = onSelect,
+        modifier = modifier.testTag(DesktopLanguageScreenTestTags.SCREEN),
+        rowTag = DesktopLanguageScreenTestTags::rowTag,
+        leadingContent = saveError?.let { error ->
+            {
+                Text(
+                    text = error,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+        },
+    )
 }

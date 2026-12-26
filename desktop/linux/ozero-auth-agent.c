@@ -10,6 +10,9 @@
 #define POLKIT_AGENT_I_KNOW_API_IS_SUBJECT_TO_CHANGE
 #include <polkitagent/polkitagent.h>
 #include <sys/prctl.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <glib-unix.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -17,6 +20,7 @@
 #include <string.h>
 #include <fcntl.h>
 #include <stdlib.h>
+#include <errno.h>
 #include <pwd.h>
 #include "ozero-auth-policy.h"
 
@@ -48,10 +52,15 @@ typedef struct {
     int auth_failure_code;
     gboolean submitted;
     gboolean echo;
+    gboolean retry_notice;
     guint attempts;
     PolkitIdentity *identity;
     gchar *cookie;
     gchar *notice;
+    int channel;
+    guint channel_watch;
+    guint channel_timeout;
+    GByteArray *channel_input;
 } OzeroListener;
 
 typedef struct { PolkitAgentListenerClass parent; } OzeroListenerClass;
@@ -113,6 +122,12 @@ static gchar *identity_caption(PolkitIdentity *identity) {
 }
 
 static void finish_request(OzeroListener *self, AuthResult result) {
+    if (self->channel >= 0 && self->prompted) (void)send(self->channel, "X\n", 2, MSG_NOSIGNAL);
+    if (self->channel_input && self->channel_input->len) {
+        explicit_bzero(self->channel_input->data, self->channel_input->len);
+        g_byte_array_set_size(self->channel_input, 0);
+    }
+    if (self->channel_timeout) { g_source_remove(self->channel_timeout); self->channel_timeout = 0; }
     if (!self->task) return;
     self->auth_failure_code = result == AUTH_FAILED
         ? (self->prompted ? AUTH_REJECTED_AFTER_PROMPT : AUTH_NO_PROMPT) : 0;
@@ -166,6 +181,7 @@ static void completed(PolkitAgentSession *session, gboolean gained, gpointer dat
         g_clear_object(&self->session);
         g_clear_pointer(&self->notice, g_free);
         self->notice = g_strdup(tr("Authentication failed. Try again.", "Авторизация не удалась. Повторите ввод."));
+        self->retry_notice = TRUE;
         /* Starting a session inside the completed signal can reenter Polkit. */
         g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, retry_session, g_object_ref(self), g_object_unref);
     } else {
@@ -348,11 +364,93 @@ static GtkWidget *auth_label(GtkWidget *box, const gchar *text) {
     return label;
 }
 
+static gboolean embedded_timeout(gpointer data) {
+    OzeroListener *self = data;
+    self->channel_timeout = 0;
+    cancel_request(self);
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean embedded_read(gint fd, GIOCondition condition, gpointer data) {
+    OzeroListener *self = data;
+    if (condition & (G_IO_HUP | G_IO_ERR | G_IO_NVAL)) {
+        self->channel_watch = 0;
+        cancel_request(self);
+        return G_SOURCE_REMOVE;
+    }
+    char byte;
+    ssize_t count;
+    while ((count = read(fd, &byte, 1)) == 1) {
+        if (byte == '\n') {
+            g_byte_array_append(self->channel_input, (guint8 *)"", 1);
+            gchar *line = (gchar *)self->channel_input->data;
+            if (!self->task || !self->session || self->channel_input->len < 3 ||
+                line[0] != 'A' || line[1] != ' ') {
+                explicit_bzero(line, self->channel_input->len);
+                g_byte_array_set_size(self->channel_input, 0);
+                cancel_request(self);
+                return G_SOURCE_CONTINUE;
+            }
+            gsize length = 0;
+            guchar *answer = g_base64_decode(line + 2, &length);
+            explicit_bzero(line, self->channel_input->len);
+            g_byte_array_set_size(self->channel_input, 0);
+            if (!length || length > 4096 || memchr(answer, 0, length)) {
+                explicit_bzero(answer, length); g_free(answer); cancel_request(self);
+                return G_SOURCE_CONTINUE;
+            }
+            gchar *text = g_malloc(length + 1);
+            memcpy(text, answer, length); text[length] = 0;
+            explicit_bzero(answer, length); g_free(answer);
+            if (self->channel_timeout) { g_source_remove(self->channel_timeout); self->channel_timeout = 0; }
+            self->submitted = TRUE;
+            (void)send(self->channel, "X\n", 2, MSG_NOSIGNAL);
+            OZERO_SESSION_RESPONSE(self->session, text);
+            clear_secret(text);
+            return G_SOURCE_CONTINUE;
+        }
+        if (self->channel_input->len >= 8192) {
+            explicit_bzero(self->channel_input->data, self->channel_input->len);
+            g_byte_array_set_size(self->channel_input, 0); cancel_request(self);
+            return G_SOURCE_CONTINUE;
+        }
+        g_byte_array_append(self->channel_input, (guint8 *)&byte, 1);
+    }
+    if (count == 0 || (count < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+        self->channel_watch = 0;
+        cancel_request(self);
+        return G_SOURCE_REMOVE;
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+static gboolean embedded_prompt(OzeroListener *self, const gchar *prompt, gboolean echo) {
+    gchar *caption = identity_caption(self->identity);
+    gchar *encoded = g_base64_encode((const guchar *)prompt, strlen(prompt));
+    gchar *identity = g_base64_encode((const guchar *)(caption ? caption : ""), caption ? strlen(caption) : 0);
+    const gchar *notice_text = self->retry_notice
+        ? tr("Authentication failed. Try again.", "Авторизация не удалась. Повторите ввод.") : "";
+    const gchar *button_text = tr("Authorize and remember", "Разрешить и запомнить");
+    gchar *notice = g_base64_encode((const guchar *)notice_text, strlen(notice_text));
+    gchar *button = g_base64_encode((const guchar *)button_text, strlen(button_text));
+    gchar *line = g_strdup_printf("Q %d %s %s %s %s\n", echo ? 1 : 0, encoded, identity, notice, button);
+    gsize length = strlen(line);
+    gboolean ok = send(self->channel, line, length, MSG_NOSIGNAL) == (ssize_t)length;
+    if (ok) self->retry_notice = FALSE;
+    g_free(line); g_free(encoded); g_free(identity); g_free(caption); g_free(notice); g_free(button);
+    if (ok) self->channel_timeout = g_timeout_add_seconds(120, embedded_timeout, self);
+    return ok;
+}
+
 static void request(PolkitAgentSession *session, const gchar *prompt, gboolean echo, gpointer data) {
     OzeroListener *self = data;
     if (!self->task || session != self->session) return;
     self->echo = echo;
     self->prompted = TRUE;
+    if (self->channel >= 0) {
+        if (!embedded_prompt(self, prompt, echo)) cancel_request(self);
+        return;
+    }
     if (self->dialog) {
         GtkWidget *old = self->dialog;
         clear_entry(self);
@@ -481,11 +579,12 @@ static void ozero_listener_class_init(OzeroListenerClass *klass) {
     agent->initiate_authentication = initiate;
     agent->initiate_authentication_finish = initiate_finish;
 }
-static void ozero_listener_init(OzeroListener *self) { (void)self; }
+static void ozero_listener_init(OzeroListener *self) { self->channel = -1; }
 
 typedef struct {
     OzeroListener *listener;
     int result;
+    GMainLoop *loop;
 } ChildResult;
 
 static int reported_child_status(int exit_status, int auth_failure_code) {
@@ -501,7 +600,36 @@ static void child_done(GPid pid, gint status, gpointer data) {
     child->listener->child_pid = 0;
     child->result = reported_child_status(exit_status, child->listener->auth_failure_code);
     g_spawn_close_pid(pid);
-    gtk_main_quit();
+    g_main_loop_quit(child->loop);
+}
+
+static int embedded_connect(void) {
+    char line[512]; size_t used = 0; char byte = 0; int fd = -1;
+    while (used < sizeof(line) - 1 && read(STDIN_FILENO, &byte, 1) == 1 && byte != '\n') line[used++] = byte;
+    if (byte != '\n') goto fail;
+    line[used] = 0;
+    char *secret = strchr(line, ' ');
+    if (!secret) goto fail;
+    *secret++ = 0;
+    if (strlen(secret) != 64 || strlen(line) >= sizeof(((struct sockaddr_un *)0)->sun_path)) goto fail;
+    fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) goto fail;
+    struct sockaddr_un address = { .sun_family = AF_UNIX };
+    strcpy(address.sun_path, line);
+    struct ucred peer; socklen_t size = sizeof(peer);
+    if (connect(fd, (struct sockaddr *)&address, sizeof(address)) ||
+        getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) ||
+        size != sizeof(peer) || peer.uid != getuid() || peer.pid != getppid() ||
+        send(fd, secret, 64, MSG_NOSIGNAL) != 64 || send(fd, "\n", 1, MSG_NOSIGNAL) != 1 ||
+        fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) < 0) {
+        goto fail;
+    }
+    explicit_bzero(line, sizeof(line));
+    return fd;
+fail:
+    explicit_bzero(line, sizeof(line));
+    if (fd >= 0) close(fd);
+    return -1;
 }
 
 #ifndef OZERO_AUTH_TEST
@@ -518,8 +646,15 @@ int main(int argc, char **argv) {
     /* Polkit represents the real UID as gint, with -1 meaning unknown. */
     uid_t uid = getuid();
     if ((guint64)uid > G_MAXINT) return 80;
-    if (!gtk_init_check(NULL, NULL)) return 80;
+    gboolean embedded = g_strcmp0(g_getenv("OZERO_EMBEDDED_AUTH"), "1") == 0;
+    if (!embedded && !gtk_init_check(NULL, NULL)) return 80;
     OzeroListener *listener = g_object_new(ozero_listener_get_type(), NULL);
+    if (embedded) {
+        listener->channel = embedded_connect();
+        if (listener->channel < 0) { g_object_unref(listener); return 82; }
+        listener->channel_input = g_byte_array_new();
+        listener->channel_watch = g_unix_fd_add(listener->channel, G_IO_IN | G_IO_HUP | G_IO_ERR, embedded_read, listener);
+    }
     PolkitSubject *subject = polkit_unix_process_new_for_owner(getpid(), 0, (gint)uid);
     GError *error = NULL;
     gpointer registration = polkit_agent_listener_register(POLKIT_AGENT_LISTENER(listener),
@@ -562,10 +697,15 @@ int main(int argc, char **argv) {
         return 83;
     }
     if (null_fd > STDERR_FILENO) close(null_fd);
-    ChildResult child_result = {listener, 1};
+    GMainLoop *loop = g_main_loop_new(NULL, FALSE);
+    ChildResult child_result = {listener, 1, loop};
     g_child_watch_add(child, child_done, &child_result);
-    gtk_main();
+    g_main_loop_run(loop);
+    g_main_loop_unref(loop);
     polkit_agent_listener_unregister(registration);
+    if (listener->channel_watch) g_source_remove(listener->channel_watch);
+    if (listener->channel >= 0) close(listener->channel);
+    if (listener->channel_input) g_byte_array_unref(listener->channel_input);
     g_object_unref(subject);
     g_object_unref(listener);
     return child_result.result;

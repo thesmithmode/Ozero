@@ -37,7 +37,6 @@ import org.junit.jupiter.api.Timeout
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
-import ru.ozero.desktop.settings.DESKTOP_WARP_RUNTIME_TITLE
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopStrings
@@ -107,13 +106,13 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                     release.countDown()
                     waitUntil(timeoutMillis = 10_000) {
                         mainClock.advanceTimeByFrame()
-                        onAllNodesWithText(DESKTOP_WARP_RUNTIME_TITLE).fetchSemanticsNodes().isNotEmpty()
+                        onAllNodesWithText("Проверяем доступность службы WARP…").fetchSemanticsNodes().isEmpty()
                     }
                     back()
                     back()
                     clickDock("Настройки")
                     clickText("WARP")
-                    onNodeWithText(DESKTOP_WARP_RUNTIME_TITLE).assertIsDisplayed()
+                    onNodeWithText("Home WARP").assertExists()
                     assertEquals(1, calls.get())
                     assertEquals("SINGBOX", DesktopPreferencesStore().load().manualEngineId)
                     assertEquals(preferences.engineAutoPriority, DesktopPreferencesStore().load().engineAutoPriority)
@@ -337,7 +336,8 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             assertEquals(DesktopEngineOption.WARP.name, DesktopPreferencesStore().load().manualEngineId)
             onNodeWithTag("warp_transport_apply").performClick()
             settle()
-            assertEquals(DesktopEngineOption.MASQUE.name, DesktopPreferencesStore().load().manualEngineId)
+            assertEquals(DesktopEngineOption.WARP.name, DesktopPreferencesStore().load().manualEngineId)
+            assertEquals(DesktopEngineOption.MASQUE.name, DesktopPreferencesStore().load().warpTransportId)
             back()
             onNodeWithTag("desktop-settings-engine-warp").assertIsSelected()
             clickText("WARP")
@@ -346,7 +346,8 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             settle()
             onNodeWithTag("warp_info_button").assertExists()
             back()
-            assertEquals(DesktopEngineOption.MASQUE.name, DesktopPreferencesStore().load().manualEngineId)
+            assertEquals(DesktopEngineOption.WARP.name, DesktopPreferencesStore().load().manualEngineId)
+            assertEquals(DesktopEngineOption.MASQUE.name, DesktopPreferencesStore().load().warpTransportId)
         }
         DesktopPreferencesStore().save(DesktopUserPreferences(manualEngineId = null))
         withApp {

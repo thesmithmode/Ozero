@@ -91,17 +91,10 @@ class FptnDesktopSettingsScreenTest {
                             },
                             clearError = { importError = null },
                         ),
-                        onImport = {
-                            events += "import"
-                            servers = listOf(server)
-                            importError = null
-                        },
                         onSelectServer = {
                             events += "select:${it.name}"
                             selectedServer = it
                         },
-                        onConnect = { events += "connect" },
-                        onDisconnect = { events += "disconnect" },
                     )
                 }
             }
@@ -171,6 +164,31 @@ class FptnDesktopSettingsScreenTest {
     }
 
     @Test
+    fun `shared policy disables FPTN editing without showing a policy notice`() = runComposeUiTest {
+        setContent {
+            OzeroDesktopTheme {
+                FptnDesktopSettingsScreen(
+                    servers = emptyList(),
+                    selectedServer = null,
+                    sniEditorState = FptnSniEditorUiState(DEFAULT_FPTN_SNI_DOMAIN, DEFAULT_FPTN_SNI_DOMAIN, null),
+                    sniEditorActions = FptnSniEditorUiActions({}, {}, {}),
+                    state = DesktopVpnController.State.STOPPED,
+                    operationPending = false,
+                    failure = ru.ozero.desktop.SHARED_POLICY_ENGINE_MESSAGE,
+                    tokenActions = FptnTokenActions(
+                        sharedPolicy = true,
+                        connectionError = ru.ozero.desktop.SHARED_POLICY_ENGINE_MESSAGE,
+                    ),
+                    onSelectServer = {},
+                )
+            }
+        }
+        onNodeWithText(ru.ozero.desktop.SHARED_POLICY_ENGINE_MESSAGE).assertDoesNotExist()
+        onNodeWithTag("fptn_token_save").assertIsNotEnabled()
+        onNodeWithTag("fptn_sni_save").assertIsNotEnabled()
+    }
+
+    @Test
     fun `duplicate names show endpoint while distinct names do not`() = runComposeUiTest {
         val first = FptnDesktopServer("Same", "first.example", 443, "first", "DE")
         val second = FptnDesktopServer("Same", "second.example", 8443, "second", "DE")
@@ -185,10 +203,7 @@ class FptnDesktopSettingsScreenTest {
                     state = DesktopVpnController.State.STOPPED,
                     operationPending = false,
                     failure = null,
-                    onImport = {},
                     onSelectServer = {},
-                    onConnect = {},
-                    onDisconnect = {},
                 )
             }
         }
@@ -217,10 +232,7 @@ class FptnDesktopSettingsScreenTest {
                         state = state,
                         operationPending = pending,
                         failure = null,
-                        onImport = {},
                         onSelectServer = { selected = it },
-                        onConnect = { events += selected.host },
-                        onDisconnect = { events += "disconnect" },
                     )
                 }
             }
@@ -274,10 +286,7 @@ class FptnDesktopSettingsScreenTest {
                         operationPending = false,
                         failure = "Не удалось поднять системный TUN",
                         tokenActions = FptnTokenActions(connectionError = "Не удалось запустить FPTN."),
-                        onImport = {},
                         onSelectServer = {},
-                        onConnect = {},
-                        onDisconnect = { disconnectCalls++ },
                     )
                 }
             }
@@ -304,7 +313,7 @@ class FptnDesktopSettingsScreenTest {
                         sniEditorState = FptnSniEditorUiState(DEFAULT_FPTN_SNI_DOMAIN, DEFAULT_FPTN_SNI_DOMAIN, null),
                         sniEditorActions = FptnSniEditorUiActions({}, {}, {}),
                         state = state, operationPending = false, failure = null,
-                        onImport = {}, onSelectServer = {}, onConnect = {}, onDisconnect = {},
+                        onSelectServer = {},
                         tokenActions = FptnTokenActions(save = {
                             submitted.add(it)
                             it == "replacement"
@@ -361,10 +370,7 @@ class FptnDesktopSettingsScreenTest {
                         state = DesktopVpnController.State.STOPPED,
                         operationPending = pending,
                         failure = null,
-                        onImport = {},
                         onSelectServer = {},
-                        onConnect = {},
-                        onDisconnect = {},
                     )
                 }
             }

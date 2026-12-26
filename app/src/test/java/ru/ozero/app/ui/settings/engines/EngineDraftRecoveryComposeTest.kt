@@ -7,6 +7,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
@@ -170,7 +172,7 @@ class EngineDraftRecoveryComposeTest {
         tag("fptn_server_auto").performClick()
         verify(exactly = 1) { model.onAutoSelect() }
         click("fptn_token_edit")
-        tag("fptn_token_field").assertTextContains("•")
+        tag("fptn_token_field").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password))
     }
 
     @Test

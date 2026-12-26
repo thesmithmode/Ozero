@@ -6,7 +6,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -41,10 +43,11 @@ internal class DesktopGfVpnLocalizedScreenTest {
                 }
             }
         }
-        gfVpnText("Connect gfVPN").assertIsNotEnabled()
         gfVpnText("Server selection mode").assertExists()
         gfVpnText("Country or group").assertExists()
         gfVpnText("Add a server or subscription link.").assertExists()
+        onNodeWithContentDescription("Advanced gfVPN settings").performClick()
+        onNodeWithText("Connect gfVPN").assertDoesNotExist()
         gfVpnText("Server links (one per line)").assertExists()
         gfVpnText("Subscription URLs (one per line)").assertExists()
         gfVpnText("Save").assertIsNotEnabled()

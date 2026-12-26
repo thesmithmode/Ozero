@@ -17,6 +17,7 @@ import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
@@ -89,7 +90,7 @@ internal class MainHomeSessionContentTest : MainAppContentFixture() {
     @Test
     fun `the WARP chip keeps a saved MASQUE transport on the home screen`() {
         content(configure = {
-            userPreferences = userPreferences.copy(manualEngineId = "MASQUE")
+            userPreferences = userPreferences.copy(manualEngineId = "MASQUE", warpTransportId = "MASQUE")
             preferencesStore.save(userPreferences)
         }) { state ->
             onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}MASQUE").assertDoesNotExist()
@@ -97,6 +98,25 @@ internal class MainHomeSessionContentTest : MainAppContentFixture() {
             assertEquals("MASQUE", state.userPreferences.manualEngineId)
             assertEquals("MASQUE", state.preferencesStore.load().manualEngineId)
             assertNull(state.homeSwitchSelection)
+        }
+    }
+
+    @Test
+    fun `saved MASQUE readiness does not wait for an old WARP selection`() {
+        content(configure = {
+            userPreferences = userPreferences.copy(manualEngineId = "WARP", warpTransportId = "MASQUE", autoConnect = true)
+            warpProfiles = emptyList()
+            warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true).copy(state = DesktopWarpRuntimeState.CHECKING)
+        }) { state ->
+            val model = state.homeModel(DesktopHomeAccess.Standard, null)
+            assertEquals("MASQUE", state.userPreferences.effectiveManualEngineId())
+            assertEquals(state.desktopEngineAvailable("MASQUE"), model.controls.selectedEngineAvailable)
+            assertEquals(state.desktopEngineSupported("MASQUE"), model.controls.selectedEngineSupported)
+            assertEquals(false, state.awaitingWarp)
+            assertEquals(
+                state.autoConnectAtLaunch && !state.autoConnectStartupHandled && !state.desktopBackupRestoring,
+                model.autoConnectAtLaunch,
+            )
         }
     }
 

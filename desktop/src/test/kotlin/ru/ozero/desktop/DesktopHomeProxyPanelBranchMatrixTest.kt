@@ -19,7 +19,6 @@ import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
-import ru.ozero.enginescore.settings.TrafficMode
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopLiveTraffic
@@ -76,7 +75,10 @@ class DesktopHomeProxyPanelBranchMatrixTest {
         setContent {
             OzeroDesktopTheme {
                 Box(Modifier.size(width, 800.dp)) {
-                    HomePage(model = model(SocksEndpoint("127.0.0.1", 1080), DesktopVpnController.State.VERIFIED), actions = actions())
+                    HomePage(
+                        model = model(SocksEndpoint("127.0.0.1", 1080), DesktopVpnController.State.VERIFIED),
+                        actions = actions(),
+                    )
                 }
             }
         }
@@ -89,12 +91,12 @@ class DesktopHomeProxyPanelBranchMatrixTest {
     fun `only an active proxy exposes its endpoint`() {
         val endpoint = SocksEndpoint("127.0.0.1", 1080)
         val tun = model(endpoint, DesktopVpnController.State.VERIFIED).session.connection
-        val proxy = DesktopHomePageConnection(tun.snapshot, endpoint, null, TrafficMode.PROXY)
+        val proxy = DesktopHomePageConnection(tun.snapshot, endpoint, null, proxyMode = true)
         assertNull(tun.visibleProxyEndpoint(switching = false))
         assertEquals(endpoint, proxy.visibleProxyEndpoint(switching = false))
         assertNull(proxy.visibleProxyEndpoint(switching = true))
         val stopped = model(endpoint, DesktopVpnController.State.STOPPED).session.connection
-        val stoppedProxy = DesktopHomePageConnection(stopped.snapshot, endpoint, null, TrafficMode.PROXY)
+        val stoppedProxy = DesktopHomePageConnection(stopped.snapshot, endpoint, null, proxyMode = true)
         assertNull(stoppedProxy.visibleProxyEndpoint(switching = false))
     }
 

@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -32,6 +33,9 @@ internal fun DesktopBackupRecoveryRequiredScreen(busy: Boolean) {
                     Button(onClick = tray.exit, enabled = !busy) { Text("Закрыть Ozero") }
                 }
             }
+        }
+        LocalLinuxAuthPrompt.current?.let { request ->
+            key(request) { LinuxAuthOverlay(request) }
         }
     }
 }

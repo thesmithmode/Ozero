@@ -1,14 +1,11 @@
 package ru.ozero.desktop
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
@@ -19,14 +16,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 import ru.ozero.app.ui.onboarding.OnboardingLanguage
-import ru.ozero.app.ui.onboarding.OnboardingNavigation
+import ru.ozero.app.ui.onboarding.OnboardingPage
+import ru.ozero.app.ui.onboarding.SharedOnboardingPager
 import ru.ozero.app.ui.onboarding.SetupExplanation
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
@@ -57,8 +53,6 @@ internal fun shouldShowDesktopOnboarding(
         ).all { Files.notExists(it, NOFOLLOW_LINKS) }
 }.getOrDefault(false)
 
-private enum class SetupPage { Language, Intro, Backup, Permissions }
-
 @Composable
 internal fun DesktopOnboardingScreen(
     importBusy: Boolean,
@@ -68,52 +62,38 @@ internal fun DesktopOnboardingScreen(
     onLanguageSelect: (String?) -> Unit = {},
     onComplete: () -> Boolean,
 ) {
-    val pager = rememberPagerState(pageCount = { SetupPage.entries.size })
-    val scope = rememberCoroutineScope()
+    var pageIndex by remember { mutableStateOf(0) }
     var saveFailed by remember { mutableStateOf(false) }
-    Column(
-        modifier = Modifier.fillMaxSize().testTag("onboarding").padding(24.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-        HorizontalPager(
-            state = pager,
-            userScrollEnabled = false,
-            modifier = Modifier.fillMaxWidth().weight(1f),
-        ) { index ->
-            when (SetupPage.entries[index]) {
-                SetupPage.Language -> SetupLanguage(languageTag, onLanguageSelect)
-                SetupPage.Intro -> SetupExplanation(
-                    desktopString("onboarding_title_1"),
-                    desktopString("onboarding_body_1"),
-                )
-                SetupPage.Backup -> SetupBackup(importBusy, importMessage, onImport)
-                SetupPage.Permissions -> SetupExplanation(
-                    desktopString("onboarding_title_3"),
-                    desktopString("desktop_onboarding_permissions"),
+    val complete = { saveFailed = !onComplete() }
+    SharedOnboardingPager(
+        pageIndex = pageIndex,
+        enabled = !importBusy,
+        skipLabel = desktopString("onboarding_skip"),
+        nextLabel = desktopString("onboarding_next"),
+        finishLabel = desktopString("onboarding_finish"),
+        onSkip = complete,
+        onNext = { pageIndex++ },
+        onFinish = complete,
+        message = {
+            if (saveFailed) {
+                Text(
+                    desktopString("desktop_onboarding_save_failed"),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
                 )
             }
-        }
-        if (saveFailed) {
-            Text(
-                desktopString("desktop_onboarding_save_failed"),
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
+        },
+    ) { page ->
+        when (page) {
+            OnboardingPage.Language -> SetupLanguage(languageTag, onLanguageSelect)
+            OnboardingPage.Intro -> SetupExplanation(
+                desktopString("onboarding_title_1"), desktopString("onboarding_body_1"),
+            )
+            OnboardingPage.Backup -> SetupBackup(importBusy, importMessage, onImport)
+            OnboardingPage.Permissions -> SetupExplanation(
+                desktopString("onboarding_title_3"), desktopString("desktop_onboarding_permissions"),
             )
         }
-        val finish = pager.currentPage == SetupPage.Permissions.ordinal
-        val complete = { saveFailed = !onComplete() }
-        OnboardingNavigation(
-            skipLabel = desktopString("onboarding_skip"),
-            nextLabel = desktopString("onboarding_next"),
-            finishLabel = desktopString("onboarding_finish"),
-            onFinish = complete,
-            finish = finish,
-            enabled = !importBusy && !pager.isScrollInProgress,
-            onSkip = complete,
-            onNext = {
-                scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
-            },
-        )
     }
 }
 

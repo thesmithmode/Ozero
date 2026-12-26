@@ -80,19 +80,11 @@ internal class MainSessionScreensTest : MainAppContentFixture() {
     }
 
     @Test
-    fun `standalone and chained ByeDPI settings report only the owning session failure`() {
+    fun `ByeDPI settings do not duplicate session controls or errors`() {
         content(SettingsDestination.ByeDpi, configure = { byeDpiFailure = "Standalone failure" }) { state ->
             val idle = state.proxyConnectionSnapshot
-            onNodeWithText("Standalone failure").assertExists()
-            runOnIdle { state.byeDpiOperationPending = true }
-            settle()
-            onNodeWithText("Подготовка…").assertIsNotEnabled()
-            runOnIdle {
-                state.byeDpiOperationPending = false
-                state.proxyConnectionSnapshot = idle.copy(operationPending = true, engineId = "opera")
-            }
-            settle()
-            onNodeWithText("Подготовка…").assertIsNotEnabled()
+            onNodeWithText("Standalone failure").assertDoesNotExist()
+            onNodeWithText("Подключить ByeDPI").assertDoesNotExist()
             runOnIdle {
                 state.proxyConnectionSnapshot = idle.copy(
                     state = State.FAILED,
@@ -101,9 +93,8 @@ internal class MainSessionScreensTest : MainAppContentFixture() {
                 )
             }
             settle()
-            onNodeWithText("Standalone failure").assertDoesNotExist()
-            onNodeWithText("Chained failure").assertExists()
-            onNodeWithText("Отключить ByeDPI").assertIsEnabled()
+            onNodeWithText("Chained failure").assertDoesNotExist()
+            onNodeWithText("Отключить ByeDPI").assertDoesNotExist()
         }
     }
 

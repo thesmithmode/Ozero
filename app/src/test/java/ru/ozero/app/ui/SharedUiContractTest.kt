@@ -193,7 +193,7 @@ class SharedUiContractTest {
                 bitmap.recycle()
             }
         }
-        rule.onNodeWithText("WARP").assertIsDisplayed()
+        rule.onNodeWithTag("warp_transport_awg").assertIsDisplayed()
         rule.onNodeWithTag("warp_transport_apply").performClick()
     }
 

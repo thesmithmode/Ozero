@@ -229,31 +229,16 @@ internal class MainEngineRetryContentTest : MainAppContentFixture() {
     }
 
     @Test
-    fun `WARP settings keep the selected profile on rejection and clear the error on cancellation`() {
+    fun `WARP settings preserve selected profile without duplicate connection controls`() {
         val slot = localWarpSlot("Selected")
         content(SettingsDestination.Warp, configure = {
             warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)
             warpProfiles = listOf(slot)
             preferredWarpProfileId = slot.id
-            cancelSwitchDuringCleanup()
         }) { state ->
-            val rejected = "Другое переключение уже выполняется."
-            runBlocking {
-                state.engineSwitch.connect("WARP", emptyList()) {
-                    click("Подключить")
-                    awaitMessage(rejected)
-                    DesktopEngineStartOutcome.Cancelled
-                }
-            }
+            onNodeWithText("Подключить").assertDoesNotExist()
+            onNodeWithText("Отключить").assertDoesNotExist()
             assertEquals(slot.id, state.preferredWarpProfileId)
-            click("Подключить")
-            awaitState { state.warpProfileError == null }
-            settle()
-            onNodeWithText(rejected).assertDoesNotExist()
-            onNodeWithText("Подключить").assertIsEnabled()
-            assertEquals(slot.id, state.preferredWarpProfileId)
-            assertNull(state.warpFirstConnectCancellation.get())
-            assertNull(state.warpRegistrationJob)
         }
     }
 

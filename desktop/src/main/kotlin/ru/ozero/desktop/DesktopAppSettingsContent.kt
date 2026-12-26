@@ -7,7 +7,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import javax.swing.SwingUtilities
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -26,7 +25,6 @@ import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DesktopAboutScreen
 import ru.ozero.desktop.settings.DesktopAutoModeSettingsScreen
 import ru.ozero.desktop.settings.DesktopEngineOption
-import ru.ozero.desktop.settings.startGfVpnPacks
 import ru.ozero.desktop.settings.DesktopGfVpnActions
 import ru.ozero.desktop.settings.DesktopGfVpnCatalogState
 import ru.ozero.desktop.settings.DesktopGfVpnScreenFeedback
@@ -56,11 +54,16 @@ import ru.ozero.desktop.settings.WarpProfileSettingsScreen
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 @Composable
-internal fun DesktopAppState.AppSettings(modifier: Modifier) {
+internal fun DesktopAppState.AppSettings(
+    modifier: Modifier,
+    singboxAdvanced: Boolean = false,
+    gfVpnAdvanced: Boolean = false,
+    onGfVpnAdvancedChanged: (Boolean) -> Unit = {},
+) {
     if (settingsDestination == null) {
         AppSettingsOverview(modifier)
     } else if (settingsDestination == SettingsDestination.Singbox) {
-        AppSettingsSingbox(modifier)
+        AppSettingsSingbox(modifier, singboxAdvanced)
     } else if (settingsDestination == SettingsDestination.Dns) {
         DesktopDnsSettingsScreen(
             modifier = modifier,
@@ -78,7 +81,7 @@ internal fun DesktopAppState.AppSettings(modifier: Modifier) {
     } else if (settingsDestination == SettingsDestination.Opera) {
         AppSettingsOpera(modifier)
     } else if (settingsDestination == SettingsDestination.GfVpn) {
-        AppSettingsGfVpn(modifier)
+        AppSettingsGfVpn(modifier, gfVpnAdvanced, onGfVpnAdvancedChanged)
     } else if (settingsDestination == SettingsDestination.Logs) {
         AppSettingsLogs(modifier)
     } else if (settingsDestination == SettingsDestination.TrafficStats) {
@@ -212,16 +215,16 @@ internal fun singboxTunStatusKey(owner: String?, access: DesktopHomeAccess): Str
     if (owner != SINGBOX_ENGINE_ID && owner != "byedpi-singbox") return null
     return when (access) {
         DesktopHomeAccess.Confirmed -> "main_status_connected"
-        DesktopHomeAccess.Checking -> "desktop_status_checking"
-        DesktopHomeAccess.Recovering -> "desktop_status_network_recheck"
-        DesktopHomeAccess.Unconfirmed, DesktopHomeAccess.RecoveryExhausted -> "desktop_status_unconfirmed"
+        DesktopHomeAccess.Checking -> "main_status_connecting"
+        DesktopHomeAccess.Recovering -> "main_status_connecting"
+        DesktopHomeAccess.Unconfirmed, DesktopHomeAccess.RecoveryExhausted -> null
         DesktopHomeAccess.Failed -> "main_status_failed"
         else -> null
     }
 }
 
 @Composable
-private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier) {
+private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier, advanced: Boolean) {
     var savedPreview by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
     val hasSubscriptionSelection = hasSelectedSingboxSubscription
     LaunchedEffect(
@@ -242,6 +245,9 @@ private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier) {
     val autoPlan = if (singboxAutomaticSelected) singboxAutomaticPlan else null
     SingboxProfileSettingsScreen(
         modifier = modifier,
+        advanced = advanced,
+        dnsPresetId = userPreferences.dnsPresetId,
+        onDnsPresetSelected = desktopDnsSettings.onPresetSelected,
         scrollState = singboxSettingsScrollState,
         profile = profile ?: savedPreview,
         profileId = profileId ?: savedPreview?.desktopSelectionId(),
@@ -343,7 +349,6 @@ private fun DesktopAppState.AppSettingsFptn(modifier: Modifier) {
         operationPending = fptnSnapshot.operationPending,
         failure = fptnServerPreferenceError ?: proxyConnectionSnapshot.errorMessage.takeIf { shared }
             ?: fptnSnapshot.errorMessage,
-        onImport = importFptnToken,
         tokenActions = FptnTokenActions(
             importError = fptnImportError,
             save = { saveFptnTokenText(it) },
@@ -356,11 +361,6 @@ private fun DesktopAppState.AppSettingsFptn(modifier: Modifier) {
             selectAuto = { selectAutomaticFptnServer() },
         ),
         onSelectServer = selectFptnServer,
-        onConnect = connectFptn,
-        onDisconnect = {
-            cancelHomeSwitch()
-            disconnectFptn()
-        },
     )
 }
 
@@ -478,32 +478,6 @@ internal fun DesktopAppState.AppSettingsWarp(modifier: Modifier, transportContro
             onGenerateFromCyberportal = generateWarpProfileFromCyberportal,
             onCancelGenerate = cancelWarpProfileGeneration,
             onImport = importWarpProfile,
-            onConnect = {
-                val attempt = startDesktopEngine(DesktopEngineOption.WARP.name)
-                attempt.whenComplete { result, failure ->
-                    SwingUtilities.invokeLater {
-                        warpConnectionSnapshot = warpConnection.snapshot()
-                        warpProfileError = engineStartError(
-                            result,
-                            failure,
-                            fallback = "Не удалось подключить WARP.",
-                            exceptionFallback = "Не удалось безопасно подключить WARP.",
-                            rejected = "Другое переключение уже выполняется.",
-                        )
-                    }
-                }
-            },
-            onDisconnect = {
-                cancelHomeSwitch()
-                cancelDesktopIpMetadataLookup()
-                if (policyRuntime.disconnectIfOwnedBy("warp") == null) {
-                    if (policyRuntime.snapshot().sharedPolicyOwns("warp")) {
-                        warpProfileError = SHARED_POLICY_ENGINE_MESSAGE
-                    } else {
-                        warpConnection.disconnect()
-                    }
-                }
-            },
             onCreateCopy = createWarpProfileCopy,
             onSelect = selectManualWarpProfile,
             onEdit = editWarpProfile,
@@ -595,11 +569,17 @@ internal fun DesktopAppState.AppSettingsMasque(modifier: Modifier) {
 }
 
 @Composable
-internal fun DesktopAppState.AppSettingsGfVpn(modifier: Modifier) {
+internal fun DesktopAppState.AppSettingsGfVpn(
+    modifier: Modifier,
+    advanced: Boolean = false,
+    onAdvancedChanged: (Boolean) -> Unit = {},
+) {
     DesktopGfVpnSettingsScreen(
         modifier = modifier,
         scrollState = gfVpnSettingsScrollState,
         showTitle = false,
+        advanced = advanced,
+        onAdvancedChanged = onAdvancedChanged,
         settings = gfVpnSettings,
         nodes = gfVpnNodes,
         latencies = gfVpnLatencies,
@@ -626,35 +606,8 @@ internal fun DesktopAppState.AppSettingsGfVpn(modifier: Modifier) {
             onSelect = selectGfVpnNode,
             onAutoEnabled = setGfVpnAutoEnabled,
             onLoadCyberportalPacks = loadGfVpnCyberportalPacks,
-            onQuickStart = if (loadedGfVpnSettings.isSuccess) {
-                { chosen ->
-                    startGfVpnPacks(
-                        current = gfVpnSettings,
-                        published = gfVpnPublicPacks,
-                        chosen = chosen,
-                        save = { next ->
-                            saveGfVpnSettings(next)
-                            gfVpnSettings == next && gfVpnError == null
-                        },
-                        connect = connectGfVpn,
-                    )
-                }
-            } else {
-                null
-            },
-            onConnect = connectGfVpn,
             onOpenSplitTunnel = { navigationState.openSettingsTab(DesktopTab.SplitTunnel) },
-            onDisconnect = {
-                val owner = gfVpnStartOwner
-                if (owner != null) {
-                    gfVpnStartCancelling = true
-                    cancelGfVpnStart(owner)
-                } else {
-                    cancelHomeSwitch()
-                    cancelDesktopIpMetadataLookup()
-                    policyRuntime.disconnectIfOwnedBy(GFVPN_ENGINE_ID)
-                }
-            },
+
         ),
     )
 }

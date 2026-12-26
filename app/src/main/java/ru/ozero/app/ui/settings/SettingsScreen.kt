@@ -181,6 +181,7 @@ private fun ContentBody(
         item {
             ConnectionSection(
                 manualEngine = model.manualEngine,
+                warpTransport = model.warpTransport,
                 trafficMode = model.trafficMode,
                 onManualEngineSelect = onManualEngineSelect,
                 onTrafficModeSelect = onTrafficModeSelect,
@@ -339,6 +340,7 @@ private fun LogsSection(onOpenLogs: () -> Unit) {
 @Composable
 private fun ConnectionSection(
     manualEngine: EngineId?,
+    warpTransport: EngineId,
     trafficMode: TrafficMode,
     onManualEngineSelect: (EngineId?) -> Unit,
     onTrafficModeSelect: (TrafficMode) -> Unit,
@@ -380,7 +382,7 @@ private fun ConnectionSection(
             selected = visibleTransportEngine(manualEngine) == engine,
             label = engine.displayName,
             tag = SettingsTestTags.MANUAL_ENGINE_PREFIX + engine.name,
-            onClick = { onManualEngineSelect(selectedTransportEngine(engine, manualEngine)) },
+            onClick = { onManualEngineSelect(selectedTransportEngine(engine, warpTransport)) },
         )
     }
     NavRow(

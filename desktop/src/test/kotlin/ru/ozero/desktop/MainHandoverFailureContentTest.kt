@@ -22,7 +22,7 @@ import ru.ozero.desktop.vpn.core.DesktopVpnHandoverManager
 internal class MainHandoverFailureContentTest : MainAppContentFixture() {
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
-    fun `an interrupted cleanup reports the failure on both the retry dialog and WARP settings`(named: Boolean) {
+    fun `an interrupted cleanup reports the failure on the retry dialog`(named: Boolean) {
         val slot = localWarpSlot("Selected")
         val message = if (named) "Previous session interrupted" else null
         val prompt = DesktopRouteConflictPrompt(
@@ -52,9 +52,6 @@ internal class MainHandoverFailureContentTest : MainAppContentFixture() {
                 onNodeWithText("Отключить и продолжить").assertIsEnabled()
                 click("Оставить как есть")
                 assertNull(state.handoverPrompt)
-                click("Подключить")
-                settle()
-                assertEquals(message ?: "Не удалось безопасно подключить WARP.", state.warpProfileError)
                 assertEquals(slot.id, state.preferredWarpProfileId)
                 assertNull(state.warpFirstConnectCancellation.get())
                 assertNull(state.policyRuntime.currentPolicySession)

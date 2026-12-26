@@ -1,5 +1,7 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
@@ -17,17 +19,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DefaultWindowExceptionHandlerFactory
 import androidx.compose.ui.window.LocalWindowExceptionHandlerFactory
 import androidx.compose.ui.window.Window
-import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.window.WindowExceptionHandlerFactory
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import java.util.concurrent.Executors
 import javax.swing.JOptionPane
+import javax.swing.SwingUtilities
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
@@ -46,8 +50,6 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
-import ru.ozero.desktop.settings.checkSavedRegistrationAtLaunch
-import ru.ozero.desktop.settings.recoverPendingXdgDisable
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopPaths
@@ -55,9 +57,13 @@ import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopRuleSetAutoUpdate
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
+import ru.ozero.desktop.settings.checkSavedRegistrationAtLaunch
+import ru.ozero.desktop.settings.recoverPendingXdgDisable
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
+import ru.ozero.desktop.vpn.linux.LinuxAuthPrompt
+import ru.ozero.desktop.vpn.linux.LinuxAuthPromptBridge
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
 
 fun main(args: Array<String>) {
@@ -383,20 +389,44 @@ internal fun runDesktopApplication(
             }
             val exit by rememberUpdatedState(shutdown::requestShutdown)
             val host = remember(window) { DesktopTrayHost(window) { exit() } }
-            CompositionLocalProvider(LocalDesktopTray provides host) {
-                OzeroDesktopApp(
-                    connection,
-                    warpConnection,
-                    byeDpiRuntime,
-                    fptnConnection,
-                    trafficStatsStore,
-                    autoConnectCoordinator,
-                    urNetworkConnection,
-                    policyRuntime,
-                    routingPolicyStore,
-                    desktopLogStore,
-                )
-                DesktopShutdownDialog(shutdownState.value, shutdown::requestShutdown, shutdown::leaveWithLeaseWarning)
+            val authRequest = remember { mutableStateOf<LinuxAuthPrompt?>(null) }
+            DisposableEffect(host) {
+                var active = true
+                val listener: (LinuxAuthPrompt?) -> Unit = { request ->
+                    SwingUtilities.invokeLater {
+                        if (active) {
+                            authRequest.value = request
+                            if (request != null) host.show()
+                        }
+                    }
+                }
+                LinuxAuthPromptBridge.prompt = listener
+                onDispose {
+                    active = false
+                    if (LinuxAuthPromptBridge.prompt === listener) LinuxAuthPromptBridge.prompt = null
+                    authRequest.value?.cancel()
+                    authRequest.value = null
+                }
+            }
+            CompositionLocalProvider(
+                LocalDesktopTray provides host,
+                LocalLinuxAuthPrompt provides authRequest.value,
+            ) {
+                Box(Modifier.fillMaxSize()) {
+                    OzeroDesktopApp(
+                        connection,
+                        warpConnection,
+                        byeDpiRuntime,
+                        fptnConnection,
+                        trafficStatsStore,
+                        autoConnectCoordinator,
+                        urNetworkConnection,
+                        policyRuntime,
+                        routingPolicyStore,
+                        desktopLogStore,
+                    )
+                    DesktopShutdownDialog(shutdownState.value, shutdown::requestShutdown, shutdown::leaveWithLeaseWarning)
+                }
             }
         }
     }

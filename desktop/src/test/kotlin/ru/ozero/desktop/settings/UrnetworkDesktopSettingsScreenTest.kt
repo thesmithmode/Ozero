@@ -76,6 +76,9 @@ class UrnetworkDesktopSettingsScreenTest {
             onNodeWithText("Ошибка. Подробности смотрите в журнале.").assertIsDisplayed()
             onAllNodesWithText("engine failure detail").assertCountEquals(0)
 
+            onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasTestTag("urnetwork_check_ip"))
+            onNodeWithTag("urnetwork_check_ip").assertIsNotEnabled()
+            onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasTestTag("urnetwork_review_terms"))
             onNodeWithTag("urnetwork_review_terms").performSemanticsAction(SemanticsActions.OnClick)
             onNodeWithText("Условия URnetwork").assertIsDisplayed()
             onNodeWithTag("urnetwork_accept_terms").performSemanticsAction(SemanticsActions.OnClick)
@@ -181,10 +184,7 @@ class UrnetworkDesktopSettingsScreenTest {
         }
 
         onNodeWithText("URnetwork").assertDoesNotExist()
-        onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasTestTag("urnetwork_runtime_card"))
-        onNodeWithText("Встроенный runtime доступен на Windows и Linux x64.").assertExists()
-        onNodeWithText("Сеанс: подключён, сквозной трафик не подтверждён")
-            .assertExists()
+        onNodeWithTag("urnetwork_runtime_card").assertDoesNotExist()
         val limitation = "Неоплаченный трафик по данным сервиса, не локальный трафик ПК. " +
             "Предоставление трафика и история пока недоступны."
         onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasText(limitation))

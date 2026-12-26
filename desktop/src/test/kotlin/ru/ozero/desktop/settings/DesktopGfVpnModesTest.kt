@@ -13,10 +13,10 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import java.io.ByteArrayInputStream
@@ -107,10 +107,11 @@ class DesktopGfVpnModesTest {
                 )
             }
         }
-        gfVpnText("Выбрать сервер Cyberportal").assertIsEnabled().performClick()
+        onNodeWithContentDescription("Дополнительные настройки gfVPN").performClick()
+        gfVpnNodeTag("gfvpn-load-cyberportal-catalog").assertIsEnabled().performClick()
         onNodeWithTag("gfvpn-cyberportal-consent-cancel").performClick()
         assertTrue(events.isEmpty())
-        gfVpnText("Выбрать сервер Cyberportal").performClick()
+        gfVpnNodeTag("gfvpn-load-cyberportal-catalog").performClick()
         onNodeWithTag("gfvpn-cyberportal-consent-confirm").performClick()
         onNodeWithText("Быстрый старт сохранит подписки", substring = true).assertExists()
         assertEquals(listOf("browse"), events)
@@ -120,7 +121,7 @@ class DesktopGfVpnModesTest {
         assertEquals(3, current.subscriptionUrls.distinct().size)
         assertTrue(current.subscriptionUrls.all { url -> packs.any { it.url == url } })
         assertEquals("performance", current.selection)
-        gfVpnText("Подключить gfVPN").assertIsEnabled()
+        onNodeWithText("Подключить gfVPN").assertDoesNotExist()
     }
 
     @OptIn(ExperimentalTestApi::class)
@@ -144,8 +145,9 @@ class DesktopGfVpnModesTest {
                 )
             }
         }
-        gfVpnText("Выбрать сервер Cyberportal").assertIsNotEnabled()
-        gfVpnText("Показать пакеты Cyberportal").assertIsEnabled().performClick()
+        onNodeWithContentDescription("Дополнительные настройки gfVPN").performClick()
+        onNodeWithText("Подключить gfVPN").assertDoesNotExist()
+        gfVpnNodeTag("gfvpn-load-cyberportal-catalog").assertIsEnabled().performClick()
         onNodeWithTag("gfvpn-cyberportal-consent-confirm").performClick()
         assertEquals(1, catalogueRequests)
         assertEquals(0, starts)
@@ -165,7 +167,7 @@ class DesktopGfVpnModesTest {
                         autoEnabled = false,
                         state = ru.ozero.desktop.vpn.core.DesktopVpnController.State.STOPPED,
                         actions = DesktopGfVpnActions(onLoadCyberportalPacks = {}, onQuickStart = {}),
-                        showTitle = false,
+                        showTitle = true,
                     )
                 }
             }
@@ -176,9 +178,9 @@ class DesktopGfVpnModesTest {
             val card = onNodeWithTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + mode).assertIsDisplayed()
             assertTrue(card.getUnclippedBoundsInRoot().bottom <= viewport.bottom, mode)
         }
-        onNodeWithTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("connection")
-        onNodeWithText("Выбрать сервер Cyberportal").assertIsDisplayed()
-        onNodeWithText(DesktopStrings.get("gfvpn_trust_warning", "ru")).assertIsDisplayed()
+        onNodeWithContentDescription("Дополнительные настройки gfVPN").performClick()
+        onNodeWithText("Подключить gfVPN").assertDoesNotExist()
+        gfVpnText(DesktopStrings.get("gfvpn_trust_warning", "ru")).assertIsDisplayed()
     }
 
     @OptIn(ExperimentalTestApi::class)

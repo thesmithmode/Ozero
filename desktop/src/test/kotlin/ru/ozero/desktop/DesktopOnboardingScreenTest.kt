@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import ru.ozero.app.ui.onboarding.OnboardingPage
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopStrings
@@ -34,6 +35,14 @@ import ru.ozero.desktop.settings.DesktopUserPreferences
 class DesktopOnboardingScreenTest {
     @TempDir
     lateinit var home: Path
+
+    @Test
+    fun `onboarding follows the shared four page order`() {
+        assertEquals(
+            listOf(OnboardingPage.Language, OnboardingPage.Intro, OnboardingPage.Backup, OnboardingPage.Permissions),
+            OnboardingPage.entries.toList(),
+        )
+    }
 
     @Test
     fun `intro keeps its disclosure and actions visible when the window narrows`() = runComposeUiTest {

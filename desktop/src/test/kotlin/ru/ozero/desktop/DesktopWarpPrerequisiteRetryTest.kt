@@ -15,7 +15,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
-import ru.ozero.desktop.settings.DESKTOP_WARP_RUNTIME_TITLE
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
@@ -69,7 +68,7 @@ internal class DesktopWarpPrerequisiteRetryTest : OzeroDesktopAppNavigationTestF
                     release.countDown()
                     waitUntil(timeoutMillis = 10_000) {
                         mainClock.advanceTimeByFrame()
-                        onAllNodesWithText(DESKTOP_WARP_RUNTIME_TITLE).fetchSemanticsNodes().isNotEmpty()
+                        onAllNodesWithText("Проверяем доступность службы WARP…").fetchSemanticsNodes().isEmpty()
                     }
                     back()
                     back()

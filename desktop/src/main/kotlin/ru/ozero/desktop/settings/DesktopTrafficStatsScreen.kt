@@ -1,27 +1,21 @@
 package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -29,8 +23,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -44,20 +36,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import ru.ozero.app.ui.stats.StatsChartData
+import ru.ozero.app.ui.stats.StatsChartLegend
+import ru.ozero.app.ui.stats.StatsEngineFilterRow
 import ru.ozero.app.ui.stats.StatsPeriods
 import ru.ozero.app.ui.stats.StatsSummary
+import ru.ozero.app.ui.stats.StatsTrafficChart
+import ru.ozero.app.ui.stats.TrafficStatsList
 import ru.ozero.desktop.LocalDesktopSessionStatus
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.desktopSurfaceTextButtonColors
@@ -97,10 +87,9 @@ internal fun DesktopTrafficStatsScreen(
     }
 
     val chartHeight = if (LocalDensity.current.fontScale > 1f) 216.dp else 180.dp
-    LazyColumn(
+    TrafficStatsList(
         state = listState,
         modifier = modifier.fillMaxSize().padding(horizontal = 16.dp).testTag(DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (liveWarpSnapshot.state in setOf(
                 DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
@@ -143,13 +132,15 @@ internal fun DesktopTrafficStatsScreen(
         }
         if (stats.availableEngines.size > 1) {
             item {
-                EngineFilterRow(
+                StatsEngineFilterRow(
                     engines = stats.availableEngines,
                     selected = engineFilter,
                     onToggle = { engine ->
                         engineFilter = toggleEngineFilter(engineFilter, engine)
                     },
                     onClear = { engineFilter = emptySet() },
+                    clearLabel = desktopString("stats_history_filter_clear"),
+                    colorForEngine = ::engineColor,
                 )
             }
         }
@@ -165,9 +156,13 @@ internal fun DesktopTrafficStatsScreen(
                 )
             }
             item {
-                ChartLegend(
+                StatsChartLegend(
                     engineIds = stats.chartLines.keys.filter { it != DesktopTrafficStatsModel.ALL_ENGINES },
                     showAll = stats.chartLines.size > 2,
+                    allLabel = desktopString("stats_traffic_all_engines"),
+                    allColor = OzeroDesktopPalette.Text,
+                    textColor = OzeroDesktopPalette.Text2,
+                    colorForEngine = ::engineColor,
                 )
             }
         }
@@ -209,35 +204,6 @@ private fun TimeframeRow(current: DesktopTrafficTimeframe, onSelect: (DesktopTra
     }
 }
 
-@Composable
-private fun EngineFilterRow(
-    engines: List<String>,
-    selected: Set<String>,
-    onToggle: (String) -> Unit,
-    onClear: () -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        engines.forEach { engine ->
-            val color = engineColor(engine)
-            FilterChip(
-                selected = engine in selected,
-                onClick = { onToggle(engine) },
-                label = { Text(engine) },
-                leadingIcon = { Surface(Modifier.size(8.dp), CircleShape, color, content = {}) },
-                colors = FilterChipDefaults.filterChipColors(),
-            )
-        }
-        if (selected.isNotEmpty()) {
-            TextButton(onClick = onClear, colors = desktopSurfaceTextButtonColors()) {
-                Text(desktopString("stats_history_filter_clear"))
-            }
-        }
-    }
-}
 
 @Composable
 private fun AdaptiveTrafficRow(
@@ -291,82 +257,24 @@ private fun TrafficLineChart(
     timeframe: DesktopTrafficTimeframe,
     modifier: Modifier = Modifier,
 ) {
-    val allColor = OzeroDesktopPalette.Text
-    val chartGridColor = OzeroDesktopPalette.Text3
-    val chartColorByEngine = stats.chartLines.keys.associateWith { engine -> engineColor(engine) }
-    val dataMax = stats.chartLines.values.flatten().maxOrNull()?.toDouble() ?: 0.0
-    val niceMax = niceMaximum(dataMax)
+    val niceMax = niceMaximum(stats.chartLines.values.flatten().maxOrNull()?.toDouble() ?: 0.0)
     val largeText = LocalDensity.current.fontScale > 1f
-    val axisWidth = if (largeText) 56.dp else 44.dp
     val axes = if (largeText) 3 else 5
-    val axisLabels = (axes downTo 0).map { formatTrafficBytes((niceMax * it / axes).toLong()) }
-    val labels = visibleChartLabels(chartLabels(stats.chartBuckets, timeframe), largeText)
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-        Column(modifier = modifier.padding(8.dp)) {
-            Row(modifier = Modifier.weight(1f)) {
-                Column(
-                    modifier = Modifier.width(axisWidth).fillMaxHeight(),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                    horizontalAlignment = Alignment.End,
-                ) {
-                    axisLabels.forEach { label ->
-                        Text(label, fontSize = 8.sp, lineHeight = 9.sp, color = OzeroDesktopPalette.Text3)
-                    }
-                }
-                Spacer(Modifier.width(4.dp))
-                Canvas(Modifier.weight(1f).fillMaxHeight()) {
-                    val width = size.width
-                    val height = size.height
-                    val linePx = 1.dp.toPx()
-                    for (i in 1 until axes) {
-                        val y = height * i / axes.toFloat()
-                        drawLine(chartGridColor.copy(alpha = 0.2f), Offset(0f, y), Offset(width, y), linePx)
-                    }
-                    drawRect(chartGridColor.copy(alpha = 0.3f), style = Stroke(width = linePx))
-                    if (stats.chartBuckets.size < 2 || niceMax <= 0.0) return@Canvas
-                    val step = width / (stats.chartBuckets.size - 1)
-                    stats.chartLines.forEach { (engine, values) ->
-                        val path = Path()
-                        values.forEachIndexed { index, value ->
-                            val x = index * step
-                            val y = height - ((value.toDouble() / niceMax).coerceIn(0.0, 1.0) * height).toFloat()
-                            if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                        }
-                        drawPath(
-                            path,
-                            if (engine == DesktopTrafficStatsModel.ALL_ENGINES) {
-                                allColor
-                            } else {
-                                chartColorByEngine.getValue(engine)
-                            },
-                            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Butt, join = StrokeJoin.Miter),
-                        )
-                    }
-                }
-            }
-            ChartTimeLabels(labels, axisWidth)
-        }
-    }
-}
-
-@Composable
-private fun ChartLegend(engineIds: List<String>, showAll: Boolean) {
-    Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (showAll) LegendItem(OzeroDesktopPalette.Text, desktopString("stats_traffic_all_engines"))
-        engineIds.forEach { LegendItem(engineColor(it), it) }
-    }
-}
-
-@Composable
-private fun LegendItem(color: Color, label: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Surface(Modifier.size(8.dp), CircleShape, color, content = {})
-        Text(label, style = MaterialTheme.typography.labelSmall, color = OzeroDesktopPalette.Text2)
-    }
+    StatsTrafficChart(
+        data = StatsChartData(
+            bucketCount = stats.chartBuckets.size,
+            lines = stats.chartLines,
+            maximum = niceMax.toFloat(),
+            axisSteps = axes,
+            axisLabels = (axes downTo 0).map { formatTrafficBytes((niceMax * it / axes).toLong()) },
+            bucketLabels = visibleChartLabels(chartLabels(stats.chartBuckets, timeframe), largeText),
+            colors = stats.chartLines.keys.associateWith { engine ->
+                if (engine == DesktopTrafficStatsModel.ALL_ENGINES) OzeroDesktopPalette.Text else engineColor(engine)
+            },
+            axisColor = OzeroDesktopPalette.Text3,
+        ),
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -620,18 +528,6 @@ private fun LazyListScope.trafficCoverageNotes(stats: DesktopTrafficStats) {
             TrafficInfoCard(
                 desktopString("desktop_stats_partial_measured", stats.measuredSessionCount, stats.sessionCount),
             )
-        }
-    }
-}
-
-@Composable
-private fun ChartTimeLabels(labels: List<String>, axisWidth: Dp) {
-    if (labels.isNotEmpty()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = axisWidth + 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            labels.forEach { label -> Text(label, fontSize = 8.sp, color = OzeroDesktopPalette.Text3) }
         }
     }
 }

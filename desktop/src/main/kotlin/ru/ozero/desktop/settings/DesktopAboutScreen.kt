@@ -1,5 +1,6 @@
 package ru.ozero.desktop.settings
 
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -9,12 +10,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import ru.ozero.app.ui.about.AboutContent
-import ru.ozero.app.ui.about.TELEGRAM_URL
-import ru.ozero.desktop.OzeroDesktopPalette
-import ru.ozero.desktop.LocalWindowsNetworkServiceHelp
 import java.awt.Desktop
 import java.net.URI
+import ru.ozero.app.ui.about.AboutContent
+import ru.ozero.app.ui.about.TELEGRAM_URL
+import ru.ozero.desktop.LocalWindowsNetworkServiceHelp
+import ru.ozero.desktop.OZERO_RELEASES_URL
+import ru.ozero.desktop.OzeroDesktopPalette
 
 @Composable
 internal fun DesktopAboutScreen(
@@ -26,6 +28,7 @@ internal fun DesktopAboutScreen(
 ) {
     var expanded by remember { mutableStateOf(false) }
     var linkOpenFailed by remember { mutableStateOf(false) }
+    var releasesOpenFailed by remember { mutableStateOf(false) }
     AboutContent(
         version = desktopString("about_version", appVersionName),
         channel = desktopString("about_telegram_channel"),
@@ -50,7 +53,18 @@ internal fun DesktopAboutScreen(
                 color = OzeroDesktopPalette.Text2,
             )
         }
-        if (expanded) DesktopBuildDetails()
+        if (expanded) {
+            DesktopBuildDetails()
+            TextButton(
+                enabled = canOpenLinks,
+                onClick = { releasesOpenFailed = runCatching { openLink(URI(OZERO_RELEASES_URL)) }.isFailure },
+            ) { Text(OZERO_RELEASES_URL) }
+            if (releasesOpenFailed) {
+                SelectionContainer {
+                    Text(OZERO_RELEASES_URL, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
         if (!canOpenLinks) {
             Text(
                 text = "Система не позволяет открывать ссылки из Ozero.",
@@ -66,8 +80,6 @@ private fun DesktopBuildDetails() {
     val osName = System.getProperty("os.name", "Unknown")
     val architecture = System.getProperty("os.arch", "Unknown")
     val javaVersion = Runtime.version().toString()
-    Text("Ozero VPN", style = MaterialTheme.typography.titleMedium)
-    Text("Desktop-клиент для Windows и Linux.", style = MaterialTheme.typography.bodyMedium)
     Text(
         text = "Система: $osName ($architecture)",
         style = MaterialTheme.typography.bodySmall,
@@ -75,13 +87,6 @@ private fun DesktopBuildDetails() {
     )
     Text(
         text = "Java runtime: $javaVersion",
-        style = MaterialTheme.typography.bodySmall,
-        color = OzeroDesktopPalette.Text2,
-    )
-    Text(
-        text = "Новые версии нужно проверять и устанавливать вручную. " +
-            "Приложение не проверяет и не устанавливает обновления автоматически; " +
-            "установщик для ПК может отсутствовать в последнем релизе.",
         style = MaterialTheme.typography.bodySmall,
         color = OzeroDesktopPalette.Text2,
     )

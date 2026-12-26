@@ -2,6 +2,7 @@ package ru.ozero.app.ui.settings.engines
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -105,4 +106,36 @@ internal fun WarpEmptyActions(
         Text(importFile)
     }
     extraAction?.invoke()
+}
+
+@Composable
+internal fun WarpActionRow(
+    generate: String,
+    importFile: String,
+    cooldown: String?,
+    onGenerate: () -> Unit,
+    onImport: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        if (cooldown != null) {
+            Text(
+                text = cooldown,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Button(onClick = onGenerate, modifier = Modifier.weight(1f).testTag("warp_generate_button")) {
+                Text(generate)
+            }
+            OutlinedButton(onClick = onImport, modifier = Modifier.weight(1f).testTag("warp_import_button")) {
+                Text(importFile)
+            }
+        }
+    }
 }

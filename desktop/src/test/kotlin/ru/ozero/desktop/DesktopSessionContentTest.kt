@@ -5,13 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -52,9 +47,9 @@ class DesktopSessionContentTest {
             onNodeWithText("Подключено").assertDoesNotExist()
             runOnIdle { access = DesktopHomeAccess.Unconfirmed }
             onNodeWithText("Доступ в интернет не подтверждён").assertIsDisplayed()
-            onNodeWithText("Отключить ByeDPI").performScrollTo().assertIsEnabled().performClick()
+            onNodeWithText("Отключить ByeDPI").assertDoesNotExist()
             runOnIdle {
-                assertEquals(1, stops)
+                assertEquals(0, stops)
                 access = DesktopHomeAccess.Confirmed
             }
             onNodeWithText("Интернет проверен при запуске").assertIsDisplayed()
@@ -76,18 +71,14 @@ class DesktopSessionContentTest {
                 }
             }
         }
-        onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasTestTag("urnetwork_runtime_card"))
-        onNodeWithText("Сеанс: Проверка подключения…").assertIsDisplayed()
+        onNodeWithTag("urnetwork_runtime_card").assertDoesNotExist()
         runOnIdle {
             state = UrnetworkDesktopConnection.State.VERIFIED
             access = DesktopHomeAccess.Unconfirmed
         }
-        onNodeWithText("Сеанс: Доступ в интернет не подтверждён").assertIsDisplayed()
+        onNodeWithTag("urnetwork_runtime_card").assertDoesNotExist()
         onNodeWithText("сквозной трафик подтверждён", substring = true).assertDoesNotExist()
-        runOnIdle { access = DesktopHomeAccess.Confirmed }
-        onNodeWithText("Сеанс: Интернет проверен при запуске").assertIsDisplayed()
-        runOnIdle { state = UrnetworkDesktopConnection.State.STOPPED }
-        onNodeWithText("Сеанс: отключён").assertIsDisplayed()
+
     }
 
     @Test

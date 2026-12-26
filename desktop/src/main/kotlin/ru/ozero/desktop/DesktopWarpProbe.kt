@@ -57,9 +57,12 @@ internal fun rememberDesktopWarpRuntimeSupport(
     }
 }
 
+internal fun DesktopUserPreferences.effectiveManualEngineId(selected: String? = manualEngineId): String? =
+    if (selected == "WARP" || selected == "MASQUE") warpTransportId else selected
+
 internal fun DesktopUserPreferences.awaitingWarpSupport(support: DesktopWarpRuntimeSupport): Boolean =
     support.state == DesktopWarpRuntimeState.CHECKING &&
         (
-            manualEngineId?.let { it == DesktopEngineOption.WARP.name }
+            effectiveManualEngineId()?.let { it == DesktopEngineOption.WARP.name }
                 ?: (DesktopEngineOption.WARP.name in engineAutoPriority)
             )

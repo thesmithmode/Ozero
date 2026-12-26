@@ -1,5 +1,7 @@
 package ru.ozero.app.ui.settings.engines
 
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import java.util.Locale
@@ -61,4 +63,67 @@ internal fun GfVpnCountryDropdown(
         onSelect = onSelect,
         choiceModifier = choiceModifier,
     )
+}
+
+internal data class GfVpnCountrySelectionState(
+    val country: GfVpnCountryItem,
+    val label: @Composable () -> String,
+    val selected: Boolean,
+    val selection: String,
+    val enabled: Boolean,
+    val serverLabel: @Composable () -> String,
+    val anyLabel: @Composable () -> String,
+    val dropdownLimit: Int = Int.MAX_VALUE,
+)
+
+internal data class GfVpnCountrySelectionActions(
+    val onSelectCountry: (String) -> Unit,
+    val onSelectServer: (String) -> Unit,
+    val countryModifier: (String) -> Modifier = { Modifier },
+    val choiceModifier: (String) -> Modifier = { Modifier },
+)
+
+internal fun androidx.compose.foundation.lazy.LazyListScope.gfVpnCountrySelectionItems(
+    state: GfVpnCountrySelectionState,
+    actions: GfVpnCountrySelectionActions,
+) {
+    val country = state.country
+    item("country:${country.code}") {
+        GfVpnCountryCard(
+            item = country,
+            selected = state.selected,
+            enabled = state.enabled,
+            label = state.label(),
+            onSelect = actions.onSelectCountry,
+            modifier = actions.countryModifier(country.code),
+        )
+    }
+    if (!state.selected) return
+    if (country.choices.size <= state.dropdownLimit) {
+        item("country-menu:${country.code}") {
+            GfVpnCountryDropdown(
+                item = country,
+                selection = state.selection,
+                enabled = state.enabled,
+                serverLabel = state.serverLabel(),
+                anyLabel = state.anyLabel(),
+                onSelect = actions.onSelectServer,
+                choiceModifier = actions.choiceModifier,
+            )
+        }
+    } else {
+        item("country-menu:${country.code}") {
+            Text(state.serverLabel(), style = MaterialTheme.typography.titleSmall)
+        }
+        items(country.choices.size, key = { index -> "node:" + country.choices[index].first }) { index ->
+            val (key, label) = country.choices[index]
+            SettingsOptionCard(
+                label = label,
+                selected = state.selection == key,
+                enabled = state.enabled,
+                onClick = { actions.onSelectServer(key) },
+                modifier = actions.choiceModifier(key),
+            )
+        }
+    }
 }

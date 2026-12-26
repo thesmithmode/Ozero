@@ -29,6 +29,7 @@ data class SettingsModel(
     val gfVpnOptions: GfVpnOptions = GfVpnOptions.DEFAULT,
     val routingConfigJson: String? = null,
     val engineConfirmationRequired: Boolean = false,
+    val warpTransport: EngineId = if (manualEngine == EngineId.MASQUE) EngineId.MASQUE else EngineId.WARP,
 ) {
     companion object {
         val DEFAULT_SPLIT_MODE: SplitTunnelMode = SplitTunnelMode.ALL

@@ -12,6 +12,9 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -19,11 +22,12 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import java.net.URI
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.OZERO_RELEASES_URL
 import ru.ozero.desktop.OzeroDesktopTheme
-import java.net.URI
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopAboutScreenTest {
@@ -151,6 +155,26 @@ class DesktopAboutScreenTest {
     }
 
     @Test
+    fun `release link opens and reports browser failure until retry`() = runComposeUiTest {
+        val attempts = mutableListOf<URI>()
+        setContent {
+            OzeroDesktopTheme {
+                DesktopAboutScreen(canOpenLinks = true, openLink = { uri ->
+                    attempts.add(uri)
+                    if (attempts.size == 1) error("unavailable")
+                })
+            }
+        }
+        onNodeWithTag("about_version").performClick()
+        onNodeWithText("Desktop-клиент для Windows и Linux.").assertDoesNotExist()
+        onNodeWithText(OZERO_RELEASES_URL).performClick()
+        onAllNodesWithText(OZERO_RELEASES_URL).assertCountEquals(2)
+        onNode(hasText(OZERO_RELEASES_URL) and hasClickAction()).assertIsEnabled().performClick()
+        onAllNodesWithText(OZERO_RELEASES_URL).assertCountEquals(1)
+        assertEquals(List(2) { URI(OZERO_RELEASES_URL) }, attempts)
+    }
+
+    @Test
     fun `about page reports link failure and clears it after a successful retry`() = runComposeUiTest {
         val attemptedLinks = mutableListOf<URI>()
         var language by mutableStateOf("ru")
@@ -190,6 +214,6 @@ class DesktopAboutScreenTest {
         runOnIdle {
             assertEquals(List(2) { URI("https://t.me/vpn_ozero") }, attemptedLinks)
         }
-        onNodeWithText("Новые версии нужно проверять и устанавливать вручную.", substring = true).assertExists()
+        onNodeWithText("Новые версии нужно проверять и устанавливать вручную.", substring = true).assertDoesNotExist()
     }
 }

@@ -179,7 +179,7 @@ private fun SettingsEngineDestinationsSection(gfVpnSupported: Boolean, onNavigat
         ) { onNavigate(SettingsDestination.Urnetwork) },
         warp = EngineSettingsLink(
             desktopString("settings_warp_title"),
-            "AmneziaWG · MASQUE",
+            "WARP · MASQUE",
         ) { onNavigate(SettingsDestination.Warp) },
         masque = null,
         fptn = EngineSettingsLink(

@@ -86,8 +86,8 @@ class WarpMasqueNavigationComposeTest {
         every { warp.cooldownRemainingMs } returns MutableStateFlow(0L)
         every { masque.state } returns masqueState
         every { settings.uiState } returns saved
-        every { settings.onManualEngineSelect(any()) } answers {
-            saved.value = SettingsUiState.Content(SettingsModel(manualEngine = firstArg()))
+        every { settings.onWarpTransportSelect(any()) } answers {
+            saved.value = SettingsUiState.Content(SettingsModel(manualEngine = EngineId.WARP, warpTransport = firstArg()))
         }
         var open by mutableStateOf(true)
         compose.setContent {
@@ -111,7 +111,7 @@ class WarpMasqueNavigationComposeTest {
         verify(exactly = 0) { settings.onManualEngineSelect(any()) }
         compose.onNodeWithTag("warp_transport_apply").performClick()
         compose.onNodeWithTag("warp_transport_apply").assertIsNotEnabled()
-        verify(exactly = 1) { settings.onManualEngineSelect(EngineId.MASQUE) }
+        verify(exactly = 1) { settings.onWarpTransportSelect(EngineId.MASQUE) }
 
         compose.onNodeWithTag("warp_transport_awg").performClick().assertIsSelected()
         compose.onNodeWithContentDescription(app.getString(R.string.settings_back)).performClick()
@@ -120,7 +120,8 @@ class WarpMasqueNavigationComposeTest {
         compose.onNodeWithText(app.getString(R.string.masque_registered)).assertExists()
         compose.onNodeWithTag("warp_transport_apply").assertIsNotEnabled()
         compose.runOnIdle {
-            assertEquals(EngineId.MASQUE, (saved.value as SettingsUiState.Content).model.manualEngine)
+            assertEquals(EngineId.WARP, (saved.value as SettingsUiState.Content).model.manualEngine)
+            assertEquals(EngineId.MASQUE, (saved.value as SettingsUiState.Content).model.warpTransport)
             assertEquals(WarpSettingsUiState(), warpState.value)
             assertEquals(MasqueSettingsUiState(loaded = true, registered = true), masqueState.value)
         }

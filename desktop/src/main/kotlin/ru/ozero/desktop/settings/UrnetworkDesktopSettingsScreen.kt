@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
@@ -31,7 +30,9 @@ import ru.ozero.app.ui.settings.engines.UrnetworkBalanceDetails
 import ru.ozero.app.ui.settings.engines.UrnetworkBalanceFrame
 import ru.ozero.app.ui.settings.engines.UrnetworkCheckIpRow
 import ru.ozero.app.ui.settings.engines.UrnetworkConnectFirstCard
+import ru.ozero.app.ui.settings.engines.UrnetworkDisconnectedContent
 import ru.ozero.app.ui.settings.engines.UrnetworkLocationListItem
+import ru.ozero.app.ui.settings.engines.UrnetworkLocationScreen
 import ru.ozero.app.ui.settings.engines.UrnetworkLocationSearch
 import ru.ozero.app.ui.settings.engines.UrnetworkLocationTitle
 import ru.ozero.app.ui.settings.engines.UrnetworkModeLabels
@@ -85,74 +86,79 @@ internal fun UrnetworkDesktopSettingsScreen(
     val needsRuntimeAttention = !runtimeSupported ||
         connection.failure != null ||
         connection.state == UrnetworkDesktopConnection.State.FAILED
-    LazyColumn(
-        modifier = modifier.fillMaxWidth().testTag("urnetwork_desktop_settings"),
-        state = listState,
-        contentPadding = PaddingValues(16.dp),
-    ) {
-        if (!termsAccepted) {
-            item("terms") {
-                Box(Modifier.padding(bottom = 12.dp).testTag("urnetwork_terms_card")) {
-                    UrnetworkTermsCard(false) { showTerms = true }
-                }
-            }
-        }
-        if (needsRuntimeAttention) {
-            item("runtime") {
-                Box(Modifier.padding(bottom = 12.dp).testTag("urnetwork_runtime_card")) {
-                    UrnetworkRuntimeCard(connection, runtimeSupported)
-                }
-            }
-        }
-        item("balance") {
-            Box(Modifier.padding(bottom = 12.dp)) { UrnetworkDesktopBalanceCard(visibleServices, locationAvailable) }
-        }
-        if (!locationAvailable) {
-            item("connect-first") {
-                Box(Modifier.padding(bottom = 12.dp)) {
-                    UrnetworkConnectFirstCard(desktopString("urnetwork_location_connect_first"))
-                }
-            }
-        }
-        item("settings") {
-            UrnetworkSettingsCard(
-                traffic = { UrnetworkSharedTrafficSection(visibleServices, locationAvailable) },
-                mode = {
-                    UrnetworkPerformanceControls(
-                        performance = performance ?: UrnetworkDesktopPerformanceSettings(),
-                        enabled = canChoose,
-                        onChange = onPerformanceChange,
-                    )
-                },
-                checkIp = { UrnetworkCheckIpSection(enabled = termsAccepted && runtimeSupported) },
-            )
-        }
-        item("location") {
-            UrnetworkLocationHeader(
-                selectedLocation, visibleServices, locationAvailable, canChoose,
-                locationQuery, onLocationQueryChange, locationSaveError == "auto", choose,
-            )
-        }
-        if (visibleServices?.locationLoad == UrnetworkServiceLoad.READY) {
-            items(visibleServices.locations, key = { it.location.id }) { item ->
-                UrnetworkLocationRow(item, selectedLocation, canChoose, locationSaveError == item.location.id, choose)
-            }
-        }
-        if (!needsRuntimeAttention) {
-            item("runtime") {
-                Box(Modifier.padding(top = 12.dp).testTag("urnetwork_runtime_card")) {
-                    UrnetworkRuntimeCard(connection, runtimeSupported)
-                }
-            }
-        }
-        if (termsAccepted) {
-            item("terms") {
-                Box(Modifier.padding(top = 12.dp).testTag("urnetwork_terms_card")) {
-                    UrnetworkTermsCard(true) { showTerms = true }
-                }
-            }
-        }
+    val settingsContent: @Composable () -> Unit = {
+        UrnetworkSettingsCard(
+            traffic = { UrnetworkSharedTrafficSection(visibleServices, locationAvailable) },
+            mode = {
+                UrnetworkPerformanceControls(
+                    performance = performance ?: UrnetworkDesktopPerformanceSettings(),
+                    enabled = canChoose,
+                    onChange = onPerformanceChange,
+                )
+            },
+            checkIp = { UrnetworkCheckIpSection(enabled = termsAccepted && runtimeSupported) },
+        )
     }
+    UrnetworkLocationScreen(
+        modifier = modifier.testTag("urnetwork_desktop_settings"),
+        listState = listState,
+        contentPadding = PaddingValues(16.dp),
+        before = {
+            if (!termsAccepted) {
+                item("terms") {
+                    Box(Modifier.padding(bottom = 12.dp).testTag("urnetwork_terms_card")) {
+                        UrnetworkTermsCard(false) { showTerms = true }
+                    }
+                }
+            }
+            if (needsRuntimeAttention) {
+                item("runtime") {
+                    Box(Modifier.padding(bottom = 12.dp).testTag("urnetwork_runtime_card")) {
+                        UrnetworkRuntimeCard(connection, runtimeSupported)
+                    }
+                }
+            }
+        },
+        balance = {
+            Box(Modifier.padding(bottom = 12.dp)) { UrnetworkDesktopBalanceCard(visibleServices, locationAvailable) }
+        },
+        settings = settingsContent,
+        disconnected = if (!locationAvailable) {
+            {
+                UrnetworkDisconnectedContent(
+                    balance = { UrnetworkDesktopBalanceCard(visibleServices, locationAvailable) },
+                    connectFirst = { UrnetworkConnectFirstCard(desktopString("urnetwork_location_connect_first")) },
+                    settings = settingsContent,
+                )
+            }
+        } else {
+            null
+        },
+        locations = {
+            if (locationAvailable) {
+                item("location") {
+                    UrnetworkLocationHeader(
+                        selectedLocation, visibleServices, true, canChoose,
+                        locationQuery, onLocationQueryChange, locationSaveError == "auto", choose,
+                    )
+                }
+                if (visibleServices?.locationLoad == UrnetworkServiceLoad.READY) {
+                    items(visibleServices.locations, key = { it.location.id }) { item ->
+                        UrnetworkLocationRow(item, selectedLocation, canChoose, locationSaveError == item.location.id, choose)
+                    }
+                }
+            }
+        },
+        after = {
+            if (termsAccepted) {
+                item("terms") {
+                    Box(Modifier.padding(top = 12.dp).testTag("urnetwork_terms_card")) {
+                        UrnetworkTermsCard(true) { showTerms = true }
+                    }
+                }
+            }
+        },
+    )
 
     if (showTerms) {
         UrnetworkTermsDialog(onAcceptTerms, onDismiss = { showTerms = false })

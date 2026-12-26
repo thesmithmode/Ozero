@@ -1,13 +1,11 @@
 package ru.ozero.desktop.vpn.core
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.DesktopVpnRouteOwner
 
@@ -432,24 +430,33 @@ class KaringHandoverTest {
     @Test
     fun `finish never reconnects regardless of route inspection or cleanup`() = runBlocking {
         for (windows in listOf(false, true)) {
-            for (cleanup in listOf(false, true)) {
+            repeat(2) {
                 val route = if (windows) DesktopVpnRouteOwner("Karing TUN", "Karing Tunnel") else karing
                 var finishing = false
                 val commands = mutableListOf<Boolean>()
                 val handover = KaringHandover(
                     linuxPreflight = { if (finishing) error("Unexpected inspection") else route },
                     snapshot = {
-                        if (finishing) error("Unexpected inspection")
-                        else if (commands.isEmpty()) setOf(route) else emptySet()
+                        if (finishing) {
+                            error("Unexpected inspection")
+                        } else if (commands.isEmpty()) {
+                            setOf(route)
+                        } else {
+                            emptySet()
+                        }
                     },
-                    send = { commands += it; true },
+                    send = {
+                        commands += it
+                        true
+                    },
                     windows = { windows },
                     windowsOwnerVerified = { true },
                     pause = {},
                 )
-                assertEquals(DesktopEngineStartOutcome.Started, handover.start(true, true) {
-                    DesktopEngineStartOutcome.Started
-                })
+                assertEquals(
+                    DesktopEngineStartOutcome.Started,
+                    handover.start(true, true) { DesktopEngineStartOutcome.Started },
+                )
                 finishing = true
                 assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
                 assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
@@ -457,6 +464,7 @@ class KaringHandoverTest {
             }
         }
     }
+
     @Test
     fun `changed owner on the same interface prevents reconnect`() = runBlocking {
         val commands = mutableListOf<Boolean>()
@@ -482,19 +490,22 @@ class KaringHandoverTest {
         val handover = KaringHandover(
             linuxPreflight = null,
             snapshot = { if (commands.isEmpty()) setOf(karing) else emptySet() },
-            send = { commands += it; true },
+            send = {
+                commands += it
+                true
+            },
             windows = { false },
             pause = {},
         )
-        assertEquals(DesktopEngineStartOutcome.Started, handover.start(true, true) {
-            DesktopEngineStartOutcome.Started
-        })
-        assertEquals(DesktopEngineStartOutcome.Rejected, async {
-            handover.start(true, true) { error("Unexpected startup") }
-        }.await())
+        assertEquals(
+            DesktopEngineStartOutcome.Started,
+            handover.start(true, true) { DesktopEngineStartOutcome.Started },
+        )
+        assertEquals(
+            DesktopEngineStartOutcome.Rejected,
+            async { handover.start(true, true) { error("Unexpected startup") } }.await(),
+        )
         assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
         assertEquals(listOf(false), commands)
     }
-
-
 }
