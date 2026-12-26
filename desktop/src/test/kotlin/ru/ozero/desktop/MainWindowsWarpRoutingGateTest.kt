@@ -53,7 +53,7 @@ internal class MainWindowsWarpRoutingGateTest : MainDesktopActionFixture() {
             assertTrue(
                 routingEditor.insert(
                     RoutingGroup(
-                        "example", "Example", true, RoutingGroupAction.Direct,
+                        "example", "Example", true, RoutingGroupAction.Block,
                         RoutingGroupSources(domains = listOf("example.org")),
                     ),
                 ),
