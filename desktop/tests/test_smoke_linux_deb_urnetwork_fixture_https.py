@@ -33,6 +33,14 @@ def ipv6_control(kind, source="fe80::1", destination="ff02::2", hop=255, options
 
 
 class UrnetworkFixtureHttpsTest(unittest.TestCase):
+    def test_supervisor_text_pipe_delivers_exactly_one_binary_confirmation_to_peer(self):
+        reader, writer = os.pipe()
+        with os.fdopen(reader, "rb") as peer, os.fdopen(writer, "w", encoding="utf-8") as supervisor:
+            smoke["confirm_client_verification"](supervisor)
+            self.assertTrue(supervisor.closed)
+            smoke["await_client_verification"](peer, timeout=0)
+            self.assertEqual(b"", peer.read())
+
     def test_peer_requires_explicit_client_confirmation_before_stopping_packet_pump(self):
         for message in (b"V", b"X", b"", None):
             with self.subTest(message=message):

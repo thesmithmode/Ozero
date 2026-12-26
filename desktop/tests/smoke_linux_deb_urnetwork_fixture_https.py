@@ -285,6 +285,12 @@ def wait_peer_line(relay, expected, timeout):
     require(line == expected, "Fixture peer did not reach the expected stage")
 
 
+def confirm_client_verification(stream):
+    # Popen uses text mode for both the line-oriented stdout and stdin.
+    with stream:
+        stream.write("V")
+
+
 def await_client_verification(stream, timeout=35):
     # A successful sendall only queues the final TLS records on the peer TCP
     # socket. The packet pump must remain alive until the client has read them.
@@ -493,8 +499,7 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
                 stage = "https_tls"
                 require(client_probe.wait(timeout=30) == 0, "GitHub TLS or HTTPS failed")
                 stage = "https_peer_completion"
-                relay.stdin.write(b"V")
-                relay.stdin.close()
+                confirm_client_verification(relay.stdin)
                 relay_exit = relay.wait(timeout=10)
                 relay_result = relay.stdout.readline().strip()
                 if safe_peer_error(relay_result):
