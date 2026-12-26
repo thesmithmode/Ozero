@@ -187,7 +187,7 @@ class DesktopLogStore(
                 """("(?:\\.|[^"\\])*+"|'(?:\\.|[^'\\])*+'|""" +
                 """(?:Bearer|Basic)[ \t]++[^\s,;]++|"[^\r\n]*+|'[^\r\n]*+|[^\s,;]++)""",
         )
-        private val BEARER_TOKEN = Regex("(?i)\\bBearer\\s+[A-Za-z0-9._~+/-]+=*")
+        private val BEARER_TOKEN = Regex("(?i)\\bBearer\\s+(?!fptnb?:)[A-Za-z0-9._~+/-]+=*")
         private val JWT = Regex("\\b[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{8,}\\b")
         private val EXCEPTION_URI = Regex("""(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+""")
         private val ABSOLUTE_PATH = Regex("""(?i)(?<![a-z0-9])(?:[a-z]:[\\/]|\\\\|/|~/)[^\s<>"',;]+""")
@@ -209,25 +209,30 @@ class DesktopLogStore(
                     "\\.([^()]+)(\\()",
             )
 
-        private fun maskCredentials(value: String): String = value
-            .replace(COOKIE_HEADER, "\$1=<redacted>")
-            .replace(CONTROL_CHARACTERS, " ")
-            .replace(SENSITIVE_ASSIGNMENT, "\$1=<redacted>")
-            .replace(PROXY_URI, "<redacted-uri>")
-            .replace(USERINFO_URI, "\$1<redacted>@\$2")
-            .replace(EMAIL_ADDRESS, "<redacted-email>")
-            .replace(FPTN_ASSIGNMENT, "\$1=<redacted>")
-            .replace(BEARER_FPTN, "Bearer <redacted>")
-            .replace(BEARER_TOKEN, "Bearer <redacted>")
-
-        internal fun sanitizeForDisplay(value: String): String {
-            val safe = maskCredentials(value)
-                .replace(PROXY_URI, "<redacted-uri>")
-                .replace(USERINFO_URI, "\$1<redacted>@\$2")
-                .replace(EMAIL_ADDRESS, "<redacted-email>")
-                .replace(FPTN_TOKEN, "<redacted-uri>")
+        private fun maskCredentials(value: String, restrictUris: Boolean): String {
+            val prepared = value
+                .replace(COOKIE_HEADER, "\$1=<redacted>")
                 .replace(CONTROL_CHARACTERS, " ")
-                .replace(JWT, "<redacted-token>")
+                .replace(PROXY_URI, "<redacted-uri>")
+            val uris = if (restrictUris) {
+                prepared.replace(EXCEPTION_URI) { uriServerIdentifier(it.value) }
+            } else {
+                prepared.replace(USERINFO_URI, "\$1<redacted>@\$2")
+            }
+            return uris
+                .replace(SENSITIVE_ASSIGNMENT, "\$1=<redacted>")
+                .replace(EMAIL_ADDRESS, "<redacted-email>")
+                .replace(BEARER_TOKEN, "Bearer <redacted>")
+                .replace(FPTN_ASSIGNMENT, "\$1=<redacted>")
+                .replace(BEARER_FPTN, "Bearer <redacted>")
+                .replace(FPTN_TOKEN, "<redacted-uri>")
+        }
+
+        internal fun sanitizeForDisplay(value: String): String =
+            finishSanitizing(maskCredentials(value, restrictUris = false))
+
+        private fun finishSanitizing(value: String): String {
+            val safe = value.replace(JWT, "<redacted-token>")
             val stackIdentifierRanges = STACK_TRACE_METHOD.findAll(safe).map { match ->
                 match.groups[2]!!.range.first..match.groups[3]!!.range.last
             }.toList()
@@ -245,14 +250,17 @@ class DesktopLogStore(
             }
         }
 
-        internal fun sanitizeNetworkOutput(value: String): String = sanitizeForDisplay(
-            maskCredentials(value).replace(PROXY_URI, "<redacted-uri>")
-                .replace(EXCEPTION_URI) { uriServerIdentifier(it.value) }
-                .replace(EMAIL_ADDRESS, "<redacted-email>")
-                .replace(FPTN_TOKEN, "<redacted-uri>")
+        internal fun sanitizeNetworkOutput(value: String): String = sanitizeSensitiveNetworkText(value, false)
+
+        private fun sanitizeSensitiveNetworkText(value: String, redactClock: Boolean): String = finishSanitizing(
+            maskCredentials(value, restrictUris = true)
                 .replace(ABSOLUTE_PATH) { stableIdentifier("path", it.value) }
                 .replace(SERVER_ADDRESS) { match ->
-                    if (CLOCK_TIME.matches(match.value)) match.value else stableIdentifier("srv", match.value)
+                    if (!redactClock && CLOCK_TIME.matches(match.value)) {
+                        match.value
+                    } else {
+                        stableIdentifier("srv", match.value)
+                    }
                 },
         )
 
@@ -262,16 +270,7 @@ class DesktopLogStore(
                 is java.net.UnknownHostException -> "Host lookup failed"
                 else -> failure.message ?: return ""
             }
-            val safe = sanitizeForDisplay(
-                maskCredentials(message)
-                    .replace(PROXY_URI, "<redacted-uri>")
-                    .replace(EXCEPTION_URI) { uriServerIdentifier(it.value) }
-                    .replace(EMAIL_ADDRESS, "<redacted-email>")
-                    .replace(FPTN_TOKEN, "<redacted-uri>")
-                    .replace(ABSOLUTE_PATH) { stableIdentifier("path", it.value) }
-                    .replace(SERVER_ADDRESS) { stableIdentifier("srv", it.value) },
-            )
-            return ": $safe"
+            return ": ${sanitizeSensitiveNetworkText(message, true)}"
         }
 
         private fun stableIdentifier(kind: String, value: String): String {
