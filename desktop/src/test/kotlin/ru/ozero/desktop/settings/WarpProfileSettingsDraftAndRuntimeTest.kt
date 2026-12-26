@@ -140,6 +140,69 @@ internal class WarpProfileSettingsDraftAndRuntimeTest : WarpProfileSettingsScree
     }
 
     @Test
+    fun `unavailable runtime omits connection status and tunnel profile`() = runComposeUiTest {
+        val calls = Calls()
+        val runtime = DesktopWarpRuntimeSupport(
+            DesktopWarpRuntimeState.CHECKING,
+            DesktopWarpPlatform.LINUX_X64,
+            emptyList(),
+            "Проверка компонентов",
+        )
+        val profile = slot("only", "Only WARP", ipv6 = false)
+        val initial = State(listOf(profile), "only", stopped, runtime = runtime)
+        val update = render(initial, calls)
+        onNodeWithText("Проверка компонентов").assertExists()
+        onNodeWithText("Состояние: отключён").assertDoesNotExist()
+        onNodeWithText("Состояние: требуется очистка").assertDoesNotExist()
+        update(
+            initial.copy(
+                snapshot = stopped.copy(
+                    state = DesktopWarpConnection.State.VERIFIED,
+                    activeProfileName = "Only WARP",
+                    peerHandshakeConfirmed = true,
+                    sessionPresent = true,
+                ),
+            ),
+        )
+        onNodeWithText("Состояние:", substring = true).assertDoesNotExist()
+        onNodeWithText("Профиль туннеля:", substring = true).assertDoesNotExist()
+        assertEquals(emptyList<String>(), calls.events)
+    }
+
+    @Test
+    fun `unavailable runtime retains cleanup warning and connection error`() = runComposeUiTest {
+        val calls = Calls()
+        val runtime = DesktopWarpRuntimeSupport(
+            DesktopWarpRuntimeState.PROFILE_IMPORT_ONLY,
+            DesktopWarpPlatform.LINUX_X64,
+            listOf("Компонент недоступен"),
+            "Компонент недоступен",
+        )
+        val profile = slot("only", "Only WARP", ipv6 = false)
+        val initial = State(
+            listOf(profile),
+            "only",
+            stopped.copy(
+                state = DesktopWarpConnection.State.FAILED,
+                sessionPresent = true,
+                activeProfileName = "Only WARP",
+                errorMessage = "Не удалось остановить интерфейс",
+            ),
+            runtime = runtime,
+        )
+        val update = render(initial, calls)
+        onNodeWithText("Состояние: требуется очистка").assertExists()
+        onNodeWithText("Не удалось остановить интерфейс").assertExists()
+        onNodeWithText("• Компонент недоступен").assertExists()
+        onNodeWithText("Профиль туннеля:", substring = true).assertDoesNotExist()
+        onNodeWithText("Изменить").assertIsNotEnabled()
+        update(initial.copy(snapshot = initial.snapshot.copy(sessionPresent = false)))
+        onNodeWithText("Состояние: требуется очистка").assertDoesNotExist()
+        onNodeWithText("Не удалось остановить интерфейс").assertExists()
+        assertEquals(emptyList<String>(), calls.events)
+    }
+
+    @Test
     fun `runtime discovery changes connection availability without blocking file import`() = runComposeUiTest {
         val calls = Calls()
         val runtime = DesktopWarpRuntimeSupport(

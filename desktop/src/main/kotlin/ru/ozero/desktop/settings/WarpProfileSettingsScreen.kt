@@ -53,9 +53,6 @@ import ru.ozero.app.ui.settings.engines.WarpProfileCallbacks
 import ru.ozero.app.ui.settings.engines.WarpProfileListContent
 import ru.ozero.app.ui.settings.engines.WarpProfilePresentation
 import ru.ozero.app.ui.settings.engines.WarpScreenContent
-import ru.ozero.desktop.DesktopHomeAccess
-import ru.ozero.desktop.LocalDesktopHomeAccess
-import ru.ozero.desktop.LocalDesktopSessionStatus
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.SHARED_POLICY_ENGINE_MESSAGE
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
@@ -580,20 +577,11 @@ private fun WarpRuntimeCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text3,
             )
-            val connectionStatus = connection.statusLabel(
-                LocalDesktopSessionStatus.current,
-                LocalDesktopHomeAccess.current,
-            )
-            Text(
-                text = "Состояние: $connectionStatus",
-                style = MaterialTheme.typography.bodySmall,
-                color = OzeroDesktopPalette.Text,
-            )
-            connection.activeProfileName?.let {
+            if (connection.state == DesktopWarpConnection.State.FAILED && connection.sessionPresent) {
                 Text(
-                    "Профиль туннеля: $it",
+                    text = "Состояние: требуется очистка",
                     style = MaterialTheme.typography.bodySmall,
-                    color = OzeroDesktopPalette.Text2,
+                    color = OzeroDesktopPalette.Text,
                 )
             }
             if (runtimeSupport.state == DesktopWarpRuntimeState.PROFILE_IMPORT_ONLY) {
@@ -740,23 +728,4 @@ private fun DesktopWarpRuntimeSupport.platformLabel(): String = when (platform) 
     DesktopWarpPlatform.LINUX_X64 -> "Linux x64"
     DesktopWarpPlatform.WINDOWS_X64 -> "Windows x64"
     DesktopWarpPlatform.UNSUPPORTED -> "неподдерживаемая платформа"
-}
-
-private fun DesktopWarpConnection.Snapshot.statusLabel(
-    sessionStatus: String?,
-    access: DesktopHomeAccess,
-): String = when (state) {
-    DesktopWarpConnection.State.STOPPED -> "отключён"
-    DesktopWarpConnection.State.STARTING -> "запуск"
-    DesktopWarpConnection.State.ACTIVE_UNVERIFIED -> if (!operationPending && access == DesktopHomeAccess.Unconfirmed) {
-        sessionStatus ?: "Доступ в интернет не подтверждён"
-    } else {
-        "проверка внешнего трафика…"
-    }
-    DesktopWarpConnection.State.VERIFIED -> buildString {
-        append(sessionStatus ?: "подключён")
-        if (peerHandshakeConfirmed) append(", handshake подтверждён")
-    }
-    DesktopWarpConnection.State.STOPPING -> "остановка"
-    DesktopWarpConnection.State.FAILED -> if (sessionPresent) "требуется очистка" else "ошибка подключения"
 }
