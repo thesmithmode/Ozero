@@ -9,7 +9,6 @@ and upstream server are synthetic, not a production VPN provider.
 """
 
 import argparse
-from contextlib import ExitStack
 import functools
 import json
 import os
@@ -26,6 +25,7 @@ from types import SimpleNamespace
 fptn = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("smoke_linux_deb_fptn_policy.py"))))
 https = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("smoke_linux_deb_warp_https.py"))))
 gfvpn = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("smoke_linux_deb_gfvpn_https.py"))))
+proxy_https = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("smoke_linux_deb_proxy_https.py"))))
 policy, lab, require = fptn.policy, fptn.lab, fptn.require
 SCRIPT = str(Path(__file__).resolve())
 TABLE = "ozero_fptn_https_lab"
@@ -35,14 +35,6 @@ def worker(action, *arguments):
     return [*policy.RUN, "-c",
             'import runpy,sys; runpy.run_path(sys.argv[1])[sys.argv[2]](*sys.argv[3:])',
             SCRIPT, action, *map(str, arguments)]
-
-
-def delayed_egress(data_fd, gate_fd):
-    require(os.geteuid() != 0, "Runner egress must be unprivileged")
-    with https.inherited_channel(gate_fd) as gate:
-        gate.settimeout(540)
-        require(gate.recv(1) == b"G", "Missing FPTN HTTPS request")
-    https.egress(data_fd)
 
 
 def serve(descriptor, uid):
@@ -63,12 +55,7 @@ def serve(descriptor, uid):
             kind, _ = fptn.marker_source(source[0])
             require(kind == "fptn-tunnel", "HTTPS reached the fixture peer outside FPTN")
             channel.settimeout(15)
-            address = b""
-            while len(address) < 4:
-                part = channel.recv(4 - len(address))
-                require(part, "Missing runner egress address")
-                address += part
-            https.public_ipv4(socket.inet_ntoa(address))
+            proxy_https.read_egress_address(channel)
             connection.settimeout(10)
             channel.sendall(b"H")
             https.bridge(connection, channel)
@@ -146,13 +133,19 @@ class HttpsProbe:
                                           "uid", str(self.user.pw_uid)))
         require(len(route) == 1 and route[0]["dev"] == policy.TUN, "HTTPS route bypassed classifier TUN")
         before = counters(self.peer)
+        tunnel_before = proxy_https.tunnel_counters(lab, self.client, policy.TUN)
         self.gate.sendall(b"G")
         self.gate.close()
-        subprocess.run(gfvpn.client_command(self.client, self.user.pw_name, "client_https", fptn.DESTINATION), check=True, timeout=30,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(
+            gfvpn.client_command(self.client, self.user.pw_name, "client_https", fptn.DESTINATION),
+            check=True, timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
         require(self.relay.wait(timeout=10) == 0 and self.relay.stdout.readline() == "relayed\n",
                 "FPTN HTTPS relay did not complete")
         after = counters(self.peer)
+        tunnel_after = proxy_https.tunnel_counters(lab, self.client, policy.TUN)
+        require(all(after > before for before, after in zip(tunnel_before, tunnel_after)),
+                "HTTPS did not transfer bytes in both directions through the policy TUN")
         require(after["tunnel"] > before["tunnel"] and after["unexpected"] == 0,
                 "HTTPS did not enter through the native FPTN TUN")
         pending = self.control / "result.pending"
@@ -186,37 +179,7 @@ def main():
                                  (args.launcher, args.server, args.passwd))
     require(launcher.name == "Ozero" and server.name == "fptn-server" and passwd.name == "fptn-passwd",
             "Expected installed application and pinned upstream fixture")
-    user = pwd.getpwuid(args.owner_uid)
-    with ExitStack() as stack:
-        data_left, data_right = socket.socketpair()
-        gate_left, gate_right = socket.socketpair()
-        for channel in (data_left, data_right, gate_left, gate_right):
-            stack.enter_context(channel)
-        egress = subprocess.Popen(worker("delayed_egress", data_left.fileno(), gate_left.fileno()),
-                                  pass_fds=(data_left.fileno(), gate_left.fileno()), user=user.pw_uid,
-                                  group=user.pw_gid, extra_groups=[], stdin=subprocess.DEVNULL,
-                                  env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/"})
-        stack.callback(lab.stop_process, egress)
-        data_left.close()
-        gate_left.close()
-        descriptors = []
-        for kind in lab.NS_TYPES:
-            descriptor = os.open("/proc/self/ns/" + kind, os.O_RDONLY)
-            stack.callback(os.close, descriptor)
-            descriptors.append(descriptor)
-        child_fds = [*descriptors, data_right.fileno(), gate_right.fileno()]
-        subprocess.run(
-            ["/usr/bin/unshare", "--mount", "--net", "--pid", "--fork", "--kill-child", "--mount-proc",
-             "--propagation", "private", "--", *policy.RUN, "-c",
-             'import runpy,sys; runpy.run_path(sys.argv[1])["isolated"]('
-             'int(sys.argv[2]),sys.argv[3],sys.argv[4],sys.argv[5],list(map(int,sys.argv[6:])))',
-             SCRIPT, str(args.owner_uid), str(launcher), str(server), str(passwd), *map(str, child_fds)],
-            check=True, pass_fds=child_fds, timeout=540,
-            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8", "HOME": "/"},
-        )
-        data_right.close()
-        gate_right.close()
-        require(egress.wait(timeout=10) == 0, "Runner HTTPS egress failed")
+    proxy_https.launch_delayed(args.owner_uid, SCRIPT, launcher, server, passwd)
 
 
 if __name__ == "__main__":

@@ -2164,6 +2164,35 @@ jobs:
             /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_policy.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee -a "$smoke_log"
           grep -Fqx 'OZERO_INSTALLED_LINUX_POLICY_LAB_OK' "$smoke_log"
+      - name: Verify GitHub HTTPS through installed sing-box policy TUN and fixture peer
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/installed-linux-singbox-https-smoke.log"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_singbox_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_SINGBOX_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
+          grep -Fqx 'OZERO_INSTALLED_LINUX_POLICY_LAB_OK' "$log"
+      - name: Verify GitHub HTTPS through installed ByeDPI policy TUN and fixture peer
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/installed-linux-bye-https-smoke.log"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_bye_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_BYEDPI_POLICY_TUN_HTTPS_OK' "$log"
       - name: Verify installed FPTN policy against pinned upstream peer and physical decoy
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 12
