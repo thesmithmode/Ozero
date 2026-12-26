@@ -1,6 +1,7 @@
 package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import java.io.ByteArrayInputStream
@@ -168,14 +170,15 @@ class DesktopGfVpnModesTest {
                 }
             }
         }
-        onNodeWithText("Выбрать сервер Cyberportal").assertIsDisplayed()
-        onNodeWithText(DesktopStrings.get("gfvpn_trust_warning", "ru")).assertIsDisplayed()
         onNodeWithText("Режим выбора сервера").assertIsDisplayed()
         val viewport = onNodeWithTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG).getUnclippedBoundsInRoot()
         GfVpnDesktopOptions.SERVER_MODES.forEach { mode ->
             val card = onNodeWithTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + mode).assertIsDisplayed()
             assertTrue(card.getUnclippedBoundsInRoot().bottom <= viewport.bottom, mode)
         }
+        onNodeWithTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("connection")
+        onNodeWithText("Выбрать сервер Cyberportal").assertIsDisplayed()
+        onNodeWithText(DesktopStrings.get("gfvpn_trust_warning", "ru")).assertIsDisplayed()
     }
 
     @OptIn(ExperimentalTestApi::class)
@@ -186,7 +189,10 @@ class DesktopGfVpnModesTest {
         setContent {
             OzeroDesktopTheme {
                 Box(Modifier.size(360.dp, 450.dp)) {
-                    GfVpnModeCards(mode, enabled) { mode = it }
+                    Column {
+                        DesktopGfVpnServerModes(mode, enabled) { mode = it }
+                        GfVpnModeHint(mode)
+                    }
                 }
             }
         }
