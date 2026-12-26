@@ -371,11 +371,24 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
     private val commandRunner: ((String, Map<String, String>) -> String)?,
     private val systemRoot: String?,
     private val launch: (ProcessBuilder) -> Process,
+    private val expectedInterfaceIndex: Int?,
 ) : WindowsTunnelConfigurator {
     constructor(commandRunner: ((String, Map<String, String>) -> String)? = null) :
-        this(commandRunner, System.getenv("SystemRoot"), ProcessBuilder::start)
+        this(commandRunner, System.getenv("SystemRoot"), ProcessBuilder::start, null)
 
-    constructor(systemRoot: String?, launch: (ProcessBuilder) -> Process) : this(null, systemRoot, launch)
+    constructor(expectedInterfaceIndex: Int, commandRunner: ((String, Map<String, String>) -> String)? = null) :
+        this(commandRunner, System.getenv("SystemRoot"), ProcessBuilder::start, expectedInterfaceIndex)
+
+    constructor(systemRoot: String?, launch: (ProcessBuilder) -> Process) : this(null, systemRoot, launch, null)
+
+    init {
+        require(expectedInterfaceIndex == null || expectedInterfaceIndex > 0) { "Invalid Wintun interface index" }
+    }
+
+    private val adapterGuard: String
+        get() = if (expectedInterfaceIndex == null) "" else
+            "if ([int]\u0024adapter.ifIndex -ne [int]\u0024env:OZERO_TUN_EXPECTED_INDEX) " +
+                "{ throw 'Tunnel adapter identity changed' }; "
 
     private val ownedAddresses = linkedSetOf<String>()
     private var originalMtu: Map<String, Int> = emptyMap()
@@ -383,6 +396,7 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
     fun requireExpectedWintunAdapter(options: TunnelOptions, expectedDescription: String) {
         val result = runCommand(
             "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -ErrorAction Stop; " +
+                adapterGuard +
                 "if (\u0024adapter.InterfaceDescription -cne \u0024env:OZERO_TUN_DESCRIPTION) { throw 'Unexpected tunnel adapter identity' }; 'OK'",
             mapOf("OZERO_TUN_ALIAS" to options.name, "OZERO_TUN_DESCRIPTION" to expectedDescription),
         )
@@ -403,6 +417,7 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
             val result = runCommand(
                 "\u0024ErrorActionPreference='Stop'; " +
                     "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -ErrorAction Stop; " +
+                    adapterGuard +
                     "\u0024index=\u0024adapter.ifIndex; " +
                     "\u0024existing=Get-NetIPAddress -InterfaceIndex \u0024index " +
                     "-IPAddress \u0024env:OZERO_TUN_ADDRESS -ErrorAction SilentlyContinue; " +
@@ -417,6 +432,7 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
         originalMtu = listOf("IPv4", "IPv6").associateWith { family ->
             val output = runCommand(
                 "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -ErrorAction Stop; " +
+                    adapterGuard +
                     "(Get-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family -ErrorAction Stop).NlMtuBytes",
                 commonEnvironment,
             )
@@ -426,6 +442,7 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
         listOf("IPv4", "IPv6").forEach { family ->
             runCommand(
                 "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -ErrorAction Stop; " +
+                    adapterGuard +
                     "Set-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family " +
                     "-NlMtuBytes \u0024env:OZERO_TUN_MTU -ErrorAction Stop | Out-Null",
                 commonEnvironment + ("OZERO_TUN_MTU" to options.mtu.toString()),
@@ -441,6 +458,7 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
                     "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -IncludeHidden " +
                     "-ErrorAction SilentlyContinue; " +
                     "if (\u0024adapter) { " +
+                    adapterGuard +
                     "\u0024existing=Get-NetIPAddress -InterfaceIndex \u0024adapter.ifIndex -IPAddress " +
                     "\u0024env:OZERO_TUN_ADDRESS -ErrorAction SilentlyContinue; " +
                     "if (\u0024existing) { " +
@@ -459,6 +477,7 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
                     "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -IncludeHidden " +
                     "-ErrorAction SilentlyContinue; " +
                     "if (\u0024adapter) { " +
+                    adapterGuard +
                     "Set-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family " +
                     "-NlMtuBytes \u0024env:OZERO_TUN_MTU -ErrorAction Stop | Out-Null; " +
                     "\u0024actual=(Get-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family " +
@@ -470,8 +489,12 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
         }
     }
 
-    private fun runCommand(script: String, environment: Map<String, String>): String =
-        commandRunner?.invoke(script, environment) ?: runPowerShell(script, environment)
+    private fun runCommand(script: String, environment: Map<String, String>): String {
+        val guardedEnvironment = if (expectedInterfaceIndex == null) environment else {
+            environment + ("OZERO_TUN_EXPECTED_INDEX" to expectedInterfaceIndex.toString())
+        }
+        return commandRunner?.invoke(script, guardedEnvironment) ?: runPowerShell(script, guardedEnvironment)
+    }
 
     private fun runPowerShell(script: String, environment: Map<String, String>): String {
         val root = systemRoot ?: throw IOException("Windows system directory is unavailable")

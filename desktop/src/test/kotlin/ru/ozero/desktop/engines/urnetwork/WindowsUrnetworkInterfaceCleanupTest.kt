@@ -8,6 +8,22 @@ import ru.ozero.desktop.vpn.core.TunnelOptions
 
 class WindowsUrnetworkInterfaceCleanupTest {
     @Test
+    fun `service configuration checks owned interface index for every command`() {
+        val commands = RecordingCommands()
+        val environments = mutableListOf<Map<String, String>>()
+        val configurator = WindowsUrnetworkInterfaceConfigurator(123) { script, environment ->
+            environments.add(environment)
+            commands.run(script, environment)
+        }
+        configurator.configure(options())
+        configurator.cleanup(options())
+        assertTrue(commands.history.isNotEmpty())
+        assertTrue(commands.history.all { it.contains("Tunnel adapter identity changed") })
+        assertTrue(environments.all { it["OZERO_TUN_EXPECTED_INDEX"] == "123" })
+        assertThrows(IllegalArgumentException::class.java) { WindowsUrnetworkInterfaceConfigurator(0) }
+    }
+
+    @Test
     fun `successful cleanup removes owned addresses restores mtu and is idempotent`() {
         val commands = RecordingCommands()
         val configurator = WindowsUrnetworkInterfaceConfigurator(commands::run)
