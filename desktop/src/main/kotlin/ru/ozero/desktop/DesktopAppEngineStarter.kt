@@ -131,9 +131,10 @@ internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String
     DesktopEngineOption.WARP.name -> windowsWarpRoutingFailure(engineId, selectedWarpProfile)
     DesktopEngineOption.FPTN.name -> FPTN_SETUP.takeIf { fptnToken == null || selectedFptnServer == null }
     DesktopEngineOption.MASQUE.name -> MASQUE_SETUP.takeIf { masqueSettings.profile == null }
-    DesktopEngineOption.GFVPN.name -> gfVpnController.validateStart(gfVpnSettings).exceptionOrNull()?.let {
-        it.message ?: DesktopGfVpnController.MISSING_NODES_MESSAGE
-    }
+    DesktopEngineOption.GFVPN.name -> gfVpnController.validateStart(gfVpnSettings, userPreferences.ipv6Enabled)
+        .exceptionOrNull()?.let {
+            it.message ?: DesktopGfVpnController.MISSING_NODES_MESSAGE
+        }
     DesktopEngineOption.URNETWORK.name -> URNETWORK_TERMS.takeIf { !userPreferences.urNetworkTermsAccepted }
     DesktopEngineOption.SINGBOX.name -> resolveConfiguredSingbox().exceptionOrNull()?.let {
         it.message ?: SINGBOX_SETUP

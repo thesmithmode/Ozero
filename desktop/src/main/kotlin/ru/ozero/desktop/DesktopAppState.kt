@@ -90,6 +90,7 @@ internal class DesktopAppState(
     val initialOnboarding: Boolean,
     val byeDpiCapabilities: ByeDpiDesktopCapabilities = ByeDpiDesktopSupport.currentCapabilities(),
     val routingEditor: DesktopRoutingEditorState = DesktopRoutingEditorState(routingPolicyStore),
+    gfVpnControllerFactory: (DesktopGfVpnSettingsStore) -> DesktopGfVpnController = { DesktopGfVpnController(it) },
 ) {
     var karingHandover = defaultKaringHandover
     val takeoverBaseline = MutableStateFlow<DesktopTakeoverBaseline?>(null)
@@ -235,7 +236,7 @@ internal class DesktopAppState(
         mutableStateOf(loadedFptnToken.getOrNull()?.rawToken)
     }
     val gfVpnSettingsStore = run { DesktopGfVpnSettingsStore() }
-    val gfVpnController = run { DesktopGfVpnController(gfVpnSettingsStore) }
+    val gfVpnController = run { gfVpnControllerFactory(gfVpnSettingsStore) }
     val loadedGfVpnSettings = run { gfVpnController.load() }
     var gfVpnSettings by run {
         mutableStateOf(loadedGfVpnSettings.getOrDefault(GfVpnV2Settings()))

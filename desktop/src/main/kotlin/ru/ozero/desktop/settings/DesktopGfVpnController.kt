@@ -130,10 +130,10 @@ class DesktopGfVpnController(
         hasGfVpnStartInput(settings, knownNodes)
 
     /** Checks the same inputs as prepareStart without allocating a runtime workspace. */
-    fun validateStart(settings: GfVpnV2Settings): Result<Unit> = runCatching {
+    fun validateStart(settings: GfVpnV2Settings, ipv6Enabled: Boolean = true): Result<Unit> = runCatching {
         val bundled = supportedRuntime()
         if (!needsInitialRefresh(settings, catalog.startNodes(settings))) {
-            resolveStart(settings, bundled, ipv6Enabled = true)
+            resolveStart(settings, bundled, ipv6Enabled)
         }
         Unit
     }

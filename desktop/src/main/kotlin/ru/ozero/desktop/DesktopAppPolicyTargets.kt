@@ -76,7 +76,7 @@ internal fun gfVpnPolicyTargetFactory(
 private fun DesktopAppState.configuredGfVpnFactory(ipv6Enabled: Boolean): PolicyTunTargetFactory {
     val settings = gfVpnSettings
     // The preflight verifies configuration without reading a remote source or staging binaries.
-    gfVpnController.validateStart(settings).getOrThrow()
+    gfVpnController.validateStart(settings, ipv6Enabled).getOrThrow()
     return gfVpnPolicyTargetFactory(
         prepare = { gfVpnController.prepareStart(settings, ipv6Enabled).getOrThrow() },
         publishRefresh = { refresh ->
