@@ -1,7 +1,6 @@
 package ru.ozero.desktop.vpn.linux
 
 import java.io.EOFException
-import java.io.IOException
 import java.io.InputStream
 import java.util.UUID
 import java.util.concurrent.CancellationException

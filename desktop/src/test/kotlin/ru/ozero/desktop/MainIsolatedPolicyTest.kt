@@ -392,7 +392,10 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
             )
             policyProbe = DesktopPolicyProbe { session ->
                 events += "probe:${session.engineId}"
-                if (scenario == "cancel" || scenario == "manual-karing-cancel") check(autoConnectCoordinator.cancel())
+                when (scenario) {
+                    "cancel" -> check(autoConnectCoordinator.cancel())
+                    "manual-karing-cancel" -> check(cancelEngineStart("WARP"))
+                }
                 if (session.engineId == "warp" && scenario != "manual-karing-verified") {
                     val kind = when (scenario) {
                         "manual-karing-ambiguous" -> LinuxPolicyProbeResult.UnavailableKind.REGIONAL_RULE_AMBIGUOUS

@@ -144,8 +144,8 @@ internal object LinuxHelperSessionBroker {
         val active = getClient()
         return try {
             active.startCancellable(leaseId, payload, timeoutMillis, cancelRequested, onCleanupFailed)
-        } catch (failure: Throwable) {
-            if (failure is LinuxHelperBrokerException && failure.helperDidNotRun) {
+        } catch (failure: LinuxHelperBrokerException) {
+            if (failure.helperDidNotRun) {
                 recoveryRegistry.stopped(leaseId)
                 if (failure.discardBroker) discardClient(active)
             }

@@ -42,20 +42,25 @@ internal class MainHandoverFailureContentTest : MainAppContentFixture() {
             handoverRetryGuard = prompt to engineSwitch.retryGuard(null, switchSessions)
         }) { state ->
             val context = state.coroutineScope.coroutineContext
-            state.coroutineScope = CoroutineScope(context + SupervisorJob(context.job))
-            click("Отключить и продолжить")
-            settle()
-            assertEquals(message ?: "Не удалось повторить подключение.", state.handoverRetryError)
-            assertEquals(prompt, state.handoverPrompt)
-            onNodeWithText("Отключить и продолжить").assertIsEnabled()
-            click("Оставить как есть")
-            assertNull(state.handoverPrompt)
-            click("Подключить")
-            settle()
-            assertEquals(message ?: "Не удалось безопасно подключить WARP.", state.warpProfileError)
-            assertEquals(slot.id, state.preferredWarpProfileId)
-            assertNull(state.warpFirstConnectCancellation.get())
-            assertNull(state.policyRuntime.currentPolicySession)
+            val testJob = SupervisorJob(context.job)
+            state.coroutineScope = CoroutineScope(context + testJob)
+            try {
+                click("Отключить и продолжить")
+                settle()
+                assertEquals(message ?: "Не удалось повторить подключение.", state.handoverRetryError)
+                assertEquals(prompt, state.handoverPrompt)
+                onNodeWithText("Отключить и продолжить").assertIsEnabled()
+                click("Оставить как есть")
+                assertNull(state.handoverPrompt)
+                click("Подключить")
+                settle()
+                assertEquals(message ?: "Не удалось безопасно подключить WARP.", state.warpProfileError)
+                assertEquals(slot.id, state.preferredWarpProfileId)
+                assertNull(state.warpFirstConnectCancellation.get())
+                assertNull(state.policyRuntime.currentPolicySession)
+            } finally {
+                retireDesktopAppTestScope(testJob)
+            }
         }
     }
 

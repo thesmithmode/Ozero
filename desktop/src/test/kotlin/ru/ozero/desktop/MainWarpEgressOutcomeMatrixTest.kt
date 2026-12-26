@@ -198,6 +198,10 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
             started()
         }
         withWarp(settings = false) {
+            runOnIdle {
+                appState.takeoverRouteSnapshot = { emptySet() }
+                appState.karingHandover = offlineKaringHandover()
+            }
             click(onNodeWithContentDescription("Подключить VPN"))
             try {
                 awaitState { entered.count == 0L }

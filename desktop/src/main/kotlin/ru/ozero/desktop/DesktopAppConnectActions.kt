@@ -413,7 +413,9 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                                     ?: expectedPolicyEngineId?.let { karingPolicySetupFailure(it) }
                             }
                         },
-                        prepareBeforeHandover = if (engineId == DesktopEngineOption.GFVPN.name && autoPriority == null) {
+                        prepareBeforeHandover = if (engineId == DesktopEngineOption.GFVPN.name &&
+                            autoPriority == null
+                        ) {
                             { prepareGfVpnHandoverRefresh(cancellation) }
                         } else {
                             null

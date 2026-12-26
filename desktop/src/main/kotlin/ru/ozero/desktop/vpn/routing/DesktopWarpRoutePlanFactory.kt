@@ -37,7 +37,11 @@ object DesktopWarpRoutePlanFactory {
         resolver: UpstreamBypassResolver,
         options: Options,
     ): DesktopWarpRoutePlan {
-        val (linux, bypassLan, egressOnly, ipv6Enabled, interfaceName) = options
+        val linux = options.linux
+        val bypassLan = options.bypassLan
+        val egressOnly = options.egressOnly
+        val ipv6Enabled = options.ipv6Enabled
+        val interfaceName = options.interfaceName
         require(!egressOnly || !bypassLan) { "WARP egress targets cannot own LAN routing policy" }
         if (!linux && !egressOnly) {
             require(WindowsRouteSafety.supportsStandaloneWarp(config, ipv6Enabled, bypassLan)) {

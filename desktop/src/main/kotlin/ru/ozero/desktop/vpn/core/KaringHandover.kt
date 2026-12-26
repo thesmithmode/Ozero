@@ -559,6 +559,20 @@ internal class KaringHandover(
         // A startup conflict can report a process name even when the helper could not prove ownership.
         val unverifiedLinuxOwner = !windows() && linuxPreflight != null && preflight == null
         if (!canAutomaticallyHandoverKaring(failure, consent, systemVpn) || unverifiedLinuxOwner) return initial
+        handoverPreparationFailure(onWaiting, isCancelled, validateBeforeHandover, prepareBeforeHandover)
+            ?.let { return it }
+        return performHandover(
+            failure, preflightRoutes, preflightOwner, isCancelled, onRestoreFailed, onStarting,
+            onHandoverReleased, validateBeforeHandover, retryCancelledWithoutStart, onRestoreResult, start,
+        )
+    }
+
+    private suspend fun handoverPreparationFailure(
+        onWaiting: () -> Boolean,
+        isCancelled: () -> Boolean,
+        validateBeforeHandover: () -> String?,
+        prepareBeforeHandover: (suspend () -> DesktopEngineStartOutcome?)?,
+    ): DesktopEngineStartOutcome? {
         if (!onWaiting() || isCancelled()) return DesktopEngineStartOutcome.Cancelled
         val validationFailure = validateBeforeHandover()
         val blocked = when {
@@ -572,10 +586,7 @@ internal class KaringHandover(
             if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
             validateBeforeHandover()?.let { return DesktopEngineStartOutcome.Failed(true, it) }
         }
-        return performHandover(
-            failure, preflightRoutes, preflightOwner, isCancelled, onRestoreFailed, onStarting,
-            onHandoverReleased, validateBeforeHandover, retryCancelledWithoutStart, onRestoreResult, start,
-        )
+        return null
     }
 
     private fun startGuard(isCancelled: () -> Boolean): DesktopEngineStartOutcome? = when {
