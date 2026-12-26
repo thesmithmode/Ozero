@@ -46,6 +46,25 @@ internal class DesktopConnectionEvidenceTest {
     }
 
     @Test
+    fun `Windows restoration or a verified result cannot create Linux handover proof for any engine`() {
+        val engines = listOf("BYEDPI", "WARP", "FPTN", "URNETWORK", "SINGBOX", "OPERA", "MASQUE", "GFVPN")
+        for (engine in engines) {
+            val events = mutableListOf<String>()
+            val evidence = DesktopConnectionEvidence(engine, 11, "run1") { events.add(it) }
+            val policy = engine.lowercase()
+            evidence.policyEngine(policy)
+            evidence.karingReleased(false)
+            evidence.internetResult(false, policy, true, verified)
+            evidence.karingRestore(KaringRestoreResult.RESTORED)
+            evidence.finish()
+            assertTrue(events.any { "subject=https status=not_linux" in it })
+            assertTrue(events.any { "subject=karing status=unconfirmed" in it })
+            assertTrue(events.none { "subject=https status=confirmed" in it })
+            assertTrue(events.none { "subject=karing status=confirmed" in it })
+        }
+    }
+
+    @Test
     fun `chain remains distinguishable from independent engine runs`() {
         for (engine in listOf("BYEDPI", "SINGBOX")) {
             val events = mutableListOf<String>()
