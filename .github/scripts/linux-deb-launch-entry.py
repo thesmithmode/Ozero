@@ -136,9 +136,12 @@ def ozero_net_wm_icons(data):
 
 
 def require_ewmh_icon_capability(connection):
-    from Xlib import Xatom
+    from Xlib import X, Xatom
 
     root = connection.screen().root
+    assert root.get_attributes().all_event_masks & X.SubstructureRedirectMask, "No window manager redirect"
+    owner = connection.get_selection_owner(connection.intern_atom("WM_S0"))
+    assert getattr(owner, "id", owner), "No window manager selection owner"
     check = connection.intern_atom("_NET_SUPPORTING_WM_CHECK")
     icon = connection.intern_atom("_NET_WM_ICON")
     anchor = root.get_full_property(check, Xatom.WINDOW)
@@ -150,34 +153,80 @@ def require_ewmh_icon_capability(connection):
     assert supported and icon in supported.value, "EWMH icon capability was not advertised"
 
 
+def configure_wm_window(event, x):
+    fields = (
+        (x.CWX, "x", "x"), (x.CWY, "y", "y"),
+        (x.CWWidth, "width", "width"), (x.CWHeight, "height", "height"),
+        (x.CWBorderWidth, "border_width", "border_width"),
+        (x.CWSibling, "sibling", "sibling"), (x.CWStackMode, "stack_mode", "stack_mode"),
+    )
+    values = {name: getattr(event, source) for mask, name, source in fields if event.value_mask & mask}
+    if values:
+        event.window.configure(**values)
+
+
+def handle_wm_event(event, x, wm_state):
+    if event.type == x.MapRequest:
+        event.window.change_property(wm_state, wm_state, 32, [1, x.NONE])
+        event.window.map()
+    elif event.type == x.ConfigureRequest:
+        configure_wm_window(event, x)
+
+
 def advertise_ewmh_capability(receipt):
-    # This is deliberately only a capability fixture, not a simulated window manager.
+    # An isolated, deliberately minimal WM: it handles only normal map/configure requests.
+    # It never writes an application's icon or pretends to be Cinnamon.
+    import select
     import signal
-    from Xlib import X, Xatom, display
+    from Xlib import X, Xatom, display, error
 
     if not Path("/run/.containerenv").is_file() or os.environ.get("DISPLAY") != ":91":
-        raise ValueError("The EWMH capability fixture requires the isolated Mint display")
+        raise ValueError("The EWMH fixture requires the isolated Mint display")
     connection = display.Display()
     root = connection.screen().root
     check = connection.intern_atom("_NET_SUPPORTING_WM_CHECK")
     supported = connection.intern_atom("_NET_SUPPORTED")
-    if root.get_full_property(check, Xatom.WINDOW) is not None:
-        raise ValueError("An EWMH owner already exists")
+    selection = connection.intern_atom("WM_S0")
+    owner = connection.get_selection_owner(selection)
+    if root.get_full_property(check, Xatom.WINDOW) is not None or getattr(owner, "id", owner):
+        raise ValueError("A window manager already exists")
+    failure = error.CatchError(error.BadAccess)
+    root.change_attributes(
+        event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask, onerror=failure,
+    )
+    connection.sync()
+    if failure.get_error():
+        raise RuntimeError("Could not own window manager redirect")
     anchor = root.create_window(0, 0, 1, 1, 0, 0, X.InputOnly, X.CopyFromParent)
+    anchor.set_selection_owner(selection, X.CurrentTime)
     anchor.change_property(check, Xatom.WINDOW, 32, [anchor.id])
     anchor.change_property(
         connection.intern_atom("_NET_WM_NAME"), connection.intern_atom("UTF8_STRING"), 8,
-        b"Ozero test EWMH capability",
+        b"Ozero test window manager",
     )
     root.change_property(check, Xatom.WINDOW, 32, [anchor.id])
     root.change_property(supported, Xatom.ATOM, 32, [connection.intern_atom("_NET_WM_ICON")])
     connection.sync()
+    if getattr(connection.get_selection_owner(selection), "id", 0) != anchor.id:
+        raise RuntimeError("Could not own window manager selection")
     require_ewmh_icon_capability(connection)
     receipt.write_text("ready\n", encoding="ascii")
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    running = True
+
+    def stop(*_args):
+        nonlocal running
+        running = False
+
+    signal.signal(signal.SIGTERM, stop)
+    wm_state = connection.intern_atom("WM_STATE")
     try:
-        while True:
-            signal.pause()
+        while running:
+            if not connection.pending_events():
+                select.select([connection.fileno()], [], [], 0.5)
+            while running and connection.pending_events():
+                event = connection.next_event()
+                handle_wm_event(event, X, wm_state)
+            connection.flush()
     finally:
         root.delete_property(check)
         root.delete_property(supported)

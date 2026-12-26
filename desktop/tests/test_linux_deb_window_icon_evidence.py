@@ -1,7 +1,10 @@
 """Pure validation of the installed-window icon evidence; no display is opened."""
 from pathlib import Path
+from types import SimpleNamespace
 import runpy
+import sys
 import unittest
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).resolve().parents[2] / ".github/scripts/linux-deb-launch-entry.py"
@@ -39,6 +42,52 @@ class InstalledWindowIconEvidenceTest(unittest.TestCase):
             no_reflection[y * 64:(y + 1) * 64] = [0xff102539] * 64
         self.assertIsNone(icon["ozero_icon_metrics"](wrong, 64, 64))
         self.assertIsNone(icon["ozero_icon_metrics"](no_reflection, 64, 64))
+
+    def test_ewmh_requires_a_redirect_owner_and_matching_wm_anchor(self):
+        atoms = {"_NET_SUPPORTING_WM_CHECK": 1, "_NET_WM_ICON": 2, "_NET_SUPPORTED": 3, "WM_S0": 4}
+        x = SimpleNamespace(SubstructureRedirectMask=16)
+        xatom = SimpleNamespace(WINDOW=1, ATOM=2)
+        anchor = SimpleNamespace(get_full_property=lambda *_: SimpleNamespace(value=[10]))
+        root = SimpleNamespace(
+            get_attributes=lambda: SimpleNamespace(all_event_masks=16),
+            get_full_property=lambda atom, _type: SimpleNamespace(value=[10] if atom == 1 else [2]),
+        )
+        connection = SimpleNamespace(
+            screen=lambda: SimpleNamespace(root=root),
+            intern_atom=lambda name: atoms[name],
+            get_selection_owner=lambda _atom: SimpleNamespace(id=11),
+            create_resource_object=lambda _type, _id: anchor,
+        )
+        with patch.dict(sys.modules, {"Xlib": SimpleNamespace(X=x, Xatom=xatom)}):
+            icon["require_ewmh_icon_capability"](connection)
+            root.get_attributes = lambda: SimpleNamespace(all_event_masks=0)
+            with self.assertRaises(AssertionError):
+                icon["require_ewmh_icon_capability"](connection)
+            root.get_attributes = lambda: SimpleNamespace(all_event_masks=16)
+            connection.get_selection_owner = lambda _atom: 0
+            with self.assertRaises(AssertionError):
+                icon["require_ewmh_icon_capability"](connection)
+
+    def test_minimal_wm_maps_windows_and_only_applies_requested_geometry(self):
+        calls = []
+        window = SimpleNamespace(
+            change_property=lambda *args: calls.append(("property", args)),
+            map=lambda: calls.append(("map",)),
+            configure=lambda **kwargs: calls.append(("configure", kwargs)),
+        )
+        x = SimpleNamespace(
+            MapRequest=20, ConfigureRequest=23, NONE=0, CWX=1, CWY=2, CWWidth=4,
+            CWHeight=8, CWBorderWidth=16, CWSibling=32, CWStackMode=64,
+        )
+        icon["handle_wm_event"](SimpleNamespace(type=x.MapRequest, window=window), x, 99)
+        self.assertEqual([("property", (99, 99, 32, [1, 0])), ("map",)], calls)
+        event = SimpleNamespace(
+            type=x.ConfigureRequest, window=window, value_mask=x.CWX | x.CWHeight,
+            x=12, y=20, width=400, height=700, border_width=0, sibling=0, stack_mode=0,
+        )
+        icon["handle_wm_event"](event, x, 99)
+        self.assertEqual(("configure", {"x": 12, "height": 700}), calls[-1])
+        self.assertEqual(3, len(calls))
 
     def test_malformed_or_truncated_property_fails_closed(self):
         self.assertEqual([], icon["ozero_net_wm_icons"]([64, 64, 0xff102539]))

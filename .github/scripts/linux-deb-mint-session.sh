@@ -74,8 +74,8 @@ cat "$tray_log"
 grep -Fxq OZERO_MINT_NATIVE_TRAY_APPLICATION_ICON_OK "$tray_log"
 grep -Fxq OZERO_MINT_NATIVE_TRAY_APPLICATION_CLOSED_OK "$tray_log"
 echo OZERO_MINT_STAGE=menu-passed
-# Keep the earlier no-WM ICCCM and XApp checks intact. A separate launch advertises
-# only the EWMH icon capability if no real lightweight WM is already installed.
+# Keep the earlier no-WM ICCCM and XApp checks intact. A separate launch uses
+# an installed lightweight WM, or the isolated minimal Xlib test WM.
 if command -v openbox >/dev/null 2>&1; then
   openbox >"$XDG_RUNTIME_DIR/ozero-openbox.log" 2>&1 &
   wmpid=$!
