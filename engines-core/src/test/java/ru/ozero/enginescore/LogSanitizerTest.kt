@@ -25,6 +25,16 @@ class LogSanitizerTest {
     }
 
     @Test
+    fun `long trace lines preserve identifiers and redact credentials after delimiters`() {
+        val prefix = "socks5://name:password@host.example (custom://second@other.example)"
+        val text = LogSanitizer.sanitize(prefix + " " + "x".repeat(70_000))
+        assertTrue(text.startsWith("socks5://<redacted>@host.example (custom://<redacted>@other.example) "))
+        assertFalse(text.contains("password"))
+        assertFalse(text.contains("second"))
+        assertEquals(2_000, text.length)
+    }
+
+    @Test
     fun `sanitize keeps short ordinary text unchanged`() {
         assertEquals("engine started port=1080", LogSanitizer.sanitize("engine started port=1080"))
     }

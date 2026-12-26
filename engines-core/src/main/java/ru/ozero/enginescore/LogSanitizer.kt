@@ -30,7 +30,7 @@ object LogSanitizer {
         }.getOrElse { "<redacted-uri>" }
 
     private val USERINFO_URI = Regex(
-        "(?i)(\\w+)://([^:/@\\s]+(?::[^@\\s]*)?)@([^\\s/]+)",
+        "(?i)(?<!\\w)(\\w+)://([^:/@\\s]+(?::[^@\\s]*)?)@([^\\s/]+)",
     )
 
     private val URL = Regex("(?i)\\bhttps?://[^\\s,;]+")
