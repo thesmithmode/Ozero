@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""Installed URnetwork packet bridge and Policy TUN against a synthetic peer.
+
+This does not start the URnetwork SDK or prove a provider connection. The peer
+forwards raw fixture packets between a second kernel TUN and an isolated UDP
+socket; the only public egress is the existing unprivileged GitHub HTTPS relay.
+"""
+
+import argparse
+from contextlib import ExitStack
+import fcntl
+import json
+import os
+from pathlib import Path
+import pwd
+import runpy
+import select
+import socket
+import struct
+import subprocess
+import threading
+from types import SimpleNamespace
+
+policy = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("smoke_linux_deb_policy.py"))))
+https = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("smoke_linux_deb_warp_https.py"))))
+probe = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("smoke_linux_deb_gfvpn_https.py"))))
+proxy = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("smoke_linux_deb_proxy_https.py"))))
+lab, require = policy.lab, policy.require
+SCRIPT = str(Path(__file__).resolve())
+DESTINATION = "203.0.113.20"
+TUNNEL_ADDRESS = "10.88.0.2"
+PEER_TUN = "urnet-fixture"
+TABLE = "ozero_urnet_fixture"
+PORT = 19443
+
+
+def worker(action, *arguments):
+    return [*policy.RUN, "-c",
+            'import runpy,sys; runpy.run_path(sys.argv[1])[sys.argv[2]](*sys.argv[3:])',
+            SCRIPT, action, *map(str, arguments)]
+
+
+def rules():
+    return f'''table inet {TABLE} {{
+ counter direct {{ }}
+ chain output {{
+  type filter hook output priority -10; policy accept;
+  oifname "lab0" ip daddr {DESTINATION} tcp dport 443 counter name direct drop
+ }}
+}}
+'''
+
+
+def direct_count(client):
+    result = json.loads(lab.command(*lab.netns(client), "/usr/sbin/nft", "-j", "list", "table", "inet", TABLE))
+    values = [item["counter"]["packets"] for item in result["nftables"] if "counter" in item and
+              item["counter"].get("name") == "direct"]
+    require(len(values) == 1 and type(values[0]) is int and values[0] >= 0, "Invalid direct counter")
+    return values[0]
+
+
+def tunnel_counters(client, interface):
+    require(interface in {policy.TUN, "ozero-urnet"}, "Unexpected fixture interface")
+    links = json.loads(lab.deb.run_ip(client, "-j", "-s", "link", "show", "dev", interface))
+    require(len(links) == 1 and links[0].get("ifname") == interface, "Fixture TUN counters unavailable")
+    statistics = links[0].get("stats64", links[0].get("stats", {}))
+    values = tuple(statistics.get(direction, {}).get("bytes") for direction in ("rx", "tx"))
+    require(all(type(value) is int and value >= 0 for value in values), "Invalid fixture TUN counters")
+    return values
+
+
+def lease_identity(uid):
+    helper = runpy.run_path(lab.deb.HELPER)
+    states = [helper["read_state"](lease) for lease in helper["lease_files"]()]
+    native = [state for state in states if state and state["mode"] == "urnetwork-tun" and
+              state["phase"] == "active"]
+    classifier = [state for state in states if state and state["mode"] == "singbox-tun" and
+                  state["phase"] == "active"]
+    require(len(native) == len(classifier) == 1, "Expected one active URnetwork and policy TUN lease")
+    parent, child = native[0], classifier[0]
+    require(parent["uid"] == uid and child["uid"] == uid and
+            helper["policy_parent_ids"](child) == [parent["uuid"]], "Policy TUN has the wrong fixture owner")
+    return parent["uuid"], child["uuid"]
+
+
+def assert_direct_blocked(client, user):
+    before = direct_count(client)
+    subprocess.run(probe.client_command(client, user, "direct_blocked", DESTINATION),
+                   check=True, timeout=8, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    require(direct_count(client) > before, "Direct HTTPS did not hit the physical drop")
+
+
+def packet_matches(packet, source, destination):
+    return (len(packet) >= 20 and packet[0] >> 4 == 4 and 20 <= (packet[0] & 15) * 4 <= len(packet) and
+            int.from_bytes(packet[2:4], "big") == len(packet) and
+            socket.inet_ntoa(packet[12:16]) == source and socket.inet_ntoa(packet[16:20]) == destination)
+
+
+def serve(descriptor, uid):
+    user = pwd.getpwuid(int(uid))
+    fd = os.open("/dev/net/tun", os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
+    with os.fdopen(fd, "r+b", buffering=0) as tun, https.inherited_channel(descriptor) as channel:
+        fcntl.ioctl(tun.fileno(), 0x400454CA, struct.pack("16sH", PEER_TUN.encode(), 0x1001))
+        lab.command("/usr/sbin/sysctl", "-q", "-w", f"net.ipv6.conf.{PEER_TUN}.disable_ipv6=1")
+        lab.command(lab.deb.IP, "address", "add", "10.88.0.1/32", "dev", PEER_TUN)
+        lab.command(lab.deb.IP, "link", "set", PEER_TUN, "up")
+        lab.command(lab.deb.IP, "route", "add", TUNNEL_ADDRESS + "/32", "dev", PEER_TUN)
+        lab.command(lab.deb.IP, "address", "add", DESTINATION + "/32", "dev", "lo")
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as packets, socket.socket() as listener:
+            packets.bind((lab.ENDPOINT, PORT))
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind((DESTINATION, 443))
+            listener.listen(1)
+            listener.settimeout(120)
+            os.setgroups([])
+            os.setgid(user.pw_gid)
+            os.setuid(user.pw_uid)
+            require(os.geteuid() != 0, "Fixture peer must be unprivileged")
+            stop = threading.Event()
+            failures = []
+            counts = [0, 0]
+
+            def pump():
+                remote = None
+                try:
+                    while not stop.is_set():
+                        readable, _, _ = select.select([tun, packets], [], [], .1)
+                        if packets in readable:
+                            packet, source = packets.recvfrom(65535)
+                            require(source[0] == "192.0.2.1", "Unexpected fixture packet sender")
+                            require(packet_matches(packet, TUNNEL_ADDRESS, DESTINATION), "Unexpected fixture packet")
+                            remote = source
+                            os.write(tun.fileno(), packet)
+                            counts[0] += 1
+                        if tun in readable:
+                            packet = os.read(tun.fileno(), 65535)
+                            require(remote is not None, "Fixture reply arrived before a request")
+                            require(packet_matches(packet, DESTINATION, TUNNEL_ADDRESS), "Unexpected fixture reply")
+                            packets.sendto(packet, remote)
+                            counts[1] += 1
+                except Exception as failure:
+                    failures.append(failure)
+
+            thread = threading.Thread(target=pump, daemon=True)
+            thread.start()
+            print("ready", flush=True)
+            try:
+                connection, source = listener.accept()
+                with connection:
+                    require(source[0] == TUNNEL_ADDRESS, "HTTPS did not arrive from the fixture TUN")
+                    print("accepted", flush=True)
+                    channel.settimeout(15)
+                    proxy.read_egress_address(channel)
+                    channel.sendall(b"H")
+                    connection.settimeout(10)
+                    https.bridge(connection, channel)
+                require(not failures and all(counts), "Fixture TUN did not carry packets both ways")
+                print("relayed", flush=True)
+            finally:
+                stop.set()
+                thread.join(2)
+                require(not thread.is_alive(), "Fixture packet pump did not stop")
+
+
+def exercise(uid, launcher, channel, gate):
+    user = pwd.getpwuid(uid)
+    client, peer = lab.create_pair()
+    policy.LAB.mkdir()
+    namespace = lab.command(*lab.netns(client), "/usr/bin/readlink", "/proc/self/ns/net")
+    (policy.LAB / "client-netns").write_text(namespace)
+    environment = policy.isolated_native_workspace_environment(user, "policy-ordinary")
+    calls, state = policy.install_private_resolver()
+    lab.deb.run_ip(client, "route", "add", DESTINATION + "/32", "via", lab.ENDPOINT, "dev", "lab0")
+    lab.command(*lab.netns(client), "/usr/sbin/nft", "-f", "-", data=rules())
+    control = policy.LAB / "urnetwork-fixture-https-control"
+    control.mkdir(mode=0o700)
+    os.chown(control, user.pw_uid, user.pw_gid)
+    with ExitStack() as stack:
+        policy.start_service(stack, client, user.pw_name, "stub", uid)
+        relay = subprocess.Popen([*lab.netns(peer), *worker("serve", channel.fileno(), uid)],
+                                 pass_fds=(channel.fileno(),), stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        stack.callback(relay.stdout.close)
+        stack.callback(lab.stop_process, relay)
+        channel.close()
+        require(select.select([relay.stdout], [], [], 10)[0] and relay.stdout.readline() == "ready\n",
+                "URnetwork fixture peer did not start")
+        policy.wait_ipv6_ready(client)
+        assert_direct_blocked(client, user.pw_name)
+        # Do not let the control route outrank the policy TUN's split defaults.
+        lab.deb.run_ip(client, "route", "delete", DESTINATION + "/32", "via", lab.ENDPOINT, "dev", "lab0")
+        with (policy.LAB / "urnetwork-fixture.log").open("w+", encoding="utf-8") as log:
+            command = [*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--", "/usr/bin/env",
+                       "HOME=" + user.pw_dir, *environment, "OZERO_INSTALLED_POLICY_LAB=1",
+                       "OZERO_INSTALLED_URNETWORK_FIXTURE_HTTPS_LAB=1", "/usr/bin/xvfb-run", "-a", launcher,
+                       "--linux-installed-vpn-smoke"]
+            app = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
+            stack.callback(lab.stop_process, app)
+            probe.wait_ready(control / "ready", app)
+            identity = lease_identity(uid)
+            route = json.loads(lab.deb.run_ip(client, "-j", "route", "get", DESTINATION, "uid", str(uid)))
+            require(len(route) == 1 and route[0]["dev"] == policy.TUN, "HTTPS bypassed the Policy TUN")
+            classifier_before = tunnel_counters(client, policy.TUN)
+            urnet_before = tunnel_counters(client, "ozero-urnet")
+            direct_before = direct_count(client)
+            client_probe = subprocess.Popen(probe.client_command(client, user.pw_name, "client_https", DESTINATION),
+                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            stack.callback(lab.stop_process, client_probe)
+            require(select.select([relay.stdout], [], [], 10)[0] and relay.stdout.readline() == "accepted\n",
+                    "HTTPS did not reach the fixture TUN")
+            gate.sendall(b"G")
+            gate.close()
+            require(client_probe.wait(timeout=30) == 0, "GitHub TLS or HTTPS failed")
+            require(relay.wait(timeout=10) == 0 and relay.stdout.readline() == "relayed\n",
+                    "Fixture HTTPS relay did not complete")
+            for name, before in ((policy.TUN, classifier_before), ("ozero-urnet", urnet_before)):
+                after = tunnel_counters(client, name)
+                require(all(end > start for start, end in zip(before, after)), "TUN did not transfer both ways")
+            require(direct_count(client) == direct_before, "HTTPS attempted the physical route")
+            require(lease_identity(uid) == identity, "Fixture TUN ownership changed during HTTPS")
+            # Once the synthetic peer has exited, the classifier must not turn
+            # its protected traffic into a successful direct HTTPS request.
+            failed_probe = subprocess.run(probe.client_command(client, user.pw_name, "client_https", DESTINATION),
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+            require(failed_probe.returncode != 0, "HTTPS succeeded after fixture peer loss")
+            require(direct_count(client) == direct_before, "Peer loss attempted the physical route")
+            require(lease_identity(uid) == identity, "Fixture owner changed before cleanup")
+            pending = control / "result.pending"
+            pending.write_text("ok", encoding="ascii")
+            pending.replace(control / "result")
+            require(app.wait(timeout=120) == 0, "Installed fixture smoke failed")
+            log.seek(0)
+            lines = log.read().splitlines()
+            for marker in ("OZERO_INSTALLED_URNETWORK_PACKET_FIXTURE_CLEANUP_OK",
+                           "OZERO_INSTALLED_LINUX_POLICY_TUN_OK"):
+                require(marker in lines, "Missing installed fixture assertion: " + marker)
+        policy.verify_cleanup(client, calls, state)
+        lab.deb.assert_interface_absent(client, "ozero-urnet")
+        lab.deb.run_ip(client, "route", "add", DESTINATION + "/32", "via", lab.ENDPOINT, "dev", "lab0")
+        assert_direct_blocked(client, user.pw_name)
+        lab.deb.run_ip(client, "route", "delete", DESTINATION + "/32", "via", lab.ENDPOINT, "dev", "lab0")
+        lab.command(*lab.netns(client), "/usr/sbin/nft", "delete", "table", "inet", TABLE)
+    print("OZERO_INSTALLED_URNETWORK_PACKET_FIXTURE_TUN_HTTPS_OK", flush=True)
+
+
+def isolated(uid, launcher, descriptors):
+    require(len(descriptors) == len(lab.NS_TYPES) + 2, "Missing isolated HTTPS channels")
+    with https.inherited_channel(descriptors[-2]) as channel, https.inherited_channel(descriptors[-1]) as gate:
+        policy.isolated(uid, launcher, descriptors[:-2],
+                        scenario=lambda owner, app: exercise(owner, app, channel, gate))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--owner-uid", type=int, required=True)
+    parser.add_argument("--launcher", required=True)
+    args = parser.parse_args()
+    launcher = Path(args.launcher).resolve(strict=True)
+    require(launcher.name == "Ozero", "Expected installed Ozero launcher")
+    proxy.launch_delayed(args.owner_uid, SCRIPT, launcher)
+
+
+if __name__ == "__main__":
+    main()
