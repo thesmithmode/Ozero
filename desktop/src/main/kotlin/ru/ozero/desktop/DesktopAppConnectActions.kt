@@ -474,7 +474,8 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                                     expectedPolicyEngineId = expectedPolicyEngineId,
                                     markPolicyRuntime = {
                                         policyRuntime.markVerified(
-                                            session, linuxPolicyActivationResult(
+                                            session,
+                                            linuxPolicyActivationResult(
                                                 linuxRouteHandover, expectedPolicyEngineId, result,
                                             ),
                                         )

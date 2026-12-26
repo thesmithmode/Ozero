@@ -41,7 +41,8 @@ internal class DesktopConnectionEvidenceTest {
             val evidence = DesktopConnectionEvidence(engine, 1, "run1") { events.add(it) }
             evidence.policyEngine("byedpi-singbox")
             evidence.internetResult(true, "byedpi-singbox", true, verified)
-            assertTrue(events.single().contains("policyEngine=byedpi-singbox path=chain subject=https status=confirmed"))
+            val expected = "policyEngine=byedpi-singbox path=chain subject=https status=confirmed"
+            assertTrue(events.single().contains(expected))
         }
     }
 

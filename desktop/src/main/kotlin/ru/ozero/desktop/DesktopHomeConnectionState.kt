@@ -23,7 +23,8 @@ internal fun desktopHomeAccess(
     proxy.state == DesktopVpnController.State.STOPPED && byeDpi == DesktopVpnController.State.VERIFIED ->
         DesktopHomeAccess.Local
     proxy.state == DesktopVpnController.State.STOPPED &&
-        byeDpi == DesktopVpnController.State.ACTIVE_UNVERIFIED && !connecting -> DesktopHomeAccess.Unconfirmed
+        byeDpi == DesktopVpnController.State.ACTIVE_UNVERIFIED &&
+        !connecting -> DesktopHomeAccess.Unconfirmed
     proxy.state == DesktopVpnController.State.ACTIVE_UNVERIFIED && result != null -> DesktopHomeAccess.Unconfirmed
     !checkPolicy -> DesktopHomeAccess.Standard
     proxy.state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> DesktopHomeAccess.Checking

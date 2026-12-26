@@ -80,7 +80,8 @@ internal class DesktopConnectProgress(
     private fun report(outcome: String, code: String? = null, failure: Throwable? = null) {
         val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
         val detail = code?.let { " code=$it" } ?: ""
-        val message = "connect phase=$phase outcome=$outcome$detail attempt=$attempt run=$processRunId elapsedMs=$elapsed"
+        val message = "connect phase=$phase outcome=$outcome$detail" +
+            " attempt=$attempt run=$processRunId elapsedMs=$elapsed"
         try {
             if (failure == null) {
                 val warn = outcome == "failed" || outcome == "rejected"
