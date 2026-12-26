@@ -65,7 +65,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("[switch]$Install", builder)
         self.assertIn("-Verb RunAs -Wait -PassThru", builder)
         self.assertLess(builder.index("The generated service setup did not pass publisher signature verification"), builder.index("if ($Install)"))
-        self.assertIn("ozero-windows-service-package-unsigned", (ROOT / "docs/desktop-windows-privilege.md").read_text(encoding="utf-8"))
+        self.assertIn("ozero-windows-service-package-unsigned", workflow)
         stager = PACKAGE_STAGER.read_text(encoding="utf-8")
         self.assertIn("README-ServicePackage.md", stager)
         self.assertIn("Test-OzeroPackage", runner)
