@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
@@ -121,6 +122,54 @@ class DesktopGfVpnSettingsScreenTest {
         assertEquals(1, opened)
         runOnIdle { state = DesktopVpnController.State.STARTING }
         gfVpnText("Раздельное туннелирование").assertIsNotEnabled()
+    }
+
+    @Test
+    fun ownedPreparationCanBeCancelledWhileSourcesStayLocked() = runComposeUiTest {
+        var state by mutableStateOf(DesktopVpnController.State.STARTING)
+        var pending by mutableStateOf(true)
+        var cancellable by mutableStateOf(true)
+        var error by mutableStateOf<String?>(null)
+        var cancellations = 0
+        var refreshes = 0
+        setContent {
+            Screen(
+                GfVpnV2Settings(subscriptionUrls = listOf("https://example.test/sub")),
+                emptyList(),
+                state = state,
+                operationPending = pending,
+                canCancelStart = cancellable,
+                error = error,
+                onRefresh = { refreshes++ },
+                onDisconnect = {
+                    cancellations++
+                    state = DesktopVpnController.State.STOPPING
+                    cancellable = false
+                },
+            )
+        }
+        gfVpnText("Раздельное туннелирование").assertIsNotEnabled()
+        gfVpnNodeTag("gfvpn-load-public-source").assertIsNotEnabled()
+        gfVpnText("Обновить подписки").assertIsNotEnabled()
+        gfVpnText("Отмена").assertIsEnabled().performClick()
+        assertEquals(1, cancellations)
+        gfVpnNode(hasText("Отключение…") and hasClickAction()).assertIsNotEnabled()
+        assertEquals(0, refreshes)
+
+        runOnIdle {
+            state = DesktopVpnController.State.FAILED
+            pending = false
+            error = "Ошибка подготовки"
+        }
+        gfVpnText("Ошибка подготовки").assertIsDisplayed()
+        gfVpnText("Раздельное туннелирование").assertIsNotEnabled()
+        runOnIdle {
+            state = DesktopVpnController.State.STOPPED
+            error = null
+        }
+        gfVpnText("Раздельное туннелирование").assertIsEnabled()
+        gfVpnNodeTag("gfvpn-load-public-source").assertIsEnabled()
+        gfVpnText("Обновить подписки").assertIsEnabled()
     }
 
     @Test
@@ -627,6 +676,7 @@ class DesktopGfVpnSettingsScreenTest {
         error: String? = null,
         busy: Boolean = false,
         operationPending: Boolean = false,
+        canCancelStart: Boolean = false,
         state: DesktopVpnController.State = DesktopVpnController.State.STOPPED,
         runtimeSupported: Boolean = true,
         autoRefreshPending: Boolean = false,
@@ -654,6 +704,7 @@ class DesktopGfVpnSettingsScreenTest {
                         error = error,
                         busy = busy,
                         operationPending = operationPending,
+                        canCancelStart = canCancelStart,
                     ),
                     state = state,
                     runtimeSupported = runtimeSupported,

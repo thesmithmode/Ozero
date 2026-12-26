@@ -2,6 +2,10 @@ package ru.ozero.desktop.vpn.routing
 
 import java.io.IOException
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -85,6 +89,56 @@ class DesktopRuleSetStorePreparationTest {
         fail = false
         store.prepare(config)
         assertTrue(store.remotePath(selected) != null)
+    }
+
+    @Test
+    fun `startup waits for an in progress refresh and uses its validated file`() {
+        val selected = RemoteRuleSet("region-geoip-ca", "https://rules.example/ca.srs", RuleSetKind.IP)
+        val config = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "region-ca", "Canada", true, RoutingGroupAction.Auto,
+                    RoutingGroupSources(remoteRuleSets = listOf(selected)),
+                ),
+            ),
+        )
+        val fetching = CountDownLatch(1)
+        val releaseFetch = CountDownLatch(1)
+        val startupWaiting = CountDownLatch(1)
+        val clockCalls = AtomicInteger()
+        val requests = AtomicInteger()
+        val validations = AtomicInteger()
+        val store = DesktopRuleSetStore(
+            root.resolve("ozero/rulesets"), bundledDirectory = null,
+            fetcher = { _, _ ->
+                requests.incrementAndGet()
+                fetching.countDown()
+                check(releaseFetch.await(5, TimeUnit.SECONDS))
+                "SRSvalidated".toByteArray()
+            },
+            validatorFactory = { RuleSetValidator { validations.incrementAndGet() } },
+            monotonicNanos = {
+                if (clockCalls.incrementAndGet() == 2) startupWaiting.countDown()
+                System.nanoTime()
+            },
+        )
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val refresh = executor.submit { store.updateMissingRemote(listOf(selected)) }
+            assertTrue(fetching.await(5, TimeUnit.SECONDS))
+            val startup = executor.submit { store.prepare(config) }
+            assertTrue(startupWaiting.await(5, TimeUnit.SECONDS))
+            releaseFetch.countDown()
+            refresh.get(5, TimeUnit.SECONDS)
+            startup.get(5, TimeUnit.SECONDS)
+            assertEquals(1, requests.get())
+            assertEquals(1, validations.get())
+            assertTrue(store.remotePath(selected) != null)
+            assertNull(store.lastUpdate())
+        } finally {
+            releaseFetch.countDown()
+            executor.shutdownNow()
+        }
     }
 
     @Test
