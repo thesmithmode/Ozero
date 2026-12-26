@@ -11,8 +11,12 @@ import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 
 internal fun GfVpnV2Settings.needsCyberportalHandoverRefresh(): Boolean =
-    lastRefreshMs == 0L && cachedLinks.isEmpty() && manualLinks.isBlank() &&
-        backendSpec.isBlank() && backendApiKey.isEmpty() && subscriptionUrls.isNotEmpty() &&
+    lastRefreshMs == 0L &&
+        cachedLinks.isEmpty() &&
+        manualLinks.isBlank() &&
+        backendSpec.isBlank() &&
+        backendApiKey.isEmpty() &&
+        subscriptionUrls.isNotEmpty() &&
         subscriptionUrls.all(GfVpnPublicSource::isCyberportalPackUrl)
 
 /** Refresh only the explicitly chosen first-use packs while the confirmed previous VPN is still active. */

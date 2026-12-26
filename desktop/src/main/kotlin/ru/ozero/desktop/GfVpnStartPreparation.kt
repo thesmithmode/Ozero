@@ -7,15 +7,8 @@ import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopGfVpnController
 import ru.ozero.desktop.settings.DesktopGfVpnStartFailure
 import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshResult
-import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
-
-internal data class GfVpnAttemptInputs(
-    val settings: GfVpnV2Settings,
-    val ipv6Enabled: Boolean,
-    val bypassLan: Boolean,
-)
 
 internal fun DesktopAppState.gfVpnAttemptInputs() = GfVpnAttemptInputs(
     gfVpnSettings,
