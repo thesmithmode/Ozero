@@ -208,6 +208,7 @@ private val routingRegionLabels = mapOf(
 private val desktopLabelLanguages = listOf("ru", "en", "zh-CN", "es", "ar", "fr", "hi", "pt", "de", "ja")
 
 private val desktopLabels: Map<String, Map<String, String>> = """
+desktop_warp_cleanup_required|Состояние: требуется очистка|Status: cleanup required|状态：需要清理|Estado: se requiere limpieza|الحالة: يلزم التنظيف|État : nettoyage requis|स्थिति: सफ़ाई आवश्यक है|Estado: limpeza necessária|Status: Bereinigung erforderlich|状態：クリーンアップが必要です
 desktop_warp_profiles|Профили|Profiles|配置文件|Perfiles|ملفات التعريف|Profils|प्रोफ़ाइल|Perfis|Profile|プロファイル
 desktop_warp_copy_profile|Создать копию|Create a copy|创建副本|Crear una copia|إنشاء نسخة|Créer une copie|कॉपी बनाएँ|Criar uma cópia|Kopie erstellen|コピーを作成
 desktop_warp_rename_profile|Переименовать профиль|Rename profile|重命名配置文件|Cambiar nombre del perfil|إعادة تسمية ملف التعريف|Renommer le profil|प्रोफ़ाइल का नाम बदलें|Renomear perfil|Profil umbenennen|プロファイル名を変更

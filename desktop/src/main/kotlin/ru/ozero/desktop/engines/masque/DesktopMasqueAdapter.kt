@@ -95,7 +95,7 @@ class DesktopMasqueAdapter internal constructor(
         var child: Process? = null
         val registration = runCatching {
             try {
-                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                checkMasqueStartupCancellation()
                 val output = launch(
                     listOf(
                         binary.toAbsolutePath().toString(),
@@ -278,11 +278,11 @@ class DesktopMasqueAdapter internal constructor(
         try {
             writePrivateFile(config, profile.json)
             runtime.afterConfigWrite()
-            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            checkMasqueStartupCancellation()
             output = try {
                 launch(buildCommand(config, port, transport, ipv6Enabled, endpointIpv6), workspace, port)
             } catch (e: IOException) {
-                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                checkMasqueStartupCancellation()
                 DesktopApplicationExceptionLogging.recordCaught("MASQUE", "Launch usque ${transport.name}", e)
                 val detail = DesktopLogStore.sanitizeForDisplay(e.message ?: e.javaClass.simpleName).take(300)
                 onFailure("could not launch usque: $detail", false)
@@ -315,9 +315,9 @@ class DesktopMasqueAdapter internal constructor(
     private fun awaitReady(child: Process, marker: Path, port: Int, timeoutMs: Long): Boolean {
         val deadline = runtime.nanoTime() + timeoutMs * 1_000_000
         while (runtime.nanoTime() < deadline && child.isAlive) {
-            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            checkMasqueStartupCancellation()
             if (hasCurrentProof(marker, port) && child.isAlive) {
-                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                checkMasqueStartupCancellation()
                 return true
             }
             runtime.sleep(POLL_INTERVAL_MS)
@@ -513,6 +513,10 @@ internal class DesktopMasqueRuntime(
 
         private val PROXY_ENVIRONMENT = setOf("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
     }
+}
+
+private fun checkMasqueStartupCancellation() {
+    if (Thread.currentThread().isInterrupted) throw InterruptedException()
 }
 
 private class RetryableMasquePortBind : IOException("MASQUE loopback bind failed")

@@ -197,24 +197,24 @@ class LinuxHelperSessionBrokerLaunchBoundaryTest {
         val dangling = Files.createSymbolicLink(directory.resolve("dangling"), missing)
         for (path in listOf(directory, missing, link, dangling)) {
             assertThrows(IllegalArgumentException::class.java) {
-                LinuxHelperSessionBroker.requireTrustedExecutable(path)
+                requireTrustedLinuxExecutable(path)
             }
         }
 
         for (mode in listOf("rwxrwxr-x", "rwxr-xrwx", "rw-r--r--")) {
             Files.setPosixFilePermissions(executable, PosixFilePermissions.fromString(mode))
             assertThrows(IllegalArgumentException::class.java) {
-                LinuxHelperSessionBroker.requireTrustedExecutable(executable)
+                requireTrustedLinuxExecutable(executable)
             }
         }
 
         Files.setPosixFilePermissions(executable, PosixFilePermissions.fromString("rwxr-xr-x"))
         val owner = Files.getAttribute(executable, "unix:uid", LinkOption.NOFOLLOW_LINKS) as Number
         if (owner.toInt() == 0 && Files.isExecutable(executable)) {
-            LinuxHelperSessionBroker.requireTrustedExecutable(executable)
+            requireTrustedLinuxExecutable(executable)
         } else {
             assertThrows(IllegalArgumentException::class.java) {
-                LinuxHelperSessionBroker.requireTrustedExecutable(executable)
+                requireTrustedLinuxExecutable(executable)
             }
         }
     }

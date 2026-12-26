@@ -43,18 +43,18 @@ internal object DesktopLoopbackPorts {
             }
             val port = allocate()
             if (!startingPorts.add(port)) {
-                if (attempt >= attempts) throw IllegalStateException("No unreserved loopback port available")
+                check(attempt < attempts) { "No unreserved loopback port available" }
                 attempt++
                 continue
             }
             try {
                 return start(port)
-            } catch (interrupted: InterruptedException) {
-                throw interrupted
-            } catch (cancelled: CancellationException) {
-                throw cancelled
             } catch (failure: Exception) {
-                if (attempt >= attempts || Thread.currentThread().isInterrupted) throw failure
+                if (failure is InterruptedException || failure is CancellationException ||
+                    attempt >= attempts || Thread.currentThread().isInterrupted
+                ) {
+                    throw failure
+                }
                 if (!isTaken(port) || Thread.currentThread().isInterrupted) throw failure
             } finally {
                 startingPorts.remove(port)

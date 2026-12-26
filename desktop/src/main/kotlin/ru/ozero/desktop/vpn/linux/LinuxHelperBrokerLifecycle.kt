@@ -110,9 +110,9 @@ internal object LinuxHelperSessionBroker {
     private var client: LinuxHelperSessionBrokerClient? = null
 
     fun isAvailable(): Boolean = runCatching {
-        requireTrustedExecutable(Path.of(PKEXEC))
-        requireTrustedExecutable(Path.of(HELPER))
-        requireTrustedExecutable(Path.of(AUTH_AGENT))
+        requireTrustedLinuxExecutable(Path.of(PKEXEC))
+        requireTrustedLinuxExecutable(Path.of(HELPER))
+        requireTrustedLinuxExecutable(Path.of(AUTH_AGENT))
         true
     }.getOrDefault(false)
 
@@ -249,13 +249,13 @@ internal object LinuxHelperSessionBroker {
         lateinit var created: LinuxHelperSessionBrokerClient
         created = LinuxHelperSessionBrokerClient(
             launchBroker = {
-                requireTrustedExecutable(pkexecPath)
-                requireTrustedExecutable(helperPath)
+                requireTrustedLinuxExecutable(pkexecPath)
+                requireTrustedLinuxExecutable(helperPath)
                 val agent = Path.of(AUTH_AGENT)
                 val installedAgent = pkexecPath == Path.of(PKEXEC) && helperPath == Path.of(HELPER)
                 if (installedAgent) {
                     try {
-                        requireTrustedExecutable(agent)
+                        requireTrustedLinuxExecutable(agent)
                     } catch (failure: Exception) {
                         throw LinuxHelperBrokerException(
                             linuxHelperFailureText(AUTH_AGENT_SECURITY_FAILED, JSONObject()),
@@ -313,19 +313,19 @@ internal object LinuxHelperSessionBroker {
             if (client === expected) client = null
         }
     }
+}
 
-    internal fun requireTrustedExecutable(path: Path) {
-        require(!Files.isSymbolicLink(path) && Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-            "Installed Linux helper executable is unavailable or unsafe"
-        }
-        val uid = Files.getAttribute(path, "unix:uid", java.nio.file.LinkOption.NOFOLLOW_LINKS) as? Number
-            ?: throw IOException("Could not verify Linux helper executable ownership")
-        val permissions = Files.getPosixFilePermissions(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
-        require(
-            uid.toInt() == 0 &&
-                java.nio.file.attribute.PosixFilePermission.GROUP_WRITE !in permissions &&
-                java.nio.file.attribute.PosixFilePermission.OTHERS_WRITE !in permissions &&
-                Files.isExecutable(path)
-        ) { "Installed Linux helper executable is unavailable or unsafe" }
+internal fun requireTrustedLinuxExecutable(path: Path) {
+    require(!Files.isSymbolicLink(path) && Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+        "Installed Linux helper executable is unavailable or unsafe"
     }
+    val uid = Files.getAttribute(path, "unix:uid", java.nio.file.LinkOption.NOFOLLOW_LINKS) as? Number
+        ?: throw IOException("Could not verify Linux helper executable ownership")
+    val permissions = Files.getPosixFilePermissions(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+    require(
+        uid.toInt() == 0 &&
+            java.nio.file.attribute.PosixFilePermission.GROUP_WRITE !in permissions &&
+            java.nio.file.attribute.PosixFilePermission.OTHERS_WRITE !in permissions &&
+            Files.isExecutable(path)
+    ) { "Installed Linux helper executable is unavailable or unsafe" }
 }

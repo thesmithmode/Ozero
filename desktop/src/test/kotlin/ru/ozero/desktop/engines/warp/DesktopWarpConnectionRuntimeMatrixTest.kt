@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -58,7 +59,7 @@ class DesktopWarpConnectionRuntimeMatrixTest {
         try {
             val attempt = connection.connect(profile(), "Closing")
             assertTrue(entered.await(2, TimeUnit.SECONDS))
-            caller = Thread { stop.complete(connection.stopAndClose()) }.apply { isDaemon = true; start() }
+            caller = thread(isDaemon = true) { stop.complete(connection.stopAndClose()) }
             assertEquals(DesktopWarpConnection.StartupAttemptResult.Cancelled, attempt.get(3, TimeUnit.SECONDS))
             assertTrue(stop.get(3, TimeUnit.SECONDS))
             assertTrue(sawCancellation.get())

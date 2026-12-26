@@ -1,6 +1,7 @@
 package ru.ozero.desktop.engines.urnetwork
 
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -9,34 +10,34 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 
 class UrnetworkDesktopConnectionLifecycleTest {
-    @Test
-    fun `exceptional and cancelled exit signals produce failed snapshots`() {
-        val directory = Files.createTempDirectory("ozero-urnetwork-exit-signals-")
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `exceptional and cancelled exit signals produce failed snapshots`(
+        cancelled: Boolean,
+        @TempDir directory: Path,
+    ) {
         val cause = IllegalStateException("private provider detail")
+        val session = FakeRuntimeSession()
+        val connection = UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(directory, "test")) { session }
         try {
-            for (cancelled in listOf(false, true)) {
-                val session = FakeRuntimeSession()
-                val connection = UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(directory, "test")) { session }
-                try {
-                    connection.connect(true)
-                    if (cancelled) session.exit.cancel(false) else session.exit.completeExceptionally(cause)
-                    val snapshot = connection.snapshot()
-                    assertEquals(UrnetworkDesktopConnection.State.FAILED, snapshot.state)
-                    assertEquals("URnetwork connection ended unexpectedly", snapshot.failure)
-                    assertTrue(snapshot.cleanupPending)
-                    if (cancelled) {
-                        assertTrue(snapshot.diagnosticFailure is CancellationException)
-                    } else {
-                        assertSame(cause, snapshot.diagnosticFailure)
-                    }
-                } finally {
-                    assertTrue(connection.stopAndClose())
-                }
+            connection.connect(true)
+            if (cancelled) session.exit.cancel(false) else session.exit.completeExceptionally(cause)
+            val snapshot = connection.snapshot()
+            assertEquals(UrnetworkDesktopConnection.State.FAILED, snapshot.state)
+            assertEquals("URnetwork connection ended unexpectedly", snapshot.failure)
+            assertTrue(snapshot.cleanupPending)
+            if (cancelled) {
+                assertTrue(snapshot.diagnosticFailure is CancellationException)
+            } else {
+                assertSame(cause, snapshot.diagnosticFailure)
             }
         } finally {
-            directory.toFile().deleteRecursively()
+            assertTrue(connection.stopAndClose())
         }
     }
 

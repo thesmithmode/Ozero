@@ -579,7 +579,7 @@ private fun WarpRuntimeCard(
             )
             if (connection.state == DesktopWarpConnection.State.FAILED && connection.sessionPresent) {
                 Text(
-                    text = "Состояние: требуется очистка",
+                    text = desktopString("desktop_warp_cleanup_required"),
                     style = MaterialTheme.typography.bodySmall,
                     color = OzeroDesktopPalette.Text,
                 )

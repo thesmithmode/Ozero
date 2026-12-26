@@ -11,6 +11,7 @@ import org.json.JSONObject
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
+import ru.ozero.desktop.vpn.linux.requireTrustedLinuxExecutable
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
 import ru.ozero.desktop.vpn.linux.observeLinuxHelperExit
 
@@ -115,7 +116,7 @@ internal class LinuxByeDpiProcessLauncher(
 
         private fun isTrustedExecutable(path: Path): Boolean {
             return try {
-                LinuxHelperSessionBroker.requireTrustedExecutable(path)
+                requireTrustedLinuxExecutable(path)
                 true
             } catch (_: IllegalArgumentException) {
                 false
