@@ -74,6 +74,44 @@ class DesktopEngineOutputLoggerTest {
     }
 
     @Test
+    fun `drain hides wrapped FPTN fragments without changing readiness input or retaining stream state`() {
+        val logged = mutableListOf<String>()
+        val forwarded = mutableListOf<String>()
+        val logger = DesktopEngineOutputLogger("FPTN") { _, _, message -> logged += message }
+        val lines = listOf(
+            "Cookie: session=fptnb:QUJD",
+            " REVGR0hJ SktMTU5P UFFSU1RV",
+            "",
+            " WXo=; password=fixture",
+            "HTTP 503 retry=3",
+            "https://example.invalid/?token=fptn: YW",
+            " Jj",
+        )
+        val reader = logger.drain(lines.joinToString("\r\n").byteInputStream(), forwarded::add)
+        reader.join(2_000)
+        assertFalse(reader.isAlive)
+        assertEquals(lines.map { it.trim() }.filter { it.isNotEmpty() }, forwarded)
+        val hidden = "<redacted-uri>"
+        assertEquals(listOf(hidden, hidden, hidden, "HTTP 503 retry=3", hidden, hidden), logged)
+
+        val next = logger.drain("ready".byteInputStream())
+        next.join(2_000)
+        assertFalse(next.isAlive)
+        assertEquals("ready", logged.last())
+    }
+
+    @Test
+    fun `a truncated line can hide a token prefix after the capture limit`() {
+        val logged = mutableListOf<String>()
+        val logger = DesktopEngineOutputLogger("FPTN") { _, _, message -> logged += message }
+        val input = " ".repeat(2_049) + "fptn:QUJD\nREVGR0hJ\nSktMTU5P==\nretry=2"
+        val reader = logger.drain(input.byteInputStream())
+        reader.join(2_000)
+        assertFalse(reader.isAlive)
+        assertEquals(listOf("<redacted-uri>", "<redacted-uri>", "retry=2"), logged)
+    }
+
+    @Test
     fun `records bounded lines and forwards every nonempty line`() {
         val logged = mutableListOf<Triple<DesktopLogStore.Level, String, String>>()
         val forwarded = mutableListOf<String>()
