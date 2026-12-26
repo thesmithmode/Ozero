@@ -133,10 +133,29 @@ class EvidenceTests(unittest.TestCase):
         blocked = record('connect_blocked reason=engine_not_configured engine=WARP; private detail', 'WARP', 'WARN')
         lines = success() + [blocked]
         self.assertEqual(set(), evidence.evaluate(lines))
-        self.assertEqual('позже отклонено до проверки', evidence.summarize(lines)['WARP'][1])
-        # A block without a run ID cannot be assigned to the explicitly selected run.
-        self.assertEqual({'WARP'}, evidence.evaluate(lines, 'a123456789ab'))
+        self.assertEqual('позже зарегистрирован отказ без идентификатора запуска',
+                         evidence.summarize(lines)['WARP'][1])
+        # Without a run ID, a later block could belong to the selected run.
+        self.assertEqual(set(), evidence.evaluate(lines, 'a123456789ab'))
+        self.assertIn('без идентификатора запуска', evidence.summarize(lines, 'a123456789ab')['WARP'][1])
         self.assertEqual({'WARP'}, evidence.evaluate([blocked] + success()))
+
+    def test_scoped_blocks_are_applied_to_the_selected_run(self):
+        first = 'a123456789ab'
+        other = 'b123456789ab'
+        block = record(f'connect_blocked reason=engine_not_configured engine=WARP run={other}; detail',
+                       'WARP', 'WARN')
+        lines = success(run=first) + [block]
+        self.assertEqual(set(), evidence.evaluate(lines))
+        self.assertEqual({'WARP'}, evidence.evaluate(lines, first))
+        self.assertEqual(set(), evidence.evaluate(lines, other))
+        same_run = block.replace(f'run={other}', f'run={first}')
+        self.assertEqual(set(), evidence.evaluate(success(run=first) + [same_run], first))
+        malformed = block.replace(f'run={other}', 'run=invalid')
+        self.assertEqual(set(), evidence.evaluate(success(run=first) + [malformed], first))
+        mismatched = block.replace('[WARP]', '[FPTN]')
+        self.assertEqual(set(), evidence.evaluate(success(run=first) + [mismatched], first))
+        self.assertEqual({'WARP'}, evidence.evaluate([block] + success(run=first), first))
 
     def test_phase_component_verification_and_safe_failure_code(self):
         lines = success()

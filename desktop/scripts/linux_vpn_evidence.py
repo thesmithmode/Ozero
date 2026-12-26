@@ -60,6 +60,7 @@ class Attempt:
 def summarize(lines, run_filter=None):
     attempts = {}
     unscoped_blocks = {}
+    scoped_blocks = {}
 
     def entry_for(key, line_number):
         return attempts.setdefault(key, Attempt(first_line=line_number))
@@ -92,9 +93,23 @@ def summarize(lines, run_filter=None):
             else:
                 entry.events[index] = (engine, policy, path, subject, status)
         elif message.startswith('connect_blocked '):
-            block = re.match(r'connect_blocked reason=[a-z_]+ engine=([A-Z]+)(?:;|$)', message)
-            if block and block.group(1) in ENGINES and component == LABELS[block.group(1)]:
-                unscoped_blocks[block.group(1)] = line_number
+            engine_match = re.match(r'connect_blocked reason=[a-z_]+ engine=([A-Z]+)(?=;| |$)', message)
+            if not engine_match:
+                continue
+            engine = engine_match.group(1)
+            if engine not in ENGINES:
+                continue
+            if component != LABELS[engine] or level not in {'WARN', 'ERROR'}:
+                unscoped_blocks[engine] = line_number
+                continue
+            block = re.match(
+                r'connect_blocked reason=[a-z_]+ engine=[A-Z]+(?: run=([0-9a-f]{12}))?(?:;|$)', message,
+            )
+            run = block.group(1) if block else None
+            if run is None:
+                unscoped_blocks[engine] = line_number
+            else:
+                scoped_blocks[(engine, run)] = line_number
         elif message.startswith('connect phase=SELECTION '):
             continue
         elif message.startswith('connect phase='):
@@ -129,7 +144,11 @@ def summarize(lines, run_filter=None):
 
     for engine, entries in candidates.items():
         if not entries:
-            if run_filter is None and engine in unscoped_blocks:
+            relevant_blocks = [number for (name, run), number in scoped_blocks.items()
+                               if name == engine and (run_filter is None or run == run_filter)]
+            if engine in unscoped_blocks:
+                note(engine, 'зарегистрирован отказ без идентификатора запуска')
+            elif relevant_blocks:
                 note(engine, 'отклонено до проверки')
             continue
         # Compare the first retained event of each attempt across processes.
@@ -140,7 +159,13 @@ def summarize(lines, run_filter=None):
         latest_run = max(run_latest, key=run_latest.get)
         identity, entry = max((item for item in entries if item[0][0] == latest_run),
                               key=lambda item: item[0][1])
-        if run_filter is None and unscoped_blocks.get(engine, 0) > entry.first_line:
+        unscoped = unscoped_blocks.get(engine, 0)
+        scoped = max((number for (name, run), number in scoped_blocks.items()
+                      if name == engine and (run_filter is None or run == run_filter)), default=0)
+        if unscoped > entry.first_line and unscoped >= scoped:
+            note(engine, 'позже зарегистрирован отказ без идентификатора запуска')
+            continue
+        if scoped > entry.first_line:
             note(engine, 'позже отклонено до проверки')
             continue
         event_engines = {event[0] for event in entry.events.values()}
