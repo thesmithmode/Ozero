@@ -277,6 +277,8 @@ class DesktopMasqueAdapter internal constructor(
         var keepWorkspace = false
         try {
             writePrivateFile(config, profile.json)
+            runtime.afterConfigWrite()
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
             output = try {
                 launch(buildCommand(config, port, transport, ipv6Enabled, endpointIpv6), workspace, port)
             } catch (e: IOException) {
@@ -486,6 +488,7 @@ internal class DesktopMasqueRuntime(
     val sleep: (Long) -> Unit,
     val readinessProbe: (Int) -> Boolean,
     val readyHookAvailable: (Path) -> Boolean = { true },
+    val afterConfigWrite: () -> Unit = {},
 ) {
     companion object {
         fun system(readinessProbe: (Int) -> Boolean): DesktopMasqueRuntime = DesktopMasqueRuntime(

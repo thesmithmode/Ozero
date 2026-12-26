@@ -47,6 +47,7 @@ class MasqueCancellationRecoveryTest {
         root: Path = directory.resolve("private"),
         marker: Boolean = true,
         probe: () -> Boolean = { true },
+        afterConfigWrite: () -> Unit = {},
         launch: () -> Child = { Child() },
     ): DesktopMasqueAdapter {
         val binary = Files.createFile(directory.resolve("usque"))
@@ -63,6 +64,7 @@ class MasqueCancellationRecoveryTest {
             nanoTime = System::nanoTime,
             sleep = { throw InterruptedException("cancelled during start") },
             readinessProbe = { probe() },
+            afterConfigWrite = afterConfigWrite,
         )
         return DesktopMasqueAdapter(binary, root, runtime)
     }
@@ -78,6 +80,31 @@ class MasqueCancellationRecoveryTest {
         assertFalse(adapter.isReady())
         assertFalse(children.single().isAlive)
         assertFalse(Files.exists(workspaces.single()))
+    }
+
+    @Test
+    fun `interrupted startup does not launch either transport and removes its workspace`() {
+        var written = 0
+        val adapter = adapter(afterConfigWrite = {
+            Files.list(directory.resolve("private")).use { paths ->
+                val workspace = paths.toList().single()
+                assertTrue(Files.isRegularFile(workspace.resolve("config.json")))
+            }
+            written++
+            Thread.currentThread().interrupt()
+        })
+        for (transport in listOf(MasqueTransport.H2, MasqueTransport.H3)) {
+            val failure = checkInterrupt {
+                assertThrows(MasqueException::class.java) { adapter.start(PROFILE, transport) }
+            }
+            assertEquals("MASQUE startup interrupted", failure.message)
+            assertTrue(failure.cause is InterruptedException)
+            assertTrue(children.isEmpty())
+            assertTrue(workspaces.isEmpty())
+            assertEquals(0L, Files.list(directory.resolve("private")).use { it.count() })
+            assertFalse(adapter.isReady())
+        }
+        assertEquals(2, written)
     }
 
     @Test
