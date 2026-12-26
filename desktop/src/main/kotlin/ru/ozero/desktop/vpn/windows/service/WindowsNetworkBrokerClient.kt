@@ -829,7 +829,7 @@ class WindowsNetworkBrokerClient internal constructor(
 
         override fun close() {
             poll.cancel(false)
-            poller.shutdownNow()
+            poller.shutdown()
             lease.close()
             exit.complete(0)
         }

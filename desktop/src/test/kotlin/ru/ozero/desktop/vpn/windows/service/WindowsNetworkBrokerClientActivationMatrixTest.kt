@@ -2,6 +2,9 @@ package ru.ozero.desktop.vpn.windows.service
 
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -70,6 +73,39 @@ class WindowsNetworkBrokerClientActivationMatrixTest {
             assertEquals(2, polls.get())
         }
         assertEquals(1, pipe.closeCalls)
+    }
+
+    @Test
+    fun `normal HEV close lets an in-flight healthy poll finish before stop`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val pipe = RecordingTransport().apply {
+            health = {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                null
+            }
+        }
+        val client = WindowsNetworkBrokerClient { pipe }
+        val handle = client.startHevSession(hevRequest())
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val closeStarted = CountDownLatch(1)
+            val close = executor.submit {
+                closeStarted.countDown()
+                handle.close()
+            }
+            assertTrue(closeStarted.await(5, TimeUnit.SECONDS))
+            release.countDown()
+            close.get(5, TimeUnit.SECONDS)
+            assertEquals(0, handle.onExit.toCompletableFuture().get(5, TimeUnit.SECONDS))
+            assertEquals(1, pipe.closeCalls)
+            assertEquals(1, pipe.requests.count { it is WindowsNetworkBrokerProtocol.Request.Stop })
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+        }
     }
 
     @Test
