@@ -62,6 +62,15 @@ class EngineContractCiReportTest(unittest.TestCase):
         self.assertEqual(outcomes["SINGBOX"]["status"], "missing-selection")
         self.assertEqual(outcomes["BYEDPI"]["status"], "not-run")
 
+    def test_byedpi_requires_both_lifecycle_classes(self):
+        names = engine_ci.ENGINES["BYEDPI"]["classes"]
+        port_class = "ru.ozero.desktop.engines.byedpi.ByeDpiDesktopEnginePortLifecycleTest"
+        self.assertIn(port_class, names)
+        self.assertIsNotNone(engine_ci.selected_test_file(engine_ci.TEST_ROOT, port_class))
+        results = {name: {"tests": 1, "failures": 0, "errors": 0, "skipped": 0} for name in names}
+        del results[port_class]
+        self.assertEqual(engine_ci.engine_results(results)["BYEDPI"]["status"], "not-run")
+
     def test_masque_readiness_and_recovery_require_their_own_results(self):
         names = engine_ci.ENGINES["MASQUE"]["classes"]
         required = {

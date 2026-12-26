@@ -20,6 +20,7 @@ ENGINES = {
         "coverage": "offline lifecycle and admission",
         "classes": (
             "ru.ozero.desktop.engines.byedpi.ByeDpiDesktopEngineLifecycleTest",
+            "ru.ozero.desktop.engines.byedpi.ByeDpiDesktopEnginePortLifecycleTest",
             "ru.ozero.desktop.engines.byedpi.ByeDpiDesktopEngineAdmissionTest",
         ),
     },
