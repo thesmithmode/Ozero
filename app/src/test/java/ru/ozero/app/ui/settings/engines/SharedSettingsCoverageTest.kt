@@ -110,6 +110,32 @@ class SharedSettingsCoverageTest {
     }
 
     @Test
+    fun singboxConfirmationSeparatesDisabledAndEnabledActions() {
+        val enabled = mutableStateOf(false)
+        val events = mutableListOf<String>()
+        rule.setContent {
+            OzeroTheme {
+                SingboxConfirmDialog(
+                    title = "Remove source?",
+                    message = "Saved profiles will be removed.",
+                    confirmLabel = "Remove",
+                    cancelLabel = "Cancel",
+                    onConfirm = { events += "remove" },
+                    onDismiss = { events += "cancel" },
+                    confirmEnabled = enabled.value,
+                    modifier = Modifier.testTag("confirm-surface"),
+                )
+            }
+        }
+        rule.onNodeWithTag("confirm-surface").assertExists()
+        rule.onNodeWithText("Remove").assertIsNotEnabled()
+        rule.onNodeWithText("Cancel").performClick()
+        rule.runOnIdle { enabled.value = true }
+        rule.onNodeWithText("Remove").assertIsEnabled().performClick()
+        assertEquals(listOf("cancel", "remove"), events)
+    }
+
+    @Test
     fun transportSelectorHandlesSelectionAndOptionalApply() {
         val selected = mutableStateOf(WarpMasqueChoice.WARP)
         val showApply = mutableStateOf(false)
