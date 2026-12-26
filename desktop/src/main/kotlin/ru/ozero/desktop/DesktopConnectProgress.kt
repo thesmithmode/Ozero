@@ -97,6 +97,7 @@ internal class DesktopConnectProgress(
 
 private val attemptSequence = AtomicLong()
 private val processRunId = UUID.randomUUID().toString().replace("-", "").take(12)
+internal val desktopConnectionRunId: String get() = processRunId
 
 // Do not put arbitrary helper response text, profile names or endpoints in phase events.
 // Keep the complete code= field below the log sanitizer's opaque-token threshold.
