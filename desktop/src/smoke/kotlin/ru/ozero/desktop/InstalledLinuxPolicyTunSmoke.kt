@@ -62,7 +62,7 @@ internal object InstalledLinuxPolicyTunSmoke {
         check(files.markedNamespace.trim() == files.currentNamespace) {
             "The policy smoke is outside its isolated client network namespace"
         }
-        requireLabResolver(files.resolverLines, System.getenv("OZERO_INSTALLED_STATIC_DNS_PROOF_LAB") == "1")
+        requireLabResolver(files.resolverLines, usesStaticLabResolver(System::getenv))
         val fptn = System.getenv("OZERO_INSTALLED_POLICY_FPTN") == "1"
         requireLabNetwork(
             dependencies,
@@ -77,9 +77,18 @@ internal object InstalledLinuxPolicyTunSmoke {
         )
     }
 
+    internal fun usesStaticLabResolver(env: (String) -> String?): Boolean {
+        val proof = env("OZERO_INSTALLED_STATIC_DNS_PROOF_LAB") == "1"
+        val directNft = env("OZERO_INSTALLED_POLICY_DIRECT_NFT") == "1"
+        val groups = env("OZERO_INSTALLED_POLICY_GROUPS") == "1"
+        check(!directNft || groups) { "Direct nft DNS requires the group lab" }
+        check(!proof || !groups) { "The standalone DNS proof cannot run in a group lab" }
+        return proof || directNft
+    }
+
     internal fun requireLabResolver(lines: List<String>, staticDns: Boolean = false) {
         val expected = if (staticDns) "nameserver 192.0.2.2" else "nameserver 127.0.0.53"
-        check(lines.firstOrNull() == expected)
+        check(lines.firstOrNull() == expected) { "Unexpected primary lab DNS server" }
         check(lines.drop(1).none { it.trimStart().matches(Regex("nameserver(?:\\s.*)?")) }) {
             "Unexpected additional lab DNS server"
         }

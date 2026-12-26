@@ -22,6 +22,28 @@ class InstalledLinuxPolicySessionTest {
     private val fakeIp = "198.18.0.2"
 
     @Test
+    fun `direct nft groups and standalone proof require an isolated static resolver`() {
+        val groups = "OZERO_INSTALLED_POLICY_GROUPS"
+        val direct = "OZERO_INSTALLED_POLICY_DIRECT_NFT"
+        val proof = "OZERO_INSTALLED_STATIC_DNS_PROOF_LAB"
+        fun isStatic(vararg flags: String) = InstalledLinuxPolicyTunSmoke.usesStaticLabResolver {
+            if (it in flags) "1" else "0"
+        }
+        assertTrue(!isStatic())
+        assertTrue(!isStatic(groups))
+        assertTrue(isStatic(proof))
+        assertTrue(isStatic(groups, direct))
+        assertThrows(IllegalStateException::class.java) { isStatic(direct) }
+        assertThrows(IllegalStateException::class.java) { isStatic(groups, proof) }
+        val resolver = listOf("nameserver 192.0.2.2", "options timeout:4 attempts:1")
+        InstalledLinuxPolicyTunSmoke.requireLabResolver(resolver, staticDns = true)
+        assertThrows(IllegalStateException::class.java) { InstalledLinuxPolicyTunSmoke.requireLabResolver(resolver) }
+        assertThrows(IllegalStateException::class.java) {
+            InstalledLinuxPolicyTunSmoke.requireLabResolver(resolver + "nameserver 127.0.0.53", staticDns = true)
+        }
+    }
+
+    @Test
     fun `UDP no route is blocked even when wrapped by DatagramSocket connect`() {
         assertTrue(!InstalledLinuxIpv6BlockSmoke.udpProbe { throw NoRouteToHostException() })
         assertTrue(!InstalledLinuxIpv6BlockSmoke.udpProbe { throw UncheckedIOException(NoRouteToHostException()) })

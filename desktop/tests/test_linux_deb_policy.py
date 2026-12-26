@@ -18,6 +18,17 @@ class LinuxPolicyPeerTest(unittest.TestCase):
     def setUpClass(cls):
         cls.peer = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("smoke_linux_deb_policy.py"))))
 
+    def test_static_group_scenario_selects_nft_without_starting_the_separate_dns_proof(self):
+        env = self.peer.policy_environment(True, False, True)
+        self.assertIn("OZERO_INSTALLED_POLICY_GROUPS=1", env)
+        self.assertIn("OZERO_INSTALLED_POLICY_DIRECT_NFT=1", env)
+        self.assertNotIn("OZERO_INSTALLED_STATIC_DNS_PROOF_LAB=1", env)
+        for groups, gfvpn in ((True, False), (False, False), (False, True)):
+            self.assertIn("OZERO_INSTALLED_POLICY_DIRECT_NFT=0", self.peer.policy_environment(groups, gfvpn, False))
+        for groups, gfvpn in ((False, False), (False, True), (True, True)):
+            with self.subTest(groups=groups, gfvpn=gfvpn), self.assertRaises(RuntimeError):
+                self.peer.policy_environment(groups, gfvpn, True)
+
     def test_resolver_uses_resolved_backend_fixture_before_binding(self):
         globals_ = self.peer.install_private_resolver.__globals__
         lab = mock.Mock()

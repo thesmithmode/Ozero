@@ -597,6 +597,16 @@ def verify_native_workspaces_retired():
     print("OZERO_INSTALLED_NATIVE_NOEXEC_TRAFFIC_AND_CLEANUP_OK", flush=True)
 
 
+def policy_environment(groups, gfvpn, static):
+    require(not static or (groups and not gfvpn), "Static Direct DNS requires the group scenario")
+    return [
+        "OZERO_INSTALLED_POLICY_LAB=1",
+        "OZERO_INSTALLED_POLICY_GROUPS=" + ("1" if groups else "0"),
+        "OZERO_INSTALLED_POLICY_GFVPN_SECONDARY=" + ("1" if gfvpn else "0"),
+        "OZERO_INSTALLED_POLICY_DIRECT_NFT=" + ("1" if static else "0"),
+    ]
+
+
 def exercise(uid, launcher, groups=False, gfvpn=False, prepare_https=None, coverage_scenario=None, static=False):
     user = pwd.getpwuid(uid)
     client, server = lab.create_pair()
@@ -626,9 +636,7 @@ def exercise(uid, launcher, groups=False, gfvpn=False, prepare_https=None, cover
         resolver = start_service(stack, client, user.pw_name, "stub", uid)
         wait_ipv6_ready(client)
         command = [*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--", "/usr/bin/env",
-                   "HOME=" + user.pw_dir, *runtime_environment, "OZERO_INSTALLED_POLICY_LAB=1",
-                   "OZERO_INSTALLED_POLICY_GROUPS=" + ("1" if groups else "0"),
-                   "OZERO_INSTALLED_POLICY_GFVPN_SECONDARY=" + ("1" if gfvpn else "0")]
+                   "HOME=" + user.pw_dir, *runtime_environment, *policy_environment(groups, gfvpn, static)]
         if https_fixture is not None:
             command.append("OZERO_INSTALLED_SINGBOX_HTTPS_LAB=1")
         command.extend(["/usr/bin/xvfb-run", "-a", launcher, "--linux-installed-vpn-smoke"])
