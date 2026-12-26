@@ -48,6 +48,8 @@ class DesktopEngineStartFeedbackTest {
             val safe = checkNotNull(message)
             assertFalse(safe.contains("secret"))
             assertFalse(safe.contains("example.test"))
+            assertFalse(safe.contains("private"))
+            assertFalse(safe.contains("user"))
             assertFalse(safe.contains('\n'))
             assertTrue(safe.startsWith("offline"))
         }

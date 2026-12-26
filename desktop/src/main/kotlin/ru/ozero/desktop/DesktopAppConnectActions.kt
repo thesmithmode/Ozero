@@ -782,11 +782,13 @@ internal fun engineStartError(
     return message?.let(::safeEngineStartMessage)?.ifBlank { fallback }
 }
 
-private fun safeEngineStartMessage(message: String): String = DesktopLogStore.sanitizeForDisplay(message)
-    .replace(Regex("(?i)\\b[a-z][a-z0-9+.-]*://[^\\s\"'<>]+"), "<redacted-url>")
-    .replace(Regex("\\s+"), " ")
-    .trim()
-    .take(300)
+private fun safeEngineStartMessage(message: String): String {
+    val withoutUrls = message.replace(Regex("(?i)\\b[a-z][a-z0-9+.-]*://[^\\s\"']+"), "<redacted-url>")
+    return DesktopLogStore.sanitizeForDisplay(withoutUrls)
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .take(300)
+}
 
 internal val DesktopAppState.connectGfVpn: () -> Unit get() = connect@{
     if (gfVpnOperationPending || gfVpnBusy || gfVpnAutoRefreshPending) return@connect
