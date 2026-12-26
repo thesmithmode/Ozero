@@ -151,7 +151,8 @@ internal class DnsOverHttpsUpstreamResolver(
                 .callTimeout(callTimeoutMillis, TimeUnit.MILLISECONDS)
                 .followRedirects(false)
                 .followSslRedirects(false)
-                .retryOnConnectionFailure(false)
+                // DNS POSTs are read-only; retry only the already pinned routes within the same call deadline.
+                .retryOnConnectionFailure(true)
                 .apply {
                     if (socketFactory != null) this.socketFactory(socketFactory)
                 }
