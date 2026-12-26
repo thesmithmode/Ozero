@@ -20,7 +20,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONObject
-import com.sun.jna.ptr.PointerByReference
 import ru.ozero.desktop.settings.DesktopPrivateFiles
 import ru.ozero.desktop.settings.setOwnerOnlyAcl
 
@@ -31,12 +30,17 @@ internal class UrnetworkDesktopAuthBootstrapper(
     private val authTimeoutMillis: Long = TimeUnit.SECONDS.toMillis(AUTH_TIMEOUT_SECONDS),
     private val randomName: () -> String = ::newNetworkName,
 ) {
-    fun bootstrap(termsAccepted: Boolean): BootstrapResult {
+    fun bootstrap(termsAccepted: Boolean, controlPinsJson: String? = null): BootstrapResult {
         require(termsAccepted) { "URnetwork terms must be accepted before account bootstrap" }
         Files.createDirectories(storageDirectory)
         DesktopPrivateFiles.restrictOwnedDirectory(storageDirectory)
         if ("posix" !in storageDirectory.fileSystem.supportedFileAttributeViews()) setOwnerOnlyAcl(storageDirectory)
-        val manager = nativeApi.urnet_new_network_space_manager(storageDirectory.toAbsolutePath().toString())
+        val path = storageDirectory.toAbsolutePath().toString()
+        val manager = if (controlPinsJson == null) {
+            nativeApi.urnet_new_network_space_manager(path)
+        } else {
+            nativeApi.urnet_ozero_new_pinned_network_space_manager(path, controlPinsJson)
+        }
         check(manager != 0L) { "URnetwork network-space manager could not be created" }
         var space = 0L
         var activeSpaceSet = false
@@ -47,6 +51,11 @@ internal class UrnetworkDesktopAuthBootstrapper(
                 NETWORK_SPACE_VALUES.toString(),
             )
             check(space != 0L) { "URnetwork network space could not be initialized" }
+            if (controlPinsJson != null) {
+                check(nativeApi.urnet_ozero_set_control_pins(space, controlPinsJson) != 0.toByte()) {
+                    "URnetwork control-plane pin installation failed"
+                }
+            }
             nativeApi.urnet_network_space_manager_set_active_network_space(manager, space)
             activeSpaceSet = true
             val api = nativeApi.urnet_network_space_get_api(space)
@@ -59,51 +68,65 @@ internal class UrnetworkDesktopAuthBootstrapper(
             } finally {
                 nativeApi.urnet_release(api)
             }
-            val instanceId = UrnetworkNativeLibrary.takeString(nativeApi, nativeApi.urnet_new_id())
-                ?.takeIf(String::isNotBlank)
-                ?: throw IllegalStateException("URnetwork could not allocate a device instance ID")
-            val networkSpaceJson = JSONObject()
-                .put("key", NETWORK_SPACE_KEY)
-                .put("values", NETWORK_SPACE_VALUES)
-                .toString()
-            val validated = UrnetworkDesktopSessionConfig.validate(
-                JSONObject()
-                    .put("clientJwt", clientJwt)
-                    .put("networkSpaceJson", networkSpaceJson)
-                    .put("instanceId", instanceId)
-                    .put("appVersion", appVersion)
-                    .toString(),
-            )
-            val config = (validated as? UrnetworkDesktopSessionConfig.Validation.Ready)?.config
-                ?: throw IllegalStateException("URnetwork bootstrap returned invalid runtime fields")
+            val config = validatedSessionConfig(clientJwt)
             return BootstrapResult(manager, space, config)
         } catch (failure: Throwable) {
+            val resources = mutableListOf<AutoCloseable>()
             if (activeSpaceSet) {
-                runCatching {
+                resources += AutoCloseable {
                     nativeApi.urnet_network_space_manager_set_active_network_space(manager, 0L)
-                }.onFailure { if (it !== failure) failure.addSuppressed(it) }
+                }
             }
             if (space != 0L) {
-                runCatching { closeHandle(nativeApi, space, nativeApi::urnet_network_space_close) }
-                    .onFailure { if (it !== failure) failure.addSuppressed(it) }
+                resources += NativeStartupHandle(nativeApi, space, nativeApi::urnet_network_space_close)
             }
-            runCatching { closeHandle(nativeApi, manager, nativeApi::urnet_network_space_manager_close) }
-                .onFailure { if (it !== failure) failure.addSuppressed(it) }
-            runCatching { nativeApi.urnet_free_memory() }.onFailure { if (it !== failure) failure.addSuppressed(it) }
+            resources += NativeStartupHandle(nativeApi, manager, nativeApi::urnet_network_space_manager_close)
+            resources += AutoCloseable { nativeApi.urnet_free_memory() }
+            val cleanup = SequentialStartupCleanup(resources)
+            try {
+                cleanup.close()
+            } catch (cleanupFailure: Throwable) {
+                failure.addSuppressed(cleanupFailure)
+                throw UrnetworkStartupCleanupException(failure, cleanup)
+            }
             throw failure
         }
     }
 
+    private fun validatedSessionConfig(clientJwt: String): UrnetworkDesktopSessionConfig {
+        val instanceId = UrnetworkNativeLibrary.takeString(nativeApi, nativeApi.urnet_new_id())
+            ?.takeIf(String::isNotBlank)
+            ?: throw IllegalStateException("URnetwork could not allocate a device instance ID")
+        val networkSpaceJson = JSONObject()
+            .put("key", NETWORK_SPACE_KEY)
+            .put("values", NETWORK_SPACE_VALUES)
+            .toString()
+        val validated = UrnetworkDesktopSessionConfig.validate(
+            JSONObject()
+                .put("clientJwt", clientJwt)
+                .put("networkSpaceJson", networkSpaceJson)
+                .put("instanceId", instanceId)
+                .put("appVersion", appVersion)
+                .toString(),
+        )
+        return (validated as? UrnetworkDesktopSessionConfig.Validation.Ready)?.config
+            ?: throw IllegalStateException("URnetwork bootstrap returned invalid runtime fields")
+    }
+
     private fun requestWalletChallenge(api: Long, address: String): String {
         val request = JSONObject().put("wallet_address", address).put("blockchain", WALLET_BLOCKCHAIN)
-        val response = callAuth { callback, context ->
+        val response = callAuth(UrnetworkAuthAction.CHALLENGE) { callback, context ->
             nativeApi.urnet_api_auth_wallet_challenge(api, request.toString(), callback, context)
         }
-        val payload = JSONObject(response)
-        check(payload.optJSONObject("error") == null) { "URnetwork wallet challenge was rejected" }
+        val payload = parseAuthResponse(response, UrnetworkAuthAction.CHALLENGE)
+        check(payload.optJSONObject("error") == null) {
+            authMessage(UrnetworkAuthAction.CHALLENGE, UrnetworkAuthCategory.REJECTED)
+        }
         // The SDK expects the exact server-issued text, including whitespace and line breaks.
         return (payload.opt("message_template") as? String)?.takeIf(String::isNotBlank)
-            ?: throw IllegalStateException("URnetwork wallet challenge returned no message")
+            ?: throw IllegalStateException(
+                authMessage(UrnetworkAuthAction.CHALLENGE, UrnetworkAuthCategory.INVALID_RESPONSE),
+            )
     }
 
     private fun authenticateNetwork(api: Long, identity: DeviceIdentity): String {
@@ -139,7 +162,7 @@ internal class UrnetworkDesktopAuthBootstrapper(
     }
 
     private fun createGuestNetwork(api: Long): String {
-        val createResult = callAuth { callback, context ->
+        val createResult = callAuth(UrnetworkAuthAction.CREATE) { callback, context ->
             nativeApi.urnet_api_network_create(
                 api,
                 JSONObject().put("terms", true).put("guest_mode", true).toString(),
@@ -147,14 +170,16 @@ internal class UrnetworkDesktopAuthBootstrapper(
                 context,
             )
         }
-        val create = JSONObject(createResult)
-        create.optJSONObject("error")?.let { throw IllegalStateException("URnetwork guest network was rejected") }
+        val create = parseAuthResponse(createResult, UrnetworkAuthAction.CREATE)
+        create.optJSONObject("error")?.let {
+            throw IllegalStateException(authMessage(UrnetworkAuthAction.CREATE, UrnetworkAuthCategory.REJECTED))
+        }
         return create.optJSONObject("network")?.credential("by_jwt")
             ?: throw IllegalStateException("URnetwork guest network returned no credential")
     }
 
     private fun loginWallet(api: Long, walletAuth: JSONObject): String? {
-        val loginResult = callAuth { callback, context ->
+        val loginResult = callAuth(UrnetworkAuthAction.LOGIN) { callback, context ->
             nativeApi.urnet_api_auth_login(
                 api,
                 JSONObject().put("wallet_auth", walletAuth).toString(),
@@ -162,15 +187,17 @@ internal class UrnetworkDesktopAuthBootstrapper(
                 context,
             )
         }
-        val login = JSONObject(loginResult)
-        login.optJSONObject("error")?.let { throw IllegalStateException("URnetwork wallet sign-in was rejected") }
+        val login = parseAuthResponse(loginResult, UrnetworkAuthAction.LOGIN)
+        login.optJSONObject("error")?.let {
+            throw IllegalStateException(authMessage(UrnetworkAuthAction.LOGIN, UrnetworkAuthCategory.REJECTED))
+        }
         login.optJSONObject("network")?.credential("by_jwt")?.let { return it }
         check(login.has("wallet_auth")) { "URnetwork wallet sign-in did not return a network credential" }
         return null
     }
 
     private fun createWalletNetwork(api: Long, walletAuth: JSONObject): String {
-        val createResult = callAuth { callback, context ->
+        val createResult = callAuth(UrnetworkAuthAction.CREATE) { callback, context ->
             nativeApi.urnet_api_network_create(
                 api,
                 JSONObject()
@@ -182,63 +209,82 @@ internal class UrnetworkDesktopAuthBootstrapper(
                 context,
             )
         }
-        val create = JSONObject(createResult)
-        create.optJSONObject("error")?.let { throw IllegalStateException("URnetwork network creation was rejected") }
+        val create = parseAuthResponse(createResult, UrnetworkAuthAction.CREATE)
+        create.optJSONObject("error")?.let {
+            throw IllegalStateException(authMessage(UrnetworkAuthAction.CREATE, UrnetworkAuthCategory.REJECTED))
+        }
         return create.optJSONObject("network")?.credential("by_jwt")
             ?: throw IllegalStateException("URnetwork network creation returned no credential")
     }
 
     private fun acquireClientJwt(api: Long): String {
-        val error = PointerByReference()
-        val responsePointer = nativeApi.urnet_api_auth_network_client_sync(
-            api,
-            JSONObject()
-                .put("description", DEVICE_DESCRIPTION)
-                .put("device_spec", DEVICE_SPEC)
-                .toString(),
-            error,
-        )
-        val errorMessage = UrnetworkNativeLibrary.takeString(nativeApi, error.value)
-        check(errorMessage == null) { "URnetwork client authentication failed" }
-        val response = UrnetworkNativeLibrary.takeString(nativeApi, responsePointer)
-            ?: throw IllegalStateException("URnetwork client authentication returned no response")
-        val payload = JSONObject(response)
+        val response = callAuth(UrnetworkAuthAction.CLIENT) { callback, context ->
+            nativeApi.urnet_api_auth_network_client(
+                api,
+                JSONObject()
+                    .put("description", DEVICE_DESCRIPTION)
+                    .put("device_spec", DEVICE_SPEC)
+                    .toString(),
+                callback,
+                context,
+            )
+        }
+        return parseClientCredential(response)
+    }
+
+    private fun parseClientCredential(response: String): String {
+        val payload = parseAuthResponse(response, UrnetworkAuthAction.CLIENT)
         payload.optJSONObject("error")?.let {
-            throw IllegalStateException("URnetwork client authentication was rejected")
+            throw IllegalStateException(authMessage(UrnetworkAuthAction.CLIENT, UrnetworkAuthCategory.REJECTED))
         }
         return payload.credential("by_client_jwt")
             ?: throw IllegalStateException("URnetwork client authentication returned no credential")
     }
 
-    private fun callAuth(invoke: (UrnetworkNativeApi.AuthCallback, Pointer) -> Unit): String {
+    private fun authMessage(action: UrnetworkAuthAction, category: UrnetworkAuthCategory): String =
+        UrnetworkAuthDiagnostic(action, category).safeMessage()
+
+    private fun parseAuthResponse(response: String, action: UrnetworkAuthAction): JSONObject = try {
+        JSONObject(response)
+    } catch (_: org.json.JSONException) {
+        throw IllegalStateException(
+            UrnetworkAuthDiagnostic(action, UrnetworkAuthCategory.INVALID_RESPONSE).safeMessage(),
+        )
+    }
+
+    private fun callAuth(
+        action: UrnetworkAuthAction,
+        invoke: (UrnetworkNativeApi.AuthCallback, Pointer) -> Unit,
+    ): String {
         val token = NEXT_TOKEN.incrementAndGet()
         val response = CompletableFuture<AuthResponse>()
         PENDING[token] = response
         val reply = try {
             invoke(AUTH_CALLBACK, Pointer.createConstant(token))
             response.get(authTimeoutMillis, TimeUnit.MILLISECONDS)
-        } catch (timeout: TimeoutException) {
-            throw AuthTransportException("URnetwork authentication timed out", timeout)
+        } catch (_: TimeoutException) {
+            throw AuthTransportException(UrnetworkAuthDiagnostic(action, UrnetworkAuthCategory.TIMEOUT).safeMessage())
         } finally {
             PENDING.remove(token)
         }
-        return reply.requireJson()
+        return reply.requireJson(action)
     }
 
-    private fun AuthResponse.requireJson(): String {
+    private fun AuthResponse.requireJson(action: UrnetworkAuthAction): String {
         if (error != null) {
+            val diagnostic = classifyUrnetworkAuthFailure(action, error)
             // An explicit bad request is a rejection. Transport failures must not create another network.
-            if (error.startsWith("400 ")) throw IllegalStateException("URnetwork authentication request was rejected")
-            throw AuthTransportException("URnetwork authentication request failed")
+            if (error.startsWith("400 ")) throw IllegalStateException(diagnostic.safeMessage())
+            throw AuthTransportException(diagnostic.safeMessage())
         }
-        return json?.takeIf(String::isNotBlank)
-            ?: throw IllegalStateException("URnetwork authentication returned no response")
+        return json?.takeIf(String::isNotBlank) ?: throw IllegalStateException(
+            UrnetworkAuthDiagnostic(action, UrnetworkAuthCategory.INVALID_RESPONSE).safeMessage(),
+        )
     }
 
     private data class AuthResponse(val json: String?, val error: String?)
 
-    private class AuthTransportException(message: String, cause: Throwable? = null) :
-        IllegalStateException(message, cause)
+    private class AuthTransportException(message: String) : IllegalStateException(message)
 
     private fun JSONObject.credential(key: String): String? = (opt(key) as? String)?.takeIf(String::isNotBlank)
 
@@ -370,14 +416,6 @@ internal class UrnetworkDesktopAuthBootstrapper(
         fun newNetworkName(): String = buildString {
             append('n')
             repeat(16) { append("0123456789abcdef".random()) }
-        }
-
-        fun closeHandle(api: UrnetworkNativeApi, handle: Long, close: (Long) -> Unit) {
-            try {
-                close(handle)
-            } finally {
-                api.urnet_release(handle)
-            }
         }
     }
 }

@@ -20,6 +20,8 @@ PACKAGE_PATHS = (
     "/usr/libexec/ozero",
     "/usr/share/polkit-1/actions/org.ozero.vpn.policy",
     "/usr/share/applications/ozero-Ozero.desktop",
+    "/usr/share/icons/hicolor/192x192/apps/ozero-Ozero.png",
+    "/usr/share/icons/hicolor/scalable/apps/ozero-Ozero.svg",
 )
 
 

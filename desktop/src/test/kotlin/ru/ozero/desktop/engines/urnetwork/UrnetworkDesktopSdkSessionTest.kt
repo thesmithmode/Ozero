@@ -5,6 +5,7 @@ import com.sun.jna.Pointer
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -14,9 +15,76 @@ import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 
 class UrnetworkDesktopSdkSessionTest {
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `provider snapshot gates connecting readiness on current selected destination`() {
+        var status = "CONNECTING"
+        var connected = true
+        var ready = true
+        var callsToSnapshot = 0
+        val expectedIds = mutableListOf<String>()
+        val api = nativeApi(mutableListOf()) { name, args ->
+            when (name) {
+                "urnet_connect_view_controller_get_connection_status" ->
+                    Memory(status.toByteArray().size + 1L).apply { setString(0, status) }
+                "urnet_connect_view_controller_get_connected" -> if (connected) 1.toByte() else 0.toByte()
+                "urnet_ozero_provider_ready" -> {
+                    callsToSnapshot++
+                    expectedIds += args[1] as String
+                    if (ready) 1.toByte() else 0.toByte()
+                }
+                else -> null
+            }
+        }
+        val selected = UrnetworkDesktopLocationChoice(
+            "11111111-1111-4111-8111-111111111111", "Paris", "city", "FR",
+        )
+        assertTrue(UrnetworkDesktopSdkSession.hasConnectedProvider(api, 4L, selected, starting = true))
+        assertEquals(selected.id, JSONObject(expectedIds.single()).getString("location_id"))
+        ready = false
+        assertFalse(UrnetworkDesktopSdkSession.hasConnectedProvider(api, 4L, selected, starting = true))
+        status = "CONNECTED"
+        assertFalse(UrnetworkDesktopSdkSession.hasConnectedProvider(api, 4L, selected))
+        ready = true
+        connected = false
+        val priorCalls = callsToSnapshot
+        assertFalse(UrnetworkDesktopSdkSession.hasConnectedProvider(api, 4L, selected))
+        assertEquals(priorCalls, callsToSnapshot)
+        status = "CONNECT_FAILED"
+        assertThrows(IllegalStateException::class.java) {
+            UrnetworkDesktopSdkSession.hasConnectedProvider(api, 4L, selected, starting = true)
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `provider loss stops the packet bridge and reports a failed session`() {
+        val calls = mutableListOf<String>()
+        val providerReady = AtomicBoolean(true)
+        val api = nativeApi(calls) { name, _ ->
+            if (name == "urnet_ozero_provider_ready") {
+                if (providerReady.get()) 1.toByte() else 0.toByte()
+            } else {
+                null
+            }
+        }
+        val bridge = UrnetworkPacketTunnelBridge(TestTunnel(), TestPacketPort())
+        val session = newSession(api, bootstrap(), bridge, calls, bridge.start())
+        session.use {
+            assertTrue(it.isReady())
+            providerReady.set(false)
+            assertEquals("URnetwork connection ended unexpectedly", it.exitSignal().get(3, TimeUnit.SECONDS).message)
+            assertFalse(it.isReady())
+            assertFalse(bridge.isHealthy())
+        }
+        assertEquals("route.close", calls.last())
+    }
+
     @Test
     fun `intentional close does not publish an unexpected monitor failure`() {
         val calls = mutableListOf<String>()
@@ -170,7 +238,7 @@ class UrnetworkDesktopSdkSessionTest {
         lease: AutoCloseable = AutoCloseable { calls += "route.close" },
     ): UrnetworkDesktopSdkSession {
         val constructor = UrnetworkDesktopSdkSession::class.java.declaredConstructors.single {
-            it.parameterCount == 7
+            it.parameterCount == 8
         }
         constructor.isAccessible = true
         return constructor.newInstance(
@@ -181,6 +249,7 @@ class UrnetworkDesktopSdkSessionTest {
             bridge,
             pump,
             lease,
+            null,
         ) as UrnetworkDesktopSdkSession
     }
 
@@ -195,6 +264,7 @@ class UrnetworkDesktopSdkSessionTest {
             intercept(method.name, args ?: emptyArray()) ?: when (method.name) {
                 "urnet_connect_view_controller_get_connected" -> 1.toByte()
                 "urnet_connect_view_controller_get_connection_status" -> Memory(10).apply { setString(0, "CONNECTED") }
+                "urnet_ozero_provider_ready" -> 1.toByte()
                 "urnet_free_string" -> (args?.first() as Memory).close()
                 "urnet_release" -> {
                     calls += "urnet_release:${args?.get(0)}"

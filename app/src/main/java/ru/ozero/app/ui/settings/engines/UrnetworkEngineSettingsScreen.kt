@@ -4,33 +4,24 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -40,7 +31,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -49,8 +39,8 @@ import ru.ozero.app.ui.theme.OzeroPalette
 import ru.ozero.app.ui.urnetwork.UrnetworkBalanceCard
 import ru.ozero.app.ui.utils.formatBytes
 import ru.ozero.app.urnetwork.UrnetworkBalanceState
-import ru.ozero.engineurnetwork.UrnetworkSdkBridge
 import ru.ozero.engineurnetwork.UrnetworkProvideNetworkMode
+import ru.ozero.engineurnetwork.UrnetworkSdkBridge
 import ru.ozero.engineurnetwork.UrnetworkWindowType
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -105,17 +95,7 @@ fun UrnetworkEngineSettingsScreen(
                         InsufficientBalanceBanner()
                     }
                     UrnetworkBalanceCard(state = balanceState)
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = OzeroPalette.Bg1),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.urnetwork_location_connect_first),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = OzeroPalette.Text2,
-                            modifier = Modifier.padding(16.dp),
-                        )
-                    }
+                    UrnetworkConnectFirstCard(stringResource(R.string.urnetwork_location_connect_first))
                     SettingsCard(
                         windowType = windowType,
                         fixedIp = fixedIp,
@@ -221,39 +201,23 @@ private fun LocationListContent(
                     onSelectProvideNetworkMode = onSelectProvideNetworkMode,
                     onOpenSharedTraffic = onOpenSharedTraffic,
                 )
-                Text(
-                    text = stringResource(R.string.urnetwork_location_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = OzeroPalette.Text2,
-                    modifier = Modifier.padding(top = 20.dp, bottom = 4.dp),
-                )
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text(stringResource(R.string.urnetwork_search_hint)) },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { onSearchQueryChange("") }) {
-                                Icon(Icons.Filled.Clear, contentDescription = null)
-                            }
-                        }
-                    },
-                    singleLine = true,
+                UrnetworkLocationTitle(stringResource(R.string.urnetwork_location_title))
+                UrnetworkLocationSearch(
+                    query = searchQuery,
+                    hint = stringResource(R.string.urnetwork_search_hint),
+                    onQueryChange = onSearchQueryChange,
                 )
             }
         }
         if (searchQuery.isEmpty()) {
             item {
-                LocationRow(
+                UrnetworkLocationListItem(
                     name = stringResource(R.string.urnetwork_location_best_available),
                     flag = "",
                     providerCount = 0,
                     selected = isBestAvailable,
                     onClick = { onSelect(null) },
                 )
-                HorizontalDivider(color = OzeroPalette.Line)
             }
         }
         if (bestMatches.isNotEmpty()) {
@@ -270,7 +234,7 @@ private fun LocationListContent(
                     selectedLocation?.countryCode == item.location.countryCode &&
                     selectedLocation?.region == item.location.region &&
                     selectedLocation?.city == item.location.city
-                LocationRow(
+                UrnetworkLocationListItem(
                     name = item.name,
                     flag = item.flag,
                     providerCount = item.providerCount,
@@ -279,7 +243,6 @@ private fun LocationListContent(
                     isStrongPrivacy = item.isStrongPrivacy,
                     onClick = { onSelect(item.location) },
                 )
-                HorizontalDivider(color = OzeroPalette.Line)
             }
         }
         if (countries.isNotEmpty()) {
@@ -288,7 +251,7 @@ private fun LocationListContent(
                     selectedLocation?.countryCode == item.location.countryCode &&
                     selectedLocation?.region == null &&
                     selectedLocation?.city == null
-                LocationRow(
+                UrnetworkLocationListItem(
                     name = item.name,
                     flag = item.flag,
                     providerCount = item.providerCount,
@@ -297,7 +260,6 @@ private fun LocationListContent(
                     isStrongPrivacy = item.isStrongPrivacy,
                     onClick = { onSelect(item.location) },
                 )
-                HorizontalDivider(color = OzeroPalette.Line)
             }
         }
         if (regions.isNotEmpty()) {
@@ -314,7 +276,7 @@ private fun LocationListContent(
                     selectedLocation?.countryCode == item.location.countryCode &&
                     selectedLocation?.region == item.location.region &&
                     selectedLocation?.city == null
-                LocationRow(
+                UrnetworkLocationListItem(
                     name = item.name,
                     flag = item.flag,
                     providerCount = item.providerCount,
@@ -323,7 +285,6 @@ private fun LocationListContent(
                     isStrongPrivacy = item.isStrongPrivacy,
                     onClick = { onSelect(item.location) },
                 )
-                HorizontalDivider(color = OzeroPalette.Line)
             }
         }
         if (cities.isNotEmpty()) {
@@ -339,7 +300,7 @@ private fun LocationListContent(
                 val selected = !isBestAvailable &&
                     selectedLocation?.countryCode == item.location.countryCode &&
                     selectedLocation?.city == item.location.city
-                LocationRow(
+                UrnetworkLocationListItem(
                     name = item.name,
                     flag = item.flag,
                     providerCount = item.providerCount,
@@ -348,7 +309,6 @@ private fun LocationListContent(
                     isStrongPrivacy = item.isStrongPrivacy,
                     onClick = { onSelect(item.location) },
                 )
-                HorizontalDivider(color = OzeroPalette.Line)
             }
         }
     }
@@ -368,22 +328,15 @@ private fun SettingsCard(
     onSelectProvideNetworkMode: (UrnetworkProvideNetworkMode) -> Unit,
     onOpenSharedTraffic: () -> Unit,
 ) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp),
-        colors = CardDefaults.cardColors(containerColor = OzeroPalette.Bg1),
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+    UrnetworkSettingsCard(
+        provide = {
             ProvideSection(
                 provideNetworkMode = provideNetworkMode,
                 onSelectProvideNetworkMode = onSelectProvideNetworkMode,
             )
-            SharedTrafficSection(
-                sharedTrafficBytes = sharedTrafficBytes,
-                onClick = onOpenSharedTraffic,
-            )
-            SectionDivider()
+        },
+        traffic = { SharedTrafficSection(sharedTrafficBytes, onOpenSharedTraffic) },
+        mode = {
             ModeSection(
                 selected = windowType,
                 fixedIp = fixedIp,
@@ -392,10 +345,9 @@ private fun SettingsCard(
                 onToggleFixedIp = onToggleFixedIp,
                 onToggleAllowDirect = onToggleAllowDirect,
             )
-            SectionDivider()
-            CheckIpRow()
-        }
-    }
+        },
+        checkIp = { CheckIpRow() },
+    )
 }
 
 @Composable
@@ -408,15 +360,7 @@ private fun ProvideSection(
         selected = provideNetworkMode,
         onSelect = onSelectProvideNetworkMode,
     )
-    SectionDivider()
-}
-
-@Composable
-private fun SectionDivider() {
-    HorizontalDivider(
-        modifier = Modifier.padding(vertical = 12.dp),
-        color = OzeroPalette.Line,
-    )
+    UrnetworkSectionDivider()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -453,7 +397,6 @@ private fun ProvideNetworkModeSection(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ModeSection(
     selected: UrnetworkWindowType,
@@ -463,116 +406,49 @@ private fun ModeSection(
     onToggleFixedIp: (Boolean) -> Unit,
     onToggleAllowDirect: (Boolean) -> Unit,
 ) {
-    val modes = listOf(
-        UrnetworkWindowType.AUTO to R.string.urnetwork_mode_auto,
-        UrnetworkWindowType.QUALITY to R.string.urnetwork_mode_quality,
-        UrnetworkWindowType.SPEED to R.string.urnetwork_mode_speed,
+    UrnetworkModeSection(
+        selected = selected.rawValue,
+        fixedIp = fixedIp,
+        allowDirect = allowDirect,
+        labels = UrnetworkModeLabels(
+            title = stringResource(R.string.urnetwork_mode_title),
+            choices = listOf(
+                "auto" to stringResource(R.string.urnetwork_mode_auto),
+                "quality" to stringResource(R.string.urnetwork_mode_quality),
+                "speed" to stringResource(R.string.urnetwork_mode_speed),
+            ),
+            hint = stringResource(R.string.urnetwork_mode_hint),
+            fixedIp = stringResource(R.string.urnetwork_fixed_ip_size),
+            enhancedAnonymization = stringResource(R.string.urnetwork_enhanced_anonymization),
+        ),
+        onSelect = { onSelect(UrnetworkWindowType.fromRaw(it)) },
+        onToggleFixedIp = onToggleFixedIp,
+        onToggleAllowDirect = onToggleAllowDirect,
     )
-    SectionLabel(stringResource(R.string.urnetwork_mode_title))
-    SingleChoiceSegmentedButtonRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp),
-    ) {
-        modes.forEachIndexed { index, (mode, labelRes) ->
-            SegmentedButton(
-                selected = mode == selected,
-                onClick = { onSelect(mode) },
-                shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size),
-            ) {
-                Text(stringResource(labelRes))
-            }
-        }
-    }
-    Text(
-        text = stringResource(R.string.urnetwork_mode_hint),
-        style = MaterialTheme.typography.bodySmall,
-        color = OzeroPalette.Text3,
-        modifier = Modifier.padding(top = 6.dp),
-    )
-    CompactToggleRow(
-        label = stringResource(R.string.urnetwork_fixed_ip_size),
-        checked = fixedIp,
-        onCheckedChange = onToggleFixedIp,
-        testTag = "urnetwork_toggle_fixed_ip",
-    )
-    CompactToggleRow(
-        label = stringResource(R.string.urnetwork_enhanced_anonymization),
-        checked = !allowDirect,
-        onCheckedChange = { onToggleAllowDirect(!it) },
-        testTag = "urnetwork_toggle_enhanced_anonymization",
-    )
-}
-
-@Composable
-private fun CompactToggleRow(
-    label: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    testTag: String,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp)
-            .testTag(testTag),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = OzeroPalette.Text,
-            modifier = Modifier.weight(1f).padding(end = 12.dp),
-        )
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
 }
 
 @Composable
 private fun CheckIpRow() {
     val uriHandler = LocalUriHandler.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { runCatching { uriHandler.openUri("https://ur.io/ip") } }
-            .padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = stringResource(R.string.urnetwork_check_ip),
-            style = MaterialTheme.typography.bodyMedium,
-            color = OzeroPalette.Text,
-        )
-        Text(text = "›", style = MaterialTheme.typography.bodyLarge, color = OzeroPalette.Text3)
-    }
+    UrnetworkCheckIpRow(
+        label = stringResource(R.string.urnetwork_check_ip),
+        onClick = { runCatching { uriHandler.openUri("https://ur.io/ip") } },
+    )
 }
 
 @Composable
 private fun SharedTrafficSection(sharedTrafficBytes: Long, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = stringResource(R.string.urnetwork_shared_traffic_title),
-                style = MaterialTheme.typography.bodyMedium,
-                color = OzeroPalette.Text,
-            )
+    UrnetworkSharedTrafficRow(
+        title = stringResource(R.string.urnetwork_shared_traffic_title),
+        onClick = onClick,
+        value = {
             Text(
                 text = formatBytes(sharedTrafficBytes),
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroPalette.Text2,
             )
-        }
-        Text(text = "›", style = MaterialTheme.typography.bodyLarge, color = OzeroPalette.Text3)
-    }
+        },
+    )
 }
 
 @Composable
@@ -607,59 +483,4 @@ private fun SectionLabel(text: String) {
         style = MaterialTheme.typography.labelSmall,
         color = OzeroPalette.Text3,
     )
-}
-
-@Composable
-private fun LocationRow(
-    name: String,
-    flag: String,
-    providerCount: Int,
-    selected: Boolean,
-    isStable: Boolean = true,
-    isStrongPrivacy: Boolean = false,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = selected, onClick = null)
-        if (flag.isNotEmpty()) {
-            Text(
-                text = flag,
-                style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.padding(end = 8.dp),
-            )
-        }
-        Text(
-            text = name,
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.weight(1f),
-        )
-        if (!isStable) {
-            Text(
-                text = "☁️",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(start = 4.dp),
-            )
-        }
-        if (isStrongPrivacy) {
-            Text(
-                text = "🕶️",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(start = 4.dp),
-            )
-        }
-        if (providerCount > 0) {
-            Text(
-                text = "$providerCount",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 4.dp),
-            )
-        }
-    }
 }

@@ -283,6 +283,13 @@ class SingboxProfilesComposeTest {
             update { copy(manualLinksError = error) }
             text(resource).assertExists()
         }
+        update { copy(savingManualLinks = true, manualLinksError = null, manualLinksInput = "pending input") }
+        text(R.string.singbox_manual_links_name_hint).assertIsNotEnabled()
+        compose.onNodeWithText("pending input").assertIsNotEnabled()
+        text(R.string.singbox_save_button).assertIsNotEnabled()
+        text(R.string.singbox_cancel).assertIsEnabled()
+        verify(exactly = 0) { model.onConfirmManualLinks() }
+        update { copy(savingManualLinks = false) }
         text(R.string.singbox_save_button).performClick()
         verify { model.onConfirmManualLinks() }
         text(R.string.singbox_cancel).performClick()

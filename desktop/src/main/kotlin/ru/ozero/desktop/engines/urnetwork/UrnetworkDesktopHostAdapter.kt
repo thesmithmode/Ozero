@@ -1,14 +1,8 @@
 package ru.ozero.desktop.engines.urnetwork
 
 import java.io.IOException
-import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.attribute.PosixFilePermission
-import java.nio.file.attribute.PosixFilePermissions
-import java.util.Comparator
-import java.util.EnumSet
 import java.util.Locale
-import java.util.concurrent.CancellationException
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 import ru.ozero.desktop.vpn.core.TunnelOptions
 import ru.ozero.desktop.vpn.routing.DnsOverHttpsUpstreamResolver
@@ -20,9 +14,9 @@ import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.UpstreamBypassResolver
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.RouteInputs
-import ru.ozero.desktop.vpn.windows.WintunTunnelProvider
 import ru.ozero.desktop.vpn.windows.WindowsTunnelConfigurator
-import ru.ozero.desktop.vpn.windows.WintunStartupCleanupException
+import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
+import ru.ozero.desktop.vpn.windows.service.WindowsPacketTunnelKind
 import ru.ozero.desktop.vpn.windows.BoundedProcessOutput
 import ru.ozero.desktop.vpn.linux.LinuxTunDevice
 
@@ -55,6 +49,7 @@ internal class UrnetworkDesktopHostAdapter(
                 tunLease = linuxRoutes.createUrnetworkTunLease(URNETWORK_TUN_ADDRESSES, URNETWORK_MTU)
             }
             tunnel = tunnelFactory.open()
+            if (!linux) tunLease = tunnel.platformLease
             routeLease = routeConfigurator.activate(routePlanFactory(tunnel.name, linux))
             return UrnetworkDesktopSdkSession.start(
                 tunnel = tunnel,
@@ -107,9 +102,14 @@ internal class UrnetworkDesktopHostAdapter(
             }
             val activeTunnel = tunnelFactory.open()
             tunnel = activeTunnel
+            if (!linux) tunLease = activeTunnel.platformLease
             val metadata = createEgressMetadata(
                 activeTunnel.name,
-                resolveControlPlaneEndpoints(ipv6Enabled, endpointResolver ?: secureEndpointResolver(ipv6Enabled)),
+                if (endpointResolver == null) {
+                    resolveControlPlaneEndpoints(ipv6Enabled)
+                } else {
+                    resolveControlPlaneEndpoints(ipv6Enabled, endpointResolver)
+                },
                 (tunLease as? LinuxHelperLease)?.leaseId,
             )
             val preparedTunLease = tunLease
@@ -127,6 +127,7 @@ internal class UrnetworkDesktopHostAdapter(
                     callerOwnsStartupResources = true,
                     performanceSettings = performance,
                     selectedLocation = location,
+                    controlPinsJson = if (linux) controlPlanePinsJson(metadata.controlPlaneEndpoints) else null,
                 )
             }
         } catch (failure: Throwable) {
@@ -159,6 +160,7 @@ internal class UrnetworkDesktopHostAdapter(
             "connect-v6.ur.network",
             "extender.ur.network",
             "gossip.ur.network",
+            "alt.bringyour.com",
             "api-v4.bringyour.com",
             "api-v6.bringyour.com",
             "connect-v4.bringyour.com",
@@ -168,21 +170,6 @@ internal class UrnetworkDesktopHostAdapter(
             "ur.io",
             "bringyour.com",
         )
-
-        internal fun secureEndpointResolver(
-            ipv6Enabled: Boolean = true,
-            lookup: (String) -> Array<java.net.InetAddress> = DnsOverHttpsUpstreamResolver(ipv4Only = !ipv6Enabled)
-                .asOkHttpDns(ipv6Enabled).let { dns -> { host: String -> dns.lookup(host).toTypedArray() } },
-        ): (String) -> List<String> = { hostname ->
-            if (isNumericIpLiteral(hostname)) {
-                listOf(RouteInputs.ip(hostname).literal)
-            } else {
-                lookup(hostname).map(java.net.InetAddress::getHostAddress)
-            }
-        }
-
-        private fun isNumericIpLiteral(hostname: String): Boolean =
-            hostname.contains(':') || hostname.all { it.isDigit() || it == '.' }
 
         private fun isLinux(): Boolean = System.getProperty("os.name").orEmpty().startsWith("Linux", ignoreCase = true)
 
@@ -226,34 +213,44 @@ internal class UrnetworkDesktopHostAdapter(
             parentHelperLeaseId = parentHelperLeaseId,
         )
 
+        internal fun controlPlanePinsJson(endpoints: List<UrnetworkControlPlaneEndpoint>): String {
+            val grouped = endpoints.groupBy(UrnetworkControlPlaneEndpoint::hostname)
+            val allowed = (REQUIRED_CONTROL_PLANE_HOSTS + OPTIONAL_CONTROL_PLANE_HOSTS).distinct()
+            require(grouped.keys.all { it in allowed })
+            return org.json.JSONObject().apply {
+                allowed.forEach { host ->
+                    put(host, org.json.JSONArray(grouped[host].orEmpty().map { it.address }))
+                }
+                // No route is added for the apex. A query for it must fail closed.
+                put("ur.network", org.json.JSONArray())
+            }.toString()
+        }
+
+        private fun resolveControlPlaneEndpoints(ipv6Enabled: Boolean): List<UrnetworkControlPlaneEndpoint> =
+            DnsOverHttpsUpstreamResolver(ipv4Only = !ipv6Enabled).use { doh ->
+                val resolver = UpstreamBypassResolver(scopedLookup = { host, cancellation ->
+                    if (ipv6Enabled) doh.lookup(host, cancellation) else doh.lookupIpv4(host, cancellation)
+                })
+                resolveControlPlaneEndpoints(ipv6Enabled, resolver)
+            }
+
         internal fun resolveControlPlaneEndpoints(
             ipv6Enabled: Boolean = true,
             resolve: (String) -> List<String>,
         ): List<UrnetworkControlPlaneEndpoint> {
-            val required = REQUIRED_CONTROL_PLANE_HOSTS.toSet()
-            val endpoints = buildList {
-                (REQUIRED_CONTROL_PLANE_HOSTS + OPTIONAL_CONTROL_PLANE_HOSTS).distinct().forEach { hostname ->
-                    val addresses = try {
-                        resolve(hostname)
-                    } catch (failure: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                        throw failure
-                    } catch (failure: CancellationException) {
-                        throw failure
-                    } catch (failure: Exception) {
-                        if (Thread.currentThread().isInterrupted || hostname in required) throw failure
-                        emptyList()
-                    }
-                    val eligible = addresses.map { RouteInputs.ip(it) }.filter { ipv6Enabled || it.family == 4 }
-                    eligible.forEach { address ->
-                        add(UrnetworkControlPlaneEndpoint(hostname, address.literal))
-                    }
-                }
-            }.distinctBy { it.hostname to it.address }
-            check(endpoints.map { it.hostname }.toSet().containsAll(required)) {
-                "URnetwork control-plane endpoints could not be resolved"
-            }
-            return endpoints
+            val resolver = UpstreamBypassResolver(lookup = { host ->
+                resolve(host).map { java.net.InetAddress.getByName(RouteInputs.ip(it).literal) }.toTypedArray()
+            })
+            return resolveControlPlaneEndpoints(ipv6Enabled, resolver)
+        }
+
+        private fun resolveControlPlaneEndpoints(
+            ipv6Enabled: Boolean,
+            resolver: UpstreamBypassResolver,
+        ): List<UrnetworkControlPlaneEndpoint> = resolver.resolveHostRoutes(
+            REQUIRED_CONTROL_PLANE_HOSTS, OPTIONAL_CONTROL_PLANE_HOSTS, ipv6Enabled,
+        ).flatMap { (host, routes) ->
+            routes.map { route -> UrnetworkControlPlaneEndpoint(host, route.substringBefore('/')) }
         }
 
         private fun openPlatformTunnel(): ManagedUrnetworkTunnel {
@@ -266,74 +263,18 @@ internal class UrnetworkDesktopHostAdapter(
         }
 
         internal fun openWindowsTunnel(
-            copyRuntime: (String, Path) -> Unit = ::copyResource,
-            openTunnel: (Path, TunnelOptions) -> PacketTunnelDevice = { path, options ->
-                WintunTunnelProvider(path, WindowsUrnetworkInterfaceConfigurator()).open(options)
+            startService: () -> UrnetworkWindowsServiceTunnel = {
+                val session = WindowsNetworkBrokerClient.shared.startPacketSession(WindowsPacketTunnelKind.URNETWORK)
+                UrnetworkWindowsServiceTunnel(session.device, session.lease)
             },
         ): ManagedUrnetworkTunnel {
-            val directory = createPrivateDirectory()
-            val wintun = directory.resolve("wintun.dll")
-            try {
-                copyRuntime("/native/warp/windows-x86_64/wintun.dll", wintun)
-                val tunnel = openTunnel(
-                    wintun,
-                    TunnelOptions(
-                        name = WINDOWS_INTERFACE_NAME,
-                        mtu = URNETWORK_MTU,
-                        addresses = URNETWORK_TUN_ADDRESSES,
-                    ),
-                )
-                return ManagedUrnetworkTunnel(
-                    tunnel = tunnel,
-                    cleanup = { deleteTree(directory) },
-                )
-            } catch (failure: Throwable) {
-                val pendingTunnelCleanup = (failure as? WintunStartupCleanupException)?.pendingCleanup
-                if (pendingTunnelCleanup != null) {
-                    val cleanup = RetryableUrnetworkStartupCleanup(
-                        listOf(pendingTunnelCleanup, AutoCloseable { deleteTree(directory) }),
-                    )
-                    try {
-                        cleanup.close()
-                    } catch (cleanupFailure: Throwable) {
-                        failure.addSuppressed(cleanupFailure)
-                        throw UrnetworkStartupCleanupException(failure, cleanup)
-                    }
-                    throw (failure.cause ?: failure)
-                } else {
-                    runCatching { deleteTree(directory) }.onFailure(failure::addSuppressed)
-                }
-                throw failure
-            }
+            val session = startService()
+            return ManagedUrnetworkTunnel(session.tunnel, platformLease = session.lease)
         }
-
-        private fun copyResource(resource: String, destination: Path) {
-            val input = UrnetworkDesktopHostAdapter::class.java.getResourceAsStream(resource)
-                ?: throw IOException("A required Wintun runtime is missing from the desktop package")
-            input.use { Files.copy(it, destination) }
-        }
-
-        private fun createPrivateDirectory(): Path {
-            val permissions = EnumSet.of(
-                PosixFilePermission.OWNER_READ,
-                PosixFilePermission.OWNER_WRITE,
-                PosixFilePermission.OWNER_EXECUTE,
-            )
-            return try {
-                Files.createTempDirectory("ozero-urnetwork-tun-", PosixFilePermissions.asFileAttribute(permissions))
-            } catch (_: UnsupportedOperationException) {
-                Files.createTempDirectory("ozero-urnetwork-tun-")
-            }
-        }
-
-        private fun deleteTree(root: Path) {
-            if (!Files.exists(root)) return
-            Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
-        }
-
-        private const val WINDOWS_INTERFACE_NAME = "OzeroUrnet"
     }
 }
+
+internal class UrnetworkWindowsServiceTunnel(val tunnel: PacketTunnelDevice, val lease: AutoCloseable)
 
 private class CompositeRouteLease(
     private var routeLease: AutoCloseable?,
@@ -357,18 +298,35 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
     private val commandRunner: ((String, Map<String, String>) -> String)?,
     private val systemRoot: String?,
     private val launch: (ProcessBuilder) -> Process,
+    private val expectedInterfaceIndex: Int?,
 ) : WindowsTunnelConfigurator {
     constructor(commandRunner: ((String, Map<String, String>) -> String)? = null) :
-        this(commandRunner, System.getenv("SystemRoot"), ProcessBuilder::start)
+        this(commandRunner, System.getenv("SystemRoot"), ProcessBuilder::start, null)
 
-    constructor(systemRoot: String?, launch: (ProcessBuilder) -> Process) : this(null, systemRoot, launch)
+    constructor(expectedInterfaceIndex: Int, commandRunner: ((String, Map<String, String>) -> String)? = null) :
+        this(commandRunner, System.getenv("SystemRoot"), ProcessBuilder::start, expectedInterfaceIndex)
+
+    constructor(systemRoot: String?, launch: (ProcessBuilder) -> Process) : this(null, systemRoot, launch, null)
+
+    init {
+        require(expectedInterfaceIndex == null || expectedInterfaceIndex > 0) { "Invalid Wintun interface index" }
+    }
+
+    private val adapterGuard: String
+        get() = if (expectedInterfaceIndex == null) {
+            ""
+        } else {
+            "if ([int]\u0024adapter.ifIndex -ne [int]\u0024env:OZERO_TUN_EXPECTED_INDEX) " +
+                "{ throw 'Tunnel adapter identity changed' }; "
+        }
 
     private val ownedAddresses = linkedSetOf<String>()
-    private var originalMtu: Map<String, Int> = emptyMap()
+    private var originalMtu: Map<String, Long> = emptyMap()
 
     fun requireExpectedWintunAdapter(options: TunnelOptions, expectedDescription: String) {
         val result = runCommand(
             "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -ErrorAction Stop; " +
+                adapterGuard +
                 "if (\u0024adapter.InterfaceDescription -cne \u0024env:OZERO_TUN_DESCRIPTION) { throw 'Unexpected tunnel adapter identity' }; 'OK'",
             mapOf("OZERO_TUN_ALIAS" to options.name, "OZERO_TUN_DESCRIPTION" to expectedDescription),
         )
@@ -389,9 +347,10 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
             val result = runCommand(
                 "\u0024ErrorActionPreference='Stop'; " +
                     "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -ErrorAction Stop; " +
+                    adapterGuard +
                     "\u0024index=\u0024adapter.ifIndex; " +
                     "\u0024existing=Get-NetIPAddress -InterfaceIndex \u0024index " +
-                    "-IPAddress \u0024env:OZERO_TUN_ADDRESS -ErrorAction SilentlyContinue; " +
+                    "-IPAddress \u0024env:OZERO_TUN_ADDRESS -PolicyStore ActiveStore -ErrorAction SilentlyContinue; " +
                     "if (\u0024existing) { 'EXISTING' } else { " +
                     "New-NetIPAddress -InterfaceIndex \u0024index -IPAddress \u0024env:OZERO_TUN_ADDRESS " +
                     "-PrefixLength \u0024env:OZERO_TUN_PREFIX -AddressFamily $family " +
@@ -401,19 +360,36 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
             if (result.lineSequence().any { it.trim() == "ADDED" }) ownedAddresses += ip
         }
         originalMtu = listOf("IPv4", "IPv6").associateWith { family ->
-            val output = runCommand(
-                "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -ErrorAction Stop; " +
-                    "(Get-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family -ErrorAction Stop).NlMtuBytes",
-                commonEnvironment,
-            )
-            output.lineSequence().mapNotNull(String::toIntOrNull).lastOrNull()
-                ?: throw IOException("Windows tunnel interface MTU snapshot is invalid")
+            val output = try {
+                runCommand(
+                    "\u0024ErrorActionPreference='Stop'; " +
+                        "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -ErrorAction Stop; " +
+                        adapterGuard +
+                        "\u0024matches=@(Get-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex " +
+                        "-AddressFamily $family -PolicyStore ActiveStore -ErrorAction Stop); " +
+                        "if (\u0024matches.Count -ne 1) { 'OZERO_MTU:$family:COUNT' } " +
+                        "elseif (\u0024null -eq \u0024matches[0].NlMtu) { 'OZERO_MTU:$family:MISSING' } " +
+                        "else { \u0024value=[uint32]\u0024matches[0].NlMtu; " +
+                        "'OZERO_MTU:$family:VALUE:' + \u0024value.ToString([Globalization.CultureInfo]::InvariantCulture) }",
+                    commonEnvironment,
+                )
+            } catch (_: IOException) {
+                throw IOException("Windows tunnel interface MTU snapshot is invalid ($family:QUERY_FAILED)")
+            }
+            parseWindowsTunnelMtuSnapshot(output, family)
         }
         listOf("IPv4", "IPv6").forEach { family ->
             runCommand(
                 "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -ErrorAction Stop; " +
+                    adapterGuard +
                     "Set-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family " +
-                    "-NlMtuBytes \u0024env:OZERO_TUN_MTU -ErrorAction Stop | Out-Null",
+                    "-NlMtuBytes \u0024env:OZERO_TUN_MTU -PolicyStore ActiveStore -ErrorAction Stop | Out-Null; " +
+                    "\u0024actual=@(Get-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family " +
+                    "-PolicyStore ActiveStore -ErrorAction Stop); " +
+                    "if (\u0024actual.Count -ne 1 -or \u0024null -eq \u0024actual[0].NlMtu) { " +
+                    "throw 'Tunnel MTU apply snapshot invalid' }; " +
+                    "if ([uint32]\u0024actual[0].NlMtu -ne [uint32]\u0024env:OZERO_TUN_MTU) { " +
+                    "throw 'Tunnel MTU was not applied' }",
                 commonEnvironment + ("OZERO_TUN_MTU" to options.mtu.toString()),
             )
         }
@@ -427,14 +403,16 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
                     "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -IncludeHidden " +
                     "-ErrorAction SilentlyContinue; " +
                     "if (\u0024adapter) { " +
+                    adapterGuard +
                     "\u0024existing=Get-NetIPAddress -InterfaceIndex \u0024adapter.ifIndex -IPAddress " +
-                    "\u0024env:OZERO_TUN_ADDRESS -ErrorAction SilentlyContinue; " +
+                    "\u0024env:OZERO_TUN_ADDRESS -PolicyStore ActiveStore -ErrorAction SilentlyContinue; " +
                     "if (\u0024existing) { " +
                     "Remove-NetIPAddress -InterfaceIndex \u0024adapter.ifIndex -IPAddress " +
                     "\u0024env:OZERO_TUN_ADDRESS " +
-                    "-Confirm:\u0024false -ErrorAction Stop | Out-Null; " +
+                    "-PolicyStore ActiveStore -Confirm:\u0024false -ErrorAction Stop | Out-Null; " +
                     "if (Get-NetIPAddress -InterfaceIndex \u0024adapter.ifIndex -IPAddress " +
-                    "\u0024env:OZERO_TUN_ADDRESS -ErrorAction SilentlyContinue) { throw 'Owned tunnel address remains configured' } } }; 'OK'",
+                    "\u0024env:OZERO_TUN_ADDRESS -PolicyStore ActiveStore -ErrorAction SilentlyContinue) { " +
+                    "throw 'Owned tunnel address remains configured' } } }; 'OK'",
                 environment + ("OZERO_TUN_ADDRESS" to ip),
             )
             ownedAddresses.remove(ip)
@@ -445,27 +423,36 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
                     "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -IncludeHidden " +
                     "-ErrorAction SilentlyContinue; " +
                     "if (\u0024adapter) { " +
+                    adapterGuard +
                     "Set-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family " +
-                    "-NlMtuBytes \u0024env:OZERO_TUN_MTU -ErrorAction Stop | Out-Null; " +
-                    "\u0024actual=(Get-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family " +
-                    "-ErrorAction Stop).NlMtuBytes; " +
-                    "if ([int]\u0024actual -ne [int]\u0024env:OZERO_TUN_MTU) { throw 'Original tunnel MTU was not restored' } }; 'OK'",
+                    "-NlMtuBytes \u0024env:OZERO_TUN_MTU -PolicyStore ActiveStore -ErrorAction Stop | Out-Null; " +
+                    "\u0024actual=@(Get-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family " +
+                    "-PolicyStore ActiveStore -ErrorAction Stop); " +
+                    "if (\u0024actual.Count -ne 1 -or \u0024null -eq \u0024actual[0].NlMtu) { " +
+                    "throw 'Tunnel MTU restore snapshot invalid' }; " +
+                    "if ([uint32]\u0024actual[0].NlMtu -ne [uint32]\u0024env:OZERO_TUN_MTU) { " +
+                    "throw 'Original tunnel MTU was not restored' } }; 'OK'",
                 environment + ("OZERO_TUN_MTU" to mtu.toString()),
             )
             originalMtu = originalMtu - family
         }
     }
 
-    private fun runCommand(script: String, environment: Map<String, String>): String =
-        commandRunner?.invoke(script, environment) ?: runPowerShell(script, environment)
+    private fun runCommand(script: String, environment: Map<String, String>): String {
+        val guardedEnvironment = if (expectedInterfaceIndex == null) {
+            environment
+        } else {
+            environment + ("OZERO_TUN_EXPECTED_INDEX" to expectedInterfaceIndex.toString())
+        }
+        return commandRunner?.invoke(script, guardedEnvironment) ?: runPowerShell(script, guardedEnvironment)
+    }
 
     private fun runPowerShell(script: String, environment: Map<String, String>): String {
         val root = systemRoot ?: throw IOException("Windows system directory is unavailable")
         val executable = Path.of(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-        val encoded = java.util.Base64.getEncoder().encodeToString(
-            ("\u0024env:PSModulePath = \u0024env:OZERO_TRUSTED_PS_MODULE_PATH\r\n" + script)
-                .toByteArray(Charsets.UTF_16LE),
-        )
+        val command = "\u0024ProgressPreference='SilentlyContinue'; \u0024ErrorActionPreference='Stop'; " +
+            "\u0024env:PSModulePath = \u0024env:OZERO_TRUSTED_PS_MODULE_PATH\r\n" + script
+        val encoded = java.util.Base64.getEncoder().encodeToString(command.toByteArray(Charsets.UTF_16LE))
         val builder = ProcessBuilder(
             executable.toString(),
             "-NoLogo",
@@ -512,6 +499,25 @@ internal class WindowsUrnetworkInterfaceConfigurator private constructor(
     }
 }
 
+internal fun parseWindowsTunnelMtuSnapshot(output: String, family: String): Long {
+    require(family == "IPv4" || family == "IPv6")
+    val prefix = "OZERO_MTU:$family:"
+    val matches = output.lineSequence().map(String::trim).filter { it.startsWith(prefix) }.toList()
+    val code = when {
+        matches.isEmpty() -> "MISSING_MARKER"
+        matches.size != 1 -> "MULTIPLE_MARKERS"
+        matches.single() == "${prefix}COUNT" -> "INTERFACE_COUNT"
+        matches.single() == "${prefix}MISSING" -> "MISSING_PROPERTY"
+        else -> null
+    }
+    if (code != null) throw IOException("Windows tunnel interface MTU snapshot is invalid ($family:$code)")
+    val text = matches.single().removePrefix(prefix)
+    val value = if (text.startsWith("VALUE:")) text.removePrefix("VALUE:") else ""
+    val minimum = if (family == "IPv4") 576L else 1280L
+    return value.takeIf { it.matches(Regex("[0-9]{1,10}")) }?.toLongOrNull()?.takeIf { it in minimum..0xffff_ffffL }
+        ?: throw IOException("Windows tunnel interface MTU snapshot is invalid ($family:VALUE)")
+}
+
 internal class UrnetworkTunnelFactory(
     private val opener: () -> ManagedUrnetworkTunnel,
 ) {
@@ -520,6 +526,7 @@ internal class UrnetworkTunnelFactory(
 
 internal class ManagedUrnetworkTunnel(
     private val tunnel: PacketTunnelDevice,
+    val platformLease: AutoCloseable? = null,
     private val cleanup: () -> Unit = {},
 ) : PacketTunnelDevice {
     private var tunnelClosed = false

@@ -137,9 +137,16 @@ internal class MainTargetPolicyActionsTest : MainDesktopActionFixture() {
             assertNull(selectedSubscriptionProfileId)
             assertTrue(routingEditor.setFinal(RoutingGroupAction.engine("warp")))
             byeDpiSettings = DesktopByeDpiSettings(hostsMode = DesktopByeDpiHostsMode.WHITELIST)
-            assertEquals("Параметры ByeDPI некорректны.", setupFailure("SINGBOX"))
+            val windowsFailure = windowsWarpPolicyFailure(mode)
+            assertEquals(windowsFailure ?: "Параметры ByeDPI некорректны.", setupFailure("SINGBOX"))
             byeDpiSettings = DesktopByeDpiSettings()
-            assertTrue(setupFailure("SINGBOX").contains("unavailable live targets: warp"))
+            val missing = setupFailure("SINGBOX")
+            if (windowsFailure != null) {
+                assertEquals(windowsFailure, missing)
+                userPreferences = userPreferences.copy(splitTunnelMode = DesktopSplitTunnelMode.ALL)
+            } else {
+                assertTrue(missing.contains("unavailable live targets: warp"))
+            }
             assertTrue(routingEditor.setFinal(RoutingGroupAction.engine("singbox")))
             assertTrue(setupFailure("SINGBOX").contains("share a fixed local SOCKS port"))
         }
@@ -164,14 +171,29 @@ internal class MainTargetPolicyActionsTest : MainDesktopActionFixture() {
             )
             for (id in listOf("OPERA", "MASQUE")) {
                 val reason = setupFailure(id)
-                assertTrue(
-                    reason.contains("unavailable live targets: warp") ||
-                        reason == "A required desktop proxy runtime is missing from the package." ||
-                        reason == "Desktop proxy runtimes are available on x64 only." ||
-                        reason == "Desktop proxy runtimes support Windows and Linux only.",
-                    "$id: $reason",
-                )
+                val windowsFailure = windowsWarpPolicyFailure(mode)
+                if (windowsFailure != null) {
+                    assertEquals(windowsFailure, reason, id)
+                } else {
+                    assertTrue(
+                        reason.contains("unavailable live targets: warp") ||
+                            reason == "A required desktop proxy runtime is missing from the package." ||
+                            reason == "Desktop proxy runtimes are available on x64 only." ||
+                            reason == "Desktop proxy runtimes support Windows and Linux only.",
+                        "$id: $reason",
+                    )
+                }
             }
+        }
+    }
+
+    private fun windowsWarpPolicyFailure(mode: DesktopSplitTunnelMode): String? {
+        if (!System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) return null
+        return if (mode == DesktopSplitTunnelMode.BYPASS_LAN) {
+            LAN_BYPASS_CONFLICT
+        } else {
+            "Windows не поддерживает WARP внутри пользовательских правил маршрутизации. " +
+                "Уберите WARP из правил или выберите отдельный полный туннель WARP."
         }
     }
 

@@ -1,0 +1,164 @@
+package ru.ozero.desktop.settings
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+import ru.ozero.app.ui.settings.engines.SingboxChainComparisonFixture
+import ru.ozero.app.ui.settings.engines.SingboxConfirmDialog
+import ru.ozero.app.ui.settings.engines.SingboxSelectionComparisonFixture
+import ru.ozero.app.ui.settings.engines.SingboxSubscriptionFieldsComparisonFixture
+import ru.ozero.desktop.DesktopHeader
+import ru.ozero.desktop.OzeroDesktopPalette
+import ru.ozero.desktop.OzeroDesktopTheme
+import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
+import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.saveComparisonScreenshot
+
+@OptIn(ExperimentalTestApi::class)
+class SingboxSelectionComparisonScreenshotTest {
+    @Test
+    fun sharedConfirmationAt360Dp() = runComposeUiTest {
+        var confirmed = 0
+        var dismissed = 0
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(360.dp, 720.dp)) {
+                    SingboxConfirmDialog(
+                        title = "Remove subscription?",
+                        message = "The source and its saved servers will be removed.",
+                        confirmLabel = "Remove",
+                        cancelLabel = "Cancel",
+                        onConfirm = { confirmed++ },
+                        onDismiss = { dismissed++ },
+                        modifier = Modifier.width(360.dp).testTag("singbox_confirm_dialog"),
+                    )
+                }
+            }
+        }
+        val dialog = onNodeWithTag("singbox_confirm_dialog").assertIsDisplayed()
+        val bounds = dialog.getUnclippedBoundsInRoot()
+        assertEquals(360.dp, bounds.right - bounds.left)
+        saveComparisonScreenshot(dialog, "singbox-confirm-dialog-360.png")
+        onNodeWithText("Cancel").performClick()
+        assertEquals(1, dismissed)
+        assertEquals(0, confirmed)
+        onNodeWithText("Remove").performClick()
+        assertEquals(1, confirmed)
+    }
+
+    @Test
+    fun sharedSubscriptionFieldsAt360Dp() = runComposeUiTest {
+        val name = mutableStateOf("")
+        val url = mutableStateOf("")
+        setContent { OzeroDesktopTheme { SingboxSubscriptionFieldsComparisonFixture(name, url) } }
+        val viewport = onNodeWithTag("singbox_fields_viewport").assertIsDisplayed()
+        assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().right - viewport.getUnclippedBoundsInRoot().left)
+        saveComparisonScreenshot(viewport, "singbox-subscription-fields-360.png")
+        onNodeWithTag("singbox_fixture_name").performTextInput("Example")
+        onNodeWithTag("singbox_fixture_url").performTextInput("https://example.org/sub")
+        assertEquals("Example", name.value)
+        assertEquals("https://example.org/sub", url.value)
+    }
+
+    @Test
+    fun sharedChainAt360Dp() = runComposeUiTest {
+        val order = mutableStateOf(listOf("Berlin", "Tokyo"))
+        setContent { OzeroDesktopTheme(languageTag = "en") { SingboxChainComparisonFixture(order) } }
+        val viewport = onNodeWithTag("singbox_chain_viewport").assertIsDisplayed()
+        saveComparisonScreenshot(viewport, "singbox-chain-360.png")
+        onNodeWithTag("chain-Berlin-down").performClick()
+        assertEquals(listOf("Tokyo", "Berlin"), order.value)
+    }
+
+    @Test
+    fun actualDesktopScreenWithChainAt360Dp() = runComposeUiTest {
+        val group = DesktopSubscriptionGroup(
+            id = "fixture",
+            name = "Fixture subscription",
+            url = "https://example.org/sub",
+            profiles = listOf(
+                DesktopSubscriptionProfile("primary", "Primary", "{}"),
+                DesktopSubscriptionProfile("berlin", "Berlin", "{}"),
+                DesktopSubscriptionProfile("tokyo", "Tokyo", "{}"),
+            ),
+        )
+        setContent {
+            OzeroDesktopTheme(languageTag = "en") {
+                Surface(
+                    modifier = Modifier.size(360.dp, 720.dp).testTag("singbox_desktop_screen"),
+                    color = OzeroDesktopPalette.Bg0,
+                ) {
+                    Column(Modifier.fillMaxSize()) {
+                        DesktopHeader(title = desktopString("settings_singbox_title"), onBack = {})
+                        SingboxProfileSettingsScreen(
+                            modifier = Modifier.weight(1f),
+                            profile = null,
+                            profileId = null,
+                            savedProfileId = null,
+                            importError = null,
+                            preferencesError = null,
+                            connectionSnapshot = SingboxDesktopConnection.Snapshot(
+                                DesktopVpnController.State.STOPPED, false, false, null,
+                            ),
+                            subscriptionState = SingboxSubscriptionState(subscriptions = listOf(group)),
+                            selection = SingboxSubscriptionSelection(
+                                selectedSubscriptionProfileId = "primary",
+                                chainProfileIds = listOf("berlin", "tokyo"),
+                            ),
+                            onImport = {},
+                            onSaveSelection = {},
+                        )
+                    }
+                }
+            }
+        }
+        val viewport = onNodeWithTag("singbox_desktop_screen").assertIsDisplayed()
+        onNodeWithText("Sing-box").assertIsDisplayed()
+        onNodeWithText("Fixture subscription").assertIsDisplayed()
+        onNodeWithText("Berlin").assertIsDisplayed()
+        onNodeWithTag("desktop-singbox-chain-berlin-down").assertIsDisplayed()
+        saveComparisonScreenshot(viewport, "singbox-desktop-screen-360.png")
+    }
+
+    @Test
+    fun sharedSelectionAt360Dp() = runComposeUiTest {
+        val automatic = mutableStateOf(true)
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(360.dp, 600.dp).testTag("singbox_comparison_viewport")) {
+                    SingboxSelectionComparisonFixture(automatic.value) { automatic.value = it }
+                }
+            }
+        }
+        val viewport = onNodeWithTag("singbox_comparison_viewport").assertIsDisplayed()
+        val bounds = viewport.getUnclippedBoundsInRoot()
+        assertEquals(360.dp, bounds.right - bounds.left)
+        saveComparisonScreenshot(viewport, "singbox-selection-360.png")
+        onNodeWithText("sing-box chain").assertIsDisplayed()
+        onNodeWithText("No chain configured").assertIsDisplayed()
+        onNodeWithTag("comparison_auto").assertIsSelected()
+        onNodeWithTag("comparison_profile").performClick().assertIsSelected()
+        assertEquals(false, automatic.value)
+        onNodeWithTag("comparison_sort").performClick().assertIsSelected()
+        onNodeWithTag("comparison_subscription").performClick()
+        onNodeWithTag("comparison_profile").assertDoesNotExist()
+    }
+}

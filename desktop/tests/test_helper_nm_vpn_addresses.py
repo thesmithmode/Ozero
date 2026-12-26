@@ -115,6 +115,22 @@ class NetworkManagerVpnAddressTest(unittest.TestCase):
             self.assertEqual([helper.NMCLI_PATH, "--escape", "no", "--get-values", "IP4.ADDRESS,IP6.ADDRESS",
                               "connection", "show", "--active", "uuid", UUID], run.call_args.args[0])
 
+    def test_supported_nm_vpn_profiles_require_matching_tunnel_and_service_identity(self):
+        profiles = [(UUID, "vpn", "wlan0")]
+        links = [interface("wlan0", "192.168.1.2"), interface("tun0", "10.8.0.2")]
+        output = mock.Mock(returncode=0, stdout=b"10.8.0.2/24\n", stderr=b"")
+        for validator in ("nm_openvpn_owner_matches", "nm_openconnect_owner_matches", "nm_vpnc_owner_matches"):
+            with self.subTest(validator=validator), \
+                    mock.patch.object(helper, "query_ip_json", return_value=links), \
+                    mock.patch.object(helper, "network_manager_active_path", return_value=ACTIVE_PATH), \
+                    mock.patch.object(helper, "network_manager_openvpn_tunnel", return_value=True), \
+                    mock.patch.object(helper, "nm_openvpn_owner_matches", return_value=False), \
+                    mock.patch.object(helper, "nm_openconnect_owner_matches", return_value=False), \
+                    mock.patch.object(helper, "nm_vpnc_owner_matches", return_value=False), \
+                    mock.patch.object(helper.subprocess, "run", return_value=output):
+                with mock.patch.object(helper, validator, return_value=True):
+                    self.assertEqual((UUID, "vpn", "tun0"), helper.network_manager_vpn_by_address(None, profiles))
+
     def test_ambiguous_or_unusable_address_never_authorizes_handover(self):
         for links, output, profiles in (
             ([interface("tun0", "10.8.0.2"), interface("tun1", "10.8.0.2")], b"10.8.0.2/24\n", [(UUID, "vpn", "wlan0")]),
@@ -178,7 +194,10 @@ class NetworkManagerVpnAddressTest(unittest.TestCase):
             stack.enter_context(mock.patch.object(helper, "nm_openvpn_parent", side_effect=lambda pid: {101: 102, 102: 103}.get(pid)))
             stack.enter_context(mock.patch.object(helper, "proc_start_ticks", side_effect=lambda pid: {101: 11, 102: 12, 103: 13}.get(pid)))
             group = stack.enter_context(mock.patch.object(helper, "systemd_control_group", return_value="/system.slice/NetworkManager.service"))
-            stack.enter_context(mock.patch.object(helper.os, "readlink", side_effect=lambda path: "/usr/sbin/NetworkManager" if "/103/" in path else "/usr/lib/NetworkManager/nm-openvpn-service"))
+            stack.enter_context(mock.patch.object(helper.os, "readlink", side_effect=lambda path:
+                                                 "/usr/sbin/NetworkManager" if "/103/" in path
+                                                 else "/usr/lib/NetworkManager/nm-openvpn-service" if "/102/" in path
+                                                 else "/usr/sbin/openvpn"))
             stack.enter_context(mock.patch.object(helper.os, "stat", return_value=SimpleNamespace(st_mode=0o100755, st_uid=0)))
             opened = stack.enter_context(mock.patch("builtins.open", mock.mock_open(read_data=command)))
             self.assertTrue(helper.nm_openvpn_owner_matches("tun0", ACTIVE_PATH))
@@ -186,8 +205,8 @@ class NetworkManagerVpnAddressTest(unittest.TestCase):
             self.assertTrue(helper.nm_openvpn_owner_matches("tun0", ACTIVE_PATH))
             owners.return_value = [(101, 999, "openvpn", 11)]
             self.assertFalse(helper.nm_openvpn_owner_matches("tun0", ACTIVE_PATH))
-            owners.return_value = [(101, 998, "openvpn", 11)]
             account.side_effect = KeyError("nm-openvpn")
+            owners.return_value = [(101, 998, "openvpn", 11)]
             self.assertFalse(helper.nm_openvpn_owner_matches("tun0", ACTIVE_PATH))
             account.side_effect = None
             owners.return_value = [(101, 0, "openvpn", 11)]
@@ -196,6 +215,48 @@ class NetworkManagerVpnAddressTest(unittest.TestCase):
             self.assertFalse(helper.nm_openvpn_owner_matches("tun0", ACTIVE_PATH))
             group.return_value = "/system.slice/custom-openvpn.service"
             self.assertFalse(helper.nm_openvpn_owner_matches("tun0", ACTIVE_PATH))
+
+    def test_nm_openconnect_and_vpnc_require_exact_service_tree_and_active_path(self):
+        cases = (
+            ("openconnect", helper.nm_openconnect_owner_matches, 998),
+            ("vpnc", helper.nm_vpnc_owner_matches, 0),
+        )
+        for backend, verify, owner_uid in cases:
+            plugin_name = "nm-" + backend + "-service"
+            bus_name = f"org.freedesktop.NetworkManager.{backend}.Connection_7"
+            command = f"/usr/lib/NetworkManager/{plugin_name}\0--bus-name\0{bus_name}\0".encode()
+            with self.subTest(backend=backend), ExitStack() as stack:
+                stack.enter_context(mock.patch.object(helper.os.path, "exists", return_value=True))
+                owners = stack.enter_context(mock.patch.object(
+                    helper, "tunnel_fd_owners", return_value=[(101, owner_uid, backend, 11)],
+                ))
+                stack.enter_context(mock.patch.object(
+                    helper, "nm_openvpn_parent", side_effect=lambda pid: {101: 102, 102: 103}.get(pid),
+                ))
+                stack.enter_context(mock.patch.object(
+                    helper, "proc_start_ticks", side_effect=lambda pid: {101: 11, 102: 12, 103: 13}.get(pid),
+                ))
+                stack.enter_context(mock.patch.object(
+                    helper, "systemd_control_group", return_value="/system.slice/NetworkManager.service",
+                ))
+                stack.enter_context(mock.patch.object(
+                    helper.os, "readlink", side_effect=lambda path:
+                    "/usr/sbin/NetworkManager" if path == "/proc/103/exe"
+                    else f"/usr/lib/NetworkManager/{plugin_name}" if path == "/proc/102/exe"
+                    else f"/usr/sbin/{backend}",
+                ))
+                stack.enter_context(mock.patch.object(
+                    helper.os, "stat", return_value=SimpleNamespace(st_mode=0o100755, st_uid=0),
+                ))
+                if owner_uid != 0:
+                    stack.enter_context(mock.patch.object(
+                        helper.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=owner_uid),
+                    ))
+                stack.enter_context(mock.patch("builtins.open", mock.mock_open(read_data=command)))
+                self.assertTrue(verify("tun0", ACTIVE_PATH))
+                self.assertFalse(verify("tun0", ACTIVE_PATH.replace("/7", "/8")))
+                owners.return_value = [(101, owner_uid, "another-process", 11)]
+                self.assertFalse(verify("tun0", ACTIVE_PATH))
 
     def test_matching_addresses_do_not_authorize_an_unproven_owner(self):
         with mock.patch.object(helper, "describe_tunnel_device", return_value=("main", "tun0", None)), \

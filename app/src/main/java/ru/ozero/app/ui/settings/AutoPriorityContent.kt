@@ -3,6 +3,7 @@ package ru.ozero.app.ui.settings
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import ru.ozero.app.R
+import ru.ozero.app.ui.components.visibleTransportOrder
 import ru.ozero.enginescore.EngineId
 
 @Composable
@@ -12,7 +13,7 @@ internal fun AutoPriorityContent(
     showHeader: Boolean = true,
 ) {
     AutoPriorityRows(
-        items = priority.filter { !it.isStub },
+        items = visibleTransportOrder(priority.filter { !it.isStub }),
         id = { it.name },
         name = { it.displayName },
         onMove = onMove,

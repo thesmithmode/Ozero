@@ -7,6 +7,8 @@ import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 import ru.ozero.desktop.vpn.routing.RouteInputs
 import java.util.UUID
 
+internal enum class WindowsVerifiedLeaseKind { WARP, HEV }
+
 /** Identity is derived by the pipe transport from the connected process token, never from IPC data. */
 internal data class WindowsPipeCaller(
     val userSid: String,
@@ -139,6 +141,13 @@ internal interface WindowsNetworkBrokerOperations {
         onStartupStage: (WindowsWarpStartupStage) -> Unit = {},
     ): String
     fun startHev(caller: WindowsPipeCaller, request: WindowsNetworkBrokerProtocol.Request.StartHev)
+    fun startPacket(caller: WindowsPipeCaller, leaseId: UUID, kind: WindowsPacketTunnelKind) {
+        throw UnsupportedOperationException("Windows packet tunnel backend is unavailable")
+    }
+    fun stopPacket(caller: WindowsPipeCaller, leaseId: UUID) {
+        throw UnsupportedOperationException("Windows packet tunnel backend is unavailable")
+    }
+    val directOperations: WindowsDirectServiceOperations? get() = null
     fun attachWarpPolicy(caller: WindowsPipeCaller, leaseId: UUID, attachmentId: UUID, plan: RoutePlan)
     fun detachWarpPolicy(caller: WindowsPipeCaller, leaseId: UUID, attachmentId: UUID)
     fun stop(caller: WindowsPipeCaller, leaseId: UUID)
@@ -154,6 +163,8 @@ internal interface WindowsNetworkBrokerOperations {
     )
     fun releaseWarpFlow(caller: WindowsPipeCaller, leaseId: UUID, flowId: UUID)
     fun hevExitCode(caller: WindowsPipeCaller, leaseId: UUID): Int?
+    fun verifyLease(caller: WindowsPipeCaller, leaseId: UUID, kind: WindowsVerifiedLeaseKind): String =
+        throw UnsupportedOperationException("Windows lease verification is unavailable")
     fun releaseAfterPipeDisconnect(caller: WindowsPipeCaller)
 }
 
@@ -167,6 +178,9 @@ internal class WindowsNetworkLeaseService(
     private val warpJournal: WindowsWarpTunnelJournal? = null,
     private val warpBackend: WindowsWarpTunnelBackend? = null,
     private val hevBackend: WindowsHevTunnelBackend? = null,
+    internal val packetRegistry: WindowsPacketLeaseRegistry? = null,
+    internal val classifierRegistry: WindowsDirectClassifierRegistry? = null,
+    internal val directRegistry: WindowsDirectFlowRegistry? = null,
 ) : WindowsNetworkBrokerOperations {
     private data class FlowLease(val id: UUID, val resource: AutoCloseable)
     private data class Lease(
@@ -182,6 +196,8 @@ internal class WindowsNetworkLeaseService(
         val hevProcess: WindowsHevServiceProcess? = null,
         val flows: MutableMap<UUID, FlowLease> = mutableMapOf(),
         var stopping: Boolean = false,
+        val ready: Boolean = true,
+        val directActive: java.util.concurrent.atomic.AtomicBoolean = java.util.concurrent.atomic.AtomicBoolean(true),
     ) {
         fun closeResource() {
             resource?.close()
@@ -243,12 +259,41 @@ internal class WindowsNetworkLeaseService(
     private var current: Lease? = null
     private var mutationInProgress = false
 
+    override val directOperations = WindowsDirectServiceOperations(
+        ownerLock = this,
+        classifiers = classifierRegistry,
+        flows = directRegistry,
+        packets = packetRegistry,
+        requireIdle = { check(current == null && !mutationInProgress) { "A Windows network lease is active" } },
+        authorizeRoute = { caller, request ->
+            verifyLease(caller, request.leaseId, WindowsVerifiedLeaseKind.HEV)
+            val route = requireOwnedLease(caller, request.leaseId)
+            val classifier = checkNotNull(classifierRegistry) { "Windows classifier is unavailable" }
+            val authorized: (Boolean) -> Boolean = { continuing ->
+                route.directActive.get() &&
+                    route.hevProcess?.isAlive() == true && classifier.authorize(
+                        caller, request.classifierId, request.identity.uiPort, request.identity.classifierPort,
+                        request.identity.classifierUdpPort, continuing,
+                    )
+            }
+            authorized
+        },
+        requireActiveRoute = { caller, id ->
+            val route = current
+            if (route != null) {
+                require(route.owner == caller && route.id == id) { "Windows network lease ownership mismatch" }
+            }
+        },
+    )
+
     @Synchronized
     override fun start(caller: WindowsPipeCaller, leaseId: UUID, plan: RoutePlan) {
         caller.requireInteractiveLocal()
+        packetRegistry?.requireCompatibleOwner(caller)
+        classifierRegistry?.requireCompatibleOwner(caller)
         require(plan.fwmark == null) { "Windows network service rejects Linux route plans" }
         require(plan.warpTelegramRoutes.isEmpty()) {
-            "WARP Telegram routes require the typed WARP tunnel service operation"
+            "WARP scoped routes require the typed WARP tunnel service operation"
         }
         check(current == null && !mutationInProgress) { "Another Windows network lease is active" }
         mutationInProgress = true
@@ -262,7 +307,7 @@ internal class WindowsNetworkLeaseService(
         } catch (failure: Throwable) {
             val retainedCleanup = (failure as? RouteConfigurationException)?.pendingCleanup
             if (retainedCleanup != null) {
-                current = Lease(leaseId, caller, plan, retainedCleanup)
+                current = Lease(leaseId, caller, plan, retainedCleanup, ready = false)
                 try {
                     checkNotNull(current).closeResource()
                     journal.clear(leaseId)
@@ -305,6 +350,8 @@ internal class WindowsNetworkLeaseService(
         onStartupStage: (WindowsWarpStartupStage) -> Unit,
     ): String {
         caller.requireInteractiveLocal()
+        packetRegistry?.requireNoActivePacketTunnel()
+        classifierRegistry?.requireNoActiveClassifier()
         require(!egressOnly || !bypassLan) { "WARP egress mode cannot bypass LAN" }
         val backend = checkNotNull(warpBackend) { "Windows WARP service backend is unavailable" }
         val tunnelJournal = checkNotNull(warpJournal) { "Windows WARP service journal is unavailable" }
@@ -471,6 +518,7 @@ internal class WindowsNetworkLeaseService(
                 warpEgressOnly = attempt.plan.egressOnly,
                 networkJournaled = attempt.routeJournalWritten,
                 warpTunnelName = attempt.tunnelName,
+                ready = false,
             )
         }
         return cleanupComplete
@@ -540,6 +588,8 @@ internal class WindowsNetworkLeaseService(
     @Synchronized
     override fun startHev(caller: WindowsPipeCaller, request: WindowsNetworkBrokerProtocol.Request.StartHev) {
         caller.requireInteractiveLocal()
+        packetRegistry?.requireCompatibleOwner(caller)
+        classifierRegistry?.requireCompatibleOwner(caller)
         check(current == null && !mutationInProgress) { "Another Windows network lease is active" }
         require(request.routePlan.interfaceName == request.interfaceName && request.routePlan.fwmark == null) {
             "HEV route plan must belong to its typed tunnel identity"
@@ -597,6 +647,7 @@ internal class WindowsNetworkLeaseService(
                     request.routePlan,
                     closeInOrder(retainedProcess, retainedRoutes),
                     hevProcess = retainedProcess,
+                    ready = false,
                 )
                 failedProcess = null
                 process = null
@@ -629,29 +680,54 @@ internal class WindowsNetworkLeaseService(
     }
 
     @Synchronized
+    override fun verifyLease(caller: WindowsPipeCaller, leaseId: UUID, kind: WindowsVerifiedLeaseKind): String {
+        caller.requireInteractiveLocal()
+        val lease = checkNotNull(current) { "No Windows network lease is active" }
+        require(lease.owner == caller && lease.id == leaseId) { "Windows network lease ownership mismatch" }
+        check(lease.ready && !lease.stopping && lease.resource != null) { "Windows network lease is not active" }
+        return when (kind) {
+            WindowsVerifiedLeaseKind.WARP -> {
+                val fullTunnel = lease.warp && !lease.warpEgressOnly && lease.networkJournaled
+                check(fullTunnel && lease.policyAttachment == null) { "Windows WARP lease is unavailable" }
+                checkNotNull(lease.warpTunnelName) { "Windows WARP interface identity is unavailable" }
+            }
+            WindowsVerifiedLeaseKind.HEV -> {
+                val process = lease.hevProcess
+                val running = process != null && process.isAlive() && process.exitCodeOrNull() == null
+                check(!lease.warp && running) {
+                    "Windows HEV lease is unavailable"
+                }
+                lease.plan.interfaceName
+            }
+        }
+    }
+
+    @Synchronized
     override fun stop(caller: WindowsPipeCaller, leaseId: UUID) {
         caller.requireInteractiveLocal()
         val lease = current ?: return // Stop is idempotent after a completed cleanup.
         require(lease.owner == caller) { "Windows network lease belongs to another interactive process" }
         require(lease.id == leaseId) { "Unknown Windows network lease" }
-        stopForServiceShutdown()
+        stopNetworkLease()
+    }
+
+    @Synchronized
+    override fun startPacket(caller: WindowsPipeCaller, leaseId: UUID, kind: WindowsPacketTunnelKind) {
+        caller.requireInteractiveLocal()
+        classifierRegistry?.requireNoActiveClassifier()
+        check(current == null && !mutationInProgress) { "A Windows network lease is already active" }
+        checkNotNull(packetRegistry) { "Windows packet tunnel backend is unavailable" }.start(caller, leaseId, kind)
+    }
+
+    @Synchronized
+    override fun stopPacket(caller: WindowsPipeCaller, leaseId: UUID) {
+        caller.requireInteractiveLocal()
+        classifierRegistry?.requireNoActiveClassifier()
+        check(current == null && !mutationInProgress) { "Stop dependent Windows network routes first" }
+        checkNotNull(packetRegistry) { "Windows packet tunnel backend is unavailable" }.stop(caller, leaseId)
     }
 
     /** Called before the pipe starts listening; backend recovery restores orphaned routes/WFP/DNS. */
-    @Synchronized
-    fun recoverBeforeAcceptingClients(recover: () -> Unit) {
-        recoverBeforeAcceptingClients(recoverWarpTunnel = {}, recoverNetworkState = recover)
-    }
-
-    @Synchronized
-    fun recoverBeforeAcceptingClients(recoverWarpTunnel: () -> Unit, recoverNetworkState: () -> Unit) {
-        recoverBeforeAcceptingClients(
-            recoverHevProcesses = {},
-            recoverWarpTunnel = recoverWarpTunnel,
-            recoverNetworkState = recoverNetworkState,
-        )
-    }
-
     @Synchronized
     fun recoverBeforeAcceptingClients(
         recoverHevProcesses: () -> Unit,
@@ -673,12 +749,14 @@ internal class WindowsNetworkLeaseService(
     }
 
     @Synchronized
-    fun stopForServiceShutdown() {
+    internal fun stopNetworkLease() {
         val lease = current ?: return
         check(!mutationInProgress) { "Windows network lease transition is already in progress" }
         mutationInProgress = true
         lease.stopping = true
+        lease.directActive.set(false)
         try {
+            directRegistry?.stopRoute(lease.id)
             closeFlowLeases(lease)
             lease.closeResource()
             val attachment = lease.policyAttachment
@@ -696,21 +774,24 @@ internal class WindowsNetworkLeaseService(
 
     @Synchronized
     override fun releaseAfterPipeDisconnect(caller: WindowsPipeCaller) {
-        val lease = current ?: return
-        if (lease.owner != caller) return
-        stop(caller, lease.id)
+        packetRegistry?.markDisconnected(caller)
+        classifierRegistry?.disconnect(caller)
+        val lease = current
+        if (lease != null && lease.owner == caller) stopNetworkLease()
+        if (current == null) packetRegistry?.retryDisconnected()
     }
 
     /** Retries a disconnect cleanup before the pipe accepts a new process identity. */
-    @Synchronized
-    fun retryDisconnectedOwnerCleanup() {
-        if (current == null) {
-            val journal = warpJournal ?: return
-            val backend = warpBackend ?: return
-            journal.recoverWarpTunnel(backend)
-            return
+    val retryDisconnectedOwnerCleanup: () -> Unit = {
+        synchronized(this) {
+            classifierRegistry?.retryRetired()
+            if (current == null) {
+                if (warpJournal != null && warpBackend != null) warpJournal.recoverWarpTunnel(warpBackend)
+            } else {
+                stopNetworkLease()
+            }
+            packetRegistry?.retryDisconnected()
         }
-        stopForServiceShutdown()
     }
 
     @Synchronized
@@ -736,7 +817,7 @@ internal class WindowsNetworkLeaseService(
         require(interfaceIndex > 0 && localPort in 1..65_535) { "Invalid WARP flow socket identity" }
         val local = RouteInputs.ip(localAddress)
         val remote = RouteInputs.ip(remoteAddress)
-        require(local.family == 4 && remote.family == 4) { "WARP Telegram flow must use IPv4" }
+        require(local.family == 4 && remote.family == 4) { "WARP scoped flow must use IPv4" }
         require(policyPlan.warpTelegramRoutes.any { it.destinationPrefix == "${remote.literal}/32" }) {
             "WARP flow destination is outside the active route lease"
         }
@@ -786,6 +867,25 @@ internal class WindowsNetworkLeaseService(
         lease.policyAttachment = null
         lease.networkJournaled = false
     }
+}
+
+internal fun WindowsNetworkLeaseService.stopForServiceShutdown() = synchronized(this) {
+    classifierRegistry?.shutdown()
+    stopNetworkLease()
+    packetRegistry?.shutdown()
+}
+
+internal fun WindowsNetworkLeaseService.recoverBeforeAcceptingClients(recover: () -> Unit) {
+    recoverBeforeAcceptingClients(recoverHevProcesses = {}, recoverWarpTunnel = {}, recoverNetworkState = recover)
+}
+
+internal fun WindowsNetworkLeaseService.recoverBeforeAcceptingClients(
+    recoverWarpTunnel: () -> Unit,
+    recoverNetworkState: () -> Unit,
+) {
+    recoverBeforeAcceptingClients(
+        recoverHevProcesses = {}, recoverWarpTunnel = recoverWarpTunnel, recoverNetworkState = recoverNetworkState,
+    )
 }
 
 /** Retain the next cleanup step when an earlier resource has already been released. */

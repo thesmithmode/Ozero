@@ -44,7 +44,7 @@ class DesktopAppMissingEngineConfigurationMatrixTest {
     fun `manual engines without required profiles explain setup and never start a session`() {
         val cases = listOf(
             "SINGBOX" to "Импортируйте или выберите профиль Sing-box в его настройках.",
-            "MASQUE" to "Добавьте профиль WARP 2 (MASQUE) в настройках движка.",
+            "MASQUE" to "Добавьте профиль WARP (MASQUE): Настройки → WARP → транспорт MASQUE.",
             "FPTN" to "Импортируйте токен FPTN и выберите сервер в настройках движка.",
         )
 

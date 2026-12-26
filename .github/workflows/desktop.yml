@@ -71,7 +71,10 @@ jobs:
         with:
           python-version: '3.12.16'
       - name: Install helper coverage tool
+        id: helper-coverage
         run: python -m pip install coverage==7.6.12
+      - name: Check Linux VPN evidence reporter
+        run: python -m unittest desktop.tests.test_linux_vpn_evidence -v
       - name: Prepare real-kernel helper E2E prerequisites
         shell: bash
         run: |
@@ -83,9 +86,11 @@ jobs:
       - name: Run real-kernel helper E2E tests in isolated network namespaces
         run: sudo "$(command -v python)" -m unittest discover -s desktop/tests -p 'test_*.py' -k NetnsE2E -v
       - name: Check assembled root helper sources
+        if: ${{ !cancelled() && steps.helper-coverage.outcome == 'success' }}
         run: python3 desktop/scripts/assemble-linux-net-helper.py --check
       - name: Run desktop network helper tests with coverage
         id: desktop-helper-tests
+        if: ${{ !cancelled() && steps.helper-coverage.outcome == 'success' }}
         shell: bash
         run: |
           set -o pipefail
@@ -93,6 +98,7 @@ jobs:
             desktop/scripts/run_desktop_helper_tests.py 2>&1 \
             | tee "$RUNNER_TEMP/desktop-network-helper-tests.log"
       - name: Enforce root helper coverage
+        if: ${{ !cancelled() && steps.desktop-helper-tests.outcome != 'skipped' }}
         run: |
           python -m coverage report --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py' --fail-under=95
           python -m coverage report --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py,desktop/src/main/resources/linux_policy_probe.py' --fail-under=95
@@ -173,7 +179,6 @@ jobs:
         timeout-minutes: 5
         with:
           ref: ${{ inputs.desktop-ref || github.sha }}
-          fetch-depth: 0
       - uses: ./.github/actions/record-desktop-validation-sha
         with:
           block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
@@ -215,6 +220,9 @@ jobs:
         timeout-minutes: 5
         with:
           ref: ${{ inputs.desktop-ref || github.sha }}
+      - name: Fetch UI architecture baseline
+        shell: bash
+        run: git fetch --no-tags --depth=1 origin 7302bbe4b0ecd84f33998b18fdb13de8e6393ff9
       - uses: ./.github/actions/record-desktop-validation-sha
         with:
           block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
@@ -267,7 +275,7 @@ jobs:
         run: |
           set -euo pipefail
           tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt)
-          timeout --signal=TERM --kill-after=20s 20m bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop "${tasks[@]}" --no-daemon --continue --max-workers=3 --console=plain --stacktrace --build-cache --init-script ../.github/scripts/linux-kotlin-cache.init.gradle --init-script ../.github/scripts/linux-test-progress.init.gradle 2>&1 \
+          timeout --signal=TERM --kill-after=20s 20m bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop "${tasks[@]}" -Pkotlin.daemon.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=768m" --no-daemon --continue --max-workers=3 --console=plain --stacktrace --build-cache --init-script ../.github/scripts/linux-kotlin-cache.init.gradle --init-script ../.github/scripts/linux-test-progress.init.gradle 2>&1 \
             | tee "$RUNNER_TEMP/desktop-kotlin-coverage.log"
       - name: Verify complete Linux test results
         id: linux-test-completeness
@@ -1179,9 +1187,6 @@ jobs:
           - component: warp
             toolchain: go-1.25.14-windows-2022
             timeout: 40
-          - component: tgwss-underlay
-            toolchain: go-1.25.14-windows-2022
-            timeout: 20
           - component: masque
             toolchain: go-1.25.14-windows-2022
             timeout: 20
@@ -1210,7 +1215,7 @@ jobs:
         with:
           python-version: '3.12'
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        if: matrix.component == 'warp' || matrix.component == 'tgwss-underlay' || matrix.component == 'masque'
+        if: matrix.component == 'warp' || matrix.component == 'masque'
         with:
           go-version: '1.25.14'
       - name: Fingerprint Windows build tools
@@ -1253,7 +1258,7 @@ jobs:
           path: |
             desktop/src/main/resources/native
             .gradle/native-cache-manifest
-          key: ozero-native-${{ runner.os }}-${{ runner.arch }}-${{ matrix.component }}-${{ matrix.toolchain }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles(format('desktop/scripts/native/{0}/**', matrix.component), format('desktop/scripts/native/stage-{0}.py', matrix.component), 'desktop/scripts/native/cache-integrity.py', matrix.component == 'opera' && 'engine-opera/LICENSE.upstream' || 'desktop/scripts/native/cache-integrity.py', matrix.component == 'tgwss-underlay' && 'desktop/windows/tgwss-underlay/main_windows.go' || 'desktop/scripts/native/cache-integrity.py') }}
+          key: ozero-native-${{ runner.os }}-${{ runner.arch }}-${{ matrix.component }}-${{ matrix.toolchain }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles(format('desktop/scripts/native/{0}/**', matrix.component), format('desktop/scripts/native/stage-{0}.py', matrix.component), 'desktop/scripts/native/cache-integrity.py', matrix.component == 'opera' && 'engine-opera/LICENSE.upstream' || 'desktop/scripts/native/cache-integrity.py') }}
       - name: Verify native runtime cache
         id: native-cache-validation
         shell: pwsh
@@ -1262,10 +1267,6 @@ jobs:
           if ('${{ steps.native-cache.outputs.cache-hit }}' -eq 'true') {
             python desktop/scripts/native/cache-integrity.py verify --root desktop/src/main/resources/native --manifest .gradle/native-cache-manifest
             $valid = $LASTEXITCODE -eq 0
-            if ($valid -and '${{ matrix.component }}' -eq 'tgwss-underlay') {
-              python desktop/scripts/native/tgwss-underlay/verify.py --source desktop/windows/tgwss-underlay/main_windows.go --directory desktop/src/main/resources/native/tgwss-underlay/windows-x86_64
-              $valid = $LASTEXITCODE -eq 0
-            }
           }
           if (-not $valid) {
             Remove-Item -Recurse -Force desktop/src/main/resources/native -ErrorAction SilentlyContinue
@@ -1276,10 +1277,6 @@ jobs:
       - name: Stage HEV Windows runtime
         if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'hev'
         run: python desktop/scripts/native/stage-hev.py --target windows-x86_64
-      - name: Build Windows TGWSS underlay helper
-        if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'tgwss-underlay'
-        shell: pwsh
-        run: .\desktop\scripts\native\tgwss-underlay\build-windows.ps1
       - name: Build AmneziaWG Windows runtime
         if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'warp'
         shell: pwsh
@@ -1300,9 +1297,6 @@ jobs:
       - name: Build URnetwork Windows SDK
         if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'urnetwork-sdk'
         run: python desktop/scripts/native/urnetwork-sdk/stage.py --target windows-x86_64
-      - name: Verify Windows TGWSS helper manifest
-        if: matrix.component == 'tgwss-underlay'
-        run: python desktop/scripts/native/tgwss-underlay/verify.py --source desktop/windows/tgwss-underlay/main_windows.go --directory desktop/src/main/resources/native/tgwss-underlay/windows-x86_64
       - name: Create native runtime cache manifest
         if: steps.native-cache-validation.outputs.valid != 'true'
         run: python desktop/scripts/native/cache-integrity.py create --root desktop/src/main/resources/native --manifest .gradle/native-cache-manifest
@@ -1608,13 +1602,13 @@ jobs:
         run: sudo python desktop/tests/smoke_singbox_multi_bridge.py --singbox desktop/src/main/resources/native/singbox/linux-x86_64/sing-box
       - name: Verify Telegram WARP target route isolation and cleanup
         timeout-minutes: 5
-        run: sudo python desktop/tests/smoke_tgwss_warp_routes.py
+        run: sudo python desktop/tests/smoke_warp_routes.py
       - name: Verify marked standalone ByeDPI numeric IPv4 and IPv6 policy egress
         timeout-minutes: 5
         run: sudo python desktop/tests/smoke_singbox_byedpi_policy.py --byedpi desktop/src/main/resources/native/byedpi/linux-x86_64/ciadpi --singbox desktop/src/main/resources/native/singbox/linux-x86_64/sing-box
       - name: Verify scoped WARP TCP and UDP traffic and no physical fallback
         timeout-minutes: 5
-        run: sudo python desktop/tests/smoke_tgwss_full_warp.py
+        run: sudo python desktop/tests/smoke_full_warp.py
 
   linux-functional-smokes:
     if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
@@ -2173,6 +2167,112 @@ jobs:
             /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_policy.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee -a "$smoke_log"
           grep -Fqx 'OZERO_INSTALLED_LINUX_POLICY_LAB_OK' "$smoke_log"
+      - name: Verify GitHub HTTPS through installed sing-box policy TUN and fixture peer
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/installed-linux-singbox-https-smoke.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_singbox_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_SINGBOX_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
+          grep -Fqx 'OZERO_INSTALLED_LINUX_POLICY_LAB_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=singbox-fixture' >> "$log"
+      - name: Verify synthetic VPN handover and sing-box policy TUN HTTPS
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 9
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/handover-installed-linux-singbox-https-smoke.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_singbox_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --handover-fixture 2>&1 | tee "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=singbox-handover' >> "$log"
+      - name: Verify installed policy DNS DNAT proof without systemd-resolved
+        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/installed-linux-static-dns-proof.log"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_static_dns_proof.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_STATIC_DNS_DNAT_PROOF_OK' "$log"
+      - name: Verify GitHub HTTPS through installed URnetwork packet fixture and policy TUN
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/installed-linux-urnetwork-packet-fixture-https-smoke.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_urnetwork_fixture_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_URNETWORK_PACKET_FIXTURE_TUN_HTTPS_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=urnetwork-fixture' >> "$log"
+      - name: Verify synthetic VPN handover and URnetwork packet fixture policy TUN HTTPS
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/handover-installed-linux-urnetwork-packet-fixture-https-smoke.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_urnetwork_fixture_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --handover-fixture 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_URNETWORK_PACKET_FIXTURE_TUN_HTTPS_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=urnetwork-handover' >> "$log"
+      - name: Verify GitHub HTTPS through installed ByeDPI policy TUN and fixture peer
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/installed-linux-bye-https-smoke.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_bye_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_BYEDPI_POLICY_TUN_HTTPS_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=byedpi-fixture' >> "$log"
+      - name: Verify synthetic VPN handover and ByeDPI policy TUN HTTPS
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/handover-installed-linux-bye-https-smoke.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_bye_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --handover-fixture 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_BYEDPI_POLICY_TUN_HTTPS_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=byedpi-handover' >> "$log"
       - name: Verify installed FPTN policy against pinned upstream peer and physical decoy
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 12
@@ -2195,30 +2295,60 @@ jobs:
             --server "$fixture/peer/usr/bin/fptn-server" --passwd "$fixture/peer/usr/bin/fptn-passwd" \
             2>&1 | tee "$smoke_log"
           grep -Fqx 'OZERO_INSTALLED_FPTN_POLICY_LAB_OK' "$smoke_log"
-      - name: Verify installed secondary TGWSS through controlled WARP fallback
-        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
-        timeout-minutes: 6
+      - name: Verify GitHub HTTPS through installed FPTN policy and native TUN fixture
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 12
         shell: bash
         run: |
           set -Eeuo pipefail
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
-          smoke_log="$RUNNER_TEMP/installed-linux-tgwss-secondary-smoke.log"
+          fixture="$(mktemp -d "$RUNNER_TEMP/ozero-fptn-https.XXXXXX")"
+          trap 'rm -rf -- "$fixture"' EXIT
+          package="$fixture/fptn-server.deb"
+          curl --fail --location --retry 3 --output "$package" \
+            https://github.com/fptn-project/fptn/releases/download/0.4.6/fptn-server-0.4.6-ubuntu22.04-amd64.deb
+          test "$(stat --format=%s "$package")" = 20943854
+          echo "e01e2784f3ba7789e3d9462c71ef48dbaa8e9d944bd333dcb59d494e14281fa5  $package" | sha256sum --check --strict
+          dpkg-deb --extract "$package" "$fixture/peer"
+          log="$RUNNER_TEMP/installed-linux-fptn-https-smoke.log"
           sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
-            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_tgwss_policy.py \
-            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee -a "$smoke_log"
-          grep -Fqx 'OZERO_INSTALLED_LINUX_TGWSS_SECONDARY_LAB_OK' "$smoke_log"
-      - name: Verify installed TGWSS and WARP Bridge sharing one native group
-        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
-        timeout-minutes: 6
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_fptn_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" \
+            --server "$fixture/peer/usr/bin/fptn-server" --passwd "$fixture/peer/usr/bin/fptn-passwd" \
+            2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_FPTN_NATIVE_TUN_FIXTURE_HTTPS_OK' "$log"
+          grep -Fqx 'OZERO_INSTALLED_FPTN_POLICY_LAB_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=fptn-fixture' >> "$log"
+      - name: Verify synthetic VPN handover and FPTN policy TUN HTTPS
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 12
         shell: bash
         run: |
           set -Eeuo pipefail
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
-          smoke_log="$RUNNER_TEMP/installed-linux-tgwss-grouped-smoke.log"
+          fixture="$(mktemp -d "$RUNNER_TEMP/ozero-fptn-https.XXXXXX")"
+          trap 'rm -rf -- "$fixture"' EXIT
+          package="$fixture/fptn-server.deb"
+          curl --fail --location --retry 3 --output "$package" \
+            https://github.com/fptn-project/fptn/releases/download/0.4.6/fptn-server-0.4.6-ubuntu22.04-amd64.deb
+          test "$(stat --format=%s "$package")" = 20943854
+          echo "e01e2784f3ba7789e3d9462c71ef48dbaa8e9d944bd333dcb59d494e14281fa5  $package" | sha256sum --check --strict
+          dpkg-deb --extract "$package" "$fixture/peer"
+          log="$RUNNER_TEMP/installed-linux-fptn-handover-https-smoke.log"
           sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
-            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_tgwss_policy.py \
-            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --grouped 2>&1 | tee -a "$smoke_log"
-          grep -Fqx 'OZERO_INSTALLED_LINUX_TGWSS_GROUPED_LAB_OK' "$smoke_log"
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_fptn_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" \
+            --server "$fixture/peer/usr/bin/fptn-server" --passwd "$fixture/peer/usr/bin/fptn-passwd" --handover-fixture \
+            2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_FPTN_NATIVE_TUN_FIXTURE_HTTPS_OK' "$log"
+          grep -Fqx 'OZERO_INSTALLED_FPTN_POLICY_LAB_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=fptn-handover' >> "$log"
       - name: Verify installed Debian IPv6 blocking in isolated namespaces
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 8
@@ -2232,41 +2362,6 @@ jobs:
             /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_ipv6_block.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee -a "$smoke_log"
           grep -Fqx 'OZERO_INSTALLED_LINUX_IPV6_BLOCK_LAB_OK' "$smoke_log"
-      - name: Collect genuine installed workload coverage only after successful traffic markers
-        id: installed-coverage-collect
-        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
-        timeout-minutes: 2
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          : "${OZERO_CI_INSTALLED_COVERAGE_ROOT:?verified installed coverage workspace is required}"
-          root="$OZERO_CI_INSTALLED_COVERAGE_ROOT"
-          [[ "$root" =~ ^/var/tmp/ozero-installed-coverage\.[a-zA-Z0-9]{6}$ ]]
-          trap 'sudo rm -rf -- "$root"' EXIT
-          if python3 desktop/tests/installed_linux_coverage.py collect \
-            --root "$root" --logs "$RUNNER_TEMP" --output "$RUNNER_TEMP/desktop-installed-coverage"; then
-            exit 0
-          else
-            collect_status=$?
-            python3 desktop/tests/installed_linux_coverage.py diagnose \
-              --root "$root" --logs "$RUNNER_TEMP" --captured "$RUNNER_TEMP/desktop-installed-coverage" \
-              --diagnostic "$RUNNER_TEMP/desktop-installed-coverage-diagnostic" || echo "Installed probe diagnostics unavailable"
-            exit "$collect_status"
-          fi
-      - name: Upload incomplete installed probe diagnostics (never a coverage gate input)
-        if: ${{ !cancelled() && steps.installed-coverage-collect.outcome == 'failure' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: desktop-installed-probe-diagnostic-only
-          path: ${{ runner.temp }}/desktop-installed-coverage-diagnostic
-          if-no-files-found: ignore
-      - name: Upload installed Linux JaCoCo receipt
-        if: ${{ !cancelled() && steps.installed-coverage-collect.outcome == 'success' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: desktop-jacoco-installed-linux
-          path: ${{ runner.temp }}/desktop-installed-coverage
-          if-no-files-found: error
       - name: Verify installed Debian helper rollback in an isolated network namespace
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 8
@@ -2317,6 +2412,156 @@ jobs:
           grep -Fqx 'OZERO_INSTALLED_LINUX_MASQUE_H3_CONNECT_OK' "$log"
           grep -Fqx 'OZERO_INSTALLED_LINUX_MASQUE_H2_CONNECT_OK' "$log"
           grep -Fqx 'OZERO_INSTALLED_LINUX_MASQUE_CONNECT_OK' "$log"
+      - name: Verify public HTTPS through installed Opera native SOCKS and fixture peer
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          log="$RUNNER_TEMP/installed-linux-opera-https-smoke.log"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_opera_https.py \
+            --owner-uid "$(id -u)" 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_LINUX_OPERA_NATIVE_SOCKS_FIXTURE_HTTPS_OK' "$log"
+      - name: Verify public HTTPS through installed Opera policy TUN and fixture peer
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/installed-linux-opera-policy-https-smoke.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_native_proxy_policy_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --engine opera 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_OPERA_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=opera-fixture' >> "$log"
+      - name: Verify installed Opera automatic retry and policy TUN HTTPS
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/installed-linux-opera-auto-policy-https-smoke.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_native_proxy_policy_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --engine opera --opera-auto 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_OPERA_AUTO_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=opera-auto' >> "$log"
+      - name: Verify synthetic VPN handover and Opera policy TUN HTTPS
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/handover-installed-linux-opera-policy-https-smoke.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_native_proxy_policy_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --engine opera --handover-fixture 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_OPERA_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=opera-handover' >> "$log"
+      - name: Build isolated MASQUE HTTPS fixture peer
+        id: masque-https-peer
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          fixture="$RUNNER_TEMP/ozero-masque-https-peer"
+          mkdir -m 700 "$fixture"
+          cp desktop/scripts/native/masque/test-peer/{go.mod,main.go,h2.go} "$fixture/"
+          (
+            cd "$fixture"
+            GOWORK=off GOTOOLCHAIN=go1.26.3 GOPROXY=https://proxy.golang.org \
+              GOSUMDB=sum.golang.org CGO_ENABLED=0 go build -mod=mod -trimpath -buildvcs=false -o peer .
+          )
+      - name: Verify public HTTPS through installed MASQUE H2 native SOCKS and fixture peer
+        if: ${{ !cancelled() && steps.masque-https-peer.outcome == 'success' }}
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          log="$RUNNER_TEMP/installed-linux-masque-h2-https-smoke.log"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_masque_https.py \
+            --owner-uid "$(id -u)" --peer "$RUNNER_TEMP/ozero-masque-https-peer/peer" --transport h2 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_LINUX_MASQUE_H2_NATIVE_SOCKS_FIXTURE_HTTPS_OK' "$log"
+      - name: Verify public HTTPS through installed MASQUE H3 native SOCKS and fixture peer
+        if: ${{ !cancelled() && steps.masque-https-peer.outcome == 'success' }}
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          log="$RUNNER_TEMP/installed-linux-masque-h3-https-smoke.log"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_masque_https.py \
+            --owner-uid "$(id -u)" --peer "$RUNNER_TEMP/ozero-masque-https-peer/peer" --transport h3 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_LINUX_MASQUE_H3_NATIVE_SOCKS_FIXTURE_HTTPS_OK' "$log"
+      - name: Verify public HTTPS through installed MASQUE H2 policy TUN and fixture peer
+        if: ${{ !cancelled() && steps.masque-https-peer.outcome == 'success' }}
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/installed-linux-masque-h2-policy-https-smoke.log"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_native_proxy_policy_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --engine masque \
+            --peer "$RUNNER_TEMP/ozero-masque-https-peer/peer" --transport h2 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_MASQUE_H2_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
+      - name: Verify synthetic VPN handover and MASQUE H2 policy TUN HTTPS
+        if: ${{ !cancelled() && steps.masque-https-peer.outcome == 'success' }}
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/handover-installed-linux-masque-h2-policy-https-smoke.log"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_native_proxy_policy_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --engine masque \
+            --peer "$RUNNER_TEMP/ozero-masque-https-peer/peer" --transport h2 --handover-fixture 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_MASQUE_H2_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
+      - name: Verify public HTTPS through installed MASQUE H3 policy TUN and fixture peer
+        if: ${{ !cancelled() && steps.masque-https-peer.outcome == 'success' }}
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/installed-linux-masque-h3-policy-https-smoke.log"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_native_proxy_policy_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --engine masque \
+            --peer "$RUNNER_TEMP/ozero-masque-https-peer/peer" --transport h3 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_MASQUE_H3_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
+      - name: Verify synthetic VPN handover and MASQUE H3 policy TUN HTTPS
+        if: ${{ !cancelled() && steps.masque-https-peer.outcome == 'success' }}
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/handover-installed-linux-masque-h3-policy-https-smoke.log"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_native_proxy_policy_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --engine masque \
+            --peer "$RUNNER_TEMP/ozero-masque-https-peer/peer" --transport h3 --handover-fixture 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_MASQUE_H3_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
+      - name: Remove isolated MASQUE HTTPS fixture peer
+        if: ${{ always() && steps.masque-https-peer.outcome != 'skipped' }}
+        run: rm -rf -- "$RUNNER_TEMP/ozero-masque-https-peer"
       - name: Verify installed WARP handshake, traffic and reconnect with an isolated local peer
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 6
@@ -2331,6 +2576,181 @@ jobs:
         run: |
           /usr/bin/python3 -I -B -c 'import runpy; runpy.run_path("desktop/tests/smoke_linux_deb_warp_https.py")'
           sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_warp_https.py --owner-uid "$(id -u)"
+      - name: Verify GitHub HTTPS through installed gfVPN policy TUN
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 6
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/installed-linux-gfvpn-https-smoke.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=gfvpn-fixture' >> "$log"
+      - name: Verify installed WARP policy TUN HTTPS through AWG fixture
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 9
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/installed-linux-warp-policy-https-smoke.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_warp_policy_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=warp-fixture' >> "$log"
+      - name: Verify WARP uses the second fixture DNS address after a missed handshake
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 9
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_warp_policy_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --dns-fallback-fixture
+      - name: Verify synthetic VPN handover and WARP policy TUN HTTPS through AWG fixture
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 9
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/handover-installed-linux-warp-policy-https-smoke.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_warp_policy_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --handover-fixture 2>&1 | tee "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=warp-handover' >> "$log"
+      - name: Verify synthetic VPN handover and gfVPN policy TUN HTTPS
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 7
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/handover-installed-linux-gfvpn-https-smoke.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --handover-fixture 2>&1 | tee "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=gfvpn-handover' >> "$log"
+      - name: Diagnose public gfVPN catalog and CP-001 parsing
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          timeout 75s env OZERO_INSTALLED_GFVPN_PUBLIC_CATALOG=1 \
+            /usr/bin/xvfb-run -a "$OZERO_INSTALLED_LAUNCHER" --linux-installed-gfvpn-smoke
+      - name: Verify installed single gfVPN VMess WS TLS fixture policy HTTPS
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 7
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --single-vmess
+      - name: Verify installed single gfVPN Trojan TLS fixture policy HTTPS
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/installed-linux-gfvpn-trojan-https-smoke.log"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --single-trojan 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_GFVPN_SINGLE_TROJAN_HTTPS_FIXTURE_OK' "$log"
+      - name: Verify installed single gfVPN Hysteria2 TLS fixture policy HTTPS
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/installed-linux-gfvpn-hysteria-https-smoke.log"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --single-hysteria 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_GFVPN_SINGLE_HYSTERIA2_HTTPS_FIXTURE_OK' "$log"
+      - name: Verify synthetic VPN handover and single gfVPN VMess policy HTTPS
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 7
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --single-vmess --handover-fixture
+      - name: Verify GitHub HTTPS through installed gfVPN VMess WS TLS fixture policy TUN
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 6
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --vmess-fixture
+      - name: Collect genuine installed workload coverage only after successful traffic markers
+        id: installed-coverage-collect
+        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_CI_INSTALLED_COVERAGE_ROOT:?verified installed coverage workspace is required}"
+          root="$OZERO_CI_INSTALLED_COVERAGE_ROOT"
+          [[ "$root" =~ ^/var/tmp/ozero-installed-coverage\.[a-zA-Z0-9]{6}$ ]]
+          trap 'sudo rm -rf -- "$root"' EXIT
+          if python3 desktop/tests/installed_linux_coverage.py collect \
+            --root "$root" --logs "$RUNNER_TEMP" --output "$RUNNER_TEMP/desktop-installed-coverage"; then
+            exit 0
+          else
+            collect_status=$?
+            python3 desktop/tests/installed_linux_coverage.py diagnose \
+              --root "$root" --logs "$RUNNER_TEMP" --captured "$RUNNER_TEMP/desktop-installed-coverage" \
+              --diagnostic "$RUNNER_TEMP/desktop-installed-coverage-diagnostic" || echo "Installed probe diagnostics unavailable"
+            exit "$collect_status"
+          fi
+      - name: Upload incomplete installed probe diagnostics (never a coverage gate input)
+        if: ${{ !cancelled() && steps.installed-coverage-collect.outcome == 'failure' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-installed-probe-diagnostic-only
+          path: ${{ runner.temp }}/desktop-installed-coverage-diagnostic
+          if-no-files-found: ignore
+      - name: Upload installed Linux JaCoCo receipt
+        if: ${{ !cancelled() && steps.installed-coverage-collect.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-jacoco-installed-linux
+          path: ${{ runner.temp }}/desktop-installed-coverage
+          if-no-files-found: error
       - name: Render installed ByeDPI settings in a constrained viewport
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 2
@@ -2387,30 +2807,14 @@ jobs:
             echo "::error::Installed ByeDPI UI smoke did not complete a production Compose frame"
             exit 1
           ' bash "$OZERO_INSTALLED_LAUNCHER" "$success_marker" "$failure_marker"
+          test -f "$result_directory/fresh-byedpi-runtime.json"
+          sudo unshare --net -- sh -ec '
+            ip link set lo up
+            exec /usr/bin/python3 -I -B "$1" --runtime-config "$2"
+          ' sh "$PWD/desktop/tests/smoke_linux_deb_byedpi.py" "$result_directory/fresh-byedpi-runtime.json"
       - name: Stage third-party source directions with Debian package
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         run: install -m 0644 desktop/src/main/resources/THIRD-PARTY-SOURCE.txt desktop/build/compose/binaries/main/deb/THIRD-PARTY-SOURCE.txt
-      - name: Verify Telegram WSS underlay against the live service
-        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
-        timeout-minutes: 8
-        shell: bash
-        run: |
-          set -euo pipefail
-          caller_uid="$(id -u)"
-          log="$RUNNER_TEMP/ozero-tgwss-underlay-smoke.log"
-          if sudo python desktop/tests/smoke_tgwss_underlay.py --owner-uid "$caller_uid" >"$log" 2>&1; then
-            cat "$log"
-          else
-            status=$?
-            diagnostic="$(grep -F 'TGWSS underlay smoke failed:' "$log" | tail -n 1 || true)"
-            if [[ -z "$diagnostic" ]]; then
-              diagnostic="$(tail -n 8 "$log" | tr '\n' ' ')"
-            fi
-            diagnostic="$(printf '%s' "$diagnostic" | sed -E 's/[A-Za-z0-9_=-]{32,}/[REDACTED]/g; s/%/%25/g; s/\r/%0D/g; s/\n/%0A/g')"
-            printf '::error title=Linux Telegram WSS underlay::%s\n' "${diagnostic:0:1600}"
-            exit "$status"
-          fi
-
       - name: Verify Debian upgrade and removal stop active VPN sessions
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 10
@@ -2462,8 +2866,6 @@ jobs:
             ${{ runner.temp }}/installed-linux-vpn-smoke.log
             ${{ runner.temp }}/installed-linux-policy-tun-smoke.log
             ${{ runner.temp }}/installed-linux-fptn-policy-smoke.log
-            ${{ runner.temp }}/installed-linux-tgwss-secondary-smoke.log
-            ${{ runner.temp }}/installed-linux-tgwss-grouped-smoke.log
             ${{ runner.temp }}/installed-linux-startup-guard-smoke.log
           if-no-files-found: ignore
           retention-days: 7
@@ -2608,9 +3010,14 @@ jobs:
     name: Debian 13 clean install and first profile (no host privileges)
     if: >-
       always() && !cancelled() && needs.linux-deb-build.result == 'success' &&
-      github.event_name == 'push' &&
-      (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot') &&
-      contains(github.event.head_commit.message, '[mint22]')
+      (
+        (github.event_name == 'push' &&
+          (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot') &&
+          contains(github.event.head_commit.message, '[mint22]')) ||
+        (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          contains(github.event.pull_request.title, '[mint22]'))
+      )
     needs: [linux-deb-build]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -2656,9 +3063,14 @@ jobs:
     name: Mint 22.1 Cinnamon userspace (install and desktop entry)
     if: >-
       always() && !cancelled() && needs.linux-deb-build.result == 'success' &&
-      github.event_name == 'push' &&
-      (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot') &&
-      contains(github.event.head_commit.message, '[mint22]')
+      (
+        (github.event_name == 'push' &&
+          (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/dot') &&
+          contains(github.event.head_commit.message, '[mint22]')) ||
+        (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          contains(github.event.pull_request.title, '[mint22]'))
+      )
     needs: [linux-deb-build]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -2726,10 +3138,10 @@ jobs:
         run: python desktop/tests/smoke_singbox_bridge_windows.py --singbox desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe --wintun desktop/src/main/resources/native/warp/windows-x86_64/wintun.dll
 
   windows-functional-smokes:
-    if: always() && !cancelled() && (github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')) && needs.native-windows.result == 'success' && (needs.windows-test-compile.result == 'success' || needs.windows-test-compile.result == 'failure')
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
     name: Windows functional traffic smokes
     runs-on: windows-2022
-    needs: [native-windows, windows-test-compile]
+    needs: [native-windows]
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -2743,18 +3155,11 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
-      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-read-only: ${{ github.event_name == 'pull_request' }}
       - name: Download Windows functional smoke runtimes
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         timeout-minutes: 10
         with:
-          pattern: 'native-windows-{hev,warp,byedpi,singbox,tgwss-underlay}'
+          pattern: 'native-windows-{hev,warp,byedpi,singbox}'
           path: desktop/src/main/resources/native
           merge-multiple: true
       - name: Verify Windows functional smoke inputs
@@ -2763,8 +3168,6 @@ jobs:
           foreach ($path in @(
             'desktop/src/main/resources/native/windows-x86_64/hev-socks5-tunnel.exe',
             'desktop/src/main/resources/native/warp/windows-x86_64/wintun.dll',
-            'desktop/src/main/resources/native/tgwss-underlay/windows-x86_64/ozero-tgwss-underlay.exe',
-            'desktop/src/main/resources/native/tgwss-underlay/windows-x86_64/source-manifest.json',
             'desktop/src/main/resources/native/byedpi/windows-x86_64/ciadpi.exe',
             'desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe'
           )) {
@@ -2776,52 +3179,6 @@ jobs:
       - name: Verify real Windows Wintun traffic through HEV
         timeout-minutes: 10
         run: python desktop/tests/smoke_linux_tunnel_traffic.py --hev desktop/src/main/resources/native/windows-x86_64/hev-socks5-tunnel.exe
-      - name: Download Windows compilation cache
-        if: needs.windows-test-compile.result == 'success'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        timeout-minutes: 10
-        with:
-          name: desktop-windows-test-compile
-          path: ${{ runner.temp }}/oz-windows-compile/bundle
-      - name: Verify and restore Windows compilation cache
-        if: needs.windows-test-compile.result == 'success'
-        shell: pwsh
-        run: |
-          $root = Join-Path $env:RUNNER_TEMP 'oz-windows-compile'
-          $bundle = Join-Path $root 'bundle'
-          $sha = (git rev-parse HEAD).Trim()
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $origin = (Get-Content -LiteralPath (Join-Path $bundle 'origin.txt') -Raw).Trim()
-          if ($origin -ne "$env:GITHUB_RUN_ID $sha") { throw 'Windows compilation cache origin mismatch.' }
-          $cache = Join-Path $root 'cache'
-          New-Item -ItemType Directory -Force -Path $cache | Out-Null
-          Copy-Item -Path (Join-Path $bundle 'cache/*') -Destination $cache
-      - name: Verify live Windows Telegram WSS underlay and exact WFP kill-switch
-        timeout-minutes: 8
-        env:
-          OZERO_WINDOWS_TGWSS_INTEGRATION: '1'
-          WINDOWS_COMPILE_RESULT: ${{ needs.windows-test-compile.result }}
-        shell: pwsh
-        run: |
-          if ($env:WINDOWS_COMPILE_RESULT -ne 'success') { throw 'Windows test compilation failed; live traffic test cannot run.' }
-          $log = Join-Path $env:RUNNER_TEMP 'ozero-tgwss-windows-live-test.log'
-          $results = 'desktop/build/test-results/test'
-          if (Test-Path -LiteralPath $results) { Remove-Item -LiteralPath $results -Recurse -Force }
-          $env:MSYS_NO_PATHCONV = '1'
-          bash .github/scripts/gradle-retry.sh cmd.exe /d /c gradlew.bat -p desktop test --tests ru.ozero.desktop.vpn.windows.WindowsTelegramUnderlayLiveTest --no-daemon --build-cache --init-script ../.github/scripts/windows-shared-cache.init.gradle --init-script ../.github/scripts/windows-live-test.init.gradle --project-prop 'kotlin.compiler.execution.strategy=in-process' --console=plain 2>&1 | Tee-Object -FilePath $log
-          $gradleExit = $LASTEXITCODE
-          if ($gradleExit -ne 0) {
-            $tail = (Get-Content -LiteralPath $log -Tail 100) -join "`n"
-            if ($tail.Length -gt 6000) { $tail = $tail.Substring($tail.Length - 6000) }
-            $escaped = $tail.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
-            Write-Output "::error title=Windows TGWSS live test failure::$escaped"
-            exit $gradleExit
-          }
-          if (-not (Select-String -LiteralPath $log -Pattern '^BUILD SUCCESSFUL in ' -Quiet)) {
-            throw 'Gradle did not report a successful Windows live test.'
-          }
-          python .github/scripts/verify-windows-live-test.py "$results/TEST-ru.ozero.desktop.vpn.windows.WindowsTelegramUnderlayLiveTest.xml"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   windows-test-compile:
     if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
@@ -2960,6 +3317,9 @@ jobs:
         timeout-minutes: 5
         with:
           ref: ${{ inputs.desktop-ref || github.sha }}
+      - name: Fetch UI architecture baseline
+        shell: bash
+        run: git fetch --no-tags --depth=1 origin 7302bbe4b0ecd84f33998b18fdb13de8e6393ff9
       - uses: ./.github/actions/record-desktop-validation-sha
         with:
           block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
@@ -2996,7 +3356,7 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         timeout-minutes: 10
         with:
-          pattern: 'native-windows-{hev,warp,tgwss-underlay,masque,singbox,byedpi,opera,urnetwork-sdk}'
+          pattern: 'native-windows-{hev,warp,masque,singbox,byedpi,opera,urnetwork-sdk}'
           path: desktop/src/main/resources/native
           merge-multiple: true
       - name: Run Windows desktop test shard
@@ -3147,6 +3507,9 @@ jobs:
           pattern: native-windows-*
           path: desktop/src/main/resources/native
           merge-multiple: true
+      - name: Stage bundled sing-box rule-sets for Windows
+        shell: pwsh
+        run: python desktop/scripts/rulesets/fetch_rulesets.py --list desktop/rulesets/bundled.txt --output desktop/src/main/resources/rulesets
       - name: Configure release installer version
         if: inputs.package-version != ''
         shell: bash
@@ -3198,6 +3561,35 @@ jobs:
           foreach ($required in @('Ozero.exe', 'app')) {
             if (-not (Test-Path -LiteralPath (Join-Path $distribution $required))) {
               throw "Compose Windows app image is missing required output: $required"
+            }
+          }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $jars = @(Get-ChildItem -LiteralPath (Join-Path $distribution 'app') -Filter '*.jar' -File -Recurse -ErrorAction Stop)
+          $expectedRuleSets = @(Get-Content -LiteralPath 'desktop/rulesets/bundled.txt' | ForEach-Object {
+            $line = $_.Trim()
+            if ($line -and -not $line.StartsWith('#')) { 'rulesets/' + ($line -split '\s+')[0] }
+          })
+          $regions = Get-Content -LiteralPath 'desktop/src/main/resources/rulesets/regions-manifest.json' -Raw |
+            ConvertFrom-Json
+          $expectedRegionRuleSets = @($regions.PSObject.Properties.Name | ForEach-Object { 'rulesets/' + $_ })
+          $geoipRuleSets = @($expectedRegionRuleSets | Where-Object { $_ -match '^rulesets/region-geoip-[a-z]{2}\.srs$' })
+          $geositeRuleSets = @($expectedRegionRuleSets | Where-Object { $_ -match '^rulesets/region-geosite-' })
+          $expectedGeoSiteRuleSets = @('rulesets/region-geosite-cn.srs', 'rulesets/region-geosite-ir.srs')
+          if ($geoipRuleSets.Count -ne 250) { throw 'Windows stage has an unexpected country GeoIP count.' }
+          if ($geositeRuleSets.Count -ne 2 -or (($geositeRuleSets | Sort-Object) -join ',') -ne (($expectedGeoSiteRuleSets | Sort-Object) -join ',')) {
+            throw 'Windows stage has unexpected regional GeoSite files.'
+          }
+          if ($expectedRegionRuleSets.Count -ne 252) { throw 'Windows stage has an unexpected regional rule-set count.' }
+          $jarEntries = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+          foreach ($jar in $jars) {
+            $archive = [System.IO.Compression.ZipFile]::OpenRead($jar.FullName)
+            try {
+              foreach ($entry in $archive.Entries) { [void]$jarEntries.Add($entry.FullName) }
+            } finally { $archive.Dispose() }
+          }
+          foreach ($ruleSet in @($expectedRuleSets) + @($expectedRegionRuleSets)) {
+            if (-not $jarEntries.Contains($ruleSet)) {
+              throw "Windows app image is missing bundled rule-set: $ruleSet"
             }
           }
           $installers = @(Get-ChildItem -LiteralPath 'desktop/build/compose/binaries/main/exe' -Filter '*.exe' -File -ErrorAction Stop)

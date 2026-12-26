@@ -13,6 +13,15 @@ helper = importlib.util.module_from_spec(spec)
 loader.exec_module(helper)
 
 
+CONFIRMED_TUN = {"interfaceName": "tun0", "interfaceIndex": 42, "manager": "network-manager"}
+
+
+def query_tun(arguments, **_kwargs):
+    if arguments == ["-d", "link", "show", "dev", "tun0"]:
+        return [{"ifname": "tun0", "ifindex": 42}]
+    return []
+
+
 class HelperHandoverRecheckTest(unittest.TestCase):
     def test_each_conflict_source_is_rechecked_after_handover(self):
         conflict = (52, "tun0", "openvpn")
@@ -22,7 +31,7 @@ class HelperHandoverRecheckTest(unittest.TestCase):
             def query(arguments, **_kwargs):
                 if not disconnected and source == "rule" and "rule" in arguments:
                     return [{"priority": 1000, "table": 52}]
-                return []
+                return query_tun(arguments)
 
             def conflict_at(kind):
                 return conflict if source == kind and not disconnected else None
@@ -35,11 +44,13 @@ class HelperHandoverRecheckTest(unittest.TestCase):
                     mock.patch.object(helper, "describe_fakeip_address_conflict", side_effect=lambda *_: conflict_at("fakeip")), \
                     mock.patch.object(helper, "conflicting_resolved_dns_tunnel", side_effect=lambda *_: conflict_at("dns")), \
                     mock.patch.object(helper, "recognize_vpn_handover",
-                                      return_value=("network-manager", ("profile", "vpn"), None, "recognized")), \
+                                      return_value=("network-manager", ("profile", "vpn"), None, "confirmed")), \
                     mock.patch.object(helper, "disconnect_network_manager_vpn",
                                       side_effect=lambda *_: disconnected.append(True)) as disconnect:
                 journal = mock.Mock()
-                helper.validate_route_network_state("ozero0", True, journal)
+                helper.validate_route_network_state(
+                    "ozero0", True, journal, expected_handover_identity=CONFIRMED_TUN,
+                )
                 journal.assert_called_once_with({"uuid": "profile", "type": "vpn", "device": "tun0"})
                 disconnect.assert_called_once_with("profile", "tun0", "vpn")
 
@@ -50,7 +61,9 @@ class HelperHandoverRecheckTest(unittest.TestCase):
                 mock.patch.object(helper, "recognize_vpn_handover",
                                   return_value=(None, None, None, "dependency_missing")), \
                 self.assertRaises(helper.MissingHelperDependency):
-            helper.validate_route_network_state("ozero0", True, mock.Mock())
+            helper.validate_route_network_state(
+                "ozero0", True, mock.Mock(), expected_handover_identity=CONFIRMED_TUN,
+            )
 
     def test_second_owner_after_one_consent_is_reported_without_another_handover(self):
         disconnected = []
@@ -60,7 +73,7 @@ class HelperHandoverRecheckTest(unittest.TestCase):
         def query(arguments, **_kwargs):
             if "rule" in arguments and not disconnected:
                 return [{"priority": 1000, "table": 52}]
-            return []
+            return query_tun(arguments)
 
         with mock.patch.object(helper.os.path, "exists", return_value=True), \
                 mock.patch.object(helper, "query_ip_json", side_effect=query), \
@@ -70,8 +83,10 @@ class HelperHandoverRecheckTest(unittest.TestCase):
                 mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None), \
                 mock.patch.object(helper, "recognize_vpn_handover", return_value=("network-manager", ("profile", "vpn"), None, "confirmed")), \
                 mock.patch.object(helper, "disconnect_network_manager_vpn", side_effect=lambda *_: disconnected.append(True)), \
-                self.assertRaises(helper.RouteConflictError) as raised:
-            helper.validate_route_network_state("ozero0", True, mock.Mock())
+                self.assertRaisesRegex(helper.RouteConflictError, "separate confirmation") as raised:
+            helper.validate_route_network_state(
+                "ozero0", True, mock.Mock(), expected_handover_identity=CONFIRMED_TUN,
+            )
         self.assertEqual("tun1", raised.exception.interface_name)
         self.assertEqual([True], disconnected)
 

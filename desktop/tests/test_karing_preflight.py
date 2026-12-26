@@ -19,6 +19,59 @@ loader.exec_module(helper)
 
 
 class KaringPreflightTest(unittest.TestCase):
+    def test_installation_receipt_requires_stable_owner_and_route(self):
+        route = {"interface": "tun0", "interfaceIndex": 7, "owner": "karing"}
+        owner = (123, 0, "karingService", 42)
+        directory = SimpleNamespace(st_mode=helper.stat.S_IFDIR | 0o755, st_dev=4, st_ino=9)
+        with (
+            mock.patch.object(helper, "karing_preflight_route", return_value=route),
+            mock.patch.object(helper, "tunnel_fd_owners", return_value=[owner]),
+            mock.patch.object(helper, "karing_executable_verified", return_value=True),
+            mock.patch.object(helper.os, "readlink", return_value="/opt/karing/karingService"),
+            mock.patch.object(helper.os.path, "realpath", return_value="/opt/karing/karingService"),
+            mock.patch.object(helper.os, "stat", return_value=directory),
+        ):
+            result = helper.karing_installation_receipt(1000)
+            self.assertEqual(route, {key: result[key] for key in route})
+            self.assertRegex(result["installationFingerprint"], r"^[0-9a-f]{64}$")
+            self.assertNotIn("/opt", json.dumps(result))
+        for changed in ((124, 0, "karingService", 42), (123, 0, "other", 42)):
+            with self.subTest(changed=changed), \
+                    mock.patch.object(helper, "karing_preflight_route", return_value=route), \
+                    mock.patch.object(helper, "tunnel_fd_owners", side_effect=[[owner], [changed]]), \
+                    mock.patch.object(helper, "karing_executable_verified", return_value=True), \
+                    mock.patch.object(helper.os, "readlink", return_value="/opt/karing/karingService"), \
+                    mock.patch.object(helper.os.path, "realpath", return_value="/opt/karing/karingService"), \
+                    mock.patch.object(helper.os, "stat", return_value=directory):
+                self.assertEqual({}, helper.karing_installation_receipt(1000))
+
+    def test_installation_receipt_broker_operation_is_read_only(self):
+        output = io.StringIO()
+        broker = helper.SessionBroker(1000, 1000, -1, output, error_output=io.StringIO(), persistent_recovery=False)
+        request = {"requestId": str(uuid.uuid4()), "leaseId": str(uuid.uuid4()),
+                   "operation": "karing-identity", "payload": None}
+        receipt = {"interface": "tun0", "interfaceIndex": 7, "owner": "karing",
+                   "installationFingerprint": "a" * 64}
+        with mock.patch.object(helper, "karing_installation_receipt", return_value=receipt), \
+                mock.patch.object(broker, "_track_worker", side_effect=lambda target, name: target()):
+            self.assertTrue(broker._handle_request(request))
+        self.assertEqual(receipt, json.loads(output.getvalue())["result"])
+        self.assertFalse(broker._leases)
+        output.seek(0)
+        output.truncate()
+        self.assertTrue(broker._handle_request(dict(request, payload={})))
+        self.assertFalse(json.loads(output.getvalue())["ok"])
+
+    def test_preflight_rejects_a_replaced_or_unavailable_interface_identity(self):
+        owner = (123, 1000, "karing", 42)
+        for indexes in ([7, 8], [7, OSError("gone")], [OSError("gone")], [0]):
+            with self.subTest(indexes=indexes), \
+                    mock.patch.object(helper, "selected_full_tunnel_devices", return_value={"tun0"}), \
+                    mock.patch.object(helper.socket, "if_nametoindex", side_effect=indexes), \
+                    mock.patch.object(helper, "tunnel_fd_owners", return_value=[owner]), \
+                    mock.patch.object(helper, "karing_executable_verified", return_value=True):
+                self.assertEqual({}, helper.karing_preflight_route(1000))
+
     def observe(self, routes, selected, owners, routes6=(), links=None):
         if links is None:
             links = [
@@ -29,6 +82,8 @@ class KaringPreflightTest(unittest.TestCase):
         def query(arguments):
             if arguments == ["-d", "link", "show"]:
                 return links
+            self.assertEqual("-N", arguments[0])
+            arguments = arguments[1:]
             if arguments[1:3] == ["route", "show"]:
                 return routes if arguments[0] == "-4" else list(routes6)
             if arguments[1:3] == ["rule", "show"]:
@@ -44,6 +99,7 @@ class KaringPreflightTest(unittest.TestCase):
             mock.patch.object(helper, "query_ip_json", side_effect=query),
             mock.patch.object(helper, "tunnel_fd_owners", return_value=iter(owners)) as scan,
             mock.patch.object(helper, "karing_executable_verified", return_value=True),
+            mock.patch.object(helper.socket, "if_nametoindex", return_value=7),
         ):
             result = helper.karing_preflight_route(1000)
             return result, scan.call_count
@@ -53,12 +109,12 @@ class KaringPreflightTest(unittest.TestCase):
         routes6 = [{"dev": "eth0", "table": "main", "dst": "default"}]
         selected = {"1.1.1.1": "tun0", "149.112.112.112": "tun0"}
         owner = (123, 0, "karingService", 42)
-        self.assertEqual(({"interface": "tun0", "owner": "karing"}, 1),
+        self.assertEqual(({"interface": "tun0", "interfaceIndex": 7, "owner": "karing"}, 1),
                          self.observe(routes, selected, [owner], routes6))
         self.assertEqual(({}, 1), self.observe(routes, selected, [(123, 1001, "karingService", 42)]))
         self.assertEqual(({}, 1), self.observe(routes, selected, [owner, (124, 0, "other", 43)]))
         self.assertEqual(({}, 1), self.observe(routes, selected, [(123, 1000, "other", 42)]))
-        self.assertEqual(({"interface": "tun0", "owner": "karing"}, 1),
+        self.assertEqual(({"interface": "tun0", "interfaceIndex": 7, "owner": "karing"}, 1),
                          self.observe(routes, selected, [(123, 1000, "karing", 42)]))
         self.assertEqual(({}, 1), self.observe(routes, selected, [(123, 1000, "karingServiceFake", 42)]))
 
@@ -68,7 +124,7 @@ class KaringPreflightTest(unittest.TestCase):
         routes = [{"dev": name, "dst": "default"}]
         selected = {"1.1.1.1": name, "149.112.112.112": name}
         owner = (123, 1000, "karing", 42)
-        self.assertEqual(({"interface": name, "owner": "karing"}, 1),
+        self.assertEqual(({"interface": name, "interfaceIndex": 7, "owner": "karing"}, 1),
                          self.observe(routes, selected, [owner], links=links))
 
     def test_ipv6_unreachable_does_not_prevent_exact_ipv4_observation(self):
@@ -76,7 +132,7 @@ class KaringPreflightTest(unittest.TestCase):
         selected = {"1.1.1.1": "tun0", "149.112.112.112": "tun0",
                     "2606:4700:4700::1111": None, "2620:fe::fe": None}
         owners = [(123, 1000, "karing", 42)]
-        self.assertEqual(({"interface": "tun0", "owner": "karing"}, 1),
+        self.assertEqual(({"interface": "tun0", "interfaceIndex": 7, "owner": "karing"}, 1),
                          self.observe(routes, selected, owners, routes))
         selected["2620:fe::fe"] = "tun0"
         self.assertEqual(({}, 0), self.observe(routes, selected, owners, routes))
@@ -86,12 +142,26 @@ class KaringPreflightTest(unittest.TestCase):
             [{"dev": "eth0", "dst": "default"}], {}, [],
         ))
 
+    def test_only_exact_unmarked_ipv6_probes_can_report_an_absent_route(self):
+        result = SimpleNamespace(returncode=2, stdout=b"", stderr=b"RTNETLINK answers: Network is unreachable\n")
+        with mock.patch.object(helper.subprocess, "run", return_value=result):
+            for options in (["-j"], ["-j", "-N"]):
+                for address in ("2606:4700:4700::1111", "2620:fe::fe"):
+                    command = [*options, "-6", "route", "get", address]
+                    with self.assertRaises(helper.UnreachableIpv6Observation):
+                        helper.run_ip([*command, "uid", "1000"])
+                    for tail in (["mark", "0x2023", "uid", "1000"], ["uid", "-1"], ["oif", "tun0"]):
+                        with self.assertRaises(helper.HelperError) as failure:
+                            helper.run_ip([*command, *tail])
+                        self.assertNotIsInstance(failure.exception, helper.UnreachableIpv6Observation)
+
     def test_executable_identity_is_required(self):
         owner = (123, 1000, "karingService", 42)
         with (
             mock.patch.object(helper, "selected_full_tunnel_devices", return_value={"tun0"}),
             mock.patch.object(helper, "tunnel_fd_owners", return_value=[owner]),
             mock.patch.object(helper, "karing_executable_verified", return_value=False) as verify,
+            mock.patch.object(helper.socket, "if_nametoindex", return_value=7),
         ):
             self.assertEqual({}, helper.karing_preflight_route(1000))
             verify.assert_called_once_with(owner)
@@ -249,8 +319,10 @@ class KaringPreflightTest(unittest.TestCase):
                 mock.patch.object(helper, "tunnel_fd_is_device", return_value=True),
                 mock.patch.object(helper, "tunnel_fd_owners", side_effect=lambda device: scan(device, str(proc))),
                 mock.patch.object(helper, "karing_executable_verified", side_effect=lambda owner: verify(owner, str(proc))),
+                mock.patch.object(helper.socket, "if_nametoindex", return_value=7),
             ):
-                self.assertEqual({"interface": "foreign0", "owner": "karing"}, helper.karing_preflight_route(uid))
+                self.assertEqual({"interface": "foreign0", "interfaceIndex": 7, "owner": "karing"},
+                                 helper.karing_preflight_route(uid))
                 executable.chmod(0o775)
                 self.assertEqual({}, helper.karing_preflight_route(uid))
                 executable.chmod(0o755)
@@ -267,7 +339,8 @@ class KaringPreflightTest(unittest.TestCase):
             {"dev": "tun0", "table": 2022, "dst": "0.0.0.0/1"},
             {"dev": "tun0", "table": 2022, "dst": "128.0.0.0/1"},
         ]
-        self.assertEqual(({"interface": "tun0", "owner": "karing"}, 1), self.observe(routes, selected, [owner]))
+        self.assertEqual(({"interface": "tun0", "interfaceIndex": 7, "owner": "karing"}, 1),
+                         self.observe(routes, selected, [owner]))
         self.assertEqual(({}, 0), self.observe(routes, {"1.1.1.1": "tun0"}, [owner]))
         routes[1]["table"] = 254
         self.assertEqual(({}, 0), self.observe(routes, selected, [owner]))
@@ -278,13 +351,15 @@ class KaringPreflightTest(unittest.TestCase):
         request_id, lease_id = str(uuid.uuid4()), str(uuid.uuid4())
         request = {"requestId": request_id, "leaseId": lease_id, "operation": "karing-preflight", "payload": None}
         with (
-            mock.patch.object(helper, "karing_preflight_route", return_value={"interface": "tun0", "owner": "karing"}),
+            mock.patch.object(helper, "karing_preflight_route", return_value={"interface": "tun0",
+                                                                           "interfaceIndex": 7, "owner": "karing"}),
             mock.patch.object(broker, "_track_worker", side_effect=lambda target, name: target()),
         ):
             self.assertTrue(broker._handle_request(request))
         response = json.loads(output.getvalue())
         self.assertTrue(response["ok"])
         self.assertEqual("karing", response["result"]["owner"])
+        self.assertEqual(7, response["result"]["interfaceIndex"])
         self.assertFalse(broker._leases)
         output.seek(0)
         output.truncate()

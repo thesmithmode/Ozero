@@ -15,13 +15,13 @@ loader.exec_module(helper)
 
 class HelperTgwssRoutePreflightTest(unittest.TestCase):
     def inspect(self, routes=None, rules=None, active=True):
+        validate_local = mock.Mock()
         with mock.patch.object(helper, "active_interface", return_value=active), \
-                mock.patch.object(helper, "query_ip_json", side_effect=[routes, rules]) as query, \
-                mock.patch.object(helper, "validate_tgwss_local_routes") as validate_local:
+                mock.patch.object(helper, "query_ip_json", side_effect=[routes, rules]) as query:
             result = None
             failure = None
             try:
-                result = helper.validate_tgwss_route_network_state("ozero-warp0")
+                result = helper.validate_warp_relay_route_network_state("ozero-warp0")
             except helper.HelperError as error:
                 failure = error
         return result, failure, query, validate_local
@@ -46,6 +46,7 @@ class HelperTgwssRoutePreflightTest(unittest.TestCase):
             [{"priority": helper.TGWSS_MARK_PRIORITY}],
             [{"priority": 10, "flags": "not-a-list"}],
             [{"priority": 10, "not": 1}],
+            [{"priority": 10, "not": None}],
             [{"priority": 10, "not": True}],
             [{"priority": 10, "flags": ["not"]}],
         )
@@ -59,19 +60,19 @@ class HelperTgwssRoutePreflightTest(unittest.TestCase):
         self.assertIsNone(failure)
 
         marked = [{"priority": 100, "fwmark": "0x1/0xffffffff"}]
-        with mock.patch.object(helper, "rule_matches_tgwss_mark", return_value=False):
+        with mock.patch.object(helper, "rule_matches_warp_relay_mark", return_value=False):
             _, failure, _, _ = self.inspect(routes=[], rules=marked)
         self.assertIsNone(failure)
 
-        with mock.patch.object(helper, "rule_matches_tgwss_mark", return_value=True):
+        with mock.patch.object(helper, "rule_matches_warp_relay_mark", return_value=True):
             _, failure, _, _ = self.inspect(routes=[], rules=marked)
-        self.assertIn("bypass the Telegram WARP route guard", str(failure))
+        self.assertIn("bypass the WARP relay route guard", str(failure))
 
     def test_local_rule_is_checked_before_accepting_and_unknown_early_rule_conflicts(self):
         local = [{"priority": 0, "src": "all", "table": "local"}]
         _, failure, _, validate_local = self.inspect(routes=[], rules=local)
         self.assertIsNone(failure)
-        validate_local.assert_called_once_with()
+        validate_local.assert_not_called()
 
         unmarked = [{"priority": 1000, "table": "main"}]
         _, failure, _, _ = self.inspect(routes=[], rules=unmarked)
@@ -98,15 +99,12 @@ class HelperStartPayloadDispatchTest(unittest.TestCase):
                 validate.assert_called_once()
 
         for mode in ("tgwss-underlay", "tgwss-warp-egress"):
-            with self.subTest(mode=mode), mock.patch.object(
-                helper, "validate_tgwss_underlay_request", return_value={"mode": mode},
-            ) as validate:
-                self.assertEqual({"mode": mode}, helper.validate_session_start_payload({"mode": mode}, 1000))
-                validate.assert_called_once_with({"mode": mode}, 1000)
-
-        with mock.patch.object(helper, "validate_tgwss_underlay_request", return_value={"mode": "tgwss-underlay"}), \
-                self.assertRaisesRegex(helper.HelperError, "does not match"):
-            helper.validate_session_start_payload({"mode": "tgwss-warp-egress"}, 1000)
+            with self.subTest(mode=mode), self.assertRaisesRegex(helper.HelperError, "unsupported"):
+                helper.validate_session_start_payload({"mode": mode}, 1000)
+        with mock.patch.object(helper, "validate_warp_relay_request", return_value={"ok": True}) as validate:
+            payload = {"mode": "warp-full-egress"}
+            self.assertEqual({"ok": True}, helper.validate_session_start_payload(payload, 1000))
+            validate.assert_called_once_with(payload, 1000)
         with self.assertRaisesRegex(helper.HelperError, "mode is unsupported"):
             helper.validate_session_start_payload({"mode": "unsupported"}, 1000)
 
@@ -155,22 +153,9 @@ class HelperTunRequestValidationTest(unittest.TestCase):
                 helper.validate_singbox_tun_request(value)
 
 
-class HelperTgwssLocalRouteValidationTest(unittest.TestCase):
-    def test_local_routes_fail_closed_and_protect_target_addresses(self):
-        with mock.patch.object(helper, "query_ip_json", return_value=None), \
-                self.assertRaisesRegex(helper.HelperError, "could not be inspected"):
-            helper.validate_tgwss_local_routes()
-        for routes in ([None], [{"type": "local"}], [{"dst": "not-a-route"}]):
-            with self.subTest(routes=routes), mock.patch.object(helper, "query_ip_json", return_value=routes), \
-                    self.assertRaisesRegex(helper.HelperError, "could not be inspected"):
-                helper.validate_tgwss_local_routes()
-
-        target = next(iter(helper.TGWSS_SOCKS_IPS))
-        with mock.patch.object(helper, "query_ip_json", return_value=[{"type": "local", "dst": target + "/32"}]), \
-                self.assertRaisesRegex(helper.HelperError, "overlaps a Telegram WARP target"):
-            helper.validate_tgwss_local_routes()
-        with mock.patch.object(helper, "query_ip_json", return_value=[{"type": "unicast", "dst": "10.0.0.0/8"}]):
-            helper.validate_tgwss_local_routes()
+class LegacyRelayRemovalTest(unittest.TestCase):
+    def test_legacy_local_target_preflight_is_not_available(self):
+        self.assertFalse(hasattr(helper, "validate_tgwss_local_routes"))
 
 
 class HelperRouteLeaseGuardTest(unittest.TestCase):
@@ -224,6 +209,17 @@ class HelperRouteLeaseGuardTest(unittest.TestCase):
             helper.bridge_route_table_rules(table, 4)
 
 
+NETWORK_MANAGER_TUN = {"interfaceName": "tun9", "interfaceIndex": 49, "manager": "network-manager"}
+
+
+def query_handover_links(arguments, **_kwargs):
+    if arguments == ["-d", "link", "show", "dev", "tun9"]:
+        return [{"ifname": "tun9", "ifindex": 49}]
+    if arguments == ["-d", "link", "show", "dev", "wg0"]:
+        return [{"ifname": "wg0", "ifindex": 43}]
+    return []
+
+
 class HelperNetworkConflictRetryTest(unittest.TestCase):
     def test_fakeip_and_dns_conflicts_can_be_journaled_and_retried_after_handover(self):
         vpn = ("main", "tun9", "other-vpn")
@@ -232,7 +228,7 @@ class HelperNetworkConflictRetryTest(unittest.TestCase):
             with self.subTest(conflict_name=conflict_name), \
                     mock.patch.object(helper, "FAMILIES", (4,)), \
                     mock.patch.object(helper.os.path, "exists", return_value=True), \
-                    mock.patch.object(helper, "query_ip_json", return_value=[]), \
+                    mock.patch.object(helper, "query_ip_json", side_effect=query_handover_links), \
                     mock.patch.object(helper, "describe_conflicting_tunnel", return_value=None), \
                     mock.patch.object(helper, "describe_main_route_conflict", return_value=None), \
                     mock.patch.object(helper, "describe_fakeip_address_conflict", side_effect=[vpn, None]), \
@@ -242,10 +238,14 @@ class HelperNetworkConflictRetryTest(unittest.TestCase):
                     mock.patch.object(helper, "disconnect_network_manager_vpn"):
                 if conflict_name == "conflicting_resolved_dns_tunnel":
                     with mock.patch.object(helper, "describe_fakeip_address_conflict", return_value=None):
-                        helper.validate_route_network_state("ozero0", True, handoffs.append)
+                        helper.validate_route_network_state(
+                            "ozero0", True, handoffs.append, expected_handover_identity=NETWORK_MANAGER_TUN,
+                        )
                 else:
                     with mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None):
-                        helper.validate_route_network_state("ozero0", True, handoffs.append)
+                        helper.validate_route_network_state(
+                            "ozero0", True, handoffs.append, expected_handover_identity=NETWORK_MANAGER_TUN,
+                        )
             self.assertEqual([{"uuid": "vpn-id", "type": "wireguard", "device": "tun9"}], handoffs)
 
 
@@ -321,7 +321,7 @@ class HelperRouteNetworkStateTest(unittest.TestCase):
         handoff = []
         with mock.patch.object(helper, "FAMILIES", (4,)), \
                 mock.patch.object(helper.os.path, "exists", return_value=True), \
-                mock.patch.object(helper, "query_ip_json", return_value=[]), \
+                mock.patch.object(helper, "query_ip_json", side_effect=query_handover_links), \
                 mock.patch.object(helper, "describe_conflicting_tunnel", return_value=None), \
                 mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None), \
                 mock.patch.object(helper, "describe_main_route_conflict",
@@ -329,7 +329,9 @@ class HelperRouteNetworkStateTest(unittest.TestCase):
                 mock.patch.object(helper, "active_network_manager_vpns",
                                   return_value=[("vpn-id", "wireguard", "tun9")]), \
                 mock.patch.object(helper, "disconnect_network_manager_vpn") as disconnect:
-            helper.validate_route_network_state("ozero0", True, handoff.append)
+            helper.validate_route_network_state(
+                "ozero0", True, handoff.append, expected_handover_identity=NETWORK_MANAGER_TUN,
+            )
         self.assertEqual([{"uuid": "vpn-id", "type": "wireguard", "device": "tun9"}], handoff)
         disconnect.assert_called_once_with("vpn-id", "tun9", "wireguard")
 
@@ -350,7 +352,7 @@ class HelperRouteNetworkStateTest(unittest.TestCase):
         disconnect = "disconnect_openvpn_unit" if vpn_kind == "openvpn" else "disconnect_wgquick_unit"
         with mock.patch.object(helper, "FAMILIES", (4,)), \
                 mock.patch.object(helper.os.path, "exists", return_value=True), \
-                mock.patch.object(helper, "query_ip_json", return_value=[]), \
+                mock.patch.object(helper, "query_ip_json", side_effect=query_handover_links), \
                 mock.patch.object(helper, "describe_conflicting_tunnel", return_value=None), \
                 mock.patch.object(helper, "describe_main_route_conflict", side_effect=[conflict, None]), \
                 mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None), \
@@ -359,7 +361,14 @@ class HelperRouteNetworkStateTest(unittest.TestCase):
                 mock.patch.object(helper, function, return_value=discovered), \
                 mock.patch.object(helper, disconnect, side_effect=disconnect_error) as stop:
             try:
-                helper.validate_route_network_state("ozero0", True, events.append if with_journal else None)
+                helper.validate_route_network_state(
+                    "ozero0", True, events.append if with_journal else None,
+                    expected_handover_identity={
+                        "interfaceName": device,
+                        "interfaceIndex": 49 if vpn_kind == "openvpn" else 43,
+                        "manager": "systemd-openvpn" if vpn_kind == "openvpn" else "systemd-wg-quick",
+                    },
+                )
                 failure = None
             except helper.HelperError as error:
                 failure = error

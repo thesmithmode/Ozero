@@ -75,7 +75,7 @@ class DesktopLinuxPackageSmokeTest {
             assertEquals(1, driver.invalidRequests)
             assertEquals(1, driver.routesRequests)
             assertEquals(2, driver.authorizationChecks)
-            assertEquals(2, driver.issuedTokens.size)
+            assertTrue(driver.issuedTokens.isEmpty())
             assertTrue(driver.issuedTokens.all { token -> token.all { it == 0.toByte() } })
             assertEquals(2, driver.startedLeaseIds.distinct().size)
             assertEquals(2, driver.stoppedLeaseIds.distinct().size)
@@ -208,8 +208,8 @@ class DesktopLinuxPackageSmokeTest {
 
     private class FakeInstalledHelperDriver(
         private val failCancellation: Throwable? = null,
-        private val readyPort: Int = 1234,
-        private val readyTokenSize: Int = 32,
+        private val readyPort: Int? = null,
+        private val readyTokenSize: Int? = null,
         private val cancelAccepted: Boolean = true,
         private val invalidRequestAccepted: Boolean = false,
     ) : DesktopLinuxPackageSmoke.InstalledHelperSmokeDriver {
@@ -232,10 +232,10 @@ class DesktopLinuxPackageSmokeTest {
         override fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long): LinuxHelperSessionLease {
             starts += 1
             startedLeaseIds += leaseId
-            val token = ByteArray(readyTokenSize) { 1 }.also(issuedTokens::add)
+            val token = readyTokenSize?.let { ByteArray(it) { 1 }.also(issuedTokens::add) }
             return LinuxHelperSessionLease(
                 leaseId,
-                LinuxHelperReady(ready = "ready", pid = 1, port = readyPort, token = token),
+                LinuxHelperReady(ready = "READY $starts", pid = starts.toLong(), port = readyPort, token = token),
                 CompletableFuture(),
             ) { stoppedLeaseIds += leaseId }
         }
@@ -497,7 +497,7 @@ class DesktopLinuxPackageSmokeTest {
         }
 
         val valid = "ERROR [Linux helper broker] failure: java.io.IOException: Remote helper request " +
-            "mode=tgwss-underlay requestId=$requestId failed: HelperError: Request mode is unsupported"
+            "mode=byedpi requestId=$requestId failed: HelperError: Request mode is unsupported"
         assertTrue(DesktopLinuxPackageSmoke.hasInstalledHelperRequestDiagnostic(listOf("noise", valid)))
         assertFalse(DesktopLinuxPackageSmoke.hasInstalledHelperRequestStackDiagnostic(listOf(valid)))
         assertFalse(

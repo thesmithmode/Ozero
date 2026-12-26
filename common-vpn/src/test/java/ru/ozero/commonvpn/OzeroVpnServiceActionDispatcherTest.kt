@@ -45,6 +45,7 @@ class OzeroVpnServiceActionDispatcherTest {
         assertEquals(1, explicit.foregroundCalls)
         assertEquals(1, explicit.clearStoppingCalls)
         assertEquals(1, explicit.startCalls)
+        assertEquals(listOf(true), explicit.explicitStarts)
 
         val nullAction = Calls()
         val nullResult = nullAction.dispatcher().dispatch(null, 2)
@@ -71,6 +72,7 @@ class OzeroVpnServiceActionDispatcherTest {
         dispatcher.dispatch(VpnService.SERVICE_INTERFACE, 1)
         dispatcher.dispatch(VpnService.SERVICE_INTERFACE, 2)
         assertEquals(1, calls.startCalls)
+        assertEquals(listOf(false), calls.explicitStarts)
         assertEquals(0, calls.clearStoppingCalls)
 
         dispatcher.dispatch(OzeroVpnService.ACTION_STOP, 3)
@@ -350,6 +352,7 @@ class OzeroVpnServiceActionDispatcherTest {
         var foregroundCalls = 0
         var clearStoppingCalls = 0
         var startCalls = 0
+        val explicitStarts = mutableListOf<Boolean>()
         var stopCalls = 0
         var restartCalls = 0
 
@@ -388,7 +391,8 @@ class OzeroVpnServiceActionDispatcherTest {
                     error("stopSelf failed")
                 }
             },
-            startVpn = {
+            startVpn = { explicit ->
+                explicitStarts.add(explicit)
                 startCalls++
                 if (throwOnStart) {
                     error("start failed")

@@ -15,10 +15,13 @@ import java.awt.Color
 import java.awt.Frame
 import java.awt.MenuItem
 import java.awt.PopupMenu
+import java.awt.RenderingHints
 import java.awt.SystemTray
 import java.awt.TrayIcon
 import java.awt.image.BufferedImage
+import java.beans.PropertyChangeListener
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.imageio.ImageIO
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -75,18 +78,56 @@ internal fun desktopPowerAction(
     else -> DesktopPowerAction.UNAVAILABLE
 }
 
-internal fun desktopLauncherIcon(): BufferedImage {
-    val logo = ImageIO.read(requireNotNull(OzeroDesktopLogo::class.java.getResource("/ozero_logo_white.png")))
-    val image = BufferedImage(96, 96, BufferedImage.TYPE_INT_ARGB)
+private val desktopIconLogo by lazy {
+    ImageIO.read(requireNotNull(OzeroDesktopLogo::class.java.getResource("/ozero_logo_white.png")))
+}
+
+internal fun desktopLauncherIcon(size: Int = 96): BufferedImage {
+    val image = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)
+    // The artwork already has a safe margin. Keep a small extra inset for the rounded background.
+    val inset = size / 32
+    val extent = size - 2 * inset
     val g = image.createGraphics()
     try {
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
         g.color = Color(0x102539)
-        g.fillRoundRect(0, 0, 96, 96, 24, 24)
-        g.drawImage(logo, 8, 8, 80, 80, null)
+        g.fillRoundRect(0, 0, size, size, size / 4, size / 4)
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+        g.drawImage(desktopIconLogo, inset, inset, extent, extent, null)
     } finally {
         g.dispose()
     }
     return image
+}
+
+internal val desktopWindowIcons by lazy {
+    listOf(16, 24, 32, 48, 64, 96, 128).map(::desktopLauncherIcon)
+}
+
+/** Compose can later replace the AWT family with its single painter image. */
+internal fun applyDesktopWindowIcons(frame: Frame): AutoCloseable {
+    val active = AtomicBoolean(true)
+    val applying = AtomicBoolean(false)
+    fun restore() {
+        if (!active.get() || !applying.compareAndSet(false, true)) return
+        try {
+            if (frame.iconImages != desktopWindowIcons) frame.setIconImages(desktopWindowIcons)
+        } finally {
+            applying.set(false)
+        }
+    }
+    val listener = PropertyChangeListener { restore() }
+    frame.addPropertyChangeListener("iconImage", listener)
+    try {
+        restore()
+    } catch (failure: Throwable) {
+        active.set(false)
+        frame.removePropertyChangeListener("iconImage", listener)
+        throw failure
+    }
+    return AutoCloseable {
+        if (active.compareAndSet(true, false)) frame.removePropertyChangeListener("iconImage", listener)
+    }
 }
 
 @Composable
@@ -225,7 +266,9 @@ private fun registerLinuxAwtTray(
             addSeparator()
             add(quit)
         }
-        val icon = TrayIcon(desktopLauncherIcon(), "Ozero VPN", menu).apply {
+        val size = tray.trayIconSize
+        val image = desktopLauncherIcon(minOf(size.width, size.height).coerceIn(16, 128))
+        val icon = TrayIcon(image, "Ozero VPN", menu).apply {
             isImageAutoSize = true
             addActionListener { host.show() }
         }

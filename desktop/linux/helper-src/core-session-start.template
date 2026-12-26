@@ -418,11 +418,8 @@ def validate_session_start_payload(value, uid):
         return validate_singbox_tun_request(value)
     if mode == "singbox-run":
         return validate_singbox_run_request(value)
-    if mode in {"tgwss-underlay", "tgwss-warp-egress"}:
-        request = validate_tgwss_underlay_request(value, uid)
-        if request["mode"] != mode:
-            raise HelperError("TGWSS helper operation does not match the requested route mode")
-        return request
+    if mode == "warp-full-egress":
+        return validate_warp_relay_request(value, uid)
     raise HelperError("Request mode is unsupported")
 
 

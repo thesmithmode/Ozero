@@ -5,6 +5,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.parallel.ResourceLock
 import org.junit.jupiter.api.parallel.Resources
+import ru.ozero.desktop.DesktopWarpNetworkObserver
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.linux.LinuxHelperDependency
 
@@ -46,13 +48,13 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
     }
 
     @Test
-    fun `Telegram WSS rejects stopped and active sessions without a routed WARP lease`() {
+    fun `WARP SOCKS rejects stopped and active sessions without a routed WARP lease`() {
         val stopped = DesktopWarpConnection()
         try {
             val stoppedFailure = assertThrows(IllegalStateException::class.java) {
-                stopped.createTelegramWssEngineConfig("{}")
+                stopped.createRoutedSocksConfig("{}")
             }
-            assertEquals("An active WARP route lease is required for Telegram WSS.", stoppedFailure.message)
+            assertEquals("An active WARP route lease is required for WARP SOCKS.", stoppedFailure.message)
         } finally {
             assertTrue(stopped.stopAndClose())
         }
@@ -67,11 +69,118 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
                 activeWithoutRoute.connect(profile(), "No routed SOCKS").get(2, TimeUnit.SECONDS),
             )
             assertThrows(IllegalStateException::class.java) {
-                activeWithoutRoute.createTelegramWssEngineConfig("{}")
+                activeWithoutRoute.createRoutedSocksConfig("{}")
             }
             assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, activeWithoutRoute.snapshot().state)
         } finally {
             assertTrue(activeWithoutRoute.stopAndClose())
+        }
+        assertEquals(1, session.closeCalls)
+    }
+
+    @Test
+    fun `physical network change un-verifies only the matching WARP generation until reconnect`() {
+        val session = RecordingSession()
+        DesktopWarpConnection(
+            startupOutcomeProvider = { _, _ -> DesktopWarpConnection.StartupOutcome.Started(session) },
+        ).use { connection ->
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connect(profile(), "Physical network guard").get(5, TimeUnit.SECONDS),
+            )
+            val generation = checkNotNull(connection.activeNetworkGuardGeneration())
+            assertTrue(connection.markVerified())
+            assertFalse(connection.markPhysicalNetworkChanged(generation - 1))
+            assertEquals(DesktopWarpConnection.State.VERIFIED, connection.snapshot().state)
+
+            assertTrue(connection.markPhysicalNetworkChanged(generation))
+            assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, connection.snapshot().state)
+            assertTrue(connection.snapshot().errorMessage.orEmpty().contains("Отключите и подключите WARP снова"))
+            assertFalse(connection.markVerified())
+            assertFalse(connection.markPhysicalNetworkChanged(generation + 1))
+        }
+        assertEquals(1, session.closeCalls)
+    }
+
+    @Test
+    fun `address change on the same gateway un-verifies the owned WARP session without exposing it`() = runBlocking {
+        DesktopWarpConnection(
+            startupOutcomeProvider = { _, _ -> DesktopWarpConnection.StartupOutcome.Started(RecordingSession()) },
+        ).use { connection ->
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connect(profile(), "Physical address change").get(5, TimeUnit.SECONDS),
+            )
+            val generation = checkNotNull(connection.activeNetworkGuardGeneration())
+            var fingerprint = listOf("link:eth0:192.0.2.10", "gateway:192.0.2.1")
+            val observer = DesktopWarpNetworkObserver(
+                activeGeneration = connection::activeNetworkGuardGeneration,
+                markChanged = connection::markPhysicalNetworkChanged,
+                fingerprint = { fingerprint },
+            )
+            observer.observeSession(generation)
+            assertTrue(connection.markVerified())
+            observer.recheck()
+            assertEquals(DesktopWarpConnection.State.VERIFIED, connection.snapshot().state)
+            fingerprint = listOf("link:eth0:192.0.2.11", "gateway:192.0.2.1")
+            observer.recheck()
+            val snapshot = connection.snapshot()
+            assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, snapshot.state)
+            assertFalse(connection.markVerified())
+            assertFalse(snapshot.errorMessage.orEmpty().contains("192.0.2."))
+        }
+    }
+
+    @Test
+    fun `takeover cleanup atomically requires the live full tunnel generation and baseline`() {
+        val closed = CountDownLatch(1)
+        DesktopWarpConnection(
+            startupOutcomeProvider = { _, _ ->
+                DesktopWarpConnection.StartupOutcome.Started(AutoCloseable { closed.countDown() })
+            },
+        ).use { connection ->
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connect(profile(), "Takeover guard").get(5, TimeUnit.SECONDS),
+            )
+            val generation = checkNotNull(connection.activeNetworkGuardGeneration())
+            assertFalse(connection.disconnectActiveNetworkGeneration(generation - 1) { true })
+            assertFalse(connection.disconnectActiveNetworkGeneration(generation) { false })
+            assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, connection.snapshot().state)
+            assertTrue(connection.disconnectActiveNetworkGeneration(generation) { true })
+            assertTrue(closed.await(5, TimeUnit.SECONDS))
+            assertFalse(connection.disconnectActiveNetworkGeneration(generation) { true })
+        }
+    }
+
+    @Test
+    fun `policy-owned WARP egress is not invalidated by the standalone physical route guard`() {
+        val originalOsName = System.getProperty("os.name")
+        val session = RecordingSession()
+        try {
+            System.setProperty("os.name", "Windows 11")
+            DesktopWarpConnection(
+                egressStartupOutcomeProvider = { _, _ ->
+                    DesktopWarpConnection.StartupOutcome.Started(
+                        session,
+                        interfaceName = "ozero-warp0",
+                        upstreamHosts = listOf("198.51.100.12"),
+                    )
+                },
+            ).use { connection ->
+                assertEquals(
+                    DesktopWarpConnection.StartupAttemptResult.Active,
+                    connection.connectEgressOnly(profile(), "Policy WARP egress").get(5, TimeUnit.SECONDS),
+                )
+
+                assertEquals(null, connection.activeNetworkGuardGeneration())
+                assertFalse(connection.markPhysicalNetworkChanged(1))
+                assertFalse(connection.disconnectActiveNetworkGeneration(1) { true })
+                assertTrue(connection.snapshot().errorMessage == null)
+                assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, connection.snapshot().state)
+            }
+        } finally {
+            restoreProperty("os.name", originalOsName)
         }
         assertEquals(1, session.closeCalls)
     }
@@ -98,9 +207,9 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
             )
 
             val failure = assertThrows(IllegalStateException::class.java) {
-                connection.createTelegramWssEngineConfig("{}")
+                connection.createRoutedSocksConfig("{}")
             }
-            assertEquals("A live Linux WARP session is required for Telegram egress routing.", failure.message)
+            assertEquals("A live Linux WARP session is required for scoped egress routing.", failure.message)
             assertTrue(connection.snapshot().sessionPresent)
         } finally {
             assertTrue(connection.stopAndClose())
@@ -130,7 +239,7 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
                 connection.connectEgressOnly(profile(), "Windows egress").get(2, TimeUnit.SECONDS),
             )
 
-            val first = JSONObject(connection.createTelegramWssEngineConfig("{\"outbounds\":[]}"))
+            val first = JSONObject(connection.createRoutedSocksConfig("{\"outbounds\":[]}"))
             val firstPort = first.getInt("warpSocksPort")
             assertTrue(firstPort in 1..65_535)
             assertTrue(first.getString("warpSocksUsername").isNotBlank())
@@ -140,11 +249,11 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
                 isAccessible = true
             }
             val closedServer = field.get(connection) as WarpRoutedSocksServer
-            val repeated = JSONObject(connection.createTelegramWssEngineConfig("{\"outbounds\":[]}"))
+            val repeated = JSONObject(connection.createRoutedSocksConfig("{\"outbounds\":[]}"))
             assertEquals(firstPort, repeated.getInt("warpSocksPort"))
 
             closedServer.close()
-            val recreated = JSONObject(connection.createTelegramWssEngineConfig("{\"outbounds\":[]}"))
+            val recreated = JSONObject(connection.createRoutedSocksConfig("{\"outbounds\":[]}"))
             val replacement = field.get(connection)
             assertNotNull(replacement)
             assertNotSame(closedServer, replacement)
@@ -256,7 +365,7 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
             ).use { connection ->
                 val attempt = connection.connect(profile(), "Local").get(5, TimeUnit.SECONDS)
                 assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, attempt)
-                val config = JSONObject(connection.createTelegramWssEngineConfig("{}"))
+                val config = JSONObject(connection.createRoutedSocksConfig("{}"))
                 assertTrue(config.getInt("warpSocksPort") in 1..65_535)
                 val field = DesktopWarpConnection::class.java.getDeclaredField("routedSocksServer")
                 field.isAccessible = true
@@ -266,7 +375,7 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
                 assertTrue(server.isClosed())
                 assertEquals(DesktopWarpConnection.State.FAILED, connection.snapshot().state)
                 assertTrue(connection.snapshot().sessionPresent)
-                assertThrows(IllegalStateException::class.java) { connection.createTelegramWssEngineConfig("{}") }
+                assertThrows(IllegalStateException::class.java) { connection.createRoutedSocksConfig("{}") }
             }
         } finally {
             restoreProperty("os.name", original)

@@ -1,6 +1,7 @@
 package ru.ozero.desktop.vpn.routing
 
 import java.io.IOException
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -129,14 +130,6 @@ class DesktopRuleSetStoreTest {
         assertTrue(store.updateMissingRemote(listOf(remote)).failed.isEmpty())
         assertEquals("SRSreplacement", Files.readString(Path.of(checkNotNull(store.remotePath(remote)))))
         assertNull(store.lastUpdate())
-    }
-
-    @Test
-    fun `cache directory must be an absolute ozero rulesets directory`() {
-        assertThrows(IllegalArgumentException::class.java) { DesktopRuleSetStore(root.resolve("elsewhere")) }
-        assertThrows(IllegalArgumentException::class.java) { DesktopRuleSetStore(Path.of("ozero/rulesets")) }
-        assertEquals(Path.of("/usr/lib/ozero/rulesets"), DesktopRuleSetStore.defaultBundledDirectory("Linux"))
-        assertNull(DesktopRuleSetStore.defaultBundledDirectory("Windows 11"))
     }
 
     @Test
@@ -520,6 +513,19 @@ class DesktopRuleSetStoreTest {
         assertThrows(IllegalArgumentException::class.java) {
             RuleSetFetcher.Https.fetch("http://example.com/a.srs", 10)
         }
+    }
+
+    @Test
+    fun `https fetcher rejects URL forms that can target local services`() {
+        listOf(
+            "https://127.0.0.1/rules.srs",
+            "https://[::1]/rules.srs",
+            "https://user@example.com/rules.srs",
+        ).forEach { url ->
+            assertThrows(IllegalArgumentException::class.java) { RuleSetFetcher.Https.fetch(url, 10) }
+        }
+        assertTrue(isSafeRuleSetUri(URI("https://example.com:8443/rules.srs")))
+        assertFalse(isSafeRuleSetUri(URI("https://100.64.0.1/rules.srs")))
     }
 
     /** Live: the real list from runetfreedom downloads, passes the checks and matches telegram.org in sing-box. */

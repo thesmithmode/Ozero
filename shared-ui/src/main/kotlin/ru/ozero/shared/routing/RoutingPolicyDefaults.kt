@@ -26,6 +26,7 @@ fun RoutingPolicyDefaults(
     actionModifier: (RoutingGroupAction) -> Modifier = { Modifier },
     privateModifier: Modifier = Modifier,
     transports: Map<String, String> = emptyMap(),
+    showDnsProvider: Boolean = true,
 ) {
     RoutingActionSelector(
         selected = config.finalAction,
@@ -37,7 +38,7 @@ fun RoutingPolicyDefaults(
         transports = transports,
         onSelect = onFinalAction,
     )
-    RoutingDnsProviderSelector(config.dnsProvider, onDnsProvider, enabled)
+    if (showDnsProvider) RoutingDnsProviderSelector(config.dnsProvider, onDnsProvider, enabled)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(privateLabel, Modifier.weight(1f))
         Switch(

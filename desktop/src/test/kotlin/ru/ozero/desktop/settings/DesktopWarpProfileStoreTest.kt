@@ -81,7 +81,7 @@ class DesktopWarpProfileStoreTest {
         fun root(profiles: Any, version: Any = 1) = JSONObject().put("version", version).put("profiles", profiles)
         val malformedRoots = listOf(
             JSONObject().put("version", 1).put("profiles", JSONArray()).put("unexpected", true),
-            root(JSONArray(), version = 2),
+            root(JSONArray(), version = 3),
             root(JSONObject()),
         )
         val malformedLists = listOf(
@@ -108,6 +108,22 @@ class DesktopWarpProfileStoreTest {
         repeat(51) { tooManyProfiles.put(item(id = UUID.randomUUID().toString())) }
         Files.writeString(file, root(tooManyProfiles).toString())
         assertThrows(IOException::class.java) { store.load() }
+    }
+
+    @Test
+    fun `unsupported peer configuration in the catalog is rejected without modifying it`() {
+        val file = directory.resolve("warp-profiles.json")
+        val store = DesktopWarpProfileStore(file)
+        val valid = slot()
+        val item = JSONObject()
+            .put("id", valid.id)
+            .put("name", valid.name)
+            .put("config", valid.profile.runtimeConfig() + "\nPresharedKey = secret-value")
+        val unsupported = JSONObject().put("version", 1).put("profiles", JSONArray().put(item))
+        val bytes = unsupported.toString().toByteArray()
+        Files.write(file, bytes)
+        assertThrows(IOException::class.java) { store.load() }
+        assertTrue(bytes.contentEquals(Files.readAllBytes(file)))
     }
 
     @Test

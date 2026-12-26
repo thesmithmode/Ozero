@@ -1,6 +1,5 @@
 package ru.ozero.desktop.vpn.routing
 
-import ru.ozero.desktop.engines.tgwss.TelegramDestination
 import ru.ozero.enginewarp.WarpConfig
 import java.util.UUID
 
@@ -10,6 +9,7 @@ data class DesktopWarpRoutePlan(
     val config: WarpConfig,
     val routePlan: RoutePlan,
     val upstreamHosts: List<String>,
+    val peerEndpointCandidates: List<String> = emptyList(),
 )
 
 object DesktopWarpRoutePlanFactory {
@@ -19,11 +19,40 @@ object DesktopWarpRoutePlanFactory {
         bypassLan: Boolean = false,
         egressOnly: Boolean = false,
         ipv6Enabled: Boolean = true,
-        interfaceName: String = "ozero" + UUID.randomUUID().toString().replace("-", "").take(9),
+        interfaceName: String = newInterfaceName(),
+    ): DesktopWarpRoutePlan = createWithResolver(
+        config, UpstreamBypassResolver(), Options(linux, bypassLan, egressOnly, ipv6Enabled, interfaceName),
+    )
+
+    internal data class Options(
+        val linux: Boolean,
+        val bypassLan: Boolean = false,
+        val egressOnly: Boolean = false,
+        val ipv6Enabled: Boolean = true,
+        val interfaceName: String = newInterfaceName(),
+    )
+
+    internal fun createWithResolver(
+        config: WarpConfig,
+        resolver: UpstreamBypassResolver,
+        options: Options,
     ): DesktopWarpRoutePlan {
+        val linux = options.linux
+        val bypassLan = options.bypassLan
+        val egressOnly = options.egressOnly
+        val ipv6Enabled = options.ipv6Enabled
+        val interfaceName = options.interfaceName
         require(!egressOnly || !bypassLan) { "WARP egress targets cannot own LAN routing policy" }
+        if (!linux && !egressOnly) {
+            require(WindowsRouteSafety.supportsStandaloneWarp(config, ipv6Enabled, bypassLan)) {
+                "Windows WARP requires a tunnel address and complete AllowedIPs for each routed IP family."
+            }
+        }
         val (peerHost, peerPort) = parseEndpoint(config.peerEndpoint)
-        val bypassRoutes = resolvePeer(peerHost, ipv6Enabled)
+        val resolvedRoutes = resolvePeer(peerHost, ipv6Enabled, resolver)
+        // The helper admits at most this many fallback peers. Keep the route lease and
+        // later policy attachment bound to precisely the same numeric set.
+        val bypassRoutes = if (linux) resolvedRoutes.take(MAX_PEER_CANDIDATES) else resolvedRoutes
         require(bypassRoutes.isNotEmpty()) { "The WARP peer endpoint did not resolve." }
         val resolvedPeer = bypassRoutes.first().substringBeforeLast('/')
         val endpointHost = if (resolvedPeer.contains(':')) "[$resolvedPeer]" else resolvedPeer
@@ -52,6 +81,9 @@ object DesktopWarpRoutePlanFactory {
         }
         val routes = if (egressOnly) {
             emptyList()
+        } else if (bypassLan && !linux) {
+            // Complete peer coverage was checked before substituting the public-unicast routes.
+            DesktopLanRoutePolicy.tunnelRoutes(configuredRoutes.any { ':' in it })
         } else if (bypassLan) {
             val ipv4Full = configuredRoutes.containsAll(listOf("0.0.0.0/1", "128.0.0.0/1"))
             val ipv6Full = configuredRoutes.containsAll(listOf("::/1", "8000::/1"))
@@ -75,29 +107,26 @@ object DesktopWarpRoutePlanFactory {
             bypassRoutes = bypassRoutes,
             bypassLan = bypassLan,
             egressOnly = egressOnly,
-        ).let { plan ->
-            if (
-                !linux &&
-                !plan.egressOnly &&
-                !plan.bypassLan &&
-                plan.addresses.any { !it.contains(':') } &&
-                WindowsRouteSafety.isFullIPv4Tunnel(plan)
-            ) {
-                plan.copy(
-                    warpTelegramRoutes = TelegramDestination.underlayAddresses().map { destination ->
-                        WarpTelegramRoute(interfaceName, "$destination/32")
-                    },
-                )
-            } else {
-                plan
-            }
-        }
+        )
         return DesktopWarpRoutePlan(
             interfaceName = interfaceName,
             config = resolvedConfig,
             routePlan = routePlan,
-            upstreamHosts = (listOf(peerHost) + bypassRoutes.map { it.substringBeforeLast('/') }).distinct(),
+            upstreamHosts = if (linux) {
+                bypassRoutes.map { it.substringBeforeLast('/') }
+            } else {
+                (listOf(peerHost) + bypassRoutes.map { it.substringBeforeLast('/') }).distinct()
+            },
+            peerEndpointCandidates = peerCandidates(linux, peerHost, peerPort, bypassRoutes),
         )
+    }
+
+    private fun peerCandidates(linux: Boolean, host: String, port: Int, routes: List<String>): List<String> {
+        if (!linux || runCatching { RouteInputs.ip(host) }.isSuccess) return emptyList()
+        return routes.take(MAX_PEER_CANDIDATES).map { route ->
+            val address = route.substringBeforeLast('/')
+            (if (':' in address) "[$address]" else address) + ":$port"
+        }.takeIf { it.size > 1 }.orEmpty()
     }
 
     fun egressAddresses(config: WarpConfig, ipv6Enabled: Boolean): List<String> =
@@ -161,6 +190,9 @@ object DesktopWarpRoutePlanFactory {
         return host to port
     }
 
+    private fun newInterfaceName() = "ozero" + UUID.randomUUID().toString().replace("-", "").take(9)
+
+    private const val MAX_PEER_CANDIDATES = 4
     private const val REQUIRED_FWMARK = 438
     private const val MAX_DNS_SERVERS = 8
     private val IPV4_FULL = setOf("0.0.0.0/1", "128.0.0.0/1")

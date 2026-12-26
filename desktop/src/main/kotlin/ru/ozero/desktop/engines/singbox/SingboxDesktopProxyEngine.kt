@@ -4,6 +4,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.file.Path
 import java.util.concurrent.CompletionStage
+import java.util.concurrent.atomic.AtomicBoolean
 import ru.ozero.desktop.settings.startParentBoundProcess
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
@@ -44,11 +45,16 @@ class SingboxDesktopProxyEngine(
         check(activeExitSignal == null || runtime.state() !is DesktopSingboxProcess.State.ProcessRunning) {
             "sing-box proxy is already running"
         }
+        // This callback belongs only to this run, never to check, a probe process, or a previous start.
+        val rejectedReality = AtomicBoolean()
         val processState = runtime.start(
-            configJson = configJson,
+            configJson = singboxConfigWithPrivateLogging(configJson),
             privateDataDirectory = privateDataDirectory,
             readinessProbe = ::probeSocks,
             readinessTimeoutMillis = startupTimeoutMillis,
+            onStartupOutput = { line ->
+                if (isSingboxRealityRejection(line)) rejectedReality.set(true)
+            },
         )
         check(processState is DesktopSingboxProcess.State.ProcessRunning) {
             "sing-box did not start: $processState"
@@ -59,7 +65,12 @@ class SingboxDesktopProxyEngine(
             error("sing-box exited before session publication")
         }
         activeExitSignal = exitSignal
-        return ProxyEngineSession(socksHost, socksPort, onExit = exitSignal) {
+        return ProxyEngineSession(
+            socksHost,
+            socksPort,
+            onExit = exitSignal,
+            realityVerificationFailed = rejectedReality::get,
+        ) {
             synchronized(this) {
                 if (activeExitSignal === exitSignal) stopRuntime()
             }

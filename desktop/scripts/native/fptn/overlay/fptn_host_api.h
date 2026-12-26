@@ -18,6 +18,11 @@ extern "C" {
 
 #define FPTN_HOST_API_VERSION 1U
 
+#ifdef _WIN32
+/* One-shot channel credentials are delivered by the runner over stdin. */
+FPTN_HOST_API int fptn_host_windows_set_packet_channel(uint16_t port, const char* secret, size_t size);
+#endif
+
 typedef struct fptn_host_session fptn_host_session;
 
 typedef enum fptn_host_state {

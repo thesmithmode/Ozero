@@ -18,6 +18,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import ru.ozero.enginescore.settings.TrafficMode
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopLiveTraffic
@@ -52,7 +54,7 @@ class DesktopHomeProxyPanelBranchMatrixTest {
         onNodeWithText("Подключение…").assertExists()
         onNodeWithContentDescription("Отменить подключение").performScrollTo().performClick()
         assertEquals(listOf("cancel"), events)
-        onNodeWithText("Хост: 127.0.0.1").assertExists()
+        onNodeWithText("Хост: 127.0.0.1").assertDoesNotExist()
 
         runOnIdle {
             state = DesktopVpnController.State.FAILED
@@ -60,7 +62,7 @@ class DesktopHomeProxyPanelBranchMatrixTest {
         }
         waitForIdle()
         onNodeWithText("Ошибка").assertExists()
-        onNodeWithText("Локальный SOCKS5 запущен").assertDoesNotExist()
+        onNodeWithText("Внутренний вход TUN").assertDoesNotExist()
         onNodeWithContentDescription("Отключить VPN").performScrollTo().performClick()
         runOnIdle { cleanupComplete = true }
         waitForIdle()
@@ -69,43 +71,31 @@ class DesktopHomeProxyPanelBranchMatrixTest {
     }
 
     @Test
-    fun `proxy endpoint card follows endpoint presence in wide and compact home layouts`() = runComposeUiTest {
-        var endpoint by mutableStateOf<SocksEndpoint?>(null)
+    fun `tun never exposes its internal endpoint in wide and compact home layouts`() = runComposeUiTest {
         var width by mutableStateOf(460.dp)
         setContent {
             OzeroDesktopTheme {
                 Box(Modifier.size(width, 800.dp)) {
-                    HomePage(model = model(endpoint), actions = actions())
+                    HomePage(model = model(SocksEndpoint("127.0.0.1", 1080), DesktopVpnController.State.VERIFIED), actions = actions())
                 }
             }
         }
+        onNodeWithText("Хост: 127.0.0.1").assertDoesNotExist()
+        runOnIdle { width = 340.dp }
+        onNodeWithText("Хост: 127.0.0.1").assertDoesNotExist()
+    }
 
-        onNodeWithText("Локальный SOCKS5 запущен").assertDoesNotExist()
-        endpoint = SocksEndpoint("127.0.0.1", 1080)
-        waitForIdle()
-        onNodeWithText("Локальный SOCKS5 запущен").assertExists()
-        onNodeWithText("Тип: SOCKS5").assertExists()
-        onNodeWithText("Хост: 127.0.0.1").assertExists()
-        onNodeWithText("Порт: 1080").assertExists()
-        onNodeWithText("Копировать адрес").assertExists()
-
-        width = 340.dp
-        waitForIdle()
-        onNodeWithText("Тип: SOCKS5").assertExists()
-        onNodeWithText("Хост: 127.0.0.1").assertExists()
-        onNodeWithText("Порт: 1080").assertExists()
-        onNodeWithText("Копировать адрес").assertExists()
-
-        width = 360.dp
-        endpoint = SocksEndpoint("::1", 2080)
-        waitForIdle()
-        onNodeWithText("Хост: ::1").assertExists()
-        onNodeWithText("Порт: 2080").assertExists()
-        onNodeWithText("Копировать адрес").assertExists()
-
-        endpoint = null
-        waitForIdle()
-        onNodeWithText("Локальный SOCKS5 запущен").assertDoesNotExist()
+    @Test
+    fun `only an active proxy exposes its endpoint`() {
+        val endpoint = SocksEndpoint("127.0.0.1", 1080)
+        val tun = model(endpoint, DesktopVpnController.State.VERIFIED).session.connection
+        val proxy = DesktopHomePageConnection(tun.snapshot, endpoint, null, TrafficMode.PROXY)
+        assertNull(tun.visibleProxyEndpoint(switching = false))
+        assertEquals(endpoint, proxy.visibleProxyEndpoint(switching = false))
+        assertNull(proxy.visibleProxyEndpoint(switching = true))
+        val stopped = model(endpoint, DesktopVpnController.State.STOPPED).session.connection
+        val stoppedProxy = DesktopHomePageConnection(stopped.snapshot, endpoint, null, TrafficMode.PROXY)
+        assertNull(stoppedProxy.visibleProxyEndpoint(switching = false))
     }
 
     private fun model(

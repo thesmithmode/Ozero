@@ -7,8 +7,8 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -59,7 +59,9 @@ internal class DesktopWarpPrerequisiteRetryTest : OzeroDesktopAppNavigationTestF
                         mainClock.advanceTimeByFrame()
                         onAllNodesWithText("Проверить снова").fetchSemanticsNodes().isNotEmpty()
                     }
-                    onNodeWithText("Проверить снова").performScrollTo().performClick()
+                    // Invoking the button semantics avoids an animated scroll waiting for a
+                    // manually frozen test clock; the retry itself is still held below.
+                    onNodeWithText("Проверить снова").performSemanticsAction(SemanticsActions.OnClick)
                     settle()
                     assertTrue(checkingAgain.await(5, TimeUnit.SECONDS))
                     onAllNodesWithText("Проверить снова").assertCountEquals(0)

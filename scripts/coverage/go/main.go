@@ -18,7 +18,6 @@ import (
 )
 
 const hook = "desktop/scripts/native/masque/ready-hook/main.go"
-const underlay = "desktop/windows/tgwss-underlay/main_windows.go"
 
 type coverage struct {
 	Path     string          `json:"path"`
@@ -268,7 +267,7 @@ type measurementReport struct {
 }
 
 func run(out string) error {
-	return collect(out, []string{hook, underlay})
+	return collect(out, []string{hook})
 }
 
 func collect(out string, targets []string) error {

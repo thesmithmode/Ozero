@@ -8,6 +8,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -30,7 +31,9 @@ import javax.swing.JOptionPane
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -40,7 +43,6 @@ import ru.ozero.desktop.engines.singbox.PolicyTime
 import ru.ozero.desktop.engines.singbox.PolicyWakeDetector
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
-import ru.ozero.desktop.engines.tgwss.TelegramWssRuntime
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -271,6 +273,10 @@ internal fun appendWindowsHealthcheckStage(path: java.nio.file.Path, stage: Stri
 
 private val windowsHealthcheckStageLock = Any()
 
+private fun desktopShutdownExecutor() = Executors.newSingleThreadExecutor { task ->
+    Thread(task, "ozero-desktop-shutdown").apply { isDaemon = true }
+}
+
 @OptIn(ExperimentalComposeUiApi::class)
 internal fun runDesktopApplication(
     exitProcessOnExit: Boolean = true,
@@ -278,7 +284,6 @@ internal fun runDesktopApplication(
     val initialOnboarding = remember { shouldShowDesktopOnboarding() }
     val connection = remember { SingboxDesktopConnection() }
     val warpConnection = remember { DesktopWarpConnection() }
-    val telegramWssRuntime = remember(warpConnection) { TelegramWssRuntime(warpConnection) }
     val proxyConnection = remember { DesktopProxyConnection() }
     val routingPolicyStore = remember { DesktopRoutingPolicyStore() }
     val policyRuntime = remember(routingPolicyStore) { DesktopPolicyRuntime(routingPolicyStore) }
@@ -297,11 +302,7 @@ internal fun runDesktopApplication(
     val trafficStatsStore = remember { DesktopTrafficStatsStore() }
     val autoConnectCoordinator = remember { DesktopAutoConnectCoordinator() }
     val desktopLogStore = remember { DesktopLogStore() }
-    val shutdownExecutor = remember {
-        Executors.newSingleThreadExecutor { task ->
-            Thread(task, "ozero-desktop-shutdown").apply { isDaemon = true }
-        }
-    }
+    val shutdownExecutor = remember { desktopShutdownExecutor() }
     val shutdownScope = rememberCoroutineScope()
     val shutdownState = remember { mutableStateOf(DesktopShutdownUiState.IDLE) }
     val windowExceptionHandlerFactory = remember(desktopLogStore) {
@@ -331,7 +332,7 @@ internal fun runDesktopApplication(
             beginShutdown = autoConnectCoordinator::beginShutdown,
             closeCoordinator = autoConnectCoordinator::close,
             stop = {
-                DesktopShutdownSequence(
+                val stopped = DesktopShutdownSequence(
                     stopPolicy = { policyRuntime.stopAndClose() },
                     stopEngines = listOf(
                         DesktopProxyEngineFactory::stopMasqueRegistrationAndClose,
@@ -339,9 +340,7 @@ internal fun runDesktopApplication(
                         uiOverrides.singboxServerProbe::stopAndClose,
                         uiOverrides.byeDpiStrategyScan::stopAndClose,
                         connection::stopAndClose,
-                        {
-                            if (telegramWssRuntime.stopAndClose()) warpConnection.stopAndClose() else false
-                        },
+                        warpConnection::stopAndClose,
                         proxyConnection::stopAndClose,
                         {
                             byeDpiRuntime.close()
@@ -358,6 +357,11 @@ internal fun runDesktopApplication(
                         trafficStatsStore.finishRunningSessions(failed = !stopped)
                     },
                 ).stop()
+                val flush = uiOverrides.flushDiagnostics.get()
+                if (stopped && flush != null && !runCatching { flush() }.getOrDefault(false)) {
+                    System.err.println("OZERO_DIAGNOSTIC_FLUSH_INCOMPLETE")
+                }
+                stopped
             },
             exit = { exitApplication() },
         )
@@ -373,6 +377,10 @@ internal fun runDesktopApplication(
             title = "Ozero VPN",
             state = rememberWindowState(width = 460.dp, height = 800.dp),
         ) {
+            DisposableEffect(window) {
+                val binding = applyDesktopWindowIcons(window)
+                onDispose { binding.close() }
+            }
             val exit by rememberUpdatedState(shutdown::requestShutdown)
             val host = remember(window) { DesktopTrayHost(window) { exit() } }
             CompositionLocalProvider(LocalDesktopTray provides host) {
@@ -387,7 +395,6 @@ internal fun runDesktopApplication(
                     policyRuntime,
                     routingPolicyStore,
                     desktopLogStore,
-                    telegramWssRuntime,
                 )
                 DesktopShutdownDialog(shutdownState.value, shutdown::requestShutdown, shutdown::leaveWithLeaseWarning)
             }
@@ -448,7 +455,6 @@ internal fun OzeroDesktopApp(
     policyRuntime: DesktopPolicyRuntime,
     routingPolicyStore: DesktopRoutingPolicyStore,
     desktopLogStore: DesktopLogStore,
-    telegramWssRuntime: TelegramWssRuntime,
 ) {
     val ui = LocalDesktopAppUiOverrides.current
     val settingsScrollState = ui.settingsScrollState ?: rememberScrollState()
@@ -476,7 +482,6 @@ internal fun OzeroDesktopApp(
             policyRuntime,
             routingPolicyStore,
             desktopLogStore,
-            telegramWssRuntime,
             navigationState,
         ) {
             DesktopAppState(
@@ -492,7 +497,6 @@ internal fun OzeroDesktopApp(
                 desktopLogStore,
                 navigationState,
                 initialOnboarding,
-                telegramWssRuntime = telegramWssRuntime,
             )
         }
     state.ui = ui
@@ -523,6 +527,12 @@ internal fun OzeroDesktopApp(
 @Composable
 private fun DesktopAppState.DesktopSession() {
     coroutineScope = rememberCoroutineScope { coroutineExceptionHandler }
+    val flush = remember(this) { { diagnosticQueue.closeAndFlush() } }
+    val sessionUi = ui
+    androidx.compose.runtime.DisposableEffect(sessionUi, flush) {
+        sessionUi.flushDiagnostics.set(flush)
+        onDispose { sessionUi.flushDiagnostics.compareAndSet(flush, null) }
+    }
     // A pending rollback is never a usable workspace. Stop background mutators and
     // retain only the recovery notice and normal window shutdown.
     if (desktopBackupRecoveryRequired) {
@@ -573,17 +583,34 @@ private fun DesktopAppState.DesktopSession() {
 private fun DesktopAppState.MonitorDesktopConnections() {
     MonitorDesktopBackgroundTasks()
     LaunchedEffect(connectionMonitor) {
+        val warpNetworkObserver = DesktopWarpNetworkObserver(
+            activeGeneration = warpConnection::activeNetworkGuardGeneration,
+            markChanged = warpConnection::markPhysicalNetworkChanged,
+            fingerprint = { withContext(Dispatchers.IO) { DesktopPhysicalNetworkFingerprint.currentForPolicy() } },
+        )
         // Engine publishers hold their controller locks. Dispatch collectors outside Compose to avoid
         // lock inversion when the UI reads a snapshot during a switch.
         launch(Dispatchers.Default) { connectionMonitor.collectSingboxState() }
         launch(Dispatchers.Default) { connectionMonitor.collectFptnState() }
         launch(Dispatchers.Default) { connectionMonitor.collectWarpState() }
         launch(Dispatchers.IO) {
-            DesktopVpnNetworkChanges.policyEvents().drop(1).collect { policyRuntime.networkChanged() }
+            warpConnection.observedState
+                .map { warpConnection.activeNetworkGuardGeneration() }
+                .distinctUntilChanged()
+                .collect { warpNetworkObserver.observeSession(it) }
+        }
+        launch(Dispatchers.IO) {
+            DesktopVpnNetworkChanges.policyEvents().drop(1).collect {
+                policyRuntime.networkChanged()
+                warpNetworkObserver.recheck()
+            }
         }
         val wakeDetector = PolicyWakeDetector()
         connectionMonitor.run { tick ->
-            if (wakeDetector.observe(PolicyTime.now())) policyRuntime.networkChanged()
+            if (wakeDetector.observe(PolicyTime.now())) {
+                policyRuntime.networkChanged()
+                warpNetworkObserver.recheck()
+            }
             withContext(Dispatchers.IO) { scheduleDesktopPolicyRecheck() }
             for (event in tick.transition.events) {
                 val failure = event.failure

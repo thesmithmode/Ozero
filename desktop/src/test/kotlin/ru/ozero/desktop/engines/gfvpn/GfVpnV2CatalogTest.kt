@@ -1,6 +1,7 @@
 package ru.ozero.desktop.engines.gfvpn
 
 import java.io.IOException
+import java.util.Base64
 import java.util.Collections
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
@@ -58,6 +59,48 @@ class GfVpnV2CatalogTest {
     }
 
     @Test
+    fun equivalentPawdroidUrlKeepsPublicFilteringOnFetchAndCacheReload() {
+        val url = "https://RAW.GITHUBUSERCONTENT.COM:443/Pawdroid/Free-servers/main/sub"
+        val unsafe = "trojan://pw@bad.example:443?allowInsecure=1#Bad"
+        val safe = "trojan://pw@safe.example:443?security=tls#Safe"
+        val source = GfVpnSubscriptionSource { _, _ -> "$unsafe\n$safe" }
+        assertEquals(listOf(safe), source.fetch(url).map { it.link })
+        val saved = GfVpnV2Settings(
+            subscriptionUrls = listOf(url),
+            cachedLinks = listOf(
+                GfVpnCachedLink(unsafe, GfVpnV2Catalog.SUBSCRIPTION + url),
+                GfVpnCachedLink(safe, GfVpnV2Catalog.SUBSCRIPTION + url),
+            ),
+        )
+        assertEquals(listOf(safe), GfVpnV2Catalog().nodes(saved).map { it.link })
+    }
+
+    @Test
+    fun cyberportalRefreshAndReloadKeepAdmissibleEntriesBesideOneInsecureEntry() {
+        val publicUrl = "https://warp-gen.cyb-portal.org/CP-002"
+        val accepted = "vless://$uuid@tls.example:443?security=tls#TLS"
+        val rejected = "vless://$uuid@insecure.example:443?security=tls&allowInsecure=1#Insecure"
+        val catalogue = GfVpnV2Catalog(
+            GfVpnSubscriptionSource { uri, headers ->
+                assertEquals(publicUrl, uri.toString())
+                assertTrue(headers.isEmpty())
+                "$accepted\n$rejected"
+            },
+        )
+        val initial = GfVpnV2Settings(subscriptionUrls = listOf(publicUrl))
+        val refreshed = catalogue.refresh(initial, nowMs = 42)
+
+        assertTrue(refreshed.errors.isEmpty())
+        assertEquals(listOf("TLS"), catalogue.nodes(refreshed.settings).map { it.name })
+        val withRejectedCachedEntry = refreshed.settings.copy(
+            cachedLinks = refreshed.settings.cachedLinks +
+                GfVpnCachedLink(rejected, "sub:$publicUrl"),
+        )
+        assertEquals(listOf("TLS"), GfVpnV2Catalog().nodes(withRejectedCachedEntry).map { it.name })
+        assertEquals(1, refreshed.settings.cachedLinks.size)
+    }
+
+    @Test
     fun publicSubscriptionFiltersBeforeDeduplicationAndNodeLimit() {
         val blocked = "trojan://pw@s.example:443?allowInsecure=1#Untrusted"
         val body = buildString {
@@ -72,6 +115,32 @@ class GfVpnV2CatalogTest {
         assertEquals(listOf(subLink), nodes.map { it.link })
         assertFalse(nodes.single().insecure)
         assertEquals(GfVpnShareLinks.MAX_NODES, source.fetch("https://sub.example").size)
+    }
+
+    @Test
+    fun publicVmessJsonRejectsDisabledCertificateVerificationOnRefreshAndReload() {
+        fun vmess(flag: Any): String {
+            val body = JSONObject().put("add", "vmess.example").put("port", 443).put("id", uuid)
+                .put("ps", "VMess").put("tls", "tls").put("skip-cert-verify", flag)
+            return "vmess://" + Base64.getEncoder().encodeToString(body.toString().toByteArray())
+        }
+        val insecure = vmess(true)
+        val safe = vmess(false)
+        val source = GfVpnSubscriptionSource { _, _ -> "$insecure\n$safe" }
+        val catalog = GfVpnV2Catalog(source)
+        val settings = GfVpnV2Settings(subscriptionUrls = listOf(GfVpnPublicSource.URL))
+        val result = catalog.refresh(settings, nowMs = 42)
+
+        assertTrue(result.errors.isEmpty())
+        assertEquals(listOf(safe), catalog.nodes(result.settings).map { it.link })
+        val poisoned = result.settings.copy(
+            cachedLinks = listOf(
+                GfVpnCachedLink(insecure, GfVpnPublicSource.CACHE_SOURCE),
+                GfVpnCachedLink(safe, GfVpnPublicSource.CACHE_SOURCE),
+            ),
+        )
+        assertEquals(listOf(safe), GfVpnV2Catalog().nodes(poisoned).map { it.link })
+        assertTrue(GfVpnShareLinks.parse(vmess("true")).insecure)
     }
 
     @Test

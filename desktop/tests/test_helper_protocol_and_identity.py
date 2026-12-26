@@ -134,7 +134,8 @@ class HelperProtocolTest(unittest.TestCase):
             raw = json.dumps(raw_value).encode() + b"\n"
             with mock.patch.object(helper.sys, "stdin", self.stdin), \
                     mock.patch.object(helper.os, "read", side_effect=[raw[index:index + 1] for index in range(len(raw))] + [b""]):
-                self.assertEqual(raw_value, helper.read_request())
+                with self.assertRaisesRegex(helper.HelperError, "unsupported"):
+                    helper.read_request()
 
         for raw_value, message in (([1], "must be an object"), ({"mode": "unknown"}, "unsupported")):
             raw = json.dumps(raw_value).encode() + b"\n"
@@ -196,6 +197,38 @@ class HelperIdentityAndFilesystemValidationTest(unittest.TestCase):
                 validate.assert_called_once_with()
                 (shutdown if operation == "shutdown" else resume).assert_called_once_with()
                 (resume if operation == "shutdown" else shutdown).assert_not_called()
+
+    def test_authorization_rule_is_limited_to_local_active_user_and_fixed_action(self):
+        rule = helper.authorization_rule_text(1001, "alice")
+        for required in ('org.ozero.vpn.session.v2', '/usr/libexec/ozero/ozero-net-helper',
+                         'action.lookup("user") !== "root"', '!subject.local', '!subject.active',
+                         'subject.user !== "alice"', 'uid === "1001"'):
+            self.assertIn(required, rule)
+        for uid, name in ((0, "alice"), (1001, 'alice";evil()'), (True, "alice")):
+            with self.subTest(uid=uid, name=name), self.assertRaises(helper.HelperError):
+                helper.authorization_rule_text(uid, name)
+
+    def test_authorization_maintenance_rejects_pkexec_and_invalid_uid(self):
+        for arguments, env in ((["revoke-authorizations"], {"PKEXEC_UID": "1001"}),
+                               (["revoke-authorization", "0"], {}),
+                               (["revoke-authorization", "1001", "extra"], {})):
+            with self.subTest(arguments=arguments), \
+                    mock.patch.object(helper.os, "geteuid", return_value=0), \
+                    mock.patch.dict(helper.os.environ, env, clear=True), \
+                    mock.patch.object(helper.sys, "stderr", io.StringIO()), \
+                    mock.patch.object(helper, "revoke_user_authorizations") as revoke:
+                self.assertEqual(1, helper.main(["ozero-net-helper", *arguments]))
+                revoke.assert_not_called()
+
+    def test_authorization_maintenance_accepts_only_root_commands(self):
+        for arguments, uid in ((["revoke-authorizations"], None), (["revoke-authorization", "1001"], 1001)):
+            with self.subTest(arguments=arguments), \
+                    mock.patch.object(helper.os, "geteuid", return_value=0), \
+                    mock.patch.dict(helper.os.environ, {}, clear=True), \
+                    mock.patch.object(helper, "validate_installation"), \
+                    mock.patch.object(helper, "revoke_user_authorizations") as revoke:
+                self.assertEqual(0, helper.main(["ozero-net-helper", *arguments]))
+                revoke.assert_called_once_with(uid)
 
     def test_caller_identity_requires_root_valid_pkexec_user_and_group(self):
         with mock.patch.object(helper.os, "geteuid", return_value=1000):

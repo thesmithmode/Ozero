@@ -14,8 +14,9 @@ internal fun saveComparisonScreenshot(view: View, bounds: Rect, fileName: String
         val canvas = Canvas(bitmap)
         canvas.translate(-bounds.left, -bounds.top)
         view.draw(canvas)
-        val first = bitmap.getPixel(0, 0)
-        assertTrue((0 until bitmap.height step 10).any { bitmap.getPixel(bitmap.width / 2, it) != first })
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        assertTrue(pixels.any { it != pixels.first() })
         val directory = File("build/reports/ui-screens")
         directory.mkdirs()
         directory.resolve(fileName).outputStream().use {

@@ -395,7 +395,7 @@ class RoutingV3ValidationTest(unittest.TestCase):
     def test_dns_rejects_non_string_server_values(self):
         self.assert_rejected(lambda c: c["dns"]["servers"][1].update(server=[]))
 
-    def test_only_the_builtin_direct_dns_uses_same_provider_https_with_nft_fallback(self):
+    def test_builtin_direct_dns_remains_udp_with_both_backends(self):
         for backend in ("resolved", "nftables"):
             cfg = v3_config()
             self.helper.validate_singbox_policy_config(cfg)
@@ -406,11 +406,6 @@ class RoutingV3ValidationTest(unittest.TestCase):
             self.assertEqual([], fds)
             parsed = json.loads(materialized)
             expected = copy.deepcopy(cfg)
-            if backend == "nftables":
-                expected["dns"]["servers"][2] = {
-                    "type": "https", "tag": "ozero-direct-dns", "server": "77.88.8.8", "server_port": 443,
-                    "path": "/dns-query", "tls": {"enabled": True, "server_name": "common.dot.dns.yandex.net"},
-                }
             expected["outbounds"][1]["routing_mark"] = self.helper.FWMARK
             expected["dns"]["servers"][2]["routing_mark"] = self.helper.FWMARK
             self.assertEqual(expected, parsed)
@@ -445,8 +440,8 @@ class RoutingV3ValidationTest(unittest.TestCase):
             cfg = v3_config()
             cfg["dns"]["servers"][index].update(changes)
             before = copy.deepcopy(cfg)
-            with mock.patch.object(self.helper, "warp_dns_backend", side_effect=AssertionError("unexpected rewrite")):
-                self.helper.materialize_policy_direct_dns(cfg)
+            self.helper.materialize_policy_direct_mark(cfg)
+            cfg["dns"]["servers"][index].pop("routing_mark", None)
             self.assertEqual(before, cfg)
 
     def test_https_dns_rejects_invalid_tls_identity_and_transport(self):
@@ -549,10 +544,9 @@ class MaterializeRuleSetsTest(unittest.TestCase):
             with mock.patch.object(self.helper, "warp_dns_backend", return_value=backend):
                 rewritten, descriptors = self.helper.materialize_singbox_rule_sets(dns, os.getuid(), signature)
             self.assertEqual([], descriptors)
-            expected = "https" if backend == "nftables" else "udp"
-            self.assertEqual(expected, json.loads(rewritten)["dns"]["servers"][0]["type"])
+            self.assertEqual("udp", json.loads(rewritten)["dns"]["servers"][0]["type"])
             fingerprints.append(signature)
-        self.assertNotEqual(fingerprints[0], fingerprints[1])
+        self.assertEqual(fingerprints[0], fingerprints[1])
 
     def test_config_without_rule_sets_is_unchanged(self):
         rewritten, descriptors = self.helper.materialize_singbox_rule_sets('{"route":{"rules":[]}}', os.getuid())

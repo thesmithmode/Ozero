@@ -1,6 +1,9 @@
 package ru.ozero.desktop.settings
 
+import ru.ozero.app.ui.components.moveVisibleTransportPriorityIds
+import ru.ozero.app.ui.components.visibleTransportEngineId
 import ru.ozero.enginescore.EngineId
+import ru.ozero.enginescore.settings.LegacyEngineMigration
 
 typealias DesktopEngineOption = EngineId
 
@@ -14,7 +17,7 @@ val DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY = listOf(
     DesktopEngineOption.MASQUE.name,
 )
 
-/** gfVPN v2 is manual-only (it needs user-supplied servers); TGWSS remains unselectable until the routing and installed-traffic gates in TGWSS_RELEASE_GATE.md pass. */
+/** Only user-selectable transports belong in desktop menus. */
 val DESKTOP_SELECTABLE_ENGINE_IDS =
     (
         DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY +
@@ -26,8 +29,43 @@ val DESKTOP_SELECTABLE_ENGINE_IDS =
         ).distinct()
 
 val DESKTOP_UNAVAILABLE_ENGINE_IDS = setOf(
-    DesktopEngineOption.TGWSS.name,
+    "TGWSS",
 )
+
+internal fun removedDesktopEngine(id: String?): Boolean =
+    LegacyEngineMigration.isRemoved(id)
+
+internal data class DesktopStoredPriority(
+    val order: List<String>,
+    val valid: Boolean,
+    private val requiresConfirmation: Boolean,
+) {
+    fun allowsAutoConnect(manual: String?, last: String?): Boolean {
+        if (removedDesktopEngine(manual) || removedDesktopEngine(last)) return false
+        return !requiresConfirmation || (manual != null && manual in DESKTOP_SELECTABLE_ENGINE_IDS)
+    }
+}
+
+/** Derive consent and the applied order from the same entries. Defaults never replace a retired choice silently. */
+internal fun parseDesktopPriority(raw: String?): DesktopStoredPriority {
+    if (raw == null) {
+        return DesktopStoredPriority(DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY, valid = true, requiresConfirmation = false)
+    }
+    val entries = raw.split(',').map(String::trim)
+    val surviving = entries.filterNot(::removedDesktopEngine)
+    val migrated = surviving.size != entries.size
+    val known = surviving.filter { it in DESKTOP_SELECTABLE_ENGINE_IDS }.distinct()
+    val maxEntries = DESKTOP_SELECTABLE_ENGINE_IDS.size + DESKTOP_UNAVAILABLE_ENGINE_IDS.size + 1
+    val valid = entries.size <= maxEntries &&
+        entries.distinct().size == entries.size &&
+        known.size == surviving.size
+    val order = if (valid || migrated) known else emptyList()
+    return DesktopStoredPriority(
+        order = order.ifEmpty { DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY },
+        valid = valid,
+        requiresConfirmation = migrated && (!valid || known.isEmpty()),
+    )
+}
 
 // A portable saved preference is not evidence that this installation can run its engine.
 internal fun desktopCanSelectEngine(id: String, gfVpnSupported: Boolean): Boolean =
@@ -35,31 +73,27 @@ internal fun desktopCanSelectEngine(id: String, gfVpnSupported: Boolean): Boolea
 
 /** The menu groups transports. Profiles, live sessions and backups keep their original engine ids. */
 internal fun desktopVisibleEngineId(engineId: String?): String? =
-    if (engineId == DesktopEngineOption.MASQUE.name) DesktopEngineOption.WARP.name else engineId
+    visibleTransportEngineId(engineId?.takeUnless(::removedDesktopEngine))
 
 internal fun desktopEngineForSelection(choice: String?, current: String?): String? =
     if (choice == DesktopEngineOption.WARP.name && current == DesktopEngineOption.MASQUE.name) current else choice
 
 /** Keep saved transport order until the user explicitly moves that row. */
 internal fun desktopMoveAutoChoice(priority: List<String>, id: String, delta: Int): List<String> {
-    val choices = priority.distinctBy(::desktopVisibleEngineId)
-    val index = choices.indexOf(id)
-    if (index < 0 || (delta != -1 && delta != 1)) return priority
-    val neighbor = choices.getOrNull(index + delta) ?: return priority
-    val (moved, rest) = priority.partition { desktopVisibleEngineId(it) == desktopVisibleEngineId(id) }
-    val target = rest.indexOf(neighbor) + if (delta > 0) 1 else 0
-    return rest.toMutableList().apply { addAll(target, moved) }
+    val choice = desktopVisibleEngineId(id) ?: return priority
+    if (priority.none { desktopVisibleEngineId(it) == choice }) return priority
+    return moveVisibleTransportPriorityIds(priority, id, delta)
 }
 
-internal val desktopVisibleEngines = DesktopEngineOption.entries.filterNot { it == DesktopEngineOption.MASQUE }
+internal val desktopVisibleEngines = DesktopEngineOption.entries.filter {
+    it != DesktopEngineOption.MASQUE && it.name in DESKTOP_SELECTABLE_ENGINE_IDS
+}
 
 internal fun desktopManualEngineChipOrder(engineAutoPriority: List<String>): List<DesktopEngineOption> {
     val enginesById = desktopVisibleEngines.associateBy { it.name }
     return (engineAutoPriority.mapNotNull { enginesById[desktopVisibleEngineId(it)] } + desktopVisibleEngines)
         .distinct()
 }
-
-val DESKTOP_TGWSS_BLOCKER_UI: String get() = DesktopStrings.get("desktop_tg_unavailable", "ru")
 
 internal fun desktopGfVpnRuntimeNotice(supported: Boolean, languageTag: String): String =
     DesktopStrings.get(if (supported) "desktop_gfvpn_notice" else "desktop_gfvpn_unavailable", languageTag)

@@ -39,7 +39,7 @@ class KaringSchemeDispatchBoundaryTest {
                     true
                 },
                 launch = { path, uri ->
-                    assertEquals("/usr/share/applications/karing.desktop", path)
+                    assertEquals("/opt/karing/karing", path)
                     assertEquals("karing://disconnect?background=true", uri)
                     visit("launch")
                     true

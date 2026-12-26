@@ -10,12 +10,9 @@ import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import org.json.JSONObject
-import ru.ozero.desktop.engines.urnetwork.WindowsUrnetworkInterfaceConfigurator
-import ru.ozero.desktop.vpn.core.TunnelOptions
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
@@ -24,17 +21,38 @@ import ru.ozero.desktop.vpn.routing.LinuxRouteConfigurator
 import ru.ozero.desktop.vpn.routing.LinuxStartupGuardLease
 import ru.ozero.desktop.vpn.routing.RoutingHostname
 import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.desktop.vpn.routing.LinuxRouteHandoverIdentity
 import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.UpstreamBypassResolver
 import ru.ozero.desktop.vpn.routing.WindowsRouteConfigurator
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
-import ru.ozero.desktop.vpn.windows.WintunAdapterLease
 
 internal fun addSuppressedFailure(primary: Throwable, secondary: Throwable) {
     if (primary !== secondary && primary.suppressed.none { it === secondary }) {
         primary.addSuppressed(secondary)
     }
+}
+
+private fun awaitWindowsPolicyHev(
+    bridge: WindowsPolicyTunBridge,
+    processPid: Long,
+    timeoutMillis: Long,
+    pollMillis: Long,
+    checkInterrupted: () -> Unit,
+): Boolean {
+    val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+    while (System.nanoTime() < deadline) {
+        checkInterrupted()
+        if (bridge.isReady(processPid)) return true
+        try {
+            Thread.sleep(pollMillis)
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw IOException("Windows policy SOCKS readiness was interrupted.", interrupted)
+        }
+    }
+    return false
 }
 
 /** Starts pinned sing-box only behind helper-owned TUN and protected route leases. */
@@ -47,6 +65,8 @@ internal class SingboxPolicyTunRunner(
     private val startupTimeoutMillis: Long = 10_000,
     private val pollIntervalMillis: Long = 50,
     private val runtimeOwner: AutoCloseable? = null,
+    private val windowsPolicyHev: WindowsPolicyTunBridge? = null,
+    private val allowWindowsDirectSmoke: Boolean = false,
 ) : AutoCloseable {
     private val lock = ReentrantLock()
     private var deviceLease: AutoCloseable? = null
@@ -67,6 +87,13 @@ internal class SingboxPolicyTunRunner(
     fun state(): State = currentState
 
     val retainedTargetIds: List<String> get() = targets.map(PolicyTunTarget::engineId)
+
+    internal fun captureWindowsLeaseVerifier(): (() -> String)? = lock.withLock {
+        (routeLease as? ResolvedPolicyTunRouteLease)?.verifyServiceLease
+    }
+
+    internal val windowsDirectEvidence: Pair<Int, Int>?
+        get() = lock.withLock { windowsPolicyHev?.directEvidence }
 
     val canRecoverClassifier: Boolean get() = classifierFailure &&
         currentState is State.Failed &&
@@ -97,9 +124,10 @@ internal class SingboxPolicyTunRunner(
         currentState
     }
 
-    private fun hasOwnedResources(): Boolean = deviceLease != null || routeLease != null || targets.isNotEmpty()
+    private val hasOwnedResources: Boolean get() =
+        deviceLease != null || routeLease != null || targets.isNotEmpty() || windowsPolicyHev?.hasPendingDirect == true
 
-    fun hasPendingCleanup(): Boolean = hasOwnedResources() || process.state() !is PolicyTunProcess.State.Stopped
+    fun hasPendingCleanup(): Boolean = hasOwnedResources || process.state() !is PolicyTunProcess.State.Stopped
 
     /** Takes ownership of the started proxy target and starts it through policy TUN. */
     fun start(
@@ -108,7 +136,8 @@ internal class SingboxPolicyTunRunner(
         bypassLan: Boolean = false,
         consentHandover: Boolean = false,
         ipv6Enabled: Boolean = true,
-    ): State = start(configJson, listOf(target), bypassLan, consentHandover, ipv6Enabled)
+        handoverIdentity: LinuxRouteHandoverIdentity? = null,
+    ): State = start(configJson, listOf(target), bypassLan, consentHandover, ipv6Enabled, handoverIdentity)
 
     /** Builds the routing config for the supplied targets, then delegates to the lifecycle entrypoint. */
     fun start(
@@ -131,15 +160,16 @@ internal class SingboxPolicyTunRunner(
         bypassLan: Boolean = false,
         consentHandover: Boolean = false,
         ipv6Enabled: Boolean = true,
+        handoverIdentity: LinuxRouteHandoverIdentity? = null,
     ): State = lock.withLock {
         check(!closed) { "The sing-box policy TUN runner is closed." }
         when (val state = currentState) {
             State.Starting, State.Active, State.Stopping -> return@withLock state
-            is State.Failed -> if (hasOwnedResources()) return@withLock state
+            is State.Failed -> if (hasOwnedResources) return@withLock state
             State.Stopped -> Unit
         }
         require(targets.isNotEmpty()) { "At least one live desktop engine target is required." }
-        startLocked(configJson, targets, bypassLan, consentHandover, ipv6Enabled)
+        startLocked(configJson, targets, bypassLan, consentHandover, ipv6Enabled, handoverIdentity)
     }
 
     private fun startLocked(
@@ -148,13 +178,16 @@ internal class SingboxPolicyTunRunner(
         bypassLan: Boolean,
         consentHandover: Boolean,
         ipv6Enabled: Boolean,
+        handoverIdentity: LinuxRouteHandoverIdentity?,
     ): State {
         effectiveIpv6Enabled = null
         classifierFailure = false
         this.targets = targets.toList()
         val config = try {
             val active = targets.first()
-            SingboxPolicyTunConfig.parse(configJson, active, targets, bypassLan, ipv6Enabled)
+            SingboxPolicyTunConfig.parse(
+                configJson, active, targets, bypassLan, ipv6Enabled, allowWindowsDirect = allowWindowsDirectSmoke,
+            )
         } catch (failure: IllegalArgumentException) {
             currentState = State.Failed(
                 failure.message ?: "Invalid sing-box policy TUN configuration.",
@@ -164,65 +197,46 @@ internal class SingboxPolicyTunRunner(
             return currentState
         }
         currentState = State.Starting
+        var preparingDirect = true
         return try {
             checkStartupInterrupted()
+            windowsPolicyHev?.prepareDirect(config, process)
+            preparingDirect = false
             deviceLease = deviceFactory.create(config)
-            checkStartupInterrupted()
-            val deferredTargets = this.targets.filter(PolicyTunTarget::startsAfterProtectedRoutes)
-            if (deferredTargets.isEmpty()) {
-                if (config.bridgeRouteTables.isNotEmpty()) {
-                    if (!interfaceProbe.isConfigured(config.interfaceName)) {
-                        return failStartup("The helper-owned policy TUN interface did not become ready.")
-                    }
-                    routeLease = routeFactory.activate(config, consentHandover)
-                }
-                checkStartupInterrupted()
-                val processState = process.start(
-                    config.sourceJson,
-                    privateDataDirectory,
-                    readinessProbe = { interfaceProbe.isReady(config.interfaceName) },
-                    readinessTimeoutMillis = startupTimeoutMillis,
-                )
-                if (processState !is PolicyTunProcess.State.Running) {
-                    val reason = (processState as? PolicyTunProcess.State.Failed)?.failure
-                        ?: "sing-box did not start."
-                    return failStartup(reason, (processState as? PolicyTunProcess.State.Failed)?.cause)
-                }
-                if (!awaitInterface(config.interfaceName)) {
-                    return failStartup("The owned sing-box TUN interface did not become ready.")
-                }
-                if (process.state() !is PolicyTunProcess.State.Running || this.targets.any(PolicyTunTarget::isExited)) {
-                    return failStartup("sing-box or an engine target exited before protected routes were installed.")
-                }
-                checkStartupInterrupted()
-                if (routeLease == null) routeLease = routeFactory.activate(config, consentHandover)
-            } else {
-                if (!interfaceProbe.isConfigured(config.interfaceName)) {
-                    return failStartup("The helper-owned policy TUN interface did not become ready.")
-                }
-                routeLease = routeFactory.activate(config, consentHandover)
-                val bypassRoutes = (routeLease as? ResolvedPolicyTunRouteLease)?.bypassRoutes
-                    ?: error("Protected routes did not provide their resolved upstream addresses.")
-                deferredTargets.forEach { it.startAfterProtectedRoutes(bypassRoutes) }
-                checkStartupInterrupted()
-                if (this.targets.any(PolicyTunTarget::isExited)) {
-                    return failStartup("An engine target exited before sing-box started.")
-                }
-                val processState = process.start(
-                    config.sourceJson,
-                    privateDataDirectory,
-                    readinessProbe = { interfaceProbe.isReady(config.interfaceName) },
-                    readinessTimeoutMillis = startupTimeoutMillis,
-                )
-                if (processState !is PolicyTunProcess.State.Running) {
-                    val reason = (processState as? PolicyTunProcess.State.Failed)?.failure
-                        ?: "sing-box did not start."
-                    return failStartup(reason, (processState as? PolicyTunProcess.State.Failed)?.cause)
-                }
-                if (!awaitInterface(config.interfaceName)) {
-                    return failStartup("The owned sing-box TUN interface did not become ready.")
-                }
+            val processConfig = windowsPolicyHev?.singboxConfig(config) ?: config.sourceJson
+            val leaseSlot = PolicyTunRouteLeaseSlot(routeLease)
+            val startup = PolicyTunStartup(
+                config = config,
+                processConfig = processConfig,
+                privateDataDirectory = privateDataDirectory,
+                process = process,
+                targets = this.targets,
+                routeLease = leaseSlot,
+                routeFactory = PolicyTunRouteLeaseFactory { plan, consent ->
+                    routeFactory.activate(plan, consent, handoverIdentity)
+                },
+                interfaceProbe = interfaceProbe,
+                windowsPolicyHev = windowsPolicyHev,
+                startupTimeoutMillis = startupTimeoutMillis,
+                awaitInterface = ::awaitInterface,
+                awaitWindowsPolicyHev = { bridge, pid ->
+                    awaitWindowsPolicyHev(
+                        bridge,
+                        pid,
+                        startupTimeoutMillis,
+                        pollIntervalMillis,
+                        ::checkStartupInterrupted,
+                    )
+                },
+                checkInterrupted = ::checkStartupInterrupted,
+                consentHandover = consentHandover,
+            )
+            val startupFailure = try {
+                startup.start()
+            } finally {
+                routeLease = leaseSlot.lease
             }
+            if (startupFailure != null) return failStartup(startupFailure, startup.failureCause)
             checkStartupInterrupted()
             val current = process.state()
             if (current !is PolicyTunProcess.State.Running || this.targets.any(PolicyTunTarget::isExited)) {
@@ -233,8 +247,16 @@ internal class SingboxPolicyTunRunner(
             }
             observeExit()
             currentState
+        } catch (rejected: UrnetworkPolicyStartRejected) {
+            // The SDK never published this target. Roll back in the same order as an
+            // unsuccessful classifier start, retaining the owner if any step fails.
+            failStartup("URnetwork egress startup failed.", rejected.cause)
         } catch (failure: Exception) {
-            val pendingCleanup = (failure as? RouteConfigurationException)?.pendingCleanup
+            val pendingCleanup = if (preparingDirect) {
+                null
+            } else {
+                (failure as? RouteConfigurationException)?.pendingCleanup
+            }
             if (pendingCleanup != null) routeLease = pendingCleanup
             val routeFailure = routeLease != null
             val message = if (routeFailure) {
@@ -255,6 +277,11 @@ internal class SingboxPolicyTunRunner(
     /** On process failure, leave routes/guard active. Explicit stop removes process → routes → device. */
     fun stop(): State = lock.withLock {
         currentState = State.Stopping
+        try {
+            windowsPolicyHev?.closeDirectTransport()
+        } catch (failure: Exception) {
+            return@withLock failedState("Direct flows could not be stopped; route protection remains active.", failure)
+        }
         val stopped = try {
             process.stop()
         } catch (failure: Exception) {
@@ -274,6 +301,13 @@ internal class SingboxPolicyTunRunner(
             routeLease = null
         } catch (failure: Exception) {
             return@withLock failedState("Protected routes could not be released; retry cleanup.", failure)
+        }
+        try {
+            windowsPolicyHev?.releaseDirect()
+        } catch (failure: Exception) {
+            return@withLock failedState(
+                "The protected classifier runtime could not be released; retry cleanup.", failure,
+            )
         }
         try {
             deviceLease?.close()
@@ -319,6 +353,14 @@ internal class SingboxPolicyTunRunner(
 
     private fun observeExit() {
         val session = ++observedSession
+        (routeLease as? ResolvedPolicyTunRouteLease)?.transportExit?.whenComplete { _, failure ->
+            val reason = if (failure == null) {
+                "Windows HEV exited unexpectedly. Stop the session to release its resources."
+            } else {
+                "Windows HEV broker status was lost. Stop the session to clean up."
+            }
+            markRuntimeFailed(session, reason)
+        }
         process.exitSignal()?.whenComplete { _, _ ->
             markRuntimeFailed(
                 session, "sing-box exited unexpectedly; protected routes remain leased.", classifier = true,
@@ -375,6 +417,12 @@ internal class SingboxPolicyTunRunner(
 
     private fun failStartup(reason: String, cause: Throwable? = null): State {
         val failure = IllegalStateException(reason, cause)
+        try {
+            windowsPolicyHev?.closeDirectTransport()
+        } catch (cleanupFailure: Exception) {
+            addSuppressedFailure(failure, cleanupFailure)
+            return failedState("$reason Direct cleanup is incomplete; retry stop.", failure)
+        }
         val stopped = try {
             process.stop()
         } catch (cleanupFailure: Exception) {
@@ -394,6 +442,12 @@ internal class SingboxPolicyTunRunner(
             return failedState("$reason Protected routes could not be released; retry cleanup.", failure)
         }
         try {
+            windowsPolicyHev?.releaseDirect()
+        } catch (cleanupFailure: Exception) {
+            addSuppressedFailure(failure, cleanupFailure)
+            return failedState("$reason Classifier cleanup is incomplete; retry stop.", failure)
+        }
+        try {
             deviceLease?.close()
             deviceLease = null
         } catch (cleanupFailure: Exception) {
@@ -410,6 +464,12 @@ internal class SingboxPolicyTunRunner(
     }
 
     private fun cleanupBeforeRoute(primaryFailure: Throwable) {
+        try {
+            windowsPolicyHev?.closeDirectTransport()
+        } catch (cleanupFailure: Exception) {
+            addSuppressedFailure(primaryFailure, cleanupFailure)
+            return
+        }
         val stopped = try {
             process.stop()
         } catch (cleanupFailure: Exception) {
@@ -419,6 +479,12 @@ internal class SingboxPolicyTunRunner(
         if (stopped !is PolicyTunProcess.State.Stopped) {
             val reason = (stopped as? PolicyTunProcess.State.Failed)?.failure ?: "sing-box did not stop."
             addSuppressedFailure(primaryFailure, IllegalStateException(reason))
+            return
+        }
+        try {
+            windowsPolicyHev?.releaseDirect()
+        } catch (cleanupFailure: Exception) {
+            addSuppressedFailure(primaryFailure, cleanupFailure)
             return
         }
         try {
@@ -459,24 +525,32 @@ internal class SingboxPolicyTunRunner(
     }
 
     companion object {
-        fun extractBundled(): SingboxPolicyTunRunner = extractWithStartupGuard(null)
+        fun extractBundled(): SingboxPolicyTunRunner = extractWithStartupGuard(null, directSmoke = false)
+
+        internal fun extractWindowsDirectSmoke(): SingboxPolicyTunRunner =
+            extractWithStartupGuard(null, directSmoke = true)
 
         internal fun extractGuardedBundled(guard: LinuxStartupGuardLease): SingboxPolicyTunRunner =
-            extractWithStartupGuard(guard)
+            extractWithStartupGuard(guard, directSmoke = false)
 
-        private fun extractWithStartupGuard(startupGuard: LinuxStartupGuardLease?): SingboxPolicyTunRunner =
+        private fun extractWithStartupGuard(
+            startupGuard: LinuxStartupGuardLease?,
+            directSmoke: Boolean,
+        ): SingboxPolicyTunRunner =
             extractBundled(
                 runtimeExtractor = BundledSingboxRuntime::extract,
                 operatingSystem = System.getProperty("os.name").orEmpty(),
-                copyWintun = { path -> copyWintunRuntime(path) },
                 processFactory = { linux, runtime ->
                     if (linux) {
                         LinuxHelperPolicyTunProcess()
+                    } else if (directSmoke) {
+                        WindowsSelectablePolicyProcess(runtime.executable)
                     } else {
                         BundledPolicyTunProcess(DesktopSingboxProcess(runtime.executable))
                     }
                 },
                 startupGuard = startupGuard,
+                directSmoke = directSmoke,
             )
 
         internal fun resolveStartupGuardedUpstreams(hosts: List<String>, ipv6Enabled: Boolean): List<String> {
@@ -496,6 +570,7 @@ internal class SingboxPolicyTunRunner(
             hosts: List<String>,
             linux: Boolean,
             consentHandover: Boolean,
+            handoverIdentity: LinuxRouteHandoverIdentity? = null,
         ): RoutePlan {
             hosts.forEach { route ->
                 val address = RouteInputs.network(route).address
@@ -513,7 +588,7 @@ internal class SingboxPolicyTunRunner(
                     "An upstream bypass route conflicts with the policy TUN FakeIP range."
                 }
             }
-            require(!linux || "${config.dnsServerAddress}/32" !in hosts) {
+            require("${config.dnsServerAddress}/32" !in hosts) {
                 "The policy DNS server conflicts with an upstream bypass route."
             }
             return RoutePlan(
@@ -536,13 +611,14 @@ internal class SingboxPolicyTunRunner(
                     }
                 },
                 bypassRoutes = hosts,
-                dnsServers = if (linux) listOf(config.dnsServerAddress) else emptyList(),
+                dnsServers = listOf(config.dnsServerAddress),
                 bypassLan = config.bypassLan,
-                externalTunnel = linux,
+                externalTunnel = true,
                 permittedEgressInterfaces = config.permittedEgressInterfaces,
                 bridgeRouteTables = if (linux) config.bridgeRouteTables else emptyList(),
                 warpTelegramRoutes = if (linux) emptyList() else config.warpTelegramRoutes,
                 consentHandover = consentHandover,
+                handoverIdentity = handoverIdentity,
             )
         }
 
@@ -550,16 +626,15 @@ internal class SingboxPolicyTunRunner(
         internal fun extractBundled(
             runtimeExtractor: () -> BundledSingboxRuntime,
             operatingSystem: String,
-            copyWintun: (Path) -> Unit,
             processFactory: (linux: Boolean, runtime: BundledSingboxRuntime) -> PolicyTunProcess,
-        ): SingboxPolicyTunRunner = extractBundled(runtimeExtractor, operatingSystem, copyWintun, processFactory, null)
+        ): SingboxPolicyTunRunner = extractBundled(runtimeExtractor, operatingSystem, processFactory, null, false)
 
         private fun extractBundled(
             runtimeExtractor: () -> BundledSingboxRuntime,
             operatingSystem: String,
-            copyWintun: (Path) -> Unit,
             processFactory: (linux: Boolean, runtime: BundledSingboxRuntime) -> PolicyTunProcess,
             startupGuard: LinuxStartupGuardLease?,
+            directSmoke: Boolean,
         ): SingboxPolicyTunRunner {
             require(startupGuard == null || operatingSystem.startsWith("Linux", ignoreCase = true))
             val runtime = runtimeExtractor()
@@ -568,6 +643,7 @@ internal class SingboxPolicyTunRunner(
                 val linux = os.startsWith("Linux", ignoreCase = true)
                 val windows = os.startsWith("Windows", ignoreCase = true)
                 require(linux || windows) { "Policy TUN is supported on Windows and Linux only." }
+                require(!directSmoke || windows) { "Windows Direct smoke requires Windows." }
                 val deviceFactory = if (linux) {
                     PolicyTunDeviceLeaseFactory { config ->
                         LinuxRouteConfigurator().createSingboxPolicyTunLease(
@@ -579,26 +655,32 @@ internal class SingboxPolicyTunRunner(
                         )
                     }
                 } else {
-                    val wintunPath = runtime.runtimeDirectory.resolve("wintun.dll")
-                    copyWintun(wintunPath)
-                    PolicyTunDeviceLeaseFactory { config ->
-                        val options = TunnelOptions(
-                            name = config.interfaceName,
-                            mtu = config.mtu,
-                            addresses = config.addresses,
-                        )
-                        openWindowsDevice(wintunPath, options)
-                    }
+                    PolicyTunDeviceLeaseFactory { AutoCloseable {} }
                 }
-                val routeFactory = PolicyTunRouteLeaseFactory { config, consentHandover ->
-                    activatePolicyRoute(config, consentHandover, linux, startupGuard)
+                val windowsPolicyHev = if (windows) WindowsPolicyHevBridge() else null
+                val policyProcess = processFactory(linux, runtime)
+                val routeFactory = object : PolicyTunRouteLeaseFactory {
+                    override fun activate(config: SingboxPolicyTunConfig, consentHandover: Boolean): AutoCloseable =
+                        activatePolicyRoute(
+                            config, consentHandover, linux, startupGuard, windowsPolicyHev, policyProcess, null,
+                        )
+
+                    override fun activate(
+                        config: SingboxPolicyTunConfig,
+                        consentHandover: Boolean,
+                        identity: LinuxRouteHandoverIdentity?,
+                    ): AutoCloseable = activatePolicyRoute(
+                        config, consentHandover, linux, startupGuard, windowsPolicyHev, policyProcess, identity,
+                    )
                 }
                 return SingboxPolicyTunRunner(
-                    process = processFactory(linux, runtime),
+                    process = policyProcess,
                     deviceFactory = deviceFactory,
                     routeFactory = routeFactory,
                     privateDataDirectory = runtime.runtimeDirectory,
                     runtimeOwner = runtime,
+                    windowsPolicyHev = windowsPolicyHev,
+                    allowWindowsDirectSmoke = directSmoke,
                 )
             } catch (failure: Throwable) {
                 runCatching { runtime.close() }.onFailure { addSuppressedFailure(failure, it) }
@@ -611,6 +693,9 @@ internal class SingboxPolicyTunRunner(
             consentHandover: Boolean,
             linux: Boolean,
             startupGuard: LinuxStartupGuardLease?,
+            windowsPolicyHev: WindowsPolicyTunBridge?,
+            process: PolicyTunProcess,
+            handoverIdentity: LinuxRouteHandoverIdentity?,
         ): ResolvedPolicyTunRouteLease {
             val hosts = when {
                 linux &&
@@ -619,40 +704,14 @@ internal class SingboxPolicyTunRunner(
                 startupGuard != null -> resolveStartupGuardedUpstreams(config.upstreamHosts, config.upstreamIpv6Enabled)
                 else -> UpstreamBypassResolver().resolve(config.upstreamHosts, config.upstreamIpv6Enabled)
             }
-            val plan = policyRoutePlan(config, hosts, linux, consentHandover)
+            val plan = policyRoutePlan(config, hosts, linux, consentHandover, handoverIdentity)
             val lease = when {
                 startupGuard != null -> LinuxRouteConfigurator().activateGuarded(plan, startupGuard)
                 linux -> LinuxRouteConfigurator().activate(plan)
+                windowsPolicyHev != null -> return windowsPolicyHev.activate(config, plan, process.exitSignal())
                 else -> WindowsRouteConfigurator().activate(plan)
             }
             return ResolvedPolicyTunRouteLease(lease, hosts)
-        }
-
-        internal fun openWindowsDevice(
-            wintunPath: Path,
-            options: TunnelOptions,
-            configurator: WindowsUrnetworkInterfaceConfigurator = WindowsUrnetworkInterfaceConfigurator(),
-            openAdapter: (Path, String, String) -> AutoCloseable = WintunAdapterLease.Companion::openOrCreate,
-        ): AutoCloseable {
-            val adapter = openAdapter(wintunPath, options.name, WINTUN_TUNNEL_TYPE)
-            val deviceLease = RetryableWindowsDeviceLease(adapter) { configurator.cleanup(options) }
-            try {
-                configurator.requireExpectedWintunAdapter(options, WINTUN_TUNNEL_TYPE)
-                configurator.configure(options)
-            } catch (failure: Throwable) {
-                try {
-                    deviceLease.close()
-                } catch (cleanupFailure: Throwable) {
-                    failure.addSuppressed(cleanupFailure)
-                    throw RouteConfigurationException(
-                        "Windows TUN setup failed and interface cleanup remains pending.",
-                        failure,
-                        pendingCleanup = deviceLease,
-                    )
-                }
-                throw failure
-            }
-            return deviceLease
         }
 
         internal fun copyWintunRuntime(
@@ -694,26 +753,10 @@ internal class SingboxPolicyTunRunner(
             }
         }
 
-        private const val WINTUN_TUNNEL_TYPE = "sing-tun"
         private const val WINTUN_VERSION = "0.14.1"
         private const val WINTUN_ARCHIVE_SHA256 = "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51"
         private const val MAX_WINTUN_BYTES = 16 * 1024 * 1024
         private const val MAX_MANIFEST_BYTES = 32 * 1024
-    }
-}
-
-internal class RetryableWindowsDeviceLease(
-    private val adapter: AutoCloseable,
-    private val cleanup: () -> Unit,
-) : AutoCloseable {
-    private val closed = AtomicBoolean(false)
-
-    @Synchronized
-    override fun close() {
-        if (closed.get()) return
-        cleanup()
-        adapter.close()
-        closed.set(true)
     }
 }
 
@@ -821,11 +864,19 @@ internal fun interface PolicyTunDeviceLeaseFactory {
 
 internal fun interface PolicyTunRouteLeaseFactory {
     fun activate(config: SingboxPolicyTunConfig, consentHandover: Boolean): AutoCloseable
+
+    fun activate(
+        config: SingboxPolicyTunConfig,
+        consentHandover: Boolean,
+        identity: LinuxRouteHandoverIdentity?,
+    ): AutoCloseable = activate(config, consentHandover)
 }
 
 internal class ResolvedPolicyTunRouteLease(
     private val lease: AutoCloseable,
     val bypassRoutes: List<String>,
+    val transportExit: CompletionStage<Int>? = null,
+    val verifyServiceLease: (() -> String)? = null,
 ) : AutoCloseable {
     override fun close() = lease.close()
 }
@@ -885,6 +936,7 @@ internal interface PolicyTunTarget : DesktopPolicyTunOutboundTarget, AutoCloseab
     fun exitSignal(): CompletionStage<*>?
     fun isExited(): Boolean
     fun revisionReader(): (() -> String?)? = null
+    fun realityFailureReader(): (() -> Boolean)? = null
 }
 
 internal data class PolicyTunTargetFactory(
@@ -919,6 +971,8 @@ internal class PolicyTunTargetProxy private constructor(
     override fun isExited(): Boolean = !session.isAlive()
 
     override fun revisionReader(): (() -> String?)? = session.readRevision
+
+    override fun realityFailureReader(): (() -> Boolean)? = session.realityVerificationFailed
 
     @Synchronized
     override fun close() {
@@ -1055,6 +1109,8 @@ internal class PolicyTunTargetProxy private constructor(
     }
 }
 
+private class UrnetworkPolicyStartRejected(cause: Exception) : IOException("URnetwork startup rejected", cause)
+
 /** Wrapper for already-started WARP/FPTN/URnetwork targets whose interfaces are pinned by bridge. */
 internal class PolicyTunTargetBridge(
     private val outboundTarget: DesktopPolicyTunBridgeTarget,
@@ -1156,7 +1212,13 @@ internal class PolicyTunTargetBridge(
                 )
             },
             exit = target.exitSignal(),
-            startAfterRoutes = { bypassRoutes -> target.start(bypassRoutes) },
+            startAfterRoutes = { bypassRoutes ->
+                try {
+                    target.start(bypassRoutes, policyOwnsCleanup = true)
+                } catch (failure: Exception) {
+                    throw UrnetworkPolicyStartRejected(failure)
+                }
+            },
         )
     }
 }

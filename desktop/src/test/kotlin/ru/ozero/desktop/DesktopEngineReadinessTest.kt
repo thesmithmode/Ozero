@@ -10,7 +10,7 @@ class DesktopEngineReadinessTest {
         val readiness = DesktopEngineReadiness(byeDpiUnavailableReason = "  ")
         val fallback = "Нет доступного протокола: включите или настройте хотя бы один движок " +
             "в настройках."
-        val masque = "Добавьте профиль WARP 2 (MASQUE) в настройках движка."
+        val masque = "Добавьте профиль WARP (MASQUE): Настройки → WARP → транспорт MASQUE."
         val fptn = "Импортируйте токен FPTN и выберите сервер в настройках движка."
         assertEquals(fallback, readiness.unavailableReason(listOf("WARP", "BYEDPI", "unknown"), " "))
         assertEquals(masque, readiness.unavailableReason(listOf("BYEDPI", "MASQUE", "FPTN"), ""))
@@ -66,7 +66,7 @@ class DesktopEngineReadinessTest {
 
         DesktopEngineOption.entries.forEach { engine ->
             assertEquals(
-                engine !in setOf(DesktopEngineOption.GFVPN, DesktopEngineOption.TGWSS),
+                engine != DesktopEngineOption.GFVPN,
                 readiness.isAvailable(engine.name),
                 engine.name,
             )
@@ -96,14 +96,14 @@ class DesktopEngineReadinessTest {
         listOf(DesktopEngineOption.WARP, DesktopEngineOption.BYEDPI, DesktopEngineOption.URNETWORK)
             .forEach { assertEquals(true, platformSupported.isSupported(it.name), it.name) }
         assertEquals(false, platformSupported.isSupported(DesktopEngineOption.GFVPN.name))
-        assertEquals(false, platformSupported.isSupported(DesktopEngineOption.TGWSS.name))
+        assertEquals(false, platformSupported.isSupported("TGWSS"))
     }
 
     @Test
     fun `setup guidance is only shown for supported engines missing configuration`() {
         val expected = mapOf(
             DesktopEngineOption.SINGBOX.name to "Импортируйте или выберите профиль Sing-box в его настройках.",
-            DesktopEngineOption.MASQUE.name to "Добавьте профиль WARP 2 (MASQUE) в настройках движка.",
+            DesktopEngineOption.MASQUE.name to "Добавьте профиль WARP (MASQUE): Настройки → WARP → транспорт MASQUE.",
             DesktopEngineOption.FPTN.name to "Импортируйте токен FPTN и выберите сервер в настройках движка.",
         )
         val unconfigured = DesktopEngineReadiness()
@@ -116,7 +116,7 @@ class DesktopEngineReadinessTest {
         assertEquals(null, configured.setupMessage(DesktopEngineOption.SINGBOX.name))
         assertEquals(null, configured.setupMessage(DesktopEngineOption.WARP.name))
         assertEquals(null, configured.setupMessage(DesktopEngineOption.GFVPN.name))
-        assertEquals(null, configured.setupMessage(DesktopEngineOption.TGWSS.name))
+        assertEquals(null, configured.setupMessage("TGWSS"))
     }
 
     @Test

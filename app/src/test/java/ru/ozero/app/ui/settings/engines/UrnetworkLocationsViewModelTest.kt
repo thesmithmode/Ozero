@@ -396,7 +396,8 @@ class UrnetworkLocationsViewModelTest {
         )
         val settingsCardBody = source
             .substringAfter("private fun SettingsCard(")
-            .substringBefore("private fun SectionDivider(")
+            .substringBefore("private fun ProvideSection(")
+        kotlin.test.assertTrue(settingsCardBody.contains("ProvideSection("))
         kotlin.test.assertFalse(
             settingsCardBody.contains("if (showProvide)"),
             "SettingsCard не должен содержать if(showProvide) — ProvideSection показывается всегда",

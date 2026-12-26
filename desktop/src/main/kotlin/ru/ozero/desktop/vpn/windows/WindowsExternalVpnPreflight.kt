@@ -28,12 +28,22 @@ internal object WindowsExternalVpnPreflight {
             if (${'$'}v4) {
                 if (${'$'}length -ge 8 -and ${'$'}bytes[0] -eq 127) { return ${'$'}false }
                 if (${'$'}length -ge 16 -and ${'$'}bytes[0] -eq 169 -and ${'$'}bytes[1] -eq 254) { return ${'$'}false }
+                # Tailscale assigns 100.64.0.0/10 to tailnet nodes; it is not an exit route.
+                if (${'$'}length -ge 10 -and ${'$'}bytes[0] -eq 100 -and (${'$'}bytes[1] -band 192) -eq 64) {
+                    return ${'$'}false
+                }
                 if (${'$'}length -ge 4 -and ${'$'}bytes[0] -ge 224 -and ${'$'}bytes[0] -le 239) { return ${'$'}false }
             } else {
                 if (${'$'}length -ge 10 -and ${'$'}bytes[0] -eq 254 -and (${'$'}bytes[1] -band 192) -eq 128) {
                     return ${'$'}false
                 }
                 if (${'$'}length -ge 8 -and ${'$'}bytes[0] -eq 255) { return ${'$'}false }
+                # Tailscale's fixed ULA is a local tailnet prefix, not an Internet route.
+                if (${'$'}length -ge 48 -and ${'$'}bytes[0] -eq 253 -and ${'$'}bytes[1] -eq 122 -and
+                    ${'$'}bytes[2] -eq 17 -and ${'$'}bytes[3] -eq 92 -and
+                    ${'$'}bytes[4] -eq 161 -and ${'$'}bytes[5] -eq 224) {
+                    return ${'$'}false
+                }
                 if (${'$'}length -eq 128 -and ${'$'}address.Equals([Net.IPAddress]::IPv6Loopback)) {
                     return ${'$'}false
                 }
@@ -50,65 +60,13 @@ internal object WindowsExternalVpnPreflight {
                 ${'$'}_.InterfaceDescription -match
                     'WireGuard|Wintun|TAP-Windows|OpenVPN|Tailscale|Mullvad|Amnezia|Karing|Cloudflare|\bWARP\b')
         })
-        ${'$'}ras = @()
-        if (@(${'$'}adapters | Where-Object InterfaceType -eq 23).Count -gt 0) {
-            if (-not (Get-Command Get-VpnConnection -Module VpnClient -ErrorAction SilentlyContinue)) {
-                throw 'Windows VPN profile inspection is unavailable'
-            }
-            ${'$'}profiles = @(Get-VpnConnection -ErrorAction Stop) +
-                @(Get-VpnConnection -AllUserConnection -ErrorAction Stop)
-            ${'$'}ras = @(${'$'}profiles | Where-Object {
-                ${'$'}_.ConnectionStatus -eq 'Connected' -and -not ${'$'}_.SplitTunneling
-            })
-        }
         ${'$'}allRoutes = @(Get-NetRoute -PolicyStore ActiveStore -ErrorAction Stop)
-        ${'$'}nativeNames = @()
-        if (${'$'}ras.Count -gt 0) {
-            ${'$'}interfaces = @(Get-NetIPInterface -PolicyStore ActiveStore -ErrorAction Stop)
-            ${'$'}native = @()
-            foreach (${'$'}family in @('IPv4', 'IPv6')) {
-                ${'$'}number = if (${'$'}family -eq 'IPv4') { '2' } else { '23' }
-                ${'$'}prefix = if (${'$'}family -eq 'IPv4') { '0.0.0.0/0' } else { '::/0' }
-                ${'$'}ranked = @(foreach (${'$'}route in ${'$'}allRoutes) {
-                    if ([string]${'$'}route.AddressFamily -notin @(${'$'}family, ${'$'}number) -or
-                        ${'$'}route.DestinationPrefix -ne ${'$'}prefix) { continue }
-                    ${'$'}ip = @(${'$'}interfaces | Where-Object {
-                        ${'$'}_.InterfaceIndex -eq ${'$'}route.InterfaceIndex -and
-                            [string]${'$'}_.AddressFamily -in @(${'$'}family, ${'$'}number)
-                    })
-                    if (${'$'}ip.Count -eq 1) {
-                        [pscustomobject]@{
-                            Index = ${'$'}route.InterfaceIndex
-                            Metric = [long]${'$'}route.RouteMetric + [long]${'$'}ip[0].InterfaceMetric
-                        }
-                    }
-                })
-                ${'$'}ranked = @(${'$'}ranked | Sort-Object Metric)
-                if (${'$'}ranked.Count -eq 0) { continue }
-                ${'$'}best = @(${'$'}ranked | Where-Object Metric -eq ${'$'}ranked[0].Metric |
-                    Select-Object -ExpandProperty Index -Unique)
-                if (${'$'}best.Count -ne 1) { continue }
-                ${'$'}selected = @(${'$'}interfaces | Where-Object {
-                    ${'$'}_.InterfaceIndex -eq ${'$'}best[0] -and
-                        [string]${'$'}_.AddressFamily -in @(${'$'}family, ${'$'}number)
-                })
-                if (${'$'}selected.Count -ne 1) { continue }
-                ${'$'}matches = @(${'$'}ras | Where-Object Name -eq ${'$'}selected[0].InterfaceAlias)
-                if (${'$'}matches.Count -eq 1) { ${'$'}native += ${'$'}matches[0] }
-            }
-            ${'$'}unique = @(${'$'}native | Sort-Object Guid -Unique)
-            if (${'$'}unique.Count -eq 1 -and
-                @(${'$'}profiles | Where-Object Name -eq ${'$'}unique[0].Name).Count -eq 1) {
-                ${'$'}nativeNames = @(${'$'}unique[0].Name)
-            }
-        }
         ${'$'}candidates = @{}
         foreach (${'$'}adapter in ${'$'}adapters) {
             ${'$'}index = [int]${'$'}adapter.ifIndex
             if (${'$'}index -le 0 -or ${'$'}candidates.ContainsKey(${'$'}index)) { throw 'Ambiguous adapter snapshot' }
-            # Native RAS is handled by the existing profile-verified handover path.
-            ${'$'}isRas = ${'$'}adapter.InterfaceType -eq 23 -and ${'$'}adapter.Name -in ${'$'}nativeNames
-            if (!${'$'}isRas) { ${'$'}candidates[${'$'}index] = ${'$'}adapter }
+            # RAS owners stay visible for manual handling; this probe does not grant disconnect consent.
+            ${'$'}candidates[${'$'}index] = ${'$'}adapter
         }
         ${'$'}rows = @{}
         ${'$'}allRoutes | ForEach-Object {
@@ -159,12 +117,27 @@ internal object WindowsExternalVpnPreflight {
 
     private fun isRoutedPrefix(literal: String, bits: Int, family: Int): Boolean {
         val address = InetAddress.getByName(literal)
+        if (isTailscaleIpv4Prefix(address.address, bits, family)) return false
+        if (isTailscaleIpv6Prefix(address.address, bits, family)) return false
         if (address.isLoopbackAddress && bits >= (if (family == 4) 8 else 128)) return false
         if (address.isLinkLocalAddress && bits >= (if (family == 4) 16 else 10)) return false
         if (address.isMulticastAddress && bits >= (if (family == 4) 4 else 8)) return false
         if (address.isAnyLocalAddress && bits == (if (family == 4) 32 else 128)) return false
         return true
     }
+
+    private fun isTailscaleIpv4Prefix(bytes: ByteArray, bits: Int, family: Int): Boolean =
+        family == 4 &&
+            bytes.size == 4 &&
+            bits >= 10 &&
+            (bytes[0].toInt() and 0xFF) == 100 &&
+            (bytes[1].toInt() and 0xFF) in 64..127
+
+    private fun isTailscaleIpv6Prefix(bytes: ByteArray, bits: Int, family: Int): Boolean =
+        family == 6 &&
+            bytes.size == 16 &&
+            bits >= 48 &&
+            bytes.take(6).map { it.toInt() and 0xFF } == listOf(0xFD, 0x7A, 0x11, 0x5C, 0xA1, 0xE0)
 
     private fun String.checkedLabel(): String {
         require(isNotBlank() && length <= MAX_LABEL && none { it.isISOControl() }) { "Invalid adapter identity" }

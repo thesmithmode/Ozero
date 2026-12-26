@@ -12,6 +12,7 @@ import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.routing.LinuxRouteHandoverIdentity
 
 internal val LINUX_NATIVE_POLICY_ENGINES = setOf("warp", "fptn", "urnetwork")
 
@@ -39,6 +40,7 @@ internal fun DesktopAppState.startLinuxNativePolicy(
     consentHandover: Boolean,
     warpSlot: DesktopWarpProfileSlot?,
     cancellation: DesktopEngineSwitch.Cancellation?,
+    handoverIdentity: LinuxRouteHandoverIdentity? = null,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val active = engineId.lowercase()
     val ipv6 = userPreferences.ipv6Enabled
@@ -46,6 +48,8 @@ internal fun DesktopAppState.startLinuxNativePolicy(
         configuredProxyTargetFactories(
             requiredPolicyEngineIds(active), emptySet(), ipv6, consentHandover,
             warpSlot = if (active == "warp") warpSlot else selectedWarpProfile,
+            handoverIdentity = handoverIdentity,
+            cancellation = cancellation,
         ).sortedBy { if (it.engineId == active) 0 else 1 }
     } catch (failure: Exception) {
         return failedBeforeStart(failure.message ?: "Не удалось подготовить правила маршрутизации.")
@@ -57,8 +61,10 @@ internal fun DesktopAppState.startLinuxNativePolicy(
             targetFactories = factories,
             activeEngineId = active,
             consentHandover = consentHandover,
+            handoverIdentity = handoverIdentity,
             ipv6Enabled = ipv6,
             dnsServerAddress = policyDnsServerAddress,
+            onCancelledCleanup = { cancellation?.confirmCancelledStartupCleanup() },
         )
     }
 }
@@ -69,11 +75,12 @@ internal fun DesktopAppState.configuredLinuxNativeFactories(
     consentHandover: Boolean,
     warpSlot: DesktopWarpProfileSlot?,
     policyGroupId: String? = null,
+    handoverIdentity: LinuxRouteHandoverIdentity? = null,
 ): List<PolicyTunTargetFactory> = buildList {
     if (required.none { it in LINUX_NATIVE_POLICY_ENGINES }) return@buildList
     val group = policyGroupId ?: java.util.UUID.randomUUID().toString()
     if ("warp" in required) {
-        add(warpPolicyFactory(checkNotNull(warpSlot), group, ipv6, consentHandover))
+        add(warpPolicyFactory(checkNotNull(warpSlot), group, ipv6, consentHandover, handoverIdentity))
     }
     if ("fptn" in required) {
         add(fptnPolicyFactory(group))
@@ -88,11 +95,14 @@ private fun DesktopAppState.warpPolicyFactory(
     group: String,
     ipv6: Boolean,
     consentHandover: Boolean,
+    handoverIdentity: LinuxRouteHandoverIdentity?,
 ): PolicyTunTargetFactory {
     val owner = NativeAttemptOwner(warpConnection::closeEgressSession)
     return PolicyTunTargetFactory("warp", owner) {
         val result = awaitNativeStart(
-            warpConnection.connectEgressOnly(slot.profile, slot.name, consentHandover, ipv6, group),
+            warpConnection.connectEgressOnly(
+                slot.profile, slot.name, consentHandover, ipv6, group, handoverIdentity,
+            ),
             warpConnection::cancelConnect,
         ) { outcome ->
             if (outcome == DesktopWarpConnection.StartupAttemptResult.Active ||

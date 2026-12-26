@@ -22,6 +22,7 @@ internal interface UrnetworkNativeApi : Library {
     fun urnet_free_string(value: Pointer?)
     fun urnet_set_log_dir(path: String, error: PointerByReference): Byte
     fun urnet_new_network_space_manager(storagePath: String): Long
+    fun urnet_ozero_new_pinned_network_space_manager(storagePath: String, pinsJson: String): Long
     fun urnet_network_space_manager_update_network_space_values(
         manager: Long,
         keyJson: String,
@@ -29,6 +30,7 @@ internal interface UrnetworkNativeApi : Library {
     ): Long
     fun urnet_network_space_manager_set_active_network_space(manager: Long, space: Long)
     fun urnet_network_space_manager_close(manager: Long)
+    fun urnet_ozero_set_control_pins(space: Long, pinsJson: String): Byte
     fun urnet_network_space_get_api(space: Long): Long
     fun urnet_network_space_close(space: Long)
     fun urnet_new_id(): Pointer?
@@ -36,7 +38,7 @@ internal interface UrnetworkNativeApi : Library {
     fun urnet_api_auth_login(api: Long, argsJson: String, callback: AuthCallback, userData: Pointer?)
     fun urnet_api_network_create(api: Long, argsJson: String, callback: AuthCallback, userData: Pointer?)
     fun urnet_api_set_by_jwt(api: Long, byJwt: String)
-    fun urnet_api_auth_network_client_sync(api: Long, argsJson: String, error: PointerByReference): Pointer?
+    fun urnet_api_auth_network_client(api: Long, argsJson: String, callback: AuthCallback, userData: Pointer?)
     fun urnet_new_device_local_with_defaults(
         space: Long,
         clientJwt: String,
@@ -69,6 +71,7 @@ internal interface UrnetworkNativeApi : Library {
     fun urnet_subscription_balance_view_controller_close(controller: Long)
     fun urnet_connect_view_controller_get_connected(controller: Long): Byte
     fun urnet_connect_view_controller_get_connection_status(controller: Long): Pointer?
+    fun urnet_ozero_provider_ready(controller: Long, expectedJson: String): Byte
     fun urnet_connect_view_controller_disconnect(controller: Long)
     fun urnet_connect_view_controller_close(controller: Long)
     fun urnet_device_local_add_receive_packet_batch(
@@ -123,6 +126,11 @@ internal object UrnetworkNativeLibrary {
             libraryPath.toFile().deleteOnExit()
             val api = bind(libraryPath)
             check(api.urnet_abi_version() == ABI_VERSION) { "URnetwork SDK ABI is incompatible" }
+            if (target.fileName == "libURnetworkSdk.so") {
+                val compatible = runCatching { api.urnet_ozero_provider_ready(0L, "{}") == 0.toByte() }
+                    .getOrDefault(false)
+                check(compatible) { "URnetwork SDK provider readiness ABI is incompatible" }
+            }
             Files.createDirectories(java.nio.file.Path.of(storagePath))
             setPrivateDirectoryPermissions(java.nio.file.Path.of(storagePath))
             val logError = PointerByReference()

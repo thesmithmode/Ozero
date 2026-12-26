@@ -59,7 +59,7 @@ class OzeroVpnServiceIpv6Test {
     @Test
     fun `run читает ipv6Enabled из settingsRepository перед buildTunBuilder`() {
         val body = coordinatorSource
-            .substringAfter("suspend fun run()")
+            .substringAfter("suspend fun run(explicit: Boolean = false)")
             .substringBefore("suspend fun engineNeedsCustomTun")
         val readIdx = body.indexOf("settingsRepository.settings")
         val builderIdx = body.indexOf("tunBuilderHelper.buildTunBuilder(")

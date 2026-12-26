@@ -15,7 +15,6 @@ object EngineStartupBudget {
         EngineId.OPERA -> ExtendedBudget(75_000L, 25_000L)
         EngineId.MASQUE -> ExtendedBudget(60_000L, 30_000L)
         // Cold registration, proxy startup and the WSS readiness probe have separate budgets.
-        EngineId.TGWSS -> ExtendedBudget(180_000L, 30_000L)
         // Manual verification can consume both SDK startup and post-attachment readiness windows.
         EngineId.GFVPN -> ExtendedBudget(310_000L, 230_000L)
         else -> null

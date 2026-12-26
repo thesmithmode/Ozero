@@ -127,6 +127,20 @@ def extract_verified(archive_path, expected_digest, destination, stager=None):
     }, "Stager or lock changed")
     require(manifest["buildInputs"]["sourceFiles"]["urnetworkBootstrapDnsTestSha256"] ==
             sha256(stager / "ozero_bootstrap_dns_test.go"), "Native DNS test changed")
+    for manifest_key, filename in (
+        ("urnetworkControlPinsSdkSha256", "ozero_control_pins.go"),
+        ("urnetworkControlPinsCgoSha256", "ozero_control_pins_cgo.go"),
+        ("urnetworkControlPinsTestSha256", "ozero_control_pins_test.go"),
+    ):
+        require(manifest["buildInputs"]["sourceFiles"][manifest_key] == sha256(stager / filename),
+                "Native control pin input changed")
+    for manifest_key, filename in (
+        ("urnetworkProviderSnapshotSdkSha256", "ozero_provider_ready.go"),
+        ("urnetworkProviderSnapshotCgoSha256", "ozero_provider_ready_cgo.go"),
+        ("urnetworkProviderSnapshotTestSha256", "ozero_provider_ready_test.go"),
+    ):
+        require(manifest["buildInputs"]["sourceFiles"].get(manifest_key) == sha256(stager / filename),
+                "Native provider snapshot input changed")
     binary = root / "libURnetworkSdk.so"
     require(manifest["artifact"] == {"file": binary.name, "sha256": sha256(binary),
                                       "sizeBytes": binary.stat().st_size}, "Native binary mismatch")

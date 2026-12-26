@@ -77,6 +77,7 @@ class DesktopPolicyRuntimeCancellationCleanupMatrixTest {
         val factoryEntered = CountDownLatch(1)
         val finishFactory = CountDownLatch(1)
         val runnerCreations = AtomicInteger()
+        val confirmedCleanup = AtomicInteger()
         val firstTarget = DesktopPolicyRuntimeTestTarget(
             "masque",
             24001,
@@ -114,6 +115,11 @@ class DesktopPolicyRuntimeCancellationCleanupMatrixTest {
                     },
                 ),
                 activeEngineId = "masque",
+                onCancelledCleanup = {
+                    assertEquals(1, firstTarget.closeCount.get())
+                    assertEquals(1, secondTarget.closeCount.get())
+                    confirmedCleanup.incrementAndGet()
+                },
             )
 
             assertTrue(factoryEntered.await(5, TimeUnit.SECONDS))
@@ -122,6 +128,7 @@ class DesktopPolicyRuntimeCancellationCleanupMatrixTest {
 
             val outcome = attempt.get(5, TimeUnit.SECONDS)
             assertEquals(0, runnerCreations.get())
+            assertEquals(if (failingTargetIndex < 0) 1 else 0, confirmedCleanup.get())
             assertEquals(1, firstTarget.closeCount.get())
             assertEquals(1, secondTarget.closeCount.get())
             assertTrue(events.indexOf("target:opera") < events.indexOf("target:masque"))

@@ -10,11 +10,7 @@ import android.os.Looper
 import android.os.PersistableBundle
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,18 +21,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -278,13 +269,9 @@ private fun LogsBody(
             modifier = Modifier.padding(bottom = 6.dp),
         )
 
-        Card(
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 12.dp),
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF04091A)),
-            border = BorderStroke(1.dp, OzeroPalette.GlassEdge),
+        SharedLogPanel(
+            colors = androidLogColors(),
+            modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
         ) {
             if (filtered.isEmpty()) {
                 Box(
@@ -321,7 +308,18 @@ private fun LogsBody(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun androidLogColors(): LogVisualColors = LogVisualColors(
+    selectedBackground = OzeroPalette.StateConnected,
+    selectedText = OzeroPalette.Ink,
+    secondaryText = OzeroPalette.Text2,
+    border = OzeroPalette.GlassEdge,
+    time = OzeroPalette.Text3,
+    component = OzeroPalette.Violet,
+    message = OzeroPalette.Text,
+    panel = Color(0xFF04091A),
+)
+
 @Composable
 private fun FilterChipRow(
     items: List<String>,
@@ -330,141 +328,38 @@ private fun FilterChipRow(
     modifier: Modifier = Modifier,
     wrap: Boolean = false,
 ) {
-    val chips: @Composable () -> Unit = {
-        items.forEach { item ->
-            LogFilterChip(
-                label = item,
-                selected = item == selected,
-                onClick = { onPick(item) },
-                tag = LogsScreenTestTags.filterChip(item),
-            )
-        }
-    }
-    val spacing = Arrangement.spacedBy(6.dp)
-    val container = modifier.fillMaxWidth().padding(horizontal = 12.dp)
-    if (wrap) {
-        FlowRow(
-            modifier = container,
-            horizontalArrangement = spacing,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) { chips() }
-    } else {
-        // Tags are unbounded, so keep their row scrollable to preserve space for log entries.
-        Row(container.horizontalScroll(rememberScrollState()), horizontalArrangement = spacing) {
-            chips()
-        }
-    }
-}
-
-@Composable
-private fun LogFilterChip(label: String, selected: Boolean, onClick: () -> Unit, tag: String) {
-    val bg = if (selected) OzeroPalette.StateConnected else Color.Transparent
-    val textColor = if (selected) OzeroPalette.Ink else OzeroPalette.Text2
-    val shape = RoundedCornerShape(8.dp)
-    val borderMod = if (selected) {
-        Modifier
-    } else {
-        Modifier.border(1.dp, OzeroPalette.GlassEdge, shape)
-    }
-    Box(
-        modifier = Modifier
-            .background(bg, shape)
-            .then(borderMod)
-            .clickable(onClick = onClick)
-            .testTag(tag)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = textColor,
-            fontFamily = FontFamily.Monospace,
-        )
-    }
+    SharedLogFilterRow(
+        items = items.map { LogFilterOption(it, it, LogsScreenTestTags.filterChip(it)) },
+        selected = selected,
+        colors = androidLogColors(),
+        onPick = onPick,
+        modifier = modifier,
+        wrap = wrap,
+    )
 }
 
 @Composable
 private fun LogEntryRow(entry: LogEntry) {
-    val timeStr = formatLogTime(entry.timestampMs)
-    val lvlColor = levelColor(entry.level)
-
-    if (LocalDensity.current.fontScale > 1f) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag(LogsScreenTestTags.logRow(entry)),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                LogMetadata(text = timeStr, color = OzeroPalette.Text3)
-                LogMetadata(text = entry.tag.take(12), color = OzeroPalette.Violet)
-                LogMetadata(text = entry.level.name.take(5), color = lvlColor)
-            }
-            Text(
-                text = entry.message,
-                fontFamily = FontFamily.Monospace,
-                style = MaterialTheme.typography.labelSmall,
-                color = OzeroPalette.Text,
-                maxLines = 4,
-            )
-        }
-        return
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag(LogsScreenTestTags.logRow(entry)),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Text(
-            text = timeStr,
-            fontFamily = FontFamily.Monospace,
-            style = MaterialTheme.typography.labelSmall,
-            color = OzeroPalette.Text3,
-            modifier = Modifier.width(72.dp),
-            maxLines = 1,
-        )
-        Text(
-            text = entry.tag.take(12),
-            fontFamily = FontFamily.Monospace,
-            style = MaterialTheme.typography.labelSmall,
-            color = OzeroPalette.Violet,
-            modifier = Modifier.width(80.dp),
-            maxLines = 1,
-        )
-        Text(
-            text = entry.level.name.take(5),
-            fontFamily = FontFamily.Monospace,
-            style = MaterialTheme.typography.labelSmall,
-            color = lvlColor,
-            modifier = Modifier.width(40.dp),
-            maxLines = 1,
-        )
-        Text(
-            text = entry.message,
-            fontFamily = FontFamily.Monospace,
-            style = MaterialTheme.typography.labelSmall,
-            color = OzeroPalette.Text,
-            modifier = Modifier.weight(1f),
-            maxLines = 2,
-        )
-    }
-}
-
-@Composable
-private fun LogMetadata(text: String, color: Color) {
-    Text(
-        text = text,
-        fontFamily = FontFamily.Monospace,
-        style = MaterialTheme.typography.labelSmall,
-        color = color,
-        maxLines = 1,
+    SharedLogEntryRow(
+        entry = LogEntryPresentation(
+            timestamp = formatLogTime(entry.timestampMs),
+            component = entry.tag.take(12),
+            level = entry.level.name.take(5),
+            levelColor = levelColor(entry.level),
+            message = entry.message,
+        ),
+        layout = LogEntryLayout(
+            stacked = LocalDensity.current.fontScale > 1f,
+            wrapMetadata = false,
+            timeWidth = 72.dp,
+            componentWidth = 80.dp,
+            levelWidth = 40.dp,
+            messageLines = 2,
+            stackedMessageLines = 4,
+            metadataLines = 1,
+        ),
+        colors = androidLogColors(),
+        modifier = Modifier.testTag(LogsScreenTestTags.logRow(entry)),
     )
 }
 
@@ -482,7 +377,6 @@ private fun formatLogTime(timestampMs: Long): String {
 internal fun logEntryLazyKey(index: Int, entry: LogEntry): String =
     "${entry.timestampMs}_${index}_${entry.level.name}_${entry.tag}_${entry.message.take(20)}"
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LogFooter(
     filtered: Int,
@@ -491,45 +385,18 @@ private fun LogFooter(
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val separateCount = LocalDensity.current.fontScale > 1f
-    FlowRow(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.End,
-    ) {
-        Text(
-            text = stringResource(R.string.logs_footer_fmt, filtered, total),
-            style = MaterialTheme.typography.labelSmall,
-            color = OzeroPalette.Text3,
-            fontFamily = FontFamily.Monospace,
-            modifier = if (separateCount) {
-                Modifier.fillMaxWidth()
-            } else {
-                Modifier.weight(1f).align(Alignment.CenterVertically)
-            },
-        )
-        TextButton(
-            onClick = onExport,
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-            modifier = Modifier.testTag(LogsScreenTestTags.EXPORT_FOOTER),
-        ) {
-            Text(
-                text = stringResource(R.string.logs_export),
-                style = MaterialTheme.typography.labelSmall,
-                color = OzeroPalette.Text2,
-            )
-        }
-        TextButton(
-            onClick = onClear,
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-            modifier = Modifier.testTag(LogsScreenTestTags.CLEAR_FOOTER),
-        ) {
-            Text(
-                text = stringResource(R.string.logs_clear_cd),
-                style = MaterialTheme.typography.labelSmall,
-                color = OzeroPalette.StateDanger,
-            )
-        }
-    }
+    SharedLogFooter(
+        state = LogFooterState(
+            count = stringResource(R.string.logs_footer_fmt, filtered, total),
+            exportLabel = stringResource(R.string.logs_export),
+            clearLabel = stringResource(R.string.logs_clear_cd),
+        ),
+        actions = LogFooterActions(onExport, onClear),
+        colors = androidLogColors(),
+        dangerColor = OzeroPalette.StateDanger,
+        modifier = modifier,
+        tags = LogFooterTags(LogsScreenTestTags.EXPORT_FOOTER, LogsScreenTestTags.CLEAR_FOOTER),
+    )
 }
 
 private fun shareFilteredLogFile(ctx: Context, file: File) {

@@ -12,10 +12,17 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession
+import ru.ozero.desktop.engines.singbox.REALITY_VERIFICATION_FAILURE
+import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
-import ru.ozero.desktop.vpn.core.DesktopInternetVerifier
+import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.core.LinuxPolicyTunReadiness
+import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.desktop.vpn.windows.WindowsTunnelProbe
+import ru.ozero.desktop.vpn.windows.WindowsTunnelProbeEnvironment
+import ru.ozero.desktop.vpn.windows.WindowsTunnelProbePath
+import ru.ozero.desktop.vpn.windows.WindowsTunnelProbeTransport
 
 internal fun interface DesktopPolicyProbe {
     suspend fun verify(session: PolicySession): LinuxPolicyProbeResult
@@ -28,15 +35,43 @@ internal val LocalDesktopPolicyProbe = staticCompositionLocalOf<DesktopPolicyPro
 internal fun desktopPolicyProbeFor(
     operatingSystem: String,
     linux: () -> LinuxPolicyTunReadiness = ::LinuxPolicyTunReadiness,
-    windows: () -> DesktopInternetVerifier = ::DesktopInternetVerifier,
+    windows: (PolicySession) -> WindowsTunnelProbeEnvironment? = { session ->
+        session.windowsLeaseVerifier?.let { verifyLease ->
+            WindowsTunnelProbeTransport(
+                WindowsTunnelProbePath(
+                    verifyLease, RoutePlan.SINGBOX_WINDOWS_INTERFACE, listOf(session.dnsServerAddress),
+                ),
+                allowPolicyFakeIp = true,
+            )
+        }
+    },
 ): DesktopPolicyProbe? = when {
     operatingSystem.startsWith("Linux", ignoreCase = true) -> DesktopPolicyProbe { session ->
         linux().verify(session.policy, session.engineId, session.dnsServerAddress)
     }
     operatingSystem.startsWith("Windows", ignoreCase = true) -> DesktopPolicyProbe { session ->
-        windows().verify(session.policy, session.engineId)
+        val environment = windows(session)
+        if (environment == null) {
+            LinuxPolicyProbeResult.Unavailable("Не удалось подтвердить действующую аренду туннеля Windows.")
+        } else {
+            WindowsTunnelProbe(environment).verify(session.policy, session.engineId)
+        }
     }
     else -> null
+}
+
+/** Log only a fixed category; probe output and physical addresses are never included. */
+internal fun DesktopAppState.recordLinuxProbeReason(result: LinuxPolicyProbeResult?) {
+    val reason = when (result) {
+        is LinuxPolicyProbeResult.Failed -> result.reason
+        is LinuxPolicyProbeResult.Unavailable -> result.reason
+        is LinuxPolicyProbeResult.Verified, null -> null
+    } ?: return
+    try {
+        recordDesktopEvent(DesktopLogStore.Level.WARN, "PolicyProbe", "linux_probe reason=${reason.code}")
+    } catch (_: Exception) {
+        // Diagnostics must not change probe or cleanup outcomes.
+    }
 }
 
 private suspend fun DesktopPolicyRuntime.probeSession(
@@ -51,6 +86,40 @@ private suspend fun DesktopPolicyRuntime.probeSession(
     task.await()
 }
 
+/** A missing Linux policy probe cannot establish internet readiness. */
+internal fun linuxPolicyActivationResult(
+    linux: Boolean,
+    expectedPolicyEngineId: String?,
+    result: LinuxPolicyProbeResult?,
+): LinuxPolicyProbeResult? = if (linux && expectedPolicyEngineId != null && result == null) {
+    LinuxPolicyProbeResult.Unavailable("Проверка доступа в интернет недоступна.")
+} else {
+    result
+}
+
+/** A live HEV session may start, but its process readiness is not internet evidence. */
+internal fun desktopAcceptByeDpiSession(
+    linux: Boolean,
+    policyEngineId: String?,
+    engineId: String?,
+    state: DesktopVpnController.State,
+    markVerified: () -> Boolean,
+): Boolean = if (linux && policyEngineId == null) {
+    engineId == "byedpi" && state == DesktopVpnController.State.ACTIVE_UNVERIFIED
+} else {
+    markVerified()
+}
+
+private fun PolicySession?.rejectedRealityWithoutTraffic(result: LinuxPolicyProbeResult?): Boolean {
+    if (result == null || result is LinuxPolicyProbeResult.Verified) return false
+    if (result is LinuxPolicyProbeResult.Unavailable &&
+        result.kind == LinuxPolicyProbeResult.UnavailableKind.TUNNEL_TRAFFIC_CONFIRMED
+    ) {
+        return false
+    }
+    return this?.proof?.realityVerificationFailed?.invoke() == true
+}
+
 /** A policy ID identifies the engine, but only the captured session identifies this particular start. */
 internal suspend fun finalizeDesktopPolicyStart(
     runtime: DesktopPolicyRuntime,
@@ -60,6 +129,7 @@ internal suspend fun finalizeDesktopPolicyStart(
     disconnect: suspend (PolicySession?) -> Boolean,
     onActive: suspend (LinuxPolicyProbeResult?) -> Unit,
     retryEndpointFailures: Boolean = false,
+    onProbeResult: (LinuxPolicyProbeResult?) -> Unit = {},
 ): DesktopEngineStartOutcome {
     val session = runtime.currentPolicySession
     if (expectedPolicyEngineId != null && !expectedPolicyEngineId.equals(session?.engineId, ignoreCase = true)) {
@@ -83,7 +153,15 @@ internal suspend fun finalizeDesktopPolicyStart(
     } else {
         null
     }
+    onProbeResult(result)
     if (runtime.currentPolicySession !== session) return DesktopEngineStartOutcome.Cancelled
+    if (session.rejectedRealityWithoutTraffic(result)) {
+        return DesktopEngineStartOutcome.Failed(
+            disconnect(session),
+            REALITY_VERIFICATION_FAILURE,
+            errorCode = "EGRESS_UNREACHABLE",
+        )
+    }
     val failureMessage = when (result) {
         is LinuxPolicyProbeResult.Failed -> result.message
         is LinuxPolicyProbeResult.Unavailable -> result.message.takeIf {
@@ -110,24 +188,26 @@ internal suspend fun disconnectDesktopStartupOwner(
     engineSwitch: DesktopEngineSwitch,
     owners: Map<String, DesktopEngineSwitch.Session>,
     onOwnedCleanupComplete: () -> Unit = {},
-): Boolean = DesktopEngineSessionVerifier.disconnectIfCurrentOwner(
-    attemptedEngineId = engineId,
-    activePolicyEngineId = runtime.snapshot().engineId,
-    expectedPolicyEngineId = expectedPolicyEngineId,
-) {
-    val policyStopped = session == null ||
-        withTimeoutOrNull(30_000) {
-            runtime.disconnectSession(session).await()
-        } == true
-    if (!policyStopped) return@disconnectIfCurrentOwner false
-    val owner = when (engineId) {
-        "WARP", "FPTN", "URNETWORK" -> engineId
-        "BYEDPI" -> engineId.takeIf { expectedPolicyEngineId == null }
-        else -> null
+): Boolean = withContext(NonCancellable + Dispatchers.IO) {
+    DesktopEngineSessionVerifier.disconnectIfCurrentOwner(
+        attemptedEngineId = engineId,
+        activePolicyEngineId = runtime.snapshot().engineId,
+        expectedPolicyEngineId = expectedPolicyEngineId,
+    ) {
+        val policyStopped = session == null ||
+            withTimeoutOrNull(30_000) {
+                runtime.disconnectSession(session).await()
+            } == true
+        if (!policyStopped) return@disconnectIfCurrentOwner false
+        val owner = when (engineId) {
+            "WARP", "FPTN", "URNETWORK" -> engineId
+            "BYEDPI" -> engineId.takeIf { expectedPolicyEngineId == null }
+            else -> null
+        }
+        val stopped = owner == null || engineSwitch.disconnectSessions(listOf(owners.getValue(owner)))
+        // disconnectSession checks the captured session under the runtime lock. A skipped
+        // owner or failed stop cannot establish that this startup was cleaned up.
+        if (stopped && session != null && runtime.currentPolicySession == null) onOwnedCleanupComplete()
+        stopped
     }
-    val stopped = owner == null || engineSwitch.disconnectSessions(listOf(owners.getValue(owner)))
-    // disconnectSession checks the captured session under the runtime lock. A skipped
-    // owner or failed stop cannot establish that this startup was cleaned up.
-    if (stopped && session != null && runtime.currentPolicySession == null) onOwnedCleanupComplete()
-    stopped
 }

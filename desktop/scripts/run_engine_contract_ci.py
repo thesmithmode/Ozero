@@ -20,6 +20,7 @@ ENGINES = {
         "coverage": "offline lifecycle and admission",
         "classes": (
             "ru.ozero.desktop.engines.byedpi.ByeDpiDesktopEngineLifecycleTest",
+            "ru.ozero.desktop.engines.byedpi.ByeDpiDesktopEnginePortLifecycleTest",
             "ru.ozero.desktop.engines.byedpi.ByeDpiDesktopEngineAdmissionTest",
         ),
     },
@@ -47,6 +48,7 @@ ENGINES = {
         "classes": (
             "ru.ozero.desktop.engines.warp.DesktopWarpConnectionStartupAttemptTest",
             "ru.ozero.desktop.engines.warp.DesktopWarpConnectionExitHandlingTest",
+            "ru.ozero.desktop.settings.DesktopSettingsValuePoliciesTest",
         ),
     },
     "OPERA": {
@@ -74,13 +76,6 @@ ENGINES = {
             "ru.ozero.desktop.DesktopEngineSessionVerifierBoundaryTest",
             "ru.ozero.desktop.engines.singbox.PolicyTunTargetProxyOwnershipTest",
             "ru.ozero.desktop.vpn.routing.DesktopRoutingProxyTargetTest",
-        ),
-    },
-    "TGWSS": {
-        "coverage": "offline unavailable-state and prerequisite refusal only; no connectivity or traffic assertion",
-        "classes": (
-            "ru.ozero.desktop.engines.tgwss.TelegramWssDesktopEngineOfflineContractTest",
-            "ru.ozero.desktop.settings.DesktopSettingsValuePoliciesTest",
         ),
     },
 }

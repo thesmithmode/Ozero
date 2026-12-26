@@ -27,7 +27,6 @@ class KaringHandoverCallbackFailureTest {
                 },
                 windows = { false },
                 pause = {},
-                restorePause = {},
             )
             val thrown = runCatching {
                 handover.start(
@@ -45,8 +44,8 @@ class KaringHandoverCallbackFailureTest {
             }.exceptionOrNull()
             assertSame(failure, thrown)
             assertEquals(1, starts)
-            assertEquals(listOf(false, true), commands)
-            assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+            assertEquals(listOf(false), commands)
+            assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
             val restarted = handover.start(false, false) { DesktopEngineStartOutcome.Started }
             assertEquals(DesktopEngineStartOutcome.Started, restarted)
         }

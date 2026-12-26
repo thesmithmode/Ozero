@@ -12,7 +12,10 @@ import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
 internal class SingboxRuleSetValidator : RuleSetValidator {
     private var runtime: BundledSingboxRuntime? = null
 
-    override fun validate(path: Path) {
+    override fun validate(path: Path) = validateWithTimeout(path, MAX_VALIDATION_MILLIS)
+
+    override fun validateWithTimeout(path: Path, timeoutMillis: Long) {
+        require(timeoutMillis in 1..MAX_VALIDATION_MILLIS) { "Rule-set validation timeout is invalid" }
         val engine = runtime ?: try {
             BundledSingboxRuntime.extract().also { runtime = it }
         } catch (failure: RuntimeException) {
@@ -50,15 +53,15 @@ internal class SingboxRuleSetValidator : RuleSetValidator {
                     }
                 }
                 .start()
-            checkProcess(process)
+            checkProcess(process, timeoutMillis)
         } finally {
             Files.deleteIfExists(config)
         }
     }
 
-    private fun checkProcess(process: Process) {
+    private fun checkProcess(process: Process, timeoutMillis: Long) {
         try {
-            if (!process.waitFor(30, TimeUnit.SECONDS)) {
+            if (!process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS)) {
                 throw IOException("проверка списка правил превысила время ожидания")
             }
             if (process.exitValue() != 0) throw IOException("sing-box отклонил список правил")
@@ -83,5 +86,9 @@ internal class SingboxRuleSetValidator : RuleSetValidator {
     override fun close() {
         runtime?.close()
         runtime = null
+    }
+
+    private companion object {
+        const val MAX_VALIDATION_MILLIS = 30_000L
     }
 }

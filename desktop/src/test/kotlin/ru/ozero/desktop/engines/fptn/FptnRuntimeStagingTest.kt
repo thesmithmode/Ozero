@@ -14,7 +14,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.parallel.ResourceLock
 import org.junit.jupiter.api.parallel.Resources
-import ru.ozero.desktop.vpn.routing.PlatformRouteConfigurator
 
 @ResourceLock(Resources.SYSTEM_PROPERTIES)
 class FptnRuntimeStagingTest {
@@ -37,8 +36,8 @@ class FptnRuntimeStagingTest {
     }
 
     @Test
-    fun `Windows staging requires the client library and Wintun beside the host`() {
-        val files = listOf("fptn-desktop-host.exe", "fptn_desktop_host.dll", "wintun.dll")
+    fun `Windows staging requires the host and client library`() {
+        val files = listOf("fptn-desktop-host.exe", "fptn_desktop_host.dll")
         val workspace = Files.createDirectory(root.resolve("complete"))
         val executable = stage("Windows 11", "amd64", workspace, "windows-x86_64", files)
         assertEquals(workspace.resolve(files.first()), executable)
@@ -101,23 +100,14 @@ class FptnRuntimeStagingTest {
         }
         loader.use {
             val isolated = it.loadClass(type.name)
-            val stage = isolated.getDeclaredMethod("stageRuntime", Path::class.java).apply { isAccessible = true }
-            val connection = isolated.getConstructor(
-                PlatformRouteConfigurator::class.java,
-                Function0::class.java,
-                Function1::class.java,
-                Function1::class.java,
-            ).newInstance(
-                PlatformRouteConfigurator(),
-                { false },
-                { _: String -> "192.0.2.1" },
-                null,
-            ) as AutoCloseable
-            connection.use {
+            val stage = it.loadClass(type.name + "Kt")
+                .getDeclaredMethod("stageFptnRuntime", Path::class.java, Class::class.java)
+                .apply { isAccessible = true }
+            run {
                 val previousOS = System.setProperty("os.name", os)
                 val previousArch = System.setProperty("os.arch", arch)
                 try {
-                    return stage.invoke(connection, workspace) as Path
+                    return stage.invoke(null, workspace, isolated) as Path
                 } catch (failure: InvocationTargetException) {
                     throw failure.targetException
                 } finally {

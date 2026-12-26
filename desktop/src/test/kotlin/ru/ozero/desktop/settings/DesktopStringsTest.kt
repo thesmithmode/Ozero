@@ -36,6 +36,16 @@ class DesktopStringsTest {
     }
 
     @Test
+    fun `desktop Opera summary does not promise a single DoH provider`() {
+        DesktopStrings.SUPPORTED_TAGS.filter(String::isNotEmpty).forEach { language ->
+            val summary = desktopOperaSummary(language)
+            assertTrue("DoH" in summary, language)
+            assertFalse("Cloudflare" in summary, language)
+            assertTrue("Cloudflare" in DesktopStrings.get("settings_opera_summary", language), language)
+        }
+    }
+
+    @Test
     fun `every supported language has its own name and the language title`() {
         DesktopStrings.SUPPORTED_TAGS.filter(String::isNotEmpty).forEach { tag ->
             assertTrue(DesktopStrings.get("settings_language_title", tag).isNotBlank(), tag)
@@ -60,8 +70,7 @@ class DesktopStringsTest {
             "desktop_hide",
             "desktop_cancel_connect",
             "desktop_stop_byedpi",
-            "desktop_tg_unavailable",
-            "desktop_tg_unavailable_short",
+            "desktop_removed_engine",
             "desktop_gfvpn_notice",
             "desktop_gfvpn_unavailable",
             "desktop_gfvpn_catalog_notice",
@@ -83,6 +92,12 @@ class DesktopStringsTest {
         assertEquals("Uptime: 00:00", DesktopStrings.get("stats_uptime", "en", "00:00"))
         assertEquals("1m", DesktopStrings.get(TrafficTimeframe.M1.labelKey, "en"))
         assertEquals("Auto", DesktopStrings.get("engine_chip_auto", "en"))
+        assertTrue(DesktopStrings.get("routing_region_default_effect", "ru").contains("через VPN"))
+        assertTrue(
+            DesktopStrings.get("routing_region_default_effect", "en").contains("Other traffic uses the VPN"),
+        )
+        assertTrue(DesktopStrings.get("routing_region_windows_effect", "ru").contains("Direct недоступен"))
+        assertTrue(DesktopStrings.get("routing_region_windows_effect", "en").contains("Direct is unavailable"))
     }
 
     @Test

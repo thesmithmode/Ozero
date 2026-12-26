@@ -136,6 +136,7 @@ internal fun DesktopAppState.restoreDesktopBackup(
     if (categories.isEmpty()) throw NoSelectedBackupCategories()
     val backup = archive.copy(categories = categories).selectedData()
     // Validate platform-specific rules before, not after, writing any section.
+    if (BackupCategory.BYEDPI in categories) backup.byeDpiSettings.persistedJson()
     backup.routingConfig?.let(routingEditor::checkPlatform)
     val singbox = backup.singboxSelection()
     val token = backup.fptnToken?.let(::restoreToken)

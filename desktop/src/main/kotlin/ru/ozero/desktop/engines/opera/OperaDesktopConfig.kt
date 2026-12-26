@@ -2,12 +2,8 @@ package ru.ozero.desktop.engines.opera
 
 import org.json.JSONObject
 
-enum class OperaDesktopRegion { EU, AS, AM }
-enum class OperaDesktopSelection(val argument: String) {
-    FIRST("first"),
-    RANDOM("random"),
-    FASTEST("fastest"),
-}
+typealias OperaDesktopRegion = ru.ozero.engineopera.OperaRegion
+typealias OperaDesktopSelection = ru.ozero.engineopera.OperaServerSelection
 
 data class OperaServerAddress(val host: String, val ipv4: String, val port: Int) {
     fun toStoredValue(): String = "$host,$ipv4:$port"

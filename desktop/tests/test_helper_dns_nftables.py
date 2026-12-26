@@ -92,14 +92,19 @@ class DnsBackendSelectionTest(unittest.TestCase):
 
 
 class NftDnsRulesetTest(unittest.TestCase):
-    def test_marked_packets_do_not_bypass_dns_redirect_or_egress_guard(self):
+    def test_only_marked_builtin_direct_udp_dns_bypasses_redirect_and_egress_guard(self):
         ruleset = helper.nft_dns_redirect_ruleset(
             ["1.1.1.1"], tunnel_ipv6=False, interface_name="ozero0",
         )
         nat, egress = ruleset.split("chain dns_egress")
         egress, _ = egress.split("chain postrouting_filter")
-        self.assertNotIn("meta mark", nat)
-        self.assertNotIn("meta mark", egress)
+        exception = f"meta mark {helper.FWMARK} ip daddr 77.88.8.8 udp dport 53 return"
+        self.assertEqual(1, nat.count("meta mark"))
+        self.assertEqual(1, egress.count("meta mark"))
+        self.assertIn(exception, nat)
+        self.assertIn(exception, egress)
+        self.assertLess(nat.index(exception), nat.index("dnat ip"))
+        self.assertLess(egress.index(exception), egress.index('meta oifname != "ozero0" drop'))
         self.assertIn("dnat ip to 1.1.1.1", nat)
         self.assertIn('meta oifname != "ozero0" drop', egress)
 
@@ -341,6 +346,7 @@ class NftDnsRedirectLifecycleTest(unittest.TestCase):
     def test_legacy_or_replaced_link_never_reverts_foreign_dns(self):
         with (
             mock.patch.object(helper.socket, "if_nametoindex", return_value=99),
+            mock.patch.object(helper, "query_ip_json", return_value=[{"ifindex": 99}]),
             mock.patch.object(helper, "legacy_nft_table_exists", return_value=False),
             mock.patch.object(helper, "run_resolvectl") as resolved,
             mock.patch.object(helper, "remove_nft_dns_redirect") as nft,
@@ -352,6 +358,23 @@ class NftDnsRedirectLifecycleTest(unittest.TestCase):
             nft.assert_not_called()
             helper.revert_warp_dns("ozero0", "nftables", 42, self.owner)
             nft.assert_called_once_with(self.owner)
+
+    def test_resolved_cleanup_requires_proof_the_original_link_is_gone(self):
+        with mock.patch.object(helper.socket, "if_nametoindex", side_effect=OSError("unavailable")), \
+                mock.patch.object(helper, "query_ip_json") as links, \
+                mock.patch.object(helper, "run_resolvectl") as resolved:
+            for snapshot in ([{"ifindex": 42, "ifname": "renamed0"}], None, [{}], [{"ifindex": True}]):
+                with self.subTest(snapshot=snapshot):
+                    links.return_value = snapshot
+                    with self.assertRaises(helper.HelperError):
+                        helper.revert_warp_dns("ozero0", "resolved", 42, self.owner)
+            links.side_effect = helper.HelperError("inspection failed")
+            with self.assertRaises(helper.HelperError):
+                helper.revert_warp_dns("ozero0", "resolved", 42, self.owner)
+            links.side_effect = None
+            links.return_value = [{"ifindex": 99, "ifname": "ozero0"}]
+            helper.revert_warp_dns("ozero0", "resolved", 42, self.owner)
+            resolved.assert_not_called()
 
     def test_run_nft_maps_process_failures(self):
         with mock.patch.object(helper.subprocess, "run", side_effect=FileNotFoundError()):
@@ -423,7 +446,18 @@ class NftDnsRedirectLifecycleTest(unittest.TestCase):
 def _root_netns_available():
     return (
         hasattr(os, "geteuid") and os.geteuid() == 0
-        and hasattr(os, "unshare") and os.path.exists(helper.NFT_PATH) and shutil.which("ip") is not None
+        and hasattr(os, "unshare") and hasattr(os, "CLONE_NEWNS")
+        and os.path.exists(helper.NFT_PATH) and shutil.which("ip") is not None and shutil.which("mount") is not None
+    )
+
+
+def _enter_private_network_namespace():
+    os.unshare(os.CLONE_NEWNET | os.CLONE_NEWNS)
+    subprocess.run(["mount", "--make-rprivate", "/"], check=True, stdin=subprocess.DEVNULL,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    subprocess.run(
+        ["mount", "-t", "sysfs", "-o", "ro,nodev,nosuid,noexec", "sysfs", "/sys"],
+        check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
     )
 
 
@@ -438,7 +472,7 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
             os.close(read_end)
             result = {"ok": False}
             try:
-                os.unshare(os.CLONE_NEWNET)
+                _enter_private_network_namespace()
                 result = body()
             except BaseException as failure:  # noqa: BLE001 - reported to the parent
                 result = {"ok": False, "error": repr(failure)}
@@ -462,28 +496,101 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
             ip("link", "add", "lan0", "type", "veth", "peer", "name", "lan1")
             ip("link", "set", "lan0", "up")
             ip("link", "set", "lan1", "up")
+            ip("tuntap", "add", "dev", "ozero-sbox", "mode", "tun")
+            ip("link", "set", "ozero-sbox", "up")
+            ip("link", "set", "ozero-sbox", "mtu", "1280")
             ip("address", "add", "192.168.42.2/24", "dev", "lan0")
             ip("route", "add", "default", "via", "192.168.42.1")
-            ip("rule", "add", "pref", "5200", "lookup", "main", "suppress_prefixlength", "0")
+            # A marked Tailscale rule may look up the main table that already
+            # contains this session's own helper TUN; the unmarked main check
+            # must still validate the exact current interface independently.
+            ip("route", "add", "default", "dev", "ozero-sbox", "metric", "100")
+            ip("route", "add", "192.168.43.0/24", "via", "192.168.42.1", "dev", "lan0")
+            ip("rule", "add", "pref", "5000", "lookup", "main", "suppress_prefixlength", "0")
             ip("tuntap", "add", "dev", "tailscale0", "mode", "tun")
             ip("link", "set", "tailscale0", "up")
             ip("route", "add", "100.64.0.0/10", "dev", "tailscale0", "table", "52")
-            ip("rule", "add", "pref", "5230", "lookup", "52")
+            ip("-6", "route", "add", "fd7a:115c:a1e0::/48", "dev", "tailscale0", "table", "52")
+            ip("rule", "add", "pref", "5200", "not", "fwmark", "0x80000/0xff0000", "lookup", "52")
+            ip("rule", "add", "pref", "5210", "fwmark", "0x80000/0xff0000", "lookup", "main", "protocol", "boot")
+            ip("rule", "add", "pref", "5230", "fwmark", "0x80000/0xff0000", "lookup", "default")
+            ip("rule", "add", "pref", "5250", "fwmark", "0x80000/0xff0000", "unreachable")
+            ip("rule", "add", "pref", "5270", "lookup", "52")
+            ip("-6", "rule", "add", "pref", "5200", "not", "fwmark", "0x80000/0xff0000", "lookup", "52")
+            ip("-6", "rule", "add", "pref", "5210", "fwmark", "0x80000/0xff0000", "lookup", "main", "protocol", "boot")
+            ip("-6", "rule", "add", "pref", "5230", "fwmark", "0x80000/0xff0000", "lookup", "default")
+            ip("-6", "rule", "add", "pref", "5250", "fwmark", "0x80000/0xff0000", "unreachable")
+            ip("-6", "rule", "add", "pref", "5270", "lookup", "52")
             rules = {row["priority"]: row for row in helper.query_ip_json(["-4", "rule", "show"])}
-            lan = helper.inactive_early_lookup(rules[5200], 4, allow_routed=True)
-            mesh = helper.inactive_early_lookup(rules[5230], 4, allow_routed=True)
-            conflict = helper.describe_conflicting_tunnel(rules[5230], 4)
+            rules6 = {row["priority"]: row for row in helper.query_ip_json(["-6", "rule", "show"])}
+            lan = helper.inactive_early_lookup(rules[5000], 4, allow_routed=True)
+            mark_main = helper.inactive_early_lookup(rules[5210], 4, allow_routed=True)
+            mark_default = helper.inactive_early_lookup(rules[5230], 4, allow_routed=True)
+            mark_unreachable = helper.inert_early_control_flow(rules[5250], 5250)
+            mesh = helper.tailscale_mesh_lookup(rules[5200], 4) and helper.tailscale_mesh_lookup(rules[5270], 4)
+            mesh6 = helper.tailscale_mesh_lookup(rules6[5200], 6) and helper.tailscale_mesh_lookup(rules6[5270], 6)
+            conflict = helper.describe_conflicting_tunnel(rules[5270], 4)
+            suppressed_main_conflict = helper.describe_conflicting_tunnel(rules[5000], 4)
+            unsuppressed_main_rule = dict(rules[5000])
+            unsuppressed_main_rule.pop("suppress_prefixlen", None)
+            unsuppressed_main_conflict = helper.describe_conflicting_tunnel(unsuppressed_main_rule, 4)
+            with mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None):
+                capture_required = helper.validate_route_network_state("ozero-sbox", early_capture=True)
+            plan = {"interfaceName": "ozero-sbox", "bridgeRouteTables": [],
+                    "tunnelRoutes": ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"],
+                    "bypassRoutes": [], "bypassLan": False, "dnsServers": [], "addresses": [], "mtu": 1280}
+            operations = helper.planned_route_operations(plan, early_capture=True)
+            early = [operation for operation in operations if operation["kind"].startswith("early_")]
+            for operation in operations:
+                if operation["kind"] == "guard_route":
+                    helper.add_route_operation(operation, plan)
+            for operation in early:
+                if operation["kind"] != "early_capture":
+                    helper.add_route_operation(operation, plan)
+            for operation in early:
+                if operation["kind"] == "early_capture":
+                    helper.add_route_operation(operation, plan)
+            tunnel_link_index = socket.if_nametoindex("ozero-sbox")
+            for operation in operations:
+                if operation["kind"] == "tunnel_route":
+                    helper.add_route_operation(operation, plan, link_index=tunnel_link_index)
+            for family in (4, 6):
+                ip("-" + str(family), "rule", "add", "pref", str(helper.MARK_PRIORITY),
+                   "fwmark", str(helper.FWMARK) + "/0xffffffff", "lookup", "main")
+                ip("-" + str(family), "rule", "add", "pref", str(helper.TUNNEL_PRIORITY),
+                   "lookup", str(helper.ROUTE_TABLE))
+            retained = sorted(helper.require_retained_guard_family(4, operations, None))
+            retained6 = sorted(helper.require_retained_guard_family(6, operations, None))
             ip("route", "add", "default", "dev", "tailscale0", "table", "52")
-            exit_conflict = helper.describe_conflicting_tunnel(rules[5230], 4)
-            ip("route", "add", "192.168.43.0/24", "via", "192.168.42.1")
-            return {"ok": True, "lan": lan, "mesh": mesh, "conflict": conflict,
-                    "exit": exit_conflict, "gateway": helper.inactive_early_lookup(rules[5200], 4, allow_routed=True)}
+            exit_conflict = helper.describe_conflicting_tunnel(rules[5270], 4)
+            try:
+                helper.require_retained_guard_family(4, operations, None)
+                retained_exit_rejected = False
+            except helper.HelperError:
+                retained_exit_rejected = True
+            return {"ok": True, "lan": lan, "mesh": mesh, "mark_main": mark_main,
+                    "mark_default": mark_default, "mark_unreachable": mark_unreachable, "conflict": conflict,
+                    "suppressed_main_conflict": suppressed_main_conflict,
+                    "unsuppressed_main_conflict": unsuppressed_main_conflict,
+                    "mesh6": mesh6, "capture_required": capture_required, "retained": retained,
+                    "retained6": retained6, "retained_exit_rejected": retained_exit_rejected,
+                    "exit": exit_conflict, "gateway": helper.inactive_early_lookup(rules[5000], 4, allow_routed=True)}
 
         result = self._in_netns(body)
         self.assertTrue(result.get("ok"), result)
         self.assertTrue(result["lan"], result)
         self.assertTrue(result["mesh"], result)
+        self.assertTrue(result["mesh6"], result)
+        self.assertTrue(result["capture_required"], result)
+        self.assertEqual([], result["retained"], result)
+        self.assertEqual([], result["retained6"], result)
+        self.assertTrue(result["retained_exit_rejected"], result)
+        self.assertTrue(result["mark_main"], result)
+        self.assertTrue(result["mark_default"], result)
+        self.assertTrue(result["mark_unreachable"], result)
         self.assertIsNone(result["conflict"], result)
+        self.assertIsNone(result["suppressed_main_conflict"], result)
+        self.assertEqual(["main", "ozero-sbox"], result["unsuppressed_main_conflict"][:2], result)
         self.assertEqual(["52", "tailscale0"], result["exit"][:2], result)
         self.assertTrue(result["gateway"], result)
 
@@ -519,6 +626,7 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
                     ip("address", "add", "10.77.0.53/24", "dev", "dnspeer0")
                     ip("link", "set", "dnspeer0", "up")
                     ip("address", "add", "192.168.1.1/24", "dev", "uplinkpeer0")
+                    ip("address", "add", "77.88.8.8/32", "dev", "uplinkpeer0")
                     ip("-6", "address", "add", "fd42:1::1/64", "dev", "uplinkpeer0", "nodad")
                     ip("link", "set", "uplinkpeer0", "up")
                     # The redirected socket may retain its original uplink
@@ -531,28 +639,30 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
                         setting.write("2")
                     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as tunnel, \
                          socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as uplink, \
+                         socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as direct, \
                          socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as uplink6:
                         tunnel.bind(("10.77.0.53", 53))
                         uplink.bind(("192.168.1.1", 53))
+                        direct.bind(("77.88.8.8", 53))
                         uplink6.bind(("fd42:1::1", 53))
                         os.write(ready_write, b"S")
                         while True:
-                            for server in select.select([tunnel, uplink, uplink6], [], [])[0]:
+                            for server in select.select([tunnel, uplink, direct, uplink6], [], [])[0]:
                                 payload, address = server.recvfrom(512)
-                                prefix = b"tunnel:" if server is tunnel else b"uplink:"
+                                prefix = b"tunnel:" if server is tunnel else b"direct:" if server is direct else b"uplink:"
                                 server.sendto(prefix + payload, address)
                 except BaseException:
                     os._exit(1)
             os.close(ready_write)
             os.close(start_read)
 
-            def query(label, mark=0):
+            def query(label, mark=0, destination="192.168.1.1"):
                 client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
                 client.settimeout(1.5)
                 try:
                     if mark:
                         client.setsockopt(socket.SOL_SOCKET, socket.SO_MARK, mark)
-                    client.sendto(label, ("192.168.1.1", 53))
+                    client.sendto(label, (destination, 53))
                     payload, source = client.recvfrom(512)
                     return payload.decode(), source[0]
                 except OSError as failure:
@@ -577,6 +687,7 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
                 os.write(start_write, b"S")
                 if os.read(ready_read, 1) != b"S":
                     raise RuntimeError("The resolver did not start")
+                ip("route", "add", "77.88.8.8/32", "via", "192.168.1.1", "dev", "uplink0")
                 owner = NftDnsRedirectLifecycleTest.owner
                 helper.apply_nft_dns_redirect(["10.77.0.53"], tunnel_ipv6=False, owner=owner, interface_name="ozero42")
                 # Only this fork reads the static resolver file. Never change host DNS.
@@ -584,15 +695,22 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
                     resolver.write(b"nameserver 192.168.1.1\n")
                     resolver.flush()
                     helper.RESOLV_CONF = resolver.name
-                    direct = {"dns": {"servers": [{"type": "udp", "tag": "ozero-direct-dns",
-                                                   "server": "77.88.8.8", "server_port": 53}]}}
-                    helper.materialize_policy_direct_dns(direct)
-                    server = direct["dns"]["servers"][0]
-                    if (server["type"], server["server_port"], server["tls"]["server_name"]) != (
-                            "https", 443, "common.dot.dns.yandex.net"):
-                        raise RuntimeError("Built-in Direct DNS was not upgraded on a static resolver")
+                    direct = {"dns": {"servers": [
+                        {"type": "fakeip", "tag": "fake"},
+                        {"type": "udp", "tag": "engine", "server": "77.88.8.8",
+                         "server_port": 53, "detour": "engine"},
+                        {"type": "udp", "tag": "ozero-direct-dns", "server": "77.88.8.8", "server_port": 53},
+                    ]}}
+                    helper.materialize_policy_direct_mark(direct)
+                    server = direct["dns"]["servers"][2]
+                    if ((server["type"], server["server_port"], server["routing_mark"]) != ("udp", 53, helper.FWMARK)
+                            or "routing_mark" in direct["dns"]["servers"][1]):
+                        raise RuntimeError("Built-in Direct DNS transport changed")
                 redirected = query(b"one")
                 marked = query(b"marked", helper.FWMARK)
+                direct_query = query(b"direct", server["routing_mark"], server["server"])
+                unmarked_direct = query(b"foreign", 0, "77.88.8.8")
+                other_mark = query(b"other-mark", helper.WARP_RELAY_FWMARK, "77.88.8.8")
                 ipv6_leaked = ipv6_dns_on_uplink()
                 present = helper.nft_dns_redirect_present()
                 helper.remove_nft_dns_redirect(owner)
@@ -601,7 +719,8 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
                 after = query(b"two")
                 ipv6_restored = ipv6_dns_on_uplink()
                 return {"ok": True, "redirected": list(redirected), "marked": list(marked),
-                        "present": present, "removed": removed,
+                        "direct": list(direct_query), "unmarked_direct": list(unmarked_direct),
+                        "other_mark": list(other_mark), "present": present, "removed": removed,
                         "after": list(after), "ipv6_leaked": ipv6_leaked, "ipv6_restored": ipv6_restored}
             finally:
                 os.close(ready_read)
@@ -616,6 +735,9 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
         self.assertTrue(result.get("ok"), result)
         self.assertEqual(["tunnel:one", "192.168.1.1"], result["redirected"])
         self.assertEqual(["tunnel:marked", "192.168.1.1"], result["marked"], result)
+        self.assertEqual(["direct:direct", "77.88.8.8"], result["direct"], result)
+        self.assertEqual(["tunnel:foreign", "77.88.8.8"], result["unmarked_direct"], result)
+        self.assertEqual(["tunnel:other-mark", "77.88.8.8"], result["other_mark"], result)
         self.assertTrue(result["present"])
         self.assertTrue(result["removed"])
         self.assertEqual(["uplink:two", "192.168.1.1"], result["after"], result)

@@ -179,7 +179,7 @@ class DesktopLinuxPackageSmokeCancellationContractTest {
                 process
             }.use { broker ->
                 assertTrue(DesktopLinuxPackageSmoke.cancelPendingSmokeStart(broker, 1000L))
-                assertFalse(broker.cancelPendingStarts(setOf("tgwss-underlay")))
+                assertFalse(broker.cancelPendingStarts(setOf("byedpi")))
                 assertTrue(launches.get() <= 1)
                 assertEquals(0, process.requestCount.get())
             }
@@ -214,6 +214,6 @@ class DesktopLinuxPackageSmokeCancellationContractTest {
 
         assertFalse(DesktopLinuxPackageSmoke.cancelPendingSmokeStart(closed, 1000L))
         assertEquals(0, launches.get())
-        assertFalse(closed.cancelPendingStarts(setOf("tgwss-underlay")))
+        assertFalse(closed.cancelPendingStarts(setOf("byedpi")))
     }
 }

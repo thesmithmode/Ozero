@@ -14,7 +14,7 @@ helper = importlib.util.module_from_spec(spec)
 loader.exec_module(helper)
 
 
-class HelperTgwssRelaySessionTest(unittest.TestCase):
+class HelperWarpRelaySessionTest(unittest.TestCase):
     def test_accepts_and_relays_clients_until_stop_is_requested(self):
         stop_requested = threading.Event()
         client = _Client(on_close=stop_requested.set)
@@ -23,7 +23,7 @@ class HelperTgwssRelaySessionTest(unittest.TestCase):
         on_exit = mock.Mock()
         workers = []
 
-        def relay(connection, _token, _mark, _closing, connections):
+        def relay(connection, _token, _mark, _closing, connections, _scope):
             connections.discard(connection)
             connection.close()
             stop_requested.set()
@@ -31,8 +31,8 @@ class HelperTgwssRelaySessionTest(unittest.TestCase):
         with mock.patch.object(helper, "upstream_lock", threading.RLock()), \
                 mock.patch.object(helper.threading, "Thread") as thread_factory, \
                 mock.patch.object(helper.threading, "current_thread", side_effect=lambda: workers[-1]), \
-                mock.patch.object(helper, "close_tgwss_underlay_resources") as close_resources, \
-                mock.patch.object(helper, "relay_tgwss_socks_connection", side_effect=relay) as relay:
+                mock.patch.object(helper, "close_warp_relay_resources") as close_resources, \
+                mock.patch.object(helper, "relay_warp_socks_connection", side_effect=relay) as relay:
             def create_worker(*, target, args, **_kwargs):
                 worker = _InlineThread(target=target, args=args)
                 workers.append(worker)
@@ -42,7 +42,9 @@ class HelperTgwssRelaySessionTest(unittest.TestCase):
             session._serve(on_exit, stop_requested)
 
         on_exit.assert_not_called()
-        relay.assert_called_once_with(client, session.token_bytes, session.socket_mark, session.closing, session.connections)
+        relay.assert_called_once_with(
+            client, session.token_bytes, session.socket_mark, session.closing, session.connections, session.scope,
+        )
         close_resources.assert_called_once_with(session.listener, session.closing, session.connections, session.workers)
         self.assertTrue(client.closed)
         self.assertTrue(session.closing.is_set())
@@ -57,7 +59,7 @@ class HelperTgwssRelaySessionTest(unittest.TestCase):
         on_exit = mock.Mock()
         workers = []
 
-        def fail_relay(connection, _token, _mark, _closing, connections):
+        def fail_relay(connection, _token, _mark, _closing, connections, _scope):
             connections.discard(connection)
             connection.close()
             stop_requested.set()
@@ -66,8 +68,8 @@ class HelperTgwssRelaySessionTest(unittest.TestCase):
         with mock.patch.object(helper, "upstream_lock", threading.RLock()), \
                 mock.patch.object(helper.threading, "Thread") as thread_factory, \
                 mock.patch.object(helper.threading, "current_thread", side_effect=lambda: workers[-1]), \
-                mock.patch.object(helper, "close_tgwss_underlay_resources"), \
-                mock.patch.object(helper, "relay_tgwss_socks_connection", side_effect=fail_relay):
+                mock.patch.object(helper, "close_warp_relay_resources"), \
+                mock.patch.object(helper, "relay_warp_socks_connection", side_effect=fail_relay):
             def create_worker(*, target, args, **_kwargs):
                 worker = _InlineThread(target=target, args=args)
                 workers.append(worker)
@@ -82,7 +84,7 @@ class HelperTgwssRelaySessionTest(unittest.TestCase):
         rejected_client = _Client(on_close=stop_requested.set)
         session = session_for(_Listener((rejected_client, ("127.0.0.1", 7))))
         session.workers = {object() for _ in range(32)}
-        with mock.patch.object(helper, "close_tgwss_underlay_resources"), \
+        with mock.patch.object(helper, "close_warp_relay_resources"), \
                 mock.patch.object(helper.threading, "Thread") as thread_factory:
             session._serve(mock.Mock(), stop_requested)
         self.assertTrue(rejected_client.closed)
@@ -95,7 +97,7 @@ class HelperTgwssRelaySessionTest(unittest.TestCase):
         worker.start.side_effect = RuntimeError("thread unavailable")
         on_exit = mock.Mock()
         with mock.patch.object(helper.threading, "Thread", return_value=worker), \
-                mock.patch.object(helper, "close_tgwss_underlay_resources"):
+                mock.patch.object(helper, "close_warp_relay_resources"):
             session._serve(on_exit, threading.Event())
         self.assertTrue(client.closed)
         self.assertEqual(set(), session.connections)
@@ -112,20 +114,20 @@ class HelperTgwssRelaySessionTest(unittest.TestCase):
 
         session = session_for(StopOnTimeoutListener())
         on_exit = mock.Mock()
-        with mock.patch.object(helper, "close_tgwss_underlay_resources"):
+        with mock.patch.object(helper, "close_warp_relay_resources"):
             session._serve(on_exit, stop_requested)
         on_exit.assert_not_called()
 
         session = session_for(_Listener(OSError("listener failed")))
         stop_requested = threading.Event()
         on_exit = mock.Mock()
-        with mock.patch.object(helper, "close_tgwss_underlay_resources"):
+        with mock.patch.object(helper, "close_warp_relay_resources"):
             session._serve(on_exit, stop_requested)
         on_exit.assert_called_once_with(1)
 
     def test_close_is_idempotent_and_listener_setup_failure_wipes_token(self):
         session = session_for(_Listener())
-        with mock.patch.object(helper, "close_tgwss_underlay_resources") as close_resources:
+        with mock.patch.object(helper, "close_warp_relay_resources") as close_resources:
             session.close()
             session.close()
         close_resources.assert_called_once()
@@ -134,14 +136,14 @@ class HelperTgwssRelaySessionTest(unittest.TestCase):
         listener.bind = mock.Mock(side_effect=OSError("bind failed"))
         with mock.patch.object(helper.socket, "socket", return_value=listener):
             with self.assertRaisesRegex(OSError, "bind failed"):
-                helper.TgwssRelaySession(0)
+                helper.WarpRelaySession(helper.WARP_RELAY_FWMARK, mock.Mock())
         self.assertTrue(listener.closed)
 
 
 def session_for(listener):
-    session = object.__new__(helper.TgwssRelaySession)
+    session = object.__new__(helper.WarpRelaySession)
     session.socket_mark = 17
-    session.scope = None
+    session.scope = mock.Mock()
     session.token_bytes = bytearray(range(32))
     session.token = "session-token"
     session.listener = listener

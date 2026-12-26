@@ -4,10 +4,25 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.engines.singbox.RetryableWindowsDeviceLease
 import ru.ozero.desktop.vpn.core.TunnelOptions
 
 class WindowsUrnetworkInterfaceCleanupTest {
+    @Test
+    fun `service configuration checks owned interface index for every command`() {
+        val commands = RecordingCommands()
+        val environments = mutableListOf<Map<String, String>>()
+        val configurator = WindowsUrnetworkInterfaceConfigurator(123) { script, environment ->
+            environments.add(environment)
+            commands.run(script, environment)
+        }
+        configurator.configure(options())
+        configurator.cleanup(options())
+        assertTrue(commands.history.isNotEmpty())
+        assertTrue(commands.history.all { it.contains("Tunnel adapter identity changed") })
+        assertTrue(environments.all { it["OZERO_TUN_EXPECTED_INDEX"] == "123" })
+        assertThrows(IllegalArgumentException::class.java) { WindowsUrnetworkInterfaceConfigurator(0) }
+    }
+
     @Test
     fun `successful cleanup removes owned addresses restores mtu and is idempotent`() {
         val commands = RecordingCommands()
@@ -61,6 +76,18 @@ class WindowsUrnetworkInterfaceCleanupTest {
     }
 
     @Test
+    fun `failed MTU application retains both snapshots and owned addresses for cleanup`() {
+        val commands = RecordingCommands().apply { failNextMtuApply = true }
+        val configurator = WindowsUrnetworkInterfaceConfigurator(commands::run)
+        assertThrows(IllegalStateException::class.java) { configurator.configure(options()) }
+        configurator.cleanup(options())
+        assertTrue(commands.addresses.isEmpty())
+        assertEquals(2, commands.mtuRestoreAttempts)
+        assertEquals(mapOf("IPv4" to 1500, "IPv6" to 1500), commands.mtu)
+        assertTrue(commands.history.filter { "NetIPAddress" in it }.all { "-PolicyStore ActiveStore" in it })
+    }
+
+    @Test
     fun `device lease does not release adapter until interface cleanup succeeds`() {
         var failCleanup = true
         var cleanupAttempts = 0
@@ -95,6 +122,7 @@ class WindowsUrnetworkInterfaceCleanupTest {
         var mtuRestoreAttempts = 0
         var failNextAddressRemoval = false
         var failNextMtuRestore = false
+        var failNextMtuApply = false
 
         fun run(script: String, environment: Map<String, String>): String {
             history += script
@@ -115,6 +143,10 @@ class WindowsUrnetworkInterfaceCleanupTest {
                 "Set-NetIPInterface" in script -> {
                     val family = if ("IPv6" in script) "IPv6" else "IPv4"
                     val requested = environment.getValue("OZERO_TUN_MTU").toInt()
+                    if (requested == 1420 && failNextMtuApply) {
+                        failNextMtuApply = false
+                        throw IllegalStateException("MTU application failed")
+                    }
                     if (requested == 1500) {
                         mtuRestoreAttempts++
                         if (failNextMtuRestore) {
@@ -125,9 +157,9 @@ class WindowsUrnetworkInterfaceCleanupTest {
                     mtu[family] = requested
                     return "OK"
                 }
-                "NlMtuBytes" in script -> {
+                "OZERO_MTU:" in script -> {
                     val family = if ("IPv6" in script) "IPv6" else "IPv4"
-                    return mtu.getValue(family).toString()
+                    return "OZERO_MTU:$family:VALUE:${mtu.getValue(family)}"
                 }
                 else -> return "OK"
             }
@@ -160,7 +192,7 @@ class WindowsUrnetworkInterfaceCleanupTest {
             when {
                 "New-NetIPAddress" in script ->
                     if (env.getValue("OZERO_TUN_ADDRESS") == "10.89.0.1") "EXISTING" else "note\nADDED"
-                "Get-NetIPInterface" in script -> if ("IPv6" in script) "unavailable" else "1500"
+                "Get-NetIPInterface" in script -> if ("IPv6" in script) "unavailable" else "OZERO_MTU:IPv4:VALUE:1500"
                 "Remove-NetIPAddress" in script -> {
                     removed += env.getValue("OZERO_TUN_ADDRESS")
                     "OK"
@@ -169,9 +201,77 @@ class WindowsUrnetworkInterfaceCleanupTest {
             }
         }
         val error = assertThrows(java.io.IOException::class.java) { configurator.configure(options()) }
-        assertEquals("Windows tunnel interface MTU snapshot is invalid", error.message)
+        assertEquals("Windows tunnel interface MTU snapshot is invalid (IPv6:MISSING_MARKER)", error.message)
         configurator.cleanup(options())
         configurator.cleanup(options())
         assertEquals(listOf("fd89::1"), removed)
+    }
+
+    @Test
+    fun `MTU uses the observed NlMtu property and restores unsigned values`() {
+        val restores = mutableListOf<Pair<String, String>>()
+        val configurator = WindowsUrnetworkInterfaceConfigurator { script, env ->
+            when {
+                "New-NetIPAddress" in script -> "ADDED"
+                "Remove-NetIPAddress" in script -> "OK"
+                "Set-NetIPInterface" in script -> {
+                    assertTrue("-NlMtuBytes" in script)
+                    assertTrue("-PolicyStore ActiveStore" in script)
+                    assertTrue("[0].NlMtu" in script)
+                    if ("Original tunnel MTU was not restored" in script) {
+                        assertTrue("[0].NlMtu" in script)
+                        assertTrue("[uint32]" in script)
+                        restores += (if ("IPv6" in script) "IPv6" else "IPv4") to
+                            env.getValue("OZERO_TUN_MTU")
+                    }
+                    "OK"
+                }
+                "Get-NetIPInterface" in script -> {
+                    assertTrue("-PolicyStore ActiveStore" in script)
+                    if ("IPv6" in script) {
+                        "#< CLIXML\r\n OZERO_MTU:IPv6:VALUE:4294967295 \r\n"
+                    } else {
+                        "warning\r\n OZERO_MTU:IPv4:VALUE:1500 \r\n"
+                    }
+                }
+                else -> error("Unexpected command")
+            }
+        }
+        configurator.configure(options())
+        configurator.cleanup(options())
+        assertEquals(listOf("IPv4" to "1500", "IPv6" to "4294967295"), restores)
+    }
+
+    @Test
+    fun `MTU snapshot requires one correctly typed family marker`() {
+        val cases = mapOf(
+            "" to "MISSING_MARKER",
+            "OZERO_MTU:IPv4:COUNT" to "INTERFACE_COUNT",
+            "OZERO_MTU:IPv4:MISSING" to "MISSING_PROPERTY",
+            "OZERO_MTU:IPv4:VALUE:0" to "VALUE",
+            "OZERO_MTU:IPv4:VALUE:575" to "VALUE",
+            "OZERO_MTU:IPv4:VALUE:4294967296" to "VALUE",
+            "OZERO_MTU:IPv4:VALUE:1500\nOZERO_MTU:IPv4:VALUE:1500" to "MULTIPLE_MARKERS",
+        )
+        cases.forEach { (output, code) ->
+            val error = assertThrows(java.io.IOException::class.java) { parseWindowsTunnelMtuSnapshot(output, "IPv4") }
+            assertEquals("Windows tunnel interface MTU snapshot is invalid (IPv4:$code)", error.message)
+        }
+        assertEquals(1500L, parseWindowsTunnelMtuSnapshot("#< CLIXML\nOZERO_MTU:IPv4:VALUE:1500\n", "IPv4"))
+        assertEquals(576L, parseWindowsTunnelMtuSnapshot("OZERO_MTU:IPv4:VALUE:576", "IPv4"))
+        assertEquals(1280L, parseWindowsTunnelMtuSnapshot("OZERO_MTU:IPv6:VALUE:1280", "IPv6"))
+        assertThrows(java.io.IOException::class.java) {
+            parseWindowsTunnelMtuSnapshot("OZERO_MTU:IPv6:VALUE:1279", "IPv6")
+        }
+    }
+
+    @Test
+    fun `failed native query has a fixed safe reason without command output`() {
+        val configurator = WindowsUrnetworkInterfaceConfigurator { script, _ ->
+            if ("Get-NetIPInterface" in script) throw java.io.IOException("untrusted command output")
+            "ADDED"
+        }
+        val error = assertThrows(java.io.IOException::class.java) { configurator.configure(options()) }
+        assertEquals("Windows tunnel interface MTU snapshot is invalid (IPv4:QUERY_FAILED)", error.message)
     }
 }

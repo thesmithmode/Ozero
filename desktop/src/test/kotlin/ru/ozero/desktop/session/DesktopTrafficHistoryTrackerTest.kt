@@ -57,6 +57,39 @@ class DesktopTrafficHistoryTrackerTest {
         idle.copy(warp = idle.warp.copy(state = state, receivedBytes = received, sentBytes = sent))
 
     @Test
+    fun `chart publishes a full second of traffic while session totals observe every poll`() {
+        val tracker = tracker(linuxHost = false)
+        val active = DesktopWarpConnection.State.VERIFIED
+        val first = requireNotNull(tracker.observe(warp(active, 100, 50), 1_800).liveTraffic)
+        assertTrue(first.samples.isEmpty())
+        assertNull(tracker.observe(warp(active, 500, 50), 2_050).liveTraffic)
+        assertNull(tracker.observe(warp(active, 650, 100), 2_300).liveTraffic)
+        assertNull(tracker.observe(warp(active, 650, 200), 2_550).liveTraffic)
+        val next = requireNotNull(tracker.observe(warp(active, 700, 250), 2_800).liveTraffic)
+        assertEquals(600.0, next.rxBps)
+        assertEquals(200.0, next.txBps)
+        assertEquals(600f, next.samples.single().rxBps)
+        assertEquals(200f, next.samples.single().txBps)
+        assertNull(tracker.observe(warp(active, 750, 280), 3_050).liveTraffic)
+        val stopped = tracker.observe(idle, 3_300)
+        assertEquals(DesktopLiveTraffic.EMPTY, stopped.liveTraffic)
+        assertEquals(750L, requireNotNull(stopped.sessions).single().rxBytes)
+    }
+
+    @Test
+    fun `clock and counter rollbacks restart chart immediately during the publication interval`() {
+        val tracker = tracker(linuxHost = false)
+        val active = DesktopWarpConnection.State.VERIFIED
+        tracker.observe(warp(active, 500, 200), 2_000)
+        val reset = requireNotNull(tracker.observe(warp(active, 10, 20), 2_250).liveTraffic)
+        assertEquals(2_250L, reset.sessionStartMs)
+        assertEquals(0.0, reset.rxBps)
+        val rewind = requireNotNull(tracker.observe(warp(active, 30, 40), 2_100).liveTraffic)
+        assertEquals(2_100L, rewind.sessionStartMs)
+        assertTrue(rewind.samples.isEmpty())
+    }
+
+    @Test
     fun `warp session is started updated and finished in the persisted history`() {
         val tracker = tracker(linuxHost = true, checkpointMillis = 0L)
         assertNull(tracker.observe(warp(DesktopWarpConnection.State.VERIFIED, 100, 50), 1_000).error)

@@ -8,13 +8,14 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
-import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopByeDpiHostsMode
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopEngineOption
@@ -25,6 +26,10 @@ import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 import ru.ozero.shared.routingui.RoutingGroupAction
+
+private const val EXPECTED_WINDOWS_WARP_POLICY_FAILURE =
+    "Windows не поддерживает WARP внутри пользовательских правил маршрутизации. " +
+        "Уберите WARP из правил или выберите отдельный полный туннель WARP."
 
 internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
     private fun failure(id: String): String {
@@ -47,7 +52,6 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
             DesktopEngineOption.OPERA -> error("Automatic Opera is configured by default")
             DesktopEngineOption.MASQUE -> "Зарегистрируйте MASQUE-профиль перед подключением."
             DesktopEngineOption.BYEDPI -> "Offline ByeDPI"
-            DesktopEngineOption.TGWSS -> DESKTOP_TGWSS_BLOCKER_UI
             DesktopEngineOption.GFVPN -> if (desktop.gfVpnController.supported) {
                 DesktopGfVpnController.MISSING_NODES_MESSAGE
             } else {
@@ -62,9 +66,9 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
     @ValueSource(strings = ["en", "fr", "ja"])
     fun `unsupported TGWSS explains its gate in the selected language without starting a session`(language: String) {
         desktop.userPreferences = desktop.userPreferences.copy(languageTag = language)
-        val expected = DesktopStrings.get("desktop_tg_unavailable", language)
-        assertNotEquals(DESKTOP_TGWSS_BLOCKER_UI, expected)
-        assertEquals(expected, failure(DesktopEngineOption.TGWSS.name))
+        val expected = DesktopStrings.get("desktop_removed_engine", language)
+        assertNotEquals(DesktopStrings.get("desktop_removed_engine", "ru"), expected)
+        assertEquals(expected, failure("TGWSS"))
         assertNull(desktop.activeEngineId)
     }
 
@@ -119,6 +123,16 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
         }
     }
 
+    private fun assertMissingGfVpnTarget(windows: Boolean, windowsLanConflict: Boolean) {
+        desktop.gfVpnSettings = GfVpnV2Settings(manualLinks = "trojan://pw@192.0.2.1:443#Manual")
+        val reason = failure("GFVPN")
+        when {
+            windowsLanConflict -> assertEquals(LAN_BYPASS_CONFLICT, reason)
+            windows -> assertEquals(EXPECTED_WINDOWS_WARP_POLICY_FAILURE, reason)
+            else -> assertTrue(reason.contains("unavailable live targets: warp"))
+        }
+    }
+
     @ParameterizedTest
     @EnumSource(DesktopSplitTunnelMode::class)
     fun `missing policy target stops prepared engines before launch`(mode: DesktopSplitTunnelMode) {
@@ -130,15 +144,16 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
             }
             assertTrue(routingEditor.setFinal(RoutingGroupAction.engine("warp")))
             userPreferences = userPreferences.copy(splitTunnelMode = mode)
-            assertEquals(
+            val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+            val windowsLanConflict = windows && mode == DesktopSplitTunnelMode.BYPASS_LAN
+            val byeDpiFailure = if (windowsLanConflict) {
+                LAN_BYPASS_CONFLICT
+            } else {
                 "Полный туннель ByeDPI требует DNS движка и изменения правил. " +
-                    "Чтобы сохранить правила, включите цепочку с профилем sing-box.",
-                failure("BYEDPI"),
-            )
-            if (gfVpnController.supported) {
-                gfVpnSettings = GfVpnV2Settings(manualLinks = "trojan://pw@192.0.2.1:443#Manual")
-                assertTrue(failure("GFVPN").contains("unavailable live targets: warp"))
+                    "Чтобы сохранить правила, включите цепочку с профилем sing-box."
             }
+            assertEquals(byeDpiFailure, failure("BYEDPI"))
+            if (gfVpnController.supported) assertMissingGfVpnTarget(windows, windowsLanConflict)
             val chainProfile = org.json.JSONObject(cachedSource("Chain").profiles.first().profileJson)
             chainProfile.getJSONArray("outbounds").getJSONObject(0).put("tag", "proxy")
             chainProfile.put("route", org.json.JSONObject().put("final", "proxy"))
@@ -153,6 +168,17 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
                 byeDpiSettings = DesktopByeDpiSettings(hostsMode = DesktopByeDpiHostsMode.WHITELIST)
                 assertEquals("Параметры ByeDPI некорректны.", failure("BYEDPI"))
             }
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    fun `Windows rejects WARP as a custom policy target before starting a supported engine`() {
+        with(desktop) {
+            assertTrue(routingEditor.setFinal(RoutingGroupAction.engine("warp")))
+            assertEquals(EXPECTED_WINDOWS_WARP_POLICY_FAILURE, failure("SINGBOX"))
+            assertFalse(warpConnection.snapshot().sessionPresent)
+            assertTrue(policyRuntime.snapshot().reservedEngineIds.isEmpty())
         }
     }
 

@@ -14,7 +14,6 @@ class DesktopEngineNavigationTest {
             DesktopEngineOption.SINGBOX to SettingsDestination.Singbox,
             DesktopEngineOption.FPTN to SettingsDestination.Fptn,
             DesktopEngineOption.OPERA to SettingsDestination.Opera,
-            DesktopEngineOption.TGWSS to SettingsDestination.TelegramWss,
             DesktopEngineOption.MASQUE to SettingsDestination.Masque,
             DesktopEngineOption.GFVPN to SettingsDestination.GfVpn,
             null to SettingsDestination.AutoMode,

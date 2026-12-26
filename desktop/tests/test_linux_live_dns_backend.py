@@ -17,7 +17,7 @@ class LiveDnsBackendTest(unittest.TestCase):
         rules = helper.nft_dns_redirect_ruleset(
             ["1.1.1.1", "2606:4700:4700::1111"], tunnel_ipv6=True, interface_name="ozero42"
         )
-        foreign = 'meta oifname != "ozero42" meta oifkind { "tun", "wireguard", "vti", "vti6", "xfrm", "ovpn" } return'
+        foreign = 'meta oifname != "ozero42" meta oifkind { "tun", "wireguard", "amneziawg", "vti", "vti6", "xfrm", "ovpn" } return'
         self.assertEqual(2, rules.count(foreign))
         nat, filtering = rules.split("chain dns_egress")
         filtering, postrouting = filtering.split("chain postrouting_filter")

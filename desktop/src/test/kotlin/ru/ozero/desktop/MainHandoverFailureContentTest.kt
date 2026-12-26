@@ -39,29 +39,35 @@ internal class MainHandoverFailureContentTest : MainAppContentFixture() {
                 cancelStart = { error("Previous session already started") },
                 stop = { throw CompletionException(message, IOException("Interrupted cleanup")) },
             )
+            handoverRetryGuard = prompt to engineSwitch.retryGuard(null, switchSessions)
         }) { state ->
             val context = state.coroutineScope.coroutineContext
-            state.coroutineScope = CoroutineScope(context + SupervisorJob(context.job))
-            click("Отключить и продолжить")
-            settle()
-            assertEquals(message ?: "Не удалось повторить подключение.", state.handoverRetryError)
-            assertEquals(prompt, state.handoverPrompt)
-            onNodeWithText("Отключить и продолжить").assertIsEnabled()
-            click("Оставить как есть")
-            assertNull(state.handoverPrompt)
-            click("Подключить")
-            settle()
-            assertEquals(message ?: "Не удалось безопасно подключить WARP.", state.warpProfileError)
-            assertEquals(slot.id, state.preferredWarpProfileId)
-            assertNull(state.warpFirstConnectCancellation.get())
-            assertNull(state.policyRuntime.currentPolicySession)
+            val testJob = SupervisorJob(context.job)
+            state.coroutineScope = CoroutineScope(context + testJob)
+            try {
+                click("Отключить и продолжить")
+                settle()
+                assertEquals(message ?: "Не удалось повторить подключение.", state.handoverRetryError)
+                assertEquals(prompt, state.handoverPrompt)
+                onNodeWithText("Отключить и продолжить").assertIsEnabled()
+                click("Оставить как есть")
+                assertNull(state.handoverPrompt)
+                click("Подключить")
+                settle()
+                assertEquals(message ?: "Не удалось безопасно подключить WARP.", state.warpProfileError)
+                assertEquals(slot.id, state.preferredWarpProfileId)
+                assertNull(state.warpFirstConnectCancellation.get())
+                assertNull(state.policyRuntime.currentPolicySession)
+            } finally {
+                retireDesktopAppTestScope(testJob)
+            }
         }
     }
 
     @Test
     fun `cancelling cleanup keeps the retry prompt open and shows the localized cancellation message`() {
         val prompt = DesktopRouteConflictPrompt(
-            "FPTN", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER, testHandoverRoute,
+            "MASQUE", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER, testHandoverRoute,
         )
         content(configure = {
             configureTestHandoverRoute()
@@ -71,6 +77,7 @@ internal class MainHandoverFailureContentTest : MainAppContentFixture() {
                 cancelStart = { error("Previous session already started") },
                 stop = { throw CancellationException("internal cancellation detail") },
             )
+            handoverRetryGuard = prompt to engineSwitch.retryGuard(null, switchSessions)
         }) { state ->
             click("Отключить и продолжить")
             settle()

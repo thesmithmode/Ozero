@@ -32,7 +32,7 @@ class KaringHandoverLifecycleTest {
             ),
             result,
         )
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test
@@ -49,7 +49,7 @@ class KaringHandoverLifecycleTest {
             onStarting = { cancelled = true },
         ) { error("Unexpected start") }
         assertEquals(DesktopEngineStartOutcome.Cancelled, result)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test
@@ -58,6 +58,7 @@ class KaringHandoverLifecycleTest {
         var disconnected = false
         var cancelled = false
         var starts = 0
+        val restoration = mutableListOf<KaringRestoreResult>()
         val handover = KaringHandover(
             linuxPreflight = null,
             snapshot = { if (disconnected) emptySet() else setOf(route) },
@@ -68,20 +69,21 @@ class KaringHandoverLifecycleTest {
             },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
         val result = handover.start(
             true, true,
             isCancelled = { cancelled },
             onStarting = { if (starts == 1) cancelled = true },
+            onRestoreResult = { restoration.add(it) },
         ) {
             starts++
             conflict
         }
         assertEquals(DesktopEngineStartOutcome.Cancelled, result)
         assertEquals(1, starts)
-        assertEquals(listOf(false, true), commands)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(listOf(false), commands)
+        assertEquals(listOf(KaringRestoreResult.SKIPPED), restoration)
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test
@@ -105,7 +107,6 @@ class KaringHandoverLifecycleTest {
             },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
         var starts = 0
         val failure = DesktopEngineStartOutcome.Failed(true, "retry failed")
@@ -120,7 +121,7 @@ class KaringHandoverLifecycleTest {
                 }
             },
         )
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
         assertEquals(listOf(false), commands)
         assertTrue(retryFailed)
     }
@@ -141,7 +142,6 @@ class KaringHandoverLifecycleTest {
             },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
         val first = async {
             var starts = 0
@@ -151,7 +151,7 @@ class KaringHandoverLifecycleTest {
             assertEquals(DesktopEngineStartOutcome.Started, result)
             acquired.complete(Unit)
             release.await()
-            handover.finish(false, true)
+            handover.finish()
         }
         acquired.await()
         try {
@@ -165,7 +165,7 @@ class KaringHandoverLifecycleTest {
             release.complete(Unit)
         }
         first.await()
-        assertTrue(activeRoute.get())
-        assertEquals(listOf(false, true), commands)
+        assertFalse(activeRoute.get())
+        assertEquals(listOf(false), commands)
     }
 }

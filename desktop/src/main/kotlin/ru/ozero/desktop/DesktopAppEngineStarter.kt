@@ -26,6 +26,7 @@ import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.nativeStartupFailureOutcome
+import ru.ozero.desktop.vpn.routing.LinuxRouteHandoverIdentity
 import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroupAction
@@ -35,7 +36,6 @@ private const val MASQUE_SETUP = "Зарегистрируйте MASQUE-проф
 private const val SINGBOX_SETUP = "Импортируйте профиль sing-box в настройках движка."
 private const val BYEDPI_CONFIG = "Параметры ByeDPI некорректны."
 private const val URNETWORK_TERMS = "Подтвердите условия URnetwork перед Auto-подключением."
-
 internal const val LAN_BYPASS_CONFLICT = "Обход локальной сети несовместим с запретом прямого доступа к ней."
 
 private fun invalidLanBypass(config: RoutingConfig, bypassLan: Boolean): Boolean =
@@ -54,7 +54,7 @@ internal fun DesktopAppState.usesLinuxStandaloneByeDpiPolicy(): Boolean =
     System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
         byeDpiCapabilities.availableForFullTunnel &&
         !userPreferences.desktopProxyChainEnabled &&
-        requiresStandaloneByeDpiPolicy(routingEditor.config)
+        preferStandaloneByeDpiPolicy(routingEditor.config, runCatching { byeDpiSettings.effectiveArgs() }.getOrNull())
 
 internal fun standaloneByeDpiPolicyFailure(config: RoutingConfig, bypassLan: Boolean): String? = when {
     requiresStandaloneByeDpiPolicy(config) ->
@@ -73,9 +73,13 @@ internal fun markedByeDpiPolicySetupFailure(config: RoutingConfig, bypassLan: Bo
     return null
 }
 
-internal fun DesktopAppState.desktopRoutingSetupFailure(engineId: String): String? {
+internal fun DesktopAppState.desktopRoutingSetupFailure(
+    engineId: String,
+    warpSlot: DesktopWarpProfileSlot? = selectedWarpProfile,
+): String? {
     if (!routingEditor.valid) return "Исправьте ошибки правил маршрутизации перед подключением."
-    if (invalidLinuxPolicyLanBypass(
+    if (invalidWindowsLanBypass() ||
+        invalidLinuxPolicyLanBypass(
             routingEditor.config, userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
         )
     ) {
@@ -83,10 +87,8 @@ internal fun DesktopAppState.desktopRoutingSetupFailure(engineId: String): Strin
     }
     val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
     val primary = desktopPolicyEngineIdForAttempt(engineId) ?: engineId.lowercase()
-    if ("tgwss" in requiredPolicyEngineIds(primary) &&
-        (!linux || !DESKTOP_TGWSS_RELEASE_READY)
-    ) {
-        return DesktopStrings.get("desktop_tg_unavailable", DesktopStrings.resolveTag(userPreferences.languageTag))
+    if (primary == "tgwss" || "tgwss" in requiredPolicyEngineIds(primary)) {
+        return DesktopStrings.get("desktop_removed_engine", DesktopStrings.resolveTag(userPreferences.languageTag))
     }
     val missingChainProfile = userPreferences.desktopProxyChainEnabled && !singboxConfiguredForStart
     if (engineId == DesktopEngineOption.BYEDPI.name && linux && missingChainProfile) {
@@ -94,18 +96,21 @@ internal fun DesktopAppState.desktopRoutingSetupFailure(engineId: String): Strin
     }
     val chained = linux &&
         shouldUseByeDpiSingboxChain(singboxConfiguredForStart, userPreferences.desktopProxyChainEnabled)
-    if (engineId != DesktopEngineOption.BYEDPI.name || chained) return null
-    if (usesLinuxStandaloneByeDpiPolicy()) {
-        return markedByeDpiPolicySetupFailure(
+    val byeDpiFailure = if (engineId != DesktopEngineOption.BYEDPI.name || chained) {
+        null
+    } else if (usesLinuxStandaloneByeDpiPolicy()) {
+        markedByeDpiPolicySetupFailure(
             routingEditor.config,
             userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-            byeDpiSettings.args,
+            runCatching { byeDpiSettings.effectiveArgs() }.getOrNull() ?: return BYEDPI_CONFIG,
+        )
+    } else {
+        standaloneByeDpiPolicyFailure(
+            routingEditor.config,
+            userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
         )
     }
-    return standaloneByeDpiPolicyFailure(
-        routingEditor.config,
-        userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-    )
+    return byeDpiFailure ?: windowsWarpRoutingFailure(engineId, warpSlot)
 }
 
 internal fun requiresDesktopSystemVpn(
@@ -113,7 +118,9 @@ internal fun requiresDesktopSystemVpn(
     expectedPolicyEngineId: String?,
     linux: Boolean,
     byeDpiFullTunnelAvailable: Boolean,
+    windowsStandaloneWarp: Boolean = false,
 ): Boolean = expectedPolicyEngineId != null ||
+    windowsStandaloneWarp ||
     (
         engineId == DesktopEngineOption.BYEDPI.name &&
             linux &&
@@ -121,11 +128,13 @@ internal fun requiresDesktopSystemVpn(
         )
 
 internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String? = when (engineId) {
+    DesktopEngineOption.WARP.name -> windowsWarpRoutingFailure(engineId, selectedWarpProfile)
     DesktopEngineOption.FPTN.name -> FPTN_SETUP.takeIf { fptnToken == null || selectedFptnServer == null }
     DesktopEngineOption.MASQUE.name -> MASQUE_SETUP.takeIf { masqueSettings.profile == null }
-    DesktopEngineOption.GFVPN.name -> gfVpnController.validateStart(gfVpnSettings).exceptionOrNull()?.let {
-        it.message ?: DesktopGfVpnController.MISSING_NODES_MESSAGE
-    }
+    DesktopEngineOption.GFVPN.name -> gfVpnController.validateStart(gfVpnSettings, userPreferences.ipv6Enabled)
+        .exceptionOrNull()?.let {
+            it.message ?: DesktopGfVpnController.MISSING_NODES_MESSAGE
+        }
     DesktopEngineOption.URNETWORK.name -> URNETWORK_TERMS.takeIf { !userPreferences.urNetworkTermsAccepted }
     DesktopEngineOption.SINGBOX.name -> resolveConfiguredSingbox().exceptionOrNull()?.let {
         it.message ?: SINGBOX_SETUP
@@ -147,11 +156,10 @@ internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String
 
 internal fun DesktopAppState.karingPolicySetupFailure(engineId: String): String? = runCatching {
     val required = requiredPolicyEngineIds(engineId)
-    if ("tgwss" in required) {
-        configuredLinuxTelegramPolicyFactories(required, selectedWarpProfile, userPreferences.ipv6Enabled, false)
-    } else {
-        configuredProxyTargetFactories(required, setOf(engineId), userPreferences.ipv6Enabled)
+    require("tgwss" !in required) {
+        DesktopStrings.get("desktop_removed_engine", DesktopStrings.resolveTag(userPreferences.languageTag))
     }
+    configuredProxyTargetFactories(required, setOf(engineId), userPreferences.ipv6Enabled)
 }.exceptionOrNull()?.let { it.message ?: "Не удалось проверить конфигурацию маршрутизации." }
 
 internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() = { engineId, consent, profile ->
@@ -185,7 +193,7 @@ internal fun startPreparedDesktopTargets(
     }
     return CompletableFuture.completedFuture(
         if (closeUnusedResources(targets) && cleanupComplete()) {
-            DesktopEngineStartOutcome.Cancelled
+            cleanedStartupCancellation(cancellation)
         } else {
             DesktopEngineStartOutcome.Failed(false, "Не удалось очистить отменённое подключение.")
         },
@@ -198,6 +206,7 @@ private fun DesktopAppState.startPreparedPolicyTarget(
     consentHandover: Boolean,
     ipv6Enabled: Boolean,
     cleanupComplete: () -> Boolean = { true },
+    handoverIdentity: LinuxRouteHandoverIdentity? = null,
 ): CompletableFuture<DesktopEngineStartOutcome> = startPolicyTargets(
     targets = listOf(target),
     bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
@@ -205,6 +214,7 @@ private fun DesktopAppState.startPreparedPolicyTarget(
     ipv6Enabled = ipv6Enabled,
     cancellation = cancellation,
     cleanupComplete = cleanupComplete,
+    handoverIdentity = handoverIdentity,
 )
 
 internal fun DesktopAppState.desktopPolicyEngineIdForAttempt(engineId: String): String? =
@@ -217,33 +227,40 @@ internal fun DesktopAppState.desktopPolicyEngineIdForAttempt(engineId: String): 
             shouldUseByeDpiSingboxChain(singboxConfiguredForStart, userPreferences.desktopProxyChainEnabled),
         standaloneByeDpiPolicySupported = engineId == DesktopEngineOption.BYEDPI.name &&
             usesLinuxStandaloneByeDpiPolicy(),
-        telegramWssPolicySupported = engineId == DesktopEngineOption.TGWSS.name &&
-            desktopEngineReadiness.isSupported(engineId),
-    )
+    ).takeUnless { isWindowsStandaloneWarpAttempt(engineId) }
 
 internal fun DesktopAppState.startIdleDesktopEngineAttempt(
     engineId: String,
     consentHandover: Boolean,
     warpProfileForAttempt: DesktopWarpProfileSlot?,
     cancellation: DesktopEngineSwitch.Cancellation?,
+    handoverRoute: DesktopVpnRouteOwner? = null,
+    operaInputs: OperaAttemptInputs? = null,
 ): CompletableFuture<DesktopEngineStartOutcome> {
-    val routingFailure = desktopRoutingSetupFailure(engineId)
-    if (routingFailure != null) return failedBeforeStart(routingFailure)
-    val policyEngineId = desktopPolicyEngineIdForAttempt(engineId)
-    if (policyEngineId != null && "tgwss" in requiredPolicyEngineIds(policyEngineId)) {
-        return startLinuxTelegramWssPolicy(
-            warpProfileForAttempt ?: selectedWarpProfile,
-            consentHandover,
-            cancellation,
-            activeEngineId = policyEngineId,
-        )
+    val handoverFailure = if (consentHandover && requiresManualPolicyHandover(engineId, handoverRoute)) {
+        "Правила маршрутизации изменились. Отключите конфликтующий VPN вручную и повторите подключение."
+    } else {
+        null
     }
+    val handoverIdentity = handoverRoute?.let { route ->
+        route.handoverManager?.let { manager ->
+            route.interfaceIndex?.let { index ->
+                LinuxRouteHandoverIdentity(route.interfaceName, index, manager)
+            }
+        }
+    }
+    val routingFailure = handoverFailure ?: desktopRoutingSetupFailure(engineId, warpProfileForAttempt)
+    if (routingFailure != null) return failedBeforeStart(routingFailure)
     if (isLinuxNativePolicyEngine(engineId) &&
         requiredPolicyEngineIds(engineId.lowercase()).count { it in LINUX_NATIVE_POLICY_ENGINES } > 1
     ) {
-        return startLinuxNativePolicy(engineId, consentHandover, warpProfileForAttempt, cancellation)
+        return startLinuxNativePolicy(
+            engineId, consentHandover, warpProfileForAttempt, cancellation, handoverIdentity,
+        )
     }
-    return startSingleDesktopEngine(engineId, consentHandover, warpProfileForAttempt, cancellation)
+    return startSingleDesktopEngine(
+        engineId, consentHandover, warpProfileForAttempt, cancellation, handoverRoute, operaInputs,
+    )
 }
 
 private fun DesktopAppState.startSingleDesktopEngine(
@@ -251,30 +268,22 @@ private fun DesktopAppState.startSingleDesktopEngine(
     consentHandover: Boolean,
     warpProfileForAttempt: DesktopWarpProfileSlot?,
     cancellation: DesktopEngineSwitch.Cancellation?,
+    handoverRoute: DesktopVpnRouteOwner?,
+    operaInputs: OperaAttemptInputs?,
 ): CompletableFuture<DesktopEngineStartOutcome> = when (engineId) {
     DesktopEngineOption.URNETWORK.name -> startUrnetworkEngine(consentHandover, cancellation)
-    DesktopEngineOption.WARP.name -> startWarpEngine(consentHandover, warpProfileForAttempt, cancellation)
-    DesktopEngineOption.TGWSS.name -> {
-        val slot = warpProfileForAttempt ?: selectedWarpProfile
-        if (!DesktopEngineReadiness().isSupported(engineId)) {
-            val language = DesktopStrings.resolveTag(userPreferences.languageTag)
-            failedBeforeStart(DesktopStrings.get("desktop_tg_unavailable", language))
-        } else if (slot == null) {
-            failedBeforeStart("Импортируйте профиль WARP перед подключением.")
-        } else {
-            startLinuxTelegramWssPolicy(slot, consentHandover, cancellation)
-        }
-    }
+    DesktopEngineOption.WARP.name ->
+        startWarpEngine(consentHandover, warpProfileForAttempt, cancellation, handoverRoute)
     DesktopEngineOption.BYEDPI.name -> {
         if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
             userPreferences.desktopProxyChainEnabled
         ) {
             resolveConfiguredSingbox().fold(
-                onSuccess = { startConfiguredByeDpiChain(it, consentHandover) },
+                onSuccess = { startConfiguredByeDpiChain(it, consentHandover, handoverRoute, cancellation) },
                 onFailure = { failedBeforeStart(it.message ?: SINGBOX_SETUP) },
             )
         } else if (usesLinuxStandaloneByeDpiPolicy()) {
-            startMarkedByeDpiPolicy(consentHandover)
+            startMarkedByeDpiPolicy(consentHandover, cancellation)
         } else {
             startStandaloneByeDpi(
                 capabilities = byeDpiCapabilities,
@@ -289,17 +298,20 @@ private fun DesktopAppState.startSingleDesktopEngine(
             )
         }
     }
-    DesktopEngineOption.SINGBOX.name -> startConfiguredSingbox(consentHandover)
+    DesktopEngineOption.SINGBOX.name -> startConfiguredSingbox(consentHandover, handoverRoute, cancellation)
     DesktopEngineOption.FPTN.name -> startFptnEngine(consentHandover, cancellation)
     DesktopEngineOption.OPERA.name -> {
-        val opera = operaPolicyInput()
+        val inputs = operaInputs ?: userPreferences.operaAttemptInputs()
+        val opera = operaPolicyInput(inputs)
         connectProxyEngine(
             DesktopProxyEngineFactory.OPERA_ID,
             opera.configJson,
             opera.upstreamHosts,
-            userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+            inputs.bypassLan,
             consentHandover,
-            userPreferences.ipv6Enabled,
+            inputs.ipv6Enabled,
+            handoverIdentity = handoverRoute?.let(::desktopLinuxHandoverIdentity),
+            cancellation = cancellation,
         )
     }
     DesktopEngineOption.MASQUE.name -> {
@@ -320,10 +332,12 @@ private fun DesktopAppState.startSingleDesktopEngine(
                 userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
                 consentHandover,
                 userPreferences.ipv6Enabled,
+                handoverIdentity = handoverRoute?.let(::desktopLinuxHandoverIdentity),
+                cancellation = cancellation,
             )
         }
     }
-    DesktopEngineOption.GFVPN.name -> startGfVpnEngine(consentHandover, cancellation)
+    DesktopEngineOption.GFVPN.name -> startGfVpnEngine(consentHandover, cancellation, handoverRoute)
     else -> failedBeforeStart("Для этого движка на ПК ещё не подключён runtime.")
 }
 
@@ -415,20 +429,54 @@ internal fun missingEgressTargetOutcome(engine: String, cleanup: () -> Boolean):
     return DesktopEngineStartOutcome.Failed(cleaned, "$engine egress target is not ready.")
 }
 
+// Use only before resource acquisition or after confirmed rollback. Once policy takes
+// ownership its runtime supplies cleanup confirmation separately from the generic outcome.
+internal fun cleanedStartupCancellation(cancellation: DesktopEngineSwitch.Cancellation?): DesktopEngineStartOutcome {
+    cancellation?.confirmCancelledStartupCleanup()
+    return DesktopEngineStartOutcome.Cancelled
+}
+
 private fun DesktopAppState.startWarpEngine(
     consentHandover: Boolean,
     warpProfileForAttempt: DesktopWarpProfileSlot?,
     cancellation: DesktopEngineSwitch.Cancellation?,
+    handoverRoute: DesktopVpnRouteOwner?,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val slot = warpProfileForAttempt
     return if (slot == null) {
         failedBeforeStart("Импортируйте профиль WARP перед подключением.")
+    } else if (isWindowsStandaloneWarpAttempt(DesktopEngineOption.WARP.name)) {
+        warpConnection.connect(
+            slot.profile,
+            slot.name,
+            bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN &&
+                routingEditor.config.privateDirect,
+            ipv6Enabled = userPreferences.ipv6Enabled,
+            consentHandover = consentHandover,
+        ).thenApplyAsync({ result ->
+            when (result) {
+                DesktopWarpConnection.StartupAttemptResult.Active -> DesktopEngineStartOutcome.Started
+                DesktopWarpConnection.StartupAttemptResult.Cancelled -> cleanedStartupCancellation(cancellation)
+                DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete -> warpStartupFailureOutcome(
+                    cleanupComplete = true,
+                    safeError = warpConnection.snapshot().errorMessage,
+                    failure = warpConnection.snapshot().diagnosticFailure,
+                )
+                DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending -> warpStartupFailureOutcome(
+                    cleanupComplete = false,
+                    safeError = warpConnection.snapshot().errorMessage,
+                    failure = warpConnection.snapshot().diagnosticFailure,
+                )
+                DesktopWarpConnection.StartupAttemptResult.NotStarted -> DesktopEngineStartOutcome.Rejected
+            }
+        }, DesktopIoExecutors.executor)
     } else {
         warpConnection.connectEgressOnly(
             slot.profile,
             slot.name,
             consentHandover = consentHandover,
             ipv6Enabled = userPreferences.ipv6Enabled,
+            handoverIdentity = handoverRoute?.let(::desktopLinuxHandoverIdentity),
         ).thenComposeAsync({ result ->
             when (result) {
                 DesktopWarpConnection.StartupAttemptResult.Active -> {
@@ -454,11 +502,12 @@ private fun DesktopAppState.startWarpEngine(
                         )
                         startPreparedPolicyTarget(
                             cancellation, policyTarget, consentHandover, userPreferences.ipv6Enabled,
+                            handoverIdentity = handoverRoute?.let(::desktopLinuxHandoverIdentity),
                         )
                     }
                 }
                 DesktopWarpConnection.StartupAttemptResult.Cancelled ->
-                    CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
+                    CompletableFuture.completedFuture(cleanedStartupCancellation(cancellation))
                 DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete ->
                     CompletableFuture.completedFuture(
                         warpStartupFailureOutcome(
@@ -543,6 +592,7 @@ private fun DesktopAppState.startFptnEngine(
 
 private fun DesktopAppState.startMarkedByeDpiPolicy(
     consentHandover: Boolean,
+    cancellation: DesktopEngineSwitch.Cancellation?,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val config = runCatching { byeDpiSettings.runtimeConfig() }.getOrElse { return failedBeforeStart(BYEDPI_CONFIG) }
     val runtime = runCatching { BundledByeDpiRuntime() }.getOrElse {
@@ -552,12 +602,15 @@ private fun DesktopAppState.startMarkedByeDpiPolicy(
     return connectPolicyProxyEngine(
         runtime, config, emptyList(), userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
         "byedpi", consentHandover, userPreferences.ipv6Enabled,
+        cancellation = cancellation,
     )
 }
 
 private fun DesktopAppState.startConfiguredByeDpiChain(
     selected: SingboxDesktopProfile,
     consentHandover: Boolean,
+    handoverRoute: DesktopVpnRouteOwner?,
+    cancellation: DesktopEngineSwitch.Cancellation?,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val config = runCatching { byeDpiSettings.runtimeConfig() }.getOrElse {
         return failedBeforeStart(BYEDPI_CONFIG)
@@ -568,6 +621,8 @@ private fun DesktopAppState.startConfiguredByeDpiChain(
             setOf("byedpi-singbox"),
             userPreferences.ipv6Enabled,
             consentHandover = consentHandover,
+            handoverIdentity = handoverRoute?.let(::desktopLinuxHandoverIdentity),
+            cancellation = cancellation,
         )
     }.getOrElse {
         return failedBeforeStart(it.message ?: "Правила требуют недоступный target.")
@@ -581,6 +636,8 @@ private fun DesktopAppState.startConfiguredByeDpiChain(
         consentHandover,
         userPreferences.ipv6Enabled,
         policyDnsServerAddress,
+        handoverRoute?.let(::desktopLinuxHandoverIdentity),
+        cancellation,
     )
 }
 
@@ -613,11 +670,15 @@ internal fun DesktopAppState.resolveConfiguredSingbox(
 
 private fun DesktopAppState.startConfiguredSingbox(
     consentHandover: Boolean,
+    handoverRoute: DesktopVpnRouteOwner?,
+    cancellation: DesktopEngineSwitch.Cancellation?,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val composed = resolveConfiguredSingbox().getOrElse {
         return failedBeforeStart(it.message ?: SINGBOX_SETUP)
     }
-    if (userPreferences.desktopProxyChainEnabled) return startConfiguredByeDpiChain(composed, consentHandover)
+    if (userPreferences.desktopProxyChainEnabled) {
+        return startConfiguredByeDpiChain(composed, consentHandover, handoverRoute, cancellation)
+    }
     val runtime = runCatching { BundledSingboxRuntime.extract() }.getOrElse {
         return failedBeforeStart(it.message ?: "Не удалось подготовить sing-box runtime.")
     }
@@ -640,7 +701,15 @@ private fun DesktopAppState.startConfiguredSingbox(
         "singbox",
         consentHandover,
         userPreferences.ipv6Enabled,
+        handoverIdentity = handoverRoute?.let(::desktopLinuxHandoverIdentity),
+        cancellation = cancellation,
     )
+}
+
+internal fun desktopLinuxHandoverIdentity(route: DesktopVpnRouteOwner): LinuxRouteHandoverIdentity? {
+    val manager = route.handoverManager ?: return null
+    val index = route.interfaceIndex ?: return null
+    return LinuxRouteHandoverIdentity(route.interfaceName, index, manager)
 }
 
 internal val DesktopAppState.activeEngineId get() = when {

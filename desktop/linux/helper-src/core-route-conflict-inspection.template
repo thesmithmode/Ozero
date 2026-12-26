@@ -69,7 +69,7 @@ def describe_tunnel_device(table, device, require_link=False):
     link_info = links[0].get("linkinfo")
     kind = link_info.get("info_kind") if isinstance(link_info, dict) else None
     is_kernel_tun = os.path.exists("/sys/class/net/" + device + "/tun_flags")
-    if kind not in {"tun", "wireguard", "ipip", "sit", "gre", "vti", "xfrm", "ip6tnl", "ip6gre"} and not is_kernel_tun:
+    if kind not in {"tun", "wireguard", "amneziawg", "ipip", "sit", "gre", "vti", "xfrm", "ip6tnl", "ip6gre"} and not is_kernel_tun:
         return None
     try:
         owner_info = find_tunnel_fd_owner(device)
@@ -77,8 +77,8 @@ def describe_tunnel_device(table, device, require_link=False):
         # The link is a real conflicting tunnel, but no process identity
         # was established. Manual recovery is safe; picking a PID is not.
         return table, device, None
-    owner = "wireguard" if kind == "wireguard" else None
-    if owner_info is not None:
+    owner = kind if kind in {"wireguard", "amneziawg"} else None
+    if owner_info is not None and kind != "amneziawg":
         owner = f"{owner_info[1]} uid={owner_info[0]}"
     return table, device, owner
 
@@ -120,6 +120,13 @@ def recognize_vpn_handover(device, owner):
             return None, None, None, "unavailable"
         if systemd_vpn is not None:
             return "systemd-wg-quick", systemd_vpn, None, "confirmed"
+    if owner == "amneziawg":
+        try:
+            systemd_vpn = awgquick_unit_for_device(device)
+        except HelperError:
+            return None, None, None, "unavailable"
+        if systemd_vpn is not None:
+            return "systemd-awg-quick", systemd_vpn, None, "confirmed"
     try:
         network_manager_vpn = network_manager_vpn_by_address(device, active)
     except MissingHelperDependency:
@@ -129,6 +136,24 @@ def recognize_vpn_handover(device, owner):
     if network_manager_vpn is not None:
         return "network-manager", network_manager_vpn, None, "confirmed"
     return None, None, None, "unsupported"
+
+
+def handover_identity_is_current(identity, device, manager):
+    if not isinstance(identity, dict):
+        return False
+    if identity.get("interfaceName") != device or identity.get("manager") != manager:
+        return False
+    expected_index = identity.get("interfaceIndex")
+    if type(expected_index) is not int or expected_index <= 0:
+        return False
+    try:
+        links = query_ip_json(["-d", "link", "show", "dev", device])
+    except HelperError:
+        return False
+    return (
+        isinstance(links, list) and len(links) == 1 and isinstance(links[0], dict) and
+        type(links[0].get("ifindex")) is int and links[0]["ifindex"] == expected_index
+    )
 
 
 def describe_tunnel_route(table, route):
@@ -326,7 +351,11 @@ def network_manager_vpn_by_address(device, active, target_uuid=None):
     if device is None and not network_manager_openvpn_tunnel(candidate):
         return None
     active_path = network_manager_active_path(row[0])
-    if active_path is None or not nm_openvpn_owner_matches(candidate, active_path):
+    if active_path is None or not (
+        nm_openvpn_owner_matches(candidate, active_path)
+        or nm_openconnect_owner_matches(candidate, active_path)
+        or nm_vpnc_owner_matches(candidate, active_path)
+    ):
         return None
     return row[0], row[1], candidate
 
@@ -339,6 +368,8 @@ def network_manager_openvpn_tunnel(device):
     if owner == "openvpn uid=0" and openvpn_unit_for_device(device) is not None:
         return False
     if owner == "wireguard" and wgquick_unit_for_device(device) is not None:
+        return False
+    if owner == "amneziawg" and awgquick_unit_for_device(device) is not None:
         return False
     return True
 
@@ -362,6 +393,80 @@ def cgnat_only_routes(routes, family):
     return True
 
 
+def cgnat_early_lookup_rule(rule):
+    # Preserve compatibility with older Tailscale RPDB snapshots that use the
+    # inverted Tailscale socket mark at a nonstandard preference. This narrow
+    # form is never accepted at Tailscale's reserved 5200/5270 priorities,
+    # where the dedicated exact predicates above must match.
+    allowed = {"priority", "pref", "src", "not", "fwmark", "fwmask", "table", "lookup", "protocol"}
+    priority = route_rule_priority(rule)
+    if (priority is None or priority in {5200, 5270} or ("priority" in rule and "pref" in rule)
+            or set(rule) - allowed or rule.get("src", "all") != "all"
+            or "not" not in rule or (rule["not"] is not None and rule["not"] is not True)
+            or "fwmark" not in rule
+            or ("table" in rule and "lookup" in rule)):
+        return False
+    mark = rule["fwmark"]
+    inline_mask = None
+    if isinstance(mark, str) and "/" in mark:
+        parts = mark.split("/")
+        if len(parts) != 2:
+            return False
+        mark, inline_mask = parts
+    mask = rule.get("fwmask", inline_mask)
+    if inline_mask is not None and "fwmask" in rule and routing_number(inline_mask) != routing_number(mask):
+        return False
+    if routing_number(mark) != 0x80000 or routing_number(mask) != 0xFF0000:
+        return False
+    if routing_number(rule.get("table", rule.get("lookup"))) != 52:
+        return False
+    protocol = rule.get("protocol")
+    return protocol is None or (
+        (type(protocol) is int and 0 <= protocol <= 255)
+        or (isinstance(protocol, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", protocol))
+    )
+
+
+def tailscale_fwmark_rule(rule):
+    # Tailscale applies this mark only to its own sockets. The unmarked 5270
+    # lookup of table 52 is validated separately as a real route.
+    allowed = {
+        "priority", "pref", "src", "fwmark", "fwmask", "table", "lookup", "action", "type", "protocol",
+    }
+    priority = route_rule_priority(rule)
+    if (priority not in {5210, 5230, 5250} or set(rule) - allowed
+            or rule.get("src", "all") != "all" or "fwmark" not in rule
+            or ("table" in rule and "lookup" in rule)):
+        return False
+    mark = rule["fwmark"]
+    inline_mask = None
+    if isinstance(mark, str) and "/" in mark:
+        mark, inline_mask = mark.split("/", 1)
+    mask_value = rule.get("fwmask", inline_mask)
+    if inline_mask is not None and "fwmask" in rule:
+        if routing_number(inline_mask) != routing_number(rule["fwmask"]):
+            return False
+    if routing_number(mark) != 0x80000 or routing_number(mask_value) != 0xFF0000:
+        return False
+    target = rule.get("table", rule.get("lookup"))
+    if "action" in rule and "type" in rule and rule["action"] != rule["type"]:
+        return False
+    action = rule.get("type", rule.get("action"))
+    protocol = rule.get("protocol")
+    if protocol is not None and not (
+        (type(protocol) is int and 0 <= protocol <= 255)
+        or (isinstance(protocol, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", protocol))
+    ):
+        return False
+    if priority == 5250:
+        return target is None and action in ("unreachable", "7")
+    if action is not None:
+        return False
+    normalized = str(target).casefold() if target is not None else ""
+    expected = {5210: {"main", "254"}, 5230: {"default", "253"}}
+    return normalized in expected.get(priority, set())
+
+
 def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
     def accepted(routed):
         if observed is not None:
@@ -377,6 +482,8 @@ def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
         "not", "suppress_prefixlen", "suppress_ifgroup", "iif_detached", "oif_detached",
     }
     table = rule.get("table", rule.get("lookup"))
+    if tailscale_fwmark_rule(rule):
+        return True
     if set(rule) - selector_keys or ("table" in rule and "lookup" in rule):
         return False
     if table in ("main", "254", 254) and type(rule.get("suppress_prefixlen")) is int:
@@ -391,7 +498,8 @@ def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
         safe_networks = (
             (ipaddress.ip_network("10.0.0.0/8"), ipaddress.ip_network("172.16.0.0/12"),
              ipaddress.ip_network("192.168.0.0/16"), ipaddress.ip_network("169.254.0.0/16"),
-             ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("224.0.0.0/4")) if family == 4 else
+             ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("224.0.0.0/4"),
+             ipaddress.ip_network("100.64.0.0/10")) if family == 4 else
             (ipaddress.ip_network("fc00::/7"), ipaddress.ip_network("fe80::/10"),
              ipaddress.ip_network("::1/128"), ipaddress.ip_network("ff00::/8"))
         )
@@ -417,12 +525,28 @@ def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
                 return False
             routed = True
             if (not isinstance(route.get("dev"), str) or not route["dev"]
-                    or "via" in route or "nexthops" in route or "multipath" in route
+                    or "nexthops" in route or "multipath" in route
                     or "nhid" in route or "encap" in route):
                 return False
+            if "gateway" in route and "via" in route:
+                return False
+            gateway = route.get("gateway")
+            via = route.get("via")
             if "gateway" in route:
+                if not isinstance(gateway, str):
+                    return False
+            elif "via" in route:
+                if isinstance(via, str):
+                    gateway = via
+                elif (isinstance(via, dict) and set(via) == {"family", "addr"}
+                      and via.get("family") == ("inet" if family == 4 else "inet6")
+                      and isinstance(via.get("addr"), str)):
+                    gateway = via["addr"]
+                else:
+                    return False
+            if gateway is not None:
                 try:
-                    if ipaddress.ip_address(route["gateway"]).version != family:
+                    if ipaddress.ip_address(gateway).version != family:
                         return False
                 except (TypeError, ValueError):
                     return False
@@ -443,13 +567,19 @@ def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
         or BRIDGE_TABLE_INDEX_BASE <= table < BRIDGE_TABLE_INDEX_BASE + BRIDGE_TABLE_INDEX_COUNT
     ):
         return False
+    table_argument = str(table)
     try:
         routes = query_ip_json(
-            ["-" + str(family), "route", "show", "table", str(table)], allow_missing=True
+            ["-" + str(family), "route", "show", "table", table_argument], allow_missing=True
         )
         if routes == []:
             return accepted(False)
-        if allow_routed and cgnat_only_routes(routes, family):
+        # Older Tailscale versions can add an inverted-mark CGNAT lookup at a
+        # nonstandard preference. Accept its exact table contents only while
+        # an early local capture guard protects traffic from later changes.
+        # Malformed 5200/5270 selectors never use this compatibility path.
+        if (table == 52 and cgnat_early_lookup_rule(rule)
+                and allow_routed and cgnat_only_routes(routes, family)):
             return accepted(True)
         return False
     except HelperError:
@@ -458,7 +588,72 @@ def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
         return False
 
 
+def tailscale_only_routes(routes, family):
+    if family not in (4, 6) or not isinstance(routes, list) or not routes:
+        return False
+    allowed = (ipaddress.ip_network("100.64.0.0/10"),) if family == 4 else (
+        ipaddress.ip_network("fd7a:115c:a1e0::/48"),
+    )
+    for route in routes:
+        if (not isinstance(route, dict) or route.get("type", "unicast") != "unicast"
+                or not isinstance(route.get("dst"), str)):
+            return False
+        try:
+            network = ipaddress.ip_network(route["dst"], strict=False)
+        except ValueError:
+            return False
+        if network.version != family or not any(network.subnet_of(prefix) for prefix in allowed):
+            return False
+    return True
+
+
+def tailscale_mesh_lookup(rule, family):
+    priority = route_rule_priority(rule)
+    if priority not in {5200, 5270}:
+        return False
+    allowed = {"priority", "pref", "src", "not", "fwmark", "fwmask", "table", "lookup", "protocol"}
+    if (set(rule) - allowed or rule.get("src", "all") != "all"
+            or ("table" in rule and "lookup" in rule)
+            or ("not" in rule and rule["not"] is not None and rule["not"] is not True)):
+        return False
+    if priority == 5200:
+        if "not" not in rule or "fwmark" not in rule:
+            return False
+        mark = rule["fwmark"]
+        inline_mask = None
+        if isinstance(mark, str) and "/" in mark:
+            parts = mark.split("/")
+            if len(parts) != 2:
+                return False
+            mark, inline_mask = parts
+        mask = rule.get("fwmask", inline_mask)
+        if (inline_mask is not None and "fwmask" in rule
+                and routing_number(inline_mask) != routing_number(rule["fwmask"])):
+            return False
+        if routing_number(mark) != 0x80000 or routing_number(mask) != 0xff0000:
+            return False
+    if priority == 5270 and any(key in rule for key in ("not", "fwmark", "fwmask")):
+        return False
+    table = rule.get("table", rule.get("lookup"))
+    if routing_number(table) != 52:
+        return False
+    if "protocol" in rule:
+        protocol = rule["protocol"]
+        if not ((type(protocol) is int and 0 <= protocol <= 255)
+                or (isinstance(protocol, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", protocol))):
+            return False
+    try:
+        routes = query_ip_json(
+            ["-" + str(family), "route", "show", "table", "52"], allow_missing=True
+        )
+    except HelperError:
+        return False
+    return isinstance(routes, list) and (routes == [] or tailscale_only_routes(routes, family))
+
+
 def inert_early_control_flow(rule, priority):
+    if tailscale_fwmark_rule(rule):
+        return True
     action = rule.get("action")
     if action == "nop" or (action is None and "nop" in rule and rule["nop"] is None):
         return not set(rule) - {"priority", "pref", "src", "action", "protocol", "nop"}

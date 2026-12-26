@@ -4,6 +4,10 @@ import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import javax.swing.SwingUtilities
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -12,11 +16,15 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.urnetwork.UrnetworkTunnelFactory
+import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.shared.routingui.DnsProvider
+import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.shared.routingui.RoutingGroupAction
 
 internal class MainEngineStarterOwnershipTest : MainOrchestrationFixture() {
     @Test
@@ -68,6 +76,17 @@ internal class MainEngineStarterOwnershipTest : MainOrchestrationFixture() {
         assertEquals(DesktopEngineStartOutcome.Cancelled, outcome)
         assertEquals(1, starts)
         assertEquals(1, closed)
+        assertTrue(cancelled.cancelledStartupCleaned)
+    }
+
+    @Test
+    fun `a cancelled policy result alone cannot authorize handover restoration`() {
+        val owner = DesktopEngineSwitch.Cancellation("WARP")
+        val result = startPreparedDesktopTarget(owner, AutoCloseable { error("Policy owns the lease") }) {
+            CompletableFuture.completedFuture(DesktopProxyConnection.StartOutcome.Cancelled)
+        }.get(5, TimeUnit.SECONDS)
+        assertEquals(DesktopEngineStartOutcome.Cancelled, result)
+        assertFalse(owner.cancelledStartupCleaned)
     }
 
     @Test
@@ -77,6 +96,7 @@ internal class MainEngineStarterOwnershipTest : MainOrchestrationFixture() {
         val result = startPreparedDesktopTarget(cancelled, AutoCloseable { throw IOException("still busy") }) {
             error("Cancelled target must not start")
         }.get(5, TimeUnit.SECONDS)
+        assertFalse(cancelled.cancelledStartupCleaned)
         assertTrue(result is DesktopEngineStartOutcome.Failed)
         assertFalse((result as DesktopEngineStartOutcome.Failed).cleanupComplete)
     }
@@ -92,6 +112,7 @@ internal class MainEngineStarterOwnershipTest : MainOrchestrationFixture() {
             cleanupComplete = { false },
         ) { error("Cancelled target must not start") }.get(5, TimeUnit.SECONDS)
         assertTrue(closed)
+        assertFalse(cancelled.cancelledStartupCleaned)
         assertTrue(result is DesktopEngineStartOutcome.Failed)
         assertFalse((result as DesktopEngineStartOutcome.Failed).cleanupComplete)
     }
@@ -158,16 +179,37 @@ internal class MainEngineStarterOwnershipTest : MainOrchestrationFixture() {
         val connection = UrnetworkDesktopConnection(host)
         DesktopAppTestFixture(home, urNetworkConnection = connection).use { fixture ->
             val state = fixture.contentState()
-            state.userPreferences = state.userPreferences.copy(urNetworkTermsAccepted = true, ipv6Enabled = false)
-            repeat(2) {
-                val outcome = state.startIdleDesktopEngine("URNETWORK", false, null).get(5, TimeUnit.SECONDS)
-                assertTrue(outcome is DesktopEngineStartOutcome.Failed)
-                assertTrue((outcome as DesktopEngineStartOutcome.Failed).cleanupComplete)
-                assertNull(state.policyRuntime.currentPolicySession)
-                assertFalse(connection.snapshot().cleanupPending)
-                assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
-                // Completion schedules UI publication; observe the UI only after its prior events.
-                SwingUtilities.invokeAndWait { assertEquals(connection.snapshot(), state.urNetworkSnapshot) }
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            state.coroutineScope = scope
+            try {
+                state.userPreferences = state.userPreferences.copy(
+                    urNetworkTermsAccepted = true, ipv6Enabled = false, manualEngineId = "URNETWORK",
+                )
+                repeat(2) {
+                    val outcome = state.startIdleDesktopEngine("URNETWORK", false, null).get(5, TimeUnit.SECONDS)
+                    assertTrue(outcome is DesktopEngineStartOutcome.Failed)
+                    assertTrue((outcome as DesktopEngineStartOutcome.Failed).cleanupComplete)
+                    assertNull(state.policyRuntime.currentPolicySession)
+                    assertFalse(connection.snapshot().cleanupPending)
+                    assertEquals(UrnetworkDesktopConnection.State.FAILED, connection.snapshot().state)
+                    assertTrue(connection.snapshot().failure?.isNotBlank() == true)
+                    // Completion schedules UI publication; observe the UI only after its prior events.
+                    SwingUtilities.invokeAndWait {
+                        assertEquals(connection.snapshot(), state.urNetworkSnapshot)
+                        state.finishDesktopConnect(
+                            DesktopAutoConnectCoordinator.Result.Exhausted("preparation failed", true),
+                            null,
+                            "URNETWORK",
+                            listOf("URNETWORK"),
+                        )
+                        assertEquals(
+                            DesktopPowerAction.START,
+                            state.homeModel(DesktopHomeAccess.Standard, null).powerAction(),
+                        )
+                    }
+                }
+            } finally {
+                scope.cancel()
             }
         }
         val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
@@ -221,5 +263,22 @@ internal class MainEngineStarterOwnershipTest : MainOrchestrationFixture() {
                 assertFalse(requiresDesktopSystemVpn("WARP", null, linux, available))
             }
         }
+    }
+
+    @Test
+    fun `Windows standalone WARP accepts only the default full tunnel policy`() {
+        assertTrue(isWindowsStandaloneWarpConfig(RoutingConfig()))
+        assertFalse(isWindowsStandaloneWarpConfig(RoutingConfig(finalAction = RoutingGroupAction.Direct)))
+        assertFalse(isWindowsStandaloneWarpConfig(RoutingConfig(finalAction = RoutingGroupAction.Block)))
+        assertFalse(isWindowsStandaloneWarpConfig(RoutingConfig(dnsProvider = DnsProvider.CLOUDFLARE)))
+        assertTrue(
+            requiresDesktopSystemVpn(
+                "WARP",
+                null,
+                linux = false,
+                byeDpiFullTunnelAvailable = false,
+                windowsStandaloneWarp = true,
+            ),
+        )
     }
 }

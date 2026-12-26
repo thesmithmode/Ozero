@@ -53,7 +53,7 @@ internal class MainDesktopStateBoundaryTest : MainDesktopActionFixture() {
     fun `switch owners read live idle state and local IDs require the sing-box owner`() {
         with(desktop) {
             assertEquals(
-                setOf("POLICY", "CONNECTION", "TGWSS", "WARP", "FPTN", "BYEDPI", "URNETWORK"),
+                setOf("POLICY", "CONNECTION", "WARP", "FPTN", "BYEDPI", "URNETWORK"),
                 switchSessionsByOwner.keys,
             )
             switchSessionsByOwner.forEach { (owner, session) ->

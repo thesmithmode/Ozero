@@ -76,7 +76,7 @@ class DesktopOperaSettingsScreenTest {
                 )
             }
 
-            onNodeWithText("VPN и SOCKS5 через Opera. TCP и DNS через Cloudflare DoH; остальной UDP не поддерживается.")
+            onNodeWithText("VPN и SOCKS5 через Opera. TCP и DNS через DoH; остальной UDP не поддерживается.")
                 .assertIsDisplayed()
             onNodeWithText("Использовать в авторежиме").assertIsDisplayed()
             listOf(

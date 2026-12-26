@@ -42,7 +42,6 @@ PLATFORMS = {
     "windows": {
         "hev": ("windows-x86_64", "windows-x86_64/hev-socks5-tunnel.exe", {"windows-x86_64/hev-socks5-tunnel.exe", "windows-x86_64/wintun.dll"}),
         "warp": ("warp/windows-x86_64", "warp/windows-x86_64/amneziawg.exe", {"warp/windows-x86_64/amneziawg.exe", "warp/windows-x86_64/wintun.dll"}),
-        "tgwss-underlay": ("tgwss-underlay/windows-x86_64", "tgwss-underlay/windows-x86_64/ozero-tgwss-underlay.exe", {"tgwss-underlay/windows-x86_64/ozero-tgwss-underlay.exe"}),
         "masque": ("masque/windows-x86_64", "masque/windows-x86_64/usque.exe", {"masque/windows-x86_64/usque.exe", "masque/windows-x86_64/ozero-masque-ready.exe", "masque/windows-x86_64/wintun.dll"}),
         "singbox": ("singbox/windows-x86_64", "singbox/windows-x86_64/sing-box.exe", {"singbox/windows-x86_64/sing-box.exe"}),
         "byedpi": ("byedpi/windows-x86_64", "byedpi/windows-x86_64/ciadpi.exe", {"byedpi/windows-x86_64/ciadpi.exe"}),

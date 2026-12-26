@@ -1,7 +1,10 @@
 package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -27,7 +30,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.DesktopHeader
+import ru.ozero.desktop.DesktopTab
+import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.OzeroDesktopTheme
+import ru.ozero.desktop.desktopScreenTitle
 import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
@@ -52,12 +59,19 @@ class DesktopRoutingNarrowLayoutTest {
         val state = DesktopRoutingEditorState(store, "Linux")
         setContent {
             OzeroDesktopTheme {
-                Box(Modifier.size(360.dp, 700.dp).testTag("routing_360_capture")) {
-                    DesktopRoutingScreen(
-                        state, listOf("warp"), DesktopRuleSetStore(root.resolve("ozero/rulesets")),
-                        DesktopRoutingChecker { _, _ -> error("Unexpected check") },
-                        { emptyList() }, DesktopSplitTunnelMode.ALL, {}, {},
-                    )
+                Surface(
+                    modifier = Modifier.size(360.dp, 700.dp).testTag("routing_360_capture"),
+                    color = OzeroDesktopPalette.Bg0,
+                ) {
+                    Column(Modifier.fillMaxSize()) {
+                        DesktopHeader(desktopScreenTitle(DesktopTab.SplitTunnel, null), {})
+                        DesktopRoutingScreen(
+                            state, listOf("warp"), DesktopRuleSetStore(root.resolve("ozero/rulesets")),
+                            DesktopRoutingChecker { _, _ -> error("Unexpected check") },
+                            { emptyList() }, DesktopSplitTunnelMode.ALL, {}, {},
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         }
@@ -73,6 +87,10 @@ class DesktopRoutingNarrowLayoutTest {
         val directory = File("build/reports/ui-screens")
         directory.mkdirs()
         assertTrue(ImageIO.write(output, "png", directory.resolve("routing-360.png")))
+        onNodeWithTag("routing_preset_russia").performScrollTo()
+        val previewTop = onNodeWithTag(DesktopRoutingScreenTags.CHECK_INPUT).getUnclippedBoundsInRoot().top
+        val presetTop = onNodeWithTag("routing_preset_russia").getUnclippedBoundsInRoot().top
+        assertTrue(previewTop < presetTop, "The rule preview must precede the presets")
         onNodeWithText(groups.first().name).performScrollTo()
         val name = onNodeWithText(groups.first().name).fetchSemanticsNode().boundsInRoot
         assertTrue(name.width > 100, "Group name needs usable width")

@@ -9,11 +9,17 @@ import java.io.DataOutputStream
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.CancellationException
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.localWarpSlot
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
@@ -174,6 +180,7 @@ class WindowsWarpBrokerLeaseIntegrationTest {
                     service.hevExitCode(owner, request.leaseId)
                     null
                 }
+                is Request.VerifyLease -> service.verifyLease(owner, request.leaseId, request.kind)
                 else -> throw AssertionError("Unexpected broker request")
             }
             Response(request.requestId, true, tunnelInterfaceName = name)
@@ -184,6 +191,80 @@ class WindowsWarpBrokerLeaseIntegrationTest {
 
     private val client = WindowsNetworkBrokerClient { report ->
         WindowsNetworkBrokerClient.PipeConnection.open(MemoryPipe(), report, requireWindows = false)
+    }
+
+    @Test
+    fun `lost WARP pipe fails the active session and confirms cleanup only for the original lease`() {
+        val profile = localWarpSlot("Offline").profile
+        val connection = DesktopWarpConnection(
+            startupOutcomeProvider = { _, _ ->
+                val session = client.startWarpSession("fixture", false, false)
+                dropNextResponse = requests.size == 1
+                DesktopWarpConnection.StartupOutcome.Started(session, interfaceName = session.interfaceName)
+            },
+        )
+        connection.use {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connect(profile, "First").get(5, TimeUnit.SECONDS),
+            )
+            val failed = runBlocking {
+                withTimeout(5_000) {
+                    connection.observedState.first { it.snapshot.state == DesktopWarpConnection.State.FAILED }.snapshot
+                }
+            }
+            assertTrue(failed.errorMessage.orEmpty().contains("Трафик может идти без VPN"))
+            assertTrue(failed.sessionPresent)
+            assertFalse(connection.markVerified())
+            assertTrue(requests.last() is Request.Health)
+            assertEquals(1, events.count { it == "pipe.open" })
+            assertEquals(1, events.count { it == "warp.stop" })
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.NotStarted,
+                connection.connect(profile, "Blocked").get(5, TimeUnit.SECONDS),
+            )
+            connection.closeEgressSession()
+            assertTrue(requests.last() is Request.Stop)
+            assertEquals(1, requests.map { it.leaseId }.distinct().size)
+            assertEquals(2, events.count { it == "pipe.open" })
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connect(profile, "Replacement").get(5, TimeUnit.SECONDS),
+            )
+            connection.closeEgressSession()
+            assertEquals(DesktopWarpConnection.State.STOPPED, connection.snapshot().state)
+            assertEquals(null, connection.snapshot().errorMessage)
+            assertEquals(2, requests.map { it.leaseId }.distinct().size)
+            assertEquals(2, events.count { it == "warp.stop" })
+        }
+    }
+
+    @Test
+    fun `verified WARP lease is tied to its owner and cannot follow a replacement`() {
+        val first = client.startWarpSession("fixture", false, false)
+        repeat(2) { assertEquals(first.interfaceName, first.verifyWarpLease()) }
+        first.close()
+        val second = client.startWarpSession("replacement", false, false)
+        try {
+            assertThrows(IllegalStateException::class.java) { first.verifyWarpLease() }
+            assertEquals(second.interfaceName, second.verifyWarpLease())
+            assertEquals(3, requests.filterIsInstance<Request.VerifyLease>().size)
+            assertEquals(2, requests.filterIsInstance<Request.VerifyLease>().map { it.leaseId }.distinct().size)
+        } finally {
+            second.close()
+        }
+    }
+
+    @Test
+    fun `WARP egress only lease cannot be verified as standalone full tunnel`() {
+        val session = client.startWarpSession("fixture", false, true)
+        try {
+            assertThrows(RouteConfigurationException::class.java) { session.verifyWarpLease() }
+            assertEquals(1, requests.filterIsInstance<Request.VerifyLease>().size)
+        } finally {
+            session.close()
+        }
+        assertTrue(requests.last() is Request.Stop)
     }
 
     @Test

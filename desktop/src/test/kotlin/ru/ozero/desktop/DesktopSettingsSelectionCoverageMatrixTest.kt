@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -59,6 +60,33 @@ class DesktopSettingsSelectionCoverageMatrixTest {
     @Test
     fun `package without gfVPN keeps its settings choice visible but disabled`() = assertEngineMatrix(false)
 
+    @Test
+    fun `visible WARP setting preserves a saved MASQUE engine id`() = runComposeUiTest {
+        val selections = mutableListOf<String?>()
+        setContent {
+            OzeroDesktopTheme {
+                SettingsPage(
+                    scrollState = rememberScrollState(),
+                    appearance = DesktopSettingsAppearance(),
+                    manualEngineId = DesktopEngineOption.MASQUE.name,
+                    onManualEngineSelect = selections::add,
+                    autoStartEnabled = false,
+                    autoStartUnavailableReason = null,
+                    autoStartError = null,
+                    onAutoStartToggle = {},
+                    networkSettings = networkSettings(),
+                    preferencesError = null,
+                    onOpenSplitTunnel = {},
+                    onNavigate = {},
+                )
+            }
+        }
+        val warp = onNodeWithTag("desktop-settings-engine-warp")
+        warp.assertIsSelected().performClick()
+        assertEquals(listOf(DesktopEngineOption.MASQUE.name), selections)
+        onNodeWithTag("desktop-settings-engine-masque").assertDoesNotExist()
+    }
+
     private fun assertEngineMatrix(gfVpnSupported: Boolean) = runComposeUiTest {
         val selections = mutableStateListOf<String?>()
         var selectedEngine by mutableStateOf<String?>(null)
@@ -101,7 +129,8 @@ class DesktopSettingsSelectionCoverageMatrixTest {
             engineChoice.assertIsDisplayed().assert(hasText(engine.displayName))
             engineChoice.assertIsEnabled().performClick()
         }
-        DesktopEngineOption.entries.filter { it != DesktopEngineOption.MASQUE && it.name !in rows }.forEach { engine ->
+        onNodeWithTag("desktop-settings-engine-tgwss").assertDoesNotExist()
+        ru.ozero.desktop.settings.desktopVisibleEngines.filter { it.name !in rows }.forEach { engine ->
             val unavailableChoice = onNodeWithTag("desktop-settings-engine-${engine.name.lowercase()}")
             scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, unavailableChoice)
             unavailableChoice.assertIsDisplayed().assert(hasText(engine.displayName))

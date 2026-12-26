@@ -1,6 +1,7 @@
 package ru.ozero.app.settings
 
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import kotlinx.coroutines.flow.Flow
@@ -51,12 +52,27 @@ class SettingsRepositoryImpl @Inject constructor(
 
     override suspend fun setAutoStart(enabled: Boolean) {
         dataStore.edit { prefs ->
-            if (enabled && LegacyEngineMigration.isRemoved(prefs[SettingsKeys.MANUAL_ENGINE])) {
-                prefs.remove(SettingsKeys.MANUAL_ENGINE)
-            }
+            if (enabled) prefs.confirmSelection()
             prefs[SettingsKeys.AUTO_START] = enabled
         }
         autoStartGateway.setAutoStart(enabled)
+    }
+
+    override suspend fun confirmEngineSelection() {
+        dataStore.edit { it.confirmSelection() }
+    }
+
+    private fun MutablePreferences.confirmSelection() {
+        remove(SettingsKeys.ENGINE_CONFIRMATION_REQUIRED)
+        if (!hasRetiredSelection()) return
+        remove(SettingsKeys.MANUAL_ENGINE)
+        val priority = this[SettingsKeys.ENGINE_AUTO_PRIORITY] ?: return
+        val cleaned = LegacyEngineMigration.cleanPriority(priority)
+        if (cleaned == null) {
+            remove(SettingsKeys.ENGINE_AUTO_PRIORITY)
+        } else {
+            this[SettingsKeys.ENGINE_AUTO_PRIORITY] = cleaned
+        }
     }
 
     override suspend fun setTrafficMode(mode: TrafficMode) {
@@ -124,7 +140,7 @@ class SettingsRepositoryImpl @Inject constructor(
         dataStore.edit { prefs ->
             val operaEnabled = prefs[SettingsKeys.OPERA_AUTO_ENABLED] == true
             val cleaned = priority.distinct().filter {
-                !it.isStub && !it.manualStandaloneOnly && (it != EngineId.OPERA || operaEnabled)
+                !it.isStub && (it != EngineId.OPERA || operaEnabled)
             }
             if (cleaned.isEmpty()) {
                 prefs.remove(SettingsKeys.ENGINE_AUTO_PRIORITY)
@@ -236,7 +252,8 @@ class SettingsRepositoryImpl @Inject constructor(
     private fun Preferences.toSettingsModel(): SettingsModel = SettingsModel(
         splitMode = readSplitMode(),
         ipv6Enabled = this[SettingsKeys.IPV6_ENABLED] ?: SettingsModel.DEFAULT_IPV6_ENABLED,
-        autoStart = !LegacyEngineMigration.isRemoved(this[SettingsKeys.MANUAL_ENGINE]) &&
+        engineConfirmationRequired = requiresEngineConfirmation(),
+        autoStart = !requiresEngineConfirmation() &&
             (this[SettingsKeys.AUTO_START] ?: SettingsModel.DEFAULT_AUTO_START),
         trafficMode = readTrafficMode(),
         manualEngine = readManualEngine(),
@@ -317,11 +334,11 @@ class SettingsRepositoryImpl @Inject constructor(
         val raw = this[SettingsKeys.ENGINE_AUTO_PRIORITY] ?: return defaults
         val parsed = raw.split(",")
             .mapNotNull { name -> runCatching { EngineId.valueOf(name.trim()) }.getOrNull() }
-            .filter { !it.isStub && !it.manualStandaloneOnly && (it != EngineId.OPERA || operaEnabled) }
+            .filter { !it.isStub && (it != EngineId.OPERA || operaEnabled) }
             .distinct()
         if (parsed.isEmpty()) return defaults
         val missing = EngineId.entries.filter {
-            !it.isStub && !it.manualStandaloneOnly && it !in parsed && (it != EngineId.OPERA || operaEnabled)
+            !it.isStub && it !in parsed && (it != EngineId.OPERA || operaEnabled)
         }
         return parsed + missing
     }

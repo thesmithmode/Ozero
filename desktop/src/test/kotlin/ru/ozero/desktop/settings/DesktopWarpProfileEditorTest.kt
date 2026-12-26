@@ -1,13 +1,21 @@
 package ru.ozero.desktop.settings
 
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
+import ru.ozero.enginewarp.DoHProvider
 import ru.ozero.enginewarp.draftFromConfig
 
 class DesktopWarpProfileEditorTest {
@@ -59,6 +67,86 @@ class DesktopWarpProfileEditorTest {
         assertEquals(12L, loaded.awgParams.responsePacketMagicHeader)
         assertEquals(13L, loaded.awgParams.cookieReplyMagicHeader)
         assertEquals(14L, loaded.awgParams.transportMagicHeader)
+    }
+
+    @Test
+    fun `legacy profile edit retains metadata across private store reload`() {
+        val file = directory.resolve("legacy-warp.json")
+        val original = slot()
+        val entry = JSONObject().put("id", original.id).put("name", original.name)
+            .put("config", original.profile.runtimeConfig())
+        Files.writeString(file, JSONObject().put("version", 1).put("profiles", JSONArray().put(entry)).toString())
+        val store = DesktopWarpProfileStore(file)
+        val legacy = store.load().single()
+        val publicValue = "public-metadata-fixture"
+        val draft = draftFromConfig(legacy.profile.config, legacy.id, legacy.name).copy(
+            publicKey = publicValue,
+            doHProvider = DoHProvider.GOOGLE_8888,
+        )
+        val edited = checkNotNull(editDesktopWarpProfile(legacy, draft))
+        store.save(listOf(edited))
+        val restored = store.load().single().profile.config
+        assertTrue(restored.publicKey == publicValue)
+        assertEquals(DoHProvider.GOOGLE_8888, restored.doHProvider)
+        assertEquals(2, JSONObject(Files.readString(file)).getInt("version"))
+        assertFalse(edited.profile.runtimeConfig().contains(publicValue))
+    }
+
+    @Test
+    fun `editing preserves existing account metadata without putting it in runtime config`() {
+        val original = slot()
+        val license = "license-fixture"
+        val withMetadata = original.copy(
+            profile = original.profile.withConfig(original.profile.config.copy(accountLicense = license)),
+        )
+        val draft = draftFromConfig(withMetadata.profile.config, withMetadata.id, withMetadata.name)
+        val edited = checkNotNull(editDesktopWarpProfile(withMetadata, draft.copy(name = "Renamed")))
+        val store = DesktopWarpProfileStore(directory.resolve("with-metadata.json"))
+        store.save(listOf(edited))
+        assertTrue(store.load().single().profile.config.accountLicense == license)
+        assertFalse(edited.profile.runtimeConfig().contains(license))
+    }
+
+    @Test
+    fun `invalid metadata cannot replace the existing profile store`() {
+        val file = directory.resolve("warp.json")
+        val store = DesktopWarpProfileStore(file)
+        val original = slot()
+        store.save(listOf(original))
+        val before = Files.readAllBytes(file)
+        val invalid = original.copy(
+            profile = original.profile.withConfig(original.profile.config.copy(publicKey = "bad\n")),
+        )
+        assertThrows(IllegalArgumentException::class.java) { store.save(listOf(invalid)) }
+        assertTrue(before.contentEquals(Files.readAllBytes(file)))
+    }
+
+    @Test
+    fun `IPv6 only profile permits name only edit without changing any configuration`() {
+        val base = slot()
+        val config = base.profile.config.copy(
+            interfaceAddressV4 = "",
+            interfaceAddressV6 = "2001:db8::9/128",
+            publicKey = "public-fixture",
+            accountLicense = "license-fixture",
+            doHProvider = DoHProvider.GOOGLE_8888,
+        )
+        val original = base.copy(profile = base.profile.withConfig(config))
+        val draft = draftFromConfig(config, original.id, original.name)
+        val renamed = checkNotNull(editDesktopWarpProfile(original, draft.copy(name = "  IPv6 renamed  ")))
+        assertEquals("IPv6 renamed", renamed.name)
+        assertSame(original.profile, renamed.profile)
+        val store = DesktopWarpProfileStore(directory.resolve("ipv6.json"))
+        store.save(listOf(renamed))
+        val restored = store.load().single()
+        assertEquals("IPv6 renamed", restored.name)
+        assertEquals(original.profile.runtimeConfig(), restored.profile.runtimeConfig())
+        assertTrue(restored.profile.config.publicKey == config.publicKey)
+        assertTrue(restored.profile.config.accountLicense == config.accountLicense)
+        assertEquals(config.doHProvider, restored.profile.config.doHProvider)
+        assertNull(editDesktopWarpProfile(original, draft.copy(name = "../outside")))
+        assertNull(editDesktopWarpProfile(original, draft.copy(slotId = UUID.randomUUID().toString())))
+        assertNull(editDesktopWarpProfile(original, draft.copy(name = "Renamed", endpoint = "198.51.100.2:2408")))
     }
 
     @Test

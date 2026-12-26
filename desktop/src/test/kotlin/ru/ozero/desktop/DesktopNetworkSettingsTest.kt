@@ -24,7 +24,6 @@ class DesktopNetworkSettingsTest {
     fun `IPv6 preference is unavailable for engines without IPv6 routing`() {
         listOf(
             DesktopEngineOption.OPERA,
-            DesktopEngineOption.TGWSS,
             DesktopEngineOption.GFVPN,
         ).forEach { engine -> assertFalse(desktopIpv6Available(engine.name)) }
         assertFalse(desktopIpv6Available("UNKNOWN"))

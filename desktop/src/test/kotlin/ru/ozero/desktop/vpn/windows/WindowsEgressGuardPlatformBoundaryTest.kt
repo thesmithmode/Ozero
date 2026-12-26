@@ -83,7 +83,7 @@ class WindowsEgressGuardPlatformBoundaryTest {
                 ),
             )
         }
-        assertEquals("A WARP Telegram flow requires an active egress guard", warpFailure.message)
+        assertEquals("A WARP scoped flow requires an active egress guard", warpFailure.message)
 
         val interfaceFailure = assertThrows(WindowsEgressGuardException::class.java) {
             WindowsEgressGuard.underlayInterfaceIndex()

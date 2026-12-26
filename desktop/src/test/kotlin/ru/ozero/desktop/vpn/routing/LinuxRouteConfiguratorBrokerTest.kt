@@ -107,6 +107,10 @@ class LinuxRouteConfiguratorBrokerTest {
             assertEquals(true, payload.getBoolean("externalTunnel"))
             assertEquals(listOf(RoutePlan.SINGBOX_BRIDGE_TABLE_INDEX_BASE), jsonInts(payload, "bridgeRouteTables"))
             assertEquals(true, payload.getBoolean("consentHandover"))
+            val handoverIdentity = requireNotNull(payload.optJSONObject("handoverIdentity"))
+            assertEquals("tun0", handoverIdentity.getString("interfaceName"))
+            assertEquals(7, handoverIdentity.getInt("interfaceIndex"))
+            assertEquals("systemd-wg-quick", handoverIdentity.getString("manager"))
 
             lease.close()
 
@@ -251,13 +255,31 @@ class LinuxRouteConfiguratorBrokerTest {
     }
 
     @Test
+    fun `handover requires both consent and a confirmed owner before contacting the broker`() {
+        assumeLinux()
+        val process = FakeBrokerProcess()
+        InstalledBroker(process).use {
+            val configurator = LinuxRouteConfigurator()
+            for (plan in listOf(
+                routePlan().copy(handoverIdentity = null),
+                routePlan().copy(consentHandover = false),
+            )) {
+                assertThrows(IllegalArgumentException::class.java) { configurator.activate(plan) }
+            }
+            assertTrue(requests(process).isEmpty())
+        }
+    }
+
+    @Test
     fun `startup guard owns exact route handoffs and is closed only after candidate cleanup`() {
         assumeLinux()
         val process = FakeBrokerProcess(startResultOverride = JSONObject().put("ready", "READY"))
         InstalledBroker(process).use {
             val configurator = LinuxRouteConfigurator()
             val guard = configurator.createStartupGuardLease()
-            val safePlan = routePlan().copy(bridgeRouteTables = emptyList(), consentHandover = false)
+            val safePlan = routePlan().copy(
+                bridgeRouteTables = emptyList(), consentHandover = false, handoverIdentity = null,
+            )
             assertEquals("LinuxStartupGuardLease([redacted])", guard.toString())
             assertThrows(IllegalArgumentException::class.java) { configurator.activateGuarded(routePlan(), guard) }
             assertThrows(IllegalArgumentException::class.java) {
@@ -342,6 +364,7 @@ class LinuxRouteConfiguratorBrokerTest {
         dnsServers = listOf("100.64.0.1", "fd00::53"),
         bridgeRouteTables = listOf(RoutePlan.SINGBOX_BRIDGE_TABLE_INDEX_BASE),
         consentHandover = true,
+        handoverIdentity = LinuxRouteHandoverIdentity("tun0", 7, "systemd-wg-quick"),
     )
 
     private fun requests(process: FakeBrokerProcess): List<JSONObject> =

@@ -248,11 +248,21 @@ class ResolvedGuardedTests(unittest.TestCase):
         self.assertEqual([["revert", "42"], (LEASE, FP)], order)
         with mock.patch.object(helper, "nft_dns_redirect_handle", side_effect=present_snapshot()), \
                 mock.patch.object(helper, "tunnel_link_matches", return_value=False), \
+                mock.patch.object(helper, "query_ip_json", return_value=[{"ifindex": 43}]), \
                 mock.patch.object(helper, "run_resolvectl") as revert, \
                 mock.patch.object(helper, "remove_nft_dns_redirect") as remove:
             helper.revert_guarded_resolved_dns(state(FP), "ozero0")
             revert.assert_not_called()
             remove.assert_called_once_with(LEASE, FP)
+        with mock.patch.object(helper, "nft_dns_redirect_handle", side_effect=present_snapshot()), \
+                mock.patch.object(helper, "tunnel_link_matches", return_value=False), \
+                mock.patch.object(helper, "query_ip_json", return_value=[{"ifindex": 42, "ifname": "renamed"}]), \
+                mock.patch.object(helper, "run_resolvectl") as revert, \
+                mock.patch.object(helper, "remove_nft_dns_redirect") as remove:
+            with self.assertRaisesRegex(helper.HelperError, "identity changed"):
+                helper.revert_guarded_resolved_dns(state(FP), "ozero0")
+            revert.assert_not_called()
+            remove.assert_not_called()
         with mock.patch.object(helper, "nft_dns_redirect_handle", side_effect=present_snapshot()), \
                 mock.patch.object(helper, "tunnel_link_matches", return_value=True), \
                 mock.patch.object(helper, "run_resolvectl", side_effect=helper.ResolverInspectionError("busy")), \
@@ -348,6 +358,7 @@ class ResolvedGuardedDispatchTests(unittest.TestCase):
                                 (helper.ResolverInspectionError("foreign VPN"), False)):
             with self.subTest(accepted=accepted), contextlib.ExitStack() as stack:
                 process = mock.Mock(pid=42)
+                process.poll.return_value = None
                 stack.enter_context(mock.patch.object(helper.os.path, "lexists", return_value=False))
                 stack.enter_context(mock.patch.object(helper, "STOP_REQUESTED", False))
                 stack.enter_context(mock.patch.object(helper, "lease_files", return_value=[]))
@@ -360,6 +371,7 @@ class ResolvedGuardedDispatchTests(unittest.TestCase):
                 for name in ("chmod", "set_inheritable", "close"):
                     stack.enter_context(mock.patch.object(helper.os, name))
                 stack.enter_context(mock.patch.object(helper, "start_warp_process", return_value=(process, 12)))
+                stack.enter_context(mock.patch.object(helper, "ensure_tun_interface"))
                 stack.enter_context(mock.patch.object(helper, "wait_for_warp_process_privileges", return_value=True))
                 stack.enter_context(mock.patch.object(helper, "active_interface", return_value=True))
                 stack.enter_context(mock.patch.object(helper, "tunnel_link_matches", return_value=True))

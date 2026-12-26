@@ -75,6 +75,30 @@ class DesktopByeDpiSettingsScreenUiTest {
     }
 
     @Test
+    fun `unverified active ByeDPI does not display a continuing check`() = runComposeUiTest {
+        setContent {
+            OzeroDesktopTheme {
+                ByeDpiDesktopSettingsScreen(
+                    available = true,
+                    unavailableReason = "",
+                    state = DesktopVpnController.State.ACTIVE_UNVERIFIED,
+                    failure = null,
+                    operationPending = false,
+                    settings = DesktopByeDpiSettings(),
+                    settingsError = null,
+                    settingsEditable = false,
+                    onSaveSettings = {},
+                    onConnect = {},
+                    onDisconnect = {},
+                    presentation = ByeDpiConnectionPresentation(unconfirmed = true),
+                )
+            }
+        }
+        onNodeWithText("Доступ в интернет не подтверждён").performScrollTo().assertIsDisplayed()
+        onNodeWithText("Проверка подключения…").assertDoesNotExist()
+    }
+
+    @Test
     fun `ByeDPI controls remain reachable in a constrained viewport and dispatch connect`() = runComposeUiTest {
         val connectCalls = AtomicInteger()
         setContent {

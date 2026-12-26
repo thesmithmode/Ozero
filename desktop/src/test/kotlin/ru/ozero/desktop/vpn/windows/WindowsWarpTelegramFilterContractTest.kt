@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test
 
 class WindowsWarpTelegramFilterContractTest {
     @Test
-    fun `WARP permit authorizes one exact Telegram TCP tuple under the static endpoint deny`() {
+    fun `WARP permit authorizes one exact scoped TCP tuple under the static endpoint deny`() {
         val flow = flow()
         val plannedInterfaces = mapOf(flow.remoteAddress to flow.interfaceIndex)
         WindowsEgressGuard.validateWarpTelegramEndpointsForTest(
@@ -34,7 +34,7 @@ class WindowsWarpTelegramFilterContractTest {
                 WindowsEgressGuard.WarpTelegramEndpoint(flow.remoteAddress, flow.interfaceIndex),
             ),
         )
-        val endpointDeny = staticFilters.single { it.label.startsWith("block unleased Telegram TCP") }
+        val endpointDeny = staticFilters.single { it.label.startsWith("block unleased WARP scoped TCP") }
 
         assertEquals(WindowsEgressGuard.FWP_ACTION_PERMIT, tuplePermit.action)
         assertEquals(15, tuplePermit.weight)
@@ -108,6 +108,45 @@ class WindowsWarpTelegramFilterContractTest {
     }
 
     @Test
+    fun `the pinned Cloudflare DoH endpoint is scoped to the exact WARP TCP 443 flow`() {
+        val flow = flow().copy(remoteAddress = "1.1.1.1")
+        WindowsEgressGuard.validateWarpTelegramEndpointsForTest(
+            tunnelInterfaceIndex = POLICY_TUNNEL_INTERFACE_INDEX,
+            endpoints = listOf(WindowsEgressGuard.WarpTelegramEndpoint(flow.remoteAddress, flow.interfaceIndex)),
+        )
+        WindowsEgressGuard.validateWarpTelegramFlowForTest(
+            flow = flow,
+            plannedInterfaces = mapOf(flow.remoteAddress to flow.interfaceIndex),
+            interfaceName = WARP_INTERFACE,
+            localAddresses = setOf(flow.localAddress),
+        )
+
+        val permit = WindowsEgressGuard.buildWarpTelegramFlowPermitForTest(flow, WARP_INTERFACE_LUID)
+        val endpointDeny = WindowsEgressGuard.buildFiltersForTest(
+            tunnelInterfaceIndex = POLICY_TUNNEL_INTERFACE_INDEX,
+            permittedEgressInterfaceIndices = emptyList(),
+            bypassEndpoints = emptyList(),
+            protectedNetworks = emptyList(),
+            interfaceLuidResolver = { it.toLong() },
+            warpTelegramEndpoints = listOf(
+                WindowsEgressGuard.WarpTelegramEndpoint(flow.remoteAddress, flow.interfaceIndex),
+            ),
+        ).single { it.label.startsWith("block unleased WARP scoped TCP") }
+
+        assertAddressCondition(permit, REMOTE_ADDRESS_CONDITION, "1.1.1.1")
+        val port = permit.conditions.single { it.fieldKey.toString() == REMOTE_PORT_CONDITION }
+        assertEquals(443, port.value.uint16.toInt() and 0xFFFF)
+        assertEquals(WindowsEgressGuard.FWP_ACTION_BLOCK, endpointDeny.action)
+        assertTrue(permit.weight > endpointDeny.weight)
+        assertThrows(IllegalArgumentException::class.java) {
+            WindowsEgressGuard.buildWarpTelegramFlowPermitForTest(
+                flow.copy(remoteAddress = "1.0.0.1"),
+                WARP_INTERFACE_LUID,
+            )
+        }
+    }
+
+    @Test
     fun `WARP endpoint routes use one selected adapter for the complete endpoint set`() {
         assertThrows(IllegalArgumentException::class.java) {
             WindowsEgressGuard.validateWarpTelegramEndpointsForTest(
@@ -126,7 +165,7 @@ class WindowsWarpTelegramFilterContractTest {
         val plannedInterfaces = mapOf(valid.remoteAddress to valid.interfaceIndex)
 
         listOf(
-            valid.copy(remoteAddress = "1.1.1.1"),
+            valid.copy(remoteAddress = "1.0.0.1"),
             valid.copy(remotePort = 80),
             valid.copy(protocol = 17),
             valid.copy(interfaceIndex = valid.interfaceIndex + 1),

@@ -15,6 +15,8 @@ interface SettingsRepository {
 
     suspend fun setAutoStart(enabled: Boolean)
 
+    suspend fun confirmEngineSelection() = Unit
+
     suspend fun setTrafficMode(mode: TrafficMode) = Unit
 
     suspend fun setManualEngine(engine: EngineId?)

@@ -3,8 +3,12 @@ package ru.ozero.desktop.settings
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
@@ -20,11 +24,13 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 import java.time.ZoneOffset
@@ -71,10 +77,12 @@ class DesktopRoutingScreenTest {
         processes: List<DesktopRunningProcess> = emptyList(),
         exported: MutableList<String> = mutableListOf(),
         modes: MutableList<DesktopSplitTunnelMode> = mutableListOf(),
+        width: Int = 1000,
+        height: Int = 700,
     ) {
         setContent {
             OzeroDesktopTheme {
-                Box(Modifier.size(1000.dp, 700.dp)) {
+                Box(Modifier.size(width.dp, height.dp)) {
                     DesktopRoutingScreen(
                         state = state,
                         availableEngineIds = listOf("warp", "masque"),
@@ -95,6 +103,142 @@ class DesktopRoutingScreenTest {
         waitForIdle()
     }
 
+    @Test
+    fun `preset cancellation and failed save preserve rules and editor until a successful confirmation`() =
+        runComposeUiTest {
+            val original = RoutingConfig(
+                groups = listOf(
+                    RoutingGroup(
+                        "custom", "Custom", true, RoutingGroupAction.Auto,
+                        RoutingGroupSources(domains = listOf("example.com")),
+                    ),
+                ),
+            )
+            val policyStore = store()
+            policyStore.saveConfig(original)
+            val state = DesktopRoutingEditorState(policyStore, "Linux")
+            show(state, width = 360, height = 640)
+            onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performScrollTo().performClick()
+            onNodeWithTag(DesktopRoutingScreenTags.EDITOR).assertExists()
+            onNodeWithTag("routing_preset_full").performScrollTo().performClick()
+            onNodeWithTag("routing_preset_cancel").performClick()
+            assertEquals(original, state.config)
+            assertEquals(original, policyStore.loadConfig())
+            onNodeWithTag(DesktopRoutingScreenTags.EDITOR).assertExists()
+
+            val file = root.resolve("config/routing-policy.json")
+            val bytes = Files.readAllBytes(file)
+            Files.delete(file)
+            Files.createDirectory(file)
+            onNodeWithTag("routing_preset_full").performScrollTo().performClick()
+            onNodeWithTag("routing_preset_confirm").performClick()
+            assertEquals(original, state.config)
+            assertFalse(state.valid)
+            onNodeWithTag("routing_preset_dialog").assertExists()
+            onNodeWithTag(DesktopRoutingScreenTags.EDITOR).assertExists()
+            Files.delete(file)
+            Files.write(file, bytes)
+            onNodeWithTag("routing_preset_confirm").performClick()
+            assertEquals(ru.ozero.shared.routingui.RoutingPresets.fullTunnel(), policyStore.loadConfig())
+            assertTrue(state.valid)
+            onNodeWithTag("routing_preset_dialog").assertDoesNotExist()
+            onNodeWithTag(DesktopRoutingScreenTags.EDITOR).assertDoesNotExist()
+        }
+
+    @Test
+    fun `preset confirmation rejects a changed policy`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        show(state)
+        onNodeWithTag("routing_preset_full").performScrollTo().performClick()
+        runOnIdle { assertTrue(state.setFinal(RoutingGroupAction.Block)) }
+        val current = state.config
+        onNodeWithTag("routing_preset_confirm").performClick()
+        assertEquals(current, state.config)
+        assertEquals(current, store().loadConfig())
+        onNodeWithTag("routing_preset_dialog").assertExists()
+        onNodeWithTag("routing_preset_cancel").performClick()
+    }
+
+    @Test
+    fun `compact country picker searches and saves a country before closing`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        show(state, width = 360, height = 640)
+
+        onNodeWithTag("routing_region_selector.open").performScrollTo().performClick()
+        onNodeWithTag("routing_region_selector.search").performScrollTo().performTextInput("CA")
+        // Scroll the outer form first. A row's nearest scrollable ancestor is the nested LazyColumn.
+        onNodeWithTag("routing_region_selector.dialog").performScrollTo()
+        onNodeWithTag("routing_region_selector.country.CA").performScrollTo().assertIsDisplayed().performClick()
+        waitForIdle()
+
+        assertEquals("ca", ru.ozero.shared.routingui.RoutingRegionSelection.selectedCountry(state.config))
+        assertEquals(state.config, store().loadConfig())
+        onNodeWithTag("routing_region_selector.dialog").assertDoesNotExist()
+    }
+
+    @Test
+    fun `regional HTTPS option is explicit saved and removed with the region`() = runComposeUiTest {
+        val policyStore = store()
+        val regional = ru.ozero.shared.routingui.RoutingRegionSelection.select(RoutingConfig(), "RU", true)
+        policyStore.saveConfig(regional)
+        val state = DesktopRoutingEditorState(policyStore, "Linux")
+        show(state, width = 360, height = 640)
+        onNodeWithTag("desktop_region_probe_option").performScrollTo().assertIsDisplayed()
+        onNodeWithText("Правило действует для всех приложений", substring = true).assertExists()
+        onNodeWithText("ipapi.co", substring = true).assertExists()
+        onNodeWithText("ifconfig.co", substring = true).assertExists()
+        onNodeWithTag("desktop_region_probe_toggle").assertIsOff().performClick().assertIsOn()
+        assertEquals(DesktopRegionProbeRules.Status.ENABLED, DesktopRegionProbeRules.status(policyStore.loadConfig()))
+        onNodeWithTag("routing_region_selector.open").performScrollTo().performClick()
+        onNodeWithTag("routing_region_selector.search").performScrollTo().performTextInput("DE")
+        onNodeWithTag("routing_region_selector.dialog").performScrollTo()
+        onNodeWithTag("routing_region_selector.country.DE").performScrollTo().performClick()
+        assertEquals(DesktopRegionProbeRules.Status.ENABLED, DesktopRegionProbeRules.status(policyStore.loadConfig()))
+        onNodeWithTag("routing_region_selector.open").performScrollTo().performClick()
+        onNodeWithTag("routing_region_selector.clear").performScrollTo().performClick()
+        assertEquals(emptyList<RoutingGroup>(), policyStore.loadConfig().groups)
+        onNodeWithTag("desktop_region_probe_option").assertDoesNotExist()
+    }
+
+    @Test
+    fun `regional HTTPS option is absent on Windows`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Windows 11")
+        show(state)
+        onNodeWithTag("desktop_region_probe_option").assertDoesNotExist()
+    }
+
+    @Test
+    fun `canceling country search leaves routing policy unchanged`() = runComposeUiTest {
+        val policyStore = store()
+        policyStore.saveConfig(RoutingConfig(finalAction = RoutingGroupAction.Block))
+        val state = DesktopRoutingEditorState(policyStore, "Windows 11")
+        show(state, width = 360, height = 640)
+        val before = state.config
+
+        onNodeWithTag("routing_region_selector.open").performScrollTo().performClick()
+        onNodeWithTag("routing_region_selector.search").performScrollTo().performTextInput("CA")
+        onNodeWithTag("routing_region_selector.cancel").performScrollTo().performClick()
+
+        assertEquals(before, state.config)
+        assertEquals(before, policyStore.loadConfig())
+        onNodeWithTag("routing_region_selector.dialog").assertDoesNotExist()
+    }
+
+    @Test
+    fun `escape dismisses the inline region picker without saving`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        show(state, width = 360, height = 640)
+        val before = state.config
+        onNodeWithTag("routing_region_selector.open").performScrollTo().performClick()
+        onNodeWithTag("routing_region_selector.search").performScrollTo().performTextInput("CA")
+        onNodeWithTag("routing_region_selector.search").performKeyInput {
+            keyDown(Key.Escape)
+            keyUp(Key.Escape)
+        }
+        onNodeWithTag("routing_region_selector.dialog").assertDoesNotExist()
+        assertEquals(before, state.config)
+    }
+
     private fun ComposeUiTest.field(label: String) = onNode(hasSetTextAction() and hasText(label))
 
     private fun ComposeUiTest.inside(tag: String, text: String) =
@@ -109,18 +253,22 @@ class DesktopRoutingScreenTest {
         onNodeWithText(
             "В Windows пресет недоступен: прямой трафик нельзя безопасно привязать к физическому адаптеру.",
         ).assertExists()
+        onNodeWithTag("routing_region_selector.open").performScrollTo().performClick()
+        onNodeWithText(DesktopStrings.get("routing_region_windows_effect", "ru")).assertExists()
+        onNodeWithTag("routing_region_selector.cancel").performScrollTo().performClick()
         assertFalse(state.applyRussiaPreset())
         assertEquals(DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE, state.error)
     }
 
     @Test
-    fun `encrypted DNS selection is persisted by the routing screen`() = runComposeUiTest {
+    fun `routing screen hides DNS selector and preserves the saved provider`() = runComposeUiTest {
+        val provider = ru.ozero.shared.routingui.DnsProvider.GOOGLE
+        store().saveConfig(RoutingConfig(dnsProvider = provider))
         val state = DesktopRoutingEditorState(store(), "Linux")
         show(state)
-        onNodeWithTag("routing_dns_provider_google").performScrollTo().performClick()
-        waitForIdle()
-        onNodeWithTag("routing_dns_provider_google").assertIsSelected()
-        assertEquals(ru.ozero.shared.routingui.DnsProvider.GOOGLE, store().loadConfig().dnsProvider)
+        onNodeWithTag("routing_dns_provider_google").assertDoesNotExist()
+        assertTrue(state.setPrivateDirect(false))
+        assertEquals(provider, store().loadConfig().dnsProvider)
     }
 
     @Test

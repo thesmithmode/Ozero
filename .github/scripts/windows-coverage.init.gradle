@@ -33,7 +33,6 @@ gradle.rootProject { root ->
 
     root.tasks.withType(Test).matching { it.name == 'test' }.configureEach { task ->
         task.filter {
-            excludeTestsMatching('ru.ozero.desktop.vpn.windows.WindowsTelegramUnderlayLiveTest')
             if (groups[shard]) {
                 includeTestsMatching(groups[shard])
             } else {

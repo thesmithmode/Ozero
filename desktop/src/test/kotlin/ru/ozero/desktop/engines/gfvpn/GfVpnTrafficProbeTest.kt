@@ -7,7 +7,10 @@ import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.KeyStore
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
@@ -15,6 +18,7 @@ import javax.net.ssl.X509TrustManager
 import kotlin.concurrent.thread
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -149,10 +153,37 @@ class GfVpnTrafficProbeTest {
                 assertEquals(3, proxy.lastAddressType)
                 assertEquals("probe.example.test", proxy.lastDestination)
                 assertEquals(1, server.requestCount)
+                assertEquals("close", server.takeRequest(1, TimeUnit.SECONDS)?.getHeader("Connection"))
+                assertTrue(proxy.clientClosed.await(2, TimeUnit.SECONDS), "Completed probe still owns the SOCKS socket")
                 val wrongName = target.copy(url = "https://wrong.example.test:${server.port}/trace")
                 val credentials = SocksCredentials("user", "password")
                 assertFalse(GfVpnTrafficProbe.verify(proxy.port, credentials, listOf(wrongName), trust))
                 assertEquals(1, server.requestCount)
+            }
+        }
+    }
+
+    @Test
+    fun `chunked trace must reach EOF within the response limit`() {
+        val tls = localTls
+        MockWebServer().use { server ->
+            server.useHttps(tls.server.socketFactory, false)
+            server.start(LOOPBACK, 0)
+            LocalSocks(server.port).use { proxy ->
+                val target = GfVpnTrafficProbe.Endpoint(
+                    "https://127.0.0.1:${server.port}/trace", GfVpnTrafficProbe.Format.TRACE,
+                )
+                val trust = GfVpnTrafficProbe.TestTrust(tls.client.socketFactory, tls.manager)
+                val credentials = SocksCredentials("user", "password")
+                val trace = "ip=8.8.8.8\nts=1700000000\ncolo=AMS\npad=".padEnd(8_192, 'x')
+                server.enqueue(MockResponse().setChunkedBody(trace + "x", 1_024))
+                server.enqueue(MockResponse().setChunkedBody(trace, 1_024))
+                assertFalse(GfVpnTrafficProbe.verify(proxy.port, credentials, listOf(target), trust))
+                assertTrue(GfVpnTrafficProbe.verify(proxy.port, credentials, listOf(target), trust))
+                assertEquals(2, server.requestCount)
+                repeat(2) {
+                    assertEquals("close", server.takeRequest(1, TimeUnit.SECONDS)?.getHeader("Connection"))
+                }
             }
         }
     }
@@ -217,10 +248,73 @@ class GfVpnTrafficProbeTest {
         }
     }
 
+    @Test
+    fun `interrupt cancels active HTTPS and never advances to another target`() {
+        val tls = localTls
+        MockWebServer().use { server ->
+            server.useHttps(tls.server.socketFactory, false)
+            server.start(LOOPBACK, 0)
+            LocalSocks(server.port).use { proxy ->
+                val target = GfVpnTrafficProbe.Endpoint(
+                    "https://127.0.0.1:${server.port}/trace", GfVpnTrafficProbe.Format.TRACE,
+                )
+                val trust = GfVpnTrafficProbe.TestTrust(tls.client.socketFactory, tls.manager)
+                server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+                val failure = AtomicReference<Throwable?>()
+                val interrupted = AtomicBoolean(false)
+                val worker = thread {
+                    try {
+                        GfVpnTrafficProbe.verify(
+                            proxy.port, SocksCredentials("user", "password"), List(4) { target }, trust,
+                        )
+                    } catch (error: Throwable) {
+                        failure.set(error)
+                        interrupted.set(Thread.currentThread().isInterrupted)
+                    }
+                }
+                try {
+                    assertTrue(server.takeRequest(3, TimeUnit.SECONDS) != null)
+                } finally {
+                    worker.interrupt()
+                    worker.join(2_000)
+                }
+                assertFalse(worker.isAlive)
+                assertTrue(failure.get() is InterruptedException)
+                assertTrue(interrupted.get())
+                assertTrue(proxy.clientClosed.await(2, TimeUnit.SECONDS), "Cancelled HTTPS still owns the SOCKS socket")
+                assertEquals(1, server.requestCount)
+            }
+        }
+    }
+
+    @Test
+    fun `shared deadline prevents later HTTPS probes`() {
+        val tls = localTls
+        MockWebServer().use { server ->
+            server.useHttps(tls.server.socketFactory, false)
+            server.start(LOOPBACK, 0)
+            LocalSocks(server.port).use { proxy ->
+                val target = GfVpnTrafficProbe.Endpoint(
+                    "https://127.0.0.1:${server.port}/trace", GfVpnTrafficProbe.Format.TRACE,
+                )
+                val trust = GfVpnTrafficProbe.TestTrust(tls.client.socketFactory, tls.manager)
+                server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+                val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(500)
+                assertFalse(
+                    GfVpnTrafficProbe.verify(
+                        proxy.port, SocksCredentials("user", "password"), List(4) { target }, trust, deadline,
+                    ),
+                )
+                assertTrue(server.requestCount <= 1)
+            }
+        }
+    }
+
     private class LocalSocks(private val destinationPort: Int) : AutoCloseable {
         private val listener = ServerSocket(0, 20, LOOPBACK)
         private val sockets = java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()
         val port: Int get() = listener.localPort
+        val clientClosed = CountDownLatch(1)
 
         @Volatile
         var lastAddressType: Int? = null
@@ -278,6 +372,10 @@ class GfVpnTrafficProbeTest {
                                 socket.getInputStream().copyTo(upstream.getOutputStream())
                             } catch (_: java.io.IOException) {
                                 // Either peer may close first.
+                            } finally {
+                                // Forward EOF so a waiting server also observes client cancellation.
+                                runCatching { upstream.shutdownOutput() }
+                                clientClosed.countDown()
                             }
                         }
                         upstream.getInputStream().copyTo(output)

@@ -222,7 +222,7 @@ class DesktopVpnNetworkChangesTest {
     @Test
     fun `linux monitor observes policy rules and address changes`() {
         assertEquals(
-            listOf("ip", "monitor", "link", "address", "route", "rule"),
+            listOf(DesktopVpnRoutes.linuxIpExecutable(), "monitor", "link", "address", "route", "rule"),
             DesktopVpnNetworkChanges.linuxMonitorCommand,
         )
     }

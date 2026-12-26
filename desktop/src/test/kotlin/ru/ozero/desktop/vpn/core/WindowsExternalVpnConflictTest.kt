@@ -79,21 +79,88 @@ class WindowsExternalVpnConflictTest {
     }
 
     @Test
-    fun `verified Karing remains on its existing handover path`() = runBlocking {
+    fun `verified Karing requires a prompt and revalidates before retry`() = runBlocking {
         val route = DesktopVpnRouteOwner("Karing", "Karing Tunnel", 12)
+        var active = true
+        val commands = mutableListOf<Boolean>()
         val handover = KaringHandover(
             linuxPreflight = null,
-            snapshot = { setOf(route) },
-            send = { error("No handover requested") },
+            snapshot = { if (active) setOf(route) else emptySet() },
+            send = {
+                commands += it
+                if (!it) active = false
+                true
+            },
             windows = { true },
             windowsOwnerVerified = { true },
-            windowsExternalProbe = { setOf(route) },
+            windowsExternalProbe = { if (active) setOf(route) else emptySet() },
         )
+        val initial = handover.start(false, true) { DesktopEngineStartOutcome.Started }
+            as DesktopEngineStartOutcome.Failed
+        assertEquals("ROUTE_CONFLICT", initial.errorCode)
+        val prompt = checkNotNull(desktopRouteConflictPrompt("WARP", initial))
+        assertTrue(prompt.copy(observedRoute = route, observedRouteCount = 1).canAutomaticallyHandover)
         assertEquals(
             DesktopEngineStartOutcome.Started,
-            handover.start(false, true) {
-                DesktopEngineStartOutcome.Started
-            }
+            handover.start(true, true) { DesktopEngineStartOutcome.Started },
+        )
+        assertEquals(listOf(false), commands)
+    }
+
+    @Test
+    fun `verified Karing owner replacement between prompt and retry is not disconnected`() = runBlocking {
+        val original = DesktopVpnRouteOwner("Karing", "Karing Tunnel", 12)
+        val replacement = original.copy(displayName = "Unverified Tunnel")
+        var current = original
+        var commands = 0
+        val handover = KaringHandover(
+            linuxPreflight = null,
+            snapshot = { setOf(current) },
+            send = {
+                commands++
+                true
+            },
+            windows = { true },
+            windowsOwnerVerified = { current == original },
+            windowsExternalProbe = { setOf(current) },
+        )
+        val initial = handover.start(false, true) { DesktopEngineStartOutcome.Started }
+            as DesktopEngineStartOutcome.Failed
+        assertEquals("ROUTE_CONFLICT", initial.errorCode)
+        current = replacement
+        val retry = handover.start(true, true) { error("Replacement owner must not start") }
+        assertTrue(retry is DesktopEngineStartOutcome.Failed)
+        assertEquals(0, commands)
+    }
+
+    @Test
+    fun `RAS owner remains a manual conflict on initial attempt and retry`() = runBlocking {
+        val route = DesktopVpnRouteOwner("Native VPN", "WAN Miniport", 4)
+        var active = true
+        var commands = 0
+        val handover = KaringHandover(
+            linuxPreflight = null,
+            snapshot = { if (active) setOf(route) else emptySet() },
+            send = {
+                commands++
+                true
+            },
+            windows = { true },
+            windowsExternalProbe = { if (active) setOf(route) else emptySet() },
+        )
+        val initial = handover.start(false, true) { error("Active RAS must block startup") }
+            as DesktopEngineStartOutcome.Failed
+        val prompt = checkNotNull(desktopRouteConflictPrompt("WARP", initial))
+            .copy(observedRoute = route, observedRouteCount = 1)
+        assertFalse(prompt.canAutomaticallyHandover)
+        val retry = handover.start(false, true) { error("Active RAS must still block startup") }
+        assertTrue(retry is DesktopEngineStartOutcome.Failed)
+        assertEquals("ROUTE_CONFLICT", (retry as DesktopEngineStartOutcome.Failed).errorCode)
+        assertEquals(0, commands)
+        active = false
+        assertEquals(
+            DesktopEngineStartOutcome.Started,
+            handover.start(false, true) { DesktopEngineStartOutcome.Started },
         )
     }
 

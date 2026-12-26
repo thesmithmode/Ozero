@@ -130,7 +130,11 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileKotlin") {
             "../app/src/main/java/ru/ozero/app/ui/strategy/DomainListPolicy.kt",
             "../engine-byedpi/src/main/java/ru/ozero/enginebyedpi/strategy/ByeDpiStrategy.kt",
             "../engine-byedpi/src/main/java/ru/ozero/enginebyedpi/ByeDpiUiArgsBuilder.kt",
+            "../engine-opera/src/main/java/ru/ozero/engineopera/OperaProxyConfig.kt",
+            "../engine-opera/src/main/java/ru/ozero/engineopera/OperaProxyCommand.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/settings/ByeDpiUiSettings.kt",
+            "../engines-core/src/main/java/ru/ozero/enginescore/settings/GfVpnOptions.kt",
+            "../engines-core/src/main/java/ru/ozero/enginescore/settings/GfVpnServerCatalog.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/EngineConfig.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/EngineId.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/WireGuardOutboundConfig.kt",
@@ -176,6 +180,7 @@ dependencies {
 
     testImplementation(libs.bundles.junit5)
     testImplementation(libs.kotlin.test)
+    testImplementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.0.20")
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.coroutines.test)
     testImplementation(compose.desktop.uiTestJUnit4)
@@ -223,6 +228,7 @@ val desktopCoverageSources = files(
     layout.projectDirectory.dir("../core-backup/src/main/java"),
     layout.projectDirectory.dir("../app/src/main/java"),
     layout.projectDirectory.dir("../engine-byedpi/src/main/java"),
+    layout.projectDirectory.dir("../engine-opera/src/main/java"),
     layout.projectDirectory.dir("../engine-singbox/src/main/java"),
     sharedRoutingUi.layout.projectDirectory.dir("src/commonMain/kotlin"),
     sharedRoutingUi.layout.projectDirectory.dir("src/jvmMain/kotlin"),

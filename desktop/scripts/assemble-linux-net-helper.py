@@ -20,6 +20,7 @@ CORE_PARTS = (
     "core-request-and-broker-manifests.template",
     "core-route-leases.template",
     "core-route-conflict-inspection.template",
+    "core-vpn-handover-network-manager.template",
     "core-vpn-handover.template",
     "core-route-plan.template",
     "core-route-observation-and-state.template",
@@ -30,10 +31,11 @@ CORE_PARTS = (
     "core-warp-lease.template",
     "core-process-launch.template",
     "core-lease-supervision.template",
-    "core-tgwss-relay.template",
+    "core-warp-relay.template",
     "core-session-broker.template",
     "core-session-broker-lifecycle.template",
     "core-session-start.template",
+    "core-session-classifier-dns.template",
     "core-session-start-leases.template",
 )
 PYTHON_MODULES = (

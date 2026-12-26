@@ -19,7 +19,7 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
-import ru.ozero.desktop.engines.tgwss.WarpSocksSocketFactory
+import ru.ozero.desktop.engines.warp.WarpSocksSocketFactory
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 
 /**

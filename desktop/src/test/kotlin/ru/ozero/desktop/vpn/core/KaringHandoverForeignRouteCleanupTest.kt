@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.DesktopVpnRouteOwner
 
 class KaringHandoverForeignRouteCleanupTest {
-    private val karing = DesktopVpnRouteOwner("tun0", "Karing")
+    private val karing = DesktopVpnRouteOwner("tun0", "Karing", 7)
     private val foreign = DesktopVpnRouteOwner("tun1", "Other")
 
     @Test
@@ -31,7 +31,6 @@ class KaringHandoverForeignRouteCleanupTest {
             },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
 
         val result = handover.start(true, true, isCancelled = { cancelled }) {
@@ -39,7 +38,7 @@ class KaringHandoverForeignRouteCleanupTest {
         }
         assertEquals(DesktopEngineStartOutcome.Cancelled, result)
         assertEquals(listOf(false), commands)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test
@@ -60,7 +59,6 @@ class KaringHandoverForeignRouteCleanupTest {
             },
             windows = { false },
             pause = {},
-            restorePause = { error("Unverified owner must not be awaited") },
         )
 
         val result = handover.start(true, true, isCancelled = { cancelled }) {
@@ -68,6 +66,6 @@ class KaringHandoverForeignRouteCleanupTest {
         }
         assertEquals(DesktopEngineStartOutcome.Cancelled, result)
         assertEquals(listOf(false), commands)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 }

@@ -32,6 +32,9 @@ class WintunNativePacketTest {
     private fun interface LastError : Callback {
         fun invoke(): Int
     }
+    private fun interface GetLuid : Callback {
+        fun invoke(adapter: Pointer, luid: Pointer)
+    }
 
     private class Driver : AutoCloseable {
         val session: Pointer = Pointer.createConstant(42)
@@ -45,6 +48,8 @@ class WintunNativePacketTest {
         var allocated = 0
         var timeout = -1
         var closed = false
+        var indexResult = 0
+        var interfaceIndex = 123
         private val callbacks = mapOf<String, Callback>(
             "WintunReceivePacket" to Receive { _, out ->
                 out.setInt(0, size)
@@ -62,6 +67,7 @@ class WintunNativePacketTest {
                 wait
             },
             "GetLastError" to LastError { error },
+            "WintunGetAdapterLUID" to GetLuid { _, luid -> luid.setLong(0, 0x12345678L) },
         )
 
         private fun resolve(name: String): Function {
@@ -69,11 +75,32 @@ class WintunNativePacketTest {
             return Function.getFunction(CallbackReference.getFunctionPointer(callback))
         }
 
-        val api = JnaWintunApi(::resolve, ::resolve) { closed = true }
+        val api = JnaWintunApi(
+            ::resolve,
+            ::resolve,
+            convertLuidToIndex = { luid, index ->
+                assertEquals(0x12345678L, luid.getLong(0))
+                index.setInt(0, interfaceIndex)
+                indexResult
+            },
+            nativeLastError = { error },
+        ) { closed = true }
 
         override fun close() {
             api.close()
             packet.close()
+        }
+    }
+
+    @Test
+    fun `interface index is resolved from the owned adapter LUID and rejects invalid conversion`() {
+        Driver().use {
+            assertEquals(123, it.api.interfaceIndex(it.session))
+            it.indexResult = 87
+            assertThrows(WintunException::class.java) { it.api.interfaceIndex(it.session) }
+            it.indexResult = 0
+            it.interfaceIndex = 0
+            assertThrows(WintunException::class.java) { it.api.interfaceIndex(it.session) }
         }
     }
 

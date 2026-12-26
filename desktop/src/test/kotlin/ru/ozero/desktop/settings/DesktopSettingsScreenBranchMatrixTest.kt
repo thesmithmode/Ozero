@@ -284,7 +284,6 @@ class DesktopSettingsScreenBranchMatrixTest {
                             onDisconnect = { disconnectCalls += "disconnect" },
                             onCreateCopy = {},
                             onSelect = {},
-                            onRename = { _, _ -> },
                             onEdit = { false },
                             onDelete = {},
                         ),

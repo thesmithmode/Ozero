@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import ru.ozero.app.ui.components.moveTransportPriority
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.settings.SettingsRepository
 import ru.ozero.enginescore.settings.SplitTunnelMode
@@ -64,15 +65,8 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun onMoveAutoPriority(current: List<EngineId>, engine: EngineId, delta: Int) {
-        if (delta == 0) return
-        val idx = current.indexOf(engine)
-        if (idx < 0) return
-        val target = idx + delta
-        if (target < 0 || target >= current.size) return
-        val next = current.toMutableList().apply {
-            removeAt(idx)
-            add(target, engine)
-        }
+        val next = moveTransportPriority(current, engine, delta)
+        if (next == current) return
         viewModelScope.launch { repository.setEngineAutoPriority(next) }
     }
 

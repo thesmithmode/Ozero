@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.linux.LinuxHelperReady
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
-import ru.ozero.desktop.vpn.linux.LinuxTelegramRelayStartupFailure
+import ru.ozero.desktop.vpn.linux.LinuxWarpRelayStartupFailure
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
 
 class DesktopWarpConnectorRetryTest {
@@ -34,7 +34,7 @@ class DesktopWarpConnectorRetryTest {
                     listOf("198.51.100.1"),
                 )
             },
-            linuxTelegramConnectorFactory = { id, name ->
+            linuxScopedConnectorFactory = { id, name ->
                 assertEquals(parentId, id)
                 assertEquals("ozero-warp0", name)
                 if (++allocations == 1) throw IOException("connector unavailable")
@@ -54,13 +54,13 @@ class DesktopWarpConnectorRetryTest {
                 DesktopWarpConnection.StartupAttemptResult.Active,
                 connection.connectEgressOnly(profile(), "Egress").get(3, TimeUnit.SECONDS),
             )
-            assertThrows(IOException::class.java) { connection.createTelegramWssEngineConfig("{}") }
+            assertThrows(IOException::class.java) { connection.createRoutedSocksConfig("{}") }
             assertTrue(connection.egressTarget()?.ready == true)
             assertTrue(cleanup.isEmpty())
-            assertThrows(JSONException::class.java) { connection.createTelegramWssEngineConfig("{") }
-            val config = JSONObject(connection.createTelegramWssEngineConfig("{}"))
+            assertThrows(JSONException::class.java) { connection.createRoutedSocksConfig("{") }
+            val config = JSONObject(connection.createRoutedSocksConfig("{}"))
             assertTrue(config.getInt("warpSocksPort") in 1..65535)
-            val repeated = JSONObject(connection.createTelegramWssEngineConfig("{}"))
+            val repeated = JSONObject(connection.createRoutedSocksConfig("{}"))
             assertEquals(config.getInt("warpSocksPort"), repeated.getInt("warpSocksPort"))
             assertEquals(2, allocations)
             assertTrue(connection.stopAndClose())
@@ -87,10 +87,10 @@ class DesktopWarpConnectorRetryTest {
                     LinuxWarpSessionProvider.LinuxWarpSession(lease), "ozero-warp0", listOf("198.51.100.1"),
                 )
             },
-            linuxTelegramConnectorFactory = { id, _ ->
+            linuxScopedConnectorFactory = { id, _ ->
                 assertEquals(parentId, id)
                 allocations++
-                throw LinuxTelegramRelayStartupFailure(
+                throw LinuxWarpRelayStartupFailure(
                     IOException("Relay did not become ready"),
                     AutoCloseable {
                         events += "relay"
@@ -105,10 +105,10 @@ class DesktopWarpConnectorRetryTest {
                 DesktopWarpConnection.StartupAttemptResult.Active,
                 connection.connectEgressOnly(profile(), "Egress").get(3, TimeUnit.SECONDS),
             )
-            assertThrows(LinuxTelegramRelayStartupFailure::class.java) {
-                connection.createTelegramWssEngineConfig("{}")
+            assertThrows(LinuxWarpRelayStartupFailure::class.java) {
+                connection.createRoutedSocksConfig("{}")
             }
-            assertThrows(IllegalStateException::class.java) { connection.createTelegramWssEngineConfig("{}") }
+            assertThrows(IllegalStateException::class.java) { connection.createRoutedSocksConfig("{}") }
             assertEquals(1, allocations)
             assertFalse(connection.stopAndClose())
             assertEquals(listOf("relay"), events)
@@ -136,7 +136,7 @@ class DesktopWarpConnectorRetryTest {
                     LinuxWarpSessionProvider.LinuxWarpSession(lease), "ozero-warp0", listOf("198.51.100.1"),
                 )
             },
-            linuxTelegramConnectorFactory = { id, _ ->
+            linuxScopedConnectorFactory = { id, _ ->
                 assertEquals(parentId, id)
                 allocations++
                 object : WarpTargetSocketConnector {
@@ -159,10 +159,10 @@ class DesktopWarpConnectorRetryTest {
                 DesktopWarpConnection.StartupAttemptResult.Active,
                 connection.connectEgressOnly(profile(), "Egress").get(3, TimeUnit.SECONDS),
             )
-            val failure = assertThrows(IOException::class.java) { connection.createTelegramWssEngineConfig("{}") }
+            val failure = assertThrows(IOException::class.java) { connection.createRoutedSocksConfig("{}") }
             assertEquals("SOCKS initialization failed", failure.message)
             assertEquals("connector still busy", failure.suppressed.single().message)
-            assertThrows(IllegalStateException::class.java) { connection.createTelegramWssEngineConfig("{}") }
+            assertThrows(IllegalStateException::class.java) { connection.createRoutedSocksConfig("{}") }
             assertEquals(1, allocations)
             assertEquals(listOf("connector"), events)
             assertTrue(connection.stopAndClose())

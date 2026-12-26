@@ -291,7 +291,14 @@ class StartupGuardTest(unittest.TestCase):
             # Admission occurred while no competing VPN existed; a later
             # handover is not covered by that consent and must never mutate it.
             with self.assertRaisesRegex(self.error, "later foreign VPN handover"):
-                self.h["validate_session_start_payload"](dict(request, consentHandover=True), UID)
+                self.h["validate_session_start_payload"](
+                    dict(
+                        request,
+                        consentHandover=True,
+                        handoverIdentity={"interfaceName": "karing0", "interfaceIndex": 7, "manager": "network-manager"},
+                    ),
+                    UID,
+                )
             with patch.dict(self.h, {"ensure_no_route_lease": Mock(), "find_active_singbox_tun_lease": Mock()}):
                 plan = {k: v for k, v in validated.items() if k != "startupGuardId"}
                 with self.assertRaisesRegex(self.error, "later foreign VPN handover"):
@@ -490,7 +497,7 @@ class StartupGuardTest(unittest.TestCase):
         ):
             with self.subTest(mode=mode, request=request), self.assertRaises(self.error):
                 admission(UID, mode, request=request)
-        for mode in ("warp", "singbox-tun", "singbox-run", "fptn-tun", "urnetwork-tun", "tgwss-underlay"):
+        for mode in ("warp", "singbox-tun", "singbox-run", "fptn-tun", "urnetwork-tun", "warp-full-egress"):
             with self.subTest(mode=mode), self.assertRaisesRegex(self.error, "scoped startup transport"):
                 admission(UID, mode)
         for uid, mode, guard in ((UID + 1, "hev", None), (UID, "routes", SECOND), (UID, "routes", None)):

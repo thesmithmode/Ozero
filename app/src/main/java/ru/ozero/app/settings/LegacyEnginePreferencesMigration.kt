@@ -14,11 +14,13 @@ internal object LegacyEnginePreferencesMigration : DataMigration<Preferences> {
 
     override suspend fun migrate(currentData: Preferences): Preferences {
         val result = currentData.toMutablePreferences()
-        if (LegacyEngineMigration.isRemoved(currentData[SettingsKeys.MANUAL_ENGINE])) {
+        val priority = currentData[SettingsKeys.ENGINE_AUTO_PRIORITY]
+        if (currentData.hasRetiredSelection()) {
+            result[SettingsKeys.ENGINE_CONFIRMATION_REQUIRED] = true
             result.remove(SettingsKeys.MANUAL_ENGINE)
             result[SettingsKeys.AUTO_START] = false
         }
-        currentData[SettingsKeys.ENGINE_AUTO_PRIORITY]?.let { priority ->
+        if (priority != null) {
             val cleaned = LegacyEngineMigration.cleanPriority(priority)
             if (cleaned == null) {
                 result.remove(SettingsKeys.ENGINE_AUTO_PRIORITY)
@@ -31,3 +33,12 @@ internal object LegacyEnginePreferencesMigration : DataMigration<Preferences> {
 
     override suspend fun cleanUp() = Unit
 }
+
+internal fun Preferences.hasRetiredSelection(): Boolean = LegacyEngineMigration.removedSelection(
+    this[SettingsKeys.MANUAL_ENGINE],
+    this[SettingsKeys.ENGINE_AUTO_PRIORITY],
+    this[SettingsKeys.OPERA_AUTO_ENABLED] == true,
+)
+
+internal fun Preferences.requiresEngineConfirmation(): Boolean =
+    this[SettingsKeys.ENGINE_CONFIRMATION_REQUIRED] == true || hasRetiredSelection()

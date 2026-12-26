@@ -32,6 +32,7 @@ class GfVpnRuntimeConfigsTest {
         "vless://$uuid@10.0.0.5:80?type=tcp&headerType=http&path=%2Fh&host=h.example#http-header",
         "vless://$uuid@10.0.0.5:80?type=tcp&headerType=http#http-default",
         "trojan://pw@t.example:443?type=grpc&serviceName=svc&mode=multi&pcs=" + "ab".repeat(32) + "&vcn=t.example#grpc",
+        "vless://$uuid@cdn.example:443?type=grpc&serviceName=svc&authority=rpc.example&security=tls#grpc",
         "vmess://$uuid@v.example:443?type=ws&security=tls#vmess",
     )
 
@@ -61,6 +62,40 @@ class GfVpnRuntimeConfigsTest {
         assertThrows(IllegalArgumentException::class.java) {
             GfVpnRuntimeConfigs.xray(GfVpnShareLinks.parse("hy2://a@h.example:443"), 1, creds)
         }
+    }
+
+    @Test
+    fun trojanTlsKeepsTheSelectedEndpointAndVerifiedServerName() {
+        val node = GfVpnShareLinks.parse(
+            "trojan://fixture-password@origin.fixture.test:1085?security=tls&sni=tls.fixture.test#Fixture",
+        )
+        val outbound = JSONObject(GfVpnRuntimeConfigs.build(node, 1080, creds))
+            .getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("trojan", outbound.getString("protocol"))
+        val server = outbound.getJSONObject("settings").getJSONArray("servers").getJSONObject(0)
+        assertEquals("origin.fixture.test", server.getString("address"))
+        assertEquals(1085, server.getInt("port"))
+        assertEquals("fixture-password", server.getString("password"))
+        val stream = outbound.getJSONObject("streamSettings")
+        assertEquals("tcp", stream.getString("network"))
+        assertEquals("tls", stream.getString("security"))
+        val tls = stream.getJSONObject("tlsSettings")
+        assertEquals("tls.fixture.test", tls.getString("serverName"))
+        assertFalse(tls.has("allowInsecure"))
+    }
+
+    @Test
+    fun hysteriaFixtureUsesAuthenticatedTlsWithAnExplicitServerName() {
+        val node = GfVpnShareLinks.parse(
+            "hy2://fixture-password@origin.fixture.test:1086?sni=tls.fixture.test#Fixture",
+        )
+        val config = JSONObject(GfVpnRuntimeConfigs.build(node, 1080, creds))
+        assertEquals("origin.fixture.test:1086", config.getString("server"))
+        assertEquals("fixture-password", config.getString("auth"))
+        val tls = config.getJSONObject("tls")
+        assertEquals("tls.fixture.test", tls.getString("sni"))
+        assertFalse(tls.getBoolean("insecure"))
+        assertFalse(tls.has("pinSHA256"))
     }
 
     @Test

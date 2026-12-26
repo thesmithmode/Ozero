@@ -268,6 +268,52 @@ class UpstreamBypassResolverTest {
     }
 
     @Test
+    fun `host mapping excludes an optional answer rejected by the route limit`() {
+        val requiredRoutes = Array(255) { index -> testAddress(index) }
+        val resolver = UpstreamBypassResolver(lookup = { hostname ->
+            if (hostname == "optional.example") arrayOf(testAddress(300), testAddress(301)) else requiredRoutes
+        })
+        val admitted = resolver.resolveHostRoutes(listOf("required.example"), listOf("optional.example"), true)
+        assertEquals(255, admitted.getValue("required.example").size)
+        assertFalse("optional.example" in admitted)
+        assertTrue(admitted.values.flatten().none { it == "10.0.1.44/32" || it == "10.0.1.45/32" })
+    }
+
+    @Test
+    fun `host mapping runs required lookups together and cancels slow optional lookup at deadline`() {
+        val requiredStarted = CountDownLatch(2)
+        val optionalStarted = CountDownLatch(1)
+        val optionalCancelled = AtomicBoolean(false)
+        val workers = Executors.newFixedThreadPool(3)
+        val resolver = UpstreamBypassResolver(
+            scopedLookup = { hostname, cancellation ->
+                if (hostname == "optional.example") {
+                    cancellation.register { optionalCancelled.set(true) }
+                    optionalStarted.countDown()
+                    CountDownLatch(1).await()
+                }
+                requiredStarted.countDown()
+                check(requiredStarted.await(2, TimeUnit.SECONDS))
+                arrayOf(testAddress(if (hostname == "first.example") 1 else 2))
+            },
+            totalTimeoutMillis = 1_000,
+            executor = workers,
+        )
+        try {
+            val admitted = resolver.resolveHostRoutes(
+                listOf("first.example", "second.example"), listOf("optional.example"), false,
+            )
+            assertTrue(optionalStarted.await(1, TimeUnit.SECONDS))
+            assertTrue(optionalCancelled.get())
+            assertEquals(listOf("10.0.0.1/32"), admitted["first.example"])
+            assertEquals(listOf("10.0.0.2/32"), admitted["second.example"])
+            assertFalse("optional.example" in admitted)
+        } finally {
+            workers.shutdownNow()
+        }
+    }
+
+    @Test
     fun `required routes fail closed when they exceed route limit`() {
         val tooManyRoutes = Array(257) { index -> testAddress(index) }
         val resolver = UpstreamBypassResolver(lookup = { arrayOf(*tooManyRoutes) })

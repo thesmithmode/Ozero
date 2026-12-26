@@ -16,6 +16,7 @@ import ru.ozero.desktop.engines.fptn.FptnDesktopToken
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.enginewarp.draftFromConfig
 
 internal class DesktopBackupLiveOwnerRegressionTest : MainDesktopActionFixture() {
     private val fptnEntered = CountDownLatch(1)
@@ -83,7 +84,7 @@ internal class DesktopBackupLiveOwnerRegressionTest : MainDesktopActionFixture()
                 assertTrue(warpConnection.snapshot().operationPending)
                 importWarpProfile()
                 assertTrue(warpProfileError.orEmpty().contains("импортом профиля"))
-                renameWarpProfile(slot.id, "Incorrect")
+                assertFalse(editWarpProfile(draftFromConfig(slot.profile.config, slot.id, "Incorrect")))
                 deleteWarpProfile(slot.id)
                 val saved = warpProfileStore.load().single()
                 assertEquals(slot.id, saved.id)
@@ -93,7 +94,7 @@ internal class DesktopBackupLiveOwnerRegressionTest : MainDesktopActionFixture()
                 warpRelease.countDown()
             }
             attempt.get(5, TimeUnit.SECONDS)
-            renameWarpProfile(slot.id, "After failure")
+            assertTrue(editWarpProfile(draftFromConfig(slot.profile.config, slot.id, "After failure")))
             assertEquals(listOf("After failure"), warpProfileStore.load().map { it.name })
         }
     }

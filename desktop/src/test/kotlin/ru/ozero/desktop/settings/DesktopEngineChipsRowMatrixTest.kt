@@ -11,6 +11,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
@@ -20,7 +22,9 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -31,6 +35,22 @@ import ru.ozero.desktop.OzeroDesktopTheme
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopEngineChipsRowMatrixTest {
+    @Test
+    fun `both priority arrows preserve each adjacent transport order`() {
+        for (block in listOf(listOf("WARP", "MASQUE"), listOf("MASQUE", "WARP"))) {
+            val before = listOf("FPTN") + block
+            val after = block + "FPTN"
+            assertEquals(after, desktopMoveAutoChoice(before, "FPTN", 1))
+            assertEquals(after, desktopMoveAutoChoice(before, "WARP", -1))
+            assertEquals(before, desktopMoveAutoChoice(after, "FPTN", -1))
+            assertEquals(before, desktopMoveAutoChoice(after, "WARP", 1))
+        }
+        assertEquals(
+            listOf("WARP", "FPTN", "OPERA", "MASQUE"),
+            desktopMoveAutoChoice(listOf("FPTN", "WARP", "OPERA", "MASQUE"), "FPTN", 1),
+        )
+    }
+
     @Test
     fun `the single WARP chip preserves a saved MASQUE transport`() = runComposeUiTest {
         val chosen = mutableListOf<String?>()
@@ -128,6 +148,23 @@ class DesktopEngineChipsRowMatrixTest {
             val expected = if (selectedId == "UNKNOWN_SELECTED") emptyList() else listOf(selectedId ?: "AUTO")
             assertEquals(expected, selectedTags)
         }
+    }
+
+    @Test
+    fun `keyboard can focus and select a chip with the shared scrollbar`() = runComposeUiTest {
+        val chosen = mutableListOf<String?>()
+        setContent {
+            OzeroDesktopTheme {
+                DesktopEngineChipsRow(null, listOf("WARP"), { chosen.add(it) }, showScrollbar = false)
+            }
+        }
+        val warp = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP")
+        warp.performSemanticsAction(SemanticsActions.RequestFocus)
+        warp.performKeyInput {
+            keyDown(Key.Enter)
+            keyUp(Key.Enter)
+        }
+        assertEquals(listOf<String?>("WARP"), chosen)
     }
 
     @Test
@@ -246,7 +283,13 @@ class DesktopEngineChipsRowMatrixTest {
 
         assertEquals(expected.map { it?.name }, selected)
         onAllNodesWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}UNKNOWN").assertCountEquals(0)
-        assertEquals(DesktopEngineOption.entries.size, expected.size)
+        assertEquals(
+            listOf(null, "SINGBOX", "WARP", "BYEDPI", "URNETWORK", "FPTN", "OPERA", "GFVPN"),
+            expected.map { it?.name },
+        )
+        onAllNodesWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP").assertCountEquals(1)
+        onAllNodesWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}MASQUE").assertCountEquals(0)
+        onAllNodesWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}TGWSS").assertCountEquals(0)
         onAllNodesWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}MASQUE").assertCountEquals(0)
         assertTrue(
             onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP")

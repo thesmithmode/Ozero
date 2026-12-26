@@ -24,6 +24,7 @@ internal class DesktopRoutingEditorState(
 ) {
     /** Windows keeps the kill switch on, so a direct route cannot exist there. */
     val directAllowed: Boolean = !osName.startsWith("Windows", ignoreCase = true)
+    val linux: Boolean = osName.startsWith("Linux", ignoreCase = true)
     private val defaultConfig = DesktopRoutingPolicyStore.defaultConfig(osName)
 
     var config: RoutingConfig by mutableStateOf(defaultConfig)
@@ -34,6 +35,8 @@ internal class DesktopRoutingEditorState(
 
     /** False while the stored file is unreadable; connecting is refused until a valid config is saved. */
     var valid: Boolean by mutableStateOf(true)
+        private set
+    var saving: Boolean by mutableStateOf(false)
         private set
 
     init {
@@ -84,13 +87,20 @@ internal class DesktopRoutingEditorState(
 
     fun setFinal(action: RoutingGroupAction): Boolean = commit { config.copy(finalAction = action) }
 
-    fun setPrivateDirect(enabled: Boolean): Boolean = commit { config.copy(privateDirect = enabled) }
+    // The Windows recovery button must remain visible for retry if persistence fails.
+    fun setPrivateDirect(enabled: Boolean): Boolean = commit(keepDraftOnFailure = directAllowed) {
+        config.copy(privateDirect = enabled)
+    }
 
     fun setDnsProvider(provider: DnsProvider): Boolean = commit { config.copy(dnsProvider = provider) }
 
-    fun applyRussiaPreset(): Boolean = commit { RoutingPresets.russia().copy(dnsProvider = config.dnsProvider) }
+    fun applyRussiaPreset(): Boolean = commit(keepDraftOnFailure = false) {
+        RoutingPresets.russia().copy(dnsProvider = config.dnsProvider)
+    }
 
-    fun applyFullTunnelPreset(): Boolean = commit { RoutingPresets.fullTunnel().copy(dnsProvider = config.dnsProvider) }
+    fun applyFullTunnelPreset(): Boolean = commit(keepDraftOnFailure = false) {
+        RoutingPresets.fullTunnel().copy(dnsProvider = config.dnsProvider)
+    }
 
     fun showMessage(message: String?) {
         actionError = message
@@ -116,7 +126,13 @@ internal class DesktopRoutingEditorState(
             actionError = routingFailureMessage(it, INVALID_CHANGE)
             return false
         }
-        return runCatching { store.saveConfig(next) }.fold(
+        saving = true
+        val saveResult = try {
+            runCatching { store.saveConfig(next) }
+        } finally {
+            saving = false
+        }
+        return saveResult.fold(
             onSuccess = {
                 config = next
                 valid = true

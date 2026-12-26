@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.DesktopIpInfo
 import ru.ozero.desktop.DesktopPolicyProbe
 import ru.ozero.desktop.desktopPolicyProbeFor
+import ru.ozero.desktop.engines.gfvpn.isPublicSourceAddress
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingMatchMode
@@ -38,6 +39,16 @@ class DesktopInternetVerifierTest {
 
     private fun verifier(vararg paths: String, timeoutMillis: Long = 10_000L) =
         DesktopInternetVerifier(client, paths.map(::url), timeoutMillis)
+
+    @Test
+    fun `strict Windows address proof rejects documentation and reserved responses`() = runBlocking {
+        for (address in listOf("192.0.2.1", "198.51.100.1", "203.0.113.1", "240.0.0.1", "2001:db8::1")) {
+            server.enqueue(MockResponse().setBody("""{"ip":"$address"}"""))
+            val strict = DesktopInternetVerifier(client, listOf(url("/json")), 5_000, ::isPublicSourceAddress)
+            assertTrue(strict.verify(policy, "warp") is LinuxPolicyProbeResult.Unavailable, address)
+            assertNull(DesktopInternetVerifier.parseTrace("ip=$address\n", ::isPublicSourceAddress))
+        }
+    }
 
     @Test
     fun `failed geo services fall back to the cloudflare trace without failing the session`() = runBlocking {
@@ -140,12 +151,10 @@ class DesktopInternetVerifierTest {
         val session = PolicySession(policy, "warp", "9.9.9.9")
         server.enqueue(MockResponse().setBody("""{"ip":"8.8.8.8"}"""))
         val windows: DesktopPolicyProbe = requireNotNull(
-            desktopPolicyProbeFor("Windows 11", windows = { verifier("/json") }),
+            desktopPolicyProbeFor("Windows 11"),
         )
-        assertEquals(
-            LinuxPolicyProbeResult.Verified(DesktopIpInfo("8.8.8.8", null, null, null)),
-            windows.verify(session),
-        )
+        assertTrue(windows.verify(session) is LinuxPolicyProbeResult.Unavailable)
+        assertEquals(0, server.requestCount)
         val linux = requireNotNull(
             desktopPolicyProbeFor(
                 "Linux",

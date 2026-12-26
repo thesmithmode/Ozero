@@ -27,6 +27,38 @@ class DesktopWarpFirstConnectTest {
     """.trimIndent()
 
     @Test
+    fun `first connect and generate exhaust ordinary mirrors without using the dedicated generator`() = runTest {
+        val mirrors = DesktopWarpAutoConfig.DEFAULT_MIRRORS
+        val calls = mutableListOf<String>()
+        val transport = DesktopWarpRegistrationTransport { url, _, _ ->
+            calls += url
+            if (url == mirrors.last()) Result.success(validConf) else Result.failure(IOException("unavailable"))
+        }
+        val registration = DesktopWarpAutoConfig(transport, concurrency = 1)
+        val saved = mutableListOf<DesktopWarpProfileSlot>()
+        val save: suspend (DesktopWarpProfile) -> DesktopWarpProfileSlot = {
+            DesktopWarpProfileSlot(name = "Ozero-1", profile = it).also(saved::add)
+        }
+        DesktopWarpFirstConnect(registration).resolve(selectedProfile = { null }, saveProfile = save)
+        DesktopWarpFirstConnect(DesktopWarpAutoConfig(transport, concurrency = 1)).register(save)
+
+        assertEquals(2, saved.size)
+        assertEquals(mirrors + mirrors, calls)
+        assertFalse(calls.any { it.contains("warp-gen.cyb-portal.org", ignoreCase = true) })
+    }
+
+    @Test
+    fun `a caller cannot replace a validated mirror with the public generator`() = runTest {
+        val ordinary = "https://mirror.example/api/warp"
+        val mirrors = mutableListOf(ordinary)
+        val transport = FakeTransport(Result.success(validConf))
+        val registration = DesktopWarpAutoConfig(transport, mirrors)
+        mirrors[0] = DesktopWarpAutoConfig.CYBERPORTAL_API_URL
+        registration.register().getOrThrow()
+        assertEquals(listOf(ordinary), transport.calls)
+    }
+
+    @Test
     fun `missing selected profile registers once then saves validated profile`() = runTest {
         val transport = FakeTransport(Result.success(validConf))
         val saved = mutableListOf<DesktopWarpProfileSlot>()

@@ -153,7 +153,7 @@ internal class MainOfflineBackupTest : MainOrchestrationFixture() {
             click("Импортировать настройки")
             click(onNodeWithTag("restore-CORE"))
             click("Продолжить импорт")
-            awaitMessage("Восстановлено: Профиль и транспорт WARP 2. Нет в файле: Параметры и списки ByeDPI.")
+            awaitMessage("Восстановлено: Профиль и транспорт WARP (MASQUE). Нет в файле: Параметры и списки ByeDPI.")
             assertEquals(original, DesktopPreferencesStore().load())
             assertEquals("{left untouched", Files.readString(catalog))
             assertEquals("H2", ru.ozero.desktop.settings.DesktopMasqueProfileStore().load().transport.name)
@@ -291,7 +291,7 @@ internal class MainOfflineBackupTest : MainOrchestrationFixture() {
         app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
             confirmBackupImport()
             awaitMessage(
-                "Восстановлено: Профиль и транспорт WARP 2. " +
+                "Восстановлено: Профиль и транспорт WARP (MASQUE). " +
                     "Нет в файле: Настройки, WARP, FPTN, sing-box и подписки, Параметры и списки ByeDPI.",
             )
             assertEquals("{broken", Files.readString(path))

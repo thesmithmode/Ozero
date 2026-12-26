@@ -15,6 +15,7 @@ mkdir -p "$result_dir/diagnostics" "$raw_dir"
 package_status=not-run
 install_status=not-run
 replay_status=not-run
+live_traffic_status=not-run
 deb_path=
 mapfile -d '' packages < <(find "$artifact_dir" -type f -name '*.deb' -print0 2>/dev/null)
 if [[ "${#packages[@]}" -eq 1 ]]; then
@@ -125,10 +126,26 @@ PY
     replay_status=1
     echo '::error::Harness stdout could not be sanitized.'
   fi
+
+  live_report="$result_dir/diagnostics/live-traffic.json"
+  if timeout --kill-after=15s 15m sudo --preserve-env=GITHUB_ACTIONS "$(command -v python3)" -I -B \
+      desktop/tests/smoke_linux_deb_live.py \
+      --sha "$source_sha" --launcher "$launcher_path" --output "$live_report" \
+      >"$raw_dir/live-traffic-stdout.log" 2>"$raw_dir/live-traffic-stderr.log"; then
+    live_traffic_status=0
+    cat "$live_report"
+    echo 'OZERO_INSTALLED_LIVE_TRAFFIC_OK'
+  else
+    live_traffic_status=$?
+    echo '::error::Installed live traffic smoke failed; only its safe scenario summary is retained.'
+    if [[ -f "$live_report" ]]; then
+      cat "$live_report"
+    fi
+  fi
 fi
 
-printf 'package_status=%s\ninstall_status=%s\nreplay_status=%s\n' \
-  "$package_status" "$install_status" "$replay_status" >> "$GITHUB_OUTPUT"
+printf 'package_status=%s\ninstall_status=%s\nreplay_status=%s\nlive_traffic_status=%s\n' \
+  "$package_status" "$install_status" "$replay_status" "$live_traffic_status" >> "$GITHUB_OUTPUT"
 {
   echo '# Linux Debian artifact replay'
   echo
@@ -140,6 +157,7 @@ printf 'package_status=%s\ninstall_status=%s\nreplay_status=%s\n' \
   echo "- Package validation status: $package_status"
   echo "- apt and package install status: $install_status"
   echo "- Replay harness status: $replay_status"
+  echo "- Installed live traffic status: $live_traffic_status"
 } > "$result_dir/summary.md"
 if [[ -f "$result_dir/harness/summary.txt" ]]; then
   {
@@ -154,7 +172,8 @@ cat "$result_dir/summary.md" >> "$GITHUB_STEP_SUMMARY"
 sed 's/^/REPLAY SUMMARY: /' "$result_dir/summary.md"
 
 if [[ "$provenance_outcome" != success || "$download_outcome" != success || \
-      "$package_status" != 0 || "$install_status" != 0 || "$replay_status" != 0 ]]; then
+      "$package_status" != 0 || "$install_status" != 0 || "$replay_status" != 0 || \
+      "$live_traffic_status" != 0 ]]; then
   echo '::error::Debian replay did not complete successfully. Review the sanitized diagnostics artifact.'
   exit 1
 fi

@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import java.nio.file.Path
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
@@ -93,6 +94,20 @@ internal class AndroidWarpTransferBoundaryTest {
             assertEquals(candidate.privateKey, config.privateKey)
             assertEquals(candidate.peerPublicKey, config.peerPublicKey)
         }
+    }
+
+    @Test
+    fun `Android metadata survives transfer and private store without entering runtime configuration`() {
+        val source = slot().copy(accountLicense = "license-fixture")
+        val imported = transfer(source).warpProfiles.single()
+        val store = DesktopWarpProfileStore(directory.resolve("android-warp.json"))
+        store.save(listOf(imported))
+        val restored = store.load().single().profile
+        assertTrue(restored.config.publicKey == source.publicKey)
+        assertTrue(restored.config.accountLicense == source.accountLicense)
+        assertFalse(restored.runtimeConfig().contains(source.publicKey))
+        assertFalse(restored.runtimeConfig().contains(source.accountLicense))
+        assertThrows(IllegalArgumentException::class.java) { transfer(source.copy(accountLicense = "bad\n")) }
     }
 
     @Test

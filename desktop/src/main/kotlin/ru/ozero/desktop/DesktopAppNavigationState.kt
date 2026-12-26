@@ -7,10 +7,14 @@ internal class DesktopAppNavigationState {
     val selectedTabState: MutableState<DesktopTab> = mutableStateOf(DesktopTab.Home)
     val settingsDestinationState: MutableState<SettingsDestination?> = mutableStateOf(null)
 
+    var revision: Long = 0
+        private set
+
     private var settingsSource = DesktopTab.Settings
     private var returnToSettings = false
 
     fun back() {
+        revision++
         if (selectedTabState.value == DesktopTab.Settings && settingsDestinationState.value != null) {
             settingsDestinationState.value = null
             selectedTabState.value = settingsSource
@@ -23,6 +27,7 @@ internal class DesktopAppNavigationState {
     }
 
     fun openTab(tab: DesktopTab) {
+        revision++
         returnToSettings = false
         selectedTabState.value = tab
         settingsDestinationState.value = null
@@ -34,11 +39,13 @@ internal class DesktopAppNavigationState {
     }
 
     fun openSettingsDestination(destination: SettingsDestination) {
+        revision++
         settingsSource = DesktopTab.Settings
         settingsDestinationState.value = destination
     }
 
     fun openHomeDestination(destination: SettingsDestination) {
+        revision++
         returnToSettings = false
         settingsSource = DesktopTab.Home
         settingsDestinationState.value = destination
@@ -50,6 +57,7 @@ internal class DesktopAppNavigationState {
     }
 
     fun selectDockTab(tab: DesktopTab, manualEngineId: String?) {
+        revision++
         val target = desktopNavigationTarget(tab, manualEngineId)
         returnToSettings = false
         settingsSource = selectedTabState.value

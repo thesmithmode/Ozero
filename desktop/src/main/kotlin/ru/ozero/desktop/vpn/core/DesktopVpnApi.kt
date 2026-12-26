@@ -53,6 +53,8 @@ class ProxyEngineSession(
     val linuxByeDpiLeaseId: String? = null,
     /** Exact selected numeric address emitted by the pinned native Opera runtime. */
     val operaSelectedUpstreamHost: String? = null,
+    /** A local rejection observed by this particular sing-box child, without retaining its output. */
+    internal val realityVerificationFailed: (() -> Boolean)? = null,
     private val closeAction: () -> Unit,
 ) : AutoCloseable {
     private val closeLock = Any()

@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.DesktopVpnRouteOwner
 
 class KaringHandoverPreflightBoundaryTest {
-    private val route = DesktopVpnRouteOwner("tun0", "Karing")
+    private val route = DesktopVpnRouteOwner("tun0", "Karing", 7)
     private val conflict = DesktopEngineStartOutcome.Failed(
         cleanupComplete = true,
         message = "conflict",
@@ -40,8 +40,28 @@ class KaringHandoverPreflightBoundaryTest {
             }
             assertEquals(conflict, result)
             assertEquals(1, starts)
-            assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+            assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
         }
+    }
+
+    @Test
+    fun `a later engine conflict cannot authorize a previously unverified Linux owner`() = runBlocking {
+        var checks = 0
+        var starts = 0
+        val handover = KaringHandover(
+            linuxPreflight = { if (++checks == 1) null else route },
+            snapshot = { setOf(route) },
+            send = { error("Unverified owner must not be disconnected") },
+            windows = { false },
+        )
+        val result = handover.start(true, true, expectedRoute = route) {
+            starts++
+            conflict
+        }
+        assertEquals(conflict, result)
+        assertEquals(1, starts)
+        assertEquals(1, checks)
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test
@@ -130,8 +150,8 @@ class KaringHandoverPreflightBoundaryTest {
     }
 
     @Test
-    fun `matching indexed route accepts privileged Linux owner without index`() = runBlocking {
-        val indexed = route.copy(interfaceIndex = 7)
+    fun `matching indexed route accepts privileged Linux owner with the same index`() = runBlocking {
+        val indexed = route.copy(displayName = "tun0")
         val commands = mutableListOf<Boolean>()
         var verifications = 0
         var starts = 0
@@ -156,7 +176,25 @@ class KaringHandoverPreflightBoundaryTest {
         assertEquals(2, verifications)
         assertEquals(1, starts)
         assertEquals(listOf(false), commands)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(true, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
+    }
+
+    @Test
+    fun `missing or invalid Linux identity cannot grant consent even if both observations agree`() = runBlocking {
+        for (index in listOf(null, 0, -1)) {
+            val unindexed = route.copy(interfaceIndex = index)
+            for (local in listOf(route, unindexed)) {
+                val handover = KaringHandover(
+                    linuxPreflight = { unindexed },
+                    snapshot = { setOf(local) },
+                    send = { error("Unexpected command") },
+                    windows = { false },
+                )
+                val result = handover.start(true, true, expectedRoute = local) { error("Unexpected startup") }
+                assertEquals("manual", (result as DesktopEngineStartOutcome.Failed).handoverManager)
+                assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
+            }
+        }
     }
 
     @Test
@@ -172,8 +210,49 @@ class KaringHandoverPreflightBoundaryTest {
                 error("Unexpected startup")
             } as DesktopEngineStartOutcome.Failed
             assertEquals("VPN изменился во время подготовки подключения.", result.message)
-            assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, systemVpn))
+            assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
         }
+    }
+
+    @Test
+    fun `failed preparation never disconnects Karing`() = runBlocking {
+        val handover = KaringHandover(
+            linuxPreflight = { route },
+            snapshot = { setOf(route) },
+            send = { error("Preparation failure must not disconnect Karing") },
+            windows = { false },
+        )
+        val failed = DesktopEngineStartOutcome.Failed(true, "refresh unavailable")
+        val result = handover.start(true, true, prepareBeforeHandover = { failed }) {
+            error("Unexpected startup")
+        }
+        assertEquals(failed, result)
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
+    }
+
+    @Test
+    fun `preparation rechecks Karing ownership before disconnect`() = runBlocking {
+        var current = route
+        var preparations = 0
+        val handover = KaringHandover(
+            linuxPreflight = { current },
+            snapshot = { setOf(current) },
+            send = { error("Changed owner must not be disconnected") },
+            windows = { false },
+        )
+        val result = handover.start(
+            true,
+            true,
+            expectedRoute = route,
+            prepareBeforeHandover = {
+                preparations++
+                current = route.copy(interfaceIndex = 8)
+                null
+            },
+        ) { error("Unexpected startup") }
+        assertTrue(result is DesktopEngineStartOutcome.Failed)
+        assertEquals(1, preparations)
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test
@@ -193,7 +272,7 @@ class KaringHandoverPreflightBoundaryTest {
         val result = handover.start(true, true, isCancelled = { cancelled }) { error("Unexpected startup") }
         assertEquals(DesktopEngineStartOutcome.Cancelled, result)
         assertEquals(2, verifications)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
         assertEquals(
             DesktopEngineStartOutcome.Started,
             handover.start(false, false) { DesktopEngineStartOutcome.Started },
@@ -215,7 +294,7 @@ class KaringHandoverPreflightBoundaryTest {
 
         val result = handover.start(true, true) { error("Unexpected startup") } as DesktopEngineStartOutcome.Failed
         assertEquals("ROUTING_POLICY_UNVERIFIED", result.errorCode)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
         assertEquals(
             DesktopEngineStartOutcome.Started,
             handover.start(false, false) { DesktopEngineStartOutcome.Started },
@@ -242,11 +321,11 @@ class KaringHandoverPreflightBoundaryTest {
         assertEquals(DesktopEngineStartOutcome.Cancelled, cancelled)
         val result = handover.start(true, true) { conflict } as DesktopEngineStartOutcome.Failed
         assertEquals(
-            "Не удалось отправить команду отключения Karing. Включите System Scheme Call и проверьте ассоциацию karing://.",
+            KARING_DISPATCH_FAILURE_MESSAGE,
             result.message,
         )
         assertEquals(listOf(false), commands)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test
@@ -272,6 +351,6 @@ class KaringHandoverPreflightBoundaryTest {
         assertEquals(2, attempts)
         assertEquals(true, observations.isEmpty())
         assertEquals(listOf(false), commands)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(true, false))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 }

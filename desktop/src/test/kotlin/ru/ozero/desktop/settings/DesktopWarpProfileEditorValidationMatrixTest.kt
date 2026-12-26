@@ -4,6 +4,7 @@ import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
@@ -51,19 +52,24 @@ class DesktopWarpProfileEditorValidationMatrixTest {
     }
 
     @Test
-    fun `editor accepts the safe name limit and preserves profile identity fields`() {
+    fun `editor accepts public key changes while preserving runtime identity and routes`() {
         val slot = slot()
+        val enteredPublicKey = "fixture-public-key"
         val draft = draftFromConfig(slot.profile.config, slot.id, slot.name).copy(
             name = "x".repeat(64),
-            publicKey = "edited-public-key-must-not-replace-identity",
+            publicKey = enteredPublicKey,
         )
 
         val edited = editDesktopWarpProfile(slot, draft)
 
         assertNotNull(edited)
         assertEquals("x".repeat(64), edited?.name)
-        assertEquals(slot.profile.config.publicKey, edited?.profile?.config?.publicKey)
-        assertEquals(slot.profile.config.allowedIps, edited?.profile?.config?.allowedIps)
+        val updated = checkNotNull(edited).profile.config
+        assertTrue(updated.publicKey == enteredPublicKey)
+        assertTrue(updated.privateKey == slot.profile.config.privateKey)
+        assertTrue(updated.peerPublicKey == slot.profile.config.peerPublicKey)
+        assertEquals(slot.profile.config.allowedIps, updated.allowedIps)
+        assertEquals(slot.profile.runtimeConfig(), edited.profile.runtimeConfig())
     }
 
     @Test

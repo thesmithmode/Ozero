@@ -2,7 +2,6 @@ package ru.ozero.app.ui.settings.engines.singbox
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,9 +20,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -35,7 +32,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -43,8 +39,9 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.R
+import ru.ozero.app.ui.settings.engines.SingboxProbeTimeoutSection
+import ru.ozero.app.ui.settings.engines.SingboxSortChoice
 import ru.ozero.enginewarp.DnsPresets
-import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -189,31 +186,14 @@ private fun ProbeTimeoutSection(
     probeTimeoutSeconds: Int,
     onProbeTimeoutSecondsChange: (Int) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = stringResource(R.string.singbox_probe_timeout_label),
-            style = MaterialTheme.typography.labelLarge,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = stringResource(R.string.singbox_probe_timeout_value, probeTimeoutSeconds),
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        Slider(
-            value = probeTimeoutSeconds.toFloat(),
-            onValueChange = { onProbeTimeoutSecondsChange(it.roundToInt()) },
-            valueRange = 1f..10f,
-            steps = 8,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("singbox_probe_timeout_slider"),
-        )
-        Text(
-            text = stringResource(R.string.singbox_probe_timeout_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
+    SingboxProbeTimeoutSection(
+        seconds = probeTimeoutSeconds,
+        label = stringResource(R.string.singbox_probe_timeout_label),
+        valueLabel = stringResource(R.string.singbox_probe_timeout_value, probeTimeoutSeconds),
+        hint = stringResource(R.string.singbox_probe_timeout_hint),
+        enabled = true,
+        onChange = onProbeTimeoutSecondsChange,
+    )
 }
 
 @Composable
@@ -282,15 +262,10 @@ private fun SortOrderItem(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = selected, onClick = null)
-        Spacer(Modifier.width(8.dp))
-        Text(text = label, style = MaterialTheme.typography.bodyMedium)
-    }
+    SingboxSortChoice(
+        label = label,
+        selected = selected,
+        enabled = true,
+        modifier = Modifier.clickable(onClick = onClick),
+    )
 }

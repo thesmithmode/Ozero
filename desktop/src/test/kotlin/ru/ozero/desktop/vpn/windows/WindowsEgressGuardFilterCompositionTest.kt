@@ -59,7 +59,7 @@ class WindowsEgressGuardFilterCompositionTest {
 
         listOf("149.154.175.50", "91.108.4.1").forEach { address ->
             val deny = filters.single {
-                it.label == "block unleased Telegram TCP on WARP interface 12" && hasRemoteAddress(it, address)
+                it.label == "block unleased WARP scoped TCP on interface 12" && hasRemoteAddress(it, address)
             }
             assertEquals(WindowsEgressGuard.FWP_ACTION_BLOCK, deny.action)
             assertEquals(3, deny.weight)

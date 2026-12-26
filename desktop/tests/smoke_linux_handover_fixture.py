@@ -206,7 +206,13 @@ def peer(uid):
 
 
 class Competitor:
-    def __init__(self, executable):
+    def __init__(self, executable, underlay="standard"):
+        require(underlay in ("standard", "policy", "fptn", "bridge"), "Unsupported fixture underlay")
+        self.subnet = "192.0.2.128/30" if underlay in ("fptn", "bridge") else "192.0.2.0/30"
+        self.needs_peer_route = underlay in ("policy", "bridge")
+        self.peer_gateway = "192.0.2.130" if underlay == "bridge" else "192.0.2.2"
+        self.peer_route = False
+        source = {"fptn": "192.0.2.129", "bridge": "192.0.2.129", "policy": "192.0.2.1", "standard": "192.0.2.10"}[underlay]
         self.executable = executable
         self.process = None
         self.rule = False
@@ -217,7 +223,7 @@ class Competitor:
             "inbounds": [{"type": "tun", "tag": "fixture-tun", "interface_name": DEVICE,
                           "address": ["172.31.240.1/30"], "auto_route": False, "stack": "system"}],
             "outbounds": [{"type": "direct", "tag": "direct", "bind_interface": "lab0",
-                           "inet4_bind_address": "192.0.2.10"}],
+                           "inet4_bind_address": source}],
             "route": {"final": "direct", "default_interface": "lab0"},
         }))
 
@@ -234,7 +240,10 @@ class Competitor:
                     break
                 require(self.process.poll() is None and time.monotonic() < deadline, "Fixture TUN did not start")
                 time.sleep(0.05)
-            ip("-4", "route", "add", "192.0.2.0/30", "dev", "lab0", "table", TABLE)
+            if self.needs_peer_route:
+                ip("-4", "route", "add", "203.0.113.27/32", "via", self.peer_gateway, "dev", "lab0")
+                self.peer_route = True
+            ip("-4", "route", "add", self.subnet, "dev", "lab0", "table", TABLE)
             self.table = True
             ip("-4", "route", "add", "default", "dev", DEVICE, "table", TABLE)
             ip("-4", "rule", "add", "priority", PREF, "lookup", TABLE)
@@ -252,17 +261,22 @@ class Competitor:
                 ip("-4", "route", "flush", "table", TABLE)
                 self.table = False
         finally:
-            if self.process is not None:
-                if self.process.poll() is None:
-                    self.process.terminate()
-                self.process.wait(timeout=10)
-                self.process = None
-                require(ip("link", "show", "dev", DEVICE, check=False).returncode != 0,
-                        "Fixture left a TUN device")
+            try:
+                if self.peer_route:
+                    ip("-4", "route", "del", "203.0.113.27/32", "via", self.peer_gateway, "dev", "lab0")
+                    self.peer_route = False
+            finally:
+                if self.process is not None:
+                    if self.process.poll() is None:
+                        self.process.terminate()
+                    self.process.wait(timeout=10)
+                    self.process = None
+                    require(ip("link", "show", "dev", DEVICE, check=False).returncode != 0,
+                            "Fixture left a TUN device")
 
 
-def supervisor(executable):
-    competitor = Competitor(executable)
+def supervisor(executable, underlay="standard"):
+    competitor = Competitor(executable, underlay)
     path = ROOT / "control.sock"
     def terminate(_signal, _frame):
         raise SystemExit(0)
@@ -285,7 +299,8 @@ def supervisor(executable):
                         elif command == b"disconnect\n":
                             competitor.disconnect()
                         elif command == b"idle\n":
-                            require(competitor.process is None and not competitor.rule and not competitor.table,
+                            require(competitor.process is None and not competitor.rule and not competitor.table
+                                    and not competitor.peer_route,
                                     "Fixture is still active")
                         else:
                             raise RuntimeError("Unknown fixture command")
@@ -300,7 +315,7 @@ if __name__ == "__main__":
     if sys.argv[1] == "peer":
         peer(int(sys.argv[2]))
     elif sys.argv[1] == "supervisor":
-        supervisor(sys.argv[2])
+        supervisor(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "standard")
     elif sys.argv[1] == "resolver":
         resolver(int(sys.argv[2]))
     else:

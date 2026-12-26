@@ -26,7 +26,7 @@ class DesktopPolicyProbeSelectionBoundaryTest {
                 calls += "linux"
                 throw linuxFailure
             },
-            windows = {
+            windows = { _ ->
                 calls += "windows"
                 throw windowsFailure
             },

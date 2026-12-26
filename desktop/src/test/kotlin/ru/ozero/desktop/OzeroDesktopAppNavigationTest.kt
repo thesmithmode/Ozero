@@ -2,6 +2,9 @@ package ru.ozero.desktop
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.InternalComposeApi
+import androidx.compose.runtime.currentComposer
+import androidx.compose.runtime.tooling.CompositionData
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -34,7 +37,6 @@ import org.junit.jupiter.api.Timeout
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
-import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DESKTOP_WARP_RUNTIME_TITLE
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopPreferencesStore
@@ -53,7 +55,7 @@ import javax.swing.SwingUtilities
  * Renders the real desktop application root against a temporary user home and walks every
  * settings destination without starting a VPN session.
  */
-@OptIn(ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class, InternalComposeApi::class)
 internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixture() {
     @Test
     fun `header back returns settings links to settings then home`() {
@@ -164,13 +166,18 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             runComposeUiTest {
                 mainClock.autoAdvance = false
                 val settingsScroll = ScrollState(0)
-                setContent { fixture.Content(settingsScrollState = settingsScroll) }
+                lateinit var data: CompositionData
+                setContent {
+                    data = currentComposer.compositionData
+                    fixture.Content(settingsScrollState = settingsScroll)
+                }
                 settle()
+                val appState = runOnIdle { data.rememberedAppState() }
                 onNode(hasText("Главная") and hasClickAction()).assertExists()
 
                 val destinations = listOf(
                     "Auto-режим", "ByeDPI args", "DNS для TUN", "FPTN", "gfVPN",
-                    "Opera Proxy", "Telegram WSS", "URnetwork", "WARP",
+                    "Opera Proxy", "URnetwork", "WARP",
                     "Sing-box", "Логи",
                     "Статистика трафика", "Экспорт / Импорт", "Язык", "О приложении",
                 )
@@ -188,11 +195,11 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                     assertTrue(onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty(), "Missing title: $title")
                     if (destination == "gfVPN") {
                         onAllNodesWithText(title).assertCountEquals(1)
-                    }
-                    if (destination == "gfVPN") {
                         onNodeWithText("Встроенное стороннее ядро работает с правами приложения.").assertExists()
-                        onNodeWithText("Добавьте ссылку на сервер или подписку.").assertIsDisplayed()
-                        onNodeWithText("Подключить gfVPN").assertIsNotEnabled()
+                        onNodeWithText("Выбрать сервер Cyberportal").assertIsDisplayed()
+                        val empty = onNodeWithText("Добавьте ссылку на сервер или подписку.")
+                        scrollTo(appState.gfVpnSettingsScrollState, empty)
+                        empty.assertIsDisplayed()
                     }
                     if (destination == "DNS для TUN") {
                         onNodeWithText(
@@ -274,7 +281,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             onNodeWithText("Подробнее").assertDoesNotExist()
             clickDock("Параметры")
             settle()
-            onNodeWithText("Импортировать токен").assertIsDisplayed()
+            onNodeWithTag("fptn_token_save").assertIsDisplayed()
         }
     }
 
@@ -494,34 +501,23 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
 
     @Test
     @Timeout(value = 180, unit = TimeUnit.SECONDS)
-    fun `unavailable engines reject manual selection but retain their home information routes`() {
-        val unavailable = listOf(
-            Triple(DesktopEngineOption.TGWSS.name, "Telegram WSS", DESKTOP_TGWSS_BLOCKER_UI),
-        )
-        DesktopPreferencesStore().save(DesktopUserPreferences())
+    fun `legacy Telegram shortcuts cannot open a desktop engine page`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopUserPreferences(manualEngineId = "TGWSS")
+        }
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
                 setContent { fixture.Content() }
                 settle()
-                for ((engineId, title, notice) in unavailable) {
-                    assertThrows(IllegalArgumentException::class.java) {
-                        DesktopUserPreferences(manualEngineId = engineId)
-                    }
-                    runOnIdle { fixture.navigationState.selectDockTab(DesktopTab.Servers, engineId) }
-                    settle()
-                    val titles = onAllNodes(hasText(title) and hasAnySibling(hasContentDescription("Назад")))
-                    titles.assertCountEquals(2)
-                    titles[0].assertIsDisplayed()
-                    titles[1].assertIsDisplayed()
-                    onNodeWithText(notice).assertIsDisplayed()
-                    back()
-                    onNode(hasText("Главная") and hasClickAction()).assertExists()
-                    assertTrue(onAllNodesWithText("Назад").fetchSemanticsNodes().isEmpty())
-                    onNodeWithContentDescription("Назад").assertDoesNotExist()
-                    assertEquals(DesktopTab.Home, fixture.navigationState.selectedTabState.value)
-                    assertEquals(null, DesktopPreferencesStore().load().manualEngineId)
-                }
+                onNodeWithText("Telegram WSS").assertDoesNotExist()
+                runOnIdle { fixture.navigationState.selectDockTab(DesktopTab.Servers, "TGWSS") }
+                settle()
+                onNodeWithText("Telegram WSS").assertDoesNotExist()
+                assertEquals(SettingsDestination.AutoMode, fixture.navigationState.settingsDestinationState.value)
+                back()
+                assertEquals(DesktopTab.Home, fixture.navigationState.selectedTabState.value)
+                assertEquals(null, DesktopPreferencesStore().load().manualEngineId)
             }
         }
     }

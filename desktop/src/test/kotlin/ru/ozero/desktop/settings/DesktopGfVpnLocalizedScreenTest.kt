@@ -34,17 +34,16 @@ internal class DesktopGfVpnLocalizedScreenTest {
                         nodes = emptyList(),
                         latencies = emptyMap(),
                         autoEnabled = false,
-                        message = null,
-                        error = null,
-                        busy = false,
+                        feedback = DesktopGfVpnScreenFeedback(),
                         state = DesktopVpnController.State.STOPPED,
-                        operationPending = false,
                         actions = DesktopGfVpnActions(),
                     )
                 }
             }
         }
         gfVpnText("Connect gfVPN").assertIsNotEnabled()
+        gfVpnText("Server selection mode").assertExists()
+        gfVpnText("Country or group").assertExists()
         gfVpnText("Add a server or subscription link.").assertExists()
         gfVpnText("Server links (one per line)").assertExists()
         gfVpnText("Subscription URLs (one per line)").assertExists()
@@ -72,11 +71,8 @@ internal class DesktopGfVpnLocalizedScreenTest {
                         nodes = listOf(v6, v4),
                         latencies = emptyMap(),
                         autoEnabled = false,
-                        message = null,
-                        error = null,
-                        busy = false,
+                        feedback = DesktopGfVpnScreenFeedback(),
                         state = DesktopVpnController.State.STOPPED,
-                        operationPending = false,
                         actions = DesktopGfVpnActions(),
                     )
                 }

@@ -153,6 +153,9 @@ class LinuxRouteConfigurator : RouteConfigurator {
         require(plan.fwmark == REQUIRED_FWMARK) {
             "Linux route plans must use fwmark $REQUIRED_FWMARK"
         }
+        require(plan.consentHandover == (plan.handoverIdentity != null)) {
+            "Linux VPN handover consent requires one confirmed interface owner."
+        }
 
         val leaseId = UUID.randomUUID().toString()
         val helper = NetHelperRunner()
@@ -183,6 +186,12 @@ class LinuxRouteConfigurator : RouteConfigurator {
         append("\"bridgeRouteTables\":").append(bridgeRouteTables.joinToString(prefix = "[", postfix = "]"))
         append(',')
         append("\"consentHandover\":").append(consentHandover)
+        handoverIdentity?.let { identity ->
+            append(",\"handoverIdentity\":{")
+            append("\"interfaceName\":").append(jsonString(identity.interfaceName)).append(',')
+            append("\"interfaceIndex\":").append(identity.interfaceIndex).append(',')
+            append("\"manager\":").append(jsonString(identity.manager)).append('}')
+        }
         startupGuardId?.let { append(",\"startupGuardId\":").append(jsonString(it)) }
         append('}')
     }

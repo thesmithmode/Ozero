@@ -15,7 +15,7 @@ class WindowsExternalVpnPreflightTest {
         val rows = listOf(
             row(1, "Work WG", "WireGuard Tunnel", "0.0.0.0/1", "IPv4"),
             row(1, "Work WG", "WireGuard Tunnel", "128.0.0.0/1", "2"),
-            row(2, "Tailnet", "Tailscale Tunnel", "100.64.0.0/10", "IPv4"),
+            row(2, "Tailnet", "Tailscale Tunnel", "100.128.0.0/10", "IPv4"),
             row(3, "CloudflareWARP", "Cloudflare WARP Interface", "2606:4700::/32", "IPv6"),
             row(4, "Amnezia", "AmneziaWG Tunnel", "::/0", "23"),
             row(5, "OpenVPN", "TAP-Windows Adapter V9", "10.10.0.0/16", "IPv4"),
@@ -49,6 +49,23 @@ class WindowsExternalVpnPreflightTest {
     }
 
     @Test
+    fun `only exact Tailscale CGNAT and ULA prefixes are excluded`() {
+        fun owner(prefix: String, family: String = "IPv4"): Boolean =
+            WindowsExternalVpnPreflight.parse("[${row(2, "Tailnet", "Tailscale Tunnel", prefix, family)}]").isNotEmpty()
+
+        assertTrue(owner("100.63.0.0/16"))
+        assertTrue(!owner("100.64.0.0/10"))
+        assertTrue(!owner("100.127.0.0/16"))
+        assertTrue(owner("100.128.0.0/10"))
+        assertTrue(owner("100.0.0.0/9"))
+        assertTrue(owner("0.0.0.0/0"))
+        assertTrue(!owner("fd7a:115c:a1e0::/48", "IPv6"))
+        assertTrue(owner("fd7a:115c:a1e1::/48", "IPv6"))
+        assertTrue(owner("fd7a:115c:a1e0::/47", "IPv6"))
+        assertTrue(owner("::/0", "IPv6"))
+    }
+
+    @Test
     fun `malformed routes and ambiguous adapter identities fail closed`() {
         val bad = listOf(
             row(1, "Tun", "Wintun", "not-a-prefix", "IPv4"),
@@ -69,7 +86,9 @@ class WindowsExternalVpnPreflightTest {
         val script = WindowsExternalVpnPreflight.script
         assertTrue(script.contains("-PolicyStore ActiveStore"))
         assertTrue(script.contains("Status -eq 'Up'"))
-        assertTrue(script.contains("Get-VpnConnection"))
+        assertTrue(script.contains("InterfaceType -in @(23, 131)"))
+        assertTrue(script.contains("RAS owners stay visible for manual handling"))
+        assertTrue(!script.contains("Get-VpnConnection"))
         listOf("Stop-Service", "Disable-NetAdapter", "Remove-NetRoute", "rasdial.exe").forEach {
             assertTrue(!script.contains(it))
         }

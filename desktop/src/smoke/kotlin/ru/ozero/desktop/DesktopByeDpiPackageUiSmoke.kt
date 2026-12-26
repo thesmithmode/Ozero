@@ -24,6 +24,7 @@ import java.nio.file.StandardOpenOption
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
+import ru.ozero.desktop.settings.DesktopByeDpiSettingsStore
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 internal fun runByeDpiPackageUiSmoke() = ByeDpiPackageUiSmoke().run()
@@ -97,10 +98,26 @@ internal class ByeDpiPackageUiSmoke(
     fun recordFrame() {
         if (!frameRendered.compareAndSet(false, true)) return
         try {
+            writeFreshProfileConfig()
             writeUiSmokeResult(UI_SMOKE_RENDERED)
         } catch (failure: Throwable) {
             failUiSmoke(failure)
         }
+    }
+
+    private fun writeFreshProfileConfig() {
+        val directory = Path.of(requireNotNull(resultDirectory))
+        val profile = directory.resolve("fresh-byedpi-settings.json")
+        check(!Files.exists(profile)) { "The ByeDPI smoke profile must be new." }
+        val settings = DesktopByeDpiSettingsStore(profile).load()
+        check(settings.useUiMode && !Files.exists(profile))
+        Files.writeString(
+            directory.resolve("fresh-byedpi-runtime.json"),
+            settings.runtimeConfig(),
+            StandardCharsets.UTF_8,
+            StandardOpenOption.CREATE_NEW,
+            StandardOpenOption.WRITE,
+        )
     }
 
     private fun failUiSmoke(failure: Throwable): Nothing {

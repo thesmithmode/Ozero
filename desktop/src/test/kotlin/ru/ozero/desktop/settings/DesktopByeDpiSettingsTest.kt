@@ -7,8 +7,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.enginebyedpi.ByeDpiUiArgsBuilder
+import ru.ozero.enginescore.settings.ByeDpiUiSettings
 
 class DesktopByeDpiSettingsTest {
     @TempDir
@@ -34,6 +37,112 @@ class DesktopByeDpiSettingsTest {
     }
 
     @Test
+    fun `legacy command survives ui mode save and both modes survive reload`() {
+        val path = directory.resolve("byedpi-migration.json")
+        val store = DesktopByeDpiSettingsStore(path)
+        val legacy = DesktopByeDpiSettings(args = "-Kt,h -o2")
+        store.save(legacy)
+        assertEquals(1, JSONObject(Files.readString(path)).getInt("version"))
+        val loaded = store.load()
+        assertEquals(false, loaded.useUiMode)
+        assertEquals(legacy.args, loaded.effectiveArgs())
+
+        val ui = ByeDpiUiSettings.DEFAULT.copy(splitPosition = 3)
+        val selected = loaded.copy(useUiMode = true, uiSettings = ui)
+        store.save(selected)
+        assertEquals(3, JSONObject(Files.readString(path)).getInt("version"))
+        val reloaded = store.load()
+        assertEquals(selected, reloaded)
+        assertEquals(legacy.args, reloaded.args)
+        assertEquals(ByeDpiUiArgsBuilder.buildArgsOnly(ui).joinToString(" "), reloaded.effectiveArgs())
+        assertEquals(reloaded.effectiveArgs(), JSONObject(reloaded.runtimeConfig()).getString("args"))
+
+        store.save(reloaded.copy(useUiMode = false))
+        val commandMode = store.load()
+        assertEquals(legacy.args, commandMode.effectiveArgs())
+        assertEquals(ui, commandMode.uiSettings)
+    }
+
+    @Test
+    fun `version two command and saved strategies remain in command mode`() {
+        val path = directory.resolve("byedpi-v2.json")
+        val store = DesktopByeDpiSettingsStore(path)
+        val strategy = DesktopSavedByeDpiStrategy(
+            "a7394e6e-b322-4bbc-bd04-770d053b13c9", "saved", "-s7 -An", false, 1L,
+        )
+        val original = DesktopByeDpiSettings(args = "-s3 -An", savedStrategies = listOf(strategy))
+        store.save(original)
+        assertEquals(2, JSONObject(Files.readString(path)).getInt("version"))
+        val restored = store.load()
+        assertEquals(original, restored)
+        assertEquals("-s3 -An", restored.effectiveArgs())
+        assertEquals(false, restored.useUiMode)
+    }
+
+    @Test
+    fun `ui settings reject ignored or unsupported values before saving`() {
+        val store = DesktopByeDpiSettingsStore(directory.resolve("unsupported.json"))
+        val invalidSni = ByeDpiUiSettings.DEFAULT.copy(
+            desyncMethod = ByeDpiUiSettings.DesyncMethod.FAKE,
+            fakeSni = "bad host",
+        )
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            store.save(DesktopByeDpiSettings(useUiMode = true, uiSettings = invalidSni))
+        }
+        assertTrue(failure.message.orEmpty().contains("fake SNI"))
+        val offsetFailure = assertThrows(IllegalArgumentException::class.java) {
+            store.save(
+                DesktopByeDpiSettings(
+                    useUiMode = true,
+                    uiSettings = ByeDpiUiSettings.DEFAULT.copy(
+                        desyncMethod = ByeDpiUiSettings.DesyncMethod.FAKE,
+                        fakeOffset = 1,
+                    ),
+                ),
+            )
+        }
+        assertTrue(offsetFailure.message.orEmpty().contains("Fake Offset"))
+        if (!System.getProperty("os.name").orEmpty().contains("linux", ignoreCase = true)) {
+            for ((settings, label) in listOf(
+                ByeDpiUiSettings.DEFAULT.copy(tcpFastOpen = true) to "TCP Fast Open",
+                ByeDpiUiSettings.DEFAULT.copy(dropSack = true) to "Drop SACK",
+            )) {
+                val failure = assertThrows(IllegalArgumentException::class.java) {
+                    store.save(DesktopByeDpiSettings(useUiMode = true, uiSettings = settings))
+                }
+                assertTrue(failure.message.orEmpty().contains(label))
+            }
+        }
+        assertTrue(Files.notExists(directory.resolve("unsupported.json")))
+    }
+
+    @Test
+    fun `invalid simple-mode numbers never replace stored command or inactive UI state`() {
+        val path = directory.resolve("byedpi-numbers.json")
+        val store = DesktopByeDpiSettingsStore(path)
+        val previous = DesktopByeDpiSettings(args = "-s7 -An", useUiMode = false)
+        store.save(previous)
+        val original = Files.readString(path)
+        val defaults = ByeDpiUiSettings.DEFAULT
+        val invalid = listOf(
+            defaults.copy(maxConnections = -1),
+            defaults.copy(bufferSize = -1),
+            defaults.copy(defaultTtl = -1),
+            defaults.copy(fakeTtl = -1),
+            defaults.copy(udpFakeCount = -1),
+        )
+        for (settings in invalid) {
+            for (selected in listOf(false, true)) {
+                assertThrows(IllegalArgumentException::class.java) {
+                    store.save(previous.copy(useUiMode = selected, uiSettings = settings))
+                }
+                assertEquals(original, Files.readString(path))
+                assertEquals(previous, store.load())
+            }
+        }
+    }
+
+    @Test
     fun rejectsUnsupportedArgumentsAndInvalidHostsBeforeRuntime() {
         assertThrows(IllegalArgumentException::class.java) {
             DesktopByeDpiSettings(args = "--daemon").runtimeConfig()
@@ -50,12 +159,20 @@ class DesktopByeDpiSettingsTest {
     fun `missing settings use defaults while malformed documents remain available for recovery`() {
         val path = directory.resolve("byedpi.json")
         val store = DesktopByeDpiSettingsStore(path)
-        assertEquals(DesktopByeDpiSettings(), store.load())
+        val fresh = store.load()
+        assertEquals(DesktopByeDpiSettings(useUiMode = true), fresh)
+        assertEquals(
+            ByeDpiUiArgsBuilder.buildArgsOnly(ByeDpiUiSettings.DEFAULT).joinToString(" "),
+            fresh.effectiveArgs(),
+        )
+        assertTrue(Files.notExists(path))
         store.save(DesktopByeDpiSettings())
         val valid = Files.readString(path)
         val corrupt = listOf(
             "{",
             JSONObject(valid).put("version", 2),
+            JSONObject(valid).put("version", "1"),
+            JSONObject(valid).put("version", 1.5),
             JSONObject(valid).put("extra", false),
             JSONObject(valid).put("args", 7),
             JSONObject(valid).put("args", "--daemon"),

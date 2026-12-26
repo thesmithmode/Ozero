@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
-import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.desktopGfVpnRuntimeNotice
 
@@ -24,11 +23,10 @@ class DesktopEngineRowUnavailableNoteTest {
     }
 
     @Test
-    fun otherRowsKeepTheirNotes() {
-        assertEquals(
-            DESKTOP_TGWSS_BLOCKER_UI.substringBefore('.') + ".",
-            desktopEngineRowUnavailableNote(SettingsDestination.TelegramWss),
-        )
+    fun otherRowsHaveNoUnavailableNote() {
+        SettingsDestination.entries.filterNot { it == SettingsDestination.GfVpn }.forEach {
+            assertNull(desktopEngineRowUnavailableNote(it))
+        }
     }
 
     @Test
@@ -36,14 +34,12 @@ class DesktopEngineRowUnavailableNoteTest {
         DesktopStrings.SUPPORTED_TAGS.filter(String::isNotEmpty).forEach { tag ->
             val supported = desktopGfVpnRuntimeNotice(true, tag)
             val unsupported = desktopGfVpnRuntimeNotice(false, tag)
-            val telegram = desktopEngineRowUnavailableNote(SettingsDestination.TelegramWss, languageTag = tag)!!
 
             assertTrue(supported.contains("Linux x64"), tag)
             assertTrue(supported.contains("Windows x64"), tag)
             assertTrue(unsupported.contains("Linux x64"), tag)
             assertTrue(unsupported.contains("Windows x64"), tag)
             assertTrue(supported != unsupported, tag)
-            assertTrue(telegram.contains("Telegram WSS"), tag)
         }
     }
 }

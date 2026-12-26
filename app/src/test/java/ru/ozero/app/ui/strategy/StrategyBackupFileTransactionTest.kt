@@ -161,7 +161,7 @@ internal class StrategyBackupFileTransactionTest {
         val external = "external".toByteArray()
         val backup = StrategyBackupFile(file, Any())
         assertThrows(IOException::class.java) {
-            backup.readOrWriteCommitted { before ->
+            backup.readOrWriteCommitted<String> { before ->
                 assertTrue(before == null)
                 file.writeBytes(external)
                 null to "stale"

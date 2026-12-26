@@ -3,6 +3,7 @@ package ru.ozero.desktop.engines.gfvpn
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -14,6 +15,103 @@ import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 
 class GfVpnV2AttemptMatrixTest {
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `reliable mode reserves attempts for independent IPs while fast mode follows latency`(@TempDir temp: Path) {
+        val id = "b831381d-6324-4d53-ad4f-8cda48b30811"
+        val links = (1..3).map { "vless://$id@node$it.example:443?security=tls#Node$it" }
+        val hosts = mapOf(
+            "node1.example" to listOf("192.0.2.1"),
+            "node2.example" to listOf("192.0.2.1"),
+            "node3.example" to listOf("192.0.2.3"),
+        )
+        fun attempts(mode: String): List<String> {
+            val observed = mutableListOf<String>()
+            val engine = GfVpnV2Engine(
+                binaries = { Path.of("/bin/true") },
+                workingRoot = temp,
+                maxAttempts = 2,
+                latencyProbe = GfVpnLatencyProbe { node -> node.name.last().digitToInt().toLong() },
+                ipv4Hosts = hosts,
+                processStarter = { builder ->
+                    val config = JSONObject(Files.readString(builder.directory().toPath().resolve("config.json")))
+                    observed += config.getJSONArray("outbounds").getJSONObject(0)
+                        .getJSONObject("settings").getJSONArray("vnext").getJSONObject(0).getString("address")
+                    throw IOException("Stop before connecting")
+                },
+            )
+            assertThrows(IllegalStateException::class.java) { engine.start(GfVpnV2Engine.configJson(links, mode)) }
+            assertNull(engine.activeNode)
+            assertTrue(Files.list(temp).use { it.findAny().isEmpty })
+            return observed
+        }
+        assertEquals(listOf("192.0.2.1", "192.0.2.1"), attempts("performance"))
+        assertEquals(listOf("192.0.2.1", "192.0.2.3"), attempts("reliability"))
+        assertTrue(attempts("whitelist-ru").isEmpty())
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `mixed ranking rotates completed failures and preserves unmeasured candidates`(@TempDir temp: Path) {
+        val links = listOf("down", "reachable", "unknown", "later").map { "trojan://fixture@$it.example:443#$it" }
+        val nodes = links.map(GfVpnShareLinks::parse)
+        val history = GfVpnAttemptHistory()
+        val engine = GfVpnV2Engine(
+            binaries = { Path.of("/bin/true") },
+            workingRoot = temp,
+            maxAttempts = 1,
+            latencyProbe = GfVpnLatencyProbe { node ->
+                when (node.name) {
+                    "down" -> null
+                    "unknown" -> error("probe unavailable")
+                    else -> 1L
+                }
+            },
+            processStarter = { throw IOException("synthetic runtime failure") },
+        ).also { it.attemptHistory = history }
+
+        assertThrows(IllegalStateException::class.java) { engine.start(GfVpnV2Engine.configJson(links.take(3))) }
+
+        assertEquals(nodes.drop(2) + nodes.take(2), history.prioritizeCandidates(nodes))
+        assertTrue(Files.list(temp).use { it.findAny().isEmpty })
+    }
+
+    @Test
+    fun `fully unreachable TCP window rotates candidates and success clears its recent failure`() {
+        var time = 1L
+        val history = GfVpnAttemptHistory { time }
+        val nodes = (0 until 20).map { index ->
+            GfVpnNode(GfVpnProtocol.TROJAN, "Node$index", "node$index.example", 443, "fixture")
+        }
+        val firstWindow = nodes.take(8)
+
+        history.begin(firstWindow, GfVpnNodeSelector.AUTO, true, null).unreachable(firstWindow)
+
+        assertEquals(nodes.drop(8) + firstWindow, history.prioritizeCandidates(nodes))
+        val successful = firstWindow[4]
+        history.begin(listOf(successful), GfVpnNodeSelector.AUTO, true, null).succeeded(successful, successful)
+        assertEquals(successful, history.prioritizeCandidates(nodes).first())
+
+        time += TimeUnit.MINUTES.toNanos(11)
+        assertEquals(nodes, history.prioritizeCandidates(nodes))
+    }
+
+    @Test
+    fun `candidate failure cache remains bounded and expires`() {
+        var time = 1L
+        val history = GfVpnAttemptHistory { time }
+        val nodes = (0 until 5_000).map { index ->
+            GfVpnNode(GfVpnProtocol.TROJAN, "Node$index", "node$index.example", 443, "fixture")
+        }
+
+        history.markUnresolved(nodes, emptySet())
+
+        val reverse = nodes.reversed()
+        assertEquals(nodes.take(904).reversed(), history.prioritizeCandidates(reverse).take(904))
+        time += TimeUnit.MINUTES.toNanos(11)
+        assertEquals(reverse, history.prioritizeCandidates(reverse))
+    }
+
     @Test
     @EnabledOnOs(OS.LINUX)
     fun `startup attempts use the reachable IP that ranked each node`(@TempDir temp: Path) {

@@ -19,11 +19,22 @@ internal fun desktopHomeEngineSettingsDestination(engineId: String?): SettingsDe
     DesktopEngineOption.SINGBOX.name -> SettingsDestination.Singbox
     DesktopEngineOption.FPTN.name -> SettingsDestination.Fptn
     DesktopEngineOption.OPERA.name -> SettingsDestination.Opera
-    DesktopEngineOption.TGWSS.name -> SettingsDestination.TelegramWss
     DesktopEngineOption.MASQUE.name -> SettingsDestination.Masque
     DesktopEngineOption.GFVPN.name -> SettingsDestination.GfVpn
     else -> null
 }
+
+internal fun shouldOpenEmptyGfVpnSetupFromHome(
+    userInitiated: Boolean,
+    manualEngineId: String?,
+    selectedTab: DesktopTab,
+    runtimeSupported: Boolean,
+    hasStartInput: Boolean,
+): Boolean = userInitiated &&
+    manualEngineId == DesktopEngineOption.GFVPN.name &&
+    selectedTab == DesktopTab.Home &&
+    runtimeSupported &&
+    !hasStartInput
 
 internal fun desktopEngineLogLabel(engineId: String?): String =
     DesktopEngineOption.entries.firstOrNull { it.name == engineId }?.displayName ?: "Auto"
@@ -70,9 +81,8 @@ internal enum class SettingsDestination(val title: String, val titleKey: String?
     Fptn("FPTN", "fptn_settings_title"),
     GfVpn("gfVPN"),
 
-    Masque("WARP 2 (MASQUE)", "masque_title"),
+    Masque("WARP (MASQUE)", "masque_title"),
     Opera("Opera Proxy"),
-    TelegramWss("Telegram WSS"),
     Urnetwork("URnetwork", "urnetwork_settings_title"),
     Warp("WARP"),
     Singbox("Sing-box"),

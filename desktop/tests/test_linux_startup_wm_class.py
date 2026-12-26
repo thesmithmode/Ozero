@@ -106,7 +106,8 @@ class LinuxStartupWmClassTest(unittest.TestCase):
                 self.assertIn("Categories=Network;", lines)
                 self.assertFalse(any(line.startswith("MimeType=") for line in lines))
                 self.assertIn("Exec=/opt/ozero/bin/Ozero", lines)
-                self.assertIn("Icon=/opt/ozero/lib/Ozero.png", lines)
+                self.assertIn("Icon=ozero-Ozero", lines)
+                self.assertNotIn("Icon=/opt/ozero/lib/Ozero.png", lines)
                 self.assertIn("StartupWMClass=ru-ozero-desktop-MainKt", lines)
 
     def test_normalizes_both_entries_when_package_already_has_an_installed_copy(self):
@@ -165,6 +166,7 @@ class LinuxStartupWmClassTest(unittest.TestCase):
                 self.assertIn("Comment=Generated launcher", content)
                 self.assertIn("MimeType=application/x-ozero;", content)
                 self.assertIn("Exec=/opt/ozero/bin/Ozero --help\nIcon=help-browser", content)
+                self.assertIn("Icon=ozero-Ozero\n", content)
                 self.assertIn("StartupWMClass=ru-ozero-desktop-MainKt", content)
 
     def test_packaging_cli_allows_dual_entries_with_different_nonidentity_fields(self):

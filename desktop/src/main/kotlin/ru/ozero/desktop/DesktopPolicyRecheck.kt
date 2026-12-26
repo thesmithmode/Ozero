@@ -13,22 +13,41 @@ import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 /** Called by the local connection monitor. Traffic probes require changed evidence or a network event. */
 internal fun DesktopAppState.scheduleDesktopPolicyRecheck() {
     val probe = policyProbe ?: return
-    policyRuntime.schedulePolicyRecheck(probe, coroutineScope)
+    policyRuntime.schedulePolicyRecheck(probe, coroutineScope, onResult = { recordLinuxProbeReason(it) })
 }
 
-internal fun DesktopPolicyRuntime.schedulePolicyRecheck(probe: DesktopPolicyProbe, scope: CoroutineScope): Job? {
+internal fun DesktopPolicyRuntime.schedulePolicyRecheck(
+    probe: DesktopPolicyProbe,
+    scope: CoroutineScope,
+    onResult: (LinuxPolicyProbeResult) -> Unit = {},
+    physicalNetwork: () -> List<String>? = { DesktopPhysicalNetworkFingerprint.currentForPolicy() },
+): Job? {
     val session = currentPolicySession ?: return null
     if (!recheck(session)) return null
     lateinit var task: Job
     task = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
         val result = try {
-            probe.verify(session)
+            val before = physicalNetwork()
+            currentCoroutineContext().ensureActive()
+            if (before.isNullOrEmpty()) {
+                LinuxPolicyProbeResult.Unavailable("Не удалось определить физическую сеть для повторной проверки.")
+            } else {
+                val evidence = probe.verify(session)
+                val after = physicalNetwork()
+                currentCoroutineContext().ensureActive()
+                if (after.isNullOrEmpty() || before != after) {
+                    LinuxPolicyProbeResult.Unavailable("Физическая сеть изменилась во время проверки.")
+                } else {
+                    evidence
+                }
+            }
         } catch (_: Exception) {
             currentCoroutineContext().ensureActive()
             LinuxPolicyProbeResult.Unavailable("Не удалось повторно проверить соединение.")
         }
         currentCoroutineContext().ensureActive()
         completeRecheck(session, task, result)
+        if (currentPolicySession === session) onResult(result)
     }
     if (!recheck(session, task)) {
         task.cancel()

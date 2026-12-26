@@ -3,7 +3,6 @@ package ru.ozero.app.ui.settings.engines
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -15,7 +14,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -28,19 +26,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.R
 import ru.ozero.app.ui.settings.SettingsDropdown
-import ru.ozero.app.ui.settings.SettingsOptionCard
 import ru.ozero.app.ui.settings.SettingsToggle
 import ru.ozero.enginegfvpn.GfVpnBundledSdk
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.settings.GfVpnOptions
 import ru.ozero.enginescore.settings.GfVpnServerCatalog
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -103,35 +98,26 @@ fun GfVpnSettingsScreen(
                 )
                 Text(stringResource(R.string.gfvpn_trust_warning), style = MaterialTheme.typography.bodySmall)
             } else {
-                Text(stringResource(R.string.gfvpn_summary), style = MaterialTheme.typography.bodyMedium)
-                Text(stringResource(if (available) R.string.gfvpn_installed else R.string.gfvpn_missing))
-                if (!editable) Text(stringResource(R.string.gfvpn_disconnect_to_edit))
-                OutlinedButton(onClick = onOpenSplitTunnel, enabled = editable) {
-                    Text(stringResource(R.string.settings_split_tunnel_title))
+                GfVpnSettingsOverview(
+                    labels = GfVpnOverviewLabels(
+                        summary = stringResource(R.string.gfvpn_summary),
+                        availability = stringResource(
+                            if (available) R.string.gfvpn_installed else R.string.gfvpn_missing,
+                        ),
+                        editingWarning = stringResource(R.string.gfvpn_disconnect_to_edit).takeUnless { editable },
+                        splitTunnel = stringResource(R.string.settings_split_tunnel_title),
+                    ),
+                    splitTunnelEnabled = editable,
+                    onOpenSplitTunnel = onOpenSplitTunnel,
+                ) {
+                    GfVpnServerModes(
+                        options = model.gfVpnOptions,
+                        enabled = editable,
+                        update = viewModel::updateOptions,
+                    )
                 }
-
                 HorizontalDivider()
-                Text(
-                    stringResource(R.string.gfvpn_server_selection),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                GfVpnServerModes(
-                    options = model.gfVpnOptions,
-                    enabled = editable,
-                    update = viewModel::updateOptions,
-                )
-                Text(
-                    stringResource(R.string.gfvpn_mode_country_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                HorizontalDivider()
-                Text(
-                    stringResource(R.string.gfvpn_country),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                GfVpnSectionTitle(stringResource(R.string.gfvpn_country))
                 GfVpnServerSelectionList(
                     options = model.gfVpnOptions,
                     enabled = editable,
@@ -198,7 +184,7 @@ private fun GfVpnAdvancedOptions(
 }
 
 @Composable
-private fun GfVpnServerModes(
+internal fun GfVpnServerModes(
     options: GfVpnOptions,
     enabled: Boolean,
     update: ((GfVpnOptions) -> GfVpnOptions) -> Unit,
@@ -209,33 +195,15 @@ private fun GfVpnServerModes(
         "reliability" to stringResource(R.string.gfvpn_reliability),
         "whitelist-ru" to stringResource(R.string.gfvpn_whitelist),
     )
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        serverModes.chunked(2).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { (value, label) ->
-                    SettingsOptionCard(
-                        label = label,
-                        selected = options.serverSelection == value,
-                        enabled = enabled,
-                        onClick = { update { it.copy(serverSelection = value) } },
-                        modifier = Modifier.weight(1f),
-                        compact = true,
-                    )
-                }
-            }
-        }
-    }
+    GfVpnModeSection(
+        title = stringResource(R.string.gfvpn_server_selection),
+        hint = stringResource(R.string.gfvpn_mode_country_hint),
+        selection = options.serverSelection,
+        modes = serverModes,
+        enabled = enabled,
+        onSelect = { value -> update { it.copy(serverSelection = value) } },
+    )
 }
-
-private data class GfVpnCountryItem(
-    val code: String,
-    val iso: String,
-    val flag: String,
-    val name: String,
-    val groups: List<String>,
-)
-
-private const val REGIONAL_INDICATOR_A = 0x1F1E6
 
 @Composable
 private fun GfVpnServerSelectionList(
@@ -244,21 +212,10 @@ private fun GfVpnServerSelectionList(
     update: ((GfVpnOptions) -> GfVpnOptions) -> Unit,
 ) {
     val countries = remember {
-        GfVpnServerCatalog.countries.map { (code, groups) ->
-            val iso = code.take(2)
-            val flag = iso.map { String(Character.toChars(REGIONAL_INDICATOR_A + it.code - 'A'.code)) }
-                .joinToString("")
-            GfVpnCountryItem(
-                code = code,
-                iso = iso,
-                flag = flag,
-                name = Locale("", iso).displayCountry,
-                groups = groups,
-            )
-        }.sortedWith(
-            compareByDescending<GfVpnCountryItem> { it.iso == "RU" }
-                .thenByDescending { it.groups.size }
-                .thenBy { it.name },
+        gfVpnCountryItems(
+            GfVpnServerCatalog.countries.map { (code, groups) ->
+                code to groups.map { it to it }
+            },
         )
     }
     val selectedCountry = GfVpnServerCatalog.countryFor(options.serverSelection)
@@ -269,19 +226,20 @@ private fun GfVpnServerSelectionList(
         } else {
             item.name
         }
-        val label = stringResource(R.string.gfvpn_country_entry, item.flag, title, item.groups.size)
-        SettingsOptionCard(
+        val label = stringResource(R.string.gfvpn_country_entry, item.flag, title, item.choices.size)
+        GfVpnCountryCard(
+            item = item,
             label = label,
             selected = selected,
             enabled = enabled,
-            onClick = { update { it.copy(serverSelection = item.code) } },
+            onSelect = { value -> update { it.copy(serverSelection = value) } },
         )
         if (selected) {
-            SettingsDropdown(
-                label = stringResource(R.string.gfvpn_server),
-                selected = options.serverSelection,
-                choices = listOf(item.code to stringResource(R.string.gfvpn_any_server)) +
-                    item.groups.map { it to it },
+            GfVpnCountryDropdown(
+                item = item,
+                selection = options.serverSelection,
+                serverLabel = stringResource(R.string.gfvpn_server),
+                anyLabel = stringResource(R.string.gfvpn_any_server),
                 enabled = enabled,
                 onSelect = { value -> update { it.copy(serverSelection = value) } },
             )

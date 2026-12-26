@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.DesktopVpnRouteOwner
 
 class KaringHandoverSafetyTest {
-    private val karing = DesktopVpnRouteOwner("tun0", "karing")
+    private val karing = DesktopVpnRouteOwner("tun0", "karing", 7)
     private val other = DesktopVpnRouteOwner("tun1", "Other VPN")
 
     @Test
@@ -125,7 +125,7 @@ class KaringHandoverSafetyTest {
         val result = handover.start(true, true) { error("Unexpected startup") }
         assertTrue(result is DesktopEngineStartOutcome.Failed)
         assertEquals(listOf(false), commands)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test
@@ -144,15 +144,14 @@ class KaringHandoverSafetyTest {
                 waiting.complete(Unit)
                 awaitCancellation()
             },
-            restorePause = {},
         )
         val attempt = async { handover.start(true, true) { error("Unexpected startup") } }
         withTimeout(5_000) {
             waiting.await()
             attempt.cancelAndJoin()
         }
-        assertEquals(listOf(false, true), commands.toList())
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(listOf(false), commands.toList())
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test
@@ -167,7 +166,6 @@ class KaringHandoverSafetyTest {
             },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
         assertThrows(CancellationException::class.java) {
             runBlocking {
@@ -190,13 +188,12 @@ class KaringHandoverSafetyTest {
             },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
         val result = handover.start(
             true, true, isCancelled = { cancelled }, onStarting = { cancelled = true },
         ) { error("Unexpected startup") }
         assertEquals(DesktopEngineStartOutcome.Cancelled, result)
-        assertEquals(listOf(false, true), commands.toList())
+        assertEquals(listOf(false), commands.toList())
     }
 
     @Test
@@ -214,15 +211,14 @@ class KaringHandoverSafetyTest {
             },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
         assertEquals(
             DesktopEngineStartOutcome.Started,
             handover.start(true, true) { DesktopEngineStartOutcome.Started },
         )
-        assertEquals(KaringRestoreResult.FAILED, handover.finish(false, true))
-        assertEquals(listOf(false, true), commands.toList())
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
+        assertEquals(listOf(false), commands.toList())
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test
@@ -245,14 +241,14 @@ class KaringHandoverSafetyTest {
                 },
                 windows = { false },
                 pause = {},
-                restorePause = {},
             )
             assertEquals(
                 DesktopEngineStartOutcome.Started,
                 handover.start(true, true) { DesktopEngineStartOutcome.Started },
             )
             finished = true
-            assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+            val expected = KaringRestoreResult.SKIPPED
+            assertEquals(expected, handover.finish())
             assertEquals(listOf(false), commands)
         }
     }
@@ -270,7 +266,6 @@ class KaringHandoverSafetyTest {
                 },
                 windows = { false },
                 pause = {},
-                restorePause = {},
             )
             val result = handover.start(true, true) { error("Unexpected startup") }
             assertTrue(result is DesktopEngineStartOutcome.Failed)
@@ -295,8 +290,8 @@ class KaringHandoverSafetyTest {
             DesktopEngineStartOutcome.Started,
             handover.start(true, true) { DesktopEngineStartOutcome.Started },
         )
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, false))
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
         assertEquals(listOf(false), commands)
     }
 }

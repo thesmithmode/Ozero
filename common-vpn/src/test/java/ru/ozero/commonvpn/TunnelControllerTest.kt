@@ -76,7 +76,6 @@ class TunnelControllerStateTest : TunnelControllerTestBase() {
         val targets = listOf(
             EngineId.OPERA to 120_000L,
             EngineId.MASQUE to 110_000L,
-            EngineId.TGWSS to 230_000L,
             EngineId.GFVPN to 560_000L,
         )
         for ((engine, timeout) in targets) {

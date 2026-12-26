@@ -1,3 +1,4 @@
+import ast
 import base64
 import importlib.util
 from pathlib import Path
@@ -15,6 +16,25 @@ def line(action, enabled, labels):
 
 
 class LinuxNativeTrayTest(unittest.TestCase):
+    def test_gi_versions_are_requested_before_repository_import(self):
+        tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
+        main = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "main")
+        guarded = next(node for node in main.body if isinstance(node, ast.Try))
+        calls = {
+            (node.value.args[0].value, node.value.args[1].value): node.lineno
+            for node in guarded.body
+            if isinstance(node, ast.Expr)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Attribute)
+            and node.value.func.attr == "require_version"
+        }
+        repository = next(
+            node for node in guarded.body if isinstance(node, ast.ImportFrom) and node.module == "gi.repository"
+        )
+        for namespace, version in (("GdkPixbuf", "2.0"), ("Gtk", "3.0"), ("XApp", "1.0")):
+            with self.subTest(namespace=namespace):
+                self.assertLess(calls[(namespace, version)], repository.lineno)
+
     def test_localized_labels_and_disabled_actions(self):
         labels = ["Показать", "取消", "Quit\tLabel", "Ozero VPN · attente"]
         for action in TRAY.POWER_ACTIONS:

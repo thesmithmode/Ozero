@@ -44,7 +44,8 @@ class GfVpnSubscriptionSource(private val http: GfVpnHttpGet = GfVpnHttpClient()
     fun fetch(url: String, ipv6Enabled: Boolean = true): List<GfVpnNode> {
         val uri = GfVpnSources.requireHttpUri(url)
         val body = http.get(uri, emptyMap(), ipv6Enabled)
-        val nodes = if (uri.toString() == GfVpnPublicSource.URL) {
+        val nodes = if (GfVpnPublicSource.isPublicSubscriptionUrl(uri.toString())
+        ) {
             GfVpnShareLinks.parseAdmitted(body, ::safePublicSourceNode)
         } else {
             GfVpnShareLinks.parseAll(body)
@@ -67,6 +68,9 @@ data class GfVpnBackendSpec(
     val apiKey: String = "",
 ) {
     val enabled: Boolean get() = url.isNotBlank()
+
+    override fun toString(): String = "GfVpnBackendSpec(url=<redacted>, front=<redacted>, " +
+        "publicKey=<redacted>, apiKey=<redacted>)"
 
     fun encode(): String = listOf(url, front, publicKey).joinToString(";")
 

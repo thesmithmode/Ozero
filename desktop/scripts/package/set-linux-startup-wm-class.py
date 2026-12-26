@@ -84,7 +84,8 @@ def normalize_desktop_entry(entry: Path) -> None:
         len(lines),
     )
     group = [
-        line for line in lines[section_start + 1:section_end]
+        "Icon=ozero-Ozero" if line == "Icon=/opt/ozero/lib/Ozero.png" else line
+        for line in lines[section_start + 1:section_end]
         if not line.startswith("Categories=")
         and not (line.startswith("MimeType=") and not line.partition("=")[2].strip())
     ]
@@ -100,7 +101,7 @@ OZERO_DESKTOP_ID = "ozero-Ozero.desktop"
 OZERO_ENTRY_FIELDS = {
     "Type": "Application",
     "Exec": "/opt/ozero/bin/Ozero",
-    "Icon": "/opt/ozero/lib/Ozero.png",
+    "Icon": "ozero-Ozero",
     "StartupWMClass": STARTUP_WM_CLASS,
 }
 

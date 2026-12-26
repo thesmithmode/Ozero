@@ -33,6 +33,7 @@ class UrnetworkDesktopAuthBootstrapperTest {
         val clientError: String? = null,
     ) {
         val challenges = mutableListOf<JSONObject>()
+        val events = mutableListOf<String>()
         var challengeResult = """{"message_template":"Sign in to URnetwork: test challenge"}"""
         var challengeResponse: (Int) -> String = { challengeResult }
         val loginArgs = mutableListOf<JSONObject>()
@@ -43,6 +44,9 @@ class UrnetworkDesktopAuthBootstrapperTest {
         val released = mutableListOf<Long>()
         val activeSpaces = mutableListOf<Long>()
         var freeMemoryCalls = 0
+        var failSpaceClose = false
+        var pinResult: Byte = 1
+        val installedPins = mutableListOf<String>()
         var connectionStatus: () -> String? = { "CONNECTED" }
 
         private fun text(value: String): Pointer = Memory(value.toByteArray().size + 1L).apply { setString(0, value) }
@@ -54,13 +58,26 @@ class UrnetworkDesktopAuthBootstrapperTest {
             when (method.name) {
                 "urnet_connect_view_controller_get_connection_status" -> connectionStatus()?.let(::text)
                 "urnet_new_network_space_manager" -> managerHandle
+                "urnet_ozero_new_pinned_network_space_manager" -> {
+                    events += "pinned-manager"
+                    managerHandle
+                }
                 "urnet_network_space_manager_update_network_space_values" -> spaceHandle
                 "urnet_network_space_get_api" -> apiHandle
+                "urnet_ozero_set_control_pins" -> {
+                    events += "pins"
+                    installedPins += args[1] as String
+                    pinResult
+                }
                 "urnet_network_space_manager_set_active_network_space" -> {
                     activeSpaces += args[1] as Long
                     null
                 }
                 "urnet_network_space_close" -> {
+                    if (failSpaceClose) {
+                        failSpaceClose = false
+                        throw IllegalStateException("close failed")
+                    }
                     closedSpaces += args[0] as Long
                     1.toByte()
                 }
@@ -69,6 +86,7 @@ class UrnetworkDesktopAuthBootstrapperTest {
                     1.toByte()
                 }
                 "urnet_api_auth_wallet_challenge" -> {
+                    events += "challenge"
                     challenges += JSONObject(args[1] as String)
                     val result = challengeResponse(challenges.size)
                     (args[2] as UrnetworkNativeApi.AuthCallback).invoke(args[3] as Pointer?, result, null)
@@ -92,9 +110,9 @@ class UrnetworkDesktopAuthBootstrapperTest {
                     byJwts += args[1] as String
                     null
                 }
-                "urnet_api_auth_network_client_sync" -> {
-                    if (clientError != null) (args[2] as com.sun.jna.ptr.PointerByReference).value = text(clientError)
-                    clientResult?.let(::text)
+                "urnet_api_auth_network_client" -> {
+                    (args[2] as UrnetworkNativeApi.AuthCallback).invoke(args[3] as Pointer?, clientResult, clientError)
+                    null
                 }
                 "urnet_new_id" -> text("instance-1")
                 "urnet_release" -> {
@@ -108,6 +126,69 @@ class UrnetworkDesktopAuthBootstrapperTest {
                 else -> if (method.returnType == java.lang.Byte.TYPE) 1.toByte() else null
             }
         } as UrnetworkNativeApi
+    }
+
+    @Test
+    fun `failed pin installation stops before authentication and releases space`() {
+        val native = FakeNative().apply { pinResult = 0 }
+        val failure = assertThrows(IllegalStateException::class.java) {
+            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(true, "{}")
+        }
+        assertEquals("URnetwork control-plane pin installation failed", failure.message)
+        assertEquals(listOf("{}"), native.installedPins)
+        assertTrue(native.challenges.isEmpty())
+        assertTrue(native.createArgs.isEmpty())
+        assertTrue(native.activeSpaces.isEmpty())
+        assertEquals(listOf(2L), native.closedSpaces)
+        assertEquals(listOf(1L), native.closedManagers)
+    }
+
+    @Test
+    fun `failed pin installation retains failed cleanup for retry`() {
+        val native = FakeNative().apply {
+            pinResult = 0
+            failSpaceClose = true
+        }
+        val failure = assertThrows(UrnetworkStartupCleanupException::class.java) {
+            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(true, "{}")
+        }
+        assertTrue(native.challenges.isEmpty())
+        assertTrue(native.closedManagers.isEmpty())
+        failure.pendingCleanup.close()
+        assertEquals(listOf(2L), native.closedSpaces)
+        assertEquals(listOf(1L), native.closedManagers)
+        assertEquals(1, native.freeMemoryCalls)
+    }
+
+    @Test
+    fun `JNA pin entry is invoked before the first wallet challenge`() {
+        val native = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""")
+        UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(true, "{\"test\":[]}")
+        assertEquals(listOf("pinned-manager", "pins", "challenge"), native.events)
+        assertEquals(listOf("{\"test\":[]}"), native.installedPins)
+    }
+
+    @Test
+    fun `failed pinned manager creation stops before space creation and authentication`() {
+        val native = FakeNative(managerHandle = 0L)
+        val failure = assertThrows(IllegalStateException::class.java) {
+            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(true, "{}")
+        }
+        assertEquals("URnetwork network-space manager could not be created", failure.message)
+        assertEquals(listOf("pinned-manager"), native.events)
+        assertTrue(native.installedPins.isEmpty())
+        assertTrue(native.challenges.isEmpty())
+        assertTrue(native.closedManagers.isEmpty())
+    }
+
+    @Test
+    fun `pins are never installed before explicit terms acceptance`() {
+        val native = FakeNative()
+        assertThrows(IllegalArgumentException::class.java) {
+            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(false, "{}")
+        }
+        assertTrue(native.installedPins.isEmpty())
+        assertTrue(native.challenges.isEmpty())
     }
 
     @Test
@@ -144,6 +225,20 @@ class UrnetworkDesktopAuthBootstrapperTest {
     }
 
     @Test
+    fun `auth transport failure releases native handles without guest registration`() {
+        val native = FakeNative(loginError = "connection timeout; private endpoint")
+        val error = assertThrows(IllegalStateException::class.java) {
+            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(termsAccepted = true)
+        }
+        assertEquals("AuthTransportException", error.javaClass.simpleName)
+        assertEquals("URnetwork auth: action=login category=timeout", error.message)
+        assertTrue(native.createArgs.isEmpty())
+        assertEquals(listOf(2L), native.closedSpaces)
+        assertEquals(listOf(1L), native.closedManagers)
+        assertEquals(1, native.freeMemoryCalls)
+    }
+
+    @Test
     fun `failed guest fallback reports both causes`() {
         val native = FakeNative(
             loginError = "400 Bad Request: invalid wallet address",
@@ -155,8 +250,8 @@ class UrnetworkDesktopAuthBootstrapperTest {
         }
 
         assertEquals(
-            "URnetwork guest network was rejected " +
-                "(wallet: URnetwork authentication request was rejected)",
+            "URnetwork auth: action=create category=rejected " +
+                "(wallet: URnetwork auth: action=login category=http status=400)",
             error.message,
         )
     }
@@ -227,7 +322,7 @@ class UrnetworkDesktopAuthBootstrapperTest {
             UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(termsAccepted = true)
         }
 
-        assertEquals("URnetwork client authentication failed", error.message)
+        assertEquals("URnetwork auth: action=client category=unavailable", error.message)
         assertEquals(listOf(3L, 2L, 1L), native.released)
         assertEquals(listOf(2L), native.closedSpaces)
         assertEquals(listOf(1L), native.closedManagers)

@@ -4,6 +4,7 @@ import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -21,13 +22,33 @@ internal class DesktopConnectHandoverRollbackTest : MainDesktopActionFixture() {
     private val route = DesktopVpnRouteOwner("tun0", "karing", 7)
     private val routeActive = AtomicBoolean(true)
     private var pendingCleanup = false
-    private val warp = DesktopWarpConnection(egressStartupOutcomeProvider = { _, _ ->
+    private val standaloneStarts = AtomicInteger()
+    private val egressStarts = AtomicInteger()
+
+    private fun failedStart(): DesktopWarpConnection.StartupOutcome {
         events += "start"
-        DesktopWarpConnection.StartupOutcome.Failed(
+        return DesktopWarpConnection.StartupOutcome.Failed(
             IOException("offline"),
             if (pendingCleanup) AutoCloseable { events += "cleanup" } else null,
         )
-    })
+    }
+
+    private val warp = DesktopWarpConnection(
+        startupOutcomeProvider = { _, _ ->
+            standaloneStarts.incrementAndGet()
+            failedStart()
+        },
+        egressStartupOutcomeProvider = { _, _ ->
+            egressStarts.incrementAndGet()
+            failedStart()
+        },
+    )
+
+    private fun assertStartupPath() {
+        val standalone = desktop.isWindowsStandaloneWarpAttempt("WARP")
+        assertEquals(if (standalone) 1 else 0, standaloneStarts.get())
+        assertEquals(if (standalone) 0 else 1, egressStarts.get())
+    }
 
     override fun createWarpConnection() = warp
 
@@ -48,7 +69,6 @@ internal class DesktopConnectHandoverRollbackTest : MainDesktopActionFixture() {
             },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
     }
 
@@ -57,7 +77,7 @@ internal class DesktopConnectHandoverRollbackTest : MainDesktopActionFixture() {
     fun `failed egress restores Karing only after complete cleanup`(leasePending: Boolean) {
         pendingCleanup = leasePending
         configureHandover()
-        val result = desktop.startDesktopEngine("WARP").get(5, TimeUnit.SECONDS)
+        val result = desktop.startDesktopEngineAttempt("WARP", true).get(5, TimeUnit.SECONDS)
         assertTrue(result is DesktopEngineStartOutcome.Failed)
         assertEquals(!leasePending, (result as DesktopEngineStartOutcome.Failed).cleanupComplete)
         assertEquals(!leasePending, routeActive.get())
@@ -67,12 +87,16 @@ internal class DesktopConnectHandoverRollbackTest : MainDesktopActionFixture() {
         )
         assertNull(desktop.policyRuntime.currentPolicySession)
         assertFalse(cancelKaringHandover("WARP"))
+        assertStartupPath()
     }
 
     @Test
     fun `cancellation after disconnect restores Karing without starting egress`() {
         configureHandover { check(cancelKaringHandover("WARP")) }
-        assertEquals(DesktopEngineStartOutcome.Cancelled, desktop.startDesktopEngine("WARP").get(5, TimeUnit.SECONDS))
+        assertEquals(
+            DesktopEngineStartOutcome.Cancelled,
+            desktop.startDesktopEngineAttempt("WARP", true).get(5, TimeUnit.SECONDS),
+        )
         assertEquals(listOf("disconnect", "connect"), events.toList())
         assertTrue(routeActive.get())
         assertNull(desktop.policyRuntime.currentPolicySession)
@@ -88,11 +112,21 @@ internal class DesktopConnectHandoverRollbackTest : MainDesktopActionFixture() {
             send = { error("Unexpected Karing command") },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
-        val result = desktop.startDesktopEngine("WARP").get(5, TimeUnit.SECONDS)
+        val result = desktop.startDesktopEngineAttempt("WARP", true).get(5, TimeUnit.SECONDS)
         assertTrue(result is DesktopEngineStartOutcome.Failed && result.cleanupComplete)
         assertTrue(events.isEmpty())
         assertNull(desktop.policyRuntime.currentPolicySession)
+    }
+
+    @Test
+    fun `first Connect attempt does not disconnect Karing before consent`() {
+        pendingCleanup = false
+        configureHandover()
+        val result = desktop.startDesktopEngine("WARP").get(5, TimeUnit.SECONDS)
+        assertTrue(result is DesktopEngineStartOutcome.Failed)
+        assertEquals(listOf("start"), events.toList())
+        assertTrue(routeActive.get())
+        assertStartupPath()
     }
 }

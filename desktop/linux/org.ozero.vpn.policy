@@ -3,13 +3,13 @@
  "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
-  <action id="org.ozero.vpn.session">
+  <action id="org.ozero.vpn.session.v2">
     <description>Manage the Ozero desktop VPN session</description>
-    <message>Authenticate to manage Ozero VPN networking for this desktop session</message>
+    <message>Authenticate to permanently authorize Ozero VPN networking for this local account</message>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>
-      <allow_active>auth_admin_keep</allow_active>
+      <allow_active>auth_admin</allow_active>
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/ozero/ozero-net-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">session</annotate>

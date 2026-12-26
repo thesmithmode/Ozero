@@ -7,11 +7,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -66,34 +70,25 @@ class DesktopSettingsScreenStateMatrixTest {
             Triple(DesktopVpnController.State.FAILED, true, "Подождите…" to false),
         )
 
-        cases.forEach { (nextState, isPending, expected) ->
+        cases.forEach { (nextState, isPending, _) ->
             runOnIdle {
                 state = nextState
                 pending = isPending
             }
             waitForIdle()
 
-            val action = onNodeWithText(expected.first)
-            action.performScrollTo()
-            if (expected.second) {
-                action.assertIsEnabled().performClick()
-                val shouldDisconnect = nextState in setOf(
-                    DesktopVpnController.State.ACTIVE_UNVERIFIED,
-                    DesktopVpnController.State.VERIFIED,
-                    DesktopVpnController.State.FAILED,
-                )
-                assertEquals(if (shouldDisconnect) "disconnect" else "connect", actions.last())
-            } else {
-                action.assertIsNotEnabled()
-            }
+            onNodeWithText("Подключить FPTN").assertDoesNotExist()
+            onNodeWithText("Отключить FPTN").assertDoesNotExist()
             val selectionEnabled = nextState == DesktopVpnController.State.STOPPED && !isPending
             onNodeWithText(server.name).performScrollTo().assertIsDisplayed()
             if (selectionEnabled) {
-                onNodeWithText(server.name).performClick()
+                onNodeWithTag("fptn_server_list").performScrollTo().performClick()
+                onNodeWithTag("fptn_server_${FptnDesktopServerSelection.serverId(server)}").performClick()
                 assertEquals("select", actions.last())
-                onNodeWithText("Заменить токен").assertIsEnabled()
+                onNodeWithTag("fptn_token_edit").assertIsEnabled()
             } else {
-                onNodeWithText("Заменить токен").assertIsNotEnabled()
+                onNodeWithTag("fptn_server_list").assertHasNoClickAction()
+                onNodeWithTag("fptn_token_edit").assertIsNotEnabled()
             }
         }
     }
@@ -133,6 +128,7 @@ class DesktopSettingsScreenStateMatrixTest {
         labels.forEach { (nextState, label) ->
             runOnIdle { state = nextState }
             waitForIdle()
+            onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasTestTag("urnetwork_runtime_card"))
             onNodeWithText("Сеанс: $label").assertIsDisplayed()
             val failureText = onNodeWithText("Ошибка. Подробности смотрите в журнале.")
             if (nextState == UrnetworkDesktopConnection.State.FAILED) {
@@ -142,6 +138,7 @@ class DesktopSettingsScreenStateMatrixTest {
             }
             onNodeWithText("private runtime detail").assertDoesNotExist()
         }
+        onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasTestTag("urnetwork_terms_card"))
         onNodeWithText("Условия подтверждены.").assertIsDisplayed()
         onNodeWithText("Просмотреть и принять").assertDoesNotExist()
     }

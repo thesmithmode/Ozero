@@ -8,11 +8,13 @@ import com.sun.jna.NativeLibrary
 import com.sun.jna.Pointer
 import com.sun.jna.WString
 import com.sun.jna.win32.StdCallLibrary
-import ru.ozero.desktop.vpn.routing.WindowsRouteConfigurator
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import ru.ozero.desktop.installedWindowsDirectSmokeRegistry
+import ru.ozero.desktop.vpn.routing.WindowsRouteConfigurator
 import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
 
 internal interface WindowsNetworkServiceNativeCalls {
@@ -177,6 +179,8 @@ internal object WindowsServiceHandlerRegistration {
 internal object WindowsNetworkServiceHost {
     private const val SERVICE_NAME = "OzeroNetworkBroker"
     private const val PIPE_NAME = "\\\\.\\pipe\\OzeroNetworkBroker"
+    private const val PACKET_PIPE_NAME = "\\\\.\\pipe\\OzeroNetworkPacket"
+    private const val DIRECT_PIPE_PREFIX = "\\\\.\\pipe\\OzeroNetworkDirect-"
     private const val SERVICE_STOPPED = 1
     private const val SERVICE_START_PENDING = 2
     private const val SERVICE_RUNNING = 4
@@ -247,6 +251,7 @@ internal object WindowsNetworkServiceHost {
             var processExitCode: Int? = null
             when (request) {
                 is WindowsNetworkBrokerProtocol.Request.Start -> {
+                    require(request.plan.warpTelegramRoutes.isEmpty()) { "Retired WARP scoped policy is unavailable" }
                     leases.start(authenticatedCaller, request.leaseId, request.plan)
                     null
                 }
@@ -258,13 +263,34 @@ internal object WindowsNetworkServiceHost {
                     request.egressOnly,
                     onStartupStage = ::recordStartupStage,
                 ).also { tunnelInterfaceName = it }
-                is WindowsNetworkBrokerProtocol.Request.StartHev -> leases.startHev(
-                    authenticatedCaller,
-                    request,
-                )
-                is WindowsNetworkBrokerProtocol.Request.AttachWarpPolicy -> leases.attachWarpPolicy(
-                    authenticatedCaller, request.leaseId, request.attachmentId, request.plan,
-                )
+                is WindowsNetworkBrokerProtocol.Request.StartHev -> {
+                    require(request.routePlan.warpTelegramRoutes.isEmpty()) {
+                        "Retired WARP scoped policy is unavailable"
+                    }
+                    leases.startHev(authenticatedCaller, request)
+                }
+                is WindowsNetworkBrokerProtocol.Request.StartPacket ->
+                    leases.startPacket(authenticatedCaller, request.leaseId, request.kind)
+                is WindowsNetworkBrokerProtocol.Request.StopPacket ->
+                    leases.stopPacket(authenticatedCaller, request.leaseId)
+                is WindowsNetworkBrokerProtocol.Request.PrepareClassifier ->
+                    checkNotNull(leases.directOperations).prepare(authenticatedCaller, request.leaseId)
+                is WindowsNetworkBrokerProtocol.Request.ClassifierState -> {
+                    processExitCode = checkNotNull(leases.directOperations)
+                        .state(authenticatedCaller, request.leaseId).wireCode
+                }
+                is WindowsNetworkBrokerProtocol.Request.RegisterClassifier ->
+                    checkNotNull(leases.directOperations).register(
+                        authenticatedCaller, request.leaseId, request.processId,
+                    )
+                is WindowsNetworkBrokerProtocol.Request.StopClassifier ->
+                    checkNotNull(leases.directOperations).stopClassifier(authenticatedCaller, request.leaseId)
+                is WindowsNetworkBrokerProtocol.Request.StartDirect ->
+                    checkNotNull(leases.directOperations).start(authenticatedCaller, request)
+                is WindowsNetworkBrokerProtocol.Request.StopDirect ->
+                    checkNotNull(leases.directOperations).stop(authenticatedCaller, request.leaseId, request.flowId)
+                is WindowsNetworkBrokerProtocol.Request.AttachWarpPolicy ->
+                    throw IllegalArgumentException("Retired WARP scoped policy is unavailable")
                 is WindowsNetworkBrokerProtocol.Request.DetachWarpPolicy -> leases.detachWarpPolicy(
                     authenticatedCaller, request.leaseId, request.attachmentId,
                 )
@@ -272,16 +298,8 @@ internal object WindowsNetworkServiceHost {
                     authenticatedCaller,
                     request.leaseId,
                 )
-                is WindowsNetworkBrokerProtocol.Request.PermitWarpFlow -> leases.permitWarpFlow(
-                    authenticatedCaller,
-                    request.leaseId,
-                    request.flowId,
-                    request.interfaceName,
-                    request.interfaceIndex,
-                    request.localAddress,
-                    request.localPort,
-                    request.remoteAddress,
-                )
+                is WindowsNetworkBrokerProtocol.Request.PermitWarpFlow ->
+                    throw IllegalArgumentException("Retired WARP scoped flow is unavailable")
                 is WindowsNetworkBrokerProtocol.Request.ReleaseWarpFlow -> leases.releaseWarpFlow(
                     authenticatedCaller,
                     request.leaseId,
@@ -289,6 +307,9 @@ internal object WindowsNetworkServiceHost {
                 )
                 is WindowsNetworkBrokerProtocol.Request.Health -> {
                     processExitCode = leases.hevExitCode(authenticatedCaller, request.leaseId)
+                }
+                is WindowsNetworkBrokerProtocol.Request.VerifyLease -> {
+                    tunnelInterfaceName = leases.verifyLease(authenticatedCaller, request.leaseId, request.kind)
                 }
             }
             return WindowsNetworkBrokerProtocol.Response(
@@ -391,7 +412,7 @@ internal object WindowsNetworkServiceHost {
     }
 
     internal class WinApi(
-        private val nativeCalls: WindowsNetworkServiceNativeCalls = JnaWindowsNetworkServiceNativeCalls(),
+        internal val nativeCalls: WindowsNetworkServiceNativeCalls = JnaWindowsNetworkServiceNativeCalls(),
         private val programFiles: () -> String? = { System.getenv("ProgramFiles") },
         private val pipeIoOverride: WindowsNetworkServicePipeIo? = null,
         private val callbackPointer: (StdCallLibrary.StdCallCallback) -> Pointer =
@@ -403,28 +424,8 @@ internal object WindowsNetworkServiceHost {
         private val activePipe: Pointer? get() = activePipeGuard.current
         private val pipeIo: WindowsNetworkServicePipeIo = pipeIoOverride ?: object : WindowsNetworkServicePipeIo {
             override fun activeConsoleCaller() = this@WinApi.activeConsoleCaller()
-            override fun createPipeForCaller(caller: WindowsPipeCaller): Pointer {
-                val descriptorOut = Memory(Native.POINTER_SIZE.toLong())
-                val pipeSddl = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;${caller.userSid})"
-                val sddl = Memory((pipeSddl.length + 1L) * Native.WCHAR_SIZE)
-                sddl.setWideString(0, pipeSddl)
-                check(
-                    nativeCalls.advapiInt(
-                        "ConvertStringSecurityDescriptorToSecurityDescriptorW",
-                        arrayOf(sddl, 1, descriptorOut, Pointer.NULL),
-                    ) != 0
-                ) {
-                    "Could not create the local interactive pipe security descriptor"
-                }
-                val descriptor = descriptorOut.getPointer(0)
-                val layout = WindowsProcessLayout(Native.POINTER_SIZE)
-                val attributes = Memory(layout.securitySize)
-                attributes.clear()
-                attributes.setInt(0, attributes.size().toInt())
-                attributes.setPointer(layout.descriptorOffset, descriptor)
-                attributes.setInt(layout.inheritOffset, 0)
-                return createPipe(descriptor, attributes)
-            }
+            override fun createPipeForCaller(caller: WindowsPipeCaller): Pointer =
+                createNamedPipeForCaller(caller, PIPE_NAME)
             override fun awaitClient(pipe: Pointer) = awaitPipeClient(pipe)
             override fun clientProcessId(pipe: Pointer) = namedPipeClientProcessId(pipe)
             override fun authenticate(pipe: Pointer, caller: WindowsPipeCaller, pid: Int) =
@@ -501,17 +502,43 @@ internal object WindowsNetworkServiceHost {
             val hevBackend = WindowsHevTunnelServiceBackend(
                 onNativeFailure = { failure -> journal.recordFailure("HEV_NATIVE", failure) },
             )
+            lateinit var packetRegistry: WindowsPacketLeaseRegistry
+            val packetBackend = WindowsPacketTunnelServiceBackend(
+                stage = { id -> hevBackend.stagePacketWintun(id) { journal.recordStartupStage(it.name) } },
+                listen = { caller, leaseId, device ->
+                    WindowsPacketListener(
+                        caller, leaseId, device,
+                        openPipe = { openPacketPipe(caller) },
+                        requireOwner = { owner, id -> packetRegistry.requireOwner(owner, id) },
+                    ).also { it.start() }
+                },
+                onStage = { journal.recordStartupStage(it.name) },
+            )
+            packetRegistry = WindowsPacketLeaseRegistry(packetBackend)
+            val classifierStager = hevBackend.classifierRuntimeStager()
+            val classifierRegistry = WindowsDirectClassifierRegistry(
+                stage = classifierStager::stage,
+                register = WindowsDirectClassifierIdentity()::register,
+            )
             val leases = WindowsNetworkLeaseService(
                 configurator,
                 journal,
                 warpJournal = journal,
                 warpBackend = warpBackend,
                 hevBackend = hevBackend,
+                packetRegistry = packetRegistry,
+                classifierRegistry = classifierRegistry,
+                directRegistry = installedWindowsDirectSmokeRegistry { caller, id ->
+                    openPacketPipe(caller, DIRECT_PIPE_PREFIX + id)
+                },
             )
             runServiceLoop(
                 leases,
                 journal,
-                recoverHev = hevBackend::recoverBeforeNetworkRestoration,
+                recoverHev = {
+                    classifierStager.recover()
+                    hevBackend.recoverBeforeNetworkRestoration()
+                },
                 recoverWarp = { journal.recoverWarpTunnel(warpBackend) },
                 recoverNetwork = configurator::recoverServiceNetworkState,
                 acceptClient = { serveOnePipe(leases, journal) },
@@ -572,12 +599,15 @@ internal object WindowsNetworkServiceHost {
         }
 
         /** Creates the endpoint and releases its temporary security descriptor on every outcome. */
-        internal fun createPipe(descriptor: Pointer, attributes: Memory): Pointer {
+        internal fun createPipe(descriptor: Pointer, attributes: Memory, pipeName: String = PIPE_NAME): Pointer {
+            val packetPipe = pipeName != PIPE_NAME
             val pipe = try {
                 nativeCalls.kernelPointer(
                     "CreateNamedPipeW",
                     arrayOf(
-                        WString(PIPE_NAME), PIPE_ACCESS_DUPLEX, PIPE_REJECT_REMOTE_CLIENTS or PIPE_NOWAIT,
+                        WString(pipeName),
+                        PIPE_ACCESS_DUPLEX or if (packetPipe) 0x40000000 else 0,
+                        PIPE_REJECT_REMOTE_CLIENTS or if (packetPipe) PIPE_WAIT else PIPE_NOWAIT,
                         1, WindowsNetworkBrokerProtocol.MAX_FRAME_BYTES + 4,
                         WindowsNetworkBrokerProtocol.MAX_FRAME_BYTES + 4, 0, attributes,
                     ),
@@ -587,6 +617,95 @@ internal object WindowsNetworkServiceHost {
             }
             check(pipe != null && Pointer.nativeValue(pipe) != -1L) { "Could not create the local broker pipe" }
             return pipe
+        }
+
+        internal fun openPacketPipe(
+            caller: WindowsPipeCaller,
+            pipeName: String = PACKET_PIPE_NAME,
+        ): WindowsPacketPipeSession {
+            val pipe = createNamedPipeForCaller(caller, pipeName)
+            try {
+                return PacketPipeSession(caller, pipe)
+            } catch (failure: WindowsPacketStartFailure) {
+                failPacketPipeOpen(failure, pipe, failure.retained, failure.cause ?: failure)
+            } catch (failure: Throwable) {
+                failPacketPipeOpen(failure, pipe, null, failure)
+            }
+        }
+
+        private inner class PacketPipeSession(
+            private val expected: WindowsPipeCaller,
+            private val pipe: Pointer,
+        ) : WindowsPacketPipeSession {
+            private var aborted = false
+            private var closed = false
+            private val io = WindowsOverlappedPacketIo(pipe, nativeCalls)
+            private val input = DataInputStream(io.input)
+            private val output = DataOutputStream(io.output)
+
+            override val channel = object : WindowsPacketChannel {
+                override val input = this@PacketPipeSession.input
+                override val output = this@PacketPipeSession.output
+                override fun close() = abort()
+            }
+
+            override fun accept(cancelled: () -> Boolean): Boolean {
+                if (cancelled() || stopRequested.get()) return false
+                return io.connect()
+            }
+
+            override fun readLeaseId(cancelled: () -> Boolean): java.util.UUID? {
+                val started = System.nanoTime()
+                val bytes = ByteArray(16)
+                var received = 0
+                while (!cancelled() && !stopRequested.get()) {
+                    val remaining = java.util.concurrent.TimeUnit.SECONDS.toNanos(5) - (System.nanoTime() - started)
+                    if (remaining <= 0) return null
+                    val timeout = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(remaining).coerceAtLeast(1)
+                    val count = try {
+                        io.read(bytes, received, bytes.size - received, timeout)
+                    } catch (_: java.net.SocketTimeoutException) {
+                        return null
+                    }
+                    if (count < 0) return null
+                    received += count
+                    if (received == bytes.size) {
+                        val buffer = java.nio.ByteBuffer.wrap(bytes)
+                        return java.util.UUID(buffer.long, buffer.long)
+                    }
+                }
+                return null
+            }
+
+            override fun authenticate(): WindowsPipeCaller {
+                val pid = namedPipeClientProcessId(pipe)
+                require(pid == expected.processId) { "Packet pipe process does not own the control lease" }
+                return authenticateCaller(pipe, expected, pid)
+            }
+
+            @Synchronized
+            override fun abort() {
+                if (aborted || closed) return
+                io.cancel()
+                val disconnected = nativeCalls.kernelInt("DisconnectNamedPipe", arrayOf(pipe)) != 0
+                val disconnectError = if (disconnected) 0 else nativeCalls.lastError()
+                val alreadyDisconnected = disconnectError in setOf(
+                    ERROR_PIPE_NOT_CONNECTED, ERROR_NO_DATA, ERROR_BROKEN_PIPE,
+                )
+                check(disconnected || alreadyDisconnected) {
+                    "Could not disconnect packet pipe"
+                }
+                aborted = true
+            }
+
+            @Synchronized
+            override fun close() {
+                if (closed) return
+                abort()
+                io.close()
+                check(nativeCalls.kernelInt("CloseHandle", arrayOf(pipe)) != 0) { "Could not close packet pipe" }
+                closed = true
+            }
         }
 
         internal fun serveOnePipe(leases: WindowsNetworkBrokerOperations, journal: WindowsNetworkServiceJournal) {
@@ -867,6 +986,51 @@ internal object WindowsNetworkServiceHost {
         internal class ControlHandler(private val body: (Int) -> Int) : StdCallLibrary.StdCallCallback {
             fun invoke(control: Int, eventType: Int, eventData: Pointer?, context: Pointer?): Int = body(control)
         }
+    }
+
+    private fun WinApi.failPacketPipeOpen(
+        failure: Throwable,
+        pipe: Pointer,
+        pending: AutoCloseable?,
+        cause: Throwable,
+    ): Nothing {
+        val cleanup = AutoCloseable {
+            pending?.close()
+            check(nativeCalls.kernelInt("CloseHandle", arrayOf(pipe)) != 0) { "Could not close packet pipe" }
+        }
+        try {
+            cleanup.close()
+        } catch (cleanupFailure: Throwable) {
+            failure.addSuppressed(cleanupFailure)
+            throw WindowsPacketListenerStartFailure(cleanup, failure)
+        }
+        throw cause
+    }
+
+    private fun WinApi.createNamedPipeForCaller(caller: WindowsPipeCaller, pipeName: String): Pointer {
+        caller.requireInteractiveLocal()
+        val directId = pipeName.removePrefix(DIRECT_PIPE_PREFIX)
+        val directPipe = pipeName.startsWith(DIRECT_PIPE_PREFIX) &&
+            runCatching { UUID.fromString(directId).toString() == directId }.getOrDefault(false)
+        require(pipeName == PIPE_NAME || pipeName == PACKET_PIPE_NAME || directPipe) { "Unsupported service pipe" }
+        val descriptorOut = Memory(Native.POINTER_SIZE.toLong())
+        val pipeSddl = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;${caller.userSid})"
+        val sddl = Memory((pipeSddl.length + 1L) * Native.WCHAR_SIZE)
+        sddl.setWideString(0, pipeSddl)
+        check(
+            nativeCalls.advapiInt(
+                "ConvertStringSecurityDescriptorToSecurityDescriptorW",
+                arrayOf(sddl, 1, descriptorOut, Pointer.NULL),
+            ) != 0
+        ) { "Could not create the local interactive pipe security descriptor" }
+        val descriptor = descriptorOut.getPointer(0)
+        val layout = WindowsProcessLayout(Native.POINTER_SIZE)
+        val attributes = Memory(layout.securitySize)
+        attributes.clear()
+        attributes.setInt(0, attributes.size().toInt())
+        attributes.setPointer(layout.descriptorOffset, descriptor)
+        attributes.setInt(layout.inheritOffset, 0)
+        return createPipe(descriptor, attributes, pipeName)
     }
 
     private fun WinApi.pipeInputStream(pipe: Pointer): WindowsNetworkPipeInputStream =

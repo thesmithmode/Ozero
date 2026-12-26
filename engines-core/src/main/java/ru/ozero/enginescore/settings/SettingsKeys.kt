@@ -9,6 +9,7 @@ object SettingsKeys {
 
     val SPLIT_MODE = stringPreferencesKey("split_mode")
     val IPV6_ENABLED = booleanPreferencesKey("ipv6_enabled")
+    val ENGINE_CONFIRMATION_REQUIRED = booleanPreferencesKey("engine_confirmation_required")
     val AUTO_START = booleanPreferencesKey("auto_start")
     val TRAFFIC_MODE = stringPreferencesKey("traffic_mode")
     val MANUAL_ENGINE = stringPreferencesKey("manual_engine")

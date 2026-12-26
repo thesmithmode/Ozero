@@ -8,6 +8,35 @@ package ru.ozero.desktop.engines.gfvpn
 internal object GfVpnPublicSource {
     const val URL = "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub"
     const val CACHE_SOURCE = GfVpnV2Catalog.SUBSCRIPTION + URL
+    const val CYBERPORTAL_ORIGIN = "https://warp-gen.cyb-portal.org"
+    const val CYBERPORTAL_CATALOG_URL = "$CYBERPORTAL_ORIGIN/api/subscriptions"
+    private val CYBERPORTAL_PACK_PATH = Regex("/CP-[0-9]{3}")
+
+    private fun matchesPublicUri(value: String, hostname: String, path: (String?) -> Boolean): Boolean = runCatching {
+        val uri = java.net.URI(value)
+        val secureOrigin = uri.scheme.equals("https", ignoreCase = true) &&
+            uri.host.equals(hostname, ignoreCase = true) &&
+            uri.port in setOf(-1, 443)
+        val hasNoExtras = uri.userInfo == null && uri.rawQuery == null && uri.rawFragment == null
+        secureOrigin && hasNoExtras && path(uri.rawPath)
+    }.getOrDefault(false)
+
+    fun isCyberportalPackUrl(value: String): Boolean =
+        matchesPublicUri(value, "warp-gen.cyb-portal.org") { it?.matches(CYBERPORTAL_PACK_PATH) == true }
+
+    private fun isPawdroidUrl(value: String): Boolean =
+        matchesPublicUri(value, "raw.githubusercontent.com") { it == "/Pawdroid/Free-servers/main/sub" }
+
+    private fun isCyberportalCatalogUrl(value: String): Boolean =
+        matchesPublicUri(value, "warp-gen.cyb-portal.org") { it == "/api/subscriptions" }
+
+    fun isPublicSubscriptionUrl(value: String): Boolean = isPawdroidUrl(value) || isCyberportalPackUrl(value)
+
+    fun isPublicHttpUrl(value: String): Boolean = isPublicSubscriptionUrl(value) || isCyberportalCatalogUrl(value)
+
+    fun isPublicSubscriptionSource(source: String): Boolean =
+        source.startsWith(GfVpnV2Catalog.SUBSCRIPTION) &&
+            isPublicSubscriptionUrl(source.removePrefix(GfVpnV2Catalog.SUBSCRIPTION))
 }
 
 /** Do not allow a public feed to disable transport authentication or encryption. */

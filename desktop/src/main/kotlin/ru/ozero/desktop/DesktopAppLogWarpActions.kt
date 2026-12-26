@@ -4,18 +4,17 @@ import androidx.compose.foundation.layout.size
 import java.io.File
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.opera.OperaDesktopRegion
 import ru.ozero.desktop.engines.opera.OperaDesktopServerListState
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpGeneratorPreset
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.cancelWarpConnectAttempt
 import ru.ozero.desktop.session.DesktopTrafficHistoryUpdate
@@ -138,10 +137,18 @@ internal val DesktopAppState.savedDesktopServerId get() = userPreferences.select
 
 // Enqueue before dispatching to IO so an older snapshot cannot overwrite a later clear or refresh.
 private fun DesktopAppState.launchDiagnosticOperation(operation: suspend () -> Unit) {
-    coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
-        diagnosticOperations.withLock {
-            withContext(Dispatchers.IO) { operation() }
-        }
+    diagnosticQueue.submit(coroutineScope, operation)
+}
+
+private suspend fun DesktopAppState.publishDiagnosticWrite() {
+    val visible = withContext(Dispatchers.Main) {
+        desktopLogError = null
+        settingsDestination == SettingsDestination.Logs
+    }
+    if (!visible) return
+    val entries = readDesktopLog()
+    withContext(Dispatchers.Main) {
+        if (settingsDestination == SettingsDestination.Logs) desktopLogEntries = entries
     }
 }
 
@@ -153,11 +160,7 @@ internal val DesktopAppState.recordDesktopEvent: (DesktopLogStore.Level, String,
     launchDiagnosticOperation {
         try {
             desktopLogStore.append(level, component, message)
-            val entries = desktopLogStore.readRecent()
-            withContext(Dispatchers.Main) {
-                desktopLogError = null
-                if (settingsDestination == SettingsDestination.Logs) desktopLogEntries = entries
-            }
+            publishDiagnosticWrite()
         } catch (failure: Exception) {
             DesktopApplicationExceptionLogging.recordCaught("Desktop", "Write diagnostic event", failure)
             withContext(Dispatchers.Main) {
@@ -175,11 +178,7 @@ internal val DesktopAppState.recordDesktopFailure: (String, String, Throwable) -
     launchDiagnosticOperation {
         try {
             DesktopConnectionDiagnostics.recordFailure(desktopLogStore, component, message, failure)
-            val entries = desktopLogStore.readRecent()
-            withContext(Dispatchers.Main) {
-                desktopLogError = null
-                if (settingsDestination == SettingsDestination.Logs) desktopLogEntries = entries
-            }
+            publishDiagnosticWrite()
         } catch (failure: Exception) {
             DesktopApplicationExceptionLogging.recordCaught("Desktop", "Write diagnostic failure", failure)
             withContext(Dispatchers.Main) {
@@ -192,7 +191,7 @@ internal val DesktopAppState.recordDesktopFailure: (String, String, Throwable) -
 internal val DesktopAppState.refreshDesktopLogs: () -> Unit get() = {
     launchDiagnosticOperation {
         try {
-            val entries = desktopLogStore.readRecent()
+            val entries = readDesktopLog()
             withContext(Dispatchers.Main) {
                 desktopLogEntries = entries
                 desktopLogError = null
@@ -410,6 +409,33 @@ internal val DesktopAppState.generateWarpProfile: () -> Unit get() = {
         }
     }
 }
+
+/** Public generator access happens only after the WARP screen's consent dialog is accepted. */
+internal val DesktopAppState.generateWarpProfileFromCyberportal: (DesktopWarpGeneratorPreset) -> Unit
+    get() = { preset ->
+        if (warpCatalogUsable() && !warpRegistrationInProgress && warpCooldownRemainingMs == 0L) {
+            beginWarpRegistration()
+            val registration = coroutineScope.launch {
+                try {
+                    val generated = warpAutoConfig.generateFromCyberportal(preset).getOrThrow()
+                    persistRegisteredWarpProfile(generated.profile)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    recordDesktopFailure("WARP", "Public profile generation failed", failure)
+                    DesktopApplicationExceptionLogging.recordCaught("Desktop", "Generate public WARP profile", failure)
+                    warpProfileError = failure.message?.takeIf { it.startsWith("Достигнут лимит") }
+                        ?: "Не удалось получить WARP-конфигурацию от публичного генератора."
+                }
+            }
+            warpRegistrationJob = registration
+            registration.invokeOnCompletion {
+                SwingUtilities.invokeLater {
+                    if (warpRegistrationJob === registration) finishWarpRegistration()
+                }
+            }
+        }
+    }
 
 internal val DesktopAppState.cancelWarpProfileGeneration: () -> Unit get() = {
     warpRegistrationJob?.cancel()

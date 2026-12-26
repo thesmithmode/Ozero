@@ -16,7 +16,7 @@ JOBS = {
     "test-engine-byedpi": ("engine-byedpi",),
     "test-engine-fptn": ("engine-fptn", "engine-opera"),
     "test-core-modules": ("core-storage", "core-backup", "engines-core", "common-dns",
-                          "common-crypto", "common-net", "engine-tgwss"),
+                          "common-crypto", "common-net"),
     "test-engine-singbox": ("engine-singbox",),
     "test-singbox-process": ("singbox-process",),
     "test-singbox-core": ("singbox-core",),

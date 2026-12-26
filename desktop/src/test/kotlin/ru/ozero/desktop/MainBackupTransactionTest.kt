@@ -247,7 +247,7 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
             }
             confirmBackupImport()
             awaitMessage(
-                "Восстановлено: Профиль и транспорт WARP 2, Параметры и списки ByeDPI. " +
+                "Восстановлено: Профиль и транспорт WARP (MASQUE), Параметры и списки ByeDPI. " +
                     "Нет в файле: Настройки, WARP, FPTN, sing-box и подписки.",
             )
         }

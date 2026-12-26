@@ -61,6 +61,49 @@ class GfVpnNodeSourcesTest {
     }
 
     @Test
+    fun cyberportalCatalogueAcceptsOnlyFixedPublicPackUrlsAndPublicNodesAreFiltered() {
+        val seen = mutableListOf<URI>()
+        val packBody = JSONObject().put("success", true).put(
+            "items",
+            JSONArray()
+                .put(
+                    JSONObject().put("id", "CP-002").put("label", "TLS pack")
+                        .put("url", "https://warp-gen.cyb-portal.org/CP-002"),
+                )
+                .put(
+                    JSONObject().put("id", "CP-003").put("name", "Mixed pack")
+                        .put("url", "https://warp-gen.cyb-portal.org/CP-003"),
+                ),
+        ).toString()
+        val catalogue = GfVpnCyberportalCatalog(
+            GfVpnHttpGet { uri, _ ->
+                seen += uri
+                packBody
+            },
+        )
+        val packs = catalogue.fetch()
+        assertEquals(listOf("CP-002", "CP-003"), packs.map { it.id })
+        assertEquals("Mixed pack", packs.last().label)
+        assertEquals(listOf(URI(GfVpnPublicSource.CYBERPORTAL_CATALOG_URL)), seen)
+        assertFalse(packs.toString().contains("https://warp-gen"))
+
+        val invalid = packBody.replace(
+            "https://warp-gen.cyb-portal.org/CP-002",
+            "https://127.0.0.1/CP-002",
+        )
+        assertThrows(IOException::class.java) { GfVpnCyberportalCatalog().parse(invalid) }
+        val duplicate = packBody.replace("CP-003", "CP-002")
+        assertThrows(IOException::class.java) { GfVpnCyberportalCatalog().parse(duplicate) }
+
+        val sourceUrl = packs.first().url
+        val source = GfVpnSubscriptionSource { uri, _ ->
+            assertEquals(sourceUrl, uri.toString())
+            "$linkA\n${linkA.replace("security=tls", "security=tls&allowInsecure=1")}"
+        }
+        assertEquals(listOf("A"), source.fetch(sourceUrl).map { it.name })
+    }
+
+    @Test
     fun sourceUrlsMustBeHttpsOrLoopbackHttp() {
         assertEquals("https", GfVpnSources.requireHttpUri(" https://sub.example/x ").scheme)
         assertEquals("localhost", GfVpnSources.requireHttpUri("http://localhost:1/x").host)
@@ -77,6 +120,8 @@ class GfVpnNodeSourcesTest {
         assertEquals("anon", spec.apiKey)
         assertTrue(spec.enabled)
         assertEquals("https://api.example/get_config;front.example;KEY", spec.encode())
+        assertFalse(spec.toString().contains("anon"))
+        assertFalse(spec.toString().contains("KEY"))
         assertFalse(GfVpnBackendSpec.parse("").enabled)
         assertThrows(IllegalArgumentException::class.java) { GfVpnBackendSpec.parse("a;b;c;d") }
         assertThrows(IllegalArgumentException::class.java) { GfVpnBackendSource().fetch(GfVpnBackendSpec("")) }

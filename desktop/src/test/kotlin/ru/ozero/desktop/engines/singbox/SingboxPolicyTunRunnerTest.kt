@@ -12,7 +12,6 @@ import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 import ru.ozero.desktop.vpn.routing.DesktopRoutingRule
-import ru.ozero.desktop.vpn.routing.RoutePlan
 
 internal class SingboxPolicyTunRunnerTest : SingboxPolicyTunRunnerTestFixture() {
     @Test
@@ -51,7 +50,7 @@ internal class SingboxPolicyTunRunnerTest : SingboxPolicyTunRunnerTestFixture() 
     }
 
     @Test
-    fun `Linux policy routes assign the real resolver to the TUN without changing FakeIP or Windows DNS`() {
+    fun `policy routes assign the real resolver to the protected TUN without changing FakeIP`() {
         val policy = DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList())
         val hosts = listOf("203.0.113.1/32")
         targetWithCloseAction(mutableListOf(), "MASQUE", 24001) {}.use { active ->
@@ -76,10 +75,10 @@ internal class SingboxPolicyTunRunnerTest : SingboxPolicyTunRunnerTestFixture() 
                     assertTrue((if (bypass) "196.0.0.0/6" else "128.0.0.0/1") in plan.tunnelRoutes)
                     assertEquals(ipv6, plan.tunnelRoutes.any { ':' in it })
                     val windows = SingboxPolicyTunRunner.policyRoutePlan(config, hosts, false, false)
-                    assertTrue(windows.dnsServers.isEmpty())
-                    assertFalse(windows.externalTunnel)
+                    assertEquals(listOf("9.9.9.9"), windows.dnsServers)
+                    assertTrue(windows.externalTunnel)
                     assertThrows(IllegalArgumentException::class.java) {
-                        SingboxPolicyTunRunner.policyRoutePlan(config, hosts + "9.9.9.9/32", true, false)
+                        SingboxPolicyTunRunner.policyRoutePlan(config, hosts + "9.9.9.9/32", false, false)
                     }
                 }
             }
@@ -228,7 +227,7 @@ internal class SingboxPolicyTunRunnerTest : SingboxPolicyTunRunnerTestFixture() 
     }
 
     @Test
-    fun `unused Telegram WSS target does not create Windows WARP underlay routes`() {
+    fun `retired targets cannot create Windows routes even with a WARP bridge`() {
         val previousOsName = System.getProperty("os.name")
         try {
             System.setProperty("os.name", "Windows 11")
@@ -245,14 +244,13 @@ internal class SingboxPolicyTunRunnerTest : SingboxPolicyTunRunnerTestFixture() 
                 ),
             )
 
-            val json = SingboxPolicyTunConfig.build(
-                DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()),
-                warp,
-                listOf(warp, tgwss),
-            )
-            val parsed = SingboxPolicyTunConfig.parse(json, warp, listOf(warp, tgwss))
-
+            val policy = DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList())
+            val json = SingboxPolicyTunConfig.build(policy, warp)
+            val parsed = SingboxPolicyTunConfig.parse(json, warp)
             assertTrue(parsed.warpTelegramRoutes.isEmpty())
+            assertThrows(IllegalArgumentException::class.java) {
+                SingboxPolicyTunConfig.parse(json, warp, listOf(warp, tgwss))
+            }
 
             val telegramPolicy = DesktopRoutingPolicy(
                 defaultAction = DesktopRoutingAction.BLOCK,
@@ -267,24 +265,9 @@ internal class SingboxPolicyTunRunnerTest : SingboxPolicyTunRunnerTestFixture() 
                     )
                 ),
             )
-            val routedJson = SingboxPolicyTunConfig.build(telegramPolicy, warp, listOf(warp, tgwss))
-            val routedConfig = SingboxPolicyTunConfig.parse(routedJson, warp, listOf(warp, tgwss))
-
-            assertTrue(routedConfig.warpTelegramRoutes.isNotEmpty())
-            assertEquals(RoutePlan.SINGBOX_LINUX_INTERFACE, routedConfig.interfaceName)
-            assertTrue(routedConfig.warpTelegramRoutes.all { it.interfaceName == warp.interfaceName })
-            assertTrue(routedConfig.warpTelegramRoutes.all { it.interfaceName != routedConfig.interfaceName })
-            assertEquals(
-                routedConfig.warpTelegramRoutes,
-                RoutePlan(
-                    interfaceName = routedConfig.interfaceName,
-                    addresses = routedConfig.addresses,
-                    fwmark = null,
-                    tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"),
-                    bypassRoutes = listOf("162.159.192.1/32"),
-                    warpTelegramRoutes = routedConfig.warpTelegramRoutes,
-                ).warpTelegramRoutes,
-            )
+            assertThrows(IllegalArgumentException::class.java) {
+                SingboxPolicyTunConfig.build(telegramPolicy, warp, listOf(warp, tgwss))
+            }
         } finally {
             if (previousOsName ==
                 null

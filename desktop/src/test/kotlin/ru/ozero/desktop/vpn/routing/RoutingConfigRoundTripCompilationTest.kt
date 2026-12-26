@@ -1,10 +1,14 @@
 package ru.ozero.desktop.vpn.routing
 
+import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.settings.DESKTOP_SELECTABLE_ENGINE_IDS
+import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.shared.routing.RoutingConfigSingboxCompiler as SharedRoutingConfigSingboxCompiler
 import ru.ozero.shared.routing.RoutingEngineOutbound
 import ru.ozero.shared.routing.RoutingRuleSetFiles
@@ -15,9 +19,13 @@ import ru.ozero.shared.routingui.RoutingDnsMode
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
+import ru.ozero.shared.routingui.RoutingRegionSelection
 import ru.ozero.shared.routingui.RuleSetKind
 
 class RoutingConfigRoundTripCompilationTest {
+    @TempDir
+    lateinit var root: Path
+
     private val engine = RoutingEngineOutbound("engine")
     private val ipv6 = requireNotNull(DesktopRoutingConfigJson.canonicalCidr("2001:db8::/32"))
     private val missing = RemoteRuleSet("missing", "https://example.org/missing.srs", RuleSetKind.IP)
@@ -88,5 +96,85 @@ class RoutingConfigRoundTripCompilationTest {
         assertEquals("direct-dns", reordered.dnsRules.getJSONObject(0).getString("server"))
         assertEquals("fake", reordered.dnsRules.getJSONObject(1).getString("server"))
         assertEquals("example.org", reordered.routeRules.getJSONObject(1).getJSONArray("domain").getString(0))
+    }
+
+    @Test
+    fun `saved ordered policy compiles consistently for every selectable active engine`() {
+        val first = RoutingGroup(
+            "first", "First", true, RoutingGroupAction.Block,
+            RoutingGroupSources(domainSuffixes = listOf("example.org")),
+        )
+        val second = RoutingGroup(
+            "second", "Second", true, RoutingGroupAction.Auto,
+            RoutingGroupSources(domains = listOf("www.example.org")),
+        )
+        val store = DesktopRoutingPolicyStore(root.resolve("shared-policy.json"))
+        for (privateDirect in listOf(false, true)) {
+            for (groups in listOf(listOf(first, second), listOf(second, first))) {
+                val policy = RoutingConfig(groups, privateDirect = privateDirect)
+                store.saveConfig(policy)
+                val restored = store.loadConfig("Linux")
+                assertEquals(policy, restored)
+                for (id in DESKTOP_SELECTABLE_ENGINE_IDS) {
+                    val compiled = SharedRoutingConfigSingboxCompiler.compile(
+                        config = restored,
+                        activeEngine = RoutingEngineOutbound("active-${id.lowercase()}"),
+                        fakeipServerTag = "fake",
+                        directDnsServerTag = "direct-dns",
+                        resolveServerTag = "real-dns",
+                    )
+                    val rules = (0 until compiled.routeRules.length()).map(compiled.routeRules::getJSONObject)
+                    val ordered = rules.filter { it.has("domain") || it.has("domain_suffix") }
+                    assertEquals(2, ordered.size, id)
+                    assertEquals(
+                        groups.map {
+                            if (it.action == RoutingGroupAction.Block) "block" else "active-${id.lowercase()}"
+                        },
+                        ordered.map { it.getString("outbound") },
+                        id,
+                    )
+                    assertEquals(privateDirect, rules.any { it.optBoolean("ip_is_private") }, id)
+                    assertEquals("active-${id.lowercase()}", compiled.finalTag, id)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `fresh Linux Russia preset routes two selected countries direct and fallback through engine`() {
+        val cleanStore = DesktopRoutingPolicyStore(root.resolve("routing.json"))
+        val defaultConfig = cleanStore.loadConfig("Linux")
+        for (country in listOf("CA", "DE")) {
+            val config = RoutingRegionSelection.select(defaultConfig, country, directAllowed = true)
+            val regionRemote = config.groups.last().sources.remoteRuleSets.single()
+            val compiled = SharedRoutingConfigSingboxCompiler.compile(
+                config = config,
+                activeEngine = engine,
+                files = object : RoutingRuleSetFiles {
+                    override fun catalogPath(entry: ru.ozero.shared.routingui.RuleSetEntry): String =
+                        "/rulesets/${entry.fileName}"
+
+                    override fun remotePath(remote: RemoteRuleSet): String = "/rulesets/${remote.id}.srs"
+                },
+                fakeipServerTag = "fake",
+                directDnsServerTag = "direct-dns",
+                resolveServerTag = "real-dns",
+            )
+            val regionRule = (0 until compiled.routeRules.length())
+                .map(compiled.routeRules::getJSONObject)
+                .first { rule ->
+                    rule.optJSONArray("rule_set")?.let { tags ->
+                        (0 until tags.length()).any { tags.getString(it) == regionRemote.tag }
+                    } == true
+                }
+
+            assertEquals(country.lowercase(), regionRemote.id.removePrefix("region-geoip-"))
+            assertEquals("direct", regionRule.getString("outbound"))
+            assertEquals(
+                "engine",
+                compiled.routeRules.getJSONObject(compiled.routeRules.length() - 1).getString("outbound"),
+            )
+            assertEquals(RoutingGroupAction.Auto, config.finalAction)
+        }
     }
 }

@@ -574,7 +574,7 @@ class OzeroVpnServiceRuntimeLifecycleTest {
         assertEquals(android.app.Service.START_STICKY, result)
         assertFalse(service.getAtomicBoolean("stopping"))
         assertEquals(21, service.getAtomicInteger("latestStartId"))
-        verify(exactly = 1) { startCoordinator.start() }
+        verify(exactly = 1) { startCoordinator.start(explicit = true) }
     }
 
     @Test
@@ -624,7 +624,7 @@ class OzeroVpnServiceRuntimeLifecycleTest {
         teardown.complete()
         service.onStartCommand(manual, 0, 311)
         assertFalse(service.getAtomicBoolean("stopping"))
-        verify(exactly = 2) { startup.start() }
+        verify(exactly = 2) { startup.start(explicit = true) }
     }
 
     @Test
@@ -734,7 +734,7 @@ class OzeroVpnServiceRuntimeLifecycleTest {
         shutdownJob.complete()
 
         assertTrue(waitUntil { !service.getAtomicBoolean("runtimeConfigRestartInProgress") })
-        coVerify(exactly = 0) { startCoordinator.start() }
+        coVerify(exactly = 0) { startCoordinator.start(any()) }
     }
 
     @Test
@@ -756,7 +756,7 @@ class OzeroVpnServiceRuntimeLifecycleTest {
 
         assertTrue(waitUntil { !service.getAtomicBoolean("runtimeConfigRestartInProgress") })
         assertFalse(service.getAtomicBoolean("runtimeConfigRestartCancelled"))
-        coVerify(exactly = 0) { startCoordinator.start() }
+        coVerify(exactly = 0) { startCoordinator.start(any()) }
     }
 
     @Test
@@ -854,7 +854,7 @@ class OzeroVpnServiceRuntimeLifecycleTest {
         service.callRestartVpn()
 
         verify(exactly = 1) { shutdownCoordinator.stopVpn(false) }
-        coVerify(exactly = 0) { startCoordinator.start() }
+        coVerify(exactly = 0) { startCoordinator.start(any()) }
         assertEquals(77, service.getAtomicInteger("latestStartId"))
         assertFalse(service.getAtomicBoolean("runtimeConfigRestartInProgress"))
         assertFalse(service.getAtomicBoolean("runtimeConfigRestartCancelled"))

@@ -29,6 +29,16 @@ internal class DesktopEngineSwitch(
             private set
 
         val isCancelled: Boolean get() = state == ConnectionLifecycleState.CANCELLED
+
+        /** Cancellation alone says nothing about resources retained by this specific start. */
+        @Volatile
+        internal var cancelledStartupCleaned = false
+            private set
+
+        internal fun confirmCancelledStartupCleanup() {
+            cancelledStartupCleaned = true
+        }
+
         internal val isStarting: Boolean
             get() = when (state) {
                 ConnectionLifecycleState.STARTING, ConnectionLifecycleState.VERIFYING,
@@ -87,6 +97,12 @@ internal class DesktopEngineSwitch(
         }
     }
 
+    /** The owner advances only when a retry is admitted under the switch lock. */
+    class RetryGuard internal constructor(
+        internal var owner: Cancellation?,
+        internal val activeSessions: Set<Session>,
+    )
+
     private val cancellations = mutableMapOf<String, Cancellation>()
     private var active: Cancellation? = null
     private var pending: Cancellation? = null
@@ -97,6 +113,14 @@ internal class DesktopEngineSwitch(
     fun ifLatestAttempt(owner: Cancellation, publish: () -> Unit): Unit = synchronized(lock) {
         if (latestAdmittedOwner === owner && !owner.isCancelled) publish()
     }
+
+    fun retryGuard(owner: Cancellation?, sessions: List<Session>): RetryGuard =
+        RetryGuard(owner, sessions.filter { it.readState().isActiveForRetry() }.toSet())
+
+    private fun State.isActiveForRetry(): Boolean = this != State.STOPPED && this != State.FAILED
+
+    private fun hasNewActiveSession(sessions: List<Session>, guard: RetryGuard?): Boolean =
+        sessions.any { it.readState().isActiveForRetry() && (guard == null || it !in guard.activeSessions) }
 
     fun registerCancellation(engineId: String): Cancellation? = synchronized(lock) {
         if (idleProbeOwner != null || engineId in cancellations) {
@@ -118,6 +142,10 @@ internal class DesktopEngineSwitch(
     }
 
     fun cancelAttempt(engineId: String): Boolean? = synchronized(lock) { cancellations[engineId]?.cancel() }
+
+    internal fun isCurrentAttemptCancelled(engineId: String): Boolean = synchronized(lock) {
+        cancellations[engineId]?.isCancelled == true
+    }
 
     /** Cancel only this caller's attempt, never its predecessor or a queued or replacement start. */
     fun cancelAttempt(owner: Cancellation, cancelRunningOwner: () -> Unit): Boolean = synchronized(lock) {
@@ -142,59 +170,89 @@ internal class DesktopEngineSwitch(
         engineId: String,
         sessions: List<Session>,
         owner: Cancellation? = null,
+        allowReplacement: Boolean = true,
+        retryGuard: RetryGuard? = null,
         start: suspend () -> DesktopEngineStartOutcome,
     ): DesktopEngineStartOutcome {
         val attempt = owner ?: Cancellation(engineId)
-        val predecessor = synchronized(lock) {
-            if (idleProbeOwner != null) return DesktopEngineStartOutcome.Rejected
-            if (owner != null && (owner.isCancelled || cancellations[engineId] !== owner)) {
-                return DesktopEngineStartOutcome.Cancelled
-            }
-            val existing = active
-            if (pending != null || existing?.engineId == engineId) return DesktopEngineStartOutcome.Rejected
-            if (existing != null && !existing.isStarting) return DesktopEngineStartOutcome.Rejected
-            if (!attempt.beginStopping()) return DesktopEngineStartOutcome.Cancelled
-            if (existing == null) active = attempt else pending = attempt
-            latestAdmittedOwner = owner
-            existing
-        }
+        val admission = admit(engineId, owner, attempt, allowReplacement, retryGuard)
+        admission.failure?.let { return it }
         return try {
-            val stopped = withTimeoutOrNull(timeoutMillis) {
-                if (predecessor != null) {
-                    waitForPreviousStart(attempt, predecessor, sessions)
-                }
-                sessions.all { session ->
-                    if (attempt.isCancelled) return@all true
-                    when (stop(session, attempt)) {
-                        State.STOPPED -> true
-                        // Cancelling the switch may leave the original live connection in place.
-                        State.VERIFIED, State.ACTIVE_UNVERIFIED -> attempt.isCancelled
-                        // Never report an explicit cleanup failure as ordinary cancellation.
-                        else -> false
-                    }
-                }
+            if (!allowReplacement && hasNewActiveSession(sessions, retryGuard)) {
+                return DesktopEngineStartOutcome.Rejected
             }
-            when {
-                stopped == null -> DesktopEngineStartOutcome.Failed(
-                    false,
-                    "Прежний VPN-сеанс не успел отключиться. Дождитесь отключения и повторите подключение.",
-                )
-
-                !stopped -> DesktopEngineStartOutcome.Failed(
-                    false,
-                    "Не удалось отключить прежний VPN-сеанс. Повторите отключение.",
-                )
-
-                !attempt.beginStart() -> DesktopEngineStartOutcome.Cancelled
-                else -> start()
-            }.also { result ->
-                if (result is DesktopEngineStartOutcome.Failed) attempt.fail()
-            }
+            cleanupAndStart(attempt, admission.predecessor, sessions, start)
         } finally {
             synchronized(lock) {
                 if (active === attempt) active = null
                 if (pending === attempt) pending = null
             }
+        }
+    }
+
+    private class Admission(
+        val predecessor: Cancellation? = null,
+        val failure: DesktopEngineStartOutcome? = null,
+    )
+
+    private fun admit(
+        engineId: String,
+        owner: Cancellation?,
+        attempt: Cancellation,
+        allowReplacement: Boolean,
+        retryGuard: RetryGuard?,
+    ): Admission = synchronized(lock) {
+        if (idleProbeOwner != null || (retryGuard != null && retryGuard.owner !== latestAdmittedOwner)) {
+            return@synchronized Admission(failure = DesktopEngineStartOutcome.Rejected)
+        }
+        if (owner != null && (owner.isCancelled || cancellations[engineId] !== owner)) {
+            return@synchronized Admission(failure = DesktopEngineStartOutcome.Cancelled)
+        }
+        val existing = active
+        if (pending != null || existing?.engineId == engineId) {
+            return@synchronized Admission(failure = DesktopEngineStartOutcome.Rejected)
+        }
+        if (existing != null && (!allowReplacement || !existing.isStarting)) {
+            return@synchronized Admission(failure = DesktopEngineStartOutcome.Rejected)
+        }
+        if (!attempt.beginStopping()) return@synchronized Admission(failure = DesktopEngineStartOutcome.Cancelled)
+        if (existing == null) active = attempt else pending = attempt
+        latestAdmittedOwner = attempt
+        if (retryGuard != null) retryGuard.owner = attempt
+        Admission(predecessor = existing)
+    }
+
+    private suspend fun cleanupAndStart(
+        attempt: Cancellation,
+        predecessor: Cancellation?,
+        sessions: List<Session>,
+        start: suspend () -> DesktopEngineStartOutcome,
+    ): DesktopEngineStartOutcome {
+        val stopped = withTimeoutOrNull(timeoutMillis) {
+            if (predecessor != null) waitForPreviousStart(attempt, predecessor, sessions)
+            sessions.all { session ->
+                if (attempt.isCancelled) return@all true
+                when (stop(session, attempt)) {
+                    State.STOPPED -> true
+                    // Cancelling the switch may leave the original live connection in place.
+                    State.VERIFIED, State.ACTIVE_UNVERIFIED -> attempt.isCancelled
+                    else -> false
+                }
+            }
+        }
+        return when {
+            stopped == null -> DesktopEngineStartOutcome.Failed(
+                false,
+                "Прежний VPN-сеанс не успел отключиться. Дождитесь отключения и повторите подключение.",
+            )
+            !stopped -> DesktopEngineStartOutcome.Failed(
+                false,
+                "Не удалось отключить прежний VPN-сеанс. Повторите отключение.",
+            )
+            !attempt.beginStart() -> DesktopEngineStartOutcome.Cancelled
+            else -> start()
+        }.also { result ->
+            if (result is DesktopEngineStartOutcome.Failed) attempt.fail()
         }
     }
 

@@ -131,7 +131,7 @@ class RuntimeManualEngineSwitchTest {
     }
 
     @Test
-    fun `automatic switch remains bounded and excludes Telegram standalone candidate`() = runTest {
+    fun `automatic switch remains bounded and deduplicates candidates`() = runTest {
         val actions = mutableListOf<String?>()
         val settings = MutableStateFlow(SettingsModel(manualEngine = EngineId.WARP))
         val controller = TunnelController(watchdogScope = backgroundScope)
@@ -147,7 +147,7 @@ class RuntimeManualEngineSwitchTest {
         runCurrent()
         settings.value = SettingsModel(
             manualEngine = null,
-            engineAutoPriority = listOf(EngineId.BYEDPI, EngineId.BYEDPI, EngineId.TGWSS),
+            engineAutoPriority = listOf(EngineId.BYEDPI, EngineId.BYEDPI),
         )
         advanceTimeBy(EngineSettingsRestartObserver.RESTART_DEBOUNCE_MS_FOR_TESTS)
         runCurrent()
@@ -198,7 +198,7 @@ class RuntimeManualEngineSwitchTest {
     @Test
     fun `automatic proxy budget counts preflight once per eligible distinct engine`() = runTest {
         val session = startAutoSwitch(
-            listOf(EngineId.TGWSS, EngineId.BYEDPI, EngineId.BYEDPI),
+            listOf(EngineId.BYEDPI, EngineId.BYEDPI),
             TrafficMode.PROXY,
         )
         session.controller.setState(TunnelState.Probing(EngineId.BYEDPI))

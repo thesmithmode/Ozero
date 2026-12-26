@@ -195,6 +195,31 @@ class DesktopEngineSessionVerifierBoundaryTest {
     }
 
     @Test
+    fun `standalone Windows WARP never verifies or disconnects a replacement policy session`() = runBlocking {
+        val verifier = DesktopEngineSessionVerifier
+        assertTrue(verifier.ownsCurrentSession("WARP", null, null))
+        assertFalse(verifier.disconnectIfCurrentOwner("WARP", null, null) { false })
+
+        val unexpected: () -> Boolean = { error("Standalone WARP must leave the replacement session alone") }
+        for (owner in listOf("masque", "warp")) {
+            assertFalse(verifier.ownsCurrentSession("WARP", owner, null))
+            assertFalse(
+                verifier.markVerified(
+                    attemptedEngineId = "WARP",
+                    activePolicyEngineId = owner,
+                    expectedPolicyEngineId = null,
+                    markPolicyRuntime = unexpected,
+                    markWarp = unexpected,
+                    markFptn = unexpected,
+                    markByeDpi = unexpected,
+                    markUrNetwork = unexpected,
+                ),
+            )
+            assertTrue(verifier.disconnectIfCurrentOwner("WARP", owner, null) { unexpected() })
+        }
+    }
+
+    @Test
     fun `gfVPN cleanup owns its policy session and leaves a replacement alone`() = runBlocking {
         val expected = DesktopEngineSessionVerifier.policyEngineIdForAttempt("GFVPN")
         var calls = 0

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
@@ -28,6 +29,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.settings.DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
@@ -81,11 +83,12 @@ class DesktopAppSubscriptionRefreshTest {
                     settle()
                     assertTrue(attempted.await(5, TimeUnit.SECONDS), "Automatic refresh should reach loopback server")
                     openSingboxSettings(settingsScroll)
-                    awaitText(singboxScroll, "Сервер подписки вернул ошибку HTTP.")
-                    scrollToEnd(singboxScroll)
+                    scrollToSubscription(cached.id)
+                    awaitText("Сервер подписки вернул ошибку HTTP.")
                     onNodeWithText("Сервер подписки вернул ошибку HTTP.").assertIsDisplayed()
                     onNodeWithText("Показаны данные предыдущей загрузки: обновить серверы не удалось.")
                         .assertIsDisplayed()
+                    scrollToProfile(cached)
                     onNodeWithText("Cached primary").assertIsDisplayed()
                 }
             }
@@ -125,7 +128,7 @@ class DesktopAppSubscriptionRefreshTest {
                     settle()
                     assertTrue(!unexpectedRequest.await(250, TimeUnit.MILLISECONDS))
                     openSingboxSettings(settingsScroll)
-                    scrollToEnd(singboxScroll)
+                    scrollToProfile(cached)
                     onNodeWithText("Cached primary").assertIsDisplayed()
                     assertTrue(
                         onAllNodesWithText("Сервер подписки вернул ошибку HTTP.").fetchSemanticsNodes().isEmpty(),
@@ -166,12 +169,12 @@ class DesktopAppSubscriptionRefreshTest {
                     settle()
                     assertTrue(!attempted.await(250, TimeUnit.MILLISECONDS))
                     openSingboxSettings(settingsScroll)
-                    scrollToEnd(singboxScroll)
+                    scrollToSubscription(cached.id)
                     onNodeWithText("Обновить").assertIsDisplayed().performClick()
                     settle()
                     assertTrue(attempted.await(5, TimeUnit.SECONDS), "Manual refresh should reach loopback server")
-                    awaitText(singboxScroll, "Сервер подписки вернул ошибку HTTP.")
-                    scrollToEnd(singboxScroll)
+                    awaitText("Сервер подписки вернул ошибку HTTP.")
+                    scrollToProfile(cached)
                     onNodeWithText("Cached primary").assertIsDisplayed()
                 }
             }
@@ -244,24 +247,19 @@ class DesktopAppSubscriptionRefreshTest {
         waitForIdle()
     }
 
-    private fun ComposeUiTest.awaitText(scrollState: LazyListState, text: String) {
-        scrollToEnd(scrollState)
-        waitUntil(timeoutMillis = 10_000) {
-            mainClock.advanceTimeByFrame()
-            if (scrollState.canScrollForward) {
-                runOnIdle { scrollState.dispatchRawDelta(600f) }
-                mainClock.advanceTimeByFrame()
-            }
-            onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
-        }
+    private fun ComposeUiTest.scrollToSubscription(id: String) {
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("subscription:$id")
     }
 
-    private fun ComposeUiTest.scrollToEnd(scrollState: LazyListState) {
-        mainClock.advanceTimeBy(100)
-        repeat(50) {
-            if (!scrollState.canScrollForward) return
-            runOnIdle { scrollState.dispatchRawDelta(600f) }
-            mainClock.advanceTimeBy(16)
+    private fun ComposeUiTest.scrollToProfile(group: DesktopSubscriptionGroup) {
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG)
+            .performScrollToKey("profile:${group.id}:${group.profiles.single().id}")
+    }
+
+    private fun ComposeUiTest.awaitText(text: String) {
+        waitUntil(timeoutMillis = 10_000) {
+            mainClock.advanceTimeByFrame()
+            onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
         }
     }
 }

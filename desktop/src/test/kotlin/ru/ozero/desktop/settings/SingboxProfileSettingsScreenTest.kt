@@ -182,6 +182,7 @@ class SingboxProfileSettingsScreenTest {
         val groupId = groups.last().id
         val last = groups.last().profiles.last()
         val tag = DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + groupId + ":" + last.id
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("auto-selection")
         onNodeWithTag(tag).assertDoesNotExist()
         onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("profile:$groupId:" + last.id)
         onNodeWithTag(tag).assertIsDisplayed().performClick()
@@ -208,6 +209,25 @@ class SingboxProfileSettingsScreenTest {
         singboxText("Выбор сохранён").assertExists()
         singboxText("Выбрать другой JSON-профиль").assertIsEnabled()
         assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun `subscription collapse retains cached profile selection at 360 dp`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val node = DesktopSubscriptionProfile("node", "Alpha node", profileJson("a.example"))
+        render(
+            Model(snapshot = stopped, subscriptions = listOf(group("a", "Source", 0, profiles = listOf(node)))),
+            events,
+            width = 360,
+        )
+        singboxText("Цепочка sing-box").assertIsDisplayed()
+        singboxText("Цепочка не настроена").assertIsDisplayed()
+        val toggle = hasTestTag("singbox-group-toggle-a")
+        singboxNode(toggle).performClick()
+        onNodeWithTag(DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + "a:node").assertDoesNotExist()
+        singboxNode(toggle).performClick()
+        click("Alpha node")
+        assertEquals(listOf("select:node"), events)
     }
 
     @Test
@@ -565,7 +585,8 @@ class SingboxSubscriptionSettingsScreenTest {
         val manual = SingboxDesktopProfile.parse(profileJson("manual.example", port = 10820))
         val update = render(Model(snapshot = stopped), events)
 
-        singboxText("Поддерживается sing-box с локальным SOCKS-входом на 127.0.0.1.").assertExists()
+        singboxText("Для системного TUN нужен профиль sing-box с внутренним входом SOCKS5 на 127.0.0.1.")
+            .assertExists()
         singboxText("Подписок пока нет", substring = true).assertExists()
         singboxText("Импортировать JSON-профиль").assertIsEnabled()
 
@@ -583,6 +604,7 @@ class SingboxSubscriptionSettingsScreenTest {
 
         update(Model(profile = manual, profileId = "manual", importError = "Неверный JSON", snapshot = stopped))
         singboxText("Импортированный профиль").assertExists()
+        singboxText("Внутренний вход TUN · SOCKS5").assertExists()
         singboxText("127.0.0.1:10820").assertExists()
         singboxText("Неверный JSON").assertExists()
         click("Сохранить выбранный профиль")
@@ -591,8 +613,21 @@ class SingboxSubscriptionSettingsScreenTest {
         update(Model(savedProfileId = "gone", snapshot = stopped))
         singboxText("Ранее выбранный профиль sing-box недоступен.", substring = true).assertExists()
 
-        update(Model(snapshot = stopped.copy(state = DesktopVpnController.State.ACTIVE_UNVERIFIED)))
+        val active = Model(
+            snapshot = stopped.copy(state = DesktopVpnController.State.ACTIVE_UNVERIFIED),
+            tunStatusKey = "desktop_status_unconfirmed",
+        )
+        update(active)
+        singboxText("TUN · Доступ в интернет не подтверждён").assertExists()
+        onNodeWithText("TUN · Подключено").assertDoesNotExist()
         singboxText("Импортировать JSON-профиль").assertIsNotEnabled()
+        update(
+            active.copy(
+                snapshot = stopped.copy(state = DesktopVpnController.State.VERIFIED),
+                tunStatusKey = "main_status_connected",
+            ),
+        )
+        singboxText("TUN · Подключено").assertExists()
         update(Model(snapshot = stopped, anotherSession = true))
         singboxText("Импортировать JSON-профиль").assertIsNotEnabled()
     }
@@ -657,7 +692,7 @@ class SingboxSubscriptionSettingsScreenTest {
 
         update(Model(snapshot = stopped, subscriptions = errorGroups))
         singboxText("Импортировать JSON-профиль").assertIsEnabled()
-        click("Обновить", index = 0)
+        singboxGroupText("error-0", "Обновить").performClick()
         assertTrue("refresh:error-0" in events, events.toString())
     }
 
@@ -808,7 +843,7 @@ class SingboxSubscriptionSettingsScreenTest {
         ).forEach { busy ->
             update(busy)
             singboxText("Узел 1").assertIsNotEnabled()
-            singboxText("Alpha").assertIsNotEnabled()
+            onNodeWithTag(DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + "source:Alpha").assertIsNotEnabled()
             singboxText("↑").assertIsNotEnabled()
             singboxText("↓").assertIsNotEnabled()
         }
@@ -927,6 +962,7 @@ private data class Model(
     val refreshing: String? = null,
     val subscriptionError: String? = null,
     val anotherSession: Boolean = false,
+    val tunStatusKey: String? = null,
     val selectedSubscriptionProfileId: String? = null,
     val chain: List<String> = emptyList(),
     val sortByName: Boolean = false,
@@ -955,6 +991,7 @@ private fun ComposeUiTest.render(
                         refreshingSubscriptionId = model.refreshing,
                         subscriptionError = model.subscriptionError,
                         anotherSessionActive = model.anotherSession,
+                        tunStatusKey = model.tunStatusKey,
                     ),
                     subscriptionActions = SingboxSubscriptionActions(
                         onAddSubscription = { name, url -> events.add("add:$name:$url") },

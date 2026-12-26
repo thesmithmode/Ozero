@@ -3,13 +3,13 @@ package ru.ozero.desktop.vpn.windows
 import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.engines.tgwss.TelegramDestination
+import ru.ozero.desktop.engines.warp.LegacyWarpRoutes
 import ru.ozero.desktop.vpn.routing.UpstreamRoute
 
 class WindowsWarpTelegramRouteSelectionMatrixTest {
     @Test
-    fun `every allowlisted Telegram endpoint requires its exact selected WARP host route`() {
-        TelegramDestination.underlayAddresses().forEach { endpoint ->
+    fun `every allowlisted WARP scoped endpoint requires its exact selected host route`() {
+        LegacyWarpRoutes.underlayAddresses().forEach { endpoint ->
             assertDoesNotThrow(
                 { requireWindowsWarpTelegramRouteSelection("ozero-warp", endpoint, selected(endpoint)) },
                 "endpoint=$endpoint",
@@ -35,13 +35,13 @@ class WindowsWarpTelegramRouteSelectionMatrixTest {
     }
 
     @Test
-    fun `rejects malformed non Telegram IPv4 and IPv6 endpoints`() {
+    fun `rejects malformed nonallowlisted IPv4 and IPv6 endpoints`() {
         val invalidEndpoints = listOf(
             "",
             "not-an-address",
             "149.154.175.50/32",
             "149.154.175.49",
-            "1.1.1.1",
+            "1.0.0.1",
             "203.0.113.1",
             "2001:db8::1",
             "::ffff:149.154.175.50",

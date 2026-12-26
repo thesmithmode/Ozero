@@ -114,6 +114,22 @@ class UrnetworkSharedTrafficScreenMatrixTest {
     }
 
     @Test
+    fun `negative cached daily traffic still renders a bounded single-day chart`() {
+        val date = LocalDate.of(2026, 8, 10)
+        composeRule.setContent {
+            OzeroTheme {
+                UrnetworkSharedTrafficContent(
+                    state = UrnetworkSharedTrafficUiState(0L, false, listOf(DayBytes(date, -1L))),
+                    onBack = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("urnetwork_shared_traffic_chart").assertIsDisplayed()
+        val formatted = date.format(DateTimeFormatter.ofPattern("d MMM", Locale.getDefault()))
+        composeRule.onAllNodesWithText(formatted).assertCountEquals(2)
+    }
+
+    @Test
     fun `total formatting matrix keeps zero and unit boundaries visible`() {
         val state = mutableStateOf(UrnetworkSharedTrafficUiState(0L, false, emptyList()))
         composeRule.setContent {

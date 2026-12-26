@@ -69,7 +69,7 @@ class SettingsRepositoryTransactionTest {
     @Test
     fun `opera consent and priority commit atomically and preserve manual selection`() = runTest {
         repository.setManualEngine(EngineId.OPERA)
-        repository.setEngineAutoPriority(listOf(EngineId.FPTN, EngineId.WARP, EngineId.TGWSS))
+        repository.setEngineAutoPriority(listOf(EngineId.FPTN, EngineId.WARP))
         val before = store.data.value
         store.rejectCommit = true
         assertFailsWith<IOException> { repository.setOperaAutoEnabled(true) }
@@ -82,7 +82,7 @@ class SettingsRepositoryTransactionTest {
         val enabled = repository.settings.first().engineAutoPriority
         assertEquals(listOf(EngineId.FPTN, EngineId.WARP), enabled.take(2))
         assertEquals(1, enabled.count { it == EngineId.OPERA })
-        assertFalse(EngineId.TGWSS in enabled)
+        assertFalse(enabled.any { it.name == "TGWSS" })
         repository.setOperaAutoEnabled(false)
         val disabled = repository.settings.first()
         assertEquals(enabled - EngineId.OPERA, disabled.engineAutoPriority)
@@ -98,7 +98,7 @@ class SettingsRepositoryTransactionTest {
             )
             val expected = SettingsModel.DEFAULT_ENGINE_AUTO_PRIORITY + EngineId.OPERA
             assertEquals(expected, repository.settings.first().engineAutoPriority)
-            repository.setEngineAutoPriority(listOf(EngineId.TGWSS))
+            repository.setEngineAutoPriority(emptyList())
             assertNull(store.data.value[SettingsKeys.ENGINE_AUTO_PRIORITY])
             assertEquals(expected, repository.settings.first().engineAutoPriority)
         }
@@ -113,21 +113,21 @@ class SettingsRepositoryTransactionTest {
         assertEquals(EngineId.FPTN, withoutOpera.first())
         assertEquals(1, withoutOpera.count { it == EngineId.FPTN })
         assertFalse(EngineId.OPERA in withoutOpera)
-        assertFalse(EngineId.TGWSS in withoutOpera)
+        assertFalse(withoutOpera.any { it.name == "TGWSS" })
         assertEquals(
-            EngineId.entries.filter { !it.isStub && !it.manualStandaloneOnly && it != EngineId.OPERA }.toSet(),
+            EngineId.entries.filter { !it.isStub && it != EngineId.OPERA }.toSet(),
             withoutOpera.toSet(),
         )
 
-        repository.setEngineAutoPriority(listOf(EngineId.OPERA, EngineId.TGWSS, EngineId.WARP, EngineId.WARP))
+        repository.setEngineAutoPriority(listOf(EngineId.OPERA, EngineId.WARP, EngineId.WARP))
         assertEquals("WARP", store.data.value[SettingsKeys.ENGINE_AUTO_PRIORITY])
         repository.setOperaAutoEnabled(true)
-        repository.setEngineAutoPriority(listOf(EngineId.OPERA, EngineId.WARP, EngineId.OPERA, EngineId.TGWSS))
+        repository.setEngineAutoPriority(listOf(EngineId.OPERA, EngineId.WARP, EngineId.OPERA))
         assertEquals("OPERA,WARP", store.data.value[SettingsKeys.ENGINE_AUTO_PRIORITY])
         val withOpera = repository.settings.first().engineAutoPriority
         assertEquals(listOf(EngineId.OPERA, EngineId.WARP), withOpera.take(2))
         assertEquals(1, withOpera.count { it == EngineId.OPERA })
-        assertFalse(EngineId.TGWSS in withOpera)
+        assertFalse(withOpera.any { it.name == "TGWSS" })
     }
 
     @Test

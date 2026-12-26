@@ -84,11 +84,13 @@ def read_address(stream, kind):
     return name, int.from_bytes(read_exact(stream, 2), "big")
 
 
-def read_destination(stream, header=None):
+def read_destination(stream, header=None, https_target=None):
     version, command, reserved, kind = header or read_exact(stream, 4)
     require((version, command, reserved) == (5, 1, 0),
             f"Expected SOCKS5 CONNECT: version={version} command={command} reserved={reserved}")
     name, port = read_address(stream, kind)
+    if https_target is not None and (name, port) == (https_target, 443):
+        return name, port
     require(port == 18080, "Unexpected destination port")
     return name
 
@@ -170,7 +172,7 @@ def serve_dns_association(client, stream, kind, resolved=None):
             relay.sendto(dns_datagram(packet, resolved), source)
 
 
-def serve_marker(listener, client, remaining, ordered=False, lock=None, resolved=None):
+def serve_marker(listener, client, remaining, ordered=False, lock=None, resolved=None, https_relay=None):
     client.settimeout(10)
     with client.makefile("rb") as stream:
         try:
@@ -184,7 +186,11 @@ def serve_marker(listener, client, remaining, ordered=False, lock=None, resolved
         if header[:3] == b"\x05\x03\x00":
             serve_dns_association(client, stream, header[3], resolved)
             return False
-        destination = read_destination(stream, header)
+        destination = read_destination(stream, header, GF_DEST if https_relay is not None else None)
+        if https_relay is not None and destination == (GF_DEST, 443):
+            client.sendall(bytes.fromhex("05000001c00002020439"))
+            https_relay(client)
+            return False
         client.sendall(bytes.fromhex("05000001c00002020439"))
         require(stream.readline(256) == b"GET /ozero-vpn-smoke HTTP/1.1\r\n", "Missing HTTP marker request")
         for _ in range(32):
@@ -208,7 +214,7 @@ def serve_marker(listener, client, remaining, ordered=False, lock=None, resolved
         return finished
 
 
-def peer(groups=False, expected=None):
+def peer(groups=False, expected=None, https_relay=None):
     require(os.geteuid() != 0, "The SOCKS peer must run as the unprivileged user")
     remaining = (expected if expected is not None else (GROUP_EXPECTED if groups else EXPECTED)).copy()
     with socket.socket() as listener:
@@ -225,7 +231,9 @@ def peer(groups=False, expected=None):
         def handle(client):
             try:
                 with client:
-                    if serve_marker(listener, client, remaining, ordered=groups, lock=lock, resolved=resolved):
+                    if serve_marker(
+                        listener, client, remaining, ordered=groups, lock=lock, resolved=resolved, https_relay=https_relay,
+                    ):
                         done.set()
             except Exception as failure:
                 with lock:
@@ -267,7 +275,7 @@ def gf_primary_peer():
     peer(expected={"203.0.113.7": b"policy-primary", GF_DEST: b"policy-primary-process"})
 
 
-def gf_marker_peer():
+def gf_marker_peer(single=False):
     require(os.geteuid() != 0, "The gfVPN marker peer must be unprivileged")
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.bind((GF_DEST, 18080))
@@ -277,7 +285,7 @@ def gf_marker_peer():
         mixed_count = 0
         auto_probe = False
         auto_data = False
-        while mixed_count < 2 or not (auto_probe and auto_data):
+        while mixed_count < 2 or (not single and not (auto_probe and auto_data)):
             connection, source = listener.accept()
             # A physical bypass from the client namespace is never accepted as proxy evidence.
             require(source[0] in (GF_DEST, GF_PEER, lab.ENDPOINT, "127.0.0.1"), "gfVPN marker arrived from the client")
@@ -310,7 +318,11 @@ def gf_marker_peer():
                 )
 
 
-def start_gf_xray_peer(stack, namespace, user):
+def gf_single_marker_peer():
+    gf_marker_peer(single=True)
+
+
+def start_gf_xray_peer(stack, namespace, user, *, allow_https=False, vmess_tls=None, trojan_tls=None):
     directory = LAB / "gfvpn"
     directory.mkdir(mode=0o700)
     binary = directory / "xray"
@@ -327,9 +339,25 @@ def start_gf_xray_peer(stack, namespace, user):
     config.write_text(json.dumps({
         "log": {"loglevel": "none"},
         "inbounds": [{"listen": GF_PEER, "port": GF_PORT, "protocol": "vless",
-                      "settings": {"clients": [{"id": GF_UUID}], "decryption": "none"}}],
-        "outbounds": [{"protocol": "freedom", "settings": {"finalRules": [
+                      "settings": {"clients": [{"id": GF_UUID}], "decryption": "none"}},
+                     *([{"listen": GF_PEER, "port": 1084, "protocol": "vmess",
+                         "settings": {"clients": [{"id": GF_UUID, "alterId": 0}]},
+                         "streamSettings": {"network": "ws", "security": "tls",
+                             "wsSettings": {"path": "/vmess-fixture", "host": "ws.fixture.test"},
+                             "tlsSettings": {"rejectUnknownSni": True, "certificates": [{
+                                 "certificateFile": str(vmess_tls / "leaf.pem"),
+                                 "keyFile": str(vmess_tls / "leaf-key.pem")}]}}}] if vmess_tls else []),
+                     *([{"listen": GF_PEER, "port": 1085, "protocol": "trojan",
+                         "settings": {"clients": [{"password": "fixture-password"}]},
+                         "streamSettings": {"network": "tcp", "security": "tls",
+                             "tlsSettings": {"rejectUnknownSni": True, "certificates": [{
+                                 "certificateFile": str(trojan_tls / "leaf.pem"),
+                                 "keyFile": str(trojan_tls / "leaf-key.pem")}]}}}] if trojan_tls else [])],
+        "outbounds": [{"protocol": "freedom", **({"sendThrough": GF_DEST} if allow_https else {}),
+                       "settings": {"finalRules": [
             {"action": "allow", "network": "tcp", "ip": [GF_DEST + "/32"], "port": 18080},
+            *([{"action": "allow", "network": "tcp", "ip": [GF_DEST + "/32"], "port": 443}]
+              if allow_https else []),
             {"action": "block"},
         ]}}],
     }), encoding="utf-8")
@@ -354,6 +382,46 @@ def start_gf_xray_peer(stack, namespace, user):
             return process
         time.sleep(.1)
     raise RuntimeError("The packaged gfVPN peer did not become ready")
+
+
+def start_gf_hysteria_peer(stack, namespace, user, tls):
+    """Run the installed Hysteria binary as a fixture server with no external route."""
+    directory = LAB / "gfvpn-hysteria"
+    directory.mkdir(mode=0o700)
+    binary = directory / "hysteria"
+    resource = "native/gfvpn/linux-x86_64/hysteria"
+    matching = []
+    for jar in Path("/opt/ozero/lib/app").glob("*.jar"):
+        with zipfile.ZipFile(jar) as archive:
+            if resource in archive.namelist():
+                matching.append(jar)
+    require(len(matching) == 1, "Installed gfVPN Hysteria binary is missing or ambiguous")
+    with zipfile.ZipFile(matching[0]) as archive, archive.open(resource) as source, binary.open("wb") as target:
+        shutil.copyfileobj(source, target)
+    binary.chmod(0o700)
+    config = directory / "peer.json"
+    config.write_text(json.dumps({
+        "listen": GF_PEER + ":1086",
+        "tls": {"cert": str(tls / "leaf.pem"), "key": str(tls / "leaf-key.pem")},
+        "auth": {"type": "password", "password": "fixture-password"},
+    }), encoding="utf-8")
+    config.chmod(0o600)
+    for path in (directory, binary, config):
+        os.chown(path, user.pw_uid, user.pw_gid)
+    process = subprocess.Popen(
+        [*lab.netns(namespace), "/usr/sbin/runuser", "-u", user.pw_name, "--", "/usr/bin/env",
+         "HYSTERIA_DISABLE_UPDATE_CHECK=1", str(binary), "server", "-c", str(config), "--disable-update-check"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    stack.callback(lab.stop_process, process)
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        require(process.poll() is None, "The packaged Hysteria fixture exited before readiness")
+        sockets = lab.command(*lab.netns(namespace), "/usr/bin/ss", "-H", "-l", "-u", "-n")
+        if any(GF_PEER + ":1086" in line.split() for line in sockets.splitlines()):
+            return process
+        time.sleep(.1)
+    raise RuntimeError("The packaged Hysteria fixture did not bind its UDP socket")
 
 
 def direct_dns_answer(data):
@@ -444,7 +512,7 @@ def install_private_resolver():
 
 def start_service(stack, namespace, user, action, uid):
     prefix = [*lab.netns(namespace)]
-    if action in ("peer", "group_peer", "gf_primary_peer", "gf_marker_peer"):
+    if action in ("peer", "group_peer", "gf_primary_peer", "gf_marker_peer", "gf_single_marker_peer"):
         prefix += ["/usr/sbin/runuser", "-u", user, "--"]
     process = subprocess.Popen(
         [*prefix, *RUN, "-c", 'import runpy,sys; runpy.run_path(sys.argv[1])[sys.argv[2]](*map(int,sys.argv[3:]))',
@@ -514,7 +582,11 @@ def isolated_native_workspace_environment(user, scenario="policy-ordinary"):
     finally:
         test_binary.unlink()
     print("OZERO_INSTALLED_JAVA_NOEXEC_CONFIRMED", flush=True)
-    return [*coverage_java_environment(user, scenario, "-Djava.io.tmpdir=" + str(java_temp)),
+    java_options = "-Djava.io.tmpdir=" + str(java_temp)
+    coverage = coverage_java_environment(user, scenario, java_options) if scenario is not None else [
+        "JAVA_TOOL_OPTIONS=" + java_options
+    ]
+    return [*coverage,
             "XDG_CACHE_HOME=" + str(cache_home)]
 
 
@@ -524,13 +596,13 @@ def verify_native_workspaces_retired():
     print("OZERO_INSTALLED_NATIVE_NOEXEC_TRAFFIC_AND_CLEANUP_OK", flush=True)
 
 
-def exercise(uid, launcher, groups=False, gfvpn=False):
+def exercise(uid, launcher, groups=False, gfvpn=False, prepare_https=None, coverage_scenario=None):
     user = pwd.getpwuid(uid)
     client, server = lab.create_pair()
     LAB.mkdir()
     namespace = lab.command(*lab.netns(client), "/usr/bin/readlink", "/proc/self/ns/net")
     (LAB / "client-netns").write_text(namespace)
-    scenario = "policy-groups" if groups else "policy-gfvpn" if gfvpn else "policy-ordinary"
+    scenario = coverage_scenario or ("policy-groups" if groups else "policy-gfvpn" if gfvpn else "policy-ordinary")
     runtime_environment = isolated_native_workspace_environment(user, scenario)
     calls, state = install_private_resolver()
     helper = SimpleNamespace(**runpy.run_path(lab.deb.HELPER))
@@ -541,28 +613,38 @@ def exercise(uid, launcher, groups=False, gfvpn=False):
         lab.deb.run_ip(server, "address", "add", GF_DEST + "/32", "dev", "lab1")
         lab.deb.run_ip(server, "address", "add", GF_PEER + "/32", "dev", "lab1")
     with ExitStack() as stack:
+        require(prepare_https is None or not (groups or gfvpn), "HTTPS fixture requires the ordinary policy scenario")
+        https_fixture = prepare_https(uid, client, server, stack) if prepare_https is not None else None
         peer_action = "gf_primary_peer" if gfvpn else "group_peer" if groups else "peer"
-        upstream = start_service(stack, server, user.pw_name, peer_action, uid)
+        upstream = https_fixture.start_peer() if https_fixture is not None else \
+            start_service(stack, server, user.pw_name, peer_action, uid)
         direct_peer = start_service(stack, server, user.pw_name, "direct", uid) if groups else None
         gf_marker = start_service(stack, server, user.pw_name, "gf_marker_peer", uid) if gfvpn else None
         gf_xray = start_gf_xray_peer(stack, server, user) if gfvpn else None
         resolver = start_service(stack, client, user.pw_name, "stub", uid)
         wait_ipv6_ready(client)
-        result = subprocess.run(
-            [*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--", "/usr/bin/env",
-             "HOME=" + user.pw_dir, *runtime_environment, "OZERO_INSTALLED_POLICY_LAB=1",
-             "OZERO_INSTALLED_POLICY_GROUPS=" + ("1" if groups else "0"),
-             "OZERO_INSTALLED_POLICY_GFVPN_SECONDARY=" + ("1" if gfvpn else "0"),
-             "/usr/bin/xvfb-run", "-a", launcher, "--linux-installed-vpn-smoke"],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=280 if groups else 220,
-        )
+        command = [*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--", "/usr/bin/env",
+                   "HOME=" + user.pw_dir, *runtime_environment, "OZERO_INSTALLED_POLICY_LAB=1",
+                   "OZERO_INSTALLED_POLICY_GROUPS=" + ("1" if groups else "0"),
+                   "OZERO_INSTALLED_POLICY_GFVPN_SECONDARY=" + ("1" if gfvpn else "0")]
+        if https_fixture is not None:
+            command.append("OZERO_INSTALLED_SINGBOX_HTTPS_LAB=1")
+        command.extend(["/usr/bin/xvfb-run", "-a", launcher, "--linux-installed-vpn-smoke"])
+        if https_fixture is None:
+            result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    text=True, timeout=280 if groups else 220)
+        else:
+            result = https_fixture.run_app(command)
         print(result.stdout, flush=True)
         result.check_returncode()
         require("OZERO_INSTALLED_LINUX_POLICY_TUN_OK" in result.stdout.splitlines(), "Missing application marker")
         if groups:
             for marker in ("OZERO_INSTALLED_LINUX_POLICY_GROUPS_OK",
-                           "OZERO_POLICY_PROCESS_NAME_PATH_BLOCK_OK", "OZERO_POLICY_PROCESS_NAME_PATH_AUTO_OK"):
+                           "OZERO_POLICY_PROCESS_NAME_PATH_BLOCK_OK", "OZERO_POLICY_PROCESS_NAME_PATH_AUTO_OK",
+                           "OZERO_POLICY_TUN_BIDIRECTIONAL_BYTES_OK"):
                 require(marker in result.stdout.splitlines(), "Missing policy group/process marker: " + marker)
+            require(result.stdout.splitlines().count("OZERO_POLICY_TUN_BIDIRECTIONAL_BYTES_OK") == 2,
+                    "Both rule-order cycles must carry traffic in both TUN directions")
         elif gfvpn:
             for marker in ("OZERO_GFVPN_SECONDARY_TRAFFIC_OK", "OZERO_GFVPN_SECONDARY_CLEANUP_OK",
                            "OZERO_SINGBOX_AUTOMATIC_EGRESS_OK", "OZERO_POLICY_PROCESS_ENGINE_PRECEDENCE_OK"):
@@ -599,6 +681,8 @@ def exercise(uid, launcher, groups=False, gfvpn=False):
                     "The JVM startup packet guard survived completed controller Stop")
         if gfvpn:
             verify_native_workspaces_retired()
+        if https_fixture is not None:
+            https_fixture.finish(upstream)
     print("OZERO_INSTALLED_LINUX_POLICY_LAB_OK", flush=True)
 
 

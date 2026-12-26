@@ -26,8 +26,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
+import ru.ozero.app.ui.settings.engines.BYEDPI_UI_LABEL_KEYS
 import ru.ozero.app.ui.settings.engines.ByeDpiModeSelector
+import ru.ozero.app.ui.settings.engines.SharedByeDpiUiModeSection
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopArguments
+import ru.ozero.enginebyedpi.ByeDpiUiArgsBuilder
+import ru.ozero.enginescore.settings.ByeDpiUiSettings
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -45,19 +49,35 @@ data class DesktopByeDpiSettings(
     val hostsMode: DesktopByeDpiHostsMode = DesktopByeDpiHostsMode.DISABLED,
     val hosts: List<String> = emptyList(),
     val savedStrategies: List<DesktopSavedByeDpiStrategy> = emptyList(),
+    val useUiMode: Boolean = false,
+    val uiSettings: ByeDpiUiSettings = ByeDpiUiSettings.DEFAULT,
 ) {
-    fun runtimeConfig(): String {
-        val validatedArgs = ByeDpiDesktopArguments.parse(args)
-            ?: throw IllegalArgumentException("Параметры ByeDPI содержат неподдерживаемые аргументы.")
-        require(validatedArgs.joinToString(" ") == args.trim()) {
+    fun effectiveArgs(): String {
+        val command = if (useUiMode) {
+            validateUiSettings(uiSettings)
+            require(uiSettings.desyncMethod != ByeDpiUiSettings.DesyncMethod.FAKE || uiSettings.fakeOffset == 0) {
+                "Параметр Fake Offset не поддерживается на ПК; установите 0."
+            }
+            val linux = System.getProperty("os.name").orEmpty().contains("linux", ignoreCase = true)
+            require(linux || !uiSettings.tcpFastOpen) { "TCP Fast Open поддерживается только в Linux." }
+            require(linux || !uiSettings.dropSack) { "Drop SACK поддерживается только в Linux." }
+            ByeDpiUiArgsBuilder.buildArgsOnly(uiSettings).joinToString(" ")
+        } else {
+            args
+        }
+        val validated = ByeDpiDesktopArguments.parse(command)
+            ?: throw IllegalArgumentException("Выбранные параметры ByeDPI не поддерживаются на этой платформе.")
+        require(validated.joinToString(" ") == command.trim()) {
             "Параметры ByeDPI должны быть разделены пробелами без shell-кавычек."
         }
-        val validatedHosts = validateHosts(hosts)
-        require(hostsMode != DesktopByeDpiHostsMode.WHITELIST || validatedHosts.isNotEmpty()) {
-            "Для списка разрешённых доменов укажите хотя бы один host."
-        }
+        return validated.joinToString(" ")
+    }
+
+    fun runtimeConfig(): String {
+        val validatedArgs = effectiveArgs()
+        val validatedHosts = validatedHosts()
         return JSONObject()
-            .put("args", validatedArgs.joinToString(" "))
+            .put("args", validatedArgs)
             .put("socksPort", 0)
             .put("hostsMode", hostsMode.name)
             .put("hosts", JSONArray(validatedHosts))
@@ -66,12 +86,31 @@ data class DesktopByeDpiSettings(
 
     internal fun persistedJson(): JSONObject {
         runtimeConfig()
-        val extended = savedStrategies.isNotEmpty()
-        return JSONObject().put("version", if (extended) 2 else 1)
+        return portableJson()
+    }
+
+    /** Validate saved data on either platform without authorizing it for execution. */
+    internal fun portableJson(): JSONObject {
+        val validatedHosts = validatedHosts()
+        require(ByeDpiDesktopArguments.parseSavedCommand(args)?.joinToString(" ") == args.trim()) {
+            "Сохранённая командная строка ByeDPI некорректна."
+        }
+        val hasUiState = useUiMode || uiSettings != ByeDpiUiSettings.DEFAULT
+        if (hasUiState) validateUiSettings(uiSettings)
+        val version = when {
+            hasUiState -> 3
+            savedStrategies.isNotEmpty() -> 2
+            else -> 1
+        }
+        return JSONObject().put("version", version)
             .put("args", args).put("hostsMode", hostsMode.name)
-            .put("hosts", JSONArray(validateHosts(hosts)))
+            .put("hosts", JSONArray(validatedHosts))
             .apply {
-                if (extended) put("savedStrategies", DesktopSavedByeDpiStrategies.encode(savedStrategies))
+                if (version >= 2) put("savedStrategies", DesktopSavedByeDpiStrategies.encode(savedStrategies))
+                if (version == 3) {
+                    put("useUiMode", useUiMode)
+                    put("uiSettings", JSONObject(uiSettings.toJson()))
+                }
             }
             .also {
                 if (it.toString().toByteArray(Charsets.UTF_8).size > MAX_FILE_BYTES) {
@@ -80,10 +119,35 @@ data class DesktopByeDpiSettings(
             }
     }
 
+    private fun validatedHosts(): List<String> = validateHosts(hosts).also {
+        require(hostsMode != DesktopByeDpiHostsMode.WHITELIST || it.isNotEmpty()) {
+            "Для списка разрешённых доменов укажите хотя бы один host."
+        }
+    }
+
     companion object {
         const val DEFAULT_ARGS = "-Kt,h -o1 -e97 -An -Ku -a1 -An"
         const val MAX_HOSTS = 256
         const val MAX_FILE_BYTES = 65_536L
+
+        internal fun validateUiSettings(settings: ByeDpiUiSettings) {
+            require(
+                settings.maxConnections >= 0 &&
+                    settings.bufferSize >= 0 &&
+                    settings.defaultTtl >= 0 &&
+                    settings.fakeTtl >= 0 &&
+                    settings.udpFakeCount >= 0,
+            ) { "Параметры ByeDPI должны быть неотрицательными." }
+            require(ByeDpiUiSettings.fromJson(settings.toJson()) == settings) {
+                "Параметры интерфейса ByeDPI некорректны."
+            }
+            if (settings.desyncMethod == ByeDpiUiSettings.DesyncMethod.FAKE && settings.fakeSni.isNotEmpty()) {
+                val sni = settings.fakeSni.trim()
+                require('.' in sni && ByeDpiDesktopArguments.isDomain(sni)) {
+                    "Укажите корректное доменное имя fake SNI."
+                }
+            }
+        }
 
         fun validateHosts(hosts: List<String>): List<String> {
             require(hosts.size <= MAX_HOSTS) { "Слишком много записей hosts для ByeDPI." }
@@ -113,7 +177,9 @@ internal class DesktopByeDpiSettingsStore(
 
     fun load(): DesktopByeDpiSettings {
         validatePath()
-        if (!Files.exists(settingsFile, LinkOption.NOFOLLOW_LINKS)) return DesktopByeDpiSettings()
+        if (!Files.exists(settingsFile, LinkOption.NOFOLLOW_LINKS)) {
+            return DesktopByeDpiSettings(useUiMode = true)
+        }
         if (Files.size(settingsFile) >
             DesktopByeDpiSettings.MAX_FILE_BYTES
         ) {
@@ -122,21 +188,38 @@ internal class DesktopByeDpiSettingsStore(
         return try {
             val root = JSONObject(Files.readString(settingsFile, Charsets.UTF_8))
             val fields = setOf("version", "args", "hostsMode", "hosts")
-            val version = root.get("version")
-            require(version == 1 || version == 2)
-            require(root.keys().asSequence().toSet() == if (version == 1) fields else fields + "savedStrategies")
+            val version = root.get("version") as? Int ?: throw IllegalArgumentException()
+            require(version == 1 || version == 2 || version == 3)
+            val expected = fields + (if (version == 1) emptySet() else setOf("savedStrategies")) +
+                (if (version == 3) setOf("useUiMode", "uiSettings") else emptySet())
+            require(root.keys().asSequence().toSet() == expected)
             val args = root.opt("args") as? String ?: throw IllegalArgumentException()
             val mode = DesktopByeDpiHostsMode.valueOf(root.optString("hostsMode"))
             val array = root.optJSONArray("hosts") ?: throw IllegalArgumentException()
             val hosts = (0 until array.length()).map { array.get(it) as? String ?: throw IllegalArgumentException() }
-            val saved = if (version == 2) {
-                DesktopSavedByeDpiStrategies.decode(root.getJSONArray("savedStrategies"))
-            } else {
+            require(mode != DesktopByeDpiHostsMode.WHITELIST || hosts.isNotEmpty())
+            val saved = if (version == 1) {
                 emptyList()
+            } else {
+                DesktopSavedByeDpiStrategies.decode(root.getJSONArray("savedStrategies"))
             }
-            DesktopByeDpiSettings(args, mode, DesktopByeDpiSettings.validateHosts(hosts), saved).also {
-                it.runtimeConfig()
+            val ui = if (version == 3) root.getJSONObject("uiSettings") else null
+            val uiSettings = ui?.let { ByeDpiUiSettings.fromJson(it.toString()) } ?: ByeDpiUiSettings.DEFAULT
+            require(ui == null || ui.similar(JSONObject(uiSettings.toJson())))
+            val useUiMode = if (version == 3) {
+                root.get("useUiMode") as? Boolean ?: throw IllegalArgumentException()
+            } else {
+                false
             }
+            DesktopByeDpiSettings(args, mode, DesktopByeDpiSettings.validateHosts(hosts), saved, useUiMode, uiSettings)
+                .also { loaded ->
+                    if (version < 3) {
+                        loaded.runtimeConfig()
+                    } else {
+                        DesktopByeDpiSettings.validateUiSettings(uiSettings)
+                        require(ByeDpiDesktopArguments.parseSavedCommand(args)?.joinToString(" ") == args.trim())
+                    }
+                }
         } catch (failure: Exception) {
             DesktopApplicationExceptionLogging.recordCaught("ByeDPI", "Read ByeDPI settings", failure)
             throw IOException("ByeDPI settings file is invalid")
@@ -207,6 +290,16 @@ internal class DesktopByeDpiSettingsStore(
 }
 
 @Composable
+internal fun desktopByeDpiUiLabels(settings: ByeDpiUiSettings): Map<String, String> =
+    BYEDPI_UI_LABEL_KEYS.associateWith { key ->
+        if (key == "byedpi_ui_current_method_fmt") {
+            desktopString(key, settings.desyncMethod.name)
+        } else {
+            desktopString(key)
+        }
+    }
+
+@Composable
 fun DesktopByeDpiSettingsEditor(
     settings: DesktopByeDpiSettings,
     error: String?,
@@ -217,21 +310,22 @@ fun DesktopByeDpiSettingsEditor(
     var args by remember(settings) { mutableStateOf(settings.args) }
     var hostsText by remember(settings) { mutableStateOf(settings.hosts.joinToString("\n")) }
     var mode by remember(settings) { mutableStateOf(settings.hostsMode) }
-    var commandLineMode by remember(settings) {
-        mutableStateOf(settings.args != DesktopByeDpiSettings.DEFAULT_ARGS)
-    }
+    var commandLineMode by remember(settings) { mutableStateOf(!settings.useUiMode) }
+    var uiSettings by remember(settings) { mutableStateOf(settings.uiSettings) }
     val filterChanged = mode != settings.hostsMode || hostsText != settings.hosts.joinToString("\n")
     val argsChanged = args.trim() != settings.args
-    val dirty = filterChanged || argsChanged
+    val modeChanged = commandLineMode == settings.useUiMode
+    val uiChanged = uiSettings != settings.uiSettings
+    val dirty = filterChanged || argsChanged || modeChanged || uiChanged
     var validationError by remember(settings) { mutableStateOf<String?>(null) }
     Column(
         modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ByeDpiModeSelector(
-            title = "Режим настройки",
-            simple = "Простой",
-            command = "Командная строка",
+            title = desktopString("byedpi_mode_title"),
+            simple = desktopString("byedpi_mode_segment_ui"),
+            command = desktopString("byedpi_mode_segment_cmd"),
             useUiMode = !commandLineMode,
             onChange = {
                 commandLineMode = !it
@@ -256,9 +350,15 @@ fun DesktopByeDpiSettingsEditor(
                 minLines = 2,
             )
         } else {
-            Text(
-                "Простой режим сохраняет текущие аргументы без изменений.",
-                style = MaterialTheme.typography.bodySmall,
+            Text(desktopString("byedpi_mode_ui_hint"), style = MaterialTheme.typography.bodySmall)
+            SharedByeDpiUiModeSection(
+                settings = uiSettings,
+                labels = desktopByeDpiUiLabels(uiSettings),
+                enabled = enabled,
+                onChange = {
+                    uiSettings = it
+                    validationError = null
+                },
             )
         }
         HorizontalDivider()
@@ -279,14 +379,7 @@ fun DesktopByeDpiSettingsEditor(
         )
         (validationError ?: error)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (dirty) {
-            Text(
-                if (!commandLineMode && argsChanged) {
-                    "Изменения командной строки сохраняются только в её режиме."
-                } else {
-                    "Есть несохранённые изменения"
-                },
-                style = MaterialTheme.typography.bodySmall,
-            )
+            Text("Есть несохранённые изменения", style = MaterialTheme.typography.bodySmall)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
@@ -296,24 +389,31 @@ fun DesktopByeDpiSettingsEditor(
                     args = settings.args
                     hostsText = settings.hosts.joinToString("\n")
                     mode = settings.hostsMode
+                    commandLineMode = !settings.useUiMode
+                    uiSettings = settings.uiSettings
                     validationError = null
                 },
             ) { Text("Сброс") }
-            Button(modifier = Modifier.weight(1f).testTag("byedpi_save_btn"), onClick = {
-                runCatching {
-                    val candidate =
-                        settings.copy(
-                            args = if (commandLineMode) args.trim() else settings.args,
+            Button(
+                modifier = Modifier.weight(1f).testTag("byedpi_save_btn"),
+                onClick = {
+                    runCatching {
+                        val candidate = settings.copy(
+                            args = args.trim(),
+                            useUiMode = !commandLineMode,
+                            uiSettings = uiSettings,
                             hostsMode = mode,
                             hosts = hostsText.lineSequence().map(String::trim).filter(String::isNotEmpty).toList(),
                         )
-                    candidate.runtimeConfig()
-                    candidate
-                }.onSuccess {
-                    validationError = null
-                    onSave(it)
-                }.onFailure { validationError = it.message ?: "Параметры ByeDPI некорректны." }
-            }, enabled = enabled && (filterChanged || (commandLineMode && argsChanged) || error != null)) {
+                        candidate.persistedJson()
+                        candidate
+                    }.onSuccess {
+                        validationError = null
+                        onSave(it)
+                    }.onFailure { validationError = it.message ?: "Параметры ByeDPI некорректны." }
+                },
+                enabled = enabled && (filterChanged || modeChanged || uiChanged || argsChanged || error != null),
+            ) {
                 Text("Сохранить параметры")
             }
         }

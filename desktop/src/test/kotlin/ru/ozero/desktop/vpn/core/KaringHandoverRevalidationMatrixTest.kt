@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.DesktopVpnRouteOwner
 
 class KaringHandoverRevalidationMatrixTest {
-    private val route = DesktopVpnRouteOwner("tun0", "Karing")
+    private val route = DesktopVpnRouteOwner("tun0", "Karing", 7)
     private val conflict = DesktopEngineStartOutcome.Failed(
         true, "conflict", "ROUTE_CONFLICT", "tun0", "karing",
     )
@@ -27,7 +27,7 @@ class KaringHandoverRevalidationMatrixTest {
         val result = handover.start(true, true) { error("Unexpected startup") }
         assertEquals(2, verifications)
         assertEquals("Karing TUN", (result as DesktopEngineStartOutcome.Failed).conflictInterface)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test
@@ -56,7 +56,7 @@ class KaringHandoverRevalidationMatrixTest {
 
         assertEquals(DesktopEngineStartOutcome.Cancelled, result)
         assertEquals(0, inspections)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test
@@ -130,20 +130,16 @@ class KaringHandoverRevalidationMatrixTest {
             },
             windows = { false },
             pause = {},
-            restorePause = {
-                waits++
-                routePresent = false
-            },
         )
 
         val result = handover.start(true, true, isCancelled = { cancelled }) {
             error("Unexpected startup")
         }
         assertEquals(DesktopEngineStartOutcome.Cancelled, result)
-        assertEquals(1, waits)
-        assertTrue(restoreRequested)
-        assertEquals(listOf(false, true), commands)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(0, waits)
+        assertFalse(restoreRequested)
+        assertEquals(listOf(false), commands)
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test
@@ -161,16 +157,15 @@ class KaringHandoverRevalidationMatrixTest {
             },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
 
-        val result = handover.start(true, true, retryCancelledWithoutStart = { true }) {
+        val result = handover.start(true, true) {
             if (attempts++ == 0) conflict else DesktopEngineStartOutcome.Cancelled
         }
         assertEquals(DesktopEngineStartOutcome.Cancelled, result)
         assertEquals(2, attempts)
-        assertEquals(listOf(false, true), commands)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(listOf(false), commands)
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test
@@ -188,7 +183,6 @@ class KaringHandoverRevalidationMatrixTest {
                 },
                 windows = { false },
                 pause = {},
-                restorePause = {},
             )
             var attempts = 0
             val result = handover.start(true, true) {
@@ -197,7 +191,7 @@ class KaringHandoverRevalidationMatrixTest {
             assertEquals(retry, result)
             assertEquals(2, attempts)
             assertEquals(listOf(false), commands)
-            assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+            assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
         }
     }
 
@@ -216,7 +210,6 @@ class KaringHandoverRevalidationMatrixTest {
             },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
         val failure = IllegalStateException("startup failed")
         val caught = try {
@@ -229,6 +222,6 @@ class KaringHandoverRevalidationMatrixTest {
         }
         assertEquals(failure, caught)
         assertEquals(listOf(false), commands)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 }

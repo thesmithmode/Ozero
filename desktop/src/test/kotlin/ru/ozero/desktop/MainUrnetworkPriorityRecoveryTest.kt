@@ -36,7 +36,7 @@ internal class MainUrnetworkPriorityRecoveryTest : MainOrchestrationFixture() {
             assertEquals(before, store.load())
             if (!accepted) {
                 click(add)
-                click("Отмена")
+                click("Cancel")
                 assertEquals(before, store.load())
                 click(add)
             }

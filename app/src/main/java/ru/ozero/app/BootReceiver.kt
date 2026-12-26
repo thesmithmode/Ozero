@@ -16,8 +16,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import ru.ozero.app.settings.requiresEngineConfirmation
 import ru.ozero.commonvpn.OzeroVpnService
-import ru.ozero.enginescore.settings.LegacyEngineMigration
 import ru.ozero.enginescore.settings.SettingsKeys
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.TrafficMode
@@ -56,7 +56,7 @@ class BootReceiver : BroadcastReceiver() {
 
     private suspend fun currentTrafficMode(): TrafficMode? {
         val settings = settingsDataStore.data.first()
-        if (LegacyEngineMigration.isRemoved(settings[SettingsKeys.MANUAL_ENGINE])) return null
+        if (settings.requiresEngineConfirmation()) return null
         if (settings[SettingsKeys.AUTO_START] != true) return null
         val raw = settings[SettingsKeys.TRAFFIC_MODE]
         return raw

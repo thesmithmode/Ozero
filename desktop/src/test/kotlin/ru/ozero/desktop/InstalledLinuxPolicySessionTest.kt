@@ -88,28 +88,6 @@ class InstalledLinuxPolicySessionTest {
     }
 
     @Test
-    fun `grouped Telegram lab keeps the reserved return port free without allowing a default route`() {
-        val lab = Lab().apply { address = "inet 192.0.2.129/24 " }
-        InstalledLinuxPolicyTunSmoke.requireLabNetwork(lab, groupedTgwss = true)
-        assertEquals(listOf(peer, ipv4, dns, ipv6), lab.routes)
-        assertThrows(IllegalStateException::class.java) { InstalledLinuxPolicyTunSmoke.requireLabNetwork(lab) }
-        lab.defaultRoute = "default via 192.0.2.2 dev lab0"
-        assertThrows(IllegalStateException::class.java) {
-            InstalledLinuxPolicyTunSmoke.requireLabNetwork(lab, groupedTgwss = true)
-        }
-        assertThrows(IllegalStateException::class.java) {
-            InstalledLinuxPolicyTunSmoke.requireLabNetwork(lab, physicalDefault = true, groupedTgwss = true)
-        }
-        lab.defaultRoute = ""
-        for (address in listOf("inet 192.0.2.1/30 ", "inet 192.0.2.129/24 \ninet 192.0.2.1/24 ")) {
-            lab.address = address
-            assertThrows(IllegalStateException::class.java) {
-                InstalledLinuxPolicyTunSmoke.requireLabNetwork(lab, groupedTgwss = true)
-            }
-        }
-    }
-
-    @Test
     fun `FPTN isolated peer avoids reserved Bridge addresses without admitting another gateway`() {
         val lab = Lab().apply {
             address = "inet 192.0.2.129/30 "

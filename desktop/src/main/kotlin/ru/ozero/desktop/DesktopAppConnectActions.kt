@@ -21,28 +21,19 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import ru.ozero.desktop.engines.tgwss.TelegramWssRuntime
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.resolveDesktopWarpProfile
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopRouteConflictPrompt
-import ru.ozero.desktop.vpn.core.KaringRestoreResult
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
+import ru.ozero.desktop.vpn.core.desktopIdentityBoundHandoverSupported
 import ru.ozero.desktop.vpn.core.cancelKaringHandover
 import ru.ozero.desktop.vpn.core.desktopRouteConflictPrompt
 import ru.ozero.desktop.vpn.core.finishKaringHandover
 import ru.ozero.desktop.vpn.core.startWithKaringHandover
-
-private suspend fun DesktopAppState.finishDesktopKaringHandover(success: Boolean, cleanupComplete: Boolean) {
-    val restore = finishKaringHandover(success, cleanupComplete, karingHandover)
-    if (restore == KaringRestoreResult.FAILED) {
-        recordDesktopEvent(
-            DesktopLogStore.Level.WARN, "Karing", "Не удалось восстановить подключение Karing.",
-        )
-    }
-}
 
 internal fun desktopHandoverCleanupComplete(
     outcome: DesktopEngineStartOutcome,
@@ -109,51 +100,90 @@ internal fun desktopObservedHandoverRoute(
 internal fun desktopConfirmedHandoverRoute(
     original: DesktopVpnRouteOwner,
     observed: Set<DesktopVpnRouteOwner>?,
-): DesktopVpnRouteOwner? =
-    desktopObservedHandoverRoute(original.interfaceName, observed)?.takeIf { it == original }
+): DesktopVpnRouteOwner? = desktopObservedHandoverRoute(original.interfaceName, observed)
+    ?.takeIf { it == original.copy(handoverManager = null) }
+    ?.copy(handoverManager = original.handoverManager)
 
 internal fun desktopObservedHandoverPrompt(
     engineId: String,
     failure: DesktopEngineStartOutcome.Failed,
     observed: Set<DesktopVpnRouteOwner>?,
+    autoPriority: List<String>? = null,
 ): DesktopRouteConflictPrompt? {
     if (!failure.cleanupComplete) return null
     val prompt = desktopRouteConflictPrompt(engineId, failure) ?: return null
     return prompt.copy(
         observedRoute = desktopObservedHandoverRoute(prompt.interfaceName, observed),
         observedRouteCount = observed?.size ?: 0,
+        remainingAutoPriority = autoPriority?.dropWhile { it != engineId },
     )
 }
 
 private const val HANDOVER_ROUTE_CHANGED = "VPN изменился или его маршрут не удалось определить. Повторите подключение."
+internal const val OPERA_ATTEMPT_CHANGED = "Настройки Opera изменились во время подключения. Повторите подключение."
+
+private class DesktopSelection(
+    val autoPriority: List<String>? = null,
+    val resumed: Boolean = false,
+    val retryGuard: DesktopEngineSwitch.RetryGuard? = null,
+    val operaGuard: OperaAttemptGuard? = null,
+    val allowVerifiedKaring: Boolean = false,
+)
+
+private fun handoverRouteChanged(autoPriority: List<String>?) = DesktopEngineStartOutcome.Failed(
+    cleanupComplete = true,
+    message = HANDOVER_ROUTE_CHANGED,
+    errorCode = if (autoPriority == null) null else "ROUTING_POLICY_UNVERIFIED",
+)
 
 private typealias RegisteredDesktopAttempt = (
+    DesktopConnectProgress,
     String,
     Boolean,
     DesktopVpnRouteOwner?,
-    Boolean,
+    DesktopSelection,
     (DesktopEngineSwitch.Cancellation) -> Unit,
 ) -> CompletableFuture<DesktopEngineStartOutcome>
 
 internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStarter get() = { id, consent ->
-    startRegisteredDesktopAttempt(id, consent, null, false) { }
+    startRegisteredDesktopAttempt(id, consent, null, DesktopSelection()) { }
 }
 
-private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAttempt get() = attempt@{
+private fun DesktopAppState.startRegisteredDesktopAttempt(
+    engineId: String,
+    consent: Boolean,
+    route: DesktopVpnRouteOwner?,
+    selection: DesktopSelection,
+    registered: (DesktopEngineSwitch.Cancellation) -> Unit,
+): CompletableFuture<DesktopEngineStartOutcome> {
+    val progress = DesktopConnectProgress(engineId, recordDesktopEvent, recordDesktopFailure)
+    return progress.trace {
+        prepareDesktopAttempt(progress, engineId, consent, route, selection, registered)
+    }
+}
+
+private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get() = attempt@{
+        progress,
         engineId,
         consentHandover,
         confirmedOriginalRoute,
-        retryEndpointFailures,
+        selection,
         onRegistered
     ->
     if (desktopProbeBlocksConnection) return@attempt failedBeforeStart(desktopProbeBusyMessage)
     if (desktopBackupRestoring) {
         return@attempt CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
     }
+    if (consentHandover && requiresManualPolicyHandover(engineId, confirmedOriginalRoute)) {
+        return@attempt failedBeforeStart(
+            "Правила маршрутизации изменились. Отключите конфликтующий VPN вручную и повторите подключение.",
+        )
+    }
     if (engineId == DesktopEngineOption.WARP.name && !warpCatalogUsable()) {
         // Do not treat a failed catalogue read as first use and silently replace the user's profiles.
         return@attempt failedBeforeStart(WARP_CATALOG_RECOVERY)
     }
+    val operaGuard = if (operaUsedByAttempt(engineId)) selection.operaGuard ?: captureOperaAttempt() else null
     val cancellation = engineSwitch.registerCancellation(engineId)
         ?: return@attempt CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
     val warpCancellation = AtomicBoolean(false).takeIf { engineId == DesktopEngineOption.WARP.name }
@@ -161,17 +191,51 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
         engineSwitch.releaseCancellation(cancellation)
         return@attempt CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
     }
+    if (engineId == DesktopEngineOption.GFVPN.name) {
+        gfVpnStartGeneration.incrementAndGet()
+        gfVpnPreHandoverRefresh = null
+        gfVpnStartInputs = gfVpnAttemptInputs()
+        gfVpnStartOwner = cancellation
+        gfVpnStartCancelling = false
+    }
+    if (operaGuard != null) {
+        synchronized(operaAttemptLock) { operaAttemptInputsByOwner[cancellation] = operaGuard.inputs }
+    }
     onRegistered(cancellation)
-    cancelDesktopIpMetadataLookup()
-    val metadataRequestGeneration = desktopIpMetadataRequestGeneration.get()
+    val resumed = selection.resumed
+    val autoPriority = selection.autoPriority
+    // A dialog can outlive the session that raised it. Wait for admission before touching newer metadata.
+    if (!resumed) cancelDesktopIpMetadataLookup()
+    val initialMetadataGeneration = desktopIpMetadataRequestGeneration.get()
     val initialRoute = AtomicReference<Set<DesktopVpnRouteOwner>?>(null)
     coroutineScope.future {
         val routingFailure = desktopRoutingSetupFailure(engineId)
         if (routingFailure != null) {
             failedBeforeStart(routingFailure).await()
         } else {
-            engineSwitch.connect(engineId, switchSessions, cancellation) {
+            val outcome = engineSwitch.connect(
+                engineId, switchSessions, cancellation, allowReplacement = !resumed, retryGuard = selection.retryGuard,
+            ) {
                 if (cancellation.isCancelled) return@connect DesktopEngineStartOutcome.Cancelled
+                val metadataRequestGeneration = if (resumed) {
+                    cancelDesktopIpMetadataLookup()
+                    desktopIpMetadataRequestGeneration.get()
+                } else {
+                    initialMetadataGeneration
+                }
+                connectProgress = progress
+                progressOwner.set(cancellation to progress)
+                val expectedPolicyEngineId = desktopPolicyEngineIdForAttempt(engineId)
+                progress.evidence.policyEngine(expectedPolicyEngineId)
+                val systemVpn = requiresDesktopSystemVpn(
+                    engineId,
+                    expectedPolicyEngineId,
+                    System.getProperty("os.name").startsWith("Linux", ignoreCase = true),
+                    byeDpiCapabilities.availableForFullTunnel,
+                    windowsStandaloneWarp = engineId == DesktopEngineOption.WARP.name &&
+                        System.getProperty("os.name").startsWith("Windows", ignoreCase = true) &&
+                        isWindowsStandaloneWarpConfig(routingEditor.config),
+                )
                 var registrationRequired = false
                 var routesBeforeRegistration: Set<DesktopVpnRouteOwner>? = null
                 val warpProfileForAttempt = if (engineId == DesktopEngineOption.WARP.name) {
@@ -191,18 +255,22 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                                 "Регистрация WARP уже выполняется.",
                             )
                         }
-                        if (consentHandover) {
-                            registrationRequired = true
+                        if (systemVpn) {
+                            progress.advance(DesktopConnectPhase.ROUTES)
                             routesBeforeRegistration = withTimeoutOrNull(3_000) {
                                 runInterruptible(Dispatchers.IO) { takeoverRouteSnapshot() }
                             }
+                            initialRoute.set(routesBeforeRegistration)
+                            if (cancellation.isCancelled) return@connect DesktopEngineStartOutcome.Cancelled
+                            registrationRequired = consentHandover || selection.allowVerifiedKaring
                         }
                         if (confirmedOriginalRoute != null &&
                             desktopConfirmedHandoverRoute(confirmedOriginalRoute, routesBeforeRegistration) == null
                         ) {
-                            return@connect DesktopEngineStartOutcome.Failed(true, HANDOVER_ROUTE_CHANGED)
+                            return@connect handoverRouteChanged(autoPriority)
                         }
                         if (cancellation.isCancelled) return@connect DesktopEngineStartOutcome.Cancelled
+                        if (systemVpn) progress.advance(DesktopConnectPhase.PREPARING)
                         withContext(Dispatchers.Main) {
                             beginWarpRegistration()
                         }
@@ -264,20 +332,14 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                     null
                 }
                 if (cancellation.isCancelled) return@connect DesktopEngineStartOutcome.Cancelled
-                val expectedPolicyEngineId = desktopPolicyEngineIdForAttempt(engineId)
-                val systemVpn = requiresDesktopSystemVpn(
-                    engineId,
-                    expectedPolicyEngineId,
-                    System.getProperty("os.name").startsWith("Linux", ignoreCase = true),
-                    byeDpiCapabilities.availableForFullTunnel,
-                )
-                var handoverSucceeded = false
                 var handoverCleanupComplete = false
+                var karingReleased = false
                 var takeoverRoutes: Set<DesktopVpnRouteOwner> = emptySet()
                 try {
                     var observed: Set<DesktopVpnRouteOwner>? = null
                     // Capture before handover so a VPN arriving during handover cannot become baseline.
                     if (systemVpn) {
+                        progress.advance(DesktopConnectPhase.ROUTES)
                         observed = withTimeoutOrNull(3_000) {
                             runInterruptible(Dispatchers.IO) { takeoverRouteSnapshot() }
                         }
@@ -290,7 +352,7 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                     if (confirmedOriginalRoute != null &&
                         (routeUnavailable || routeChangedDuringRegistration)
                     ) {
-                        return@connect DesktopEngineStartOutcome.Failed(true, HANDOVER_ROUTE_CHANGED)
+                        return@connect handoverRouteChanged(autoPriority)
                     }
                     val effectiveConsent = desktopConsentAfterRegistration(
                         consentHandover, registrationRequired, routesBeforeRegistration, observed,
@@ -300,44 +362,77 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                                 confirmedRoute?.interfaceIndex != null ||
                                 (observed?.size == 1 && observed.single().interfaceIndex != null)
                             )
-                    // The helper accepts a single-use grant, without an interface selector.
+                    // Linux helper consent is bound to the observed interface identity and manager.
                     // Never pass it an ambiguous owner or reuse a grant consumed by Karing.
-                    var helperConsent = effectiveConsent && (!systemVpn || observed?.size == 1)
-                    if (effectiveConsent) {
+                    val linuxHandoverIdentity = confirmedRoute?.takeIf {
+                        it.handoverManager in setOf(
+                            "network-manager", "systemd-openvpn", "systemd-wg-quick", "systemd-awg-quick",
+                        ) &&
+                            observed?.size == 1
+                    }
+                    val identityCapablePath = desktopIdentityBoundHandoverSupported(engineId)
+                    val linuxRouteHandover = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
+                    val karingConsent = desktopConsentAfterRegistration(
+                        consentHandover || selection.allowVerifiedKaring,
+                        registrationRequired, routesBeforeRegistration, observed,
+                    ) && (confirmedRoute == null || confirmedRoute.handoverManager == "karing")
+                    var helperConsent = effectiveConsent &&
+                        (
+                            !systemVpn ||
+                                (!linuxRouteHandover && confirmedRoute == null) ||
+                                (linuxRouteHandover && linuxHandoverIdentity != null && identityCapablePath)
+                            )
+                    if (effectiveConsent || karingConsent) {
                         karingStartupSetupFailure(engineId)?.let {
                             return@connect DesktopEngineStartOutcome.Failed(true, it)
                         }
                     }
-                    var cancelledWithoutStart = false
                     val started = startWithKaringHandover(
-                        effectiveConsent,
+                        karingConsent,
                         systemVpn = systemVpn,
                         engineId = engineId,
                         handover = karingHandover,
-                        expectedRoute = confirmedRoute
-                            ?: observed?.singleOrNull().takeIf { registrationRequired && effectiveConsent },
+                        expectedRoute = confirmedRoute?.takeIf { karingConsent }?.copy(handoverManager = null)
+                            ?: observed?.singleOrNull().takeIf { registrationRequired && karingConsent },
                         onHandoverReleased = {
+                            karingReleased = true
+                            progress.evidence.karingReleased(linuxRouteHandover)
                             helperConsent = false
                             val released = confirmedRoute ?: observed?.singleOrNull()
-                            if (released != null) takeoverRoutes = takeoverRoutes - released
+                            if (released != null) {
+                                takeoverRoutes = takeoverRoutes - released.copy(handoverManager = null)
+                            }
                         },
                         isCancelled = { cancellation.isCancelled },
-                        retryCancelledWithoutStart = { cancelledWithoutStart },
                         validateBeforeHandover = {
-                            karingStartupSetupFailure(engineId)
-                                ?: expectedPolicyEngineId?.let { karingPolicySetupFailure(it) }
+                            when {
+                                operaGuard != null && operaAttemptChanged(operaGuard) -> OPERA_ATTEMPT_CHANGED
+                                engineId == DesktopEngineOption.GFVPN.name && gfVpnAttemptInputsChanged(cancellation) ->
+                                    "Настройки gfVPN изменились. Повторите подключение."
+                                else -> karingStartupSetupFailure(engineId)
+                                    ?: expectedPolicyEngineId?.let { karingPolicySetupFailure(it) }
+                            }
                         },
-                        onRestoreFailed = {
-                            recordDesktopEvent(
-                                DesktopLogStore.Level.WARN, "Karing", "Не удалось восстановить подключение Karing.",
-                            )
+                        prepareBeforeHandover = if (engineId == DesktopEngineOption.GFVPN.name &&
+                            autoPriority == null
+                        ) {
+                            { prepareGfVpnHandoverRefresh(cancellation) }
+                        } else {
+                            null
                         },
+                        onRestoreResult = progress.evidence::karingRestore,
                     ) {
                         val start = if (cancellation.isCancelled) {
-                            cancelledWithoutStart = true
+                            cancellation.confirmCancelledStartupCleanup()
                             null
+                        } else if (operaGuard != null && operaAttemptChanged(operaGuard)) {
+                            failedBeforeStart(OPERA_ATTEMPT_CHANGED)
                         } else {
-                            startIdleDesktopEngineAttempt(engineId, helperConsent, currentWarpProfile, cancellation)
+                            progress.advance(DesktopConnectPhase.STARTING)
+                            startIdleDesktopEngineAttempt(
+                                engineId, helperConsent, currentWarpProfile, cancellation, linuxHandoverIdentity,
+                                operaInputs = operaGuard?.inputs,
+                            )
                         }
                         if (start != null && cancellation.isCancelled) cancelDesktopEngineOwner(engineId)
                         start?.await() ?: DesktopEngineStartOutcome.Cancelled
@@ -358,33 +453,70 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                             DesktopEngineStartOutcome.Failed(false, "Не удалось очистить отменённое подключение.")
                         }
                     }
+                    progress.advance(DesktopConnectPhase.VERIFYING)
                     if (systemVpn) {
                         takeoverRoutes = desktopTakeoverBaselineAfterStart(takeoverRoutes, helperConsent)
                         val session = if (expectedPolicyEngineId != null) policyRuntime.currentPolicySession else null
                         val owner = session?.let { "policy:${it.engineId}" }
                             ?: "byedpi".takeIf { engineId == DesktopEngineOption.BYEDPI.name }
+                            ?: "warp".takeIf {
+                                engineId == DesktopEngineOption.WARP.name && expectedPolicyEngineId == null
+                            }
                         if (owner != null) {
-                            takeoverBaseline.value = DesktopTakeoverBaseline(owner, session, takeoverRoutes)
+                            val warpGeneration = if (owner == "warp") {
+                                warpConnection.activeNetworkGuardGeneration()
+                            } else {
+                                null
+                            }
+                            takeoverBaseline.value = DesktopTakeoverBaseline(
+                                owner, session, takeoverRoutes, warpGeneration,
+                            )
                         }
                     }
 
                     var ownedCleanupComplete = false
+                    val verificationSession = policyRuntime.currentPolicySession
+                    var verificationResult: LinuxPolicyProbeResult? = null
                     val finalized = finalizeDesktopPolicyStart(
                         runtime = policyRuntime,
                         expectedPolicyEngineId = expectedPolicyEngineId,
                         probe = policyProbe,
-                        retryEndpointFailures = retryEndpointFailures,
+                        // A manual handover must not strand the user after Karing was confirmed gone.
+                        retryEndpointFailures = autoPriority != null || (linuxRouteHandover && karingReleased),
+                        onProbeResult = {
+                            verificationResult = it
+                            recordLinuxProbeReason(it)
+                        },
                         advance = { session, result ->
-                            DesktopEngineSessionVerifier.markVerified(
-                                attemptedEngineId = engineId,
-                                activePolicyEngineId = policyRuntime.snapshot().engineId,
-                                expectedPolicyEngineId = expectedPolicyEngineId,
-                                markPolicyRuntime = { policyRuntime.markVerified(session, result) },
-                                markWarp = warpConnection::markVerified,
-                                markFptn = fptnConnection::markVerified,
-                                markByeDpi = byeDpiRuntime::markVerified,
-                                markUrNetwork = urNetworkConnection::markVerified,
-                            )
+                            if (engineId == DesktopEngineOption.WARP.name && expectedPolicyEngineId == null) {
+                                val snapshot = warpConnection.snapshot()
+                                snapshot.sessionPresent &&
+                                    !snapshot.operationPending &&
+                                    snapshot.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED
+                            } else {
+                                DesktopEngineSessionVerifier.markVerified(
+                                    attemptedEngineId = engineId,
+                                    activePolicyEngineId = policyRuntime.snapshot().engineId,
+                                    expectedPolicyEngineId = expectedPolicyEngineId,
+                                    markPolicyRuntime = {
+                                        policyRuntime.markVerified(
+                                            session,
+                                            linuxPolicyActivationResult(
+                                                linuxRouteHandover, expectedPolicyEngineId, result,
+                                            ),
+                                        )
+                                    },
+                                    markWarp = warpConnection::markVerified,
+                                    markFptn = fptnConnection::markVerified,
+                                    markByeDpi = {
+                                        desktopAcceptByeDpiSession(
+                                            linuxRouteHandover, expectedPolicyEngineId, byeDpiRuntime.selectedEngineId,
+                                            byeDpiRuntime.state, byeDpiRuntime::markVerified,
+                                        )
+                                    },
+                                    markUrNetwork = urNetworkConnection::markVerified,
+                                )
+                            }
                         },
                         disconnect = { session ->
                             disconnectDesktopStartupOwner(
@@ -398,18 +530,33 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                             )
                         },
                         onActive = active@{ result ->
-                            if (result != null || expectedPolicyEngineId == null) {
+                            val effectiveResult = if (
+                                engineId == DesktopEngineOption.WARP.name &&
+                                expectedPolicyEngineId == null &&
+                                System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+                            ) {
+                                verifyStandaloneWindowsWarp(cancellation, metadataRequestGeneration) ?: result
+                            } else {
+                                result
+                            }
+                            if (effectiveResult != null || expectedPolicyEngineId == null) {
                                 recordDesktopEvent(
-                                    if (result is LinuxPolicyProbeResult.Unavailable) {
+                                    if (effectiveResult is LinuxPolicyProbeResult.Unavailable) {
                                         DesktopLogStore.Level.WARN
                                     } else {
                                         DesktopLogStore.Level.INFO
                                     },
                                     engineId,
-                                    when (result) {
+                                    when (effectiveResult) {
                                         is LinuxPolicyProbeResult.Verified -> "Доступ в интернет проверен."
-                                        is LinuxPolicyProbeResult.Unavailable -> result.message
-                                        else -> "Локальный режим ByeDPI без внешнего VPN."
+                                        is LinuxPolicyProbeResult.Unavailable -> effectiveResult.message
+                                        else -> if (engineId == DesktopEngineOption.WARP.name) {
+                                            "WARP подключён; доступ в интернет пока не проверен."
+                                        } else if (engineId == DesktopEngineOption.BYEDPI.name && systemVpn) {
+                                            "ByeDPI подключён; доступ в интернет пока не проверен."
+                                        } else {
+                                            "Локальный режим ByeDPI без внешнего VPN."
+                                        }
                                     },
                                 )
                                 return@active
@@ -459,6 +606,11 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                         },
                     )
                     handoverCleanupComplete = desktopHandoverCleanupComplete(finalized, ownedCleanupComplete)
+                    if (finalized !is DesktopEngineStartOutcome.Started) {
+                        progress.evidence.internetResult(
+                            linuxRouteHandover, expectedPolicyEngineId, false, verificationResult,
+                        )
+                    }
                     if (finalized == DesktopEngineStartOutcome.Cancelled) return@connect finalized
                     if (finalized is DesktopEngineStartOutcome.Failed && finalized.errorCode == "EGRESS_UNREACHABLE") {
                         recordDesktopEvent(DesktopLogStore.Level.WARN, engineId, finalized.message)
@@ -490,26 +642,41 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
                             DesktopEngineStartOutcome.Failed(false, "Не удалось очистить отменённое подключение.")
                         }
                     }
-                    handoverSucceeded = true
+                    progress.evidence.internetResult(
+                        linux = linuxRouteHandover,
+                        expectedPolicyEngineId = expectedPolicyEngineId,
+                        ownsVerifiedEvidence = policyRuntime.ownsVerifiedEvidence(
+                            verificationSession, expectedPolicyEngineId, verificationResult,
+                        ),
+                        result = verificationResult,
+                    )
                     finalized
                 } finally {
-                    finishDesktopKaringHandover(handoverSucceeded, handoverCleanupComplete)
+                    progress.evidence.karingRestore(finishKaringHandover(karingHandover))
                 }
             }
+            outcome
         }
     }.whenComplete { _, _ ->
+        progressOwner.get()?.takeIf { it.first === cancellation && it.second === progress }?.let {
+            progressOwner.compareAndSet(it, null)
+        }
+        if (connectProgress === progress) connectProgress = null
         // Cancellation can happen before the coroutine starts. Release ownership on future completion.
         if (warpCancellation != null) warpFirstConnectCancellation.compareAndSet(warpCancellation, null)
+        if (gfVpnStartOwner === cancellation) {
+            gfVpnStartOwner = null
+            gfVpnPreHandoverRefresh = null
+            gfVpnStartInputs = null
+            gfVpnStartCancelling = false
+        }
+        synchronized(operaAttemptLock) { operaAttemptInputsByOwner.remove(cancellation) }
         engineSwitch.releaseCancellation(cancellation)
     }.whenComplete { result, _ ->
         val failedOutcome = result as? DesktopEngineStartOutcome.Failed
         if (failedOutcome != null) {
-            desktopObservedHandoverPrompt(engineId, failedOutcome, initialRoute.get())?.let {
-                val helperAlreadyHadSingleOwnerConsent = consentHandover && initialRoute.get()?.size == 1
-                queueDesktopHandoverPrompt(
-                    cancellation,
-                    if (helperAlreadyHadSingleOwnerConsent) it.copy(observedRoute = null) else it,
-                )
+            desktopObservedHandoverPrompt(engineId, failedOutcome, initialRoute.get(), autoPriority)?.let {
+                queueDesktopHandoverPrompt(cancellation, it, selection.operaGuard ?: operaGuard)
             }
         }
     }
@@ -518,9 +685,12 @@ private val DesktopAppState.startRegisteredDesktopAttempt: RegisteredDesktopAtte
 internal fun DesktopAppState.queueDesktopHandoverPrompt(
     owner: DesktopEngineSwitch.Cancellation,
     prompt: DesktopRouteConflictPrompt,
+    operaGuard: OperaAttemptGuard? = null,
 ) {
     SwingUtilities.invokeLater {
         engineSwitch.ifLatestAttempt(owner) {
+            handoverRetryGuard = prompt to engineSwitch.retryGuard(owner, switchSessions)
+            handoverOperaGuard = operaGuard?.let { prompt to it }
             handoverPrompt = prompt
             handoverRetryError = null
             handoverRetryInProgress = false
@@ -530,22 +700,83 @@ internal fun DesktopAppState.queueDesktopHandoverPrompt(
 
 internal fun DesktopAppState.retryDesktopHandover(
     prompt: DesktopRouteConflictPrompt,
+    control: DesktopHandoverRetryControl? = null,
 ): CompletableFuture<DesktopEngineStartOutcome> =
     prompt.observedRoute?.takeIf { prompt.canAutomaticallyHandover }
-        ?.let { startRegisteredDesktopAttempt(prompt.engineId, true, it, false) { } }
+        ?.let { retryDesktopSelection(prompt, it.copy(handoverManager = prompt.handoverManager.wireValue), control) }
         ?: CompletableFuture.completedFuture(DesktopEngineStartOutcome.Failed(true, HANDOVER_ROUTE_CHANGED))
 
 /** The user has disabled the conflicting VPN themselves; never request helper handover consent. */
 internal fun DesktopAppState.retryDesktopManualHandover(
     prompt: DesktopRouteConflictPrompt,
+    control: DesktopHandoverRetryControl? = null,
 ): CompletableFuture<DesktopEngineStartOutcome> =
-    startRegisteredDesktopAttempt(prompt.engineId, false, null, false) { }
+    retryDesktopSelection(prompt, null, control)
 
-internal val DesktopAppState.startDesktopEngine: (String) -> CompletableFuture<DesktopEngineStartOutcome> get() = {
-    startDesktopEngineAttempt(it, true)
+private fun DesktopAppState.retryDesktopSelection(
+    prompt: DesktopRouteConflictPrompt,
+    confirmedRoute: DesktopVpnRouteOwner?,
+    control: DesktopHandoverRetryControl?,
+): CompletableFuture<DesktopEngineStartOutcome> {
+    val guard = handoverRetryGuard?.takeIf { it.first == prompt }?.second
+    val operaGuard = handoverOperaGuard?.takeIf { it.first === prompt }?.second
+    if (operaGuard != null && operaUsedByAttempt(prompt.engineId) && operaAttemptChanged(operaGuard)) {
+        return failedBeforeStart(OPERA_ATTEMPT_CHANGED)
+    }
+    val priority = prompt.remainingAutoPriority
+    val mismatchedEngine = priority != null && priority.firstOrNull() != prompt.engineId
+    if (autoConnectPending || desktopBackupRestoring || mismatchedEngine) {
+        return CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
+    }
+    if (priority == null) {
+        val owner = AtomicReference<DesktopEngineSwitch.Cancellation?>()
+        control?.let { retryControl ->
+            retryControl.bind {
+                owner.get()?.let { token ->
+                    cancelHandoverOwnedAttempt(token, prompt, retryControl)
+                } == true
+            }
+        }
+        return startRegisteredDesktopAttempt(
+            prompt.engineId, confirmedRoute != null, confirmedRoute,
+            DesktopSelection(resumed = true, retryGuard = guard, operaGuard = operaGuard),
+        ) { owner.set(it) }
+    }
+    homeFailureCleanupComplete = false
+    return startDesktopSelection(priority, null, prompt, confirmedRoute, guard, operaGuard, control) { attempt ->
+        control?.bind { autoConnectCoordinator.cancel(attempt) }
+    }.thenApply { result ->
+        when (result) {
+            is DesktopAutoConnectCoordinator.Result.Connected -> DesktopEngineStartOutcome.Started
+            is DesktopAutoConnectCoordinator.Result.Exhausted ->
+                DesktopEngineStartOutcome.Failed(result.cleanupComplete, result.lastFailure)
+            is DesktopAutoConnectCoordinator.Result.Blocked -> DesktopEngineStartOutcome.Failed(false, result.message)
+            DesktopAutoConnectCoordinator.Result.Cancelled -> DesktopEngineStartOutcome.Cancelled
+            DesktopAutoConnectCoordinator.Result.AlreadyRunning -> DesktopEngineStartOutcome.Rejected
+        }
+    }
 }
 
-private tailrec fun isStartCancellation(failure: Throwable?): Boolean = when (failure) {
+internal fun DesktopAppState.cancelHandoverOwnedAttempt(
+    owner: DesktopEngineSwitch.Cancellation,
+    prompt: DesktopRouteConflictPrompt,
+    control: DesktopHandoverRetryControl,
+): Boolean {
+    if (handoverPrompt !== prompt || handoverActiveControl !== control) return false
+    val progress = progressOwner.get()?.takeIf { it.first === owner && connectProgress === it.second }?.second
+    val cancelled = engineSwitch.cancelAttempt(owner) {
+        cancelKaringHandover(owner.engineId)
+        cancelDesktopEngineOwner(owner.engineId)
+    }
+    if (cancelled) progress?.requestCancellation()
+    return cancelled
+}
+
+internal val DesktopAppState.startDesktopEngine: (String) -> CompletableFuture<DesktopEngineStartOutcome> get() = {
+    startDesktopEngineAttempt(it, false)
+}
+
+internal tailrec fun isStartCancellation(failure: Throwable?): Boolean = when (failure) {
     is CompletionException, is ExecutionException -> isStartCancellation(failure.cause)
     else -> failure is CancellationException
 }
@@ -558,17 +789,30 @@ internal fun engineStartError(
     rejected: String = fallback,
     cancelled: String? = null,
 ): String? {
-    if (failure != null) return if (isStartCancellation(failure)) cancelled else failure.message ?: exceptionFallback
-    return when (result) {
-        DesktopEngineStartOutcome.Started -> null
-        DesktopEngineStartOutcome.Cancelled -> cancelled
-        DesktopEngineStartOutcome.Rejected -> rejected
-        is DesktopEngineStartOutcome.Failed -> result.message
-        null -> fallback
+    val message = if (failure != null) {
+        if (isStartCancellation(failure)) cancelled else failure.message ?: exceptionFallback
+    } else {
+        when (result) {
+            DesktopEngineStartOutcome.Started -> null
+            DesktopEngineStartOutcome.Cancelled -> cancelled
+            DesktopEngineStartOutcome.Rejected -> rejected
+            is DesktopEngineStartOutcome.Failed -> result.message
+            null -> fallback
+        }
     }
+    return message?.let(::safeEngineStartMessage)?.ifBlank { fallback }
 }
 
-internal val DesktopAppState.connectGfVpn: () -> Unit get() = {
+private fun safeEngineStartMessage(message: String): String {
+    val withoutUrls = message.replace(Regex("(?i)\\b[a-z][a-z0-9+.-]*://[^\\s\"']+"), "<redacted-url>")
+    return DesktopLogStore.sanitizeForDisplay(withoutUrls)
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .take(300)
+}
+
+internal val DesktopAppState.connectGfVpn: () -> Unit get() = connect@{
+    if (gfVpnOperationPending || gfVpnBusy || gfVpnAutoRefreshPending) return@connect
     gfVpnError = null
     startDesktopEngine(DesktopEngineOption.GFVPN.name).whenComplete { result, failure ->
         SwingUtilities.invokeLater {
@@ -666,12 +910,6 @@ internal val DesktopAppState.connectDesktopEngine: () -> Unit get() = desktopCon
 
 internal val DesktopAppState.autoConnectDesktopEngine: () -> Unit get() = desktopConnectAction(userInitiated = false)
 
-internal class DesktopHandoverConsent(available: Boolean) {
-    private val available = AtomicBoolean(available)
-
-    fun consume(): Boolean = available.getAndSet(false)
-}
-
 private fun DesktopAppState.desktopConnectAction(
     userInitiated: Boolean,
 ): () -> Unit = connectDesktopEngine@{
@@ -680,31 +918,81 @@ private fun DesktopAppState.desktopConnectAction(
         profileError = desktopProbeBusyMessage
         return@connectDesktopEngine
     }
-    homeFailureCleanupComplete = false
     val manualEngineId = userPreferences.manualEngineId
-    val setupMessage = manualEngineId?.let(manualEngineSetupMessage)
+    val readiness = manualEngineId?.let { desktopEngineReadiness }
+    if (shouldOpenEmptyGfVpnSetupFromHome(
+            userInitiated = userInitiated,
+            manualEngineId = manualEngineId,
+            selectedTab = navigationState.selectedTabState.value,
+            runtimeSupported = readiness?.gfVpnSupported == true,
+            hasStartInput = readiness?.gfVpnConfigured == true,
+        )
+    ) {
+        profileError = null
+        navigationState.openHomeDestination(SettingsDestination.GfVpn)
+        return@connectDesktopEngine
+    }
+    homeFailureCleanupComplete = false
+    homeCancelledAttempt = false
+    val setupMessage = manualEngineId?.let { readiness?.setupMessage(it) }
     if (setupMessage != null) {
         profileError = setupMessage
         recordDesktopEvent(
             DesktopLogStore.Level.WARN,
             desktopEngineLogLabel(manualEngineId),
-            "connect_blocked reason=engine_not_configured engine=$manualEngineId; $setupMessage",
+            "connect_blocked reason=engine_not_configured engine=$manualEngineId run=$desktopConnectionRunId; " +
+                setupMessage,
         )
         return@connectDesktopEngine
     }
+    if (manualEngineId == DesktopEngineOption.WARP.name) {
+        windowsWarpRoutingFailure(manualEngineId, selectedWarpProfile)?.let { failure ->
+            profileError = failure
+            recordDesktopEvent(
+                DesktopLogStore.Level.WARN,
+                desktopEngineLogLabel(manualEngineId),
+                "connect_blocked reason=unsupported_warp_routing engine=$manualEngineId run=$desktopConnectionRunId; " +
+                    failure,
+            )
+            return@connectDesktopEngine
+        }
+    }
     if (!confirmManualEngineTerms(manualEngineId, userInitiated)) return@connectDesktopEngine
-    val priority = manualEngineId?.let(::listOf) ?: userPreferences.engineAutoPriority
-    val handoverConsent = DesktopHandoverConsent(userInitiated)
+    val priority = manualEngineId?.let(::listOf) ?: userPreferences.engineAutoPriority.toList()
+    startDesktopSelection(priority, manualEngineId, allowVerifiedKaring = userInitiated && manualEngineId != null)
+}
+
+private fun DesktopAppState.startDesktopSelection(
+    priority: List<String>,
+    manualEngineId: String?,
+    retryPrompt: DesktopRouteConflictPrompt? = null,
+    confirmedRoute: DesktopVpnRouteOwner? = null,
+    retryGuard: DesktopEngineSwitch.RetryGuard? = null,
+    retryOperaGuard: OperaAttemptGuard? = null,
+    retryControl: DesktopHandoverRetryControl? = null,
+    allowVerifiedKaring: Boolean = false,
+    onCoordinatorAttempt: (CompletableFuture<DesktopAutoConnectCoordinator.Result>) -> Unit = {},
+): CompletableFuture<DesktopAutoConnectCoordinator.Result> {
+    val operaGuard = retryOperaGuard ?: captureOperaAttempt()
+    val selection = DesktopSelection(
+        priority.takeIf { manualEngineId == null }, retryPrompt != null, retryGuard, operaGuard,
+        allowVerifiedKaring,
+    )
     val owner = AtomicReference<DesktopEngineSwitch.Cancellation?>()
     autoConnectPending = true
     profileError = null
-    autoConnectCoordinator.connect(
+    val attempt = autoConnectCoordinator.connect(
         priority = priority,
         eligible = { candidate ->
             desktopEngineAvailable(candidate) &&
+                !(
+                    candidate == DesktopEngineOption.WARP.name &&
+                        System.getProperty("os.name").startsWith("Windows", ignoreCase = true) &&
+                        !isWindowsStandaloneWarpConfig(routingEditor.config)
+                    ) &&
                 (candidate != DesktopEngineOption.URNETWORK.name || userPreferences.urNetworkTermsAccepted)
         },
-        allowFallback = manualEngineId == null,
+        allowFallback = selection.autoPriority != null,
         noEligibleEngineMessage = DesktopAutoConnectCoordinator.noEligibleEngineMessage(
             priority = priority,
             manualEngineId = manualEngineId,
@@ -713,17 +1001,25 @@ private fun DesktopAppState.desktopConnectAction(
         ),
         start = { engineId ->
             owner.set(null)
-            startRegisteredDesktopAttempt(engineId, handoverConsent.consume(), null, manualEngineId == null, owner::set)
+            // The grant belongs to one attempt. Later candidates must perform their own preflight.
+            val route = confirmedRoute?.takeIf { engineId == retryPrompt?.engineId }
+            startRegisteredDesktopAttempt(engineId, route != null, route, selection, owner::set)
         },
         cancelEngine = { engineId ->
             owner.get()?.takeIf { it.engineId == engineId }?.let { token ->
-                engineSwitch.cancelAttempt(token) {
-                    cancelKaringHandover(engineId)
-                    cancelDesktopEngineOwner(engineId)
+                if (retryPrompt != null && retryControl != null) {
+                    cancelHandoverOwnedAttempt(token, retryPrompt, retryControl)
+                } else {
+                    engineSwitch.cancelAttempt(token) {
+                        cancelKaringHandover(engineId)
+                        cancelDesktopEngineOwner(engineId)
+                    }
                 }
             } == true
         },
-    ).whenComplete { result, failure ->
+    )
+    onCoordinatorAttempt(attempt)
+    return attempt.whenComplete { result, failure ->
         SwingUtilities.invokeLater {
             finishDesktopConnect(result, failure, manualEngineId, priority)
         }
@@ -737,6 +1033,13 @@ internal fun DesktopAppState.finishDesktopConnect(
     priority: List<String>,
 ) {
     autoConnectPending = false
+    val component = desktopEngineLogLabel(manualEngineId)
+    if (isStartCancellation(failure) || result == DesktopAutoConnectCoordinator.Result.Cancelled) {
+        recordDesktopEvent(DesktopLogStore.Level.INFO, component, "connect phase=SELECTION outcome=cancelled")
+    } else if (failure != null) {
+        recordDesktopFailure(component, "connect phase=SELECTION outcome=failed code=SELECTION_FAILED", failure)
+    }
+    homeCancelledAttempt = isStartCancellation(failure) || result == DesktopAutoConnectCoordinator.Result.Cancelled
     homeFailureCleanupComplete = failure == null &&
         (result as? DesktopAutoConnectCoordinator.Result.Exhausted)?.cleanupComplete == true
     if (resumeQueuedHomeSwitch(result, failure)) return
@@ -811,6 +1114,15 @@ internal fun autoConnectFeedback(
     else -> "Не удалось подключиться."
 }
 
+internal fun DesktopAppState.cancelGfVpnStart(owner: DesktopEngineSwitch.Cancellation) {
+    Thread({
+        engineSwitch.cancelAttempt(owner) {
+            cancelKaringHandover(DesktopEngineOption.GFVPN.name)
+            cancelDesktopEngineOwner(DesktopEngineOption.GFVPN.name)
+        }
+    }, "ozero-gfvpn-cancel").apply { isDaemon = true }.start()
+}
+
 internal fun DesktopAppState.cancelEngineStart(engineId: String): Boolean {
     val attemptCancelled = engineSwitch.cancelAttempt(engineId)
     if (attemptCancelled == false) return false
@@ -830,14 +1142,8 @@ private fun DesktopAppState.cancelDesktopEngineOwner(engineId: String): Boolean 
             cancelDesktopStarts(policyRuntime::cancelConnect, urNetworkConnection::cancelConnect)
         DesktopEngineOption.SINGBOX.name ->
             cancelDesktopStarts(policyRuntime::cancelConnect, connection::cancelConnect)
-        DesktopEngineOption.TGWSS.name -> cancelDesktopTelegramStart(telegramWssRuntime, policyRuntime::cancelConnect)
         else -> policyRuntime.cancelConnect()
     }
-
-internal fun cancelDesktopTelegramStart(runtime: TelegramWssRuntime, cancelPolicy: () -> Boolean): Boolean {
-    val cancelled = runtime.cancelStart()
-    return cancelPolicy() || cancelled
-}
 
 // A prepared egress and its policy can both still be starting. Always signal both owners.
 internal fun cancelDesktopStarts(vararg cancel: () -> Boolean): Boolean {

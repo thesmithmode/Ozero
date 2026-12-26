@@ -86,6 +86,8 @@ data class BackupSettings(
     val operaAutoEnabled: Boolean? = null,
     val gfVpnOptions: String? = null,
     val routingConfigJson: String? = null,
+    /** Only explicit confirmation on this installation can lift a retired-engine startup block. */
+    val engineConfirmationRequired: Boolean? = null,
 )
 
 data class BackupUrnetwork(

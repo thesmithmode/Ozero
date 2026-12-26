@@ -52,13 +52,14 @@ for source in "$helper_source" "$helper_assembler" "$hev_source" "$hev_sha256_so
 done
 python3 "$helper_assembler" --check || fail "generated Linux helper is stale"
 # Routing rule-sets (.srs) are packaged into /usr/lib/ozero/rulesets; fetch them once if not staged.
-if [[ ! -f "$rulesets_source/manifest.json" ]]; then
+if [[ ! -f "$rulesets_source/manifest.json" || ! -f "$rulesets_source/regions-manifest.json" ]]; then
   python3 "$rulesets_fetcher" --list "$rulesets_list" --output "$rulesets_source" || fail "could not fetch bundled rule-sets"
 fi
 python3 - "$rulesets_list" "$rulesets_source" <<'PY' || fail "bundled rule-sets do not match desktop/rulesets/bundled.txt"
 import hashlib
 import json
 import pathlib
+import re
 import sys
 
 listing = [line.split()[0] for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
@@ -74,6 +75,18 @@ for name in listing:
     data = path.read_bytes()
     if not data.startswith(b"SRS") or len(data) != manifest[name]["size"] or hashlib.sha256(data).hexdigest() != manifest[name]["sha256"]:
         raise SystemExit("rule-set does not match its manifest: " + name)
+regions = json.loads((source / "regions-manifest.json").read_text(encoding="utf-8"))
+expected_regions = {name for name in regions if re.fullmatch(r"region-geoip-[a-z]{2}\.srs", name)}
+expected_geosites = {"region-geosite-cn.srs", "region-geosite-ir.srs"}
+if len(expected_regions) != 250 or expected_regions | expected_geosites != set(regions):
+    raise SystemExit("regional rule-set manifest does not list the expected GeoIP and GeoSite files")
+for name, metadata in regions.items():
+    path = source / name
+    if path.is_symlink() or not path.is_file():
+        raise SystemExit("regional rule-set is missing or a symlink: " + name)
+    data = path.read_bytes()
+    if not data.startswith(b"SRS") or len(data) != metadata.get("size") or hashlib.sha256(data).hexdigest() != metadata.get("sha256"):
+        raise SystemExit("regional rule-set does not match its manifest: " + name)
 PY
 [[ "$(<"$hev_sha256_source")" =~ ^[a-f0-9]{64}$ ]] || fail "HEV runtime checksum manifest is invalid"
 for tool in basename cc chmod cmp cp dpkg-deb find install mkdir mktemp mv pkg-config python3 rm touch; do
@@ -132,7 +145,28 @@ done
 package_icon="$package_root/opt/ozero/lib/Ozero.png"
 [[ -f "$package_icon" && ! -L "$package_icon" ]] || fail "application icon is missing"
 cmp -s "$icon_source" "$package_icon" || fail "jpackage did not use the Ozero launcher icon"
-grep -Fxq 'Icon=/opt/ozero/lib/Ozero.png' "$entry" || fail "desktop entry does not use the Ozero launcher icon"
+grep -Fxq 'Icon=ozero-Ozero' "$entry" || fail "desktop entry does not use the Ozero launcher icon"
+# Match the installed desktop ID. Keep the original PNG and use a smaller
+# viewport on the same embedded artwork for small panels and pinned launchers.
+theme="$package_root/usr/share/icons/hicolor"
+for directory in "$package_root/usr/share/icons" "$theme" "$theme/192x192" "$theme/192x192/apps" \
+  "$theme/scalable" "$theme/scalable/apps"; do
+  [[ ! -L "$directory" && ( ! -e "$directory" || -d "$directory" ) ]] || fail "unsafe icon theme directory"
+  install -d -m 0755 "$directory"
+done
+theme_png="$theme/192x192/apps/ozero-Ozero.png"
+theme_svg="$theme/scalable/apps/ozero-Ozero.svg"
+for target in "$theme_png" "$theme_svg"; do
+  [[ ! -e "$target" && ! -L "$target" ]] || fail "unexpected existing theme icon"
+done
+install -m 0644 "$package_icon" "$theme_png"
+{
+  printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="152" height="152" viewBox="20 23 152 152">'
+  printf '%s' '<image width="192" height="192" xlink:href="data:image/png;base64,'
+  base64 -w 0 "$package_icon"
+  printf '%s\n' '"/></svg>'
+} > "$theme_svg"
+chmod 0644 "$theme_svg"
 control_file="$package_root/DEBIAN/control"
 [[ -d "$package_root/DEBIAN" && ! -L "$package_root/DEBIAN" ]] || fail "extracted Debian control directory is missing or is a symlink"
 [[ -f "$control_file" && ! -L "$control_file" ]] || fail "extracted Debian control file is missing"
@@ -211,6 +245,7 @@ baseline = (
     "fonts-wqy-microhei | fonts-noto-cjk", "fonts-lohit-deva | fonts-noto-core",
     "libgl1", "libpng16-16t64 | libpng16-16", "libx11-6", "libxext6", "libxi6",
     "libxrender1", "libxtst6", "libgtk-3-0t64 | libgtk-3-0", "xdg-utils", "zlib1g",
+    "hicolor-icon-theme", "librsvg2-common",
 )
 def base_name(expression):
     return re.split(r"[\s(:\[<]", expression.strip(), maxsplit=1)[0]
@@ -356,6 +391,12 @@ hooks = {
         '    exit 1\n'
         '  fi\n'
         'fi\n'
+        'if [ "${1:-}" = "remove" ]; then\n'
+        '  if ! /usr/bin/env -i PATH=/usr/bin:/bin /usr/libexec/ozero/ozero-net-helper revoke-authorizations; then\n'
+        '    printf "%s\\n" "Ozero could not revoke VPN authorizations; package removal was cancelled." >&2\n'
+        '    exit 1\n'
+        '  fi\n'
+        'fi\n'
     ),
     "postrm": (
         'case "${1:-}" in\n'
@@ -463,6 +504,11 @@ while read -r ruleset_name _; do
   install -m 0644 "$rulesets_source/$ruleset_name" "$package_root/usr/lib/ozero/rulesets/$ruleset_name"
 done < "$rulesets_list"
 install -m 0644 "$rulesets_source/manifest.json" "$package_root/usr/lib/ozero/rulesets/manifest.json"
+install -m 0644 "$rulesets_source/regions-manifest.json" "$package_root/usr/lib/ozero/rulesets/regions-manifest.json"
+for region_ruleset in "$rulesets_source"/region-geoip-??.srs "$rulesets_source"/region-geosite-*.srs; do
+  [[ -f "$region_ruleset" && ! -L "$region_ruleset" ]] || fail "regional rule-set is not a regular file: $region_ruleset"
+  install -m 0644 "$region_ruleset" "$package_root/usr/lib/ozero/rulesets/$(basename -- "$region_ruleset")"
+done
 update_control_after_staging
 find "$package_root" -exec touch -h -d "@$SOURCE_DATE_EPOCH" -- {} +
 
@@ -471,8 +517,9 @@ dpkg-deb --build --root-owner-group "${compression_options[@]}" "$package_root" 
 [[ -s "$candidate" ]] || fail "dpkg-deb did not produce a non-empty package"
 
 dpkg-deb --contents "$candidate" > "$scratch/contents.txt"
-python3 - "$scratch/contents.txt" <<'PY'
+python3 - "$scratch/contents.txt" "$rulesets_source/regions-manifest.json" <<'PY'
 from pathlib import Path
+import json
 import sys
 
 listing = Path(sys.argv[1]).read_text(encoding="utf-8", errors="strict").splitlines()
@@ -484,6 +531,8 @@ expected = {
     "./usr/libexec/ozero/ozero-auth-agent": ("-rwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/ozero-tray.py": ("-rw-r--r--", "root/root"),
     "./opt/ozero/lib/Ozero.png": ("-rw-r--r--", "root/root"),
+    "./usr/share/icons/hicolor/192x192/apps/ozero-Ozero.png": ("-rw-r--r--", "root/root"),
+    "./usr/share/icons/hicolor/scalable/apps/ozero-Ozero.svg": ("-rw-r--r--", "root/root"),
     "./usr/libexec/ozero/hev-socks5-tunnel": ("-rwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/hev-runtime.sha256": ("-rw-r--r--", "root/root"),
     "./usr/libexec/ozero/amneziawg-go": ("-rwxr-xr-x", "root/root"),
@@ -514,9 +563,15 @@ expected = {
     "./usr/share/polkit-1/actions/org.ozero.vpn.policy": ("-rw-r--r--", "root/root"),
     "./usr/lib/ozero/rulesets": ("drwxr-xr-x", "root/root"),
     "./usr/lib/ozero/rulesets/manifest.json": ("-rw-r--r--", "root/root"),
+    "./usr/lib/ozero/rulesets/regions-manifest.json": ("-rw-r--r--", "root/root"),
     "./usr/lib/ozero/rulesets/geosite-ru-blocked.srs": ("-rw-r--r--", "root/root"),
     "./usr/lib/ozero/rulesets/geoip-ru-blocked.srs": ("-rw-r--r--", "root/root"),
 }
+regions = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
+if len(regions) != 252:
+    raise SystemExit("unexpected regional rule-set count in package manifest")
+for name in regions:
+    expected[f"./usr/lib/ozero/rulesets/{name}"] = ("-rw-r--r--", "root/root")
 found = {path: [] for path in expected}
 for line in listing:
     fields = line.split()

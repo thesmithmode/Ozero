@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -47,7 +49,9 @@ private fun DesktopAppState.cancelHomeConnect(access: DesktopHomeAccess) {
         connectionSnapshot.operationPending -> connection.cancelConnect()
         else -> false
     }
-    if (!cancelled) {
+    if (cancelled) {
+        connectProgress?.requestCancellation()
+    } else {
         profileError =
             "Подключение уже завершилось; проверьте состояние соединения."
         recordDesktopEvent(DesktopLogStore.Level.WARN, "Connection", checkNotNull(profileError))
@@ -301,23 +305,65 @@ private fun DesktopHomeOtherSession.visibleOnHome(
     }
 }
 
+private fun DesktopAppState.homeRetryCleanupComplete(): Boolean {
+    if (urNetworkSnapshot.state != UrnetworkDesktopConnection.State.FAILED) return homeFailureCleanupComplete
+    // A failed URnetwork startup can release its last target after the attempt result has been
+    // published. The next selection may proceed only after both the target and policy are free.
+    val policy = proxyConnectionSnapshot
+    val policyReleased = policy.state == DesktopVpnController.State.STOPPED &&
+        !policy.operationPending &&
+        policy.engineId == null &&
+        policy.reservedEngineIds.isEmpty()
+    val noPendingOperation = homeRetryHasNoPendingOperation(policy.disconnecting)
+    val othersStopped = homeRetryOtherSessionsStopped()
+    val cancelledAndIdle = homeCancelledAttempt && noPendingOperation && othersStopped
+    if (cancelledAndIdle && cancelledUrnetworkOwnersStopped()) return true
+    if (!policyReleased || !noPendingOperation || !othersStopped) return false
+    return (homeFailureCleanupComplete || homeDismissedFailure) &&
+        !urNetworkSnapshot.cleanupPending &&
+        !urNetworkConnection.snapshot().cleanupPending
+}
+
+private fun DesktopAppState.homeRetryHasNoPendingOperation(policyDisconnecting: Boolean): Boolean =
+    !connectionSnapshot.operationPending &&
+        !fptnSnapshot.operationPending &&
+        !byeDpiOperationPending &&
+        !policyDisconnecting
+
+private fun DesktopAppState.homeRetryOtherSessionsStopped(): Boolean =
+    connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+        fptnSnapshot.state == DesktopVpnController.State.STOPPED &&
+        byeDpiState == DesktopVpnController.State.STOPPED &&
+        !warpSessionBusy
+
+private fun DesktopAppState.cancelledUrnetworkOwnersStopped(): Boolean {
+    val policy = policyRuntime.snapshot()
+    val urnetwork = urNetworkConnection.snapshot()
+    val policyIdle = !policy.operationPending && !policy.disconnecting
+    val policyReleased = policy.engineId == null && policy.reservedEngineIds.isEmpty()
+    val policyStopped = policy.state == DesktopVpnController.State.STOPPED && policyIdle && policyReleased
+    val urnetworkStopped = urnetwork.state == UrnetworkDesktopConnection.State.STOPPED && !urnetwork.cleanupPending
+    return policyStopped && urnetworkStopped
+}
+
 internal fun DesktopAppState.homeModel(
     access: DesktopHomeAccess,
     policyResult: LinuxPolicyProbeResult?,
 ): DesktopHomePageModel {
     // Detailed failures are recorded by the connection monitor. The home only presents state.
+    val cleanupComplete = homeRetryCleanupComplete()
     val connection = connectionSnapshot.copy(errorMessage = null)
     val warp = warpConnectionSnapshot.copy(
         errorMessage = warpConnectionSnapshot.errorMessage.takeIf {
             warpConnectionSnapshot.state == DesktopWarpConnection.State.FAILED &&
-                !(homeDismissedFailure && homeFailureCleanupComplete)
+                !(homeDismissedFailure && cleanupComplete)
         },
     )
     val rawOther = homeOtherSession()
     val selectionChangedAfterFailure = homeDismissedFailure &&
         (if (rawOther.active) rawOther.state else connection.state) == DesktopVpnController.State.FAILED &&
         !(if (rawOther.active) rawOther.operationPending else connection.operationPending)
-    val dismissedFailure = selectionChangedAfterFailure && homeFailureCleanupComplete
+    val dismissedFailure = selectionChangedAfterFailure && cleanupComplete
     val other = rawOther.visibleOnHome(dismissedFailure, warp)
     val dismissedConnection = dismissedFailure && connection.state == DesktopVpnController.State.FAILED
     val visibleConnection = if (dismissedConnection) {
@@ -374,7 +420,11 @@ internal fun DesktopAppState.homeModel(
             !awaitingWarp &&
             !desktopBackupRestoring,
         showCancelConnect = homeShowsCancel(access),
-        failureCleanupComplete = homeFailureCleanupComplete,
+        progress = connectProgress,
+        failureCleanupComplete = cleanupComplete,
+        policyGuidance = (policyResult as? LinuxPolicyProbeResult.Unavailable)?.takeIf {
+            it.kind == LinuxPolicyProbeResult.UnavailableKind.REGIONAL_RULE_AMBIGUOUS
+        }?.message,
     )
 }
 
@@ -436,9 +486,10 @@ internal fun DesktopAppState.DesktopAppContent() {
                     urNetworkSnapshot.state == UrnetworkDesktopConnection.State.FAILED
                 if (!failed) homeDismissedFailure = false
             }
-            val access = desktopHomeAccess(proxyConnectionSnapshot, byeDpiState, policyProbe != null, policyResult)
+            val takeover by takeoverBaseline.collectAsState()
+            val access = homeAccess(policyResult, takeover)
                 .let {
-                    if (homeDismissedFailure && homeFailureCleanupComplete && it == DesktopHomeAccess.Failed) {
+                    if (homeDismissedFailure && homeRetryCleanupComplete() && it == DesktopHomeAccess.Failed) {
                         DesktopHomeAccess.Standard
                     } else {
                         it
@@ -462,7 +513,7 @@ private fun DesktopAppState.DesktopHomeSessionContent(
     home: DesktopHomePageModel,
     actions: DesktopHomePageActions,
 ) {
-    DesktopSessionContent(access, checkPolicy = policyProbe != null) {
+    DesktopSessionContent(access, checkPolicy = policyProbe != null || access == DesktopHomeAccess.Unconfirmed) {
         if (selectedTab == DesktopTab.Home) {
             OzeroDesktopBackground(
                 state = desktopHomeBackdropState(
@@ -485,16 +536,21 @@ private fun DesktopAppState.DesktopHomeSessionContent(
                 )
             }
             when (selectedTab) {
-                DesktopTab.Home -> HomePage(Modifier.weight(1f), home, actions)
+                DesktopTab.Home -> HomePage(
+                    Modifier.weight(1f),
+                    home,
+                    actions,
+                    dock = { compact ->
+                        DesktopDock(
+                            selectedTab = selectedTab,
+                            compact = compact,
+                            onSelected = { navigationState.selectDockTab(it, home.controls.uiSelectedEngineId) },
+                        )
+                    },
+                )
                 DesktopTab.Servers -> AppSettingsGfVpn(Modifier.weight(1f))
                 DesktopTab.SplitTunnel -> AppSplitTunnel(Modifier.weight(1f))
                 DesktopTab.Settings -> AppSettings(Modifier.weight(1f))
-            }
-            if (selectedTab == DesktopTab.Home) {
-                DesktopDock(
-                    selectedTab = selectedTab,
-                    onSelected = { navigationState.selectDockTab(it, home.controls.uiSelectedEngineId) },
-                )
             }
         }
         HandoverPromptDialog()

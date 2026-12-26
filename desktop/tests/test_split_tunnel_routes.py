@@ -401,7 +401,8 @@ class SplitTunnelRouteTest(unittest.TestCase):
             mock.patch.object(
                 helper,
                 "query_ip_json",
-                side_effect=[[], rules, [{"dst": "default", "dev": "wg0"}],
+                side_effect=[[], rules, [{"priority": 8000, "table": 1001}],
+                             [{"dst": "default", "dev": "wg0"}],
                              [{"ifname": "wg0", "linkinfo": {"info_kind": "wireguard"}}]],
             ),
             mock.patch.object(helper, "find_tunnel_fd_owner", return_value=(1001, "wireguard-go")),
@@ -410,7 +411,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
             with self.assertRaises(helper.RouteConflictError) as raised:
                 helper.validate_route_network_state("ozero-sbox")
 
-        self.assertIn("table wg-policy", raised.exception.safe_message)
+        self.assertIn("table 1001", raised.exception.safe_message)
         self.assertIn("wg0", raised.exception.safe_message)
         self.assertIn("wireguard-go uid=1001", raised.exception.safe_message)
         run_ip.assert_not_called()
@@ -441,12 +442,16 @@ class SplitTunnelRouteTest(unittest.TestCase):
             mock.patch.object(helper, "query_ip_json", side_effect=route_queries),
             mock.patch.object(helper, "find_tunnel_fd_owner", return_value=(1000, "karing")),
             mock.patch.object(helper, "network_manager_vpn_by_address", return_value=(profile_uuid, "vpn", "karing0")),
+            mock.patch.object(helper, "handover_identity_is_current", return_value=True),
             mock.patch.object(helper.subprocess, "run", side_effect=nmcli_results) as run,
             mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None),
             mock.patch.object(helper, "run_ip") as run_ip,
         ):
             helper.validate_route_network_state(
                 "ozero-sbox", allow_managed_vpn_handover=True, on_handoff=journal,
+                expected_handover_identity={
+                    "interfaceName": "karing0", "interfaceIndex": 11, "manager": "network-manager",
+                },
             )
 
         self.assertEqual(
@@ -472,11 +477,15 @@ class SplitTunnelRouteTest(unittest.TestCase):
             ),
             mock.patch.object(helper, "active_network_manager_vpns", side_effect=[[first], [second]]),
             mock.patch.object(helper, "network_manager_vpn_by_address", return_value=first),
+            mock.patch.object(helper, "handover_identity_is_current", return_value=True),
             mock.patch.object(helper, "disconnect_network_manager_vpn") as disconnect,
         ):
             with self.assertRaises(helper.RouteConflictError):
                 helper.validate_route_network_state(
                     "ozero-sbox", allow_managed_vpn_handover=True, on_handoff=journal.append,
+                    expected_handover_identity={
+                        "interfaceName": first[2], "interfaceIndex": 12, "manager": "network-manager",
+                    },
                 )
 
         disconnect.assert_called_once_with(first[0], first[2], first[1])
@@ -554,7 +563,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
                 helper,
                 "query_ip_json",
                 side_effect=[[], karing_rules, [{"dst": "default", "dev": "karing0"}],
-                             [{"ifname": "karing0", "linkinfo": {"info_kind": "tun"}}]],
+                             [{"ifname": "karing0", "linkinfo": {"info_kind": "tun"}}], [{"ifindex": 7}]],
             ),
             mock.patch.object(helper, "find_tunnel_fd_owner", return_value=(1000, "karing")),
             mock.patch.object(helper, "network_manager_vpn_by_address", return_value=(profile_uuid, "vpn", "karing0")),
@@ -564,6 +573,9 @@ class SplitTunnelRouteTest(unittest.TestCase):
             with self.assertRaises(helper.RouteConflictError) as raised:
                 helper.validate_route_network_state(
                     "ozero-sbox", allow_managed_vpn_handover=True, on_handoff=mock.Mock(),
+                    expected_handover_identity={
+                        "interfaceName": "karing0", "interfaceIndex": 7, "manager": "network-manager",
+                    },
                 )
 
         self.assertIn("could not disconnect it safely", raised.exception.safe_message)
@@ -661,12 +673,19 @@ class SplitTunnelRouteTest(unittest.TestCase):
         self.assertIn("tailscale0", raised.exception.safe_message)
 
     def test_tailscale_cgnat_only_table_does_not_block_default_route_preflight(self):
-        rule = {"priority": 5230, "fwmark": "0x80000/0xff0000", "table": 52}
+        rules = [
+            {"priority": 5200, "not": True, "fwmark": "0x80000/0xff0000", "table": 52},
+            {"priority": 5210, "fwmark": "0x80000/0xff0000", "table": "main", "protocol": "boot"},
+            {"priority": 5230, "fwmark": "0x80000/0xff0000", "table": "default"},
+            {"priority": 5250, "fwmark": "0x80000/0xff0000", "action": "unreachable"},
+            {"priority": 5270, "table": 52},
+        ]
         def query(arguments, **_kwargs):
-            if "rule" in arguments and "-4" in arguments:
-                return [rule]
+            if "rule" in arguments:
+                return rules
             if "table" in arguments and arguments[-1] == "52":
-                return [{"dst": "100.64.0.0/10", "dev": "tailscale0"}]
+                return ([{"dst": "100.64.0.0/10", "dev": "tailscale0"}] if "-4" in arguments else
+                        [{"dst": "fd7a:115c:a1e0::/48", "dev": "tailscale0"}])
             if "link" in arguments:
                 return [{"ifname": "tailscale0", "linkinfo": {"info_kind": "tun"}}]
             return []
@@ -674,9 +693,11 @@ class SplitTunnelRouteTest(unittest.TestCase):
                 mock.patch.object(helper, "query_ip_json", side_effect=query), \
                 mock.patch.object(helper, "describe_fakeip_address_conflict", return_value=None), \
                 mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None):
+            self.assertTrue(helper.validate_route_network_state("ozero-sbox", early_capture=True))
             with self.assertRaises(helper.ResidualRoutingPolicyError):
                 helper.validate_route_network_state("ozero-sbox")
-            helper.validate_route_network_state("ozero-sbox", early_capture=True)
+            with self.assertRaises(helper.ResidualRoutingPolicyError):
+                helper.validate_route_network_state("ozero-sbox", reject_foreign_lookups=True)
 
     def test_fakeip_address_on_foreign_tunnel_is_reported_as_conflict(self):
         with (
@@ -875,6 +896,10 @@ Link 7 (vpn0)
             "bridgeRouteTables": [helper.BRIDGE_TABLE_INDEX_BASE],
         }
         plan.update(overrides)
+        if plan.get("consentHandover") is True and "handoverIdentity" not in plan:
+            plan["handoverIdentity"] = {
+                "interfaceName": "tun0", "interfaceIndex": 7, "manager": "systemd-wg-quick",
+            }
         return plan
 
     def test_bridge_route_table_is_bound_to_singbox_external_tun_and_reserved_index(self):
@@ -1236,7 +1261,10 @@ Link 7 (vpn0)
     def test_cancel_during_route_preflight_does_not_disconnect_foreign_vpn(self):
         import threading
 
-        request = helper.validate_routes_request(dict(self.bridge_route_plan(), consentHandover=True))
+        request = helper.validate_routes_request(dict(
+            self.bridge_route_plan(), consentHandover=True,
+            handoverIdentity={"interfaceName": "wg0", "interfaceIndex": 4, "manager": "systemd-wg-quick"},
+        ))
         lease_id = "12345678-1234-4234-8234-123456789abc"
         tunnel_state = {"uuid": "87654321-4321-4321-8321-cba987654321"}
         cancelled = threading.Event()
@@ -1301,7 +1329,8 @@ Link 7 (vpn0)
         for interface_name, find in (("ozero-fptn", "find_active_fptn_tun_lease"),
                                      ("ozero-urnet", "find_active_urnetwork_tun_lease")):
             plan = helper.validate_routes_request(dict(self.bridge_route_plan(), interfaceName=interface_name,
-                bridgeRouteTables=[], addresses=[], consentHandover=True))
+                bridgeRouteTables=[], addresses=[], consentHandover=True,
+                handoverIdentity={"interfaceName": "wg0", "interfaceIndex": 4, "manager": "systemd-wg-quick"}))
             native = {"uuid": parent, "linkIndex": 42, "nativeIdentityRequired": True}
             observed = 42
             writes = []
@@ -1387,6 +1416,7 @@ Link 7 (vpn0)
             request["interfaceName"],
             allow_managed_vpn_handover=False,
             on_handoff=mock.ANY,
+            expected_handover_identity=None,
             early_capture=True,
         )
 

@@ -136,18 +136,23 @@ class KaringPlatformDataTest {
         assertNull(parseKaringPreflight(JSONObject()))
         for (name in listOf("a", "tun0", "a".repeat(15), "tun-0._")) {
             assertEquals(
-                DesktopVpnRouteOwner(name, "karing"),
-                parseKaringPreflight(JSONObject().put("owner", "karing").put("interface", name)),
+                DesktopVpnRouteOwner(name, "karing", 7),
+                parseKaringPreflight(
+                    JSONObject().put("owner", "karing").put("interface", name).put("interfaceIndex", 7),
+                ),
             )
         }
         val invalid = listOf(
             JSONObject().put("owner", "karing"),
-            JSONObject().put("owner", "other").put("interface", "tun0"),
-            JSONObject().put("owner", "karing").put("interface", "tun0").put("extra", true),
-            JSONObject().put("owner", "karing").put("interface", ""),
-            JSONObject().put("owner", "karing").put("interface", "a".repeat(16)),
-            JSONObject().put("owner", "karing").put("interface", "tun 0"),
-            JSONObject().put("owner", "karing").put("interface", 42),
+            JSONObject().put("owner", "karing").put("interface", "tun0"),
+            JSONObject().put("owner", "karing").put("interface", "tun0").put("interfaceIndex", 0),
+            JSONObject().put("owner", "karing").put("interface", "tun0").put("interfaceIndex", "7"),
+            JSONObject().put("owner", "other").put("interface", "tun0").put("interfaceIndex", 7),
+            JSONObject().put("owner", "karing").put("interface", "tun0").put("interfaceIndex", 7).put("extra", true),
+            JSONObject().put("owner", "karing").put("interface", "").put("interfaceIndex", 7),
+            JSONObject().put("owner", "karing").put("interface", "a".repeat(16)).put("interfaceIndex", 7),
+            JSONObject().put("owner", "karing").put("interface", "tun 0").put("interfaceIndex", 7),
+            JSONObject().put("owner", "karing").put("interface", 42).put("interfaceIndex", 7),
         )
         for (metadata in invalid) {
             assertThrows(RuntimeException::class.java) { parseKaringPreflight(metadata) }

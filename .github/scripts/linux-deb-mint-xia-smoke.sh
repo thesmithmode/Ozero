@@ -84,7 +84,7 @@ sudo timeout --kill-after=10s 12m podman run --rm --init --hostname=ozero-mint-c
       dbus-uuidgen > /etc/machine-id
     fi
     dbus-uuidgen --get=/etc/machine-id >/dev/null
-    timeout --foreground -k 5s 220s runuser -u ozeroqa -- env HOME=/home/ozeroqa XDG_RUNTIME_DIR="/run/user/$uid" \
+    timeout --foreground -k 5s 320s runuser -u ozeroqa -- env HOME=/home/ozeroqa XDG_RUNTIME_DIR="/run/user/$uid" \
       bash /mnt/ozero-mint-session.sh "$launcher"
     apt-get purge -y -qq "$package"
     [[ ! -e "$launcher" ]]

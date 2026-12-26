@@ -2,9 +2,12 @@ package ru.ozero.desktop
 
 import androidx.compose.runtime.InternalComposeApi
 import androidx.compose.runtime.currentComposer
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.tooling.CompositionData
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -12,13 +15,17 @@ import androidx.compose.ui.test.runComposeUiTest
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -28,6 +35,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.fptn.DesktopFptnEgressTarget
@@ -35,12 +44,16 @@ import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.fptn.FptnRunnerSession
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.desktopPolicyRuntimeFakeRunner
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopSessionStatus
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.KaringHandover
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
+import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
 @OptIn(ExperimentalTestApi::class, InternalComposeApi::class)
@@ -48,12 +61,17 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
     @ParameterizedTest
     @ValueSource(strings = ["retrieved", "unavailable", "cancelled", "superseded"])
     fun metadataAvailabilityDoesNotChangeVerifiedPolicyOwnership(expected: String) {
+        if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+            linuxPolicyProbeDoesNotStartAnUnboundMetadataLookup(expected)
+            return
+        }
         saveLocalFptnToken()
+        DesktopPreferencesStore().save(DesktopUserPreferences(manualEngineId = "FPTN"))
         val traffic = DesktopTrafficStatsStore()
         val events = CopyOnWriteArrayList<String>()
         val policy = desktopPolicyTestStore()
         val runtime = DesktopPolicyRuntime(policy) { desktopPolicyRuntimeFakeRunner(home.resolve("policy"), events) }
-        val fptn = offlineFptn(events)
+        val fptn = offlineFptn(home, events)
         val calls = AtomicInteger()
         val release = CountDownLatch(1)
         val cancelled = CompletableFuture<Boolean>()
@@ -72,7 +90,6 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
             home, policy, trafficStatsStore = traffic, policyRuntime = runtime, fptnConnection = fptn,
         )
         fixture.use {
-            fixture.navigationState.openHomeDestination(SettingsDestination.Fptn)
             runComposeUiTest {
                 mainClock.autoAdvance = false
                 lateinit var data: CompositionData
@@ -88,7 +105,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                     field.set(provider, client)
                     check(field.get(provider) === client)
                 }
-                click("Подключить FPTN")
+                click(onNodeWithContentDescription("Подключить VPN"))
                 val replacement = Job()
                 try {
                     awaitState { calls.get() > 0 }
@@ -113,7 +130,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                     assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
                     assertEquals("fptn", runtime.snapshot().engineId)
                     awaitState { traffic.load().singleOrNull()?.status == DesktopSessionStatus.RUNNING }
-                    click("Отключить FPTN")
+                    click(onNodeWithContentDescription("Отключить VPN"))
                     if (expected == "superseded") assertTrue(replacement.isCancelled)
                 } finally {
                     release.countDown()
@@ -136,27 +153,81 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         assertTrue(events.indexOf("routes:close") < events.indexOf("egress:tun"))
     }
 
-    private fun offlineFptn(events: MutableList<String>): FptnDesktopConnection {
-        val fptn = FptnDesktopConnection.forTesting(
-            tunInterfaceExists = { true },
-            resolveServerIpv4 = { "192.0.2.3" },
-            runnerStarter = { _, _, _, _, mode ->
-                check(mode == FptnDesktopConnection.RoutingMode.EGRESS_ONLY)
-                val process = OfflineProcess()
-                FptnRunnerSession(
-                    process, "".reader().buffered(), process.outputStream,
-                    AutoCloseable { events += "egress:routes" },
-                    AutoCloseable { events += "egress:tun" },
-                    Files.createTempDirectory(home, "bridge"),
-                    DesktopFptnEgressTarget(
-                        RoutePlan.FPTN_WINDOWS_INTERFACE, listOf("10.0.0.2/32"), 1400,
-                        listOf("192.0.2.3"), null, CompletableFuture.completedFuture(Unit),
-                        CompletableFuture(), process::isAlive, { true },
-                    ),
-                )
-            },
+    private fun linuxPolicyProbeDoesNotStartAnUnboundMetadataLookup(expected: String) {
+        saveLocalFptnToken()
+        DesktopPreferencesStore().save(DesktopUserPreferences(engineAutoPriority = listOf("FPTN")))
+        val events = CopyOnWriteArrayList<String>()
+        val policy = desktopPolicyTestStore()
+        val runtime = DesktopPolicyRuntime(policy) { desktopPolicyRuntimeFakeRunner(home.resolve("policy"), events) }
+        val fixture = DesktopAppTestFixture(
+            home, policy, policyRuntime = runtime, fptnConnection = offlineFptn(home, events),
         )
-        return fptn
+        val requests = AtomicInteger()
+        val probes = AtomicInteger()
+        val finished = AtomicBoolean(false)
+        val answer = CompletableDeferred<LinuxPolicyProbeResult>()
+        val probe = DesktopPolicyProbe {
+            probes.incrementAndGet()
+            try {
+                answer.await()
+            } finally {
+                finished.set(true)
+            }
+        }
+        fixture.use {
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                lateinit var data: CompositionData
+                setContent {
+                    data = currentComposer.compositionData
+                    fixture.Content(policyProbe = probe)
+                }
+                settle()
+                runOnIdle {
+                    val provider = data.rememberedAppState().desktopIpInfoProvider
+                    val field = DesktopIpInfoProvider::class.java.getDeclaredField("client")
+                    field.isAccessible = true
+                    field.set(
+                        provider,
+                        OkHttpClient.Builder().addInterceptor {
+                            requests.incrementAndGet()
+                            throw java.io.IOException("Unbound metadata lookup is forbidden")
+                        }.build(),
+                    )
+                }
+                click(onNodeWithContentDescription("Подключить VPN"))
+                awaitState { probes.get() == 1 }
+                awaitMessage("Проверка подключения…")
+                assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+                val info = DesktopIpInfo("192.0.2.2", "Test", "DE", null)
+                when (expected) {
+                    "retrieved" -> answer.complete(LinuxPolicyProbeResult.Verified(info))
+                    "unavailable" -> answer.complete(LinuxPolicyProbeResult.Unavailable("Нет DNS proof"))
+                    "superseded" -> {
+                        runtime.networkChanged()
+                        answer.complete(LinuxPolicyProbeResult.Verified(info))
+                    }
+                    "cancelled" -> click(onNodeWithContentDescription("Отменить подключение"))
+                }
+                if (expected != "cancelled") {
+                    awaitState { runtime.currentPolicySession?.probeResult != null }
+                    val wanted = if (expected == "retrieved") {
+                        DesktopVpnController.State.VERIFIED
+                    } else {
+                        DesktopVpnController.State.ACTIVE_UNVERIFIED
+                    }
+                    assertEquals(wanted, runtime.snapshot().state)
+                    awaitMessage(if (expected == "retrieved") "192.0.2.2" else "Доступ в интернет не подтверждён")
+                    click(onNodeWithContentDescription("Отключить VPN"))
+                }
+                awaitState { runtime.snapshot().state == DesktopVpnController.State.STOPPED && finished.get() }
+                assertEquals(0, requests.get())
+                assertNull(runtime.currentPolicySession)
+            }
+        }
+        assertEquals(1, events.count { it == "process:stop" })
+        assertEquals(1, events.count { it == "routes:close" })
+        assertEquals(1, events.count { it == "egress:tun" })
     }
 
     @ParameterizedTest
@@ -167,7 +238,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         val events = CopyOnWriteArrayList<String>()
         val policy = desktopPolicyTestStore()
         val runtime = DesktopPolicyRuntime(policy) { desktopPolicyRuntimeFakeRunner(home.resolve("policy"), events) }
-        val fptn = offlineFptn(events)
+        val fptn = offlineFptn(home, events)
         val probes = AtomicInteger()
         val lookups = AtomicInteger()
         val answer = CompletableDeferred<LinuxPolicyProbeResult>()
@@ -216,7 +287,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                     }
                     "unavailable" -> {
                         answer.complete(LinuxPolicyProbeResult.Unavailable("Сервис временно недоступен."))
-                        awaitMessage("Маршрут активен")
+                        awaitMessage("Доступ в интернет не подтверждён")
                         settle()
                         onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertTextEquals("FPTN")
                         onNodeWithText("Подключено").assertDoesNotExist()
@@ -248,25 +319,415 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         assertEquals(1, events.count { it == "routes:close" })
         assertEquals(1, events.count { it == "egress:tun" })
     }
+}
 
-    private class OfflineProcess : Process() {
-        private val exit = CompletableFuture<Process>()
-        override fun getOutputStream() = ByteArrayOutputStream()
-        override fun getInputStream(): InputStream = InputStream.nullInputStream()
-        override fun getErrorStream(): InputStream = InputStream.nullInputStream()
-        override fun onExit() = exit
-        override fun isAlive() = !exit.isDone
-        override fun destroy() {
-            exit.complete(this)
+@OptIn(ExperimentalTestApi::class, InternalComposeApi::class)
+internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
+    @ParameterizedTest
+    @EnabledOnOs(OS.LINUX)
+    @ValueSource(
+        strings = [
+            "consent", "manual-retry", "manual-engine", "cancel", "cleanup-pending", "restore-start", "restore-probe",
+            "changed-route", "new-owner", "second-conflict", "last-candidate", "restore-unknown",
+            "manual-karing-unreachable", "manual-karing-verified", "manual-karing-ambiguous",
+            "manual-karing-partial", "manual-karing-cancel", "manual-karing-cleanup", "manual-karing-prompt-replaced",
+        ],
+    )
+    fun `handover preserves the original engine selection and probe rules`(scenario: String) {
+        saveLocalFptnToken()
+        val events = CopyOnWriteArrayList<String>()
+        val probeEntered = AtomicBoolean(false)
+        val probeRelease = CompletableDeferred<Unit>()
+        val policy = desktopPolicyTestStore()
+        val other = DesktopVpnRouteOwner("tun1", "Other", 8)
+        val runtime = DesktopPolicyRuntime(policy) {
+            if (scenario == "second-conflict" && "probe:warp" in events) {
+                throw LinuxHelperBrokerException(
+                    "Conflict",
+                    errorCode = "ROUTE_CONFLICT",
+                    conflictInterface = other.interfaceName,
+                    conflictOwner = other.displayName,
+                    handoverManager = "systemd-openvpn",
+                )
+            }
+            desktopPolicyRuntimeFakeRunner(home.resolve("policy"), events)
         }
-        override fun exitValue(): Int = if (isAlive) throw IllegalThreadStateException() else 0
-        override fun waitFor(): Int {
-            destroy()
-            return 0
+        val warp = conflictingWarp(scenario, events)
+        val fixture = DesktopAppTestFixture(
+            home, policy, warpConnection = warp, policyRuntime = runtime, fptnConnection = offlineFptn(home, events),
+        )
+        val state = fixture.contentState().apply {
+            val slot = localWarpSlot("Offline")
+            warpProfiles = listOf(slot)
+            preferredWarpProfileId = slot.id
+            warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)
+            userPreferences = userPreferences.copy(
+                manualEngineId = "WARP".takeIf { scenario == "manual-engine" || scenario.startsWith("manual-karing-") },
+                engineAutoPriority = if (scenario == "last-candidate") {
+                    listOf("WARP")
+                } else {
+                    listOf("SINGBOX", "WARP", "URNETWORK", "FPTN")
+                },
+                urNetworkTermsAccepted = false,
+            )
+            takeoverRouteSnapshot = {
+                val replaced = scenario == "second-conflict" && "probe:warp" in events
+                setOf(if (replaced) other else testHandoverRoute)
+            }
+            karingHandover = failingKaringRestore(
+                events,
+                unknownAfterProbe = scenario == "restore-unknown",
+                restoreSucceeds = scenario.startsWith("manual-karing-"),
+            )
+            policyProbe = DesktopPolicyProbe { session ->
+                events += "probe:${session.engineId}"
+                if (scenario in setOf("cancel", "manual-karing-cancel", "manual-karing-prompt-replaced")) {
+                    probeEntered.set(true)
+                    withContext(NonCancellable) { probeRelease.await() }
+                }
+                if (session.engineId == "warp" &&
+                    scenario !in setOf(
+                        "manual-karing-verified", "manual-karing-cancel", "cancel",
+                    )
+                ) {
+                    val kind = when (scenario) {
+                        "manual-karing-ambiguous" -> LinuxPolicyProbeResult.UnavailableKind.REGIONAL_RULE_AMBIGUOUS
+                        "manual-karing-partial" -> LinuxPolicyProbeResult.UnavailableKind.TUNNEL_TRAFFIC_CONFIRMED
+                        else -> LinuxPolicyProbeResult.UnavailableKind.PROBE_ENDPOINTS_UNREACHABLE
+                    }
+                    LinuxPolicyProbeResult.Unavailable("Unreachable", kind)
+                } else {
+                    LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.7", null, null, null))
+                }
+            }
         }
-        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
-            destroy()
-            return true
+        fixture.use {
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                setContent {
+                    state.coroutineScope = rememberCoroutineScope()
+                    state.HandoverPromptDialog()
+                }
+                resolveConflict(state, scenario, probeEntered, probeRelease, events)
+                assertHandoverResult(state, events, scenario)
+                assertAttemptEvidence(fixture.logStore, scenario)
+            }
         }
+    }
+
+    private fun ComposeUiTest.assertAttemptEvidence(log: DesktopLogStore, scenario: String) {
+        val expected = when (scenario) {
+            "manual-karing-cancel" -> "cancelled"
+            "manual-karing-unreachable" -> "failed"
+            "manual-karing-verified" -> "completed"
+            else -> return
+        }
+        var attempt = ""
+        var run = ""
+        awaitState {
+            val lines = log.readRecent()
+            val released = lines.lastOrNull {
+                "engineId=WARP" in it && "subject=karing status=confirmed" in it
+            }
+            if (released != null) {
+                attempt = released.substringAfter("attempt=").substringBefore(' ')
+                run = released.substringAfter("run=").substringBefore(' ')
+            }
+            val related = lines.filter { "attempt=$attempt " in it && "run=$run " in it }
+            val identified = attempt.isNotEmpty() && run.isNotEmpty()
+            val proofComplete = related.any { "subject=https " in it } &&
+                related.any { "subject=restore " in it }
+            val terminal = related.any { "connect phase=" in it && "outcome=$expected" in it }
+            val cancellationRecorded = expected != "cancelled" || related.any { "outcome=cancel_requested" in it }
+            identified && proofComplete && terminal && cancellationRecorded
+        }
+        val related = log.readRecent().filter { "attempt=$attempt " in it && "run=$run " in it }
+        if (expected == "completed") {
+            assertTrue(related.any { "subject=https status=confirmed" in it })
+            assertTrue(related.any { "subject=restore status=finish_skipped" in it })
+        } else {
+            assertTrue(related.none { "subject=https status=confirmed" in it })
+            assertTrue(related.any { "subject=restore status=confirmed" in it })
+            if (expected == "cancelled") {
+                assertTrue(related.any { "outcome=cancel_requested" in it })
+            }
+        }
+    }
+
+    private fun ComposeUiTest.resolveConflict(
+        state: DesktopAppState,
+        scenario: String,
+        probeEntered: AtomicBoolean,
+        probeRelease: CompletableDeferred<Unit>,
+        events: List<String>,
+    ) {
+        settle()
+        runOnIdle { state.connectDesktopEngine() }
+        awaitState { !state.autoConnectPending && state.handoverPrompt != null }
+        val expected = when (scenario) {
+            "manual-engine", "manual-karing-unreachable", "manual-karing-verified", "manual-karing-ambiguous",
+            "manual-karing-partial", "manual-karing-cancel", "manual-karing-cleanup",
+            "manual-karing-prompt-replaced" -> null
+            "last-candidate" -> listOf("WARP")
+            else -> listOf("WARP", "URNETWORK", "FPTN")
+        }
+        assertEquals(expected, state.handoverPrompt?.remainingAutoPriority)
+        // The original start owns both the mode and the remaining priority, even after a settings edit.
+        runOnIdle {
+            state.userPreferences = state.userPreferences.copy(
+                manualEngineId = if (scenario == "manual-engine" || scenario.startsWith("manual-karing-")) {
+                    null
+                } else {
+                    "WARP"
+                },
+                engineAutoPriority = listOf("WARP"),
+            )
+            if (scenario == "changed-route") {
+                state.takeoverRouteSnapshot = { setOf(testHandoverRoute.copy(interfaceIndex = 8)) }
+            }
+            if (scenario == "new-owner") {
+                state.switchSessionsByOwner["CONNECTION"] = DesktopEngineSwitch.Session(
+                    readState = { DesktopVpnController.State.VERIFIED },
+                    cancelStart = { error("Unexpected cancellation") },
+                    stop = { error("Unexpected replacement") },
+                )
+            }
+        }
+        val action = if (scenario == "manual-retry") "Повторить" else "Отключить и продолжить"
+        awaitMessage(action)
+        click(action)
+        if (scenario == "cancel" || scenario == "manual-karing-cancel") {
+            try {
+                awaitState { probeEntered.get() }
+                awaitMessage("Отменить подключение")
+                click("Отменить подключение")
+                awaitMessage("Отмена…")
+                onNodeWithText("Отмена…").assertIsNotEnabled()
+                assertTrue(state.handoverRetryInProgress)
+                awaitState { state.engineSwitch.isCurrentAttemptCancelled("WARP") }
+            } finally {
+                probeRelease.complete(Unit)
+            }
+        } else if (scenario == "manual-karing-prompt-replaced") {
+            try {
+                awaitState { probeEntered.get() }
+                val replacement = checkNotNull(state.handoverPrompt).copy(interfaceName = "tun-replacement")
+                runOnIdle {
+                    state.handoverPrompt = replacement
+                    state.handoverRetryInProgress = false
+                }
+                probeRelease.complete(Unit)
+                awaitState { "karing:true" in events }
+                settle()
+                assertSame(replacement, state.handoverPrompt)
+            } finally {
+                probeRelease.complete(Unit)
+            }
+        }
+        awaitState { !state.autoConnectPending && !state.handoverRetryInProgress }
+        settle()
+    }
+
+    private fun failingKaringRestore(
+        events: MutableList<String>,
+        unknownAfterProbe: Boolean,
+        restoreSucceeds: Boolean = false,
+    ): KaringHandover {
+        val active = AtomicBoolean(true)
+        return KaringHandover(
+            linuxPreflight = { testHandoverRoute.copy(displayName = "karing").takeIf { active.get() } },
+            snapshot = {
+                when {
+                    active.get() -> setOf(testHandoverRoute)
+                    unknownAfterProbe && "probe:warp" in events -> null
+                    else -> emptySet()
+                }
+            },
+            send = { connect ->
+                events += "karing:$connect"
+                active.set(connect && restoreSucceeds)
+                !connect || restoreSucceeds
+            },
+            windows = { false },
+            pause = {},
+        )
+    }
+
+    private fun conflictingWarp(scenario: String, events: MutableList<String>): DesktopWarpConnection {
+        val attempts = AtomicInteger()
+        val cleanupAttempts = AtomicInteger()
+        val karing = scenario.startsWith("restore-") || scenario.startsWith("manual-karing-")
+        val conflict = LinuxHelperBrokerException(
+            "Conflict",
+            errorCode = "ROUTE_CONFLICT",
+            conflictInterface = "tun0",
+            conflictOwner = if (karing) "karing" else "Office",
+            handoverManager = when {
+                karing -> "karing"
+                scenario == "manual-retry" -> "manual"
+                else -> "network-manager"
+            },
+        )
+        return DesktopWarpConnection(
+            egressStartupOutcomeProvider = { _, consent ->
+                events += "request:$consent"
+                when {
+                    attempts.incrementAndGet() == 1 -> DesktopWarpConnection.StartupOutcome.Failed(conflict)
+                    scenario == "restore-start" -> DesktopWarpConnection.StartupOutcome.Failed(
+                        java.io.IOException("Offline"),
+                    )
+                    scenario == "cleanup-pending" ->
+                        DesktopWarpConnection.StartupOutcome.Failed(conflict, AutoCloseable { events += "cleanup" })
+                    else -> DesktopWarpConnection.StartupOutcome.Started(
+                        session = AutoCloseable {
+                            events += "warp:close"
+                            if (scenario == "manual-karing-cleanup" && cleanupAttempts.incrementAndGet() == 1) {
+                                throw java.io.IOException("cleanup pending")
+                            }
+                        },
+                        interfaceName = "ozero-test",
+                        upstreamHosts = listOf("198.51.100.11"),
+                        peerHandshakeConfirmed = true,
+                    )
+                }
+            },
+        )
+    }
+
+    private fun assertHandoverResult(state: DesktopAppState, events: List<String>, scenario: String) {
+        val runtime = state.policyRuntime
+        val probes = events.filter { it.startsWith("probe:") }
+        val karing = scenario.startsWith("restore-") || scenario.startsWith("manual-karing-")
+        val helperConsent = scenario != "manual-retry" && !karing
+        val blocked = scenario == "changed-route" || scenario == "new-owner"
+        assertEquals(
+            if (blocked) listOf("request:false") else listOf("request:false", "request:$helperConsent"),
+            events.filter { it.startsWith("request:") },
+        )
+        val expectedCommands = when {
+            scenario in setOf(
+                "restore-unknown", "manual-karing-verified", "manual-karing-ambiguous", "manual-karing-partial",
+                "manual-karing-cleanup",
+            ) -> listOf("karing:false")
+            karing -> listOf("karing:false", "karing:true")
+            else -> emptyList()
+        }
+        assertEquals(expectedCommands, events.filter { it.startsWith("karing:") })
+        when (scenario) {
+            "last-candidate" -> {
+                assertEquals(listOf("probe:warp"), probes)
+                assertNull(runtime.currentPolicySession)
+                assertTrue(state.homeFailureCleanupComplete)
+                assertEquals("Unreachable", state.handoverRetryError)
+            }
+            "changed-route", "new-owner" -> {
+                val expected = if (scenario == "new-owner") "состояние сеанса изменилось" else "VPN изменился"
+                assertTrue(state.handoverRetryError?.contains(expected) == true)
+                assertTrue(probes.isEmpty())
+            }
+            "second-conflict" -> {
+                assertNull(runtime.currentPolicySession)
+                assertEquals(listOf("probe:warp"), probes)
+                assertEquals("tun1", state.handoverPrompt?.interfaceName)
+                assertEquals(listOf("FPTN"), state.handoverPrompt?.remainingAutoPriority)
+            }
+            "restore-start", "restore-probe", "restore-unknown" -> {
+                assertEquals("Не удалось восстановить подключение Karing.", state.handoverRetryError)
+                assertNull(runtime.currentPolicySession)
+                assertEquals(if (scenario == "restore-start") emptyList() else listOf("probe:warp"), probes)
+            }
+            "manual-karing-unreachable", "manual-karing-cancel" -> {
+                assertEquals(listOf("probe:warp"), probes)
+                assertNull(runtime.currentPolicySession)
+                assertTrue(events.indexOf("routes:close") in 0 until events.indexOf("warp:close"))
+                assertTrue(events.indexOf("warp:close") < events.indexOf("karing:true"))
+            }
+            "manual-karing-prompt-replaced" -> {
+                assertEquals("tun-replacement", state.handoverPrompt?.interfaceName)
+                assertEquals(listOf("probe:warp"), probes)
+                assertNull(runtime.currentPolicySession)
+            }
+            "manual-karing-cleanup" -> {
+                assertEquals(listOf("probe:warp"), probes)
+                assertTrue(state.warpConnection.snapshot().sessionPresent)
+                assertFalse(state.homeFailureCleanupComplete)
+                assertFalse("karing:true" in events)
+            }
+            "manual-karing-verified" -> {
+                assertEquals(listOf("probe:warp"), probes)
+                assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
+            }
+            "manual-karing-ambiguous", "manual-karing-partial" -> {
+                assertEquals(listOf("probe:warp"), probes)
+                assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+            }
+            "manual-engine" -> {
+                assertNull(state.handoverPrompt)
+                assertEquals(listOf("probe:warp"), probes)
+                assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+            }
+            "cancel" -> {
+                assertEquals("Подключение отменено.", state.handoverRetryError)
+                assertNull(runtime.currentPolicySession)
+                assertEquals(listOf("probe:warp"), probes)
+            }
+            "cleanup-pending" -> {
+                assertTrue(state.warpConnection.snapshot().sessionPresent)
+                assertTrue(probes.isEmpty())
+                assertNull(runtime.currentPolicySession)
+            }
+            else -> {
+                assertNull(state.handoverPrompt)
+                assertEquals(listOf("probe:warp", "probe:fptn"), probes)
+                assertTrue(events.indexOf("routes:close") in 0 until events.indexOf("warp:close"))
+                assertTrue(events.indexOf("warp:close") < events.indexOf("probe:fptn"))
+                assertEquals("fptn", runtime.currentPolicySession?.engineId)
+                assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
+            }
+        }
+    }
+}
+
+private fun offlineFptn(home: Path, events: MutableList<String>): FptnDesktopConnection {
+    val fptn = FptnDesktopConnection.forTesting(
+        tunInterfaceExists = { true },
+        resolveServerIpv4 = { "192.0.2.3" },
+        runnerStarter = { _, _, _, _, mode ->
+            check(mode == FptnDesktopConnection.RoutingMode.EGRESS_ONLY)
+            val process = OfflineProcess()
+            FptnRunnerSession(
+                process, "".reader().buffered(), process.outputStream,
+                AutoCloseable { events += "egress:routes" },
+                AutoCloseable { events += "egress:tun" },
+                Files.createTempDirectory(home, "bridge"),
+                DesktopFptnEgressTarget(
+                    RoutePlan.FPTN_WINDOWS_INTERFACE, listOf("10.0.0.2/32"), 1400,
+                    listOf("192.0.2.3"), null, CompletableFuture.completedFuture(Unit),
+                    CompletableFuture(), process::isAlive, { true },
+                ),
+            )
+        },
+    )
+    return fptn
+}
+
+private class OfflineProcess : Process() {
+    private val exit = CompletableFuture<Process>()
+    override fun getOutputStream() = ByteArrayOutputStream()
+    override fun getInputStream(): InputStream = InputStream.nullInputStream()
+    override fun getErrorStream(): InputStream = InputStream.nullInputStream()
+    override fun onExit() = exit
+    override fun isAlive() = !exit.isDone
+    override fun destroy() {
+        exit.complete(this)
+    }
+    override fun exitValue(): Int = if (isAlive) throw IllegalThreadStateException() else 0
+    override fun waitFor(): Int {
+        destroy()
+        return 0
+    }
+    override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+        destroy()
+        return true
     }
 }

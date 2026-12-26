@@ -283,6 +283,21 @@ class HelperSessionBrokerTest(unittest.TestCase):
             ),
         )
         self.assertEqual(
+            (
+                "ROUTE_CONFLICT",
+                {"interface": "awg0", "owner": "amneziawg", "handoverManager": "systemd-awg-quick"},
+            ),
+            helper.SessionBroker._safe_error_payload(
+                "A conflicting VPN route policy is active",
+                helper.RouteConflictError(
+                    "route conflict",
+                    interface_name="awg0",
+                    owner_name="amneziawg",
+                    handover_manager="systemd-awg-quick",
+                ),
+            ),
+        )
+        self.assertEqual(
             ("ROUTE_CONFLICT", {}),
             helper.SessionBroker._safe_error_payload(
                 "A conflicting VPN route policy is active",
@@ -401,6 +416,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
         with mock.patch.object(helper.sys, "stdout", output), \
              mock.patch.object(helper.sys.stdin, "fileno", return_value=7), \
              mock.patch.object(helper, "validate_caller_identity", return_value=(1000, 1000)), \
+             mock.patch.object(helper, "install_user_authorization"), \
              mock.patch.object(helper, "validate_installation") as validate_installation, \
              mock.patch.object(helper.SessionBroker, "run", run_broker):
             result = helper.main(["ozero-net-helper", "session"])
@@ -1335,7 +1351,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
     def test_start_payload_accepts_only_validated_warp_egress_tgwss_routes(self):
         payload = {
             "version": 1,
-            "mode": "tgwss-warp-egress",
+            "mode": "warp-full-egress", "fullFallback": True, "ipv6Enabled": False,
             "ownerUid": 1000,
             "socketMark": helper.TGWSS_FWMARK,
             "parentLeaseId": LEASE_B,
@@ -1357,7 +1373,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
     def test_warp_egress_tgwss_start_binds_routes_and_relay_to_the_same_session_lease(self):
         payload = {
             "version": 1,
-            "mode": "tgwss-warp-egress",
+            "mode": "warp-full-egress", "fullFallback": True, "ipv6Enabled": False,
             "ownerUid": 1000,
             "socketMark": helper.TGWSS_FWMARK,
             "parentLeaseId": LEASE_B,
@@ -1385,13 +1401,13 @@ class HelperSessionBrokerTest(unittest.TestCase):
                 return None
 
         with (
-            mock.patch.object(helper, "start_tgwss_underlay_routes",
-                              side_effect=lambda *args: events.append(("route-start", *args)) or
+            mock.patch.object(helper, "start_warp_relay_routes",
+                              side_effect=lambda *args, **kwargs: events.append(("route-start", *args, kwargs)) or
                               {"interfaceName": "ozero-warp0", "linkIndex": 42}),
             mock.patch.object(helper, "stop_owned_lease", side_effect=lambda *args: events.append(("route-stop", *args))),
             mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()),
             mock.patch.object(helper, "lease_files", return_value=[]),
-            mock.patch.object(helper, "TgwssRelaySession", FakeRelay),
+            mock.patch.object(helper, "WarpRelaySession", FakeRelay),
         ):
             lease = helper.start_session_lease(
                 LEASE_A,
@@ -1409,7 +1425,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
 
         self.assertEqual(
             [
-                ("route-start", LEASE_A, 1000, LEASE_B, "ozero-warp0"),
+                ("route-start", LEASE_A, 1000, LEASE_B, "ozero-warp0", {"ipv6_enabled": False}),
                 ("relay-start", helper.TGWSS_FWMARK, "ozero-warp0", 42),
                 ("relay-stop",),
                 ("route-stop", LEASE_A, 1000),

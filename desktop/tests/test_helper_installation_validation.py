@@ -85,6 +85,27 @@ class HelperInstallationValidationTest(unittest.TestCase):
                 self.assertRaisesRegex(helper.HelperError, "component is unavailable"):
             helper.validate_installed_executable("/usr/bin/ip")
 
+    def test_non_usrmerge_path_selection_uses_only_fixed_candidates(self):
+        candidates = ("/usr/sbin/ip", "/sbin/ip", "/bin/ip", "/usr/bin/ip")
+        self.assertEqual(candidates, helper.IP_CANDIDATES)
+        self.assertEqual(("/usr/sbin/nft", "/sbin/nft", "/bin/nft", "/usr/bin/nft"), helper.NFT_CANDIDATES)
+        with mock.patch.object(helper.os.path, "lexists", side_effect=lambda path: path == "/sbin/ip"):
+            self.assertEqual("/sbin/ip", helper.first_existing_system_executable(candidates))
+        with mock.patch.object(helper.os.path, "lexists", return_value=False):
+            self.assertEqual("/usr/sbin/ip", helper.first_existing_system_executable(candidates))
+
+    def test_non_usrmerge_direct_executable_keeps_root_owned_parent_validation(self):
+        regular = file_info(stat.S_IFREG | 0o755)
+        directory = file_info(stat.S_IFDIR | 0o755)
+        with mock.patch.object(helper.os, "lstat", side_effect=[regular, directory]), \
+                mock.patch.object(helper, "validate_root_directory") as roots, \
+                mock.patch.object(helper, "validate_installed_file") as trusted_file, \
+                mock.patch.object(helper, "validate_no_file_capabilities") as capabilities:
+            helper.validate_installed_executable("/sbin/ip")
+        roots.assert_called_once_with("/sbin")
+        trusted_file.assert_called_once_with("/sbin/ip", executable=True)
+        capabilities.assert_called_once_with("/sbin/ip")
+
     def test_non_usrmerge_known_alias_validates_exact_trusted_directories(self):
         symlink = file_info(stat.S_IFLNK | 0o777)
         for target, raw in (("/bin/ip", "../../bin/ip"), ("/sbin/ip", "/sbin/ip")):
@@ -163,6 +184,18 @@ class HelperInstallationValidationTest(unittest.TestCase):
             helper.validate_installation()
         sbin.assert_called_once_with()
         self.assertEqual(4, roots.call_count)
+
+        with mock.patch.object(helper, "IP_PATH", "/sbin/ip"), \
+                mock.patch.object(helper.os.path, "realpath", return_value=helper.HELPER_PATH), \
+                mock.patch.object(helper.os.path, "lexists", return_value=False), \
+                mock.patch.object(helper.os.path, "islink", return_value=False), \
+                mock.patch.object(helper, "validate_root_directory") as roots, \
+                mock.patch.object(helper, "validate_installed_file"), \
+                mock.patch.object(helper, "validate_installed_executable") as executables, \
+                mock.patch.object(helper, "validate_no_file_capabilities"):
+            helper.validate_installation()
+        self.assertEqual(4, roots.call_count)
+        executables.assert_called_once_with("/sbin/ip")
 
 
 if __name__ == "__main__":

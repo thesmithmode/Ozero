@@ -82,7 +82,6 @@ class SettingsScreenNavigationFlowTest {
                     onOpenFptnSettings = { routes += "fptn" },
                     onOpenOperaSettings = { routes += "opera" },
                     onOpenGfVpnSettings = { routes += "gf" },
-                    onOpenTelegramWssSettings = { routes += "telegram" },
                     viewModel = model,
                 )
             }
@@ -157,16 +156,16 @@ class SettingsScreenNavigationFlowTest {
     @Test
     fun navigationDispatchesExactlyOneDestinationForEachShortcut() {
         render(expert)
+        rule.onNodeWithTag("settings_masque_row").assertDoesNotExist()
+        rule.onNodeWithTag("settings_tgwss_row").assertDoesNotExist()
         val targets = linkedMapOf(
             SettingsTestTags.SERVERS_ROW to "servers",
             SettingsTestTags.AUTO_MODE_OPEN_ROW to "auto",
             "settings_byedpi_engine_row" to "byedpi",
             "settings_urnetwork_row" to "urnetwork",
             "settings_warp_row" to "warp",
-            "settings_masque_row" to "masque",
             "settings_singbox_row" to "singbox",
             "settings_fptn_row" to "fptn",
-            "settings_tgwss_row" to "telegram",
             "settings_opera_row" to "opera",
             "settings_gfvpn_row" to "gf",
             SettingsTestTags.ALLOWED_APPS_ROW to "apps",
@@ -179,6 +178,17 @@ class SettingsScreenNavigationFlowTest {
         targets.keys.forEach { row(it).performClick() }
         rule.onNodeWithTag(SettingsTestTags.BACK).performClick()
         rule.runOnIdle { assertEquals(targets.values.toList() + "back", routes) }
+    }
+
+    @Test
+    fun manualMasqueUsesTheSingleVisibleWarpChoiceWithoutChangingTransport() {
+        render(expert.copy(manualEngine = EngineId.MASQUE))
+
+        row(SettingsTestTags.MANUAL_ENGINE_PREFIX + EngineId.WARP.name).assertIsSelected()
+        rule.onNodeWithTag(SettingsTestTags.MANUAL_ENGINE_PREFIX + EngineId.MASQUE.name).assertDoesNotExist()
+        row(SettingsTestTags.MANUAL_ENGINE_PREFIX + EngineId.WARP.name).performClick()
+
+        assertEquals(EngineId.MASQUE, repository.current.manualEngine)
     }
 
     @Test

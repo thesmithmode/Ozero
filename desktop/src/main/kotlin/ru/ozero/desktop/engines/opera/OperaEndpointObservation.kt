@@ -9,9 +9,12 @@ import ru.ozero.desktop.vpn.core.DesktopInternetVerifier
 internal class OperaEndpointObservation(private val onInvalid: () -> Unit) {
     private val selected = CompletableFuture<String>()
     private val invalid = AtomicBoolean(false)
+    private val reported = AtomicBoolean(false)
+    val hasReportedEndpoint: Boolean get() = reported.get()
 
     fun accept(line: String) {
         val endpoint = MARKER.matchEntire(line)?.groupValues?.get(1) ?: return
+        reported.set(true)
         val host = runCatching {
             OperaServerAddress.parse("selected.example,$endpoint").ipv4
                 .also { require(DesktopInternetVerifier.isGlobalAddress(it)) }

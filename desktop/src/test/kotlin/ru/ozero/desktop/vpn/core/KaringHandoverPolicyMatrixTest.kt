@@ -11,7 +11,7 @@ import ru.ozero.desktop.vpn.linux.linuxHelperFailureText
 import ru.ozero.desktop.vpn.linux.linuxLocalAuthorizationErrorCodes
 
 class KaringHandoverPolicyMatrixTest {
-    private val route = DesktopVpnRouteOwner("tun0", "karing")
+    private val route = DesktopVpnRouteOwner("tun0", "karing", 7)
 
     @Test
     fun `authorization failure retains guidance and releases handover ownership`() = runBlocking {
@@ -34,7 +34,7 @@ class KaringHandoverPolicyMatrixTest {
                 assertEquals("ROUTING_POLICY_UNVERIFIED", result.errorCode)
                 assertEquals(linuxHelperFailureText(code, JSONObject()), result.message)
                 assertEquals(failAt, checks)
-                assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+                assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
                 assertEquals(
                     DesktopEngineStartOutcome.Started,
                     handover.start(false, false) { DesktopEngineStartOutcome.Started },

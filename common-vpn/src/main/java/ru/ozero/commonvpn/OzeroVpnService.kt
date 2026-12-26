@@ -173,7 +173,7 @@ class OzeroVpnService : android.net.VpnService() {
                 if (shutdownJobRef.get()?.isCompleted != false) stopping.set(false)
             },
             stopSelf = { stopSelf(it) },
-            startVpn = { startVpn() },
+            startVpn = { explicit -> startVpn(explicit && !runtimeConfigRestartInProgress.get()) },
             stopVpn = { stopVpn() },
             restartVpn = { restartVpn() },
             requirePlatformTunnel = startSequenceState.platformRequest::requireTunnel,
@@ -234,7 +234,7 @@ class OzeroVpnService : android.net.VpnService() {
                         false
                     }
                 },
-                startSequence = { startSequence.run() },
+                startSequence = { explicit -> startSequence.run(explicit) },
             ),
         )
     }
@@ -344,8 +344,10 @@ class OzeroVpnService : android.net.VpnService() {
         return actionDispatcher.dispatch(intent?.action, startId)
     }
 
-    private fun startVpn() {
-        startCoordinator.start()
+    private fun startVpn() = startVpn(false)
+
+    private fun startVpn(explicit: Boolean) {
+        startCoordinator.start(explicit)
     }
 
     private fun engineExtras(): String {

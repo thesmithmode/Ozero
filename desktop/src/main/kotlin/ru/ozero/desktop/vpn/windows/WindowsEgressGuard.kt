@@ -7,15 +7,11 @@ import com.sun.jna.NativeLibrary
 import com.sun.jna.Pointer
 import com.sun.jna.Structure
 import com.sun.jna.Union
-import org.json.JSONArray
-import org.json.JSONObject
-import ru.ozero.desktop.engines.tgwss.TelegramDestination
+import ru.ozero.desktop.engines.warp.isScopedWarpTargetAddress
 import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.vpn.routing.WindowsEgressGuardRequest
 import java.lang.ref.Reference
 import java.nio.ByteBuffer
-import java.nio.charset.StandardCharsets
-import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -55,9 +51,6 @@ internal object WindowsEgressGuard {
 
     private const val PROCESS_GUARD_MUTEX_NAME = "Global\\Ozero.FullTunnel.WfpGuard.v1"
     internal const val RECOVERY_PREFIX = "OZERO-WFP-GUARD-V1:"
-    private const val MAX_RECOVERY_BYTES = 1_000_000
-    private const val MAX_FILTERS = 1024
-    private const val MAX_ROUTES = 1024
 
     private val activeInProcess = AtomicBoolean(false)
     private val lifecycle = WindowsGuardLifecycle(activeInProcess, ::acquireGlobalSemaphore)
@@ -108,7 +101,7 @@ internal object WindowsEgressGuard {
                 "Underlay flow addresses must be canonical numeric literals"
             }
             require(local.family == 4 && remote.family == 4) {
-                "Windows Telegram underlay currently accepts only verified IPv4 endpoints"
+                "Windows underlay currently accepts only verified IPv4 endpoints"
             }
             val localInet = java.net.InetAddress.getByName(local.literal)
             require(
@@ -163,6 +156,35 @@ internal object WindowsEgressGuard {
         val remotePort: Int = 443,
         val protocol: Int = IPPROTO_TCP,
     )
+
+    /** A single service-owned socket, never a destination-wide or process-wide exemption. */
+    internal data class DirectFlow(
+        val interfaceIndex: Int,
+        val localAddress: String,
+        val localPort: Int,
+        val remoteAddress: String,
+        val remotePort: Int,
+        val protocol: Int,
+    ) {
+        fun validate(tunnelInterfaceIndex: Int) {
+            require(interfaceIndex > 0 && interfaceIndex != tunnelInterfaceIndex)
+            require(localPort in 1..65_535 && remotePort in 1..65_535)
+            require(protocol == IPPROTO_TCP || protocol == IPPROTO_UDP)
+            val local = RouteInputs.ip(localAddress)
+            val remote = RouteInputs.ip(remoteAddress)
+            require(local.family == remote.family)
+            require(local.literal == localAddress && remote.literal == remoteAddress)
+            val localInet = java.net.InetAddress.getByName(local.literal)
+            val routableSource = !localInet.isAnyLocalAddress && !localInet.isLoopbackAddress
+            val unicastSource = !localInet.isLinkLocalAddress && !localInet.isMulticastAddress
+            require(routableSource && unicastSource)
+            require(isGlobalUnicast(remote.literal))
+        }
+
+        fun validatePhysicalInterface() {
+            UnderlayFlow(interfaceIndex, localAddress, localPort, remoteAddress, 443).validatePhysicalInterface()
+        }
+    }
 
     private const val IPPROTO_TCP = 6
     private const val IPPROTO_UDP = 17
@@ -247,7 +269,9 @@ internal object WindowsEgressGuard {
                         luidFor,
                     )
                     require(filters.isNotEmpty()) { "Windows WFP guard has no filters" }
-                    require(filters.size <= MAX_FILTERS) { "Windows WFP guard has too many filters" }
+                    require(filters.size <= WindowsEgressGuardLimits.MAX_FILTERS) {
+                        "Windows WFP guard has too many filters"
+                    }
                     val allKeys = filters.dropLast(1).map { it.key.toString() } + markerFilterKey.toString()
                     val recovery = RecoveryRecord(owner, allKeys, ownedRoutes).encode()
                     engine.addFilters(attachRecoveryMarker(filters, recovery))
@@ -289,9 +313,21 @@ internal object WindowsEgressGuard {
         return lease.permitUnderlayFlow(flow)
     }
 
+    internal fun prepareUnderlayFlow(flow: UnderlayFlow): WindowsPreparedScopedPermit {
+        val lease = activeGuardLease
+            ?: throw WindowsEgressGuardException("A Windows underlay flow requires an active egress guard")
+        return lease.prepareUnderlayFlow(flow)
+    }
+
+    internal fun prepareDirectFlow(flow: DirectFlow): WindowsPreparedScopedPermit {
+        val lease = activeGuardLease
+            ?: throw WindowsEgressGuardException("A Windows direct flow requires an active egress guard")
+        return lease.prepareDirectFlow(flow)
+    }
+
     fun permitWarpTelegramFlow(flow: WarpTelegramFlow): AutoCloseable {
         val lease = activeGuardLease
-            ?: throw WindowsEgressGuardException("A WARP Telegram flow requires an active egress guard")
+            ?: throw WindowsEgressGuardException("A WARP scoped flow requires an active egress guard")
         return lease.permitWarpTelegramFlow(flow)
     }
 
@@ -299,7 +335,7 @@ internal object WindowsEgressGuard {
         val interfaceIndex = activeGuardLease?.underlayInterfaceIndex
             ?: throw WindowsEgressGuardException("A Windows underlay flow requires an active egress guard")
         if (interfaceIndex <= 0) {
-            throw WindowsEgressGuardException("Windows TGWSS requires a verified IPv4 upstream interface")
+            throw WindowsEgressGuardException("Windows underlay requires a verified IPv4 upstream interface")
         }
         return interfaceIndex
     }
@@ -315,7 +351,7 @@ internal object WindowsEgressGuard {
         return FilterSpec(
             UUID.randomUUID(),
             layerTransportOutboundV4,
-            "temporary exact Telegram test block",
+            "temporary exact scoped test block",
             FWP_ACTION_BLOCK,
             FWP_UINT8,
             1,
@@ -359,10 +395,18 @@ internal object WindowsEgressGuard {
     ) {
         require(tunnelInterfaceIndex > 0) { "Invalid Windows tunnel interface index" }
         require(bypassEndpoints.isNotEmpty()) { "Windows WFP guard requires explicit upstream endpoint bypasses" }
-        require(bypassEndpoints.size <= MAX_FILTERS / 2) { "Too many Windows upstream endpoint bypasses" }
-        require(ownedRoutes.size <= MAX_ROUTES) { "Too many Windows routes for crash recovery metadata" }
-        require(protectedNetworks.size <= MAX_FILTERS / 2) { "Too many protected Windows route prefixes" }
-        require(warpTelegramEndpoints.size <= MAX_FILTERS / 2) { "Too many WARP Telegram endpoint routes" }
+        require(bypassEndpoints.size <= WindowsEgressGuardLimits.MAX_FILTERS / 2) {
+            "Too many Windows upstream endpoint bypasses"
+        }
+        require(ownedRoutes.size <= WindowsEgressGuardLimits.MAX_ROUTES) {
+            "Too many Windows routes for crash recovery metadata"
+        }
+        require(protectedNetworks.size <= WindowsEgressGuardLimits.MAX_FILTERS / 2) {
+            "Too many protected Windows route prefixes"
+        }
+        require(warpTelegramEndpoints.size <= WindowsEgressGuardLimits.MAX_FILTERS / 2) {
+            "Too many WARP scoped endpoint routes"
+        }
         protectedNetworks.forEach { prefix ->
             val network = RouteInputs.network(prefix)
             require(network.prefix == prefix) { "Protected WFP route prefix must be canonical" }
@@ -400,21 +444,21 @@ internal object WindowsEgressGuard {
         val normalizedWarpEndpoints = warpTelegramEndpoints.map { endpoint ->
             val address = RouteInputs.ip(endpoint.address)
             require(address.literal == endpoint.address && address.family == 4) {
-                "WARP Telegram endpoint must be a canonical IPv4 literal"
+                "WARP scoped endpoint must be a canonical IPv4 literal"
             }
-            require(TelegramDestination.resolve(address.literal, 443) != null) {
-                "WARP Telegram endpoint is outside the allowlist"
+            require(isScopedWarpTargetAddress(address.literal, 443)) {
+                "WARP scoped endpoint is outside the allowlist"
             }
             require(endpoint.interfaceIndex > 0) {
-                "WARP Telegram endpoint route must use a valid WARP adapter"
+                "WARP scoped endpoint route must use a valid WARP adapter"
             }
             "${address.literal}:${endpoint.interfaceIndex}"
         }
         require(normalizedWarpEndpoints.size == normalizedWarpEndpoints.distinct().size) {
-            "Duplicate WARP Telegram endpoint/interface route"
+            "Duplicate WARP scoped endpoint/interface route"
         }
         require(warpTelegramEndpoints.map(WarpTelegramEndpoint::interfaceIndex).distinct().size <= 1) {
-            "WARP Telegram endpoints must use one selected adapter"
+            "WARP scoped endpoints must use one selected adapter"
         }
     }
 
@@ -568,7 +612,7 @@ internal object WindowsEgressGuard {
             filters += FilterSpec(
                 UUID.randomUUID(),
                 layerTransportOutboundV4,
-                "block unleased Telegram TCP on WARP interface ${endpoint.interfaceIndex}",
+                "block unleased WARP scoped TCP on interface ${endpoint.interfaceIndex}",
                 FWP_ACTION_BLOCK,
                 FWP_UINT8,
                 WEIGHT_TELEGRAM_BLOCK,
@@ -854,18 +898,34 @@ internal object WindowsEgressGuard {
         interfaceLuid: Long? = null,
     ): FilterSpec {
         flow.validate(tunnelInterfaceIndex)
-        val remote = RouteInputs.ip(flow.remoteAddress)
-        val layer = if (remote.family == 4) layerTransportOutboundV4 else layerTransportOutboundV6
+        return buildPhysicalFlowPermit(
+            DirectFlow(
+                flow.interfaceIndex, flow.localAddress, flow.localPort,
+                flow.remoteAddress, flow.remotePort, flow.protocol,
+            ),
+            "permit one scoped TCP underlay flow",
+            interfaceLuid,
+        )
+    }
+
+    internal fun buildDirectFlowPermit(
+        tunnelInterfaceIndex: Int,
+        flow: DirectFlow,
+        interfaceLuid: Long? = null,
+    ): FilterSpec {
+        flow.validate(tunnelInterfaceIndex)
+        return buildPhysicalFlowPermit(flow, "permit one scoped direct flow", interfaceLuid)
+    }
+
+    private fun buildPhysicalFlowPermit(flow: DirectFlow, label: String, interfaceLuid: Long?): FilterSpec {
+        val family = RouteInputs.ip(flow.remoteAddress).family
         return FilterSpec(
             UUID.randomUUID(),
-            layer,
-            "permit one scoped TCP underlay flow",
+            if (family == 4) layerTransportOutboundV4 else layerTransportOutboundV6,
+            label,
             FWP_ACTION_PERMIT,
             FWP_UINT8,
             WEIGHT_SCOPED_PERMIT,
-            // A lower-weight full-tunnel block clears the action right. This permit is
-            // safe to terminate arbitration only because every socket tuple condition
-            // below is mandatory and validated before the filter is installed.
             FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
             listOf(
                 interfaceCondition(interfaceLuid ?: interfaceLuid(flow.interfaceIndex), FWP_MATCH_EQUAL),
@@ -884,12 +944,12 @@ internal object WindowsEgressGuard {
     ): FilterSpec {
         require(flow.localPort in 1..65_535)
         val remote = RouteInputs.ip(flow.remoteAddress)
-        require(remote.family == 4 && TelegramDestination.resolve(remote.literal, 443) != null)
+        require(remote.family == 4 && isScopedWarpTargetAddress(remote.literal, 443))
         require(flow.remotePort == 443 && flow.protocol == IPPROTO_TCP)
         return FilterSpec(
             UUID.randomUUID(),
             layerTransportOutboundV4,
-            "permit one scoped WARP Telegram TCP flow",
+            "permit one scoped WARP TCP flow",
             FWP_ACTION_PERMIT,
             FWP_UINT8,
             WEIGHT_SCOPED_PERMIT,
@@ -929,15 +989,15 @@ internal object WindowsEgressGuard {
         val remote = RouteInputs.ip(flow.remoteAddress)
         require(local.family == 4 && local.literal == flow.localAddress)
         require(remote.family == 4 && remote.literal == flow.remoteAddress)
-        require(TelegramDestination.resolve(remote.literal, 443) != null)
+        require(isScopedWarpTargetAddress(remote.literal, 443))
         require(localAddresses.any { it == local.literal })
     }
 
     private fun validateWarpTelegramFlow(flow: WarpTelegramFlow, plannedInterfaces: Map<String, Int>) {
         val networkInterface = java.net.NetworkInterface.getByName(flow.interfaceName)
-            ?: throw IllegalArgumentException("WARP Telegram interface does not exist")
+            ?: throw IllegalArgumentException("WARP scoped interface does not exist")
         require(networkInterface.index == flow.interfaceIndex && networkInterface.isUp) {
-            "WARP Telegram flow interface identity changed"
+            "WARP scoped flow interface identity changed"
         }
         val localAddresses = networkInterface.inetAddresses.asSequence().map {
             it.hostAddress.substringBefore('%')
@@ -1160,7 +1220,15 @@ internal object WindowsEgressGuard {
                 engine.addFilters(listOf(buildWarpTelegramFlowPermit(flow)))
             },
             pendingCleanupFailureMessage =
-            "Could not close a failed WARP Telegram WFP session; refusing another socket lease",
+            "Could not close a failed WARP scoped WFP session; refusing another socket lease",
+        )
+        private val directFlowLeases = WindowsScopedFlowLeaseRegistry<DirectFlow, WfpEngine>(
+            resourceFactory = { WfpEngine(dynamicSession = true) },
+            installResource = { engine, flow ->
+                ensureProviderAndSublayer(engine)
+                engine.addFilters(listOf(buildDirectFlowPermit(tunnelInterfaceIndex, flow)))
+            },
+            pendingCleanupFailureMessage = "Could not close a failed Windows direct WFP session",
         )
 
         @Synchronized
@@ -1176,6 +1244,28 @@ internal object WindowsEgressGuard {
         }
 
         @Synchronized
+        fun prepareUnderlayFlow(flow: UnderlayFlow): WindowsPreparedScopedPermit {
+            check(!closed && !lifecycleLease.isFiltersRemoved) { "The Windows egress guard is closing" }
+            return underlayFlowLeases.prepare(flow) {
+                it.validate(tunnelInterfaceIndex)
+                it.validatePhysicalInterface()
+                require(it.interfaceIndex == underlayInterfaceIndex) {
+                    "Windows underlay interface changed"
+                }
+            }
+        }
+
+        @Synchronized
+        fun prepareDirectFlow(flow: DirectFlow): WindowsPreparedScopedPermit {
+            check(!closed && !lifecycleLease.isFiltersRemoved) { "The Windows egress guard is closing" }
+            return directFlowLeases.prepare(flow) {
+                it.validate(tunnelInterfaceIndex)
+                it.validatePhysicalInterface()
+                require(it.interfaceIndex == underlayInterfaceIndex) { "Windows underlay interface changed" }
+            }
+        }
+
+        @Synchronized
         fun permitWarpTelegramFlow(flow: WarpTelegramFlow): AutoCloseable {
             check(!closed && !lifecycleLease.isFiltersRemoved) { "The Windows egress guard is closing" }
             return warpTelegramFlowLeases.acquire(flow) {
@@ -1187,9 +1277,11 @@ internal object WindowsEgressGuard {
         override fun close() {
             if (closed) return
             underlayFlowLeases.requireNoLiveLeases()
+            directFlowLeases.requireNoLiveLeases()
             warpTelegramFlowLeases.requireNoLiveLeases()
             try {
                 underlayFlowLeases.closePendingResources()
+                directFlowLeases.closePendingResources()
                 warpTelegramFlowLeases.closePendingResources()
                 lifecycleLease.close()
                 closed = true
@@ -1207,47 +1299,9 @@ internal object WindowsEgressGuard {
     }
 
     internal class SemaphoreLease(
-        private val releaseSemaphore: () -> Int,
-        private val closeHandle: () -> Int,
-    ) : WindowsGuardSemaphore {
-        private enum class ReleaseState { NOT_ATTEMPTED, RELEASED, FAILED }
-
-        private var releaseState = ReleaseState.NOT_ATTEMPTED
-        private var closed = false
-        override val isClosed: Boolean
-            @Synchronized get() = closed
-
-        @Synchronized
-        override fun close() {
-            if (closed) return
-            if (releaseState == ReleaseState.NOT_ATTEMPTED) {
-                // Mark before invoking native code so a retry never increments the shared
-                // semaphore twice, even if the invocation itself throws.
-                releaseState = ReleaseState.FAILED
-                if (releaseSemaphore() != 0) {
-                    releaseState = ReleaseState.RELEASED
-                } else {
-                    val failure = WindowsEgressGuardException(
-                        "ReleaseSemaphore failed while releasing the WFP guard lease",
-                    )
-                    try {
-                        closeSemaphoreHandle()
-                    } catch (closeFailure: Throwable) {
-                        failure.addSuppressed(closeFailure)
-                    }
-                    throw failure
-                }
-            }
-            closeSemaphoreHandle()
-        }
-
-        private fun closeSemaphoreHandle() {
-            if (closeHandle() == 0) {
-                throw WindowsEgressGuardException("CloseHandle failed while releasing the WFP guard lease")
-            }
-            closed = true
-        }
-    }
+        releaseSemaphore: () -> Int,
+        closeHandle: () -> Int,
+    ) : WindowsEgressSemaphoreLease(releaseSemaphore, closeHandle)
 
     internal class WfpEngine(
         dynamicSession: Boolean = false,
@@ -1358,7 +1412,9 @@ internal object WindowsEgressGuard {
         }
 
         fun deleteFilters(keys: List<Guid>) {
-            require(keys.isNotEmpty() && keys.size <= MAX_FILTERS) { "Invalid WFP recovery filter key count" }
+            require(keys.isNotEmpty() && keys.size <= WindowsEgressGuardLimits.MAX_FILTERS) {
+                "Invalid WFP recovery filter key count"
+            }
             val uniqueKeys = keys.distinctBy { it.toString() }
             uniqueKeys.forEach(::requireOwnedFilter)
             transaction {
@@ -1579,90 +1635,10 @@ internal object WindowsEgressGuard {
         val filterKeys: List<String>,
         val routes: List<OwnedRoute>,
     ) {
-        fun encode(): String {
-            val json = JSONObject()
-                .put("version", 1)
-                .put("owner", owner.toString())
-                .put("filters", JSONArray(filterKeys))
-            val routeArray = JSONArray()
-            routes.forEach { route ->
-                routeArray.put(
-                    JSONObject()
-                        .put("prefix", route.destinationPrefix)
-                        .put("interfaceIndex", route.interfaceIndex)
-                        .put("nextHop", route.nextHop)
-                        .put("metric", route.routeMetric),
-                )
-            }
-            json.put("routes", routeArray)
-            val bytes = json.toString().toByteArray(StandardCharsets.UTF_8)
-            require(bytes.size <= MAX_RECOVERY_BYTES) { "WFP recovery marker is too large" }
-            return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
-        }
+        fun encode(): String = WindowsEgressRecoveryRecordCodec.encode(this)
 
         companion object {
-            fun decode(description: String): RecoveryRecord {
-                if (!description.startsWith(RECOVERY_PREFIX)) {
-                    throw WindowsEgressGuardException("WFP recovery marker has an unknown format")
-                }
-                val encoded = description.substring(RECOVERY_PREFIX.length)
-                val bytes = try {
-                    Base64.getUrlDecoder().decode(encoded)
-                } catch (failure: IllegalArgumentException) {
-                    throw WindowsEgressGuardException("WFP recovery marker is not valid base64", failure)
-                }
-                if (bytes.isEmpty() || bytes.size > MAX_RECOVERY_BYTES) {
-                    throw WindowsEgressGuardException("WFP recovery marker has an invalid size")
-                }
-                val json = try {
-                    JSONObject(String(bytes, StandardCharsets.UTF_8))
-                } catch (failure: Throwable) {
-                    throw WindowsEgressGuardException("WFP recovery marker is not valid JSON", failure)
-                }
-                if (json.optInt("version", -1) != 1) {
-                    throw WindowsEgressGuardException("WFP recovery marker version is unsupported")
-                }
-                val owner = runCatching { UUID.fromString(json.getString("owner")) }.getOrElse {
-                    throw WindowsEgressGuardException("WFP recovery marker owner is invalid", it)
-                }
-                val filterArray = json.optJSONArray("filters")
-                    ?: throw WindowsEgressGuardException("WFP recovery marker filter list is missing")
-                if (filterArray.length() !in 1..MAX_FILTERS) {
-                    throw WindowsEgressGuardException("WFP recovery marker filter list has an invalid size")
-                }
-                val filters = (0 until filterArray.length()).map { index ->
-                    runCatching { UUID.fromString(filterArray.getString(index)).toString() }.getOrElse {
-                        throw WindowsEgressGuardException("WFP recovery marker contains an invalid filter key", it)
-                    }
-                }
-                if (markerFilterKey.toString() !in filters || filters.size != filters.distinct().size) {
-                    throw WindowsEgressGuardException("WFP recovery marker filter ownership is invalid")
-                }
-                val routeArray = json.optJSONArray("routes")
-                    ?: throw WindowsEgressGuardException("WFP recovery marker route list is missing")
-                if (routeArray.length() > MAX_ROUTES) {
-                    throw WindowsEgressGuardException("WFP recovery marker route list is too large")
-                }
-                val routes = (0 until routeArray.length()).map { index ->
-                    try {
-                        val route = routeArray.getJSONObject(index)
-                        val tuple = OwnedRoute(
-                            route.getString("prefix"),
-                            route.getInt("interfaceIndex"),
-                            route.getString("nextHop"),
-                            route.getInt("metric"),
-                        )
-                        val network = RouteInputs.network(tuple.destinationPrefix)
-                        require(network.prefix == tuple.destinationPrefix)
-                        require(tuple.interfaceIndex > 0 && tuple.routeMetric >= 0)
-                        require(RouteInputs.ip(tuple.nextHop).family == network.address.family)
-                        tuple
-                    } catch (failure: Exception) {
-                        throw WindowsEgressGuardException("WFP recovery marker contains an invalid route", failure)
-                    }
-                }
-                return RecoveryRecord(owner, filters, routes)
-            }
+            fun decode(description: String): RecoveryRecord = WindowsEgressRecoveryRecordCodec.decode(description)
         }
     }
 
@@ -1958,12 +1934,16 @@ internal class WindowsEgressGuardException(
     cause: Throwable? = null,
 ) : IllegalStateException(message, cause)
 
+internal interface WindowsPreparedScopedPermit : AutoCloseable {
+    fun install()
+}
+
 internal class WindowsScopedFlowLeaseRegistry<Flow, Resource : AutoCloseable>(
     private val resourceFactory: () -> Resource,
     private val installResource: (Resource, Flow) -> Unit,
     private val pendingCleanupFailureMessage: String,
 ) {
-    private val activeLeases = mutableMapOf<Flow, ResourceLease>()
+    private val activeLeases = mutableMapOf<Flow, AutoCloseable>()
     private val pendingResourceCleanup = mutableSetOf<Resource>()
 
     @Synchronized
@@ -1984,6 +1964,18 @@ internal class WindowsScopedFlowLeaseRegistry<Flow, Resource : AutoCloseable>(
             throw failure
         }
         return ResourceLease(resource) {
+            synchronized(this) { activeLeases.remove(flow) }
+        }.also { activeLeases[flow] = it }
+    }
+
+    /** Retains ownership before installation so a partially installed filter is always releasable. */
+    @Synchronized
+    fun prepare(flow: Flow, validate: (Flow) -> Unit = {}): PreparedLease {
+        closePendingResources()
+        validate(flow)
+        check(flow !in activeLeases) { "This scoped socket tuple already has a live WFP lease" }
+        val resource = resourceFactory()
+        return PreparedLease(resource, flow) {
             synchronized(this) { activeLeases.remove(flow) }
         }.also { activeLeases[flow] = it }
     }
@@ -2010,6 +2002,30 @@ internal class WindowsScopedFlowLeaseRegistry<Flow, Resource : AutoCloseable>(
     @Synchronized
     fun requireNoLiveLeases() {
         check(activeLeases.isEmpty()) { "Windows WFP guard cannot close while scoped socket flows are active" }
+    }
+
+    internal inner class PreparedLease(
+        private val resource: Resource,
+        private val flow: Flow,
+        private val onClose: () -> Unit,
+    ) : WindowsPreparedScopedPermit {
+        private var attempted = false
+        private var closed = false
+
+        @Synchronized
+        override fun install() {
+            check(!closed && !attempted) { "A prepared WFP lease can be installed only once" }
+            attempted = true
+            installResource(resource, flow)
+        }
+
+        @Synchronized
+        override fun close() {
+            if (closed) return
+            resource.close()
+            closed = true
+            onClose()
+        }
     }
 
     private inner class ResourceLease(

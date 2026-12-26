@@ -3,13 +3,21 @@ import os
 import sys
 from pathlib import Path
 
-from gi.repository import Gio, GLib
 
 
 def launch(entry, expected, receipt):
+    from gi.repository import Gio, GLib
+
     app = Gio.DesktopAppInfo.new_from_filename(os.fspath(entry))
     if app is None or Path(app.get_executable()).resolve(strict=True) != Path(expected).resolve(strict=True):
         raise ValueError("The desktop entry does not launch the installed executable")
+    pinned = Gio.DesktopAppInfo.new("ozero-Ozero.desktop")
+    if pinned is None or Path(pinned.get_filename()).resolve(strict=True) != entry.resolve(strict=True):
+        raise ValueError("The pinned desktop ID does not resolve to the installed launcher")
+    if pinned.get_startup_wm_class() != "ru-ozero-desktop-MainKt":
+        raise ValueError("Installed launcher ID and window identity do not match")
+    if not isinstance(app.get_icon(), Gio.ThemedIcon) or "ozero-Ozero" not in app.get_icon().get_names():
+        raise ValueError("Missing themed Ozero launcher icon")
     if app.get_boolean("DBusActivatable") or app.get_boolean("Terminal"):
         raise ValueError("A delegated launcher cannot attest the app process")
     children = []
@@ -71,17 +79,176 @@ def contrasting_icon(pixels, *, alpha=False):
     return bright >= 4 and dark >= 8
 
 
-def check_net_wm_icon(data):
+def net_wm_icon_frames(data):
     offset = 0
-    visible = False
+    frames = []
     while offset + 2 <= len(data):
-        width, height = data[offset:offset + 2]
-        assert 0 < width <= 1024 and 0 < height <= 1024
+        width, height = map(int, data[offset:offset + 2])
+        if not (0 < width <= 1024 and 0 < height <= 1024):
+            return None
         end = offset + 2 + width * height
-        assert end <= len(data)
-        visible |= width >= 24 and height >= 24 and contrasting_icon(data[offset + 2:end], alpha=True)
+        if end > len(data):
+            return None
+        frames.append((width, height, data[offset + 2:end]))
         offset = end
-    return offset == len(data) and visible
+    return frames if offset == len(data) else None
+
+
+def has_contrasting_icon(frames):
+    return frames is not None and any(
+        width >= 24 and height >= 24 and contrasting_icon(pixels, alpha=True)
+        for width, height, pixels in frames
+    )
+
+
+def check_net_wm_icon(data):
+    return has_contrasting_icon(net_wm_icon_frames(data))
+
+
+def ozero_icon_metrics(pixels, width, height):
+    """Return aggregate artwork evidence; never return pixels or display contents."""
+    if width != height or width < 24 or len(pixels) != width * height:
+        return None
+    dark = white = left = right = lower = 0
+    for index, pixel in enumerate(pixels):
+        if pixel >> 24 < 240:
+            continue
+        red, green, blue = (pixel >> 16) & 255, (pixel >> 8) & 255, pixel & 255
+        x, y = index % width, index // width
+        dark += abs(red - 16) <= 6 and abs(green - 37) <= 6 and abs(blue - 57) <= 6
+        if min(red, green, blue) >= 220:
+            white += 1
+            if height * 15 <= y * 100 < height * 55:
+                left += width * 8 <= x * 100 < width * 48
+                right += width * 52 <= x * 100 < width * 92
+            if height * 68 <= y * 100 < height * 90:
+                lower += 1
+    area = width * height
+    if dark * 100 < area * 12 or white * 100 < area * 3:
+        return None
+    if min(left, right, lower) < max(2, area // 400):
+        return None
+    return dark, white, left, right, lower
+
+
+def ozero_icon_matches(frames):
+    if frames is None:
+        return []
+    matches = []
+    for width, height, pixels in frames:
+        metrics = ozero_icon_metrics(pixels, width, height)
+        if metrics is not None:
+            matches.append((width, *metrics))
+    return matches
+
+
+def ozero_net_wm_icons(data):
+    return ozero_icon_matches(net_wm_icon_frames(data))
+
+
+def net_wm_icon_dimensions(frames):
+    """Return only validated dimensions, never icon pixels."""
+    return None if frames is None else [(width, height) for width, height, _ in frames]
+
+
+def require_ewmh_icon_capability(connection):
+    from Xlib import X, Xatom
+
+    root = connection.screen().root
+    assert root.get_attributes().all_event_masks & X.SubstructureRedirectMask, "No window manager redirect"
+    owner = connection.get_selection_owner(connection.intern_atom("WM_S0"))
+    assert getattr(owner, "id", owner), "No window manager selection owner"
+    check = connection.intern_atom("_NET_SUPPORTING_WM_CHECK")
+    icon = connection.intern_atom("_NET_WM_ICON")
+    anchor = root.get_full_property(check, Xatom.WINDOW)
+    assert anchor and len(anchor.value) == 1 and int(anchor.value[0]) != 0, "No EWMH capability owner"
+    window = connection.create_resource_object("window", int(anchor.value[0]))
+    self_check = window.get_full_property(check, Xatom.WINDOW)
+    assert self_check and list(self_check.value) == list(anchor.value), "Invalid EWMH capability owner"
+    supported = root.get_full_property(connection.intern_atom("_NET_SUPPORTED"), Xatom.ATOM)
+    assert supported and icon in supported.value, "EWMH icon capability was not advertised"
+
+
+def configure_wm_window(event, x):
+    fields = (
+        (x.CWX, "x", "x"), (x.CWY, "y", "y"),
+        (x.CWWidth, "width", "width"), (x.CWHeight, "height", "height"),
+        (x.CWBorderWidth, "border_width", "border_width"),
+        (x.CWSibling, "sibling", "sibling"), (x.CWStackMode, "stack_mode", "stack_mode"),
+    )
+    values = {name: getattr(event, source) for mask, name, source in fields if event.value_mask & mask}
+    if values:
+        event.window.configure(**values)
+
+
+def handle_wm_event(event, x, wm_state):
+    if event.type == x.MapRequest:
+        event.window.change_property(wm_state, wm_state, 32, [1, x.NONE])
+        event.window.map()
+    elif event.type == x.ConfigureRequest:
+        configure_wm_window(event, x)
+
+
+def advertise_ewmh_capability(receipt):
+    # An isolated, deliberately minimal WM: it handles only normal map/configure requests.
+    # It never writes an application's icon or pretends to be Cinnamon.
+    import select
+    import signal
+    from Xlib import X, Xatom, display, error
+
+    if not Path("/run/.containerenv").is_file() or os.environ.get("DISPLAY") != ":91":
+        raise ValueError("The EWMH fixture requires the isolated Mint display")
+    connection = display.Display()
+    root = connection.screen().root
+    check = connection.intern_atom("_NET_SUPPORTING_WM_CHECK")
+    supported = connection.intern_atom("_NET_SUPPORTED")
+    selection = connection.intern_atom("WM_S0")
+    owner = connection.get_selection_owner(selection)
+    if root.get_full_property(check, Xatom.WINDOW) is not None or getattr(owner, "id", owner):
+        raise ValueError("A window manager already exists")
+    failure = error.CatchError(error.BadAccess)
+    root.change_attributes(
+        event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask, onerror=failure,
+    )
+    connection.sync()
+    if failure.get_error():
+        raise RuntimeError("Could not own window manager redirect")
+    anchor = root.create_window(0, 0, 1, 1, 0, 0, X.InputOnly, X.CopyFromParent)
+    anchor.set_selection_owner(selection, X.CurrentTime)
+    anchor.change_property(check, Xatom.WINDOW, 32, [anchor.id])
+    anchor.change_property(
+        connection.intern_atom("_NET_WM_NAME"), connection.intern_atom("UTF8_STRING"), 8,
+        b"Ozero test window manager",
+    )
+    root.change_property(check, Xatom.WINDOW, 32, [anchor.id])
+    root.change_property(supported, Xatom.ATOM, 32, [connection.intern_atom("_NET_WM_ICON")])
+    connection.sync()
+    if getattr(connection.get_selection_owner(selection), "id", 0) != anchor.id:
+        raise RuntimeError("Could not own window manager selection")
+    require_ewmh_icon_capability(connection)
+    receipt.write_text("ready\n", encoding="ascii")
+    running = True
+
+    def stop(*_args):
+        nonlocal running
+        running = False
+
+    signal.signal(signal.SIGTERM, stop)
+    wm_state = connection.intern_atom("WM_STATE")
+    try:
+        while running:
+            if not connection.pending_events():
+                select.select([connection.fileno()], [], [], 0.5)
+            while running and connection.pending_events():
+                event = connection.next_event()
+                handle_wm_event(event, X, wm_state)
+            connection.flush()
+    finally:
+        root.delete_property(check)
+        root.delete_property(supported)
+        anchor.destroy()
+        connection.sync()
+        connection.close()
 
 
 def check_icccm_icon(connection, window):
@@ -123,8 +290,26 @@ def verify_window_icon(window_id, expected_pid):
         classes = window.get_wm_class()
         assert classes and "ru-ozero-desktop-MainKt" in classes, classes
         icon = window.get_full_property(connection.intern_atom("_NET_WM_ICON"), Xatom.CARDINAL)
+        frames = net_wm_icon_frames(icon.value) if icon is not None and icon.format == 32 else None
+        if os.environ.get("OZERO_MINT_EWMH_REQUIRED") == "1":
+            require_ewmh_icon_capability(connection)
+            assert icon is not None and icon.format == 32, "Missing EWMH window icon"
+            dimensions = net_wm_icon_dimensions(frames)
+            matches = ozero_icon_matches(frames)
+            sizes = sorted({item[0] for item in matches})
+            observed = sorted(set(dimensions or []))
+            safe_sizes = ",".join(f"{width}x{height}" for width, height in observed[:16]) or "none"
+            print("OZERO_MINT_EWMH_ICON_DIAG entries=" + str(len(dimensions or [])) +
+                  " sizes=" + safe_sizes + " artwork_sizes=" + str(len(sizes)), flush=True)
+            assert len(sizes) >= 2 and sizes[-1] >= 64, "Missing Ozero artwork at multiple sizes"
+            largest = max(matches, key=lambda entry: entry[0])
+            area = largest[0] * largest[0]
+            print("OZERO_MINT_EWMH_ICON_OK sizes=" + str(len(sizes)) +
+                  " min=" + str(sizes[0]) + " max=" + str(sizes[-1]) +
+                  " dark_pct=" + str(100 * largest[1] // area) +
+                  " white_pct=" + str(100 * largest[2] // area), flush=True)
         if icon is not None:
-            assert icon.format == 32 and check_net_wm_icon(icon.value), "Window EWMH icon missing or black"
+            assert icon.format == 32 and has_contrasting_icon(frames), "Window EWMH icon missing or black"
             backend = "EWMH"
         else:
             assert check_icccm_icon(connection, window), "Window ICCCM icon missing or black"
@@ -135,7 +320,17 @@ def verify_window_icon(window_id, expected_pid):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 4 and sys.argv[1] == "--icon":
+    if len(sys.argv) == 2 and sys.argv[1] == "--ewmh-check":
+        from Xlib import display
+
+        connection = display.Display()
+        try:
+            require_ewmh_icon_capability(connection)
+        finally:
+            connection.close()
+    elif len(sys.argv) == 3 and sys.argv[1] == "--ewmh-capability":
+        advertise_ewmh_capability(Path(sys.argv[2]))
+    elif len(sys.argv) == 4 and sys.argv[1] == "--icon":
         verify_window_icon(int(sys.argv[2]), int(sys.argv[3]))
     elif len(sys.argv) == 4 and sys.argv[1] == "--close":
         close_window(int(sys.argv[2]), int(sys.argv[3]))

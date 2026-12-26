@@ -20,21 +20,12 @@ class UrnetworkHostFailureBoundaryTest {
     private var closes = 0
 
     @Test
-    fun `packaged Wintun either stages a nonempty DLL or fails before invoking the platform opener`() {
-        val resource = "/native/warp/windows-x86_64/wintun.dll"
-        val bundled = javaClass.getResource(resource) != null
-        var opened = false
+    fun `Windows service failure propagates without opening a local adapter`() {
+        val original = IOException("service unavailable")
         val error = assertThrows(IOException::class.java) {
-            UrnetworkDesktopHostAdapter.openWindowsTunnel { path, options ->
-                opened = true
-                assertEquals(tunnel.name, options.name)
-                assertTrue(java.nio.file.Files.size(path) > 0)
-                throw IOException("fake opener")
-            }
+            UrnetworkDesktopHostAdapter.openWindowsTunnel { throw original }
         }
-        assertEquals(bundled, opened)
-        val expected = if (bundled) "fake opener" else "A required Wintun runtime is missing from the desktop package"
-        assertEquals(expected, error.message)
+        assertSame(original, error)
     }
 
     @Test

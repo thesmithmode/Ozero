@@ -17,7 +17,7 @@ internal class OzeroVpnServiceStartCoordinator(
     private var latestStart: Job? = null
 
     @Synchronized
-    fun start() {
+    fun start(explicit: Boolean = false) {
         if (deps.startJobRef.get()?.isCompleted == false) return
         if (!deps.starting.compareAndSet(false, true) && deps.shutdownJobRef.get()?.isCompleted != false) return
         PersistentLoggers.info(TAG, "startVpn entry")
@@ -51,7 +51,7 @@ internal class OzeroVpnServiceStartCoordinator(
             PersistentLoggers.debug(TAG, "loadOnce done libraryLoaded=${deps.isTunnelLibraryLoaded()}")
             if (externalVpnActive) delay(deps.externalVpnReleaseDelayMs)
             ensureActive()
-            if (!deps.stopping.get()) deps.startSequence()
+            if (!deps.stopping.get()) deps.startSequence(explicit)
         }
         // Publish ownership before a direct dispatcher can execute/finish or STOP can cancel.
         latestStart = job
@@ -84,7 +84,7 @@ internal class OzeroVpnServiceStartCoordinator(
         val logActiveExternalVpn: () -> Boolean,
         val loadTunnelLibrary: () -> Unit,
         val isTunnelLibraryLoaded: () -> Boolean,
-        val startSequence: suspend () -> Unit,
+        val startSequence: suspend (Boolean) -> Unit,
         val acquireRuntime: suspend () -> Boolean = { true },
         val onShutdownCancelled: () -> Unit = {},
     )

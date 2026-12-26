@@ -6,10 +6,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -19,7 +19,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -80,7 +79,18 @@ class FptnDesktopSettingsScreenTest {
                         state = state,
                         operationPending = operationPending,
                         failure = null,
-                        tokenActions = FptnTokenActions(importError = importError, save = { it == "valid-draft" }),
+                        tokenActions = FptnTokenActions(
+                            importError = importError,
+                            save = {
+                                if (it == "valid-draft") {
+                                    events += "save-token"
+                                    servers = listOf(server)
+                                    importError = null
+                                    true
+                                } else false
+                            },
+                            clearError = { importError = null },
+                        ),
                         onImport = {
                             events += "import"
                             servers = listOf(server)
@@ -97,33 +107,30 @@ class FptnDesktopSettingsScreenTest {
             }
         }
 
-        onNodeWithTag("fptn_about_card").assertIsDisplayed()
-        // Same about text as Android; no untranslated English terms in the card.
-        onNodeWithText("FPTN — это полностью разработанная с нуля технология VPN", substring = true).assertExists()
-        onNodeWithText(FPTN_DESKTOP_TUN_NOTE).assertExists()
-        onNodeWithText("runtime", substring = true, ignoreCase = true).assertDoesNotExist()
-        onNodeWithTag("fptn_token_card").assertIsDisplayed()
-        onNodeWithTag("fptn_bot_hint").assertExists()
-        onNodeWithTag("fptn_server_list").assertDoesNotExist()
-        onNodeWithText("Не удалось прочитать токен FPTN.").assertExists()
+        assertUnreadableTokenState()
+        runOnIdle { importError = null }
+        onNodeWithTag("fptn_server_list").assertHasNoClickAction()
+        onNodeWithText("Введите токен, чтобы увидеть список серверов").assertExists()
         onNodeWithText("Токен хранится локально, чтобы его не приходилось импортировать при каждом запуске.")
-            .assertExists()
-        onNodeWithText("Импортировать токен").assertIsEnabled()
-        onNodeWithText("Подключить FPTN").assertIsNotEnabled()
+            .assertDoesNotExist()
+        onNodeWithTag("fptn_token_save").assertIsNotEnabled()
+        onNodeWithText("Подключить FPTN").assertDoesNotExist()
         onNodeWithTag("fptn_sni_field").assertIsEnabled()
         checkTokenDraft()
-        onNodeWithText("Импортировать токен").performScrollTo().assertIsDisplayed().performClick()
         waitForIdle()
 
-        runOnIdle { assertEquals(listOf("import"), events.toList()) }
-        onNodeWithText("Заменить токен").assertIsEnabled()
-        onNodeWithText("Подключить FPTN").assertIsNotEnabled()
+        runOnIdle { assertEquals(listOf("save-token"), events.toList()) }
+        onNodeWithTag("fptn_token_edit").assertIsEnabled()
+        onNodeWithText("Подключить FPTN").assertDoesNotExist()
         onNodeWithTag("fptn_server_list").assertExists()
         onNodeWithTag("fptn_bypass_card").assertExists()
-        onNodeWithText("Primary server").performScrollTo().assertIsDisplayed().performClick()
+        onNodeWithTag("fptn_server_list").performScrollTo().performClick()
+        onNodeWithText("🇺🇸").assertExists()
+        onNodeWithText("primary.example:443").assertDoesNotExist()
+        onNodeWithTag("fptn_server_${FptnDesktopServerSelection.serverId(server)}").performClick()
         waitForIdle()
         runOnIdle { assertEquals(server, selectedServer) }
-        onNodeWithText("Подключить FPTN").assertIsEnabled()
+        onNodeWithText("Подключить FPTN").assertDoesNotExist()
 
         onNode(hasSetTextAction() and hasText(DEFAULT_FPTN_SNI_DOMAIN))
             .performScrollTo().performTextReplacement("custom.example")
@@ -136,25 +143,59 @@ class FptnDesktopSettingsScreenTest {
         onNodeWithText("Сохранённое значение: $DEFAULT_FPTN_SNI_DOMAIN").assertExists()
         onNodeWithTag("fptn_sni_reset").assertIsNotEnabled()
 
-        onNodeWithText("Подключить FPTN").performScrollTo().assertIsDisplayed().performClick()
-        waitForIdle()
-        runOnIdle { assertEquals("connect", events.last()) }
         state = DesktopVpnController.State.VERIFIED
         waitForIdle()
-        onNodeWithText("Заменить токен").assertIsNotEnabled()
-        onNodeWithText("Отключить FPTN").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
-        waitForIdle()
+        onNodeWithTag("fptn_token_edit").assertIsNotEnabled()
+        onNodeWithText("Отключить FPTN").assertDoesNotExist()
         runOnIdle {
-            assertEquals("disconnect", events.last())
-            assertEquals(
-                listOf("import", "select:Primary server", "save-sni", "reset-sni", "connect", "disconnect"),
-                events.toList(),
-            )
+            assertEquals(listOf("save-token", "select:Primary server", "save-sni", "reset-sni"), events.toList())
         }
         operationPending = true
         waitForIdle()
-        onNodeWithText("Подождите…").assertIsNotEnabled()
         onNodeWithTag("fptn_sni_save").assertIsNotEnabled()
+    }
+
+    private fun ComposeUiTest.assertUnreadableTokenState() {
+        onNodeWithTag("fptn_about_card").assertDoesNotExist()
+        onNodeWithText("Импортировать токен").assertDoesNotExist()
+        onNodeWithText("Заменить токен").assertDoesNotExist()
+        onNodeWithText("В ПК-версии FPTN работает через системный TUN. Отключите его перед переключением движка.")
+            .assertDoesNotExist()
+        onNodeWithText("runtime", substring = true, ignoreCase = true).assertDoesNotExist()
+        onNodeWithTag("fptn_token_card").assertIsDisplayed()
+        onNodeWithTag("fptn_bot_hint").assertExists()
+        onNodeWithTag("fptn_server_list").assertDoesNotExist()
+        onNodeWithText("Не удалось прочитать токен FPTN.").assertExists()
+        onNodeWithText("Ключ не задан").assertDoesNotExist()
+        onNodeWithText("Ключ сохранён").assertDoesNotExist()
+    }
+
+    @Test
+    fun `duplicate names show endpoint while distinct names do not`() = runComposeUiTest {
+        val first = FptnDesktopServer("Same", "first.example", 443, "first", "DE")
+        val second = FptnDesktopServer("Same", "second.example", 8443, "second", "DE")
+        val unique = FptnDesktopServer("Unique", "unique.example", 443, "third", null)
+        setContent {
+            OzeroDesktopTheme {
+                FptnDesktopSettingsScreen(
+                    servers = listOf(first, second, unique),
+                    selectedServer = first,
+                    sniEditorState = FptnSniEditorUiState(DEFAULT_FPTN_SNI_DOMAIN, DEFAULT_FPTN_SNI_DOMAIN, null),
+                    sniEditorActions = FptnSniEditorUiActions({}, {}, {}),
+                    state = DesktopVpnController.State.STOPPED,
+                    operationPending = false,
+                    failure = null,
+                    onImport = {},
+                    onSelectServer = {},
+                    onConnect = {},
+                    onDisconnect = {},
+                )
+            }
+        }
+        onNodeWithTag("fptn_server_list").performScrollTo().performClick()
+        onNodeWithText("first.example:443").assertExists()
+        onNodeWithText("second.example:8443").assertExists()
+        onNodeWithText("unique.example:443").assertDoesNotExist()
     }
 
     @Test
@@ -184,26 +225,34 @@ class FptnDesktopSettingsScreenTest {
                 }
             }
         }
-        onNodeWithText("backup.example:8443").performScrollTo().performClick()
+        onNodeWithTag("fptn_server_list").performScrollTo().performClick()
+        onNodeWithTag("fptn_server_${FptnDesktopServerSelection.serverId(backup)}").performClick()
         waitForIdle()
-        onNodeWithText("Backup").assertIsSelected()
-        onNodeWithText("Подключить FPTN").performScrollTo().performClick()
+        onNodeWithText("Backup").assertExists()
+        onNodeWithTag("fptn_server_list").performScrollTo().performClick()
+        onNodeWithTag("fptn_server_${FptnDesktopServerSelection.serverId(backup)}").assertIsSelected()
         pending = true
         waitForIdle()
-        onNodeWithText("Подождите…").assertIsNotEnabled()
-        onNodeWithText("First").assertIsNotEnabled()
-        onNodeWithText("Заменить токен").assertIsNotEnabled()
+        onNodeWithTag("fptn_server_${FptnDesktopServerSelection.serverId(backup)}").assertDoesNotExist()
+        pending = false
+        waitForIdle()
+        onNodeWithTag("fptn_server_${FptnDesktopServerSelection.serverId(backup)}").assertDoesNotExist()
+        pending = true
+        waitForIdle()
+        onNodeWithTag("fptn_server_list").assertHasNoClickAction()
+        onNodeWithTag("fptn_token_edit").assertIsNotEnabled()
         state = DesktopVpnController.State.ACTIVE_UNVERIFIED
         pending = false
         waitForIdle()
-        onNodeWithText("Backup").assertIsSelected().assertIsNotEnabled()
-        onNodeWithText("Проверка подключения…").performScrollTo().assertIsEnabled().performClick()
+        onNodeWithText("Backup").assertExists()
+        onNodeWithTag("fptn_server_list").assertHasNoClickAction()
         state = DesktopVpnController.State.STOPPED
         waitForIdle()
-        onNodeWithText("Backup").assertIsSelected().assertIsEnabled()
-        onNodeWithText("Подключить FPTN").performScrollTo().performClick()
+        onNodeWithTag("fptn_server_list").performScrollTo().performClick()
+        onNodeWithTag("fptn_server_${FptnDesktopServerSelection.serverId(backup)}").assertIsSelected().performClick()
         waitForIdle()
-        assertEquals(listOf("backup.example", "disconnect", "backup.example"), events)
+        assertEquals(backup, selected)
+        assertEquals(emptyList<String>(), events)
     }
 
     @Test
@@ -236,14 +285,14 @@ class FptnDesktopSettingsScreenTest {
 
         onNodeWithText("Не удалось запустить FPTN.").assertExists()
         onNodeWithText("Не удалось поднять системный TUN").assertExists()
-        onNodeWithText("Импортировать токен").assertIsNotEnabled()
-        onNodeWithText("Отключить FPTN").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
-        waitForIdle()
-        assertEquals(1, disconnectCalls)
+        onNodeWithText("Ключ не задан").assertExists()
+        onNodeWithTag("fptn_token_save").assertIsNotEnabled()
+        onNodeWithText("Отключить FPTN").assertDoesNotExist()
+        assertEquals(0, disconnectCalls)
     }
 
     @Test
-    fun `saved token is masked editable only when idle and remains saved after a replacement`() = runComposeUiTest {
+    fun `saved token is hidden editable only when idle and remains saved after a replacement`() = runComposeUiTest {
         val server = FptnDesktopServer("Existing", "server.example", 443, "fingerprint", null)
         var state by mutableStateOf(DesktopVpnController.State.STOPPED)
         val submitted = mutableListOf<String>()
@@ -264,6 +313,9 @@ class FptnDesktopSettingsScreenTest {
                 }
             }
         }
+        onNodeWithText("Ключ сохранён").assertExists()
+        onNodeWithText("********").assertDoesNotExist()
+        onNodeWithText("replacement").assertDoesNotExist()
         onNodeWithTag("fptn_token_field").assertIsNotEnabled()
         onNodeWithTag("fptn_token_save").assertDoesNotExist()
         onNodeWithTag("fptn_token_edit").performScrollTo().assertIsEnabled().performClick()
@@ -271,6 +323,8 @@ class FptnDesktopSettingsScreenTest {
         onNodeWithTag("fptn_token_save").performClick()
         onNodeWithTag("fptn_token_field").assertIsEnabled().performTextReplacement("replacement")
         onNodeWithTag("fptn_token_save").performClick()
+        onNodeWithText("********").assertDoesNotExist()
+        onNodeWithText("replacement").assertDoesNotExist()
         onNodeWithTag("fptn_token_field").assertIsNotEnabled()
         onNodeWithTag("fptn_token_save").assertDoesNotExist()
         onNodeWithTag("fptn_token_edit").assertIsEnabled()
@@ -348,8 +402,9 @@ class FptnDesktopSettingsScreenTest {
         tokenField.performTextReplacement("invalid-draft")
         saveToken.performScrollTo().assertIsEnabled().performClick()
         saveToken.assertIsEnabled()
+        onNodeWithText("Ключ сохранён").assertDoesNotExist()
         tokenField.performTextReplacement("  valid-draft  ")
         saveToken.performClick()
-        saveToken.assertIsNotEnabled()
+        onNodeWithTag("fptn_token_edit").assertIsEnabled()
     }
 }

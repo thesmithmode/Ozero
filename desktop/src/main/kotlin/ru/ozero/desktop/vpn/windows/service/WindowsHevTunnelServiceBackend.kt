@@ -8,6 +8,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -40,6 +41,97 @@ internal class WindowsHevTunnelServiceBackend(
         awaitWindowsCommand(ProcessBuilder(command).redirectErrorStream(true).start(), 10_000)
     },
 ) : WindowsHevTunnelBackend {
+    private val classifierSecurity = WindowsClassifierRuntimeSecurity(
+        environment, ::requireSecureDirectory,
+    ) { executable, directory, message, args -> runIcacls(executable, directory, message, args.toList()) }
+
+    /** Stages only the pinned Wintun DLL in the same protected, recoverable service runtime root. */
+    internal fun stagePacketWintun(
+        leaseId: java.util.UUID,
+        onStage: (WindowsPacketStartupStage) -> Unit = {},
+    ): WindowsStagedWintun {
+        fun report(stage: WindowsPacketStartupStage) {
+            runCatching { onStage(stage) }
+        }
+        check(isWindowsHost()) { "Windows packet tunnel backend is available only on Windows" }
+        val runtime = runtimeProvider()
+        require(runtime.platform == HevRuntimePlatform.WINDOWS_X86_64) { "Unsupported Wintun runtime" }
+        val directory = (runtimeRootProvider ?: ::serviceRuntimeRoot)(true).resolve(leaseId.toString())
+        Files.createDirectory(directory)
+        report(WindowsPacketStartupStage.PACKET_RUNTIME_DIRECTORY_CREATED)
+        val staged = WindowsStagedWintun(directory.resolve(WINTUN_FILE)) {
+            deletePacketWintunWithRetry(directory.resolve(WINTUN_FILE)) {
+                (treeDeleter ?: ::deleteTree)(directory)
+            }
+        }
+        try {
+            (restrictAcl ?: ::restrictDirectoryAcl)(directory)
+            (securePath ?: ::requireSecureDirectory)(directory)
+            report(WindowsPacketStartupStage.PACKET_RUNTIME_PROTECTED)
+            val wintun = (resourceReader ?: ::readResource)(WINTUN_RESOURCE, MAX_WINTUN_BYTES)
+            report(WindowsPacketStartupStage.PACKET_RUNTIME_READ)
+            verifySha256(wintun, requireNotNull(runtime.wintunDllSha256), "Wintun runtime")
+            report(WindowsPacketStartupStage.PACKET_RUNTIME_HASH_VERIFIED)
+            Files.write(staged.dll, wintun, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+            (securePath ?: ::requireSecureDirectory)(directory)
+            return staged
+        } catch (failure: Throwable) {
+            try {
+                staged.close()
+            } catch (cleanupFailure: Throwable) {
+                failure.addSuppressed(cleanupFailure)
+                throw WindowsPacketStartFailure(staged, failure)
+            }
+            throw failure
+        }
+    }
+
+    /** Uses the already protected Ozero parent; users receive read/execute only on their classifier. */
+    internal fun classifierRuntimeStager(): WindowsDirectClassifierRuntimeStager = WindowsDirectClassifierRuntimeStager(
+        prepareRoot = {
+            val programData = environment("ProgramData") ?: throw IOException("ProgramData is unavailable")
+            val parent = Path.of(programData, "Ozero").toAbsolutePath().normalize()
+            requireSecureDirectory(checkNotNull(parent.parent))
+            secureDirectory(parent, create = true)
+            classifierSecurity.requireDirectory(parent)
+            val root = parent.resolve("ClassifierRuntime")
+            if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) Files.createDirectory(root)
+            classifierSecurity.requireDirectory(root)
+            restrictDirectoryAcl(root)
+            classifierSecurity.grantRead(root, "S-1-5-11", inherit = false)
+            classifierSecurity.requireDirectory(root)
+            root
+        },
+        protectSession = { directory, sid ->
+            requireSecureDirectory(directory)
+            restrictDirectoryAcl(directory)
+            classifierSecurity.grantRead(directory, sid, inherit = true)
+            classifierSecurity.requireDirectory(directory)
+        },
+        verifyDirectory = classifierSecurity::requireDirectory,
+        openResource = { name ->
+            javaClass.getResourceAsStream(name) ?: throw IOException("Bundled classifier resource is missing")
+        },
+        verifyFile = { path, digest ->
+            classifierSecurity.requireFile(path)
+            WindowsLockedClassifierFile.matches(path, digest)
+        },
+        deleteTree = ::deleteTree,
+        existingRoot = {
+            val programData = environment("ProgramData") ?: throw IOException("ProgramData is unavailable")
+            val parent = Path.of(programData, "Ozero").toAbsolutePath().normalize()
+            val root = parent.resolve("ClassifierRuntime")
+            if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) {
+                null
+            } else {
+                requireSecureDirectory(checkNotNull(parent.parent))
+                classifierSecurity.requireDirectory(parent)
+                classifierSecurity.requireDirectory(root)
+                root
+            }
+        },
+    )
+
     override fun recoverBeforeNetworkRestoration() {
         check(isWindowsHost()) {
             "Windows HEV recovery is available only on Windows"
@@ -214,21 +306,18 @@ internal class WindowsHevTunnelServiceBackend(
         requireSecureDirectory(directory)
         val systemRoot = environment("SystemRoot") ?: throw IOException("SystemRoot is unavailable.")
         val icacls = Path.of(systemRoot, "System32", "icacls.exe")
-        runIcacls(icacls, directory, "Could not reset HEV service runtime ACL", "/reset")
+        runIcacls(icacls, directory, "Could not reset HEV service runtime ACL", listOf("/reset"))
         runIcacls(
             icacls,
             directory,
             "Could not protect HEV service runtime ACL",
-            "/inheritance:r",
-            "/grant:r",
-            "*S-1-5-18:(OI)(CI)F",
-            "*S-1-5-32-544:(OI)(CI)F",
+            listOf("/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"),
         )
-        runIcacls(icacls, directory, "HEV service runtime ACL verification failed", "/verify")
+        runIcacls(icacls, directory, "HEV service runtime ACL verification failed", listOf("/verify"))
     }
 
-    private fun runIcacls(icacls: Path, directory: Path, failureMessage: String, vararg arguments: String) {
-        val result = executeAcl(listOf(icacls.toString(), directory.toAbsolutePath().toString(), *arguments))
+    private fun runIcacls(icacls: Path, directory: Path, failureMessage: String, arguments: List<String>) {
+        val result = executeAcl(listOf(icacls.toString(), directory.toAbsolutePath().toString()) + arguments)
         check(result.completed && result.terminated && result.exitCode == 0) {
             when {
                 !result.terminated -> "$failureMessage: process remained alive after forced termination"
@@ -313,6 +402,41 @@ internal class WindowsHevTunnelServiceBackend(
         const val MAX_DIAGNOSTIC_CHARS = 4_096
         const val INVALID_FILE_ATTRIBUTES = -1
         const val FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+    }
+}
+
+/** Wintun can briefly retain its DLL while its own asynchronous device cleanup finishes. */
+internal fun deletePacketWintunWithRetry(
+    dll: Path,
+    pause: () -> Unit = { Thread.sleep(250) },
+    delete: () -> Unit,
+) {
+    repeat(20) { attempt ->
+        try {
+            delete()
+            return
+        } catch (failure: AccessDeniedException) {
+            val failedPath = failure.file?.let { runCatching { Path.of(it).toAbsolutePath().normalize() }.getOrNull() }
+            if (failedPath != dll.toAbsolutePath().normalize() || attempt == 19) throw failure
+            try {
+                pause()
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                failure.addSuppressed(interrupted)
+                throw failure
+            }
+        }
+    }
+}
+
+internal class WindowsStagedWintun(val dll: Path, private val delete: () -> Unit) : AutoCloseable {
+    private var closed = false
+
+    @Synchronized
+    override fun close() {
+        if (closed) return
+        delete()
+        closed = true
     }
 }
 

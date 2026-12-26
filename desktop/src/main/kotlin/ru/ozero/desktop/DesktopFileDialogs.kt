@@ -1,15 +1,19 @@
 package ru.ozero.desktop
 
+import java.awt.BorderLayout
+import java.awt.Dimension
 import java.awt.FileDialog
 import java.awt.Frame
 import java.awt.GridLayout
 import java.io.File
 import java.io.FilenameFilter
 import java.util.Arrays
-import javax.swing.JPasswordField
 import javax.swing.JLabel
 import javax.swing.JOptionPane
 import javax.swing.JPanel
+import javax.swing.JPasswordField
+import javax.swing.JScrollPane
+import javax.swing.JTextArea
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
@@ -110,12 +114,48 @@ internal class DesktopFileDialogs(private val show: (FileDialog) -> Unit) {
 internal interface DesktopBackupDialogLauncher {
     fun chooseBackupFile(save: Boolean): File?
     fun requestPassword(confirm: Boolean): CharArray?
+
+    fun confirmImportWarning(
+        title: String,
+        message: String,
+        continueLabel: String,
+        cancelLabel: String,
+    ): Boolean = false
 }
 
 internal object SystemDesktopBackupDialogLauncher : DesktopBackupDialogLauncher {
     override fun chooseBackupFile(save: Boolean): File? = chooseDesktopBackupFile(save)
 
     override fun requestPassword(confirm: Boolean): CharArray? = requestDesktopBackupPassword(confirm)
+
+    override fun confirmImportWarning(
+        title: String,
+        message: String,
+        continueLabel: String,
+        cancelLabel: String,
+    ): Boolean {
+        val warningText = JTextArea(message, 8, 52).apply {
+            isEditable = false
+            isFocusable = false
+            isOpaque = false
+            lineWrap = true
+            wrapStyleWord = true
+        }
+        val content = JPanel(BorderLayout()).apply {
+            add(JScrollPane(warningText).apply { preferredSize = Dimension(480, 180) }, BorderLayout.CENTER)
+        }
+        val options = arrayOf(continueLabel, cancelLabel)
+        return JOptionPane.showOptionDialog(
+            null,
+            content,
+            title,
+            JOptionPane.DEFAULT_OPTION,
+            JOptionPane.WARNING_MESSAGE,
+            null,
+            options,
+            cancelLabel,
+        ) == 0
+    }
 }
 
 internal fun requestDesktopBackupPassword(

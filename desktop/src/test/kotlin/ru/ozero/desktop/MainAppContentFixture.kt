@@ -8,6 +8,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.job
 
 @OptIn(ExperimentalTestApi::class)
 internal abstract class MainAppContentFixture : MainOrchestrationFixture() {
@@ -24,16 +25,22 @@ internal abstract class MainAppContentFixture : MainOrchestrationFixture() {
             } else {
                 state.singboxSettingsScrollState
             }
-            withLazyState(lazyState) {
-                runComposeUiTest {
-                    mainClock.autoAdvance = false
-                    setContent {
-                        state.coroutineScope = rememberCoroutineScope()
-                        Box(Modifier.size(460.dp, 800.dp)) { state.DesktopAppContent() }
+            var scopeReady = false
+            try {
+                withLazyState(lazyState) {
+                    runComposeUiTest {
+                        mainClock.autoAdvance = false
+                        setContent {
+                            state.coroutineScope = rememberCoroutineScope()
+                            scopeReady = true
+                            Box(Modifier.size(460.dp, 800.dp)) { state.DesktopAppContent() }
+                        }
+                        settle()
+                        scenario(state)
                     }
-                    settle()
-                    scenario(state)
                 }
+            } finally {
+                if (scopeReady) retireDesktopAppTestScope(state.coroutineScope.coroutineContext.job)
             }
         }
     }

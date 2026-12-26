@@ -26,10 +26,13 @@ import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DesktopAboutScreen
 import ru.ozero.desktop.settings.DesktopAutoModeSettingsScreen
 import ru.ozero.desktop.settings.DesktopEngineOption
+import ru.ozero.desktop.settings.startGfVpnPacks
 import ru.ozero.desktop.settings.DesktopGfVpnActions
+import ru.ozero.desktop.settings.DesktopGfVpnCatalogState
+import ru.ozero.desktop.settings.DesktopGfVpnScreenFeedback
+import ru.ozero.desktop.settings.DesktopGfVpnSettingsScreen
 import ru.ozero.desktop.settings.desktopMoveAutoChoice
 import ru.ozero.desktop.settings.desktopString
-import ru.ozero.desktop.settings.DesktopGfVpnSettingsScreen
 import ru.ozero.desktop.settings.DesktopLanguageScreen
 import ru.ozero.desktop.settings.DesktopLogExport
 import ru.ozero.desktop.settings.DesktopMasqueSettingsScreen
@@ -205,6 +208,18 @@ private fun DesktopAppState.AppSettingsOverview(modifier: Modifier) {
     )
 }
 
+internal fun singboxTunStatusKey(owner: String?, access: DesktopHomeAccess): String? {
+    if (owner != SINGBOX_ENGINE_ID && owner != "byedpi-singbox") return null
+    return when (access) {
+        DesktopHomeAccess.Confirmed -> "main_status_connected"
+        DesktopHomeAccess.Checking -> "desktop_status_checking"
+        DesktopHomeAccess.Recovering -> "desktop_status_network_recheck"
+        DesktopHomeAccess.Unconfirmed, DesktopHomeAccess.RecoveryExhausted -> "desktop_status_unconfirmed"
+        DesktopHomeAccess.Failed -> "main_status_failed"
+        else -> null
+    }
+}
+
 @Composable
 private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier) {
     var savedPreview by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
@@ -244,6 +259,16 @@ private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier) {
             refreshingSubscriptionId = refreshingSubscriptionId,
             subscriptionError = subscriptionError,
             anotherSessionActive = cachedSingboxSelectionBlocked(includeLive = false),
+            tunStatusKey = singboxTunStatusKey(
+                proxyConnectionSnapshot.engineId,
+                desktopHomeAccess(
+                    proxyConnectionSnapshot,
+                    byeDpiState,
+                    policyProbe != null,
+                    policyRuntime.currentPolicySession?.probeResult,
+                    connecting = autoConnectPending,
+                ),
+            ),
             probe = ru.ozero.desktop.settings.SingboxProbePresentation(
                 results = singboxProbeResults.takeIf { singboxProbeIpv6 == userPreferences.ipv6Enabled }.orEmpty(),
                 pending = singboxProbePendingIds,
@@ -272,6 +297,7 @@ private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier) {
             selectedSubscriptionProfileId = selectedSubscriptionProfileId,
             chainProfileIds = userPreferences.singboxChainProfileIds,
             onChainProfileToggle = { id, enabled -> changeSingboxChainMember(id, enabled) },
+            onMoveChainProfile = ::moveSingboxChainMember,
             onRemoveMissingChainProfile = { id -> changeSingboxChainMember(id, add = false, missingOnly = true) },
             sortSubscriptionProfilesByName = userPreferences.singboxSortByName,
             onSubscriptionProfileSortChanged = setSubscriptionProfileSortByName,
@@ -305,6 +331,7 @@ private fun DesktopAppState.AppSettingsFptn(modifier: Modifier) {
         modifier = modifier,
         scrollState = fptnSettingsScrollState,
         servers = fptnToken?.servers.orEmpty(),
+        savedToken = fptnRawToken.orEmpty(),
         selectedServer = selectedFptnServer,
         sniEditorState = FptnSniEditorUiState(fptnSni, fptnSniDraft, fptnSniError),
         sniEditorActions = FptnSniEditorUiActions(
@@ -353,7 +380,7 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
             onShowPrevious = ::showPreviousByeDpiStrategyHistory,
             saved = DesktopSavedByeDpiPanel(
                 entries = byeDpiSettings.savedStrategies,
-                activeArgs = byeDpiSettings.args,
+                activeArgs = runCatching { byeDpiSettings.effectiveArgs() }.getOrNull().orEmpty(),
                 edit = ::editByeDpiSavedStrategy,
                 pin = ::pinByeDpiSavedStrategy,
                 delete = ::deleteByeDpiSavedStrategy,
@@ -386,7 +413,13 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
         byeDpiOperationPending || proxyConnectionSnapshot.operationPending || byeDpiStrategyBlocksConnection,
         settings = byeDpiSettings,
         settingsError = byeDpiSettingsError,
-        sharedPolicy = shared,
+        presentation = ByeDpiConnectionPresentation(
+            sharedPolicy = shared,
+            unconfirmed = desktopHomeAccess(
+                proxyConnectionSnapshot, byeDpiState, policyProbe != null,
+                policyRuntime.currentPolicySession?.probeResult, connecting = autoConnectPending,
+            ) == DesktopHomeAccess.Unconfirmed,
+        ),
         onOpenStrategy = if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             { strategyOpen = true }
         } else {
@@ -442,6 +475,7 @@ internal fun DesktopAppState.AppSettingsWarp(modifier: Modifier, transportContro
         actions = WarpProfileActions(
             transportControls = transportControls,
             onGenerate = generateWarpProfile,
+            onGenerateFromCyberportal = generateWarpProfileFromCyberportal,
             onCancelGenerate = cancelWarpProfileGeneration,
             onImport = importWarpProfile,
             onConnect = {
@@ -472,7 +506,6 @@ internal fun DesktopAppState.AppSettingsWarp(modifier: Modifier, transportContro
             },
             onCreateCopy = createWarpProfileCopy,
             onSelect = selectManualWarpProfile,
-            onRename = renameWarpProfile,
             onEdit = editWarpProfile,
             onDelete = deleteWarpProfile,
             onRetryRuntime = if (ui.warpRuntimeSupport == null) ({ warpProbeGeneration++ }) else null,
@@ -537,14 +570,7 @@ private fun DesktopAppState.AppSettingsOpera(modifier: Modifier) {
             val updated = userPreferences.copy(engineAutoPriority = priority)
             savePreferenceChange(updated, "Не удалось сохранить Auto-приоритет Opera.")
         },
-        onSave = { region, selection, address ->
-            val updatedPreferences = userPreferences.copy(
-                operaRegion = region,
-                operaSelection = selection,
-                operaServerAddress = address,
-            )
-            savePreferenceChange(updatedPreferences, "Не удалось сохранить настройки Opera Proxy.")
-        },
+        onSave = { region, selection, address -> saveOperaSettings(region, selection, address) },
     )
 }
 
@@ -578,28 +604,56 @@ internal fun DesktopAppState.AppSettingsGfVpn(modifier: Modifier) {
         nodes = gfVpnNodes,
         latencies = gfVpnLatencies,
         autoEnabled = DesktopEngineOption.GFVPN.name in userPreferences.engineAutoPriority,
-        message = when {
-            gfVpnSharedPolicyOwned -> desktopString("desktop_gfvpn_shared_policy")
-            gfVpnAutoRefreshPending -> desktopString("desktop_gfvpn_refreshing_background")
-            else -> gfVpnMessage
-        },
+        feedback = DesktopGfVpnScreenFeedback(
+            message = when {
+                gfVpnSharedPolicyOwned -> desktopString("desktop_gfvpn_shared_policy")
+                gfVpnAutoRefreshPending -> desktopString("desktop_gfvpn_refreshing_background")
+                else -> gfVpnMessage
+            },
+            error = gfVpnError ?: proxyConnectionSnapshot.errorMessage
+                .takeIf { gfVpnSessionActive || gfVpnSharedPolicyOwned } ?: gfVpnAutoRefreshError,
+            busy = gfVpnBusy || desktopBackupRestoring,
+            operationPending = gfVpnOperationPending || gfVpnSharedPolicyOwned,
+            canCancelStart = gfVpnStartOwner != null && !gfVpnStartCancelling,
+        ),
         runtimeSupported = gfVpnController.supported,
-        error = gfVpnError ?: proxyConnectionSnapshot.errorMessage
-            .takeIf { gfVpnSessionActive || gfVpnSharedPolicyOwned } ?: gfVpnAutoRefreshError,
-        busy = gfVpnBusy || desktopBackupRestoring,
+        cyberportalCatalog = DesktopGfVpnCatalogState(gfVpnPublicPacks, gfVpnPublicPacksLoading),
         state = gfVpnConnectionState,
-        operationPending = gfVpnOperationPending || gfVpnSharedPolicyOwned,
         actions = DesktopGfVpnActions(
             onSave = saveGfVpnSettings,
             onRefresh = refreshGfVpn.takeUnless { gfVpnAutoRefreshPending },
             onMeasure = measureGfVpn,
             onSelect = selectGfVpnNode,
             onAutoEnabled = setGfVpnAutoEnabled,
+            onLoadCyberportalPacks = loadGfVpnCyberportalPacks,
+            onQuickStart = if (loadedGfVpnSettings.isSuccess) {
+                { chosen ->
+                    startGfVpnPacks(
+                        current = gfVpnSettings,
+                        published = gfVpnPublicPacks,
+                        chosen = chosen,
+                        save = { next ->
+                            saveGfVpnSettings(next)
+                            gfVpnSettings == next && gfVpnError == null
+                        },
+                        connect = connectGfVpn,
+                    )
+                }
+            } else {
+                null
+            },
             onConnect = connectGfVpn,
+            onOpenSplitTunnel = { navigationState.openSettingsTab(DesktopTab.SplitTunnel) },
             onDisconnect = {
-                cancelHomeSwitch()
-                cancelDesktopIpMetadataLookup()
-                policyRuntime.disconnectIfOwnedBy(GFVPN_ENGINE_ID)
+                val owner = gfVpnStartOwner
+                if (owner != null) {
+                    gfVpnStartCancelling = true
+                    cancelGfVpnStart(owner)
+                } else {
+                    cancelHomeSwitch()
+                    cancelDesktopIpMetadataLookup()
+                    policyRuntime.disconnectIfOwnedBy(GFVPN_ENGINE_ID)
+                }
             },
         ),
     )

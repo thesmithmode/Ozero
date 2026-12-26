@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.parallel.Isolated
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
+import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
@@ -40,6 +41,9 @@ class UrnetworkLocalRecoveryTest {
 
     @Volatile
     private var connected: () -> Byte = { 1 }
+
+    @Volatile
+    private var providerReady: () -> Byte = { 1 }
 
     private val tunnel = object : PacketTunnelDevice {
         override val name = "OzeroUrnet"
@@ -102,6 +106,8 @@ class UrnetworkLocalRecoveryTest {
         }
 
         override fun urnet_connect_view_controller_get_connected(controller: Long) = connected()
+
+        override fun urnet_ozero_provider_ready(controller: Long, expectedDestinationJson: String) = providerReady()
 
         override fun urnet_release(handle: Long): Byte {
             auth.released += handle
@@ -328,8 +334,14 @@ class UrnetworkLocalRecoveryTest {
         reject = "dns"
         tunnelBusy = true
         val error = assertThrows(UrnetworkStartupCleanupException::class.java) { host.prepareEgressTarget(true) }
-        assertEquals("offline", error.cause?.message)
+        val dnsFailure = error.cause
+        assertTrue(dnsFailure is RouteConfigurationException)
+        assertEquals("Could not resolve an explicit upstream hostname", dnsFailure?.message)
+        assertTrue(dnsFailure?.cause is IOException)
+        assertEquals("offline", dnsFailure?.cause?.message)
+        assertTrue(dnsFailure?.suppressed?.isNotEmpty() == true)
         tunnelBusy = false
+        error.pendingCleanup.close()
         error.pendingCleanup.close()
         assertEquals(listOf("tunnel", "tunnel"), events)
     }
@@ -394,8 +406,14 @@ class UrnetworkLocalRecoveryTest {
         auth.connectionStatus = status::get
         for (lost in listOf("CONNECTING", "DESTINATION_SET", "CONNECT_FAILED", "DISCONNECTED")) {
             status.set("CONNECTED")
+            providerReady = { 1 }
             start().use { session ->
                 assertTrue(session.isReady())
+                if (lost == "CONNECTING" && System.getProperty("os.name").startsWith("Linux", true)) {
+                    status.set("CONNECTING")
+                    assertTrue(session.isReady())
+                }
+                providerReady = { 0 }
                 status.set(lost)
                 assertFalse(session.isReady(), lost)
                 assertTrue(session.exitSignal().get(3, TimeUnit.SECONDS) is IOException)

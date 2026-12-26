@@ -213,6 +213,25 @@ std::wstring quote(const std::wstring& value) {
 void environmentItem(std::wstring& block, const std::wstring& name, const std::wstring& value) {
     block += name + L"=" + value; block.push_back(L'\0');
 }
+std::wstring readBootstrapStage(const std::wstring& root, const wchar_t* name = L"bootstrap-stage.txt") {
+    const auto path = root + L"\\" + name;
+    Handle file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    if (file.handle == INVALID_HANDLE_VALUE) return L"not-recorded";
+    BY_HANDLE_FILE_INFORMATION info = {};
+    if (!GetFileInformationByHandle(file.handle, &info) ||
+        (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+        info.nFileSizeHigh != 0 || info.nFileSizeLow == 0 || info.nFileSizeLow > 64) return L"invalid-record";
+    char value[65] = {}; DWORD count = 0;
+    if (!ReadFile(file.handle, value, info.nFileSizeLow, &count, nullptr) || count != info.nFileSizeLow) return L"unreadable";
+    std::wstring result;
+    for (DWORD i = 0; i < count; ++i) {
+        const char c = value[i];
+        if (!((c >= 'a' && c <= 'z') || c == '-')) return L"invalid-record";
+        result.push_back(static_cast<wchar_t>(c));
+    }
+    return result;
+}
 DWORD launch(const std::wstring& action, const std::wstring& source, const std::wstring& root,
     const std::wstring& executable, const std::wstring& bootstrapperHash) {
     const auto system = systemDirectory(), windows = windowsDirectory();
@@ -230,6 +249,8 @@ DWORD launch(const std::wstring& action, const std::wstring& source, const std::
     std::wstring environment;
     environmentItem(environment, L"COMSPEC", system + L"\\cmd.exe");
     environmentItem(environment, L"PATH", system);
+    // Windows PowerShell checks PATHEXT even for icacls.exe and sc.exe in pipelines.
+    environmentItem(environment, L"PATHEXT", L".EXE");
     environmentItem(environment, L"ProgramData", programData);
     environmentItem(environment, L"ProgramFiles", programFiles);
     environmentItem(environment, L"PSModulePath", system + L"\\WindowsPowerShell\\v1.0\\Modules");
@@ -237,11 +258,23 @@ DWORD launch(const std::wstring& action, const std::wstring& source, const std::
     environmentItem(environment, L"TEMP", root); environmentItem(environment, L"TMP", root);
     environmentItem(environment, L"windir", windows); environment.push_back(L'\0');
     STARTUPINFOW startup = {}; startup.cb = sizeof(startup); PROCESS_INFORMATION process = {};
-    require(CreateProcessW(powershell.c_str(), &command[0], nullptr, nullptr, FALSE, CREATE_UNICODE_ENVIRONMENT,
-        &environment[0], root.c_str(), &startup, &process) != FALSE, "Cannot start the system PowerShell");
+    if (!CreateProcessW(powershell.c_str(), &command[0], nullptr, nullptr, FALSE, CREATE_UNICODE_ENVIRONMENT,
+            &environment[0], root.c_str(), &startup, &process)) {
+        throw std::runtime_error("Cannot start the system PowerShell (Win32 error " +
+            std::to_string(GetLastError()) + ")");
+    }
     Handle processHandle(process.hProcess), threadHandle(process.hThread);
     require(WaitForSingleObject(processHandle.handle, INFINITE) == WAIT_OBJECT_0, "Cannot wait for installer");
     DWORD code = 1; require(GetExitCodeProcess(processHandle.handle, &code), "Cannot read installer exit status");
+    if (code != 0) {
+        const std::wstring stage = readBootstrapStage(root);
+        std::string message = "Child PowerShell exited with code " + std::to_string(code) +
+            " at bootstrap stage: ";
+        for (const wchar_t c : stage) message.push_back(static_cast<char>(c));
+        message += "\r\n";
+        DWORD written = 0; HANDLE error = GetStdHandle(STD_ERROR_HANDLE);
+        if (error && error != INVALID_HANDLE_VALUE) WriteFile(error, message.data(), static_cast<DWORD>(message.size()), &written, nullptr);
+    }
     return code;
 }
 void scheduleInstalledRemoval(const std::wstring& source) {
@@ -256,8 +289,8 @@ void scheduleInstalledRemoval(const std::wstring& source) {
         path = next;
     }
     const wchar_t* names[] = {L"Ozero-Service-Setup.exe", L"Invoke-ServiceBootstrap.ps1",
-        L"uninstall-network-service.ps1", L"NetworkServicePackage.psm1"};
-    bool found[4] = {};
+        L"uninstall-network-service.ps1", L"NetworkServicePackage.psm1", L"registration-state.txt"};
+    bool found[5] = {};
     WIN32_FIND_DATAW entry = {};
     HANDLE search = FindFirstFileW((source + L"\\*").c_str(), &entry);
     require(search != INVALID_HANDLE_VALUE, "Cannot inspect installed setup files");
@@ -265,14 +298,14 @@ void scheduleInstalledRemoval(const std::wstring& source) {
     do {
         if (!wcscmp(entry.cFileName, L".") || !wcscmp(entry.cFileName, L"..")) continue;
         int match = -1;
-        for (int i = 0; i < 4; ++i) if (_wcsicmp(entry.cFileName, names[i]) == 0) match = i;
+        for (int i = 0; i < 5; ++i) if (_wcsicmp(entry.cFileName, names[i]) == 0) match = i;
         if (match < 0 || found[match] || (entry.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
             valid = false; break;
         }
         found[match] = true;
     } while (FindNextFileW(search, &entry));
     DWORD error = GetLastError(); FindClose(search);
-    require(valid && error == ERROR_NO_MORE_FILES && found[0] && found[1] && found[2] && found[3],
+    require(valid && error == ERROR_NO_MORE_FILES && found[0] && found[1] && found[2] && found[3] && found[4],
         "Installed setup contains missing, unknown, or redirected files; preserve it for inspection");
     for (const auto name : names) {
         require(MoveFileExW((source + L"\\" + name).c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT),
@@ -331,6 +364,12 @@ int wmain(int argc, wchar_t** argv) {
         copyScript(source + L"\\Invoke-ServiceBootstrap.ps1", script);
         require(hashFile(script) == OZERO_SCRIPT_HASH, "Bootstrap script does not match the signed release");
         DWORD result = launch(action, source, root, self, bootstrapperHash);
+        if (result == 0 && action == L"install" && readBootstrapStage(root, L"registration-status.txt") == L"unavailable") {
+            const char message[] = "Apps & Features registration is unavailable.\r\n"
+                "Run \"%ProgramFiles%\\OzeroServiceSetup\\Ozero-Service-Setup.exe\" --uninstall as administrator.\r\n";
+            DWORD written = 0; HANDLE error = GetStdHandle(STD_ERROR_HANDLE);
+            if (error && error != INVALID_HANDLE_VALUE) WriteFile(error, message, sizeof(message) - 1, &written, nullptr);
+        }
         if (result == 0 && action == L"uninstall") {
             scheduleInstalledRemoval(source);
             result = launch(L"unregister", source, root, self, bootstrapperHash);

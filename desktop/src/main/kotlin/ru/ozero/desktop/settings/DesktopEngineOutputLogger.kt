@@ -37,12 +37,23 @@ internal class DesktopEngineOutputLogger(
 
     private fun capture(reader: BufferedReader, onLine: (String) -> Unit, protocolOnly: Boolean) {
         val rateLimit = EngineOutputRateLimit()
+        var tokenContinues = false
         while (true) {
             val line = readBoundedLine(reader) ?: return
             val message = line.text.trim()
-            if (message.isEmpty()) continue
-            if (!protocolOnly || !line.truncated) runCatching { onLine(message) }
-            if (!protocolOnly && rateLimit.tryAcquire()) recordLine(message, line.truncated)
+            if (message.isNotEmpty() && (!protocolOnly || !line.truncated)) runCatching { onLine(message) }
+            if (protocolOnly || message.isEmpty()) {
+                if (line.truncated) tokenContinues = true
+                continue
+            }
+
+            // FPTN accepts whitespace inside base64. Track only a flag per stream, even across
+            // rate-limited lines. A discarded suffix can contain a new token prefix. Hide the
+            // entire ambiguous line, including the one that terminates a wrapped credential.
+            val openToken = OPEN_FPTN.containsMatchIn(message)
+            val redact = tokenContinues || openToken
+            tokenContinues = line.truncated || openToken || (tokenContinues && BASE64_LINE.matches(message))
+            if (rateLimit.tryAcquire()) recordLine(if (redact) "<redacted-uri>" else message, line.truncated)
         }
     }
 
@@ -51,7 +62,7 @@ internal class DesktopEngineOutputLogger(
         val body = GO_LOG_PREFIX.replaceFirst(message, "")
         val informational = component == "MASQUE" && MASQUE_INFO_PREFIXES.any { body.startsWith(it) }
         val level = if (informational && !truncated) DesktopLogStore.Level.INFO else DesktopLogStore.Level.WARN
-        val safeMessage = if (component == "MASQUE") DesktopLogStore.sanitizeNetworkOutput(message) else message
+        val safeMessage = DesktopLogStore.sanitizeNetworkOutput(message)
         runCatching { record(level, component, safeMessage + suffix) }
     }
 
@@ -71,6 +82,9 @@ internal class DesktopEngineOutputLogger(
     private data class BoundedEngineLine(val text: String, val truncated: Boolean)
 
     private companion object {
+        private const val BASE64_CHARS = """[a-zA-Z0-9+/\p{javaWhitespace}\p{Z}]"""
+        val OPEN_FPTN = Regex("""(?i)fptnb?:$BASE64_CHARS*+\z""")
+        val BASE64_LINE = Regex("""$BASE64_CHARS++""")
         val GO_LOG_PREFIX = Regex(
             """^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?(?: (?:[A-Za-z]{2,6}|[+-]\d{4}))?\s+""",
         )

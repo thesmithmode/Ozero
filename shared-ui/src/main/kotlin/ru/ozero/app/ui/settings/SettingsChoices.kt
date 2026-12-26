@@ -50,6 +50,7 @@ internal fun SettingsDropdown(
     selected: String,
     choices: List<Pair<String, String>>,
     enabled: Boolean,
+    choiceModifier: (String) -> Modifier = { Modifier },
     onSelect: (String) -> Unit,
 ) {
     val canChoose = enabled && choices.isNotEmpty()
@@ -64,6 +65,7 @@ internal fun SettingsDropdown(
                 choices.forEach { (value, title) ->
                     DropdownMenuItem(
                         text = { Text(title) },
+                        modifier = choiceModifier(value),
                         onClick = {
                             expanded = false
                             onSelect(value)

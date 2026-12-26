@@ -133,24 +133,8 @@ class LinuxHelperSessionBrokerAwaitBoundaryMatrixTest {
         return method.invoke(client, future, timeout, "Linux helper request") as String
     }
 
-    private fun readBoundedLine(bytes: ByteArray, limit: Int): String {
-        val companion = LinuxHelperSessionBrokerClient::class.java.declaredClasses
-            .single { it.simpleName == "Companion" }
-        val method = companion.getDeclaredMethod(
-            "readBoundedLine",
-            java.io.InputStream::class.java,
-            Int::class.javaPrimitiveType!!,
-        )
-            .apply { isAccessible = true }
-        val companionInstance = LinuxHelperSessionBrokerClient::class.java.getDeclaredField("Companion")
-            .apply { isAccessible = true }
-            .get(null)
-        return try {
-            method.invoke(companionInstance, ByteArrayInputStream(bytes), limit) as String
-        } catch (failure: InvocationTargetException) {
-            throw failure.cause ?: failure
-        }
-    }
+    private fun readBoundedLine(bytes: ByteArray, limit: Int): String =
+        readLinuxHelperBoundedLine(ByteArrayInputStream(bytes), limit)
 
     data class BoundedLineCase(
         val name: String,

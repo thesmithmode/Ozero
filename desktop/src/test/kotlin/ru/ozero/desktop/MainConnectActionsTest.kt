@@ -10,16 +10,65 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
-import ru.ozero.desktop.settings.DesktopGfVpnController
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
+import ru.ozero.desktop.settings.DesktopEngineOption
+import ru.ozero.desktop.settings.DesktopGfVpnController
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
 internal class MainConnectActionsTest : MainDesktopActionFixture() {
+    @Test
+    fun `manual empty gfVPN opens its settings without starting a connection while auto does not`() {
+        with(desktop) {
+            assumeTrue(gfVpnController.supported)
+            userPreferences = userPreferences.copy(manualEngineId = DesktopEngineOption.GFVPN.name)
+            navigationState.openTab(DesktopTab.Home)
+
+            connectDesktopEngine()
+
+            assertEquals(DesktopTab.Settings, navigationState.selectedTabState.value)
+            assertEquals(SettingsDestination.GfVpn, navigationState.settingsDestinationState.value)
+            assertNull(profileError)
+            assertFalse(autoConnectPending)
+
+            navigationState.back()
+            autoConnectDesktopEngine()
+            assertEquals(DesktopTab.Home, navigationState.selectedTabState.value)
+            assertNull(navigationState.settingsDestinationState.value)
+            assertTrue(profileError.orEmpty().contains("Добавьте ссылку"))
+            assertFalse(autoConnectPending)
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    fun `Windows rejects a selective WARP profile before handover and checks the actual startup slot`() {
+        val valid = localWarpSlot("Full")
+        val config = valid.profile.config.copy(allowedIps = listOf("10.123.0.0/16"))
+        val partial = valid.copy(id = "partial", name = "Partial", profile = valid.profile.withConfig(config))
+        with(desktop) {
+            warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)
+            warpProfiles = listOf(partial)
+            val reason = checkNotNull(desktopRoutingSetupFailure("WARP"))
+            assertTrue(reason.contains("AllowedIPs"))
+            assertEquals(reason, karingStartupSetupFailure("WARP"))
+            val expected = DesktopEngineStartOutcome.Failed(true, reason)
+            assertEquals(expected, startDesktopEngine("WARP").get(5, TimeUnit.SECONDS))
+            warpProfiles = listOf(valid)
+            assertNull(desktopRoutingSetupFailure("WARP"))
+            assertEquals(expected, startIdleDesktopEngine("WARP", false, partial).get(5, TimeUnit.SECONDS))
+            assertFalse(warpConnection.snapshot().sessionPresent)
+            assertNull(policyRuntime.currentPolicySession)
+        }
+    }
+
     @Test
     fun `WARP cannot register without runtime support or while another registration owns the job`() {
         with(desktop) {

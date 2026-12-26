@@ -11,8 +11,11 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopRouteConflictPrompt
+import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.DesktopVpnHandoverManager
 import ru.ozero.desktop.vpn.core.KaringHandover
 import ru.ozero.desktop.vpn.core.cancelKaringHandover
@@ -30,6 +33,9 @@ internal class DesktopConfirmedHandoverRouteTest {
         assertNull(desktopConfirmedHandoverRoute(confirmed, setOf(confirmed.copy(interfaceIndex = 8))))
         assertEquals(confirmed, desktopConfirmedHandoverRoute(confirmed, setOf(confirmed, replacement)))
         assertNull(desktopObservedHandoverRoute("tun0", setOf(confirmed, confirmed.copy(interfaceIndex = 8))))
+        val granted = confirmed.copy(handoverManager = "systemd-wg-quick")
+        assertEquals(granted, desktopConfirmedHandoverRoute(granted, setOf(confirmed)))
+        assertNull(desktopConfirmedHandoverRoute(granted, setOf(confirmed.copy(interfaceIndex = 9))))
     }
 
     @Test
@@ -96,6 +102,29 @@ internal class DesktopConfirmedHandoverRetryTest : MainDesktopActionFixture() {
         desktop.takeoverRouteSnapshot = { error("Unexpected route lookup") }
         val result = desktop.retryDesktopHandover(prompt.copy(observedRoute = null)).join()
         assertTrue(result is DesktopEngineStartOutcome.Failed && result.cleanupComplete)
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `manual handover retries cannot replace a pending or verified owner`(pending: Boolean) {
+        configureRetry(original)
+        desktop.autoConnectPending = pending
+        if (!pending) {
+            desktop.switchSessionsByOwner["CONNECTION"] = DesktopEngineSwitch.Session(
+                readState = { DesktopVpnController.State.VERIFIED },
+                cancelStart = { error("Unexpected cancellation") },
+                stop = { error("Unexpected replacement") },
+            )
+        }
+        val generation = desktop.desktopIpMetadataRequestGeneration.get()
+        val automatic = desktop.retryDesktopHandover(prompt).get(5, TimeUnit.SECONDS)
+        assertEquals(DesktopEngineStartOutcome.Rejected, automatic)
+        assertEquals(
+            DesktopEngineStartOutcome.Rejected,
+            desktop.retryDesktopManualHandover(prompt).get(5, TimeUnit.SECONDS),
+        )
+        assertEquals(generation, desktop.desktopIpMetadataRequestGeneration.get())
+        assertFalse(dispatched.get())
     }
 
     @Test
@@ -168,7 +197,6 @@ internal class DesktopConfirmedHandoverRetryTest : MainDesktopActionFixture() {
             send = { error("Unexpected disconnect") },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
         val result = desktop.retryDesktopHandover(prompt).get(5, TimeUnit.SECONDS)
         assertTrue(result is DesktopEngineStartOutcome.Failed && result.cleanupComplete)
@@ -187,14 +215,13 @@ internal class DesktopConfirmedHandoverRetryTest : MainDesktopActionFixture() {
             },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
         val result = handover.start(consent = true, systemVpn = true, expectedRoute = original) {
             assertFalse(routeActive.get())
             DesktopEngineStartOutcome.Started
         }
         assertEquals(DesktopEngineStartOutcome.Started, result)
-        handover.finish(success = true, cleanupComplete = true)
+        handover.finish()
         assertEquals(listOf(false), commands)
     }
 
@@ -218,7 +245,6 @@ internal class DesktopConfirmedHandoverRetryTest : MainDesktopActionFixture() {
             },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
     }
 }

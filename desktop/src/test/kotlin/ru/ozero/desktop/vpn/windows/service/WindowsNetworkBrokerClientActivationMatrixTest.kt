@@ -2,6 +2,9 @@ package ru.ozero.desktop.vpn.windows.service
 
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -12,6 +15,27 @@ import ru.ozero.desktop.vpn.routing.WarpTelegramRoute
 import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 
 class WindowsNetworkBrokerClientActivationMatrixTest {
+    @Test
+    fun `captured HEV verifier rejects a closed or replaced service lease`() {
+        val first = RecordingTransport(tunnelInterfaceName = "ozero")
+        val second = RecordingTransport(tunnelInterfaceName = "ozero")
+        val pipes = ArrayDeque(listOf(first, second))
+        val client = WindowsNetworkBrokerClient { pipes.removeFirst() }
+        val original = client.startHevSession(hevRequest())
+        val verifier = client.captureHevLeaseVerifier("ozero")
+        assertEquals("ozero", verifier())
+        original.close()
+        val replacement = client.startHevSession(hevRequest())
+        try {
+            assertThrows(IllegalStateException::class.java) { verifier() }
+            assertEquals("ozero", client.captureHevLeaseVerifier("ozero")())
+            assertEquals(1, first.requests.filterIsInstance<WindowsNetworkBrokerProtocol.Request.VerifyLease>().size)
+            assertEquals(1, second.requests.filterIsInstance<WindowsNetworkBrokerProtocol.Request.VerifyLease>().size)
+        } finally {
+            replacement.close()
+        }
+    }
+
     @Test
     fun `egress only WARP does not attempt native VPN handover even when enabled`() {
         val pipe = RecordingTransport()
@@ -49,6 +73,39 @@ class WindowsNetworkBrokerClientActivationMatrixTest {
             assertEquals(2, polls.get())
         }
         assertEquals(1, pipe.closeCalls)
+    }
+
+    @Test
+    fun `normal HEV close lets an in-flight healthy poll finish before stop`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val pipe = RecordingTransport().apply {
+            health = {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                null
+            }
+        }
+        val client = WindowsNetworkBrokerClient { pipe }
+        val handle = client.startHevSession(hevRequest())
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val closeStarted = CountDownLatch(1)
+            val close = executor.submit {
+                closeStarted.countDown()
+                handle.close()
+            }
+            assertTrue(closeStarted.await(5, TimeUnit.SECONDS))
+            release.countDown()
+            close.get(5, TimeUnit.SECONDS)
+            assertEquals(0, handle.onExit.toCompletableFuture().get(5, TimeUnit.SECONDS))
+            assertEquals(1, pipe.closeCalls)
+            assertEquals(1, pipe.requests.count { it is WindowsNetworkBrokerProtocol.Request.Stop })
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+        }
     }
 
     @Test
@@ -214,7 +271,9 @@ class WindowsNetworkBrokerClientActivationMatrixTest {
         assertEquals(1, pipe.closeCalls)
 
         val failing = RecordingTransport()
-        val failingClient = WindowsNetworkBrokerClient { failing }
+        val recovery = RecordingTransport()
+        val failingPipes = ArrayDeque(listOf(failing, recovery))
+        val failingClient = WindowsNetworkBrokerClient { failingPipes.removeFirst() }
         val failingSession = failingClient.startWarpSession("[Interface]", bypassLan = false, egressOnly = true)
         failing.failure = IOException("status unavailable")
         val stages = mutableListOf<String>()
@@ -224,6 +283,10 @@ class WindowsNetworkBrokerClientActivationMatrixTest {
         assertTrue("active-lease-health-entered" in stages)
         assertTrue("active-lease-health-failed" in stages)
         assertEquals(1, failing.closeCalls)
+        val start = failing.requests.filterIsInstance<WindowsNetworkBrokerProtocol.Request.StartWarp>().single()
+        val stop = recovery.requests.filterIsInstance<WindowsNetworkBrokerProtocol.Request.Stop>().single()
+        assertEquals(start.leaseId, stop.leaseId)
+        assertEquals(1, recovery.closeCalls)
     }
 
     @Test
@@ -278,8 +341,12 @@ class WindowsNetworkBrokerClientActivationMatrixTest {
     fun `HEV status failure remains observable after close and permits a fresh lease`() {
         val cause = IOException("poll failed")
         val pipe = RecordingTransport().apply { health = { throw cause } }
-        val client = WindowsNetworkBrokerClient { pipe }
-        val handle = client.startHevSession(hevRequest())
+        val recovery = RecordingTransport()
+        val next = RecordingTransport()
+        val pipes = ArrayDeque(listOf(pipe, recovery, next))
+        val client = WindowsNetworkBrokerClient { pipes.removeFirst() }
+        val request = hevRequest()
+        val handle = client.startHevSession(request)
         handle.use {
             val failure = assertThrows(IllegalStateException::class.java) { it.awaitExit(5000) }
             assertEquals(cause, failure.cause)
@@ -287,7 +354,11 @@ class WindowsNetworkBrokerClientActivationMatrixTest {
         val failure = assertThrows(IllegalStateException::class.java) { handle.exitCodeOrNull() }
         assertEquals(cause, failure.cause)
         client.activate(plan()).close()
-        assertEquals(2, pipe.closeCalls)
+        assertEquals(1, pipe.closeCalls)
+        val stop = recovery.requests.filterIsInstance<WindowsNetworkBrokerProtocol.Request.Stop>().single()
+        assertEquals(request.leaseId, stop.leaseId)
+        assertEquals(1, recovery.closeCalls)
+        assertEquals(1, next.closeCalls)
     }
 
     @Test
@@ -301,10 +372,10 @@ class WindowsNetworkBrokerClientActivationMatrixTest {
                 client.startWarpSession("[Interface]", bypassLan = false, egressOnly = true)
             }
             client.healthCheck()
-            assertEquals(listOf(0, 1, 1), pipes.map { it.closeCalls })
+            assertEquals(listOf(0, 0, 0), pipes.map { it.closeCalls })
         }
         assertEquals(listOf("Start", "Health", "Stop"), pipes.first().requests.map { it::class.simpleName })
-        assertEquals(listOf(1, 1, 1), pipes.map { it.closeCalls })
+        assertEquals(listOf(1, 0, 0), pipes.map { it.closeCalls })
     }
 
     @Test
@@ -337,29 +408,69 @@ class WindowsNetworkBrokerClientActivationMatrixTest {
     }
 
     @Test
-    fun `route publication losing a concurrent start closes only the late pipe`() {
-        val first = RecordingTransport()
-        val second = RecordingTransport()
-        var opening = true
+    fun `concurrent startup is rejected before opening another pipe`() {
+        val pipe = RecordingTransport()
         lateinit var client: WindowsNetworkBrokerClient
-        lateinit var winner: AutoCloseable
+        var openings = 0
         client = WindowsNetworkBrokerClient {
-            if (opening) {
-                opening = false
-                winner = client.activate(plan())
-                first
-            } else {
-                second
+            openings++
+            assertThrows(RouteConfigurationException::class.java) { client.activate(plan()) }
+            pipe
+        }
+        client.activate(plan()).use {
+            client.healthCheck()
+            assertEquals(1, openings)
+            assertEquals(0, pipe.closeCalls)
+        }
+        assertEquals(1, pipe.closeCalls)
+        assertEquals(listOf("Start", "Health", "Stop"), pipe.requests.map { it::class.simpleName })
+    }
+
+    @Test
+    fun `busy broker rejects HEV and WARP before native handover`() {
+        val pipe = RecordingTransport()
+        var handovers = 0
+        val handover = object : WindowsBrokerHandover {
+            override fun <T> run(consent: Boolean, onStage: (String) -> Unit, start: () -> T): T {
+                handovers++
+                return start()
             }
         }
-        val failure = assertThrows(RouteConfigurationException::class.java) { client.activate(plan()) }
-        assertTrue(failure.cause is IllegalStateException)
-        assertEquals(1, first.closeCalls)
-        assertEquals(0, second.closeCalls)
-        assertThrows(IllegalArgumentException::class.java) { client.activate(plan()) }
-        winner.close()
-        assertEquals(1, second.closeCalls)
-        assertEquals(listOf("Start", "Stop"), second.requests.map { it::class.simpleName })
+        val client = WindowsNetworkBrokerClient(nativeHandoverEnabled = true, handover = handover) { pipe }
+        client.activate(plan()).use {
+            assertEquals(1, handovers)
+            assertThrows(RouteConfigurationException::class.java) { client.startHevSession(hevRequest()) }
+            assertThrows(RouteConfigurationException::class.java) {
+                client.startWarpSession("[Interface]", false, false, consentHandover = true)
+            }
+            assertEquals(1, handovers)
+            assertEquals(0, pipe.closeCalls)
+            client.healthCheck()
+        }
+        assertEquals(listOf("Start", "Health", "Stop"), pipe.requests.map { it::class.simpleName })
+    }
+
+    @Test
+    fun `startup reservation excludes competing handover until activation completes`() {
+        val pipe = RecordingTransport()
+        lateinit var client: WindowsNetworkBrokerClient
+        var handovers = 0
+        val handover = object : WindowsBrokerHandover {
+            override fun <T> run(consent: Boolean, onStage: (String) -> Unit, start: () -> T): T {
+                handovers++
+                assertThrows(RouteConfigurationException::class.java) { client.startHevSession(hevRequest()) }
+                assertThrows(RouteConfigurationException::class.java) {
+                    client.startWarpSession("[Interface]", false, false, consentHandover = true)
+                }
+                return start()
+            }
+        }
+        client = WindowsNetworkBrokerClient(nativeHandoverEnabled = true, handover = handover) { pipe }
+        client.activate(plan()).use {
+            assertEquals(1, handovers)
+            client.healthCheck()
+        }
+        assertEquals(listOf("Start", "Health", "Stop"), pipe.requests.map { it::class.simpleName })
     }
 
     @Test

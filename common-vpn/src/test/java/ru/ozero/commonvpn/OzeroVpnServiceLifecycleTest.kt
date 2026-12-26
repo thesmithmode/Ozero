@@ -105,17 +105,17 @@ class OzeroVpnServiceLifecycleTest {
     }
 
     @Test
-    fun `startVpn preload-ит hev TProxyService на main thread до serviceScope launch`() {
-        val body = source.substringAfter("private val startCoordinator").substringBefore("companion object")
-        val preloadIdx = body.indexOf("hev.TProxyService.loadOnce()")
-        val startCallIdx = source.substringAfter("private fun startVpn()").indexOf("startCoordinator.start()")
-        assertTrue(
-            preloadIdx >= 0 && startCallIdx >= 0,
-            "startVpn обязан вызвать hev.TProxyService.loadOnce() ДО serviceScope.launch — " +
-                "loadLibrary на coroutine worker thread триггерит SIGSEGV в vendor libglnubia.so " +
-                "(nubia::Messager::timerLoop) на Nubia/RedMagic. Preload на main thread обходит race " +
-                "vendor performance monitor с loader callback.",
-        )
+    fun `start coordinator loads HEV before running the accepted sequence`() {
+        val wiring = source.substringAfter("private val startCoordinator").substringBefore("companion object")
+        val entry = source.substringAfter("private fun startVpn(explicit: Boolean)")
+            .substringBefore("private fun engineExtras()")
+        val startBody = startCoordinatorSource.substringAfter("fun start(explicit: Boolean = false)")
+            .substringBefore("private fun releaseStart(")
+        assertTrue(wiring.contains("loadTunnelLibrary = {") && wiring.contains("hev.TProxyService.loadOnce()"))
+        assertTrue(entry.contains("startCoordinator.start(explicit)"))
+        val load = startBody.indexOf("deps.loadTunnelLibrary()")
+        val sequence = startBody.indexOf("deps.startSequence(explicit)")
+        assertTrue(load >= 0 && sequence > load, "HEV load must precede the accepted start sequence")
     }
 
     @Test
@@ -263,7 +263,7 @@ class OzeroVpnServiceLifecycleTest {
     @Test
     fun `statsLogger start вызывается безусловно независимо от engine в StartSequenceCoordinator`() {
         val body = startSequenceSource
-            .substringAfter("suspend fun run()")
+            .substringAfter("suspend fun run(explicit: Boolean = false)")
             .substringBefore("suspend fun engineNeedsCustomTun")
         assertTrue(
             body.contains("statsLogger.start()"),
@@ -379,7 +379,7 @@ class OzeroVpnServiceLifecycleTest {
 
     @Test
     fun `StartSequenceCoordinator run в auto-mode идёт через autoCandidatesWithPreflight`() {
-        val body = startSequenceSource.substringAfter("suspend fun run()")
+        val body = startSequenceSource.substringAfter("suspend fun run(explicit: Boolean = false)")
             .substringBefore("suspend fun engineNeedsCustomTun")
         assertTrue(
             body.contains("autoCandidatesWithPreflight("),
@@ -417,7 +417,7 @@ class OzeroVpnServiceLifecycleTest {
 
     @Test
     fun `StartSequenceCoordinator run вызывает awaitEngineReady ДО onEngineStarted — readiness gate`() {
-        val body = startSequenceSource.substringAfter("suspend fun run()")
+        val body = startSequenceSource.substringAfter("suspend fun run(explicit: Boolean = false)")
             .substringBefore("suspend fun engineNeedsCustomTun")
         assertTrue(
             body.contains("awaitEngineReady("),
@@ -453,7 +453,7 @@ class OzeroVpnServiceLifecycleTest {
 
     @Test
     fun `manual-mode не зовёт autoCandidatesWithPreflight`() {
-        val body = startSequenceSource.substringAfter("suspend fun run()")
+        val body = startSequenceSource.substringAfter("suspend fun run(explicit: Boolean = false)")
             .substringBefore("suspend fun engineNeedsCustomTun")
         assertTrue(
             body.contains("if (manualEngine != null)"),
@@ -521,7 +521,7 @@ class OzeroVpnServiceLifecycleTest {
             assertTrue(shutdownSource.contains(anchor), "Anchor потерян в ShutdownCoordinator.kt: '$anchor'")
         }
         listOf(
-            "suspend fun run()",
+            "suspend fun run(explicit: Boolean = false)",
             "suspend fun engineNeedsCustomTun",
             "private suspend fun awaitEngineReady(",
             "private suspend fun autoCandidatesWithPreflight",

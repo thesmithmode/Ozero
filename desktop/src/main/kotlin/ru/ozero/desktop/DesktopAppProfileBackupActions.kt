@@ -9,6 +9,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Arrays
 import javax.swing.SwingUtilities
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,6 +20,7 @@ import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
+import ru.ozero.desktop.engines.warp.UnsupportedDesktopWarpPeerException
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopBackupArchive
 import ru.ozero.desktop.settings.DesktopBackupRollbackException
@@ -151,6 +153,11 @@ private fun DesktopAppState.applyWarpProfileImport(fileName: String, result: Des
         DesktopWarpProfileResult.TooLarge -> {
             warpProfileError = "Файл WARP .conf превышает допустимый размер."
         }
+        DesktopWarpProfileResult.UnsupportedPeerConfiguration -> {
+            warpProfileError = DesktopStrings.get(
+                "desktop_warp_unsupported_peer", DesktopStrings.resolveTag(userPreferences.languageTag),
+            )
+        }
     }
 }
 
@@ -167,18 +174,6 @@ internal val DesktopAppState.createWarpProfileCopy get() = copy@{
             )
             saveWarpProfiles(warpProfiles + slot) { saveWarpProfileSelection(slot.id) }
         }
-    }
-}
-
-internal val DesktopAppState.renameWarpProfile: (String, String) -> Unit get() = rename@{ id, name ->
-    if (!warpCatalogEditAllowed() || warpProfiles.none { it.id == id }) return@rename
-    val safeName = name.trim().filterNot { Character.isISOControl(it) }.take(64)
-    if (safeName.isNotBlank()) {
-        saveWarpProfiles(
-            warpProfiles.map { slot ->
-                if (slot.id == id) slot.copy(name = safeName) else slot
-            }
-        )
     }
 }
 
@@ -457,9 +452,25 @@ internal fun DesktopAppState.importDesktopBackupCategories(requested: Set<Backup
         return
     }
     val onboardingImport = onboarding
+    val backupDialogs = backupDialogLauncher
+    val importLanguage = DesktopStrings.resolveTag(userPreferences.languageTag)
     launchDesktopBackup(password, restoring = true) {
         val result = try {
-            runCatching { prepareBackupImport(source.toPath(), androidArchive, password, requested, onboardingImport) }
+            Result.success(
+                prepareBackupImport(
+                    source.toPath(),
+                    androidArchive,
+                    password,
+                    requested,
+                    onboardingImport,
+                    importLanguage,
+                    backupDialogs,
+                ),
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Result.failure(failure)
         } finally {
             password.fill('\u0000')
         }
@@ -469,17 +480,21 @@ internal fun DesktopAppState.importDesktopBackupCategories(requested: Set<Backup
 
 private class InvalidAndroidConnectionArchive(cause: Exception) : Exception(cause)
 
+private class BackupImportConfirmationDeclined : Exception()
+
 private class ImportedDesktopBackup(
     val restored: PreparedDesktopRestore,
     val transfer: AndroidConnectionTransfer?,
 )
 
-private fun DesktopAppState.prepareBackupImport(
+private suspend fun DesktopAppState.prepareBackupImport(
     source: Path,
     androidArchive: Boolean,
     password: CharArray,
     requested: Set<BackupCategory>,
     onboardingImport: Boolean,
+    importLanguage: String,
+    backupDialogs: DesktopBackupDialogLauncher,
 ): ImportedDesktopBackup {
     val transfer = if (androidArchive) {
         val existing = if (BackupCategory.CORE in requested) {
@@ -502,7 +517,28 @@ private fun DesktopAppState.prepareBackupImport(
     } else {
         null
     }
-    val archive = transfer?.data ?: DesktopBackupArchive.read(source, password)
+    val warnings = buildList {
+        val groups = transfer?.routingGroupsNeedingConfirmation ?: 0
+        if (groups > 0) {
+            add(DesktopStrings.get("desktop_android_backup_routing_groups_warning", importLanguage, groups))
+        }
+        val warpProfiles = transfer?.warpProfilesWithDefaultRoutes ?: 0
+        if (warpProfiles > 0) {
+            add(DesktopStrings.get("desktop_android_backup_warp_routes_warning", importLanguage, warpProfiles))
+        }
+    }
+    if (warnings.isNotEmpty()) {
+        val accepted = withContext(Dispatchers.Main) {
+            backupDialogs.confirmImportWarning(
+                DesktopStrings.get("desktop_android_backup_import_warning_title", importLanguage),
+                warnings.joinToString("\n\n"),
+                DesktopStrings.get("desktop_android_backup_import_continue", importLanguage),
+                DesktopStrings.get("desktop_android_backup_import_cancel", importLanguage),
+            )
+        }
+        if (!accepted) throw BackupImportConfirmationDeclined()
+    }
+    val archive = transfer?.data ?: DesktopBackupArchive.read(source, password, requested)
     return ImportedDesktopBackup(restoreDesktopBackup(archive, requested, onboardingImport), transfer)
 }
 
@@ -515,10 +551,13 @@ private fun DesktopAppState.publishBackupImport(result: Result<ImportedDesktopBa
         if (failure is DesktopBackupRollbackException) desktopBackupRecoveryRequired = true
         val language = DesktopStrings.resolveTag(userPreferences.languageTag)
         desktopBackupMessage = when (failure) {
+            is UnsupportedDesktopWarpPeerException -> DesktopStrings.get("desktop_warp_unsupported_peer", language)
             is InvalidAndroidConnectionArchive ->
                 DesktopStrings.get("desktop_android_backup_invalid", language)
             is NoPortableAndroidConnectionsException ->
                 DesktopStrings.get("desktop_android_backup_no_connections", language)
+            is BackupImportConfirmationDeclined ->
+                DesktopStrings.get("desktop_android_backup_import_cancelled", language)
             is UnreadableBackupSource -> DesktopStrings.get("desktop_android_backup_current_unreadable", language)
             else -> desktopRestoreError(failure)
         }
@@ -539,6 +578,15 @@ private fun DesktopAppState.androidConnectionTransferMessage(transfer: AndroidCo
             add(
                 DesktopStrings.get(
                     "desktop_android_backup_profiles_omitted", language, transfer.omittedProfiles,
+                ),
+            )
+        }
+        if (transfer.routingGroupsNeedingConfirmation > 0) {
+            add(
+                DesktopStrings.get(
+                    "desktop_android_backup_routing_groups_changed",
+                    language,
+                    transfer.routingGroupsNeedingConfirmation,
                 ),
             )
         }

@@ -29,6 +29,15 @@ POLICY_CODE_MARKER = "OZERO_INSTALLED_VPN_CODE ROUTING_POLICY_UNVERIFIED"
 DEFAULT_TIMEOUT_SECONDS = 180
 MANAGED_UUID = "12345678-1234-4234-8234-123456789abc"
 MANAGED_INTERFACE = "nm-wg"
+TAILSCALE_ROUTE_TABLE = "52"
+TAILSCALE_MARK = "0x80000/0xff0000"
+TAILSCALE_IPV4_ROUTE = "100.64.0.0/10"
+TAILSCALE_IPV6_ROUTE = "fd7a:115c:a1e0::/48"
+RULESET_DIRECTORY = Path("/usr/lib/ozero/rulesets")
+SINGBOX_EXECUTABLE = Path("/usr/libexec/ozero/sing-box")
+EXPECTED_BUNDLED_RULESETS = 38
+EXPECTED_REGIONAL_GEOIP_RULESETS = 250
+EXPECTED_REGIONAL_GEOSITE_RULESETS = 2
 
 
 def sanitized(value, replacements=()):
@@ -204,6 +213,88 @@ def setup_loopback_namespace(namespace):
     run_privileged(IP, "netns", "exec", namespace, IP, "link", "set", "lo", "up")
 
 
+def packaged_ruleset_check_config(bundled_names, regional_names, ruleset_directory=RULESET_DIRECTORY):
+    bundled = sorted(bundled_names)
+    regional = sorted(regional_names)
+    if len(bundled) != EXPECTED_BUNDLED_RULESETS:
+        raise RuntimeError("Installed package has an unexpected bundled rule-set count")
+    if len(regional) != EXPECTED_REGIONAL_GEOIP_RULESETS + EXPECTED_REGIONAL_GEOSITE_RULESETS:
+        raise RuntimeError("Installed package has an unexpected regional rule-set count")
+    if len(set(bundled)) != len(bundled) or len(set(regional)) != len(regional):
+        raise RuntimeError("Installed package has duplicate rule-set filenames")
+    if set(bundled) & set(regional):
+        raise RuntimeError("Installed package has overlapping rule-set manifests")
+    regional_geoip = {name for name in regional if re.fullmatch(r"region-geoip-[a-z]{2}\.srs", name)}
+    regional_geosite = {name for name in regional if name.startswith("region-geosite-") and name.endswith(".srs")}
+    if len(regional_geoip) != EXPECTED_REGIONAL_GEOIP_RULESETS or regional_geosite != {
+        "region-geosite-cn.srs",
+        "region-geosite-ir.srs",
+    }:
+        raise RuntimeError("Installed package has unexpected regional GeoIP or CN/IR GeoSite files")
+
+    files = bundled + regional
+    if any(Path(name).name != name or not name.endswith(".srs") for name in files):
+        raise RuntimeError("Installed package has an invalid rule-set filename")
+    rulesets = []
+    references = []
+    for index, name in enumerate(files):
+        tag = "ozero-package-check-{:03d}".format(index)
+        rulesets.append({
+            "type": "local",
+            "tag": tag,
+            "format": "binary",
+            "path": str(ruleset_directory / name),
+        })
+        references.append(tag)
+    document = {
+        "log": {"disabled": True},
+        "outbounds": [{"type": "direct", "tag": "direct"}],
+        "route": {
+            "rule_set": rulesets,
+            "rules": [{"rule_set": references, "action": "route", "outbound": "direct"}],
+            "final": "direct",
+        },
+    }
+    return document, len(files)
+
+
+def check_packaged_rulesets(stage_home):
+    bundled_manifest_path = RULESET_DIRECTORY / "manifest.json"
+    regional_manifest_path = RULESET_DIRECTORY / "regions-manifest.json"
+    try:
+        bundled = json.loads(bundled_manifest_path.read_text(encoding="utf-8"))
+        regional = json.loads(regional_manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as failure:
+        raise RuntimeError("Installed package rule-set manifests are unavailable") from failure
+    if not isinstance(bundled, dict) or not isinstance(regional, dict):
+        raise RuntimeError("Installed package rule-set manifests are invalid")
+    document, count = packaged_ruleset_check_config(bundled, regional)
+    expected_files = set(bundled) | set(regional)
+    if any(not (RULESET_DIRECTORY / name).is_file() for name in expected_files):
+        raise RuntimeError("Installed package is missing a manifested rule-set file")
+
+    config = stage_home / "packaged-ruleset-check.json"
+    config.write_text(json.dumps(document, separators=(",", ":")) + "\n", encoding="utf-8")
+    environment = os.environ.copy()
+    environment["LD_LIBRARY_PATH"] = "/usr/libexec/ozero"
+    command = [str(SINGBOX_EXECUTABLE), "check", "-c", str(config)]
+    status, _, timed_out = run_capture(command, timeout=120, env=environment)
+    if timed_out:
+        raise RuntimeError("Installed sing-box rule-set decoder check timed out")
+    if status != 0:
+        raise RuntimeError("Installed sing-box rejected one or more packaged rule-sets")
+    return (
+        "installed native sing-box accepted all {} SRS files ({} bundled + {} regional: "
+        "{} GeoIP and {} CN/IR GeoSite) in one check".format(
+            count,
+            EXPECTED_BUNDLED_RULESETS,
+            EXPECTED_REGIONAL_GEOIP_RULESETS + EXPECTED_REGIONAL_GEOSITE_RULESETS,
+            EXPECTED_REGIONAL_GEOIP_RULESETS,
+            EXPECTED_REGIONAL_GEOSITE_RULESETS,
+        )
+    )
+
+
 def install_unmanaged_policy_fixture(namespace):
     run_privileged(
         IP, "netns", "exec", namespace, IP, "-4", "rule", "add",
@@ -238,6 +329,33 @@ def install_policy_fixture(namespace, fixture):
         run_privileged(
             IP, "netns", "exec", namespace, IP, "-6", "route", "add",
             "2001:db8:ffff::/48", "dev", "lo", "table", "2022",
+        )
+        return
+    if fixture == "tailscale-no-exit":
+        for family in ("-4", "-6"):
+            run_privileged(
+                IP, "netns", "exec", namespace, IP, family, "rule", "add",
+                "priority", "5210", "fwmark", TAILSCALE_MARK, "lookup", "main",
+            )
+            run_privileged(
+                IP, "netns", "exec", namespace, IP, family, "rule", "add",
+                "priority", "5230", "fwmark", TAILSCALE_MARK, "lookup", "default",
+            )
+            run_privileged(
+                IP, "netns", "exec", namespace, IP, family, "rule", "add",
+                "priority", "5250", "fwmark", TAILSCALE_MARK, "unreachable",
+            )
+            run_privileged(
+                IP, "netns", "exec", namespace, IP, family, "rule", "add",
+                "priority", "5270", "lookup", TAILSCALE_ROUTE_TABLE,
+            )
+        run_privileged(
+            IP, "netns", "exec", namespace, IP, "-4", "route", "add", TAILSCALE_IPV4_ROUTE,
+            "dev", "lo", "table", TAILSCALE_ROUTE_TABLE,
+        )
+        run_privileged(
+            IP, "netns", "exec", namespace, IP, "-6", "route", "add", TAILSCALE_IPV6_ROUTE,
+            "dev", "lo", "table", TAILSCALE_ROUTE_TABLE,
         )
         return
     raise ValueError("Unknown installed app policy fixture")
@@ -343,8 +461,8 @@ def managed_foreign_state(namespace):
     )
 
 
-def managed_route_plan(*, consent):
-    return {
+def managed_route_plan(*, consent, namespace):
+    plan = {
         "version": 1,
         "mode": "routes",
         "interfaceName": "ozero-fptn",
@@ -357,6 +475,16 @@ def managed_route_plan(*, consent):
         "dnsServers": ["192.0.2.53"],
         "consentHandover": consent,
     }
+    if consent:
+        links = json.loads(managed_ip(namespace, "-j", "link", "show", "dev", MANAGED_INTERFACE))
+        if len(links) != 1 or type(links[0].get("ifindex")) is not int:
+            raise RuntimeError("Managed VPN fixture interface identity is unavailable")
+        plan["handoverIdentity"] = {
+            "interfaceName": MANAGED_INTERFACE,
+            "interfaceIndex": links[0]["ifindex"],
+            "manager": "network-manager",
+        }
+    return plan
 
 
 def assert_handover_declined(response):
@@ -395,10 +523,17 @@ def routing_policy_snapshot(namespace):
             raise RuntimeError("Invalid routing snapshot")
         return sorted(json.dumps(entry, sort_keys=True, separators=(",", ":")) for entry in entries)
 
+    def table52(family):
+        entries = managed_route_table(namespace, family, TAILSCALE_ROUTE_TABLE)
+        if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
+            raise RuntimeError("Invalid table 52 routing snapshot")
+        return sorted(json.dumps(entry, sort_keys=True, separators=(",", ":")) for entry in entries)
+
     return {
         family: {
             "rules": json.loads(managed_ip(namespace, "-j", family, "rule", "show")),
             "routes": routes(family),
+            "table52": table52(family),
         }
         for family in ("-4", "-6")
     }
@@ -616,7 +751,7 @@ class Replay:
             generic_vpn = fixture_dir / "generic-vpn"
             generic_vpn.touch()
             generic_id = str(uuid.uuid4())
-            generic = broker.request("start", generic_id, managed_route_plan(consent=True))
+            generic = broker.request("start", generic_id, managed_route_plan(consent=True, namespace=namespace))
             assert_handover_declined(generic)
             assert_managed_state_absent(generic_id)
             if managed_foreign_state(namespace) != (True, True) or dns_state.exists():
@@ -642,7 +777,7 @@ class Replay:
                 raise RuntimeError("The managed VPN fixture was not fully installed")
 
             route_id = str(uuid.uuid4())
-            declined = broker.request("start", route_id, managed_route_plan(consent=False))
+            declined = broker.request("start", route_id, managed_route_plan(consent=False, namespace=namespace))
             assert_handover_declined(declined)
             if managed_foreign_state(namespace) != (True, True):
                 raise RuntimeError("Declined managed VPN handover changed its interface, route, or policy rule")
@@ -655,7 +790,7 @@ class Replay:
                 raise RuntimeError("Declined managed VPN handover disconnected the active connection")
 
             fail_domain.touch()
-            failed = broker.request("start", route_id, managed_route_plan(consent=True))
+            failed = broker.request("start", route_id, managed_route_plan(consent=True, namespace=namespace))
             assert_dns_handover_failure(failed)
             assert_managed_network_state(namespace, clean=True)
             assert_managed_state_absent(route_id)
@@ -671,7 +806,7 @@ class Replay:
             assert_dns_rollback_calls(helper_smoke.read_dns_calls(resolver_calls))
 
             fail_domain.unlink()
-            started = broker.request("start", route_id, managed_route_plan(consent=True))
+            started = broker.request("start", route_id, managed_route_plan(consent=True, namespace=namespace))
             if started.get("ok") is not True:
                 raise RuntimeError("Clean retry did not connect after managed handover DNS rollback")
             active_ids.append(route_id)
@@ -822,6 +957,11 @@ class Replay:
                 "installed app routed controlled IPv4 and IPv6 traffic while preserving empty custom lookups "
                 "and inert nop rules"
             )
+        if policy_fixture == "tailscale-no-exit":
+            return (
+                "installed app routed controlled IPv4/IPv6 traffic and preserved Tailscale's "
+                "5210/5230/5250/5270 rules and non-exit table 52 routes"
+            )
         return "installed app connected, routed IPv4/IPv6 traffic, disconnected, and restored namespace; " + \
             str(sum(label == "expected_loopback_baseline" for label, _ in classified)) + \
             " loopback-only sing-box ERROR logged as expected baseline"
@@ -829,6 +969,10 @@ class Replay:
     def run(self):
         with tempfile.TemporaryDirectory(prefix="ozero-linux-deb-replay-") as temporary:
             self.stage_home_root = Path(temporary)
+            self.record(
+                "package-srs-native-decoder",
+                lambda log: self.package_ruleset_decoder(log),
+            )
             self.record("helper-cleanup", self.helper_cleanup)
             self.record("managed-handover", self.managed_handover)
             self.record(
@@ -843,8 +987,17 @@ class Replay:
                 "app-ipv6-effective-policy-refusal",
                 lambda log: self.launcher_stage(log, policy_fixture="effective-ipv6"),
             )
+            self.record(
+                "app-tailscale-mesh-traffic",
+                lambda log: self.launcher_stage(log, policy_fixture="tailscale-no-exit"),
+            )
             self.record("app-vpn-lifecycle", lambda log: self.launcher_stage(log))
         return self.write_summary()
+
+    def package_ruleset_decoder(self, log):
+        result = check_packaged_rulesets(self.stage_home_root)
+        log.write_text(result + "\n", encoding="utf-8")
+        return result
 
     def write_summary(self):
         summary = {
@@ -857,6 +1010,8 @@ class Replay:
                 "restored after DNS rollback, and retried",
                 "Installed app routed IPv4 and IPv6 with empty custom lookup and inert nop rules preserved",
                 "Installed app refused an effective IPv6 lookup without mutating foreign policy",
+                "Installed app routed controlled IPv4/IPv6 traffic with non-exit Tailscale RPDB rules and table 52",
+                "Installed native sing-box decoded all 38 bundled and 252 regional SRS files in one check",
                 "Installed app clean traffic and lifecycle in a fresh loopback-only namespace",
                 "Full Karing UI integration is not exercised",
             ],
@@ -868,8 +1023,8 @@ class Replay:
         lines = [
             "Installed Debian VPN replay",
             "Environment: Ubuntu 22.04 CI approximation of Mint; isolated network namespaces",
-            "Scope: helper real-TUN conflict, managed handover consent/DNS rollback/retry, "
-            "app RPDB policy refusal, clean app traffic/lifecycle",
+            "Scope: helper real-TUN conflict, managed handover consent/DNS rollback/retry, native SRS decoding, "
+            "app RPDB refusal, preserved Tailscale mesh policy with IPv4/IPv6 traffic, clean lifecycle",
             "Not exercised: full Karing UI integration; handover is exercised through the installed helper broker",
             "Scenarios:",
         ]

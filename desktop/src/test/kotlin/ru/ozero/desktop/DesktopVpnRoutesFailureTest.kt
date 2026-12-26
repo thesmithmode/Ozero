@@ -9,6 +9,32 @@ import org.junit.jupiter.api.Test
 
 class DesktopVpnRoutesFailureTest {
     @Test
+    fun `kernel AmneziaWG route owner retains interface index for confirmed handover`() {
+        val owners = DesktopVpnRoutes.linux { command ->
+            when {
+                "link" in command ->
+                    """[{"ifname":"awg0","ifindex":47,"flags":["UP"],"linkinfo":{"info_kind":"amneziawg"}}]"""
+                "show" in command && "table" in command && "-4" in command ->
+                    """[{"dst":"default","dev":"awg0","table":52}]"""
+                "show" in command && "table" in command -> "[]"
+                "get" in command -> """[{"dev":"awg0","table":52}]"""
+                "rule" in command -> "[]"
+                else -> error("Unexpected command: $command")
+            }
+        }
+        assertEquals(setOf(DesktopVpnRouteOwner("awg0", "awg0", 47)), owners)
+    }
+
+    @Test
+    fun `Linux ip lookup uses only fixed executable paths including usr bin`() {
+        assertEquals(
+            "/usr/bin/ip",
+            DesktopVpnRoutes.linuxIpExecutable { it == java.nio.file.Path.of("/usr/bin/ip") },
+        )
+        assertEquals("/usr/sbin/ip", DesktopVpnRoutes.linuxIpExecutable { false })
+    }
+
+    @Test
     fun `partial routes from separate tables cannot establish tunnel ownership`() {
         val links = """[{"ifname":"tun9","ifindex":9,"flags":["UP"],"linkinfo":{"info_kind":"tun"}}]"""
         for (sameTable in listOf(false, true)) {

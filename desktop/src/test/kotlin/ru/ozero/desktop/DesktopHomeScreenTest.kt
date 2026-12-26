@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopLiveTraffic
+import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIPS_GROUP_TEST_TAG
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_SCROLLBAR_TEST_TAG
@@ -42,9 +43,19 @@ class DesktopHomeScreenTest {
     private var unconfiguredEngineFixture = UnconfiguredEngineFixture()
     private val access = mutableStateOf(DesktopHomeAccess.Standard)
 
+    private data class WarpTrafficFixture(
+        val peerHandshakeConfirmed: Boolean = false,
+        val receivedBytes: Long? = null,
+        val sentBytes: Long? = null,
+    )
+
     private data class UnconfiguredEngineFixture(
         val supported: Boolean = false,
         val selectionAccepted: Boolean = true,
+    )
+
+    private data class GfVpnHomeFixture(
+        val supported: Boolean = true,
     )
 
     @Test
@@ -60,7 +71,7 @@ class DesktopHomeScreenTest {
                 onDisconnectOther = { actions += "stop" },
             )
         }
-        onNodeWithText("Локальный режим").assertIsDisplayed()
+        onNodeWithText("Подключение…").assertIsDisplayed()
         onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertTextEquals("ByeDPI")
         onNodeWithText("Подключено").assertDoesNotExist()
         onNodeWithContentDescription("Отключить VPN").assertDoesNotExist()
@@ -118,24 +129,25 @@ class DesktopHomeScreenTest {
     }
 
     @Test
-    fun `compact connected home fits the chart totals and engine controls above the dock`() = runComposeUiTest {
+    fun `compact connected home scrolls controls while keeping the dock accessible`() = runComposeUiTest {
         setContent { homeWithIpMetadata(DesktopConnectionIpMetadata("singbox", null), compactWindow = true) }
-        val power = onNodeWithContentDescription("Отключить VPN").getUnclippedBoundsInRoot()
-        val chart = onNodeWithTag("desktop_traffic_chart").getUnclippedBoundsInRoot()
-        val periods = onNodeWithTag("desktop_traffic_periods").getUnclippedBoundsInRoot()
+        val power = onNodeWithContentDescription("Отключить VPN").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val dock = onNodeWithTag("bottom_dock").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(power.bottom - power.top >= 160.dp)
+        assertTrue(dock.bottom <= 640.dp)
+        onNodeWithText("Выходной узел").performScrollTo().assertIsDisplayed()
+        onNodeWithTag("desktop_traffic_chart").performScrollTo().assertIsDisplayed()
+        for (text in listOf("↓ 1.0 MB", "↑ 2.0 KB")) {
+            onNodeWithText(text).performScrollTo().assertIsDisplayed()
+        }
+        onNodeWithTag(DESKTOP_ENGINE_CHIPS_GROUP_TEST_TAG).performScrollTo().assertIsDisplayed()
+        onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).assertIsDisplayed()
+        onNodeWithTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG).assertIsDisplayed()
         val engines = onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).getUnclippedBoundsInRoot()
         val scrollbar = onNodeWithTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG).getUnclippedBoundsInRoot()
-        val dock = onNodeWithTag("bottom_dock").getUnclippedBoundsInRoot()
-        assertTrue(power.bottom - power.top >= 96.dp)
-        assertTrue(power.bottom <= onNodeWithText("Выходной узел").getUnclippedBoundsInRoot().top)
-        assertTrue(chart.bottom - chart.top >= 96.dp && chart.bottom <= periods.top)
-        for (text in listOf("↓ 1.0 MB", "↑ 2.0 KB")) {
-            val total = onNodeWithText(text).assertIsDisplayed().getUnclippedBoundsInRoot()
-            assertTrue(total.top >= periods.bottom && total.bottom <= engines.top)
-        }
         assertTrue(engines.bottom <= scrollbar.top, "Engine row $engines overlaps scrollbar $scrollbar")
         assertTrue(scrollbar.bottom <= dock.top, "Scrollbar $scrollbar overlaps dock $dock")
-        assertTrue(dock.bottom <= 640.dp)
+        onNodeWithTag("bottom_dock").assertIsDisplayed()
     }
 
     @Test
@@ -222,6 +234,47 @@ class DesktopHomeScreenTest {
         onNodeWithContentDescription("Подключить VPN").assertIsEnabled().performClick()
 
         assertEquals(1, connectCount)
+    }
+
+    @Test
+    fun `empty gfVPN power button starts the selected engine without catalogue interception`() = runComposeUiTest {
+        var starts = 0
+        setContent {
+            home(manualEngineId = DesktopEngineOption.GFVPN.name, selectedEngineAvailable = false, onConnect = { starts++ })
+        }
+        onNodeWithContentDescription("Подключить VPN").performClick()
+        onNodeWithTag("gfvpn-cyberportal-consent-confirm").assertDoesNotExist()
+        onNodeWithTag("home-gfvpn-catalog").assertDoesNotExist()
+        assertEquals(1, starts)
+    }
+
+    @Test
+    fun `configured gfVPN starts normally without reopening catalogue consent`() = runComposeUiTest {
+        var starts = 0
+        setContent {
+            home(manualEngineId = DesktopEngineOption.GFVPN.name, onConnect = { starts++ })
+        }
+        onNodeWithContentDescription("Подключить VPN").performClick()
+        onNodeWithTag("gfvpn-cyberportal-consent-confirm").assertDoesNotExist()
+        assertEquals(1, starts)
+    }
+
+    @Test
+    fun `automatic startup never opens gfVPN catalogue without a user click`() = runComposeUiTest {
+        mainClock.autoAdvance = false
+        var starts = 0
+        setContent {
+            home(
+                manualEngineId = DesktopEngineOption.GFVPN.name,
+                selectedEngineAvailable = false,
+                autoConnectAtLaunch = true,
+                onAutoConnect = { starts++ },
+            )
+        }
+        mainClock.advanceTimeBy(11_000)
+        waitForIdle()
+        onNodeWithTag("gfvpn-cyberportal-consent-confirm").assertDoesNotExist()
+        assertEquals(0, starts)
     }
 
     @Test
@@ -391,7 +444,7 @@ class DesktopHomeScreenTest {
             )
         }
 
-        onNodeWithText("Проверка подключения…").assertIsDisplayed()
+        onNodeWithText("Подключение…").assertIsDisplayed()
         onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertDoesNotExist()
         onNodeWithContentDescription("Отключить VPN").assertIsEnabled().performClick()
 
@@ -407,9 +460,7 @@ class DesktopHomeScreenTest {
                 otherSessionState = state.value,
                 warpState = DesktopWarpConnection.State.VERIFIED,
                 warpProfileName = "Travel",
-                peerHandshakeConfirmed = true,
-                receivedBytes = 1536,
-                sentBytes = 2048,
+                warpTraffic = WarpTrafficFixture(peerHandshakeConfirmed = true, receivedBytes = 1536, sentBytes = 2048),
             )
         }
 
@@ -417,7 +468,7 @@ class DesktopHomeScreenTest {
         onNodeWithText("WARP · Travel · Узел отвечает").assertDoesNotExist()
         runOnIdle { state.value = DesktopVpnController.State.ACTIVE_UNVERIFIED }
         waitForIdle()
-        onNodeWithText("Проверка подключения…").assertIsDisplayed()
+        onNodeWithText("Подключение к WARP…").assertIsDisplayed()
         onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertDoesNotExist()
     }
 
@@ -507,7 +558,7 @@ class DesktopHomeScreenTest {
     }
 
     @Test
-    fun `Telegram WSS opens its explanation without saving the gated engine`() = runComposeUiTest {
+    fun `removed Telegram WSS has no home shortcut`() = runComposeUiTest {
         val selected = mutableStateOf<String?>("WARP")
         val explanations = mutableListOf<String>()
         setContent {
@@ -518,9 +569,9 @@ class DesktopHomeScreenTest {
             )
         }
 
-        onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}TGWSS").performScrollTo().performClick()
+        onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}TGWSS").assertDoesNotExist()
         assertEquals("WARP", selected.value)
-        assertEquals(listOf("TGWSS"), explanations)
+        assertTrue(explanations.isEmpty())
     }
 
     @Test
@@ -608,7 +659,8 @@ class DesktopHomeScreenTest {
         val events = mutableListOf<String>()
         setContent {
             home(
-                state = DesktopVpnController.State.VERIFIED, manualEngineId = "SINGBOX", gfVpnSupported = false,
+                state = DesktopVpnController.State.VERIFIED, manualEngineId = "SINGBOX",
+                gfVpn = GfVpnHomeFixture(supported = false),
                 onManualEngineSelect = { events += "select:$it" }, onUnavailableEngine = { events += "settings:$it" },
                 onConnect = { events += "connect" }, onDisconnect = { events += "disconnect" },
             )
@@ -765,9 +817,11 @@ class DesktopHomeScreenTest {
 
         listOf(
             Triple(DesktopHomeAccess.Standard, "Подключено", "Opera"),
-            Triple(DesktopHomeAccess.Checking, "Проверка подключения…", "Opera"),
+            Triple(DesktopHomeAccess.Checking, "Подключение…", "Opera"),
+            Triple(DesktopHomeAccess.Recovering, "Переподключение…", "Opera"),
+            Triple(DesktopHomeAccess.RecoveryExhausted, "Ошибка", "Opera"),
             Triple(DesktopHomeAccess.Confirmed, "Подключено", "Opera"),
-            Triple(DesktopHomeAccess.Unconfirmed, "Маршрут активен", "Opera"),
+            Triple(DesktopHomeAccess.Unconfirmed, "Подключение…", "Opera"),
             Triple(DesktopHomeAccess.Failed, "Ошибка", "Opera"),
             Triple(DesktopHomeAccess.Standard, "Подключено", "Opera"),
         ).forEach { (state, title, description) ->
@@ -777,7 +831,7 @@ class DesktopHomeScreenTest {
             onNodeWithText(description).assertIsDisplayed()
             onNodeWithContentDescription("Отключить VPN").assertIsEnabled().performClick()
         }
-        assertEquals(6, stops)
+        assertEquals(8, stops)
     }
 
     @Test
@@ -937,8 +991,10 @@ class DesktopHomeScreenTest {
                         onDisconnectOther = {},
                         onOpenManualEngineSettings = {},
                     ),
+                    dock = { compact ->
+                        if (compactWindow) DesktopDock(DesktopTab.Home, compact) {}
+                    },
                 )
-                if (compactWindow) DesktopDock(DesktopTab.Home) {}
             }
         }
     }
@@ -963,22 +1019,21 @@ class DesktopHomeScreenTest {
         otherSessionOperationPending: Boolean = false,
         warpState: DesktopWarpConnection.State = DesktopWarpConnection.State.STOPPED,
         warpProfileName: String? = null,
-        peerHandshakeConfirmed: Boolean = false,
-        receivedBytes: Long? = null,
-        sentBytes: Long? = null,
+        warpTraffic: WarpTrafficFixture = WarpTrafficFixture(),
         onAutoConnectHandled: () -> Unit = {},
         onAutoConnectUnavailable: () -> Unit = {},
         onAutoConnect: () -> Unit = {},
         onManualEngineSelect: (String?) -> Unit = {},
         onUnavailableEngine: (String) -> Unit = {},
-        gfVpnSupported: Boolean = true,
+        gfVpn: GfVpnHomeFixture = GfVpnHomeFixture(),
+        languageTag: String = "ru",
         onConnect: () -> Unit = {},
         onDisconnect: () -> Unit = {},
         onCancelConnect: () -> Unit = {},
         onDisconnectOther: () -> Unit = {},
     ) {
         Box(Modifier.size(if (compact) 340.dp else 460.dp, 800.dp)) {
-            OzeroDesktopTheme {
+            OzeroDesktopTheme(languageTag = languageTag) {
                 startupAndHome(
                     model = DesktopHomePageModel(
                         profileError = profileError,
@@ -998,9 +1053,9 @@ class DesktopHomeScreenTest {
                                 operationPending = false,
                                 errorMessage = warpErrorMessage,
                                 activeProfileName = warpProfileName,
-                                peerHandshakeConfirmed = peerHandshakeConfirmed,
-                                receivedBytes = receivedBytes,
-                                sentBytes = sentBytes,
+                                peerHandshakeConfirmed = warpTraffic.peerHandshakeConfirmed,
+                                receivedBytes = warpTraffic.receivedBytes,
+                                sentBytes = warpTraffic.sentBytes,
                             ),
                             otherSession = DesktopHomeOtherSession(
                                 active = otherSessionActive,
@@ -1016,7 +1071,7 @@ class DesktopHomeScreenTest {
                             engineAutoPriority = engineAutoPriority,
                             selectedEngineAvailable = selectedEngineAvailable,
                             selectedEngineSupported = unconfiguredEngineFixture.supported,
-                            gfVpnSupported = gfVpnSupported,
+                            gfVpnSupported = gfVpn.supported,
                         ),
                         autoConnectAtLaunch = autoConnectAtLaunch,
                         showCancelConnect = showCancelConnect,

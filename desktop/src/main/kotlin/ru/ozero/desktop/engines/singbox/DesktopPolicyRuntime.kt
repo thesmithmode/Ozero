@@ -7,6 +7,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import ru.ozero.desktop.LAN_BYPASS_CONFLICT
+import ru.ozero.desktop.desktopIdentityBoundPolicySupported
 import ru.ozero.desktop.invalidLinuxPolicyLanBypass
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
@@ -15,7 +16,9 @@ import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
+import ru.ozero.desktop.vpn.routing.DesktopRuleSetPreparation
 import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
+import ru.ozero.desktop.vpn.routing.LinuxRouteHandoverIdentity
 import ru.ozero.desktop.vpn.routing.RoutingRuleSetFiles
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.vpn.core.DesktopInternetVerifier
@@ -40,7 +43,6 @@ internal class DesktopPolicyRuntime(
     ) : this(policyStore, DesktopRuleSetStore(DesktopPaths.current.ruleSets()), cancelPendingStarts, runnerFactory)
 
     private val lock = Any()
-    private val closeLock = Any()
     private val executor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "ozero-desktop-policy-runtime").apply { isDaemon = true }
     }
@@ -61,6 +63,7 @@ internal class DesktopPolicyRuntime(
         val dnsServerAddress: String,
         internal val proof: PolicyRevisionProof = PolicyRevisionProof(emptyList(), true),
         val ipv4Only: Boolean = false,
+        internal val windowsLeaseVerifier: (() -> String)? = null,
     ) {
         data class Evidence(val generation: Long, val result: LinuxPolicyProbeResult?)
 
@@ -71,34 +74,17 @@ internal class DesktopPolicyRuntime(
 
         internal var probe: Job? = null
         internal val networkProof = PolicyNetworkProof()
+
+        @Volatile internal var networkRecovery = PolicyNetworkRecovery.NONE
         internal var probeNetworkGeneration = 0L
         internal var probeNetworkClaimed = false
-
-        /** Session-local proof state; callers serialize decisions with the runtime lock. */
-        internal fun claimRecheck(revisions: List<String?>, job: Job?): Boolean {
-            if (probe?.isCompleted == false) return false
-            val now = System.nanoTime()
-            val networkNow = PolicyTime.now()
-            val revisionClaimable = proof.claimable(now, revisions)
-            val networkClaimable = (proof.startupCurrent(revisions) || revisionClaimable) &&
-                networkProof.claimable(networkNow)
-            if (!revisionClaimable && !networkClaimable) return false
-            if (job == null) return true
-            if (revisionClaimable) proof.claim(now)
-            if (networkClaimable) networkProof.claim(networkNow)
-            proof.capture(revisions)
-            probe = job
-            probeNetworkGeneration = networkProof.generation
-            probeNetworkClaimed = networkClaimable
-            return true
-        }
     }
 
     private var operationPending = false
     private var startupCommitted = false
     private var disconnecting = false
-    private var closed = false
     private val operations = PolicyRuntimeOperations(lock)
+    private val shutdown = PolicyRuntimeShutdown(lock, executor, operations, ::cancelConnect, ::disconnect)
     private var errorMessage: String? = null
     private val diagnostics = PolicyRuntimeDiagnostics(lock)
     private val classifierRecovery = PolicyClassifierRecovery(lock, executor, diagnostics::record)
@@ -108,50 +94,27 @@ internal class DesktopPolicyRuntime(
     @Volatile private var startupThread: Thread? = null
 
     fun snapshot(): DesktopProxyConnection.Snapshot = synchronized(lock) {
-        val state = runner?.state()
-        val vpnState = when {
-            operationPending && !disconnecting -> DesktopVpnController.State.STARTING
-            disconnecting -> DesktopVpnController.State.STOPPING
-            state == SingboxPolicyTunRunner.State.Active && verified -> DesktopVpnController.State.VERIFIED
-            state == SingboxPolicyTunRunner.State.Active -> DesktopVpnController.State.ACTIVE_UNVERIFIED
-            state == SingboxPolicyTunRunner.State.Starting -> DesktopVpnController.State.STARTING
-            state == SingboxPolicyTunRunner.State.Stopping -> DesktopVpnController.State.STOPPING
-            state is SingboxPolicyTunRunner.State.Failed -> DesktopVpnController.State.FAILED
-            pendingTargets.isNotEmpty() -> DesktopVpnController.State.FAILED
-            else -> DesktopVpnController.State.STOPPED
-        }
-        val owner = engineId.takeIf { operationPending || runner != null || pendingTargets.isNotEmpty() }
-        DesktopProxyConnection.Snapshot(
-            state = vpnState,
-            operationPending = operationPending,
-            disconnecting = disconnecting,
-            engineId = owner,
-            diagnosticEngineId = engineId.takeIf { owner == null },
-            errorMessage = errorMessage?.let {
-                DesktopConnectionDiagnostics.sanitizeMessage(it, "The desktop routing policy failed.")
-            } ?: (state as? SingboxPolicyTunRunner.State.Failed)?.message?.let {
-                DesktopConnectionDiagnostics.sanitizeMessage(it, "The desktop routing policy failed.")
-            },
-            liveEngineIds = liveEngineIds.takeIf { state == SingboxPolicyTunRunner.State.Active }.orEmpty(),
-            diagnosticFailure = diagnostics.failure,
-            activeProxyEndpoint = activeProxyEndpoint.takeIf {
-                vpnState.isActive()
-            },
-            policyProofGeneration = proofGeneration,
-            reservedEngineIds = (
-                startingTargetIds + runner?.retainedTargetIds.orEmpty() +
-                    pendingTargets.map(PolicyTargetCleanup::engineId)
-                ).distinct(),
+        policyRuntimeSnapshot(
+            runner, pendingTargets, startingTargetIds, engineId, liveEngineIds, activeProxyEndpoint,
+            verified, proofGeneration, operationPending, disconnecting, errorMessage, diagnostics,
         )
     }
 
-    val currentPolicySession: PolicySession?
-        get() = synchronized(lock) { policySession }
+    val currentPolicySession: PolicySession? get() = synchronized(lock) { policySession }
+
+    val ownsVerifiedEvidence: EvidenceCheck = { session, expected, result ->
+        synchronized(lock) {
+            val sameOwner = policySession === session && policyEvidenceMatches(session, expected, result, engineId)
+            val ready = verified && !operationPending && !disconnecting && !shutdown.closed
+            val active = runner?.state() == SingboxPolicyTunRunner.State.Active
+            sameOwner && ready && active
+        }
+    }
 
     fun attachProbe(session: PolicySession, job: Job): Boolean {
         val revisions = session.proof.revisions()
         return synchronized(lock) {
-            val runtimeBusy = verified || operationPending || closed
+            val runtimeBusy = verified || operationPending || shutdown.closed
             if (policySession !== session || session.probe != null || runtimeBusy) {
                 return@synchronized false
             }
@@ -168,15 +131,17 @@ internal class DesktopPolicyRuntime(
         // Network/wake events invalidate stability even when the classifier is
         // already Failed. No wall-clock gap can rearm an exhausted budget.
         classifierRecovery.invalidateHealth()
-        if (closed || disconnecting || runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized
+        val inactive = runner?.state() != SingboxPolicyTunRunner.State.Active
+        if (shutdown.closed || disconnecting || inactive) return@synchronized
         session.networkProof.changed(PolicyTime.now())
-        if (verified) {
-            verified = false
-            session.evidence = PolicySession.Evidence(
-                ++proofGeneration,
-                LinuxPolicyProbeResult.Unavailable("Соединение требует повторной проверки."),
-            )
+        session.networkRecovery = PolicyNetworkRecovery.RECOVERING
+        val evidence = if (verified) {
+            LinuxPolicyProbeResult.Unavailable("Соединение требует повторной проверки.")
+        } else {
+            session.probeResult
         }
+        verified = false
+        session.evidence = PolicySession.Evidence(++proofGeneration, evidence)
     }
 
     /** Check for stale evidence and optionally claim the next bounded probe. */
@@ -185,7 +150,7 @@ internal class DesktopPolicyRuntime(
         return synchronized(lock) {
             if (policySession !== session) return@synchronized false
             val currentRunner = runner
-            val recoveryAllowed = !operationPending && !disconnecting && !closed
+            val recoveryAllowed = !operationPending && !disconnecting && !shutdown.closed
             val proofIsCurrent = verified &&
                 session.probeResult is LinuxPolicyProbeResult.Verified &&
                 session.proof.matches(revisions)
@@ -196,7 +161,7 @@ internal class DesktopPolicyRuntime(
                     session, currentRunner, recoveryAllowed, job == null,
                     stillCurrent = {
                         val sameOwner = policySession === session && runner === currentRunner
-                        sameOwner && !disconnecting && !closed
+                        sameOwner && !disconnecting && !shutdown.closed
                     },
                     onPending = {
                         verified = false
@@ -211,6 +176,7 @@ internal class DesktopPolicyRuntime(
                         verified = false
                         errorMessage = null
                         session.networkProof.changed(PolicyTime.now())
+                        session.networkRecovery = PolicyNetworkRecovery.RECOVERING
                         session.evidence = PolicySession.Evidence(
                             ++proofGeneration,
                             LinuxPolicyProbeResult.Unavailable("Соединение требует повторной проверки."),
@@ -228,9 +194,15 @@ internal class DesktopPolicyRuntime(
                 )
             }
             if (verified || operationPending) return@synchronized false
-            if (disconnecting || closed) return@synchronized false
+            if (disconnecting || shutdown.closed) return@synchronized false
             if (runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized false
-            session.claimRecheck(revisions, job)
+            val claimed = session.claimRecheck(revisions, job)
+            val recovery = session.networkProof.recovery(PolicyTime.now())
+            if (session.networkRecovery != recovery) {
+                session.networkRecovery = recovery
+                session.evidence = PolicySession.Evidence(++proofGeneration, session.probeResult)
+            }
+            claimed
         }
     }
 
@@ -252,6 +224,7 @@ internal class DesktopPolicyRuntime(
                     result is LinuxPolicyProbeResult.Verified,
                 )
             }
+            session.networkRecovery = session.networkProof.recovery(now)
             session.evidence = PolicySession.Evidence(++proofGeneration, result)
             verified = result is LinuxPolicyProbeResult.Verified
             classifierRecovery.recordProofValidity(verified)
@@ -270,7 +243,7 @@ internal class DesktopPolicyRuntime(
                 if (session.proof.hasReaders() || session.networkProof.generation != 0L) return@synchronized false
             }
             if (result is LinuxPolicyProbeResult.Failed) return@synchronized false
-            if (closed || operationPending || disconnecting) return@synchronized false
+            if (shutdown.closed || operationPending || disconnecting) return@synchronized false
             if (runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized false
             if (expected != null) {
                 expected.proof.started = true
@@ -303,20 +276,14 @@ internal class DesktopPolicyRuntime(
         consentHandover: Boolean = false,
         ipv6Enabled: Boolean = true,
         dnsServerAddress: String = SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS,
-    ): CompletableFuture<DesktopProxyConnection.StartOutcome> {
-        val primaryOwner = UnstartedPolicyProxyOwner(engine as? AutoCloseable)
-        val proxy = PolicyTunTargetFactory(routingEngineId, primaryOwner) {
-            primaryOwner.transfer()
-            PolicyTunTargetProxy.startOwned(engine, configJson, upstreamHosts, routingEngineId)
-        }
-        return startTargets(
-            targets = emptyList(),
-            bypassLan = bypassLan,
-            targetFactories = listOf(proxy) + additionalTargetFactories,
-            activeEngineId = routingEngineId,
-            consentHandover = consentHandover,
-            ipv6Enabled = ipv6Enabled,
-            dnsServerAddress = dnsServerAddress,
+        handoverIdentity: LinuxRouteHandoverIdentity? = null,
+        onCancelledCleanup: () -> Unit = {},
+    ): CompletableFuture<DesktopProxyConnection.StartOutcome> = connectPolicyWithOutcome(
+        engine, configJson, upstreamHosts, routingEngineId, additionalTargetFactories,
+    ) { targets, factories ->
+        startTargets(
+            targets, bypassLan, factories, routingEngineId, consentHandover,
+            ipv6Enabled, dnsServerAddress, handoverIdentity, onCancelledCleanup,
         )
     }
 
@@ -328,24 +295,58 @@ internal class DesktopPolicyRuntime(
         consentHandover: Boolean = false,
         ipv6Enabled: Boolean = true,
         dnsServerAddress: String = SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS,
+        handoverIdentity: LinuxRouteHandoverIdentity? = null,
+        onCancelledCleanup: () -> Unit = {},
     ): CompletableFuture<DesktopProxyConnection.StartOutcome> {
         val outcome = CompletableFuture<DesktopProxyConnection.StartOutcome>()
+        val reservedEngineId = activeEngineId
+            ?: targets.firstOrNull()?.engineId
+            ?: targetFactories.firstOrNull()?.engineId
         synchronized(lock) {
-            if (closed ||
-                operationPending ||
-                runner != null ||
-                pendingTargets.isNotEmpty() ||
-                (targets.isEmpty() && targetFactories.isEmpty())
-            ) {
+            val busy = shutdown.closed || operationPending || runner != null || pendingTargets.isNotEmpty()
+            val noTargets = targets.isEmpty() && targetFactories.isEmpty()
+            if (busy || noTargets) {
                 outcome.complete(DesktopProxyConnection.StartOutcome.Rejected)
                 return outcome
             }
-            reserveStartup(
-                activeEngineId ?: targets.firstOrNull()?.engineId ?: targetFactories.first().engineId,
-                targets.map(PolicyTunTarget::engineId) + targetFactories.map(PolicyTunTargetFactory::engineId),
-                outcome,
-            )
+            operationPending = true
+            operations.track(outcome)
+            startupCommitted = false
+            disconnecting = false
+            engineId = checkNotNull(reservedEngineId)
+            startingTargetIds = targets.map(PolicyTunTarget::engineId) +
+                targetFactories.map(PolicyTunTargetFactory::engineId)
+            classifierRecovery.reset()
+            liveEngineIds = emptyList()
+            activeProxyEndpoint = null
+            verified = false
+            errorMessage = null
+            diagnostics.clear()
+            cancelStartRequested = false
         }
+        executeTargetStartup(
+            targets, targetFactories, bypassLan, reservedEngineId, consentHandover,
+            ipv6Enabled, dnsServerAddress, handoverIdentity, outcome,
+        )
+        // A coroutine cancelling its await must not complete the operation tracked for shutdown.
+        return outcome.thenApply { result ->
+            // Only handleStartupFailure emits Cancelled, after releasing both runner and targets.
+            if (result == DesktopProxyConnection.StartOutcome.Cancelled) onCancelledCleanup()
+            result
+        }
+    }
+
+    private fun executeTargetStartup(
+        targets: List<PolicyTunTarget>,
+        targetFactories: List<PolicyTunTargetFactory>,
+        bypassLan: Boolean,
+        activeEngineId: String?,
+        consentHandover: Boolean,
+        ipv6Enabled: Boolean,
+        dnsServerAddress: String,
+        handoverIdentity: LinuxRouteHandoverIdentity?,
+        outcome: CompletableFuture<DesktopProxyConnection.StartOutcome>,
+    ) {
         executor.execute {
             val currentThread = Thread.currentThread()
             startupThread = currentThread
@@ -355,18 +356,36 @@ internal class DesktopPolicyRuntime(
             var targetOwnershipTransferred = false
             val startupOutcome = try {
                 val stored = preparePolicyTargets(
-                    targetFactories, liveTargets, startupResources, engineId,
-                    beforeStart = { loadCompatibleRoutingSnapshot(policyStore, bypassLan) },
+                    targetFactories, liveTargets, startupResources, activeEngineId,
+                    beforeStart = {
+                        val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
+                        val planned = (
+                            liveTargets.map(PolicyTunTarget::engineId) +
+                                targetFactories.map(PolicyTunTargetFactory::engineId)
+                            ).toSet()
+                        require(
+                            !consentHandover ||
+                                handoverIdentity == null ||
+                                desktopIdentityBoundPolicySupported(linux, planned)
+                        ) {
+                            "The routing policy requires manual VPN handover before native targets start."
+                        }
+                        loadCompatibleRoutingSnapshot(policyStore, bypassLan, ruleSetFiles)
+                    },
                     isCancelled = { cancelStartRequested },
                 )
-                require(liveTargets.first().engineId == engineId) {
+                require(liveTargets.first().engineId == activeEngineId) {
                     "The active routing engine does not match the first policy target."
                 }
                 val routing = stored.config
                 requireCurrentRouting(policyStore, routing)
                 val startedRunner = runnerFactory()
                 activeRunner = startedRunner
-                val policy = stored.legacy ?: publicHealthProbePolicy(routing, liveTargets.first().engineId)
+                val policy = stored.legacy ?: publicHealthProbePolicy(
+                    routing,
+                    liveTargets.first().engineId,
+                    requireProtectedDns = System.getProperty("os.name").startsWith("Windows", ignoreCase = true),
+                )
                 val config = SingboxPolicyTunConfig.build(
                     routing,
                     liveTargets.first(),
@@ -377,8 +396,11 @@ internal class DesktopPolicyRuntime(
                     probeHosts = PROBE_HOSTS,
                 )
                 targetOwnershipTransferred = true
-                val result = startedRunner.start(config, liveTargets, bypassLan, consentHandover, ipv6Enabled)
+                val result = startedRunner.start(
+                    config, liveTargets, bypassLan, consentHandover, ipv6Enabled, handoverIdentity,
+                )
                 checkRoutingUnchanged(policyStore, result, routing)
+                val windowsLeaseVerifier = startedRunner.captureWindowsLeaseVerifier()
                 synchronized(lock) {
                     if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")
                     if (result == SingboxPolicyTunRunner.State.Active || startedRunner.hasPendingCleanup()) {
@@ -387,10 +409,11 @@ internal class DesktopPolicyRuntime(
                         activeProxyEndpoint = if (result == SingboxPolicyTunRunner.State.Active) {
                             policySession = PolicySession(
                                 policy,
-                                checkNotNull(engineId),
+                                checkNotNull(activeEngineId),
                                 dnsServerAddress,
-                                policyRevisionProof(liveTargets, engineId),
+                                policyRevisionProof(liveTargets, activeEngineId),
                                 !checkNotNull(startedRunner.effectiveIpv6Enabled) && ipv6Enabled,
+                                windowsLeaseVerifier,
                             )
                             localProxyEndpointFor(liveTargets.firstOrNull())
                         } else {
@@ -417,16 +440,7 @@ internal class DesktopPolicyRuntime(
                     }
                     activeRunner = null
                 }
-                val snapshot = snapshot()
-                if (result == SingboxPolicyTunRunner.State.Active) {
-                    DesktopProxyConnection.StartOutcome.Started
-                } else {
-                    DesktopProxyConnection.StartOutcome.Failed(
-                        snapshot.errorMessage ?: "The desktop routing policy did not become active.",
-                        cleanupComplete = runner == null,
-                        failure = snapshot.diagnosticFailure,
-                    )
-                }
+                policyStartupOutcome(result, snapshot(), cleanupComplete = runner == null)
             } catch (failure: Throwable) {
                 handleStartupFailure(
                     failure,
@@ -444,24 +458,6 @@ internal class DesktopPolicyRuntime(
             }
             outcome.complete(startupOutcome)
         }
-        // A coroutine cancelling its await must not complete the operation tracked for shutdown.
-        return outcome.copy()
-    }
-
-    private fun reserveStartup(owner: String, targetIds: List<String>, outcome: CompletableFuture<*>) {
-        operationPending = true
-        operations.track(outcome)
-        startupCommitted = false
-        disconnecting = false
-        engineId = owner
-        startingTargetIds = targetIds
-        classifierRecovery.reset()
-        liveEngineIds = emptyList()
-        activeProxyEndpoint = null
-        verified = false
-        errorMessage = null
-        diagnostics.clear()
-        cancelStartRequested = false
     }
 
     private fun handleStartupFailure(
@@ -630,7 +626,126 @@ internal class DesktopPolicyRuntime(
         }
     }
 
-    fun stopAndClose(timeoutSeconds: Long = 20): Boolean = synchronized(closeLock) {
+    fun stopAndClose(timeoutSeconds: Long = 20): Boolean = shutdown.stopAndClose(timeoutSeconds)
+
+    override fun close() {
+        stopAndClose()
+    }
+}
+
+private fun policyEvidenceMatches(
+    session: DesktopPolicyRuntime.PolicySession?,
+    expected: String?,
+    result: LinuxPolicyProbeResult?,
+    engineId: String?,
+): Boolean {
+    if (session == null || result !is LinuxPolicyProbeResult.Verified) return false
+    return session.engineId == expected && engineId == expected && session.probeResult === result
+}
+
+internal typealias EvidenceCheck = (DesktopPolicyRuntime.PolicySession?, String?, LinuxPolicyProbeResult?) -> Boolean
+
+private typealias PolicyStartOutcome = CompletableFuture<DesktopProxyConnection.StartOutcome>
+
+private fun connectPolicyWithOutcome(
+    engine: DesktopProxyEngine,
+    configJson: String,
+    upstreamHosts: List<String>,
+    routingEngineId: String,
+    additionalTargetFactories: List<PolicyTunTargetFactory>,
+    start: (List<PolicyTunTarget>, List<PolicyTunTargetFactory>) -> PolicyStartOutcome,
+): CompletableFuture<DesktopProxyConnection.StartOutcome> {
+    val primaryOwner = UnstartedPolicyProxyOwner(engine as? AutoCloseable)
+    val proxy = PolicyTunTargetFactory(routingEngineId, primaryOwner) {
+        primaryOwner.transfer()
+        PolicyTunTargetProxy.startOwned(engine, configJson, upstreamHosts, routingEngineId)
+    }
+    return start(emptyList(), listOf(proxy) + additionalTargetFactories)
+}
+
+private fun policyRuntimeSnapshot(
+    runner: SingboxPolicyTunRunner?,
+    pendingTargets: List<PolicyTargetCleanup>,
+    startingTargetIds: List<String>,
+    engineId: String?,
+    liveEngineIds: List<String>,
+    activeProxyEndpoint: SocksEndpoint?,
+    verified: Boolean,
+    proofGeneration: Long,
+    operationPending: Boolean,
+    disconnecting: Boolean,
+    errorMessage: String?,
+    diagnostics: PolicyRuntimeDiagnostics,
+): DesktopProxyConnection.Snapshot {
+    val state = runner?.state()
+    val vpnState = when {
+        operationPending && !disconnecting -> DesktopVpnController.State.STARTING
+        disconnecting -> DesktopVpnController.State.STOPPING
+        state == SingboxPolicyTunRunner.State.Active && verified -> DesktopVpnController.State.VERIFIED
+        state == SingboxPolicyTunRunner.State.Active -> DesktopVpnController.State.ACTIVE_UNVERIFIED
+        state == SingboxPolicyTunRunner.State.Starting -> DesktopVpnController.State.STARTING
+        state == SingboxPolicyTunRunner.State.Stopping -> DesktopVpnController.State.STOPPING
+        state is SingboxPolicyTunRunner.State.Failed -> DesktopVpnController.State.FAILED
+        pendingTargets.isNotEmpty() -> DesktopVpnController.State.FAILED
+        else -> DesktopVpnController.State.STOPPED
+    }
+    val owner = engineId.takeIf { operationPending || runner != null || pendingTargets.isNotEmpty() }
+    return DesktopProxyConnection.Snapshot(
+        state = vpnState,
+        operationPending = operationPending,
+        disconnecting = disconnecting,
+        engineId = owner,
+        diagnosticEngineId = engineId.takeIf { owner == null },
+        errorMessage = errorMessage?.let {
+            DesktopConnectionDiagnostics.sanitizeMessage(it, "The desktop routing policy failed.")
+        } ?: (state as? SingboxPolicyTunRunner.State.Failed)?.message?.let {
+            DesktopConnectionDiagnostics.sanitizeMessage(it, "The desktop routing policy failed.")
+        },
+        liveEngineIds = liveEngineIds.takeIf { state == SingboxPolicyTunRunner.State.Active }.orEmpty(),
+        diagnosticFailure = diagnostics.failure,
+        activeProxyEndpoint = activeProxyEndpoint.takeIf {
+            vpnState.isActive()
+        },
+        policyProofGeneration = proofGeneration,
+        reservedEngineIds = (
+            startingTargetIds + runner?.retainedTargetIds.orEmpty() +
+                pendingTargets.map(PolicyTargetCleanup::engineId)
+            ).distinct(),
+    )
+}
+
+/** Session-local proof state; callers serialize decisions with the runtime lock. */
+private fun DesktopPolicyRuntime.PolicySession.claimRecheck(revisions: List<String?>, job: Job?): Boolean {
+    if (probe?.isCompleted == false) return false
+    val now = System.nanoTime()
+    val networkNow = PolicyTime.now()
+    val revisionClaimable = proof.claimable(now, revisions)
+    val networkClaimable = (proof.startupCurrent(revisions) || revisionClaimable) &&
+        networkProof.claimable(networkNow)
+    if (!revisionClaimable && !networkClaimable) return false
+    if (job == null) return true
+    if (revisionClaimable) proof.claim(now)
+    if (networkClaimable) networkProof.claim(networkNow)
+    proof.capture(revisions)
+    probe = job
+    probeNetworkGeneration = networkProof.generation
+    probeNetworkClaimed = networkClaimable
+    return true
+}
+
+/** Coordinates final shutdown without taking ownership of the runtime's routes or targets. */
+private class PolicyRuntimeShutdown(
+    private val lock: Any,
+    private val executor: java.util.concurrent.ExecutorService,
+    private val operations: PolicyRuntimeOperations,
+    private val cancelConnect: () -> Boolean,
+    private val disconnect: () -> CompletableFuture<Boolean>,
+) {
+    private val closeLock = Any()
+    var closed = false
+        private set
+
+    fun stopAndClose(timeoutSeconds: Long): Boolean = synchronized(closeLock) {
         val alreadyClosed = synchronized(lock) {
             if (closed) {
                 true
@@ -662,10 +777,6 @@ internal class DesktopPolicyRuntime(
             synchronized(lock) { closed = false }
         }
         stopped
-    }
-
-    override fun close() {
-        stopAndClose()
     }
 }
 
@@ -759,8 +870,10 @@ private class PolicyRuntimeDiagnostics(private val lock: Any) {
 private fun loadCompatibleRoutingSnapshot(
     store: DesktopRoutingPolicyStore,
     bypassLan: Boolean,
+    ruleSetFiles: RoutingRuleSetFiles,
 ): DesktopRoutingPolicyStore.RoutingSnapshot = store.loadSnapshot().also {
     require(!invalidLinuxPolicyLanBypass(it.config, bypassLan)) { LAN_BYPASS_CONFLICT }
+    (ruleSetFiles as? DesktopRuleSetPreparation)?.prepare(it.config)
 }
 
 private fun checkRoutingUnchanged(
@@ -806,8 +919,7 @@ private fun preparePolicyTargets(
     val stored = createTargets(ordered, liveTargets, startupResources, beforeStart, isCancelled)
     // Preparation order may differ from active routing order when the active
     // SOCKS target depends on an already admitted native egress group.
-    val ownsTelegram = linux && liveTargets.any { it.engineId == "tgwss" }
-    if (ordered != factories || ownsTelegram) liveTargets.sortBy { if (it.engineId == activeEngineId) 0 else 1 }
+    if (ordered != factories) liveTargets.sortBy { if (it.engineId == activeEngineId) 0 else 1 }
     return stored
 }
 
@@ -886,3 +998,17 @@ private fun DesktopVpnController.State.isActive(): Boolean =
 /** Connectivity-probe hosts used when the configured final action permits the override. */
 internal val PROBE_HOSTS: List<String> =
     DesktopInternetVerifier.DEFAULT_ENDPOINTS.map { java.net.URI(it).host }.distinct()
+
+private fun policyStartupOutcome(
+    result: SingboxPolicyTunRunner.State,
+    snapshot: DesktopProxyConnection.Snapshot,
+    cleanupComplete: Boolean,
+): DesktopProxyConnection.StartOutcome = if (result == SingboxPolicyTunRunner.State.Active) {
+    DesktopProxyConnection.StartOutcome.Started
+} else {
+    DesktopProxyConnection.StartOutcome.Failed(
+        snapshot.errorMessage ?: "The desktop routing policy did not become active.",
+        cleanupComplete = cleanupComplete,
+        failure = snapshot.diagnosticFailure,
+    )
+}

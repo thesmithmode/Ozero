@@ -112,9 +112,10 @@ object GfVpnShareLinks {
             path = q["path"].orEmpty(),
             hostHeader = q["host"].orEmpty(),
             serviceName = q["serviceName"] ?: q["servicename"].orEmpty(),
+            grpcAuthority = if (network == "grpc") q["authority"].orEmpty() else "",
             headerType = q["headerType"].orEmpty(),
             mode = q["mode"].orEmpty(),
-            insecure = isTrue(q["allowInsecure"]) || isTrue(q["insecure"]),
+            insecure = q.requestsInsecureTls(),
             pinSha256 = q["pcs"].orEmpty(),
             verifyName = q["vcn"].orEmpty(),
         )
@@ -122,7 +123,7 @@ object GfVpnShareLinks {
 
     private fun parseVmess(link: String): GfVpnNode {
         val payload = link.substringAfter("://").substringBefore('#').trim()
-        val decoded = decodeBase64Text(payload)
+        val decoded = decodeBase64Text(payload, allowDamagedVmessName = true)
         if (decoded == null || !decoded.trimStart().startsWith("{")) {
             val uri = UriParts.of(link)
             require(UUID.matches(uri.user)) { "Некорректная ссылка VMess" }
@@ -161,8 +162,13 @@ object GfVpnShareLinks {
             path = json.optString("path"),
             hostHeader = json.optString("host"),
             serviceName = if (network == "grpc") json.optString("path") else "",
+            // v2rayNG VmessFmt uses the QR format's host field for gRPC :authority.
+            grpcAuthority = if (network == "grpc") json.optString("host") else "",
             headerType = if (network == "grpc") "" else headerType,
             mode = if (network == "grpc") headerType else "",
+            insecure = isTrue(json.optString("skip-cert-verify")) ||
+                isTrue(json.optString("allowInsecure")) ||
+                isTrue(json.optString("insecure")),
         )
     }
 
@@ -182,7 +188,7 @@ object GfVpnShareLinks {
             secret = auth,
             security = "tls",
             sni = q["sni"].orEmpty(),
-            insecure = isTrue(q["insecure"]),
+            insecure = q.requestsInsecureTls(),
             pinSha256 = q["pinSHA256"] ?: q["pinsha256"].orEmpty(),
             obfs = obfs,
             obfsPassword = q["obfs-password"].orEmpty(),
@@ -199,13 +205,13 @@ object GfVpnShareLinks {
     internal fun splitList(value: String?): List<String> =
         value.orEmpty().split(',').map(String::trim).filter(String::isNotEmpty)
 
-    private fun isTrue(value: String?): Boolean = value?.lowercase(Locale.ROOT) in setOf("1", "true", "yes")
-
     internal fun cleanName(value: String): String =
         value.filterNot { it.isISOControl() }.trim().take(MAX_NAME_LENGTH)
 
     /** Decodes standard or URL-safe base64 with or without padding into UTF-8 text, or null. */
-    internal fun decodeBase64Text(value: String): String? {
+    internal fun decodeBase64Text(value: String): String? = decodeBase64Text(value, allowDamagedVmessName = false)
+
+    private fun decodeBase64Text(value: String, allowDamagedVmessName: Boolean): String? {
         val compact = value.filterNot(Char::isWhitespace)
         if (compact.isEmpty()) return null
         val normalized = compact.replace('-', '+').replace('_', '/').trimEnd('=')
@@ -213,7 +219,7 @@ object GfVpnShareLinks {
         val bytes = runCatching { Base64.getDecoder().decode(padded) }.getOrNull() ?: return null
         val text = runCatching {
             Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
-        }.getOrNull() ?: return null
+        }.getOrNull() ?: (if (allowDamagedVmessName) recoverVmessDisplayName(bytes) else null) ?: return null
         return text.takeIf { decoded -> decoded.none { it.isISOControl() && it != '\n' && it != '\r' && it != '\t' } }
     }
 
@@ -289,4 +295,20 @@ object GfVpnShareLinks {
             }
         }
     }
+}
+
+private fun Map<String, String>.requestsInsecureTls(): Boolean = any { (key, value) ->
+    key.lowercase(Locale.ROOT) in setOf("allowinsecure", "insecure", "skip-cert-verify") && isTrue(value)
+}
+
+private fun isTrue(value: String?): Boolean = value?.trim()?.lowercase(Locale.ROOT) in setOf("1", "true", "yes")
+
+/** Some public VMess entries truncate a UTF-8 character in ps. Never repair routing fields. */
+private fun recoverVmessDisplayName(bytes: ByteArray): String? {
+    val text = String(bytes, Charsets.UTF_8)
+    val json = runCatching { JSONObject(text) }.getOrNull() ?: return null
+    val label = json.remove("ps") as? String ?: return null
+    val replacement = '\uFFFD'
+    if (replacement !in label || replacement in json.toString()) return null
+    return text
 }

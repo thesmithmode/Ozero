@@ -87,6 +87,21 @@ class LinuxPolicyPeerTest(unittest.TestCase):
             with self.subTest(frame=frame), self.assertRaises((RuntimeError, EOFError)):
                 self.peer.read_destination(io.BytesIO(frame))
 
+    def test_https_fixture_allows_only_its_exact_numeric_destination_and_port(self):
+        def frame(address, port):
+            return bytes.fromhex("05010001") + socket.inet_aton(address) + port.to_bytes(2, "big")
+
+        target = self.peer.GF_DEST
+        valid = frame(target, 443)
+        with self.assertRaisesRegex(RuntimeError, "Unexpected destination port"):
+            self.peer.read_destination(io.BytesIO(valid))
+        self.assertEqual((target, 443), self.peer.read_destination(io.BytesIO(valid), https_target=target))
+        for invalid in (frame("203.0.113.15", 443), frame(target, 444)):
+            with self.subTest(frame=invalid), self.assertRaisesRegex(RuntimeError, "Unexpected destination port"):
+                self.peer.read_destination(io.BytesIO(invalid), https_target=target)
+        marker = frame("203.0.113.7", 18080)
+        self.assertEqual("203.0.113.7", self.peer.read_destination(io.BytesIO(marker), https_target=target))
+
     def test_dns_relay_accepts_only_unfragmented_queries_to_the_policy_resolver(self):
         header = bytes.fromhex("00000001010101010035")
         query = bytes.fromhex("123401000001000000000000") + b"\x05ozero\x04test\x00\x00\x01\x00\x01"

@@ -14,10 +14,12 @@ Xvfb "$DISPLAY" -screen 0 1024x900x24 -dpi 96 -nolisten tcp -noreset -auth "$XAU
 xpid=$!
 buspid=
 traypid=
+wmpid=
 cleanup() {
   kill "$xpid" 2>/dev/null || true
   if [[ -n "$traypid" ]]; then kill "$traypid" 2>/dev/null || true; fi
   if [[ -n "$buspid" ]]; then kill "$buspid" 2>/dev/null || true; fi
+  if [[ -n "$wmpid" ]]; then kill "$wmpid" 2>/dev/null || true; fi
 }
 trap cleanup EXIT
 for attempt in {1..35}; do
@@ -72,6 +74,30 @@ cat "$tray_log"
 grep -Fxq OZERO_MINT_NATIVE_TRAY_APPLICATION_ICON_OK "$tray_log"
 grep -Fxq OZERO_MINT_NATIVE_TRAY_APPLICATION_CLOSED_OK "$tray_log"
 echo OZERO_MINT_STAGE=menu-passed
+# Keep the earlier no-WM ICCCM and XApp checks intact. A separate launch uses
+# an installed lightweight WM, or the isolated minimal Xlib test WM.
+if command -v openbox >/dev/null 2>&1; then
+  openbox >"$XDG_RUNTIME_DIR/ozero-openbox.log" 2>&1 &
+  wmpid=$!
+  echo OZERO_MINT_EWMH_REAL_WM=1
+else
+  /usr/bin/python3 -I -B /mnt/ozero-launch-entry.py --ewmh-capability \
+    "$XDG_RUNTIME_DIR/ozero-ewmh-ready" >"$XDG_RUNTIME_DIR/ozero-ewmh.log" 2>&1 &
+  wmpid=$!
+  echo OZERO_MINT_EWMH_REAL_WM=0
+fi
+for attempt in {1..60}; do
+  if /usr/bin/python3 -I -B /mnt/ozero-launch-entry.py --ewmh-check >/dev/null 2>&1; then break; fi
+  if ! kill -0 "$wmpid" 2>/dev/null || [[ "$attempt" == 60 ]]; then
+    echo "::error::The isolated EWMH icon capability did not become available"; exit 1
+  fi
+  sleep 0.1
+done
+OZERO_MINT_EWMH_REQUIRED=1 OZERO_MINT_EWMH_ICON_ONLY=1 bash /mnt/ozero-menu-smoke.sh "$launcher"
+kill "$wmpid" 2>/dev/null || true
+wait "$wmpid" 2>/dev/null || true
+wmpid=
+echo OZERO_MINT_STAGE=ewmh-icon-passed
 log="$XDG_RUNTIME_DIR/ozero-first-profile.log"
 if ! timeout --foreground -k 5s 90s "$launcher" --linux-first-launch-smoke >"$log" 2>&1; then
   tail -n 15 "$log" >&2; echo "::error::Installed first-profile check failed"; exit 1

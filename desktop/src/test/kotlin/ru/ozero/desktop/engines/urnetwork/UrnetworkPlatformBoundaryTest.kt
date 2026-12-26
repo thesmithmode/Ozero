@@ -2,7 +2,6 @@ package ru.ozero.desktop.engines.urnetwork
 
 import java.io.IOException
 import java.net.InetAddress
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -12,10 +11,13 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.api.parallel.ResourceLock
+import org.junit.jupiter.api.parallel.Resources
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 import ru.ozero.desktop.vpn.core.TunnelOptions
 import ru.ozero.desktop.vpn.routing.UpstreamBypassResolver
-import ru.ozero.desktop.vpn.windows.WintunStartupCleanupException
+import ru.ozero.desktop.vpn.routing.RouteConfigurationException
+import ru.ozero.desktop.vpn.routing.RouteConfigurator
 
 class UrnetworkPlatformBoundaryTest {
     private val options = TunnelOptions(
@@ -44,68 +46,98 @@ class UrnetworkPlatformBoundaryTest {
     }
 
     @Test
-    fun `staged Wintun library remains available until the tunnel closes`() {
-        lateinit var staged: Path
-        var closes = 0
-        val tunnel = UrnetworkDesktopHostAdapter.openWindowsTunnel(
-            copyRuntime = { resource, path ->
-                assertEquals("/native/warp/windows-x86_64/wintun.dll", resource)
-                staged = Files.writeString(path, "fixture")
-            },
-        ) { path, requested ->
-            assertEquals(options, requested)
-            assertEquals(staged, path)
-            assertEquals("wintun.dll", path.fileName.toString())
-            object : PacketTunnelDevice {
-                override val name = requested.name
-                override fun readPacket(): ByteArray? = null
-                override fun writePacket(packet: ByteArray) = Unit
-                override fun close() {
-                    assertEquals("fixture", Files.readString(staged))
-                    closes++
-                }
+    fun `Windows service packet channel and privileged lease have separate lifetimes`() {
+        val events = mutableListOf<String>()
+        val device = object : PacketTunnelDevice {
+            override val name = options.name
+            override fun readPacket(): ByteArray? = null
+            override fun writePacket(packet: ByteArray) = Unit
+            override fun close() {
+                events += "data"
             }
         }
-        tunnel.use { assertEquals(options.name, it.name) }
-        assertEquals(1, closes)
-        assertFalse(Files.exists(staged.parent))
+        val lease = AutoCloseable { events += "service" }
+        val tunnel = UrnetworkDesktopHostAdapter.openWindowsTunnel {
+            UrnetworkWindowsServiceTunnel(device, lease)
+        }
+        assertEquals(options.name, tunnel.name)
+        tunnel.close()
+        assertEquals(listOf("data"), events)
+        assertSame(lease, tunnel.platformLease)
+        tunnel.platformLease!!.close()
+        assertEquals(listOf("data", "service"), events)
     }
 
     @Test
-    fun `failed Wintun startup preserves the cause and retries only unfinished cleanup`() {
-        for (mode in listOf("copy", "open", "cleanup", "retry")) {
-            lateinit var staged: Path
-            val failure = IOException(mode)
-            var attempts = 0
-            val error = assertThrows(IOException::class.java) {
-                UrnetworkDesktopHostAdapter.openWindowsTunnel(
-                    copyRuntime = { _, path ->
-                        staged = Files.writeString(path, "fixture")
-                        if (mode == "copy") throw failure
-                    },
-                ) { _, _ ->
-                    failTunnelOpen(mode, failure) { ++attempts }
-                }
-            }
-            if (mode == "retry") {
-                val pending = error as UrnetworkStartupCleanupException
-                assertSame(failure, pending.cause?.cause)
-                assertEquals(1, pending.cause?.suppressed?.size)
-                pending.pendingCleanup.close()
-                pending.pendingCleanup.close()
-                assertEquals(2, attempts)
-            } else {
-                assertSame(failure, error)
-                assertEquals(if (mode == "cleanup") 1 else 0, attempts)
-            }
-            assertFalse(Files.exists(staged.parent))
+    fun `Windows service startup failure retains the exact pending cleanup`() {
+        var closed = 0
+        val pending = AutoCloseable { closed++ }
+        val original = RouteConfigurationException("service unavailable", pendingCleanup = pending)
+        val failure = assertThrows(RouteConfigurationException::class.java) {
+            UrnetworkDesktopHostAdapter.openWindowsTunnel { throw original }
         }
+        assertSame(original, failure)
+        assertSame(pending, failure.pendingCleanup)
+        failure.pendingCleanup!!.close()
+        assertEquals(1, closed)
     }
 
-    private fun failTunnelOpen(mode: String, failure: IOException, attempt: () -> Int): Nothing {
-        if (mode == "open") throw failure
-        throw WintunStartupCleanupException(failure) {
-            if (attempt() == 1 && mode == "retry") throw IOException("busy")
+    @Test
+    fun `failed data close can be retried while service lease remains owned`() {
+        var closes = 0
+        var leaseCloses = 0
+        val device = object : PacketTunnelDevice {
+            override val name = options.name
+            override fun readPacket(): ByteArray? = null
+            override fun writePacket(packet: ByteArray) = Unit
+            override fun close() {
+                closes++
+                if (closes == 1) throw IOException("busy")
+            }
+        }
+        val tunnel = UrnetworkDesktopHostAdapter.openWindowsTunnel {
+            UrnetworkWindowsServiceTunnel(device, AutoCloseable { leaseCloses++ })
+        }
+        assertThrows(IOException::class.java) { tunnel.close() }
+        assertEquals(0, leaseCloses)
+        tunnel.close()
+        tunnel.platformLease!!.close()
+        assertEquals(2, closes)
+        assertEquals(1, leaseCloses)
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `Windows route startup failure closes packet channel before its service lease`() {
+        val previous = System.getProperty("os.name")
+        val events = mutableListOf<String>()
+        val cause = IllegalStateException("route planning failed")
+        val device = object : PacketTunnelDevice {
+            override val name = "OzeroUrnet"
+            override fun readPacket(): ByteArray? = null
+            override fun writePacket(packet: ByteArray) = Unit
+            override fun close() {
+                events += "data"
+            }
+        }
+        try {
+            System.setProperty("os.name", "Windows 11")
+            val adapter = UrnetworkDesktopHostAdapter(
+                storageDirectory = Path.of("fixture"),
+                appVersion = "fixture",
+                routeConfigurator = object : RouteConfigurator {
+                    override fun activate(plan: ru.ozero.desktop.vpn.routing.RoutePlan): AutoCloseable =
+                        error("Route activation must not run")
+                },
+                tunnelFactory = UrnetworkTunnelFactory {
+                    ManagedUrnetworkTunnel(device, platformLease = AutoCloseable { events += "service" })
+                },
+                routePlanFactory = { _, _ -> throw cause },
+            )
+            assertSame(cause, assertThrows(IllegalStateException::class.java) { adapter.start(true) })
+            assertEquals(listOf("data", "service"), events)
+        } finally {
+            if (previous == null) System.clearProperty("os.name") else System.setProperty("os.name", previous)
         }
     }
 
@@ -116,6 +148,10 @@ class UrnetworkPlatformBoundaryTest {
             val home = root.resolve("System32/WindowsPowerShell/v1.0")
             assertEquals(home.resolve("powershell.exe").toString(), builder.command().first())
             assertTrue(builder.redirectErrorStream())
+            val encoded = builder.command().last()
+            val script = String(java.util.Base64.getDecoder().decode(encoded), Charsets.UTF_16LE)
+            assertTrue("\u0024ProgressPreference='SilentlyContinue'" in script)
+            assertTrue("\u0024ErrorActionPreference='Stop'" in script)
             val env = builder.environment()
             assertEquals(
                 setOf(

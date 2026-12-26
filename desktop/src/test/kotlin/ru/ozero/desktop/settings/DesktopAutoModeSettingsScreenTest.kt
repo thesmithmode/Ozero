@@ -215,13 +215,40 @@ class DesktopAutoModeSettingsScreenTest {
     }
 
     @Test
+    fun `both priority arrows move the visible WARP row without changing transport order`() = runComposeUiTest {
+        val priority = mutableStateOf(listOf("FPTN", "MASQUE", "WARP"))
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(900.dp, 900.dp)) {
+                    DesktopAutoModeSettingsScreen(
+                        priority = priority.value,
+                        manualEngineId = null,
+                        onMove = { id, delta -> priority.value = desktopMoveAutoChoice(priority.value, id, delta) },
+                        proxyChainEnabled = false,
+                        onProxyChainEnabledChange = {},
+                    )
+                }
+            }
+        }
+        for (block in listOf(listOf("MASQUE", "WARP"), listOf("WARP", "MASQUE"))) {
+            runOnIdle { priority.value = listOf("FPTN") + block }
+            onAllNodesWithContentDescription("Выше")[1].performSemanticsAction(SemanticsActions.OnClick)
+            runOnIdle { assertEquals(block + "FPTN", priority.value) }
+            onAllNodesWithContentDescription("Ниже")[0].performSemanticsAction(SemanticsActions.OnClick)
+            runOnIdle { assertEquals(listOf("FPTN") + block, priority.value) }
+        }
+    }
+
+    @Test
     fun `unknown priority ids are omitted while valid row callbacks keep their ids`() = runComposeUiTest {
         val moves = mutableListOf<Pair<String, Int>>()
         setContent {
             OzeroDesktopTheme {
                 Box(Modifier.size(900.dp, 900.dp)) {
                     DesktopAutoModeSettingsScreen(
-                        priority = listOf("REMOVED_ENGINE", DesktopEngineOption.SINGBOX.name),
+                        priority = listOf(
+                            "REMOVED_ENGINE", DesktopEngineOption.SINGBOX.name, DesktopEngineOption.FPTN.name,
+                        ),
                         manualEngineId = null,
                         onMove = { id, delta -> moves += id to delta },
                         proxyChainEnabled = true,
@@ -231,11 +258,18 @@ class DesktopAutoModeSettingsScreenTest {
             }
         }
 
-        onNodeWithText("1. Sing-box").assertDoesNotExist()
-        onNodeWithText("2. Sing-box").assertIsDisplayed()
-        onAllNodesWithContentDescription("Выше")[0]
+        onNodeWithText("1. Sing-box").assertIsDisplayed()
+        onNodeWithText("2. FPTN").assertIsDisplayed()
+        onNodeWithText("3. FPTN").assertDoesNotExist()
+        onAllNodesWithContentDescription("Выше")[0].assertIsNotEnabled()
+        onAllNodesWithContentDescription("Ниже")[1].assertIsNotEnabled()
+        onAllNodesWithContentDescription("Ниже")[0]
             .assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
-        runOnIdle { assertEquals(listOf(DesktopEngineOption.SINGBOX.name to -1), moves) }
+        onAllNodesWithContentDescription("Выше")[1]
+            .assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        runOnIdle {
+            assertEquals(listOf(DesktopEngineOption.SINGBOX.name to 1, DesktopEngineOption.FPTN.name to -1), moves)
+        }
         onNode(isToggleable()).assertIsOn()
     }
 }

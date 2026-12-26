@@ -97,7 +97,7 @@ class LinuxHelperSessionBrokerReadinessTest {
         val client = newClient(process)
 
         try {
-            val lease = client.start(uuid(), JSONObject().put("mode", "tgwss-underlay"))
+            val lease = client.start(uuid(), JSONObject().put("mode", "warp-full-egress"))
 
             assertEquals("READY", lease.ready.ready)
             assertEquals(42L, lease.ready.pid)

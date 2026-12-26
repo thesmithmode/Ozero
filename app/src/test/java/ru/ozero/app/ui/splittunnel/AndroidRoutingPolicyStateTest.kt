@@ -12,6 +12,7 @@ import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
+import ru.ozero.shared.routingui.RoutingRegionSelection
 
 class AndroidRoutingPolicyStateTest {
     private val group = RoutingGroup(
@@ -21,6 +22,22 @@ class AndroidRoutingPolicyStateTest {
         action = RoutingGroupAction.Auto,
         sources = RoutingGroupSources(processNames = listOf("com.example.work")),
     )
+
+    @Test
+    fun regionChangeReusesIdenticalRemoteListsAndIgnoresUserIdsWithNonCountrySuffixes() {
+        val region = RoutingRegionSelection.select(RoutingConfig(), "CA", directAllowed = true).groups.single()
+        val custom = region.copy(id = "region-auto-work", name = "Work")
+        val original = RoutingConfig(groups = listOf(custom))
+        assertNull(RoutingRegionSelection.selectedCountry(original))
+        assertThrows(IllegalArgumentException::class.java) {
+            RoutingRegionSelection.prepare(original, "CAN", directAllowed = true)
+        }
+        val result = RoutingRegionSelection.prepare(original, "ca", directAllowed = true)
+        assertNull(result.error)
+        assertEquals(listOf(custom, region), result.config.groups)
+        assertEquals("ca", RoutingRegionSelection.selectedCountry(result.config))
+        assertEquals(original, RoutingRegionSelection.select(result.config, null, directAllowed = false))
+    }
 
     @Test
     fun `missing policy uses engine DNS while malformed policy remains unreadable`() {

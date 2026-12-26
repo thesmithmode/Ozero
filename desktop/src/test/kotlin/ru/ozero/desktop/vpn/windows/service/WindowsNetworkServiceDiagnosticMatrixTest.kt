@@ -71,7 +71,6 @@ class WindowsNetworkServiceDiagnosticMatrixTest {
 
     @Test
     fun `pipe open diagnostic parser accepts only anchored known result shapes`() {
-        val client = WindowsNetworkBrokerClient()
         val cases = listOf(
             "wait-pipe-returned succeeded=true arbitrary=C:\\secret" to "broker-pipe-wait-succeeded",
             "wait-pipe-returned succeeded=false win32Error=0" to "broker-pipe-wait-failed-win32-0",
@@ -86,14 +85,8 @@ class WindowsNetworkServiceDiagnosticMatrixTest {
         )
 
         cases.forEach { (input, expected) ->
-            assertEquals(expected, map(client, input), input)
+            assertEquals(expected, safePipeOpenStage(input), input)
         }
-    }
-
-    private fun map(client: WindowsNetworkBrokerClient, stage: String): String {
-        val method = client.javaClass.declaredMethods.single { it.name == "safePipeOpenStage" }
-        method.isAccessible = true
-        return method.invoke(client, stage) as String
     }
 
     private fun Any.invokePrivate(name: String, vararg args: Any): Any? {

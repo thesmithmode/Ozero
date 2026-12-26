@@ -7,9 +7,11 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
@@ -84,6 +86,7 @@ class DesktopAppUrnetworkTermsPersistenceTest {
                     Files.move(displacedSettingsFile, settingsFile)
                     onNodeWithTag("urnetwork_accept_terms").performSemanticsAction(SemanticsActions.OnClick)
                     settle()
+                    onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasTestTag("urnetwork_terms_card"))
                     onNodeWithText("Условия подтверждены.").assertIsDisplayed()
                     assertEquals(0, onAllNodesWithText("Просмотреть и принять").fetchSemanticsNodes().size)
                     assertTrue(
@@ -108,6 +111,7 @@ class DesktopAppUrnetworkTermsPersistenceTest {
                 setContent { fixture.Content(settingsScrollState = settingsScroll) }
                 settle()
                 openUrnetworkSettings(settingsScroll)
+                onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasTestTag("urnetwork_terms_card"))
                 onNodeWithText("Условия подтверждены.").assertIsDisplayed()
                 assertEquals(0, onAllNodesWithText("Просмотреть и принять").fetchSemanticsNodes().size)
                 assertTrue(preferencesStore.load().urNetworkTermsAccepted)

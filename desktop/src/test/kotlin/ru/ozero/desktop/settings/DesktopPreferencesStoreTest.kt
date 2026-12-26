@@ -34,6 +34,45 @@ class DesktopPreferencesStoreTest {
     }
 
     @Test
+    fun `retired Telegram selection never starts a fallback or loses other choices`() {
+        val file = temporaryDirectory.resolve("telegram.properties")
+        Files.writeString(
+            file,
+            "manualEngineId=TGWSS\nlastEngineId=OPERA\nselectedServerId=old\nautoConnect=true\n" +
+                "engineAutoPriority=OPERA,tgwss,FPTN\nipv6Enabled=true\n",
+        )
+        val loaded = DesktopPreferencesStore(file).load()
+        assertEquals(null, loaded.manualEngineId)
+        assertEquals("OPERA", loaded.lastEngineId)
+        assertEquals("old", loaded.selectedServerId)
+        assertFalse(loaded.autoConnect)
+        assertEquals(listOf("OPERA", "FPTN"), loaded.engineAutoPriority)
+        assertTrue(loaded.ipv6Enabled)
+        Files.writeString(file, "autoConnect=true\nengineAutoPriority=TGWSS, \n")
+        assertFalse(DesktopPreferencesStore(file).load().autoConnect)
+    }
+
+    @Test
+    fun `retired entries cannot expand an explicit Auto priority to the default engines`() {
+        val file = temporaryDirectory.resolve("retired.properties")
+        val store = DesktopPreferencesStore(file)
+        val cases = listOf(
+            "TGWSS, FPTN" to true,
+            "TGWSS,FPTN,UNKNOWN" to false,
+            "TGWSS,FPTN, FPTN" to false,
+            "TGWSS,FPTN," to false,
+        )
+        for ((raw, allowed) in cases) {
+            Files.writeString(file, "autoConnect=true\nengineAutoPriority=$raw\n")
+            val loaded = store.load()
+            assertEquals(listOf("FPTN"), loaded.engineAutoPriority, raw)
+            assertEquals(allowed, loaded.autoConnect, raw)
+            store.save(loaded)
+            assertEquals(loaded, store.load(), raw)
+        }
+    }
+
+    @Test
     fun `priority containing only removed engines falls back to the full default order`() {
         val file = temporaryDirectory.resolve("preferences.properties")
         Files.writeString(file, "engineAutoPriority=MasterDns\nipv6Enabled=true\n")

@@ -5,15 +5,22 @@ import java.net.InetAddress
 import java.net.Proxy
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeoutException
 import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.X509TrustManager
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.ConnectionPool
 import okhttp3.Dns
+import okhttp3.Response
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import org.json.JSONObject
 import org.json.JSONTokener
-import ru.ozero.desktop.engines.tgwss.WarpSocksSocketFactory
+import ru.ozero.desktop.engines.warp.WarpSocksSocketFactory
 import ru.ozero.desktop.vpn.core.DesktopInternetVerifier
 import ru.ozero.desktop.vpn.core.SocksCredentials
 
@@ -34,13 +41,26 @@ internal object GfVpnTrafficProbe {
 
     fun verify(port: Int, credentials: SocksCredentials): Boolean = verify(port, credentials, endpoints)
 
+    internal fun verifyWithin(port: Int, credentials: SocksCredentials, deadlineNanos: Long): Boolean =
+        verify(port, credentials, endpoints, deadlineNanos = deadlineNanos)
+
     internal fun verify(
         port: Int,
         credentials: SocksCredentials,
         targets: List<Endpoint>,
         trust: TestTrust? = null,
+        deadlineNanos: Long = Long.MAX_VALUE,
     ): Boolean {
         return targets.any { target ->
+            if (Thread.currentThread().isInterrupted) throw InterruptedException("gfVPN probe interrupted")
+            val remainingNanos = if (deadlineNanos == Long.MAX_VALUE) {
+                Long.MAX_VALUE
+            } else {
+                deadlineNanos - System.nanoTime()
+            }
+            if (remainingNanos <= 0) return false
+            val timeoutNanos = minOf(TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS), remainingNanos)
+            val timeoutMillis = ((timeoutNanos - 1) / 1_000_000 + 1).coerceAtLeast(1)
             val url = target.url.toHttpUrlOrNull() ?: return@any false
             val numericHost = numericAddress(url.host) != null
             if (!url.isHttps || target.remoteDns == numericHost) return@any false
@@ -53,6 +73,10 @@ internal object GfVpnTrafficProbe {
                 return@any false
             }
             val builder = OkHttpClient.Builder()
+                // Each probe owns one socket, including on cancellation. OkHttp 4 releases it
+                // at Content-Length, which can precede HTTP/2 END_STREAM during our EOF check.
+                .protocols(listOf(Protocol.HTTP_1_1))
+                .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
                 .socketFactory(sockets)
                 .proxy(Proxy.NO_PROXY)
                 .dns(object : Dns {
@@ -68,35 +92,62 @@ internal object GfVpnTrafficProbe {
                         return listOf(address)
                     }
                 })
-                .connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                .callTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .connectTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
+                .readTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
+                .callTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .retryOnConnectionFailure(false)
             if (trust != null) builder.sslSocketFactory(trust.factory, trust.manager)
             val client = builder.build()
             try {
-                fetch(client, target)
+                val budget = if (deadlineNanos == Long.MAX_VALUE) {
+                    timeoutNanos
+                } else {
+                    minOf(timeoutNanos, deadlineNanos - System.nanoTime())
+                }
+                if (budget <= 0) false else fetch(client, target, budget)
             } finally {
                 client.connectionPool.evictAll()
+                client.dispatcher.executorService.shutdown()
             }
         }
     }
 
-    private fun fetch(client: OkHttpClient, target: Endpoint): Boolean {
+    private fun fetch(client: OkHttpClient, target: Endpoint, timeoutNanos: Long): Boolean {
         val url = target.url.toHttpUrlOrNull() ?: return false
         if (!url.isHttps) return false
-        return try {
-            client.newCall(Request.Builder().url(url).get().build()).execute().use { response ->
-                if (response.code != 200) return false
-                val source = response.body?.source() ?: return false
-                if (source.request(MAX_BYTES + 1L)) return false
-                val text = source.readUtf8()
-                validResponse(target.format, text)
+        val call = client.newCall(Request.Builder().url(url).header("Connection", "close").get().build())
+        val result = CompletableFuture<Boolean>()
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                result.complete(false)
             }
-        } catch (_: IOException) {
+
+            override fun onResponse(call: Call, response: Response) {
+                val valid = try {
+                    response.use {
+                        if (it.code != 200) return@use false
+                        val source = it.body?.source() ?: return@use false
+                        if (source.request(MAX_BYTES + 1L)) return@use false
+                        validResponse(target.format, source.readUtf8())
+                    }
+                } catch (_: IOException) {
+                    false
+                }
+                result.complete(valid)
+            }
+        })
+        return try {
+            result.get(timeoutNanos, TimeUnit.NANOSECONDS)
+        } catch (_: TimeoutException) {
             false
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw interrupted
+        } finally {
+            // Interrupting the owner cancels the socket instead of waiting for all targets.
+            call.cancel()
         }
     }
 

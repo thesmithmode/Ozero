@@ -12,6 +12,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
 import ru.ozero.desktop.DesktopIoExecutors
+import ru.ozero.desktop.engines.warp.isScopedWarpTargetAddress
 import ru.ozero.desktop.vpn.windows.JnaWindowsLibrary
 import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 import ru.ozero.desktop.vpn.windows.WindowsLibraryCalls
@@ -129,8 +130,8 @@ class WindowsRouteConfigurator internal constructor(
         val endpoint = RouteInputs.ip(endpointAddress)
         require(
             endpoint.family == 4 &&
-                ru.ozero.desktop.engines.tgwss.TelegramDestination.resolve(endpoint.literal, 443) != null
-        ) { "WARP Telegram route verification requires an allowlisted IPv4 endpoint" }
+                isScopedWarpTargetAddress(endpoint.literal, 443)
+        ) { "WARP scoped route verification requires an allowlisted IPv4 endpoint" }
         return backendFactory().findRoute(interfaceName, endpoint.literal).also { selected ->
             ru.ozero.desktop.vpn.windows.requireWindowsWarpTelegramRouteSelection(
                 interfaceName,
@@ -186,7 +187,7 @@ class WindowsRouteConfigurator internal constructor(
         val fullTunnel = WindowsRouteSafety.isFullTunnel(plan)
         val needsEgressGuard = fullTunnel || plan.bypassLan
         require(plan.warpTelegramRoutes.isEmpty() || needsEgressGuard) {
-            "WARP Telegram routes require the protected full-tunnel route lease"
+            "WARP scoped routes require the protected full-tunnel route lease"
         }
         require(plan.dnsServers.isEmpty() || fullTunnel || plan.bypassLan) {
             "Windows tunnel DNS requires a full-tunnel egress guard"
@@ -209,7 +210,7 @@ class WindowsRouteConfigurator internal constructor(
                 )
             } catch (failure: RouteConfigurationException) {
                 throw RouteConfigurationException(
-                    "The selected WARP Telegram route interface is unavailable or untrusted",
+                    "The selected WARP scoped route interface is unavailable or untrusted",
                     failure,
                 )
             }

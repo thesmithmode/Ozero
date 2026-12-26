@@ -15,7 +15,43 @@ import ru.ozero.desktop.vpn.linux.linuxHelperFailureText
 import ru.ozero.desktop.vpn.linux.linuxLocalAuthorizationErrorCodes
 
 class KaringHandoverRevalidationFailureTest {
-    private val route = DesktopVpnRouteOwner("tun0", "Karing")
+    private val route = DesktopVpnRouteOwner("tun0", "Karing", 7)
+
+    @ParameterizedTest
+    @ValueSource(ints = [1, 2])
+    fun `changed privileged ifindex never disconnects the observed owner`(changedAt: Int) = runBlocking {
+        val observed = route.copy(interfaceIndex = 7)
+        var checks = 0
+        val handover = KaringHandover(
+            linuxPreflight = {
+                checks++
+                observed.copy(interfaceIndex = if (checks == changedAt) 8 else 7)
+            },
+            snapshot = { setOf(observed) },
+            send = { error("An interface with changed identity must not be disconnected") },
+            windows = { false },
+        )
+        val result = handover.start(true, true, expectedRoute = observed) { error("Unexpected startup") }
+        assertEquals(changedAt, checks)
+        assertEquals("ROUTE_CONFLICT", (result as DesktopEngineStartOutcome.Failed).errorCode)
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
+    }
+
+    @Test
+    fun `older helper without interface identity cannot authorize Karing handover`() = runBlocking {
+        val observed = route.copy(interfaceIndex = 7)
+        val handover = KaringHandover(
+            linuxPreflight = {
+                parseKaringPreflight(JSONObject().put("interface", "tun0").put("owner", "karing"))
+            },
+            snapshot = { setOf(observed) },
+            send = { error("An older helper must not authorize a disconnect") },
+            windows = { false },
+        )
+        val result = handover.start(true, true, expectedRoute = observed) { error("Unexpected start") }
+        assertEquals("ROUTING_POLICY_UNVERIFIED", (result as DesktopEngineStartOutcome.Failed).errorCode)
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
+    }
 
     @ParameterizedTest
     @ValueSource(ints = [1, 2])
@@ -44,7 +80,7 @@ class KaringHandoverRevalidationFailureTest {
             assertEquals("ROUTING_POLICY_UNVERIFIED", failure.errorCode)
             assertEquals(expected, failure.message)
             assertFalse(failure.message.contains("private helper details"))
-            assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+            assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
         }
     }
 
@@ -69,7 +105,7 @@ class KaringHandoverRevalidationFailureTest {
         val failure = handover.start(true, true) { error("Unexpected start") } as DesktopEngineStartOutcome.Failed
         assertEquals(2, checks)
         assertEquals("ROUTING_POLICY_UNVERIFIED", failure.errorCode)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test

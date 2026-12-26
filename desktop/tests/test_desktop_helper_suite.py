@@ -13,12 +13,12 @@ class DesktopHelperSuiteTest(unittest.TestCase):
             return type("SampleTest", (unittest.TestCase,), {"__module__": module, "runTest": lambda self: None})()
 
         contract = case(WINDOWS_CONTRACT_MODULE)
-        underlay = case("test_windows_tgwss_underlay")
-        cache = case("test_tgwss_native_cache")
-        suite = unittest.TestSuite([contract, unittest.TestSuite([underlay, cache])])
+        routing = case("test_singbox_routing_smoke_contract")
+        cache = case("test_fptn_source_cache")
+        suite = unittest.TestSuite([contract, unittest.TestSuite([routing, cache])])
         included, excluded = split_windows_contract(suite)
         self.assertEqual(1, excluded)
-        self.assertEqual([underlay, cache], list(included))
+        self.assertEqual([routing, cache], list(included))
 
     def test_missing_contract_or_other_tests_fails_closed(self):
         with self.assertRaises(ValueError):
@@ -34,5 +34,5 @@ class DesktopHelperSuiteTest(unittest.TestCase):
         self.assertIn("desktop/scripts/run_desktop_helper_tests.py", helper)
         self.assertIn("command -v pwsh", contract)
         self.assertIn("python -m unittest desktop.tests.test_windows_network_service_contract -v", contract)
-        self.assertNotIn("-m unittest discover -s desktop/tests -p 'test_windows_tgwss_underlay.py'", workflow)
-        self.assertNotIn("-m unittest discover -s desktop/tests -p 'test_tgwss_native_cache.py'", workflow)
+        self.assertNotIn("-m unittest discover -s desktop/tests -p 'test_singbox_routing_smoke_contract.py'", workflow)
+        self.assertNotIn("-m unittest discover -s desktop/tests -p 'test_fptn_source_cache.py'", workflow)

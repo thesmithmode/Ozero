@@ -17,7 +17,6 @@ class EngineConfigCoverageMatrixTest {
             EngineConfig.WarpProxy() to EngineId.WARP,
             EngineConfig.Singbox(beanBlob = byteArrayOf(1), protocolType = 1) to EngineId.SINGBOX,
             EngineConfig.Opera() to EngineId.OPERA,
-            EngineConfig.TelegramWss() to EngineId.TGWSS,
             EngineConfig.GfVpn to EngineId.GFVPN,
             EngineConfig.Masque(profileJson = "secret-profile", transport = "quic") to EngineId.MASQUE,
             EngineConfig.Fptn(token = "secret-token") to EngineId.FPTN,
@@ -27,10 +26,8 @@ class EngineConfigCoverageMatrixTest {
             assertEquals(expectedEngine, config.engineId, config::class.simpleName)
         }
 
-        val engineFlags = EngineId.entries.associate { it to (it.displayName.isNotBlank() to it.manualStandaloneOnly) }
-        assertEquals(EngineId.entries.toSet(), engineFlags.keys)
-        assertTrue(engineFlags.values.all { (hasDisplayName, _) -> hasDisplayName })
-        assertEquals(setOf(EngineId.TGWSS), engineFlags.filterValues { it.second }.keys)
+        assertEquals(EngineId.entries.toSet(), configs.map { it.second }.toSet())
+        assertTrue(EngineId.entries.all { it.displayName.isNotBlank() })
         assertTrue(EngineId.entries.none(EngineId::isStub))
     }
 

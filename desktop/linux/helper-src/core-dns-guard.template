@@ -85,7 +85,7 @@ def nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6=False, interface_name="oze
         raise DnsRedirectError("The DNS redirect tunnel identity is invalid")
     foreign_tunnel = (
         'meta oifname != "' + interface_name + '" '
-        'meta oifkind { "tun", "wireguard", "vti", "vti6", "xfrm", "ovpn" } return'
+        'meta oifkind { "tun", "wireguard", "amneziawg", "vti", "vti6", "xfrm", "ovpn" } return'
     )
     ipv4 = []
     ipv6 = []
@@ -101,6 +101,8 @@ def nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6=False, interface_name="oze
         "    ip daddr 127.0.0.0/8 return",
         "    ip6 daddr ::1 return",
         "    " + foreign_tunnel,
+        # Only the built-in Direct resolver may use marked UDP outside the tunnel.
+        f"    meta mark {FWMARK} ip daddr 77.88.8.8 udp dport 53 return",
     ]
     if ipv4:
         lines.append("    ip daddr { " + ", ".join(ipv4) + " } return")
@@ -114,6 +116,7 @@ def nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6=False, interface_name="oze
         "    ip daddr 127.0.0.0/8 return",
         "    ip6 daddr ::1 return",
         "    " + foreign_tunnel,
+        f"    meta mark {FWMARK} ip daddr 77.88.8.8 udp dport 53 return",
         # Existing conntrack entries can bypass the NAT hook. Never allow their
         # DNS packets to escape over the physical link while this lease is active.
         '    meta l4proto { tcp, udp } th dport 53 meta oifname != "' + interface_name + '" drop',
@@ -343,6 +346,23 @@ def tunnel_link_matches(interface_name, link_index):
     return current_index == link_index
 
 
+def resolved_cleanup_link_matches(interface_name, link_index):
+    if tunnel_link_matches(interface_name, link_index):
+        return True
+    # A lookup error or a renamed link does not prove that resolved discarded
+    # its per-link settings. Keep the journal and any guard if the original
+    # index still exists or the complete link list cannot be inspected.
+    links = query_ip_json(["link", "show"])
+    if (not isinstance(links, list) or any(
+        not isinstance(link, dict) or type(link.get("ifindex")) is not int or link["ifindex"] <= 0
+        for link in links
+    )):
+        raise HelperError("The DNS link identity could not be inspected; cleanup must be retried")
+    if any(link["ifindex"] == link_index for link in links):
+        raise HelperError("The DNS link identity changed; cleanup must be retried")
+    return False
+
+
 def revert_warp_dns(interface_name, backend=None, link_index=None, owner=None, expected_fingerprint=None):
     if link_index is None:
         if backend == "nftables" and expected_fingerprint is not None:
@@ -358,7 +378,6 @@ def revert_warp_dns(interface_name, backend=None, link_index=None, owner=None, e
                 return
             raise DnsRedirectError("Legacy DNS redirect ownership cannot be established; cleanup must be retried")
         return
-    matches = tunnel_link_matches(interface_name, link_index)
     if backend == "nftables" and link_index is not None:
         # A tagged table can outlive its link. Verify its persisted snapshot
         # whenever present, rather than destroying a table with changed rules.
@@ -366,7 +385,7 @@ def revert_warp_dns(interface_name, backend=None, link_index=None, owner=None, e
             remove_nft_dns_redirect(owner)
         else:
             remove_nft_dns_redirect(owner, expected_fingerprint)
-    elif backend == "resolved" and matches:
+    elif backend == "resolved" and resolved_cleanup_link_matches(interface_name, link_index):
         run_resolvectl(["revert", str(link_index)])
 
 
@@ -597,7 +616,7 @@ def revert_guarded_resolved_dns(state, interface_name):
     # the owned guard can outlive it. An ambiguous new journal never deletes
     # a same-name table; an actually absent table is an idempotent cleanup.
     present = require_resolved_guard_snapshot(state, allow_absent=True)
-    if tunnel_link_matches(interface_name, state.get("linkIndex")):
+    if resolved_cleanup_link_matches(interface_name, state.get("linkIndex")):
         run_resolvectl(["revert", str(state["linkIndex"])])
     if present:
         remove_nft_dns_redirect(state["uuid"], state["dnsResolvedGuard"]["fingerprint"])

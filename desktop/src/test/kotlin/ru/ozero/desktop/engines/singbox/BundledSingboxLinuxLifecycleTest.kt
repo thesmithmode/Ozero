@@ -7,6 +7,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URL
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.Base64
 import java.util.concurrent.TimeUnit
@@ -35,7 +36,7 @@ import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.enginesingbox.SingboxHttp204RoutedProbe
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.startParentBoundProcess
-import ru.ozero.desktop.engines.tgwss.WarpSocksSocketFactory
+import ru.ozero.desktop.engines.warp.WarpSocksSocketFactory
 import ru.ozero.desktop.vpn.core.SocksCredentials
 
 @EnabledOnOs(OS.LINUX)
@@ -173,8 +174,9 @@ class BundledSingboxLinuxLifecycleTest {
         http: MockWebServer,
         dns: LoopbackDnsResponder,
     ) {
-        assertThrows(IllegalStateException::class.java) { engine.start("{broken") }
-        assertEmpty(clientDirectory)
+        assertThrows(IllegalArgumentException::class.java) { engine.start("{broken") }
+        assertTrue(children.isEmpty())
+        assertTrue(Files.notExists(clientDirectory, LinkOption.NOFOLLOW_LINKS))
         val first = engine.start(config)
         verifyTraffic(socksPort, http, dns, "original")
         children.single().destroyForcibly()

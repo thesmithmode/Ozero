@@ -101,9 +101,9 @@ internal class DesktopTrafficHistoryTracker(
         val received = measuredWarp.receivedBytes
         val sent = measuredWarp.sentBytes
         liveTraffic = when {
-            warpActive && received != null && sent != null -> history.record(now, received, sent)
-            !warpOpen && tunnel.sample != null -> history.record(now, tunnel.sample.first, tunnel.sample.second)
-            !warpOpen && liveTraffic !== DesktopLiveTraffic.EMPTY -> history.reset()
+            warpActive && received != null && sent != null -> history.recordLive(now, received, sent)
+            !warpOpen && tunnel.sample != null -> history.recordLive(now, tunnel.sample.first, tunnel.sample.second)
+            liveTraffic !== DesktopLiveTraffic.EMPTY -> history.reset()
             else -> liveTraffic
         }
         val finished = runCatching {

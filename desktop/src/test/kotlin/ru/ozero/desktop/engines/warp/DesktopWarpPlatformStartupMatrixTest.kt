@@ -19,6 +19,44 @@ import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 
 class DesktopWarpPlatformStartupMatrixTest {
     @Test
+    fun `Linux cancellation before lease dispatch skips handover and allows a clean retry`() {
+        val originalOs = System.getProperty("os.name")
+        val originalArch = System.getProperty("os.arch")
+        var starts = 0
+        val cancellations = mutableListOf<Boolean>()
+        lateinit var connection: DesktopWarpConnection
+        connection = DesktopWarpConnection(
+            linuxWarpSessionProviderFactory = { cancelRequested ->
+                if (cancellations.isEmpty()) check(connection.cancelConnect())
+                cancellations += cancelRequested.get()
+                object : LinuxWarpSessionStarting {
+                    override fun takePendingCleanupSession(): AutoCloseable? = null
+                    override fun start(configIni: String, routePlan: RoutePlan, dnsServers: List<String>) =
+                        linuxSession(CompletableFuture()).also { starts++ }
+                }
+            },
+        )
+        try {
+            System.setProperty("os.name", "Linux")
+            System.setProperty("os.arch", "amd64")
+            val cancelled = connection.connectEgressOnly(profile(), "Cancelled", consentHandover = true)
+            assertEquals(DesktopWarpConnection.StartupAttemptResult.Cancelled, cancelled.get(2, TimeUnit.SECONDS))
+            assertEquals(listOf(true), cancellations)
+            assertEquals(0, starts)
+            assertFalse(connection.snapshot().sessionPresent)
+            assertNull(connection.egressTarget())
+            val retry = connection.connectEgressOnly(profile(), "Retry")
+            assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, retry.get(2, TimeUnit.SECONDS))
+            assertEquals(listOf(true, false), cancellations)
+            assertEquals(1, starts)
+        } finally {
+            restoreProperty("os.name", originalOs)
+            restoreProperty("os.arch", originalArch)
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
     fun `both platforms restrict routed SOCKS to IPv4 without a complete IPv6 route`() {
         val originalOs = System.getProperty("os.name")
         val originalArch = System.getProperty("os.arch")
@@ -169,7 +207,7 @@ class DesktopWarpPlatformStartupMatrixTest {
                     onExit = notification,
                 )
             },
-            linuxTelegramConnectorFactory = { _, _ -> error("dead helper must not allocate a relay") },
+            linuxScopedConnectorFactory = { _, _ -> error("dead helper must not allocate a relay") },
         )
         connection.use {
             assertEquals(
@@ -179,9 +217,9 @@ class DesktopWarpPlatformStartupMatrixTest {
             helperExit.complete(1)
             assertTrue(it.egressTarget()?.ready == true)
             val rejected = assertThrows(IllegalStateException::class.java) {
-                connection.createTelegramWssEngineConfig("{}")
+                connection.createRoutedSocksConfig("{}")
             }
-            assertEquals("An active WARP route lease is required for Telegram WSS.", rejected.message)
+            assertEquals("An active WARP route lease is required for WARP SOCKS.", rejected.message)
             it.closeEgressSession()
             val stopped = it.observedState.value
             notification.complete(1)
@@ -209,7 +247,7 @@ class DesktopWarpPlatformStartupMatrixTest {
                         session.also { started += StartedLinuxRequest(configIni, routePlan, dnsServers) }
                 }
             },
-            linuxTelegramConnectorFactory = { leaseId, interfaceName ->
+            linuxScopedConnectorFactory = { leaseId, interfaceName ->
                 assertEquals("12345678-1234-4234-8234-123456789abc", leaseId, row.name)
                 assertTrue(interfaceName.startsWith("ozero"), row.name)
                 object : WarpTargetSocketConnector {
@@ -252,10 +290,10 @@ class DesktopWarpPlatformStartupMatrixTest {
                 assertEquals(row.name != "full route", ipv4Only, row.name)
             }
             if (row.shouldEnableRoutedSocks || row.egressOnly) {
-                assertTrue(connection.createTelegramWssEngineConfig("{}").isNotBlank(), row.name)
+                assertTrue(connection.createRoutedSocksConfig("{}").isNotBlank(), row.name)
             } else {
                 assertThrows(IllegalStateException::class.java) {
-                    connection.createTelegramWssEngineConfig("{}")
+                    connection.createRoutedSocksConfig("{}")
                 }
             }
             if (row.egressOnly) {

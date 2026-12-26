@@ -36,6 +36,24 @@ class WarpEgressModeTest(unittest.TestCase):
             with self.subTest(request=request), self.assertRaises(self.helper.HelperError):
                 self.helper.validate_warp_request(request)
 
+    def test_peer_candidates_require_same_port_unique_exact_bypass_hosts_and_original_first(self):
+        request = warp_egress_request(addresses=["10.64.0.2/32"], allowed_ips="0.0.0.0/0")
+        request["bypassRoutes"] = ["198.51.100.8/32", "198.51.100.9/32"]
+        request["peerEndpoints"] = ["198.51.100.8:2408", "198.51.100.9:2408"]
+        self.assertEqual(request["peerEndpoints"], self.helper.validate_warp_request(request)["peerEndpoints"])
+        for candidates in (
+            ["198.51.100.9:2408", "198.51.100.8:2408"],
+            ["198.51.100.8:2408", "198.51.100.9:2409"],
+            ["198.51.100.8:2408", "198.51.100.10:2408"],
+            ["198.51.100.8:2408", "198.51.100.8:2408"],
+            ["198.51.100.8:2408", "peer.example:2408"],
+            ["198.51.100.8:2408", "[2001:db8::1%eth0]:2408"],
+            ["198.51.100.8:2408"],
+            None,
+        ):
+            with self.subTest(candidates=candidates), self.assertRaises(self.helper.HelperError):
+                self.helper.validate_warp_request({**request, "peerEndpoints": candidates})
+
     def test_vpn_handover_consent_defaults_to_false_and_is_strictly_boolean(self):
         request = warp_egress_request(
             addresses=["10.64.0.2/32"],
@@ -44,6 +62,9 @@ class WarpEgressModeTest(unittest.TestCase):
 
         self.assertFalse(self.helper.validate_warp_request(request)["consentHandover"])
         request["consentHandover"] = True
+        request["handoverIdentity"] = {
+            "interfaceName": "wg0", "interfaceIndex": 4, "manager": "systemd-wg-quick",
+        }
         self.assertTrue(self.helper.validate_warp_request(request)["consentHandover"])
         request["consentHandover"] = 1
         with self.assertRaisesRegex(self.helper.HelperError, "runtime identity is unsupported"):

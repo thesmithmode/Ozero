@@ -1101,7 +1101,7 @@ internal class WindowsNetworkLeaseFlowTest : WindowsNetworkLeaseFixture() {
     }
 
     @Test
-    fun `Windows IPv4-only WARP plan permits only an allowlisted SOCKS flow through the service`() {
+    fun `legacy WARP lease only permits flows for its explicitly owned host route`() {
         val config = when (
             val parsed = DesktopWarpProfile.parse(
                 """
@@ -1120,7 +1120,13 @@ internal class WindowsNetworkLeaseFlowTest : WindowsNetworkLeaseFixture() {
             is DesktopWarpProfileResult.Parsed -> parsed.profile.config
             else -> error("Test WARP profile must parse")
         }
-        val plan = DesktopWarpRoutePlanFactory.create(config, linux = false).routePlan
+        val standalone = DesktopWarpRoutePlanFactory.create(config, linux = false).routePlan
+        assertTrue(standalone.warpTelegramRoutes.isEmpty())
+        val plan = standalone.copy(
+            warpTelegramRoutes = listOf(
+                ru.ozero.desktop.vpn.routing.WarpTelegramRoute(standalone.interfaceName, "149.154.175.50/32"),
+            ),
+        )
         val events = mutableListOf<String>()
         val configurator = object : RouteConfigurator {
             override fun activate(plan: RoutePlan): AutoCloseable = AutoCloseable { events += "route-close" }

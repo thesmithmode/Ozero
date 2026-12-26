@@ -62,21 +62,24 @@ internal object InstalledLinuxPolicyTunSmoke {
         check(files.markedNamespace.trim() == files.currentNamespace) {
             "The policy smoke is outside its isolated client network namespace"
         }
-        requireLabResolver(files.resolverLines)
+        requireLabResolver(files.resolverLines, System.getenv("OZERO_INSTALLED_STATIC_DNS_PROOF_LAB") == "1")
         val fptn = System.getenv("OZERO_INSTALLED_POLICY_FPTN") == "1"
         requireLabNetwork(
             dependencies,
             physicalDefault = System.getenv("OZERO_INSTALLED_POLICY_GROUPS") == "1" ||
                 System.getenv("OZERO_INSTALLED_POLICY_GFVPN_SECONDARY") == "1" ||
+                System.getenv("OZERO_INSTALLED_POLICY_BYEDPI") == "1" ||
+                System.getenv("OZERO_INSTALLED_URNETWORK_FIXTURE_HTTPS_LAB") == "1" ||
                 fptn,
-            groupedTgwss = System.getenv("OZERO_INSTALLED_POLICY_TGWSS_SECONDARY") == "1" &&
-                System.getenv("OZERO_INSTALLED_POLICY_TGWSS_GROUPED") == "1",
             fptn = fptn,
+            bridgeAddresses = System.getenv("OZERO_INSTALLED_WARP_FIXTURE_HTTPS") == "1" ||
+                System.getenv("OZERO_INSTALLED_URNETWORK_FIXTURE_HTTPS_LAB") == "1",
         )
     }
 
-    internal fun requireLabResolver(lines: List<String>) {
-        check(lines.firstOrNull() == "nameserver 127.0.0.53")
+    internal fun requireLabResolver(lines: List<String>, staticDns: Boolean = false) {
+        val expected = if (staticDns) "nameserver 192.0.2.2" else "nameserver 127.0.0.53"
+        check(lines.firstOrNull() == expected)
         check(lines.drop(1).none { it.trimStart().matches(Regex("nameserver(?:\\s.*)?")) }) {
             "Unexpected additional lab DNS server"
         }
@@ -85,18 +88,13 @@ internal object InstalledLinuxPolicyTunSmoke {
     internal fun requireLabNetwork(
         dependencies: RunDependencies,
         physicalDefault: Boolean = false,
-        groupedTgwss: Boolean = false,
         fptn: Boolean = false,
+        bridgeAddresses: Boolean = false,
     ) {
-        check(!groupedTgwss || !physicalDefault) { "Grouped TGWSS lab cannot own a physical default route" }
-        check(!fptn || physicalDefault && !groupedTgwss) { "FPTN lab requires its isolated physical peer" }
+        check(!fptn || physicalDefault) { "FPTN lab requires its isolated physical peer" }
         validateLinks(dependencies.output("-o", "link", "show"))
-        val expected = when {
-            fptn -> "192.0.2.129/30"
-            groupedTgwss -> "192.0.2.129/24"
-            else -> "192.0.2.1/30"
-        }
-        val peer = if (fptn) FPTN_PEER else PEER
+        val expected = if (fptn || bridgeAddresses) "192.0.2.129/30" else "192.0.2.1/30"
+        val peer = if (fptn || bridgeAddresses) FPTN_PEER else PEER
         val addresses = Regex("\\binet\\s+(\\S+)").findAll(
             dependencies.output("-4", "-o", "addr", "show", "dev", "lab0"),
         ).map { it.groupValues[1] }.toList()
@@ -141,16 +139,49 @@ internal object InstalledLinuxPolicyTunSmoke {
     }
 
     fun exercise(dependencies: RunDependencies) {
+        if (System.getenv("OZERO_INSTALLED_FIXTURE_HANDOVER") == "1") {
+            val scenario = installedHandoverHttpsScenario(System::getenv)
+            InstalledLinuxFixtureHandoverSmoke.exercise(scenario, dependencies) { exerciseSelected(dependencies) }
+        } else {
+            exerciseSelected(dependencies)
+        }
+    }
+
+    private fun exerciseSelected(dependencies: RunDependencies) {
+        if (System.getenv("OZERO_INSTALLED_WARP_FIXTURE_HTTPS") == "1") {
+            InstalledLinuxWarpPolicyFixtureSmoke.exercise(dependencies)
+            return
+        }
+        if (System.getenv("OZERO_INSTALLED_STATIC_DNS_PROOF_LAB") == "1") {
+            InstalledLinuxStaticDnsProofSmoke.exercise(dependencies)
+            return
+        }
+        if (System.getenv("OZERO_INSTALLED_URNETWORK_FIXTURE_HTTPS_LAB") == "1") {
+            InstalledLinuxUrnetworkPacketFixtureSmoke.exercise(dependencies)
+            return
+        }
+        if (System.getenv("OZERO_INSTALLED_POLICY_NATIVE_HTTPS") == "1") {
+            when (System.getenv("OZERO_INSTALLED_POLICY_NATIVE_ENGINE")) {
+                "opera" -> InstalledLinuxNativeProxyPolicySmoke.exerciseOpera(dependencies)
+                "masque" -> InstalledLinuxNativeProxyPolicySmoke.exerciseMasque(dependencies)
+                else -> error("Unsupported installed native proxy fixture")
+            }
+            return
+        }
+        if (System.getenv("OZERO_INSTALLED_POLICY_BYEDPI") == "1") {
+            InstalledLinuxByeDpiPolicySmoke.exercise(dependencies)
+            return
+        }
         if (System.getenv("OZERO_INSTALLED_POLICY_FPTN") == "1") {
             InstalledLinuxFptnPolicySmoke.exercise(dependencies)
             return
         }
-        if (System.getenv("OZERO_INSTALLED_POLICY_TGWSS_SECONDARY") == "1") {
-            InstalledLinuxTelegramMixedSmoke.exercise(dependencies)
-            return
-        }
         if (System.getenv("OZERO_INSTALLED_POLICY_GFVPN_SECONDARY") == "1") {
-            InstalledLinuxGfVpnPolicySmoke.exercise(dependencies)
+            if (System.getenv("OZERO_INSTALLED_GFVPN_SINGLE") == "1") {
+                InstalledLinuxGfVpnPolicySmoke.exerciseSingle(dependencies)
+            } else {
+                InstalledLinuxGfVpnPolicySmoke.exercise(dependencies)
+            }
             return
         }
         if (System.getenv("OZERO_INSTALLED_POLICY_GROUPS") == "1") {
@@ -244,6 +275,7 @@ internal object InstalledLinuxPolicyTunSmoke {
         println("OZERO_POLICY_IPV6_REQUEST_STARTED")
         check(request(IPV6, SERVICE_PORT) == "policy-ipv6")
         println("OZERO_POLICY_IPV6_OK")
+        awaitInstalledHttpsProbe("OZERO_INSTALLED_SINGBOX_HTTPS_LAB", "singbox-https-control", "sing-box")
         println("OZERO_POLICY_DOMAIN_REQUEST_STARTED")
         check(request(fakeIp, SERVICE_PORT) == "policy-domain")
         println("OZERO_POLICY_DOMAIN_OK")

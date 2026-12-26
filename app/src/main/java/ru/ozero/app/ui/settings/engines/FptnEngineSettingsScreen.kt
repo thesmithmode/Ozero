@@ -7,14 +7,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -65,7 +63,7 @@ fun FptnEngineSettingsScreen(
     viewModel: FptnEngineSettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var tokenDraft by rememberSaveable { mutableStateOf("") }
+    var tokenDraft by remember { mutableStateOf("") }
     var tokenEditing by rememberSaveable { mutableStateOf(true) }
     var tokenDraftInvalid by rememberSaveable { mutableStateOf(false) }
     var tokenSaving by remember { mutableStateOf(false) }
@@ -102,7 +100,6 @@ fun FptnEngineSettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            FptnAboutCard(stringResource(R.string.fptn_about_description))
             val invalid = if (tokenEditing) tokenDraftInvalid else state.tokenInvalid
             FptnTokenCard(
                 tokenDraft = tokenDraft,
@@ -115,6 +112,7 @@ fun FptnEngineSettingsScreen(
                     edit = stringResource(R.string.fptn_token_edit),
                     botHint = stringResource(R.string.fptn_bot_hint),
                 ),
+                maskDraft = true,
                 tokenEditing = tokenEditing,
                 tokenSaving = tokenSaving,
                 onDraftChange = {
@@ -155,7 +153,7 @@ fun FptnEngineSettingsScreen(
                 onSelect = { viewModel.onBypassMethodChange(it) },
                 onSniDomainChange = { viewModel.onSniDomainChange(it) },
             )
-            FptnServersCard(
+            FptnAndroidServersCard(
                 hasToken = state.hasToken,
                 servers = state.servers,
                 selectedServerName = state.selectedServerName,
@@ -398,7 +396,7 @@ private fun FptnBypassSniSection(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FptnServersCard(
+private fun FptnAndroidServersCard(
     hasToken: Boolean,
     servers: List<FptnServer>,
     selectedServerName: String?,
@@ -415,94 +413,41 @@ private fun FptnServersCard(
         else -> selectedServerName ?: stringResource(R.string.fptn_server_auto)
     }
 
-    FptnCard(
-        testTag = "fptn_server_list",
-        onClick = if (hasToken) ({ showSheet = true }) else null,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            FptnCardHeader(
-                icon = Icons.Filled.LocationOn,
-                title = stringResource(R.string.fptn_section_servers),
-                modifier = Modifier.weight(1f),
-            )
-            if (hasToken) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        Text(
-            text = currentLabel,
-            style = MaterialTheme.typography.bodySmall,
-            color = if (!hasToken) {
-                MaterialTheme.colorScheme.error
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            modifier = Modifier.padding(top = 4.dp).testTag("fptn_no_token"),
-        )
-    }
+    FptnServersCard(
+        hasToken = hasToken,
+        title = stringResource(R.string.fptn_section_servers),
+        currentLabel = currentLabel,
+        onOpen = if (hasToken) ({ showSheet = true }) else null,
+    )
 
     if (showSheet && hasToken) {
         ModalBottomSheet(
             onDismissRequest = { showSheet = false },
             sheetState = sheetState,
         ) {
-            FptnServerRow(
-                label = stringResource(R.string.fptn_server_auto),
-                flag = "",
-                selected = autoSelect,
-                onClick = {
+            FptnServerChoices(
+                autoLabel = stringResource(R.string.fptn_server_auto),
+                autoSelected = autoSelect,
+                onAutoSelect = {
                     onAutoSelect()
                     showSheet = false
                 },
-                tag = "fptn_server_auto",
+                servers = servers.map { server ->
+                    FptnServerChoice(
+                        key = server,
+                        label = server.name,
+                        flag = fptnCountryFlag(server.countryCode),
+                        selected = !autoSelect && selectedServerName == server.name,
+                        tag = "fptn_server_${server.name}",
+                        onSelect = {
+                            onServerSelect(server.name)
+                            showSheet = false
+                        },
+                    )
+                },
             )
-            servers.forEach { server ->
-                FptnServerRow(
-                    label = server.name,
-                    flag = server.countryCode?.let(::countryFlag).orEmpty(),
-                    selected = !autoSelect && selectedServerName == server.name,
-                    onClick = {
-                        onServerSelect(server.name)
-                        showSheet = false
-                    },
-                    tag = "fptn_server_${server.name}",
-                )
-            }
             Spacer(modifier = Modifier.height(24.dp))
         }
-    }
-}
-
-@Composable
-private fun FptnServerRow(
-    label: String,
-    flag: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    tag: String,
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .selectable(selected = selected, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-            .testTag(tag),
-    ) {
-        RadioButton(selected = selected, onClick = null)
-        if (flag.isNotEmpty()) {
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(text = flag, style = MaterialTheme.typography.bodyLarge)
-        }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(start = 8.dp),
-        )
     }
 }
 
@@ -625,12 +570,4 @@ private fun FptnSwitchRow(
         )
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
-}
-
-private fun countryFlag(code: String): String {
-    if (code.length != 2) return ""
-    val upper = code.uppercase()
-    val first = Character.codePointAt(upper, 0) - 'A'.code + 0x1F1E6
-    val second = Character.codePointAt(upper, 1) - 'A'.code + 0x1F1E6
-    return String(Character.toChars(first)) + String(Character.toChars(second))
 }

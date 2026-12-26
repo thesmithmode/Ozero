@@ -42,7 +42,7 @@ internal class MainTelegramSecondaryGateTest : MainDesktopActionFixture() {
                 assertTrue(routingEditor.setFinal(RoutingGroupAction.engine("tgwss")))
                 assertFalse("tgwss" in configuredProxyEngineIds())
                 val expected = DesktopStrings.get(
-                    "desktop_tg_unavailable", DesktopStrings.resolveTag(userPreferences.languageTag),
+                    "desktop_removed_engine", DesktopStrings.resolveTag(userPreferences.languageTag),
                 )
                 for ((manual, policyId) in listOf(
                     "WARP" to "warp", "FPTN" to "fptn", "SINGBOX" to "singbox",

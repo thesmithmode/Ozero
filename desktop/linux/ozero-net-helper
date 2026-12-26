@@ -26,13 +26,24 @@ import time
 import traceback
 import uuid
 
+
+def first_existing_system_executable(candidates):
+    for candidate in candidates:
+        if os.path.lexists(candidate):
+            return candidate
+    return candidates[0]
+
+
 HELPER_PATH = "/usr/libexec/ozero/ozero-net-helper"
-IP_PATH = "/usr/sbin/ip"
+IP_CANDIDATES = ("/usr/sbin/ip", "/sbin/ip", "/bin/ip", "/usr/bin/ip")
+NFT_CANDIDATES = ("/usr/sbin/nft", "/sbin/nft", "/bin/nft", "/usr/bin/nft")
+IP_PATH = first_existing_system_executable(IP_CANDIDATES)
 NMCLI_PATH = "/usr/bin/nmcli"
 SYSTEMCTL_PATH = "/usr/bin/systemctl"
 WG_PATH = "/usr/bin/wg"
 OPENVPN_UNIT = re.compile(r"(openvpn(?:-client)?)@[A-Za-z0-9][A-Za-z0-9_.-]{0,47}\.service")
 WGQUICK_UNIT = re.compile(r"wg-quick@([A-Za-z0-9_.-]{1,15})\.service")
+AWGQUICK_UNIT = re.compile(r"awg-quick@([A-Za-z0-9_.-]{1,15})\.service")
 SETPRIV_PATH = "/usr/bin/setpriv"
 HEV_PATH = "/usr/libexec/ozero/hev-socks5-tunnel"
 AWG_GO_PATH = "/usr/libexec/ozero/amneziawg-go"
@@ -40,7 +51,7 @@ AWG_PATH = "/usr/libexec/ozero/awg"
 AWG_MANIFEST_PATH = "/usr/libexec/ozero/warp-source-manifest.json"
 RESOLVECTL_PATH = "/usr/bin/resolvectl"
 BUSCTL_PATH = "/usr/bin/busctl"
-NFT_PATH = "/usr/sbin/nft"
+NFT_PATH = first_existing_system_executable(NFT_CANDIDATES)
 NFT_DNS_TABLE = "ozero_dns"
 NFT_BOUND_TABLE = "ozero_bound_ipv4"
 SYSTEMD_RESOLVED_RUNTIME_FILES = ("/run/systemd/resolve/stub-resolv.conf", "/run/systemd/resolve/resolv.conf")
@@ -76,9 +87,11 @@ BYEDPI_SOURCE_COMMIT = "7efde1b1296eaaa187b70e951894dde17527489c"
 BYEDPI_PATCH_SHA256 = "1a9c8e1ca332c086e0e6ac84c956881678611f96f66fff53430f6bcabb7e6ef7"
 CAP_NET_ADMIN_MASK = 1 << 12
 FWMARK = 438
-TGWSS_FWMARK = 439
+WARP_RELAY_FWMARK = 439
+# Retained for rollback and validation of pre-existing route journals.
+TGWSS_FWMARK = WARP_RELAY_FWMARK
 SO_MARK = 36
-TGWSS_SOCKS_PORTS = {80, 443, 5222}
+# Legacy fixed target lists are retained only to validate and roll back old journals.
 TGWSS_WARP_DOH_IP = "1.1.1.1"
 TGWSS_SOCKS_IPS = frozenset({
     "149.154.175.50", "149.154.175.51", "149.154.175.53", "149.154.175.54", "149.154.175.52",
@@ -154,8 +167,7 @@ DIAGNOSTIC_REQUEST_MODES = {
     "urnetwork-tun",
     "singbox-tun",
     "singbox-run",
-    "tgwss-underlay",
-    "tgwss-warp-egress",
+    "warp-full-egress",
 }
 DIAGNOSTIC_REQUEST_ID = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
@@ -300,7 +312,7 @@ class RouteConflictError(HelperError):
             r"[A-Za-z0-9_.-]{1,128}", owner_name
         ) else None
         self.handover_manager = handover_manager if handover_manager in {
-            "network-manager", "systemd-openvpn", "systemd-wg-quick"
+            "network-manager", "systemd-openvpn", "systemd-wg-quick", "systemd-awg-quick"
         } else None
 
 
@@ -408,45 +420,21 @@ def validate_caller_identity():
     return uid, account.pw_gid
 
 
-def validate_tgwss_underlay_request(value, uid):
-    if not isinstance(value, dict):
-        raise HelperError("TGWSS underlay request schema is invalid")
-    mode = value.get("mode")
-    expected = {"version", "mode", "ownerUid", "socketMark"}
-    if mode == "tgwss-warp-egress":
-        expected.update({"parentLeaseId", "interfaceName"})
-    full_fields = expected | {"fullFallback", "ipv6Enabled"} if mode == "tgwss-warp-egress" else expected
-    if set(value) not in (expected, full_fields):
-        raise HelperError("TGWSS underlay request schema is invalid")
-    if "fullFallback" in value and (value["fullFallback"] is not True or type(value["ipv6Enabled"]) is not bool):
-        raise HelperError("Full WARP fallback requires explicitly selected address families")
-    expected_mark = {
-        "tgwss-underlay": FWMARK,
-        "tgwss-warp-egress": TGWSS_FWMARK,
-    }.get(mode)
+def validate_warp_relay_request(value, uid):
+    fields = {"version", "mode", "ownerUid", "socketMark", "parentLeaseId", "interfaceName",
+              "fullFallback", "ipv6Enabled"}
+    if not isinstance(value, dict) or set(value) != fields:
+        raise HelperError("WARP relay request schema is invalid")
     if (
-        type(value["version"]) is not int
-        or value["version"] != PLAN_VERSION
-        or expected_mark is None
-        or type(value["ownerUid"]) is not int
-        or value["ownerUid"] != uid
-        or type(value["socketMark"]) is not int
-        or value["socketMark"] != expected_mark
+        value["mode"] != "warp-full-egress"
+        or type(value["version"]) is not int or value["version"] != PLAN_VERSION
+        or type(value["ownerUid"]) is not int or value["ownerUid"] != uid
+        or type(value["socketMark"]) is not int or value["socketMark"] != TGWSS_FWMARK
+        or value["fullFallback"] is not True or type(value["ipv6Enabled"]) is not bool
     ):
-        raise HelperError("TGWSS underlay request owner or socket mark is invalid")
-    result = {
-        "version": PLAN_VERSION,
-        "mode": mode,
-        "ownerUid": uid,
-        "socketMark": expected_mark,
-    }
-    if mode == "tgwss-warp-egress":
-        result["parentLeaseId"] = validate_uuid(value["parentLeaseId"])
-        result["interfaceName"] = validate_interface_name(value["interfaceName"])
-        if "fullFallback" in value:
-            result["fullFallback"] = True
-            result["ipv6Enabled"] = value["ipv6Enabled"]
-    return result
+        raise HelperError("WARP relay request has invalid scope, owner or socket mark")
+    return {**value, "parentLeaseId": validate_uuid(value["parentLeaseId"]),
+            "interfaceName": validate_interface_name(value["interfaceName"])}
 
 
 def validate_root_directory(path, exact_mode=None):
@@ -523,6 +511,19 @@ def validate_installed_executable(path):
         raise HelperError("A required system component is unavailable") from None
     except OSError:
         raise HelperError("A required system component is unavailable") from None
+    parent = os.path.dirname(path)
+    if parent in ("/sbin", "/bin"):
+        try:
+            parent_info = os.lstat(parent)
+        except OSError:
+            raise HelperError("A required system component is unavailable") from None
+        if stat.S_ISLNK(parent_info.st_mode):
+            expected = "/usr/sbin" if parent == "/sbin" else "/usr/bin"
+            if parent_info.st_uid != 0 or os.path.realpath(parent) != expected:
+                raise HelperError("A required system component is not trusted")
+            validate_root_directory(expected)
+        else:
+            validate_root_directory(parent)
     if stat.S_ISLNK(info.st_mode):
         # Linux ignores symlink permission bits (always 0777); trust comes from the owner and the target.
         if info.st_uid != 0:
@@ -533,7 +534,9 @@ def validate_installed_executable(path):
             # symlinked directly to /bin/ip or /sbin/ip. Permit only exact
             # aliases of a known system executable, never arbitrary /bin
             # descendants or a mutable intermediate symlink.
-            known_paths = {IP_PATH, NFT_PATH, NMCLI_PATH, SYSTEMCTL_PATH, WG_PATH, RESOLVECTL_PATH}
+            known_paths = set(IP_CANDIDATES + NFT_CANDIDATES) | {
+                IP_PATH, NFT_PATH, NMCLI_PATH, SYSTEMCTL_PATH, WG_PATH, RESOLVECTL_PATH,
+            }
             basename = os.path.basename(path)
             if path not in known_paths or resolved not in ("/bin/" + basename, "/sbin/" + basename):
                 raise HelperError("A required system component is not trusted")
@@ -562,10 +565,11 @@ def validate_installation(require_hev=False, require_warp=False, require_bydpi=F
         raise HelperError("The installed helper path is invalid")
     for path in ("/usr", "/usr/bin", "/usr/libexec", "/usr/libexec/ozero"):
         validate_root_directory(path)
-    if os.path.islink("/usr/sbin"):
-        validate_sbin_directory()
-    else:
-        validate_root_directory("/usr/sbin")
+    if os.path.lexists("/usr/sbin"):
+        if os.path.islink("/usr/sbin"):
+            validate_sbin_directory()
+        else:
+            validate_root_directory("/usr/sbin")
     validate_installed_file(HELPER_PATH, executable=True)
     validate_installed_executable(IP_PATH)
     if require_hev:
@@ -766,7 +770,7 @@ def validate_routes_request(value, allow_egress_only=False, *, restoring=False):
     }
     optional_fields = {
         "externalTunnel", "dnsServers", "bypassLan", "egressOnly", "bridgeRouteTables", "consentHandover",
-        "policyFakeIpV6",
+        "policyFakeIpV6", "handoverIdentity",
     }
     if (
         not isinstance(value, dict)
@@ -830,6 +834,26 @@ def validate_routes_request(value, allow_egress_only=False, *, restoring=False):
     consent_handover = value.get("consentHandover", False)
     if type(consent_handover) is not bool:
         raise HelperError("Route plan VPN handover consent is invalid")
+    handover_identity = value.get("handoverIdentity")
+    if consent_handover != (handover_identity is not None) and not restoring:
+        raise HelperError("VPN handover consent requires one confirmed interface owner")
+    if handover_identity is not None:
+        if not isinstance(handover_identity, dict) or set(handover_identity) != {
+            "interfaceName", "interfaceIndex", "manager",
+        }:
+            raise HelperError("Confirmed VPN handover identity is invalid")
+        if (
+            not isinstance(handover_identity["interfaceName"], str)
+            or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", handover_identity["interfaceName"]) is None
+            or handover_identity["interfaceName"] == "lo"
+            or type(handover_identity["interfaceIndex"]) is not int
+            or handover_identity["interfaceIndex"] <= 0
+            or not isinstance(handover_identity["manager"], str)
+            or handover_identity["manager"] not in {
+                "network-manager", "systemd-openvpn", "systemd-wg-quick", "systemd-awg-quick",
+            }
+        ):
+            raise HelperError("Confirmed VPN handover identity is invalid")
     if egress_only and not allow_egress_only:
         raise HelperError("Egress-only route plans are not allowed for this operation")
 
@@ -920,6 +944,7 @@ def validate_routes_request(value, allow_egress_only=False, *, restoring=False):
         "externalTunnel": external_tunnel,
         "egressOnly": egress_only,
         "consentHandover": consent_handover,
+        **({"handoverIdentity": handover_identity} if handover_identity is not None else {}),
         "dnsServers": dns_servers,
         "bridgeRouteTables": bridge_tables,
         **({"policyFakeIpV6": True} if "policyFakeIpV6" in value else {}),
@@ -1304,8 +1329,6 @@ def read_request():
         return validate_warp_request(value)
     if mode == "byedpi":
         return parse_bydpi_request(value)
-    if mode in {"tgwss-underlay", "tgwss-warp-egress"}:
-        return value
     raise HelperError("Request mode is unsupported")
 
 
@@ -1323,7 +1346,7 @@ def validate_warp_request(value):
         "dnsServers",
         "profile",
     }
-    optional_fields = {"egressOnly", "consentHandover", "policyGroupId"}
+    optional_fields = {"egressOnly", "consentHandover", "policyGroupId", "handoverIdentity", "peerEndpoints"}
     if not isinstance(value, dict) or not fields.issubset(value) or not set(value).issubset(fields | optional_fields):
         raise HelperError("WARP request schema is invalid")
     egress_only = value.get("egressOnly", False)
@@ -1351,6 +1374,7 @@ def validate_warp_request(value):
         "bypassRoutes": value["bypassRoutes"],
         "egressOnly": egress_only,
         "consentHandover": consent_handover,
+        **({"handoverIdentity": value["handoverIdentity"]} if "handoverIdentity" in value else {}),
     }
     plan = validate_routes_request(route_value, allow_egress_only=True)
     raw_dns = require_list(value["dnsServers"], 1, 8, "WARP DNS server list is invalid")
@@ -1374,6 +1398,8 @@ def validate_warp_request(value):
     if not isinstance(raw_profile, str) or not raw_profile or len(raw_profile.encode("utf-8")) > 65536:
         raise HelperError("WARP profile input is invalid")
     runtime_config, egress_families = parse_warp_profile(raw_profile, plan, dns_servers)
+    peer_endpoints = (validate_warp_peer_endpoints(value["peerEndpoints"], runtime_config, plan)
+                      if "peerEndpoints" in value else [])
     return {
         "version": PLAN_VERSION,
         "mode": "warp",
@@ -1382,11 +1408,33 @@ def validate_warp_request(value):
         "plan": plan,
         "dnsServers": dns_servers,
         "profile": runtime_config,
+        **({"peerEndpoints": peer_endpoints} if peer_endpoints else {}),
         "egressOnly": egress_only,
         **({"egressFamilies": egress_families} if egress_only else {}),
         "consentHandover": plan["consentHandover"],
+        **({"handoverIdentity": plan["handoverIdentity"]} if "handoverIdentity" in plan else {}),
         **({"policyGroupId": group_id} if group_id is not None else {}),
     }
+
+
+def validate_warp_peer_endpoints(raw, profile, plan):
+    endpoints = require_list(raw, 2, 4, "WARP peer endpoints are invalid")
+    original = next(line.removeprefix("Endpoint = ") for line in profile.splitlines()
+                    if line.startswith("Endpoint = "))
+    first_host, first_port = parse_numeric_endpoint(original)
+    result = []
+    seen = set()
+    for endpoint in endpoints:
+        host, port = parse_numeric_endpoint(endpoint)
+        route = ipaddress.ip_network(f"{host.compressed}/{host.max_prefixlen}").with_prefixlen
+        if port != first_port or route not in plan["bypassRoutes"] or (host, port) in seen:
+            raise HelperError("WARP peer endpoints are invalid")
+        seen.add((host, port))
+        formatted = f"[{host.compressed}]:{port}" if host.version == 6 else f"{host.compressed}:{port}"
+        result.append(formatted)
+    if parse_numeric_endpoint(result[0]) != (first_host, first_port):
+        raise HelperError("WARP peer endpoints are invalid")
+    return result
 
 
 def parse_warp_profile(raw_profile, plan, dns_servers):
@@ -1532,7 +1580,7 @@ def parse_decimal(value, minimum, maximum, message):
 
 
 def parse_numeric_endpoint(value):
-    if not isinstance(value, str) or len(value) > 128:
+    if not isinstance(value, str) or len(value) > 128 or "%" in value:
         raise HelperError("WARP peer endpoint is invalid")
     if value.startswith("["):
         closing = value.find("]")
@@ -1620,9 +1668,9 @@ def run_ip(arguments, allow_missing=False):
     ):
         return b"[]"
     if (
-        len(arguments) == 7 and arguments[:4] == ["-j", "-6", "route", "get"]
-        and arguments[4] in {"2606:4700:4700::1111", "2620:fe::fe"}
-        and arguments[5] == "uid" and re.fullmatch(r"(?:0|[1-9][0-9]{0,9})", arguments[6]) is not None
+        arguments[:-3] in (["-j", "-6", "route", "get"], ["-j", "-N", "-6", "route", "get"])
+        and arguments[-3] in {"2606:4700:4700::1111", "2620:fe::fe"}
+        and arguments[-2] == "uid" and re.fullmatch(r"(?:0|[1-9][0-9]{0,9})", arguments[-1]) is not None
         and result.returncode == 2 and result.stdout in MISSING_JSON_ROUTE_TABLE_STDOUT
         and result.stderr == b"RTNETLINK answers: Network is unreachable\n"
     ):
@@ -2680,7 +2728,7 @@ def validate_tgwss_underlay_state(value, lease_id):
     if isinstance(value, dict) and "linkIndex" in value:
         index = value["linkIndex"]
         if type(index) is not int or not 0 < index <= 2147483647:
-            raise HelperError("The TGWSS underlay route lease is invalid")
+            raise HelperError("The WARP relay route lease is invalid")
         state = validate_tgwss_underlay_state({key: item for key, item in value.items() if key != "linkIndex"}, lease_id)
         state["linkIndex"] = index
         return state
@@ -2688,11 +2736,11 @@ def validate_tgwss_underlay_state(value, lease_id):
         "version", "uuid", "uid", "mode", "phase", "interfaceName", "parentUuid", "pid", "startTicks", "applied",
     }
     if not isinstance(value, dict) or set(value) not in (fields, fields | {"fullFallback", "ipv6Enabled"}):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     full_fallback = value.get("fullFallback", False)
     ipv6_enabled = value.get("ipv6Enabled", False)
     if "fullFallback" in value and (full_fallback is not True or type(ipv6_enabled) is not bool):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     if (
         type(value["version"]) is not int
         or value["version"] != STATE_VERSION
@@ -2702,17 +2750,17 @@ def validate_tgwss_underlay_state(value, lease_id):
         or value["mode"] != "tgwss-warp-egress"
         or value["phase"] not in {"starting", "active", "stopping"}
     ):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     interface_name = validate_interface_name(value["interfaceName"])
     parent_uuid = validate_uuid(value["parentUuid"])
     pid = value["pid"]
     start_ticks = value["startTicks"]
     if pid is not None and (type(pid) is not int or pid <= 1):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     if start_ticks is not None and (type(start_ticks) is not int or start_ticks < 0):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     if (pid is None) != (start_ticks is None):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     expected = planned_tgwss_route_operations(interface_name, full_fallback, ipv6_enabled)
     legacy = [
         operation for operation in expected
@@ -2720,12 +2768,12 @@ def validate_tgwss_underlay_state(value, lease_id):
     ]
     applied = value["applied"]
     if not isinstance(applied, list):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     plans = (expected,) if full_fallback else (expected, legacy)
     if not any(len(applied) <= len(plan) and applied == plan[: len(applied)] for plan in plans):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     if value["phase"] == "active" and (pid is None or applied not in plans):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     return {
         "version": STATE_VERSION,
         "uuid": lease_id,
@@ -2862,7 +2910,7 @@ def find_active_warp_egress_lease(uid):
         ):
             matches.append(state)
     if len(matches) != 1 or not active_interface(matches[0]["interfaceName"]):
-        raise HelperError("An active egress-only WARP interface is required for Telegram WSS")
+        raise HelperError("An active egress-only WARP interface is required for the relay")
     return matches[0]
 
 
@@ -2881,7 +2929,7 @@ def parse_rule_integer(value):
     return None
 
 
-def rule_matches_tgwss_mark(rule):
+def rule_matches_warp_relay_mark(rule):
     if "fwmark" not in rule:
         return False
     raw_mark = rule.get("fwmark")
@@ -2896,7 +2944,7 @@ def rule_matches_tgwss_mark(rule):
     )
     if mark is None or mask is None or mark > 0xFFFFFFFF or mask > 0xFFFFFFFF:
         raise HelperError("Network rules could not be inspected")
-    return (mark & mask) == (TGWSS_FWMARK & mask)
+    return (mark & mask) == (WARP_RELAY_FWMARK & mask)
 
 
 def is_default_local_rule(rule, priority):
@@ -2906,44 +2954,21 @@ def is_default_local_rule(rule, priority):
     return table == "local" or parse_rule_integer(table) == 255
 
 
-def validate_tgwss_local_routes():
-    routes = query_ip_json(["-4", "route", "show", "table", "local"])
-    if not isinstance(routes, list):
-        raise HelperError("The local route table could not be inspected")
-    targets = tuple(ipaddress.IPv4Address(address) for address in TGWSS_SOCKS_IPS | {TGWSS_WARP_DOH_IP})
-    for route in routes:
-        if not isinstance(route, dict) or not isinstance(route.get("dst"), str):
-            raise HelperError("The local route table could not be inspected")
-        destination = route["dst"]
-        route_type = route.get("type")
-        if route_type in {"local", "broadcast", "anycast", "multicast"}:
-            prefix = route_type + " "
-            if destination.startswith(prefix):
-                destination = destination[len(prefix):]
-        try:
-            network = ipaddress.ip_network(destination, strict=False)
-        except ValueError:
-            raise HelperError("The local route table could not be inspected") from None
-        if network.version == 4 and any(target in network for target in targets):
-            raise HelperError("The local route table overlaps a Telegram WARP target")
-
-
-def validate_tgwss_route_network_state(interface_name, full_fallback=False, ipv6_enabled=False):
+def validate_warp_relay_route_network_state(interface_name, ipv6_enabled=False):
     if not active_interface(interface_name):
         raise HelperError("The egress-only WARP interface is unavailable")
-    for family in (4, 6) if full_fallback and ipv6_enabled else (4,):
-        validate_tgwss_route_family(family, full_fallback)
+    for family in (4, 6) if ipv6_enabled else (4,):
+        validate_warp_relay_route_family(family)
 
 
-def validate_tgwss_route_family(family, full_fallback):
+def validate_warp_relay_route_family(family):
     family_arg = "-" + str(family)
     routes = query_ip_json([family_arg, "route", "show", "table", str(TGWSS_ROUTE_TABLE)], allow_missing=True)
     if not isinstance(routes, list) or routes:
-        raise HelperError("The Telegram WARP route table is already in use")
+        raise HelperError("The WARP relay route table is already in use")
     rules = query_ip_json([family_arg, "rule", "show"])
     if not isinstance(rules, list):
         raise HelperError("Network rules could not be inspected")
-    local_routes_checked = False
     for rule in rules:
         if not isinstance(rule, dict):
             raise HelperError("Network rules could not be inspected")
@@ -2951,36 +2976,33 @@ def validate_tgwss_route_family(family, full_fallback):
         if priority is None:
             raise HelperError("Network rules could not be inspected")
         if priority == TGWSS_MARK_PRIORITY:
-            raise HelperError("The Telegram WARP route rule priority is already in use")
+            raise HelperError("The WARP relay route rule priority is already in use")
         if priority > TGWSS_MARK_PRIORITY:
             continue
         flags = rule.get("flags", [])
         if not isinstance(flags, list) or ("not" in rule and type(rule["not"]) is not bool):
             raise HelperError("Network rules could not be inspected")
         if rule.get("not") is True or (isinstance(flags, list) and "not" in flags):
-            raise HelperError("An existing rule can bypass the Telegram WARP route guard")
+            raise HelperError("An existing rule can bypass the WARP relay route guard")
         if "fwmark" in rule:
-            if rule_matches_tgwss_mark(rule):
-                raise HelperError("An existing rule can bypass the Telegram WARP route guard")
+            if rule_matches_warp_relay_mark(rule):
+                raise HelperError("An existing rule can bypass the WARP relay route guard")
             continue
         if is_default_local_rule(rule, priority):
-            if not full_fallback and not local_routes_checked:
-                validate_tgwss_local_routes()
-                local_routes_checked = True
             continue
-        raise HelperError("An earlier unmarked rule can bypass the Telegram WARP route guard")
+        raise HelperError("An earlier unmarked rule can bypass the WARP relay route guard")
 
 
-def start_tgwss_underlay_routes(lease_id, uid, parent_lease_id, interface_name, full_fallback=False, ipv6_enabled=False):
+def start_warp_relay_routes(lease_id, uid, parent_lease_id, interface_name, ipv6_enabled=False):
     if os.path.lexists(state_path(lease_id)):
-        raise HelperError("A TGWSS underlay route lease with this ID already exists")
+        raise HelperError("A WARP relay route lease with this ID already exists")
     parent = find_active_warp_egress_lease(uid)
     if parent["uuid"] != parent_lease_id or parent["interfaceName"] != interface_name:
-        raise HelperError("The Telegram WARP route lease does not match its active egress target")
+        raise HelperError("The WARP relay route lease does not match its active egress target")
     for active_id in lease_files():
         existing = read_state(active_id)
         if existing is not None and existing["mode"] == "tgwss-warp-egress" and existing["uid"] == uid:
-            raise HelperError("A Telegram WARP underlay route lease is already active")
+            raise HelperError("A WARP relay route lease is already active")
     # Egress-only leases use validated full peer families, not empty system routes.
     # Legacy journals support cleanup but cannot authorize a new Telegram relay.
     families = parent.get("egressFamilies", [])
@@ -2988,17 +3010,14 @@ def start_tgwss_underlay_routes(lease_id, uid, parent_lease_id, interface_name, 
         raise HelperError("The WARP lease has no confirmed full IPv4 peer route; reconnect WARP")
     link_index = tunnel_link_index(parent["interfaceName"])
     if parent.get("linkIndex") != link_index:
-        raise HelperError("The Telegram WARP parent link identity changed")
-    if full_fallback:
-        if ipv6_enabled and 6 not in families:
-            raise HelperError("The WARP lease has no confirmed full IPv6 peer route")
-        validate_tgwss_route_network_state(parent["interfaceName"], True, ipv6_enabled)
-    else:
-        validate_tgwss_route_network_state(parent["interfaceName"])
+        raise HelperError("The WARP relay parent link identity changed")
+    if ipv6_enabled and 6 not in families:
+        raise HelperError("The WARP lease has no confirmed full IPv6 peer route")
+    validate_warp_relay_route_network_state(parent["interfaceName"], ipv6_enabled)
     process_id = os.getpid()
     start_ticks = proc_start_ticks(process_id)
     if start_ticks is None:
-        raise HelperError("The TGWSS underlay helper process could not be identified")
+        raise HelperError("The WARP relay helper process could not be identified")
     state = {
         "version": STATE_VERSION,
         "uuid": lease_id,
@@ -3011,11 +3030,12 @@ def start_tgwss_underlay_routes(lease_id, uid, parent_lease_id, interface_name, 
         "pid": process_id,
         "startTicks": start_ticks,
         "applied": [],
-        **({"fullFallback": True, "ipv6Enabled": ipv6_enabled} if full_fallback else {}),
+        "fullFallback": True,
+        "ipv6Enabled": ipv6_enabled,
     }
     write_state(state, create=True)
     try:
-        for operation in planned_tgwss_route_operations(parent["interfaceName"], full_fallback, ipv6_enabled):
+        for operation in planned_tgwss_route_operations(parent["interfaceName"], True, ipv6_enabled):
             state["applied"].append(operation)
             write_state(state)
             add_route_operation(operation, {"interfaceName": parent["interfaceName"]}, link_index=state["linkIndex"])
@@ -3026,7 +3046,7 @@ def start_tgwss_underlay_routes(lease_id, uid, parent_lease_id, interface_name, 
         try:
             rollback_tgwss_underlay_routes(state)
         except HelperError:
-            raise HelperError("TGWSS route setup failed and cleanup must be retried") from None
+            raise HelperError("WARP relay route setup failed and cleanup must be retried") from None
         raise
 
 
@@ -3241,7 +3261,7 @@ def describe_tunnel_device(table, device, require_link=False):
     link_info = links[0].get("linkinfo")
     kind = link_info.get("info_kind") if isinstance(link_info, dict) else None
     is_kernel_tun = os.path.exists("/sys/class/net/" + device + "/tun_flags")
-    if kind not in {"tun", "wireguard", "ipip", "sit", "gre", "vti", "xfrm", "ip6tnl", "ip6gre"} and not is_kernel_tun:
+    if kind not in {"tun", "wireguard", "amneziawg", "ipip", "sit", "gre", "vti", "xfrm", "ip6tnl", "ip6gre"} and not is_kernel_tun:
         return None
     try:
         owner_info = find_tunnel_fd_owner(device)
@@ -3249,8 +3269,8 @@ def describe_tunnel_device(table, device, require_link=False):
         # The link is a real conflicting tunnel, but no process identity
         # was established. Manual recovery is safe; picking a PID is not.
         return table, device, None
-    owner = "wireguard" if kind == "wireguard" else None
-    if owner_info is not None:
+    owner = kind if kind in {"wireguard", "amneziawg"} else None
+    if owner_info is not None and kind != "amneziawg":
         owner = f"{owner_info[1]} uid={owner_info[0]}"
     return table, device, owner
 
@@ -3292,6 +3312,13 @@ def recognize_vpn_handover(device, owner):
             return None, None, None, "unavailable"
         if systemd_vpn is not None:
             return "systemd-wg-quick", systemd_vpn, None, "confirmed"
+    if owner == "amneziawg":
+        try:
+            systemd_vpn = awgquick_unit_for_device(device)
+        except HelperError:
+            return None, None, None, "unavailable"
+        if systemd_vpn is not None:
+            return "systemd-awg-quick", systemd_vpn, None, "confirmed"
     try:
         network_manager_vpn = network_manager_vpn_by_address(device, active)
     except MissingHelperDependency:
@@ -3301,6 +3328,24 @@ def recognize_vpn_handover(device, owner):
     if network_manager_vpn is not None:
         return "network-manager", network_manager_vpn, None, "confirmed"
     return None, None, None, "unsupported"
+
+
+def handover_identity_is_current(identity, device, manager):
+    if not isinstance(identity, dict):
+        return False
+    if identity.get("interfaceName") != device or identity.get("manager") != manager:
+        return False
+    expected_index = identity.get("interfaceIndex")
+    if type(expected_index) is not int or expected_index <= 0:
+        return False
+    try:
+        links = query_ip_json(["-d", "link", "show", "dev", device])
+    except HelperError:
+        return False
+    return (
+        isinstance(links, list) and len(links) == 1 and isinstance(links[0], dict) and
+        type(links[0].get("ifindex")) is int and links[0]["ifindex"] == expected_index
+    )
 
 
 def describe_tunnel_route(table, route):
@@ -3498,7 +3543,11 @@ def network_manager_vpn_by_address(device, active, target_uuid=None):
     if device is None and not network_manager_openvpn_tunnel(candidate):
         return None
     active_path = network_manager_active_path(row[0])
-    if active_path is None or not nm_openvpn_owner_matches(candidate, active_path):
+    if active_path is None or not (
+        nm_openvpn_owner_matches(candidate, active_path)
+        or nm_openconnect_owner_matches(candidate, active_path)
+        or nm_vpnc_owner_matches(candidate, active_path)
+    ):
         return None
     return row[0], row[1], candidate
 
@@ -3511,6 +3560,8 @@ def network_manager_openvpn_tunnel(device):
     if owner == "openvpn uid=0" and openvpn_unit_for_device(device) is not None:
         return False
     if owner == "wireguard" and wgquick_unit_for_device(device) is not None:
+        return False
+    if owner == "amneziawg" and awgquick_unit_for_device(device) is not None:
         return False
     return True
 
@@ -3534,6 +3585,80 @@ def cgnat_only_routes(routes, family):
     return True
 
 
+def cgnat_early_lookup_rule(rule):
+    # Preserve compatibility with older Tailscale RPDB snapshots that use the
+    # inverted Tailscale socket mark at a nonstandard preference. This narrow
+    # form is never accepted at Tailscale's reserved 5200/5270 priorities,
+    # where the dedicated exact predicates above must match.
+    allowed = {"priority", "pref", "src", "not", "fwmark", "fwmask", "table", "lookup", "protocol"}
+    priority = route_rule_priority(rule)
+    if (priority is None or priority in {5200, 5270} or ("priority" in rule and "pref" in rule)
+            or set(rule) - allowed or rule.get("src", "all") != "all"
+            or "not" not in rule or (rule["not"] is not None and rule["not"] is not True)
+            or "fwmark" not in rule
+            or ("table" in rule and "lookup" in rule)):
+        return False
+    mark = rule["fwmark"]
+    inline_mask = None
+    if isinstance(mark, str) and "/" in mark:
+        parts = mark.split("/")
+        if len(parts) != 2:
+            return False
+        mark, inline_mask = parts
+    mask = rule.get("fwmask", inline_mask)
+    if inline_mask is not None and "fwmask" in rule and routing_number(inline_mask) != routing_number(mask):
+        return False
+    if routing_number(mark) != 0x80000 or routing_number(mask) != 0xFF0000:
+        return False
+    if routing_number(rule.get("table", rule.get("lookup"))) != 52:
+        return False
+    protocol = rule.get("protocol")
+    return protocol is None or (
+        (type(protocol) is int and 0 <= protocol <= 255)
+        or (isinstance(protocol, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", protocol))
+    )
+
+
+def tailscale_fwmark_rule(rule):
+    # Tailscale applies this mark only to its own sockets. The unmarked 5270
+    # lookup of table 52 is validated separately as a real route.
+    allowed = {
+        "priority", "pref", "src", "fwmark", "fwmask", "table", "lookup", "action", "type", "protocol",
+    }
+    priority = route_rule_priority(rule)
+    if (priority not in {5210, 5230, 5250} or set(rule) - allowed
+            or rule.get("src", "all") != "all" or "fwmark" not in rule
+            or ("table" in rule and "lookup" in rule)):
+        return False
+    mark = rule["fwmark"]
+    inline_mask = None
+    if isinstance(mark, str) and "/" in mark:
+        mark, inline_mask = mark.split("/", 1)
+    mask_value = rule.get("fwmask", inline_mask)
+    if inline_mask is not None and "fwmask" in rule:
+        if routing_number(inline_mask) != routing_number(rule["fwmask"]):
+            return False
+    if routing_number(mark) != 0x80000 or routing_number(mask_value) != 0xFF0000:
+        return False
+    target = rule.get("table", rule.get("lookup"))
+    if "action" in rule and "type" in rule and rule["action"] != rule["type"]:
+        return False
+    action = rule.get("type", rule.get("action"))
+    protocol = rule.get("protocol")
+    if protocol is not None and not (
+        (type(protocol) is int and 0 <= protocol <= 255)
+        or (isinstance(protocol, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", protocol))
+    ):
+        return False
+    if priority == 5250:
+        return target is None and action in ("unreachable", "7")
+    if action is not None:
+        return False
+    normalized = str(target).casefold() if target is not None else ""
+    expected = {5210: {"main", "254"}, 5230: {"default", "253"}}
+    return normalized in expected.get(priority, set())
+
+
 def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
     def accepted(routed):
         if observed is not None:
@@ -3549,6 +3674,8 @@ def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
         "not", "suppress_prefixlen", "suppress_ifgroup", "iif_detached", "oif_detached",
     }
     table = rule.get("table", rule.get("lookup"))
+    if tailscale_fwmark_rule(rule):
+        return True
     if set(rule) - selector_keys or ("table" in rule and "lookup" in rule):
         return False
     if table in ("main", "254", 254) and type(rule.get("suppress_prefixlen")) is int:
@@ -3563,7 +3690,8 @@ def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
         safe_networks = (
             (ipaddress.ip_network("10.0.0.0/8"), ipaddress.ip_network("172.16.0.0/12"),
              ipaddress.ip_network("192.168.0.0/16"), ipaddress.ip_network("169.254.0.0/16"),
-             ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("224.0.0.0/4")) if family == 4 else
+             ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("224.0.0.0/4"),
+             ipaddress.ip_network("100.64.0.0/10")) if family == 4 else
             (ipaddress.ip_network("fc00::/7"), ipaddress.ip_network("fe80::/10"),
              ipaddress.ip_network("::1/128"), ipaddress.ip_network("ff00::/8"))
         )
@@ -3589,12 +3717,28 @@ def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
                 return False
             routed = True
             if (not isinstance(route.get("dev"), str) or not route["dev"]
-                    or "via" in route or "nexthops" in route or "multipath" in route
+                    or "nexthops" in route or "multipath" in route
                     or "nhid" in route or "encap" in route):
                 return False
+            if "gateway" in route and "via" in route:
+                return False
+            gateway = route.get("gateway")
+            via = route.get("via")
             if "gateway" in route:
+                if not isinstance(gateway, str):
+                    return False
+            elif "via" in route:
+                if isinstance(via, str):
+                    gateway = via
+                elif (isinstance(via, dict) and set(via) == {"family", "addr"}
+                      and via.get("family") == ("inet" if family == 4 else "inet6")
+                      and isinstance(via.get("addr"), str)):
+                    gateway = via["addr"]
+                else:
+                    return False
+            if gateway is not None:
                 try:
-                    if ipaddress.ip_address(route["gateway"]).version != family:
+                    if ipaddress.ip_address(gateway).version != family:
                         return False
                 except (TypeError, ValueError):
                     return False
@@ -3615,13 +3759,19 @@ def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
         or BRIDGE_TABLE_INDEX_BASE <= table < BRIDGE_TABLE_INDEX_BASE + BRIDGE_TABLE_INDEX_COUNT
     ):
         return False
+    table_argument = str(table)
     try:
         routes = query_ip_json(
-            ["-" + str(family), "route", "show", "table", str(table)], allow_missing=True
+            ["-" + str(family), "route", "show", "table", table_argument], allow_missing=True
         )
         if routes == []:
             return accepted(False)
-        if allow_routed and cgnat_only_routes(routes, family):
+        # Older Tailscale versions can add an inverted-mark CGNAT lookup at a
+        # nonstandard preference. Accept its exact table contents only while
+        # an early local capture guard protects traffic from later changes.
+        # Malformed 5200/5270 selectors never use this compatibility path.
+        if (table == 52 and cgnat_early_lookup_rule(rule)
+                and allow_routed and cgnat_only_routes(routes, family)):
             return accepted(True)
         return False
     except HelperError:
@@ -3630,7 +3780,72 @@ def inactive_early_lookup(rule, family, allow_routed=False, observed=None):
         return False
 
 
+def tailscale_only_routes(routes, family):
+    if family not in (4, 6) or not isinstance(routes, list) or not routes:
+        return False
+    allowed = (ipaddress.ip_network("100.64.0.0/10"),) if family == 4 else (
+        ipaddress.ip_network("fd7a:115c:a1e0::/48"),
+    )
+    for route in routes:
+        if (not isinstance(route, dict) or route.get("type", "unicast") != "unicast"
+                or not isinstance(route.get("dst"), str)):
+            return False
+        try:
+            network = ipaddress.ip_network(route["dst"], strict=False)
+        except ValueError:
+            return False
+        if network.version != family or not any(network.subnet_of(prefix) for prefix in allowed):
+            return False
+    return True
+
+
+def tailscale_mesh_lookup(rule, family):
+    priority = route_rule_priority(rule)
+    if priority not in {5200, 5270}:
+        return False
+    allowed = {"priority", "pref", "src", "not", "fwmark", "fwmask", "table", "lookup", "protocol"}
+    if (set(rule) - allowed or rule.get("src", "all") != "all"
+            or ("table" in rule and "lookup" in rule)
+            or ("not" in rule and rule["not"] is not None and rule["not"] is not True)):
+        return False
+    if priority == 5200:
+        if "not" not in rule or "fwmark" not in rule:
+            return False
+        mark = rule["fwmark"]
+        inline_mask = None
+        if isinstance(mark, str) and "/" in mark:
+            parts = mark.split("/")
+            if len(parts) != 2:
+                return False
+            mark, inline_mask = parts
+        mask = rule.get("fwmask", inline_mask)
+        if (inline_mask is not None and "fwmask" in rule
+                and routing_number(inline_mask) != routing_number(rule["fwmask"])):
+            return False
+        if routing_number(mark) != 0x80000 or routing_number(mask) != 0xff0000:
+            return False
+    if priority == 5270 and any(key in rule for key in ("not", "fwmark", "fwmask")):
+        return False
+    table = rule.get("table", rule.get("lookup"))
+    if routing_number(table) != 52:
+        return False
+    if "protocol" in rule:
+        protocol = rule["protocol"]
+        if not ((type(protocol) is int and 0 <= protocol <= 255)
+                or (isinstance(protocol, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", protocol))):
+            return False
+    try:
+        routes = query_ip_json(
+            ["-" + str(family), "route", "show", "table", "52"], allow_missing=True
+        )
+    except HelperError:
+        return False
+    return isinstance(routes, list) and (routes == [] or tailscale_only_routes(routes, family))
+
+
 def inert_early_control_flow(rule, priority):
+    if tailscale_fwmark_rule(rule):
+        return True
     action = rule.get("action")
     if action == "nop" or (action is None and "nop" in rule and rule["nop"] is None):
         return not set(rule) - {"priority", "pref", "src", "action", "protocol", "nop"}
@@ -3638,6 +3853,322 @@ def inert_early_control_flow(rule, priority):
     return (
         action in (None, "goto") and type(target) is int and priority < target < BYPASS_PRIORITY
         and not set(rule) - {"priority", "pref", "src", "iif", "goto", "action", "protocol", "iif_detached", "unresolved"}
+    )
+
+
+def active_network_manager_vpns():
+    try:
+        result = subprocess.run(
+            [
+                NMCLI_PATH,
+                "--terse",
+                "--escape",
+                "no",
+                "--fields",
+                "UUID,TYPE,DEVICE",
+                "connection",
+                "show",
+                "--active",
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except FileNotFoundError:
+        if not network_manager_service_active():
+            return []
+        raise MissingHelperDependency("NetworkManager is active but nmcli is unavailable") from None
+    except (OSError, subprocess.SubprocessError):
+        raise HelperError("NetworkManager active VPNs could not be inspected") from None
+    if len(result.stdout) > MAX_IP_OUTPUT_BYTES or len(result.stderr) > MAX_IP_OUTPUT_BYTES:
+        raise HelperError("NetworkManager returned excessive connection data")
+    if result.returncode != 0:
+        # nmcli documents exit status 8 for a stopped NetworkManager. Confirm
+        # independently: a daemon starting or stopping must not be ignored.
+        if result.returncode == 8 and not network_manager_service_active():
+            return []
+        raise HelperError("NetworkManager active VPNs could not be inspected")
+    try:
+        output = result.stdout.decode("utf-8", "strict")
+    except UnicodeDecodeError:
+        raise HelperError("NetworkManager returned invalid connection data") from None
+    rows = []
+    for line in output.splitlines():
+        fields = line.split(":")
+        if len(fields) != 3:
+            raise HelperError("NetworkManager returned invalid connection data")
+        connection_uuid, connection_type, device = fields
+        if not re.fullmatch(
+            r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
+            connection_uuid,
+        ):
+            raise HelperError("NetworkManager returned invalid connection identity")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", connection_type):
+            raise HelperError("NetworkManager returned invalid connection type")
+        if device and not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device):
+            raise HelperError("NetworkManager returned invalid device identity")
+        normalized_type = connection_type.strip().casefold()
+        if normalized_type in {"vpn", "wireguard"} and device:
+            rows.append((connection_uuid.lower(), normalized_type, device))
+    return rows
+
+
+def network_manager_service_active():
+    try:
+        validate_installed_executable(SYSTEMCTL_PATH)
+    except HelperError:
+        raise MissingHelperDependency("nmcli is unavailable") from None
+    try:
+        result = subprocess.run(
+            [
+                SYSTEMCTL_PATH,
+                "--no-pager",
+                "--no-ask-password",
+                "show",
+                "--property=ActiveState",
+                "--value",
+                "NetworkManager.service",
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except FileNotFoundError:
+        raise MissingHelperDependency("nmcli is unavailable") from None
+    except (OSError, subprocess.SubprocessError):
+        raise HelperError("NetworkManager service state could not be verified") from None
+    if len(result.stdout) > 128 or len(result.stderr) > 8192:
+        raise HelperError("NetworkManager service state could not be verified")
+    if result.returncode != 0:
+        try:
+            stderr = result.stderr.decode("utf-8", "strict").casefold()
+        except UnicodeDecodeError:
+            raise HelperError("NetworkManager service state could not be verified") from None
+        if stderr.strip() in {
+            "unit networkmanager.service could not be found.",
+            "unit networkmanager.service not found.",
+        }:
+            return False
+        raise HelperError("NetworkManager service state could not be verified")
+    try:
+        active_state = result.stdout.decode("ascii", "strict").strip()
+    except UnicodeDecodeError:
+        raise HelperError("NetworkManager service state could not be verified") from None
+    if active_state in {"inactive", "failed"}:
+        return False
+    if active_state == "active":
+        return True
+    raise HelperError("NetworkManager service state could not be verified")
+
+
+def network_manager_vpn_for_device(device):
+    if not isinstance(device, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device):
+        return None
+    active = active_network_manager_vpns()
+    matches = [row for row in active if row[2] == device]
+    if not matches:
+        return network_manager_vpn_by_address(device, active)
+    if len(matches) != 1:
+        return None
+    # nmcli down uuid cannot safely select one of several active instances.
+    if sum(row[0] == matches[0][0] for row in active) != 1:
+        return None
+    if matches[0][1] == "vpn":
+        return network_manager_vpn_by_address(device, active)
+    return matches[0]
+
+
+def nm_openvpn_parent(pid):
+    fields = proc_status_fields(pid)
+    value = fields.get("PPid") if fields else None
+    return int(value[0]) if value and len(value) == 1 and value[0].isdecimal() else None
+
+
+def nm_networkmanager_vpn_owner_matches(device, active_path, backend):
+    identities = {
+        "openvpn": (
+            "openvpn", "nm-openvpn", "nm-openvpn-service",
+            "org.freedesktop.NetworkManager.openvpn.Connection_",
+        ),
+        "openconnect": (
+            "openconnect", "nm-openconnect", "nm-openconnect-service",
+            "org.freedesktop.NetworkManager.openconnect.Connection_",
+        ),
+        "vpnc": (
+            "vpnc", None, "nm-vpnc-service",
+            "org.freedesktop.NetworkManager.vpnc.Connection_",
+        ),
+    }
+    identity = identities.get(backend)
+    match = re.fullmatch(r"/org/freedesktop/NetworkManager/ActiveConnection/([0-9]+)", active_path)
+    if identity is None or match is None or not os.path.exists("/sys/class/net/" + device + "/tun_flags"):
+        return False
+    owner_process, owner_user, plugin_process, bus_prefix = identity
+    owners = list(itertools.islice(tunnel_fd_owners(device), 2))
+    if len(owners) != 1 or owners[0][2] != owner_process:
+        return False
+    if owners[0][1] != 0:
+        if owner_user is None:
+            return False
+        try:
+            if owners[0][1] != pwd.getpwnam(owner_user).pw_uid:
+                return False
+        except (KeyError, OSError):
+            return False
+    pid, _, _, start = owners[0]
+    plugin = nm_openvpn_parent(pid)
+    daemon = nm_openvpn_parent(plugin) if plugin else None
+    if not daemon or len({pid, plugin, daemon}) != 3:
+        return False
+    starts = [proc_start_ticks(process) for process in (pid, plugin, daemon)]
+    if starts[0] != start or any(value is None for value in starts):
+        return False
+    group = "/system.slice/NetworkManager.service"
+    if any(systemd_control_group(process) != group for process in (pid, plugin, daemon)):
+        return False
+    try:
+        for process, name in ((pid, owner_process), (plugin, plugin_process), (daemon, "NetworkManager")):
+            path = "/proc/" + str(process) + "/exe"
+            executable = os.readlink(path)
+            info = os.stat(path)
+            if (not os.path.isabs(executable) or os.path.basename(executable) != name
+                    or not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022):
+                return False
+        with open("/proc/" + str(plugin) + "/cmdline", "rb") as source:
+            command = source.read(4097)
+        args = command.split(b"\0")
+        expected = (bus_prefix + match[1]).encode("ascii")
+        if (len(command) > 4096 or len(args) != 4 or args[2:] != [expected, b""]
+                or args[1] != b"--bus-name" or os.path.basename(args[0]) != plugin_process.encode("ascii")):
+            return False
+    except (OSError, UnicodeError):
+        return False
+    return (nm_openvpn_parent(pid) == plugin and nm_openvpn_parent(plugin) == daemon
+            and [proc_start_ticks(process) for process in (pid, plugin, daemon)] == starts)
+
+
+def nm_openvpn_owner_matches(device, active_path):
+    return nm_networkmanager_vpn_owner_matches(device, active_path, "openvpn")
+
+
+def nm_openconnect_owner_matches(device, active_path):
+    return nm_networkmanager_vpn_owner_matches(device, active_path, "openconnect")
+
+
+def nm_vpnc_owner_matches(device, active_path):
+    return nm_networkmanager_vpn_owner_matches(device, active_path, "vpnc")
+
+
+def network_manager_active_path(connection_uuid):
+    try:
+        result = subprocess.run(
+            [NMCLI_PATH, "--escape", "no", "--get-values", "GENERAL.DBUS-PATH",
+             "connection", "show", "--active", "uuid", connection_uuid],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS, check=False, close_fds=True,
+            env=SAFE_ENVIRONMENT, shell=False,
+        )
+        if result.returncode != 0 or len(result.stdout) > 256 or len(result.stderr) > MAX_IP_OUTPUT_BYTES:
+            return None
+        return result.stdout.decode("ascii", "strict").strip()
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        return None
+
+
+def disconnect_network_manager_vpn(connection_uuid, device, connection_type):
+    current = network_manager_vpn_for_device(device)
+    if (current is None or current[0] != connection_uuid or
+            current[1] != connection_type):
+        raise HelperError("The recognized NetworkManager VPN changed before handover")
+    try:
+        result = subprocess.run(
+            [NMCLI_PATH, "connection", "down", "uuid", connection_uuid],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise HelperError("The recognized NetworkManager VPN could not be disconnected") from None
+    if len(result.stdout) > MAX_IP_OUTPUT_BYTES or len(result.stderr) > MAX_IP_OUTPUT_BYTES:
+        raise HelperError("NetworkManager returned excessive handover data")
+    if result.returncode != 0:
+        raise HelperError("The recognized NetworkManager VPN could not be disconnected")
+    if not wait_vpn_handoff_teardown(lambda: any(row[0] == connection_uuid for row in active_network_manager_vpns())):
+        raise HelperError("The recognized NetworkManager VPN is still active")
+
+
+def restore_network_manager_vpns(state):
+    connections = validate_handoff_connections(state.get("handoffConnections", []))
+    if not connections:
+        return
+    for connection in reversed(connections):
+        active = active_network_manager_vpns()
+        matching = [row for row in active if row[0] == connection["uuid"]]
+        if matching:
+            if len(matching) != 1 or matching[0][1] != connection["type"]:
+                raise HelperError("The handed-off NetworkManager VPN identity changed")
+            if not restored_network_manager_device_matches(connection, matching[0], active):
+                raise HelperError("The handed-off NetworkManager VPN device could not be verified")
+            continue
+        if any(row[2] == connection["device"] for row in active):
+            raise HelperError("another NetworkManager VPN is active on the handed-off interface")
+        if os.path.exists("/sys/class/net/" + connection["device"]):
+            raise HelperError("Another tunnel now owns the handed-off interface")
+        try:
+            result = subprocess.run(
+                [NMCLI_PATH, "connection", "up", "uuid", connection["uuid"]],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=IP_TIMEOUT_SECONDS,
+                check=False,
+                close_fds=True,
+                env=SAFE_ENVIRONMENT,
+                shell=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            raise HelperError("The handed-off NetworkManager VPN could not be restored") from None
+        if (
+            len(result.stdout) > MAX_IP_OUTPUT_BYTES
+            or len(result.stderr) > MAX_IP_OUTPUT_BYTES
+            or result.returncode != 0
+        ):
+            raise HelperError("The handed-off NetworkManager VPN could not be restored")
+        active = active_network_manager_vpns()
+        restored = [row for row in active if row[0] == connection["uuid"]]
+        if len(restored) != 1 or restored[0][1] != connection["type"]:
+            raise HelperError("The handed-off NetworkManager VPN was not restored")
+        if not restored_network_manager_device_matches(connection, restored[0], active):
+            raise HelperError("The handed-off NetworkManager VPN device could not be verified")
+    state["handoffConnections"] = []
+    write_state(state)
+
+
+def restored_network_manager_device_matches(connection, row, active):
+    if row[1] == "vpn":
+        # NetworkManager can assign a different tunnel name after activation.
+        # Resolve the current device using the saved UUID and verify its owner.
+        verified = network_manager_vpn_by_address(None, active, connection["uuid"])
+        return verified is not None and verified[:2] == (connection["uuid"], connection["type"])
+    if describe_tunnel_device("main", row[2]) is not None:
+        return True
+    return network_manager_vpn_by_address(connection["device"], active) == (
+        connection["uuid"], connection["type"], connection["device"]
     )
 
 
@@ -3913,292 +4444,6 @@ def resolved_dns_root_route_devices_from_json(status):
     return devices, incomplete
 
 
-def active_network_manager_vpns():
-    try:
-        result = subprocess.run(
-            [
-                NMCLI_PATH,
-                "--terse",
-                "--escape",
-                "no",
-                "--fields",
-                "UUID,TYPE,DEVICE",
-                "connection",
-                "show",
-                "--active",
-            ],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=IP_TIMEOUT_SECONDS,
-            check=False,
-            close_fds=True,
-            env=SAFE_ENVIRONMENT,
-            shell=False,
-        )
-    except FileNotFoundError:
-        if not network_manager_service_active():
-            return []
-        raise MissingHelperDependency("NetworkManager is active but nmcli is unavailable") from None
-    except (OSError, subprocess.SubprocessError):
-        raise HelperError("NetworkManager active VPNs could not be inspected") from None
-    if len(result.stdout) > MAX_IP_OUTPUT_BYTES or len(result.stderr) > MAX_IP_OUTPUT_BYTES:
-        raise HelperError("NetworkManager returned excessive connection data")
-    if result.returncode != 0:
-        # nmcli documents exit status 8 for a stopped NetworkManager. Confirm
-        # independently: a daemon starting or stopping must not be ignored.
-        if result.returncode == 8 and not network_manager_service_active():
-            return []
-        raise HelperError("NetworkManager active VPNs could not be inspected")
-    try:
-        output = result.stdout.decode("utf-8", "strict")
-    except UnicodeDecodeError:
-        raise HelperError("NetworkManager returned invalid connection data") from None
-    rows = []
-    for line in output.splitlines():
-        fields = line.split(":")
-        if len(fields) != 3:
-            raise HelperError("NetworkManager returned invalid connection data")
-        connection_uuid, connection_type, device = fields
-        if not re.fullmatch(
-            r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
-            connection_uuid,
-        ):
-            raise HelperError("NetworkManager returned invalid connection identity")
-        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", connection_type):
-            raise HelperError("NetworkManager returned invalid connection type")
-        if device and not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device):
-            raise HelperError("NetworkManager returned invalid device identity")
-        normalized_type = connection_type.strip().casefold()
-        if normalized_type in {"vpn", "wireguard"} and device:
-            rows.append((connection_uuid.lower(), normalized_type, device))
-    return rows
-
-
-def network_manager_service_active():
-    try:
-        validate_installed_executable(SYSTEMCTL_PATH)
-    except HelperError:
-        raise MissingHelperDependency("nmcli is unavailable") from None
-    try:
-        result = subprocess.run(
-            [
-                SYSTEMCTL_PATH,
-                "--no-pager",
-                "--no-ask-password",
-                "show",
-                "--property=ActiveState",
-                "--value",
-                "NetworkManager.service",
-            ],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=IP_TIMEOUT_SECONDS,
-            check=False,
-            close_fds=True,
-            env=SAFE_ENVIRONMENT,
-            shell=False,
-        )
-    except FileNotFoundError:
-        raise MissingHelperDependency("nmcli is unavailable") from None
-    except (OSError, subprocess.SubprocessError):
-        raise HelperError("NetworkManager service state could not be verified") from None
-    if len(result.stdout) > 128 or len(result.stderr) > 8192:
-        raise HelperError("NetworkManager service state could not be verified")
-    if result.returncode != 0:
-        try:
-            stderr = result.stderr.decode("utf-8", "strict").casefold()
-        except UnicodeDecodeError:
-            raise HelperError("NetworkManager service state could not be verified") from None
-        if stderr.strip() in {
-            "unit networkmanager.service could not be found.",
-            "unit networkmanager.service not found.",
-        }:
-            return False
-        raise HelperError("NetworkManager service state could not be verified")
-    try:
-        active_state = result.stdout.decode("ascii", "strict").strip()
-    except UnicodeDecodeError:
-        raise HelperError("NetworkManager service state could not be verified") from None
-    if active_state in {"inactive", "failed"}:
-        return False
-    if active_state == "active":
-        return True
-    raise HelperError("NetworkManager service state could not be verified")
-
-
-def network_manager_vpn_for_device(device):
-    if not isinstance(device, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device):
-        return None
-    active = active_network_manager_vpns()
-    matches = [row for row in active if row[2] == device]
-    if not matches:
-        return network_manager_vpn_by_address(device, active)
-    if len(matches) != 1:
-        return None
-    # nmcli down uuid cannot safely select one of several active instances.
-    if sum(row[0] == matches[0][0] for row in active) != 1:
-        return None
-    if matches[0][1] == "vpn":
-        return network_manager_vpn_by_address(device, active)
-    return matches[0]
-
-
-def nm_openvpn_parent(pid):
-    fields = proc_status_fields(pid)
-    value = fields.get("PPid") if fields else None
-    return int(value[0]) if value and len(value) == 1 and value[0].isdecimal() else None
-
-
-def nm_openvpn_owner_matches(device, active_path):
-    match = re.fullmatch(r"/org/freedesktop/NetworkManager/ActiveConnection/([0-9]+)", active_path)
-    if match is None or not os.path.exists("/sys/class/net/" + device + "/tun_flags"):
-        return False
-    owners = list(itertools.islice(tunnel_fd_owners(device), 2))
-    if len(owners) != 1 or owners[0][2] != "openvpn":
-        return False
-    if owners[0][1] != 0:
-        try:
-            if owners[0][1] != pwd.getpwnam("nm-openvpn").pw_uid:
-                return False
-        except (KeyError, OSError):
-            return False
-    pid, _, _, start = owners[0]
-    plugin = nm_openvpn_parent(pid)
-    daemon = nm_openvpn_parent(plugin) if plugin else None
-    if not daemon or len({pid, plugin, daemon}) != 3:
-        return False
-    starts = [proc_start_ticks(process) for process in (pid, plugin, daemon)]
-    if starts[0] != start or any(value is None for value in starts):
-        return False
-    group = "/system.slice/NetworkManager.service"
-    if any(systemd_control_group(process) != group for process in (pid, plugin, daemon)):
-        return False
-    try:
-        for process, name in ((plugin, "nm-openvpn-service"), (daemon, "NetworkManager")):
-            path = "/proc/" + str(process) + "/exe"
-            executable = os.readlink(path)
-            info = os.stat(path)
-            if (not os.path.isabs(executable) or os.path.basename(executable) != name
-                    or not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022):
-                return False
-        with open("/proc/" + str(plugin) + "/cmdline", "rb") as source:
-            command = source.read(4097)
-        args = command.split(b"\0")
-        expected = ("org.freedesktop.NetworkManager.openvpn.Connection_" + match[1]).encode("ascii")
-        if (len(command) > 4096 or len(args) != 4 or args[2:] != [expected, b""]
-                or args[1] != b"--bus-name" or os.path.basename(args[0]) != b"nm-openvpn-service"):
-            return False
-    except (OSError, UnicodeError):
-        return False
-    return (nm_openvpn_parent(pid) == plugin and nm_openvpn_parent(plugin) == daemon
-            and [proc_start_ticks(process) for process in (pid, plugin, daemon)] == starts)
-
-
-def network_manager_active_path(connection_uuid):
-    try:
-        result = subprocess.run(
-            [NMCLI_PATH, "--escape", "no", "--get-values", "GENERAL.DBUS-PATH",
-             "connection", "show", "--active", "uuid", connection_uuid],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            timeout=IP_TIMEOUT_SECONDS, check=False, close_fds=True,
-            env=SAFE_ENVIRONMENT, shell=False,
-        )
-        if result.returncode != 0 or len(result.stdout) > 256 or len(result.stderr) > MAX_IP_OUTPUT_BYTES:
-            return None
-        return result.stdout.decode("ascii", "strict").strip()
-    except (OSError, UnicodeError, subprocess.SubprocessError):
-        return None
-
-
-def disconnect_network_manager_vpn(connection_uuid, device, connection_type):
-    current = network_manager_vpn_for_device(device)
-    if (current is None or current[0] != connection_uuid or
-            current[1] != connection_type):
-        raise HelperError("The recognized NetworkManager VPN changed before handover")
-    try:
-        result = subprocess.run(
-            [NMCLI_PATH, "connection", "down", "uuid", connection_uuid],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=IP_TIMEOUT_SECONDS,
-            check=False,
-            close_fds=True,
-            env=SAFE_ENVIRONMENT,
-            shell=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        raise HelperError("The recognized NetworkManager VPN could not be disconnected") from None
-    if len(result.stdout) > MAX_IP_OUTPUT_BYTES or len(result.stderr) > MAX_IP_OUTPUT_BYTES:
-        raise HelperError("NetworkManager returned excessive handover data")
-    if result.returncode != 0:
-        raise HelperError("The recognized NetworkManager VPN could not be disconnected")
-    if not wait_vpn_handoff_teardown(lambda: any(row[0] == connection_uuid for row in active_network_manager_vpns())):
-        raise HelperError("The recognized NetworkManager VPN is still active")
-
-
-def restore_network_manager_vpns(state):
-    connections = validate_handoff_connections(state.get("handoffConnections", []))
-    if not connections:
-        return
-    for connection in reversed(connections):
-        active = active_network_manager_vpns()
-        matching = [row for row in active if row[0] == connection["uuid"]]
-        if matching:
-            if len(matching) != 1 or matching[0][1] != connection["type"]:
-                raise HelperError("The handed-off NetworkManager VPN identity changed")
-            if not restored_network_manager_device_matches(connection, matching[0], active):
-                raise HelperError("The handed-off NetworkManager VPN device could not be verified")
-            continue
-        if any(row[2] == connection["device"] for row in active):
-            raise HelperError("another NetworkManager VPN is active on the handed-off interface")
-        if os.path.exists("/sys/class/net/" + connection["device"]):
-            raise HelperError("Another tunnel now owns the handed-off interface")
-        try:
-            result = subprocess.run(
-                [NMCLI_PATH, "connection", "up", "uuid", connection["uuid"]],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=IP_TIMEOUT_SECONDS,
-                check=False,
-                close_fds=True,
-                env=SAFE_ENVIRONMENT,
-                shell=False,
-            )
-        except (OSError, subprocess.SubprocessError):
-            raise HelperError("The handed-off NetworkManager VPN could not be restored") from None
-        if (
-            len(result.stdout) > MAX_IP_OUTPUT_BYTES
-            or len(result.stderr) > MAX_IP_OUTPUT_BYTES
-            or result.returncode != 0
-        ):
-            raise HelperError("The handed-off NetworkManager VPN could not be restored")
-        active = active_network_manager_vpns()
-        restored = [row for row in active if row[0] == connection["uuid"]]
-        if len(restored) != 1 or restored[0][1] != connection["type"]:
-            raise HelperError("The handed-off NetworkManager VPN was not restored")
-        if not restored_network_manager_device_matches(connection, restored[0], active):
-            raise HelperError("The handed-off NetworkManager VPN device could not be verified")
-    state["handoffConnections"] = []
-    write_state(state)
-
-
-def restored_network_manager_device_matches(connection, row, active):
-    if row[1] == "vpn":
-        # NetworkManager can assign a different tunnel name after activation.
-        # Resolve the current device using the saved UUID and verify its owner.
-        verified = network_manager_vpn_by_address(None, active, connection["uuid"])
-        return verified is not None and verified[:2] == (connection["uuid"], connection["type"])
-    if describe_tunnel_device("main", row[2]) is not None:
-        return True
-    return network_manager_vpn_by_address(connection["device"], active) == (
-        connection["uuid"], connection["type"], connection["device"]
-    )
-
-
 def validate_openvpn_handoff(connection):
     if not isinstance(connection, dict) or set(connection) != {"unit", "device"}:
         raise HelperError("The systemd VPN handover lease is invalid")
@@ -4215,6 +4460,8 @@ def validate_systemd_vpn_handoff(connection):
         unit = connection["unit"]
         if isinstance(unit, str) and WGQUICK_UNIT.fullmatch(unit):
             return validate_wgquick_handoff(connection)
+        if isinstance(unit, str) and AWGQUICK_UNIT.fullmatch(unit):
+            return validate_awgquick_handoff(connection)
     return validate_openvpn_handoff(connection)
 
 
@@ -4225,6 +4472,16 @@ def validate_wgquick_handoff(connection):
     match = WGQUICK_UNIT.fullmatch(unit) if isinstance(unit, str) else None
     if match is None or not isinstance(device, str) or device != match[1]:
         raise HelperError("The systemd WireGuard handover identity is invalid")
+    return {"unit": unit, "device": device}
+
+
+def validate_awgquick_handoff(connection):
+    if not isinstance(connection, dict) or set(connection) != {"unit", "device"}:
+        raise HelperError("The systemd VPN handover lease is invalid")
+    unit, device = connection["unit"], connection["device"]
+    match = AWGQUICK_UNIT.fullmatch(unit) if isinstance(unit, str) else None
+    if match is None or not isinstance(device, str) or device != match[1]:
+        raise HelperError("The systemd AmneziaWG handover identity is invalid")
     return {"unit": unit, "device": device}
 
 
@@ -4255,7 +4512,8 @@ def run_systemctl(arguments):
 def vpn_unit_properties(unit):
     openvpn_match = OPENVPN_UNIT.fullmatch(unit)
     wgquick_match = WGQUICK_UNIT.fullmatch(unit)
-    match = openvpn_match or wgquick_match
+    awgquick_match = AWGQUICK_UNIT.fullmatch(unit)
+    match = openvpn_match or wgquick_match or awgquick_match
     if match is None:
         raise HelperError("The systemd VPN unit name is invalid")
     names = {"Id", "FragmentPath", "DropInPaths", "ActiveState", "SubState", "MainPID", "ControlGroup"}
@@ -4265,7 +4523,9 @@ def vpn_unit_properties(unit):
         if separator != "=" or name not in names or name in properties:
             raise HelperError("The systemd VPN unit information is invalid")
         properties[name] = value
-    template = (match[1] + "@.service") if openvpn_match else "wg-quick@.service"
+    template = (match[1] + "@.service") if openvpn_match else (
+        "wg-quick@.service" if wgquick_match else "awg-quick@.service"
+    )
     allowed_fragments = {directory + template for directory in ("/lib/systemd/system/", "/usr/lib/systemd/system/")}
     if (
         set(properties) != names
@@ -4331,6 +4591,18 @@ def wgquick_unit_for_device(device):
     return {"unit": unit, "device": device}
 
 
+def awgquick_unit_for_device(device):
+    if not isinstance(device, str) or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device) is None:
+        return None
+    unit = "awg-quick@" + device + ".service"
+    if AWGQUICK_UNIT.fullmatch(unit) is None or device not in amneziawg_interfaces():
+        return None
+    properties = vpn_unit_properties(unit)
+    if properties["ActiveState"] != "active" or properties["SubState"] not in {"exited", "running"}:
+        return None
+    return {"unit": unit, "device": device}
+
+
 def wait_vpn_handoff_teardown(pending, timeout_seconds=5.0):
     deadline = time.monotonic() + timeout_seconds
     while pending():
@@ -4363,6 +4635,20 @@ def disconnect_wgquick_unit(connection):
         raise HelperError("The systemd WireGuard interface is still present")
 
 
+def disconnect_awgquick_unit(connection):
+    validate_awgquick_handoff(connection)
+    if awgquick_unit_for_device(connection["device"]) != connection:
+        raise HelperError("The systemd AmneziaWG identity changed before handover")
+    run_systemctl(["stop", "--", connection["unit"]])
+    properties = vpn_unit_properties(connection["unit"])
+    if properties["ActiveState"] not in {"inactive", "failed"}:
+        raise HelperError("The systemd AmneziaWG unit is still active")
+    if not wait_vpn_handoff_teardown(lambda: os.path.exists("/sys/class/net/" + connection["device"])):
+        raise HelperError("The AmneziaWG interface is still present")
+    if connection["device"] in amneziawg_interfaces():
+        raise HelperError("The systemd AmneziaWG interface is still present")
+
+
 def handoff_already_restored(connection, device):
     if "uuid" in connection:
         return network_manager_vpn_for_device(device) == (connection["uuid"], connection["type"], device)
@@ -4370,6 +4656,8 @@ def handoff_already_restored(connection, device):
         return False
     if WGQUICK_UNIT.fullmatch(connection["unit"]):
         return wgquick_unit_for_device(device) == connection
+    if AWGQUICK_UNIT.fullmatch(connection["unit"]):
+        return awgquick_unit_for_device(device) == connection
     current = openvpn_unit_for_device(device)
     return current is not None and current[0] == connection
 
@@ -4404,7 +4692,17 @@ def restore_managed_vpns(state, preserve_on_conflict=None):
     connection = connections[0]
     unit, device = connection["unit"], connection["device"]
     properties = vpn_unit_properties(unit)
-    if WGQUICK_UNIT.fullmatch(unit):
+    if AWGQUICK_UNIT.fullmatch(unit):
+        interfaces = amneziawg_interfaces()
+        if properties["ActiveState"] in {"inactive", "failed"}:
+            if device in interfaces or os.path.exists("/sys/class/net/" + device):
+                raise HelperError("Another tunnel now owns the systemd VPN interface")
+            run_systemctl(["start", "--", unit])
+        if awgquick_unit_for_device(device) != connection:
+            raise HelperError("The systemd AmneziaWG VPN could not be restored")
+        if not os.path.exists("/sys/class/net/" + device):
+            raise HelperError("The restored AmneziaWG interface is unavailable")
+    elif WGQUICK_UNIT.fullmatch(unit):
         interfaces = wireguard_interfaces()
         if properties["ActiveState"] in {"inactive", "failed"}:
             if device in interfaces or os.path.exists("/sys/class/net/" + device):
@@ -4453,6 +4751,20 @@ def owned_tgwss_mark_rule(rule, family, relay_state):
     )
 
 
+def admitted_early_lookup(rule, family, allow_routed, observed=None):
+    # Preference alone does not identify Tailscale. Recheck the actual
+    # lookup table at both admission and handoff, including when it was empty.
+    if (route_rule_priority(rule) in {5200, 5270}
+            and routing_number(rule.get("table", rule.get("lookup"))) == 52):
+        # Never retry a failed mesh inspection as a generic empty lookup.
+        if not allow_routed or not tailscale_mesh_lookup(rule, family):
+            return False
+        if observed is not None:
+            observed.append(True)
+        return True
+    return inactive_early_lookup(rule, family, allow_routed=allow_routed, observed=observed)
+
+
 def validate_route_network_state(
     interface_name,
     allow_managed_vpn_handover=False,
@@ -4462,6 +4774,7 @@ def validate_route_network_state(
     before_tunnel=False,
     early_capture=False,
     reject_foreign_lookups=False,
+    expected_handover_identity=None,
     _handover_consumed=False,
 ):
     if before_tunnel and (interface_name is not None or allow_managed_vpn_handover or
@@ -4500,6 +4813,16 @@ def validate_route_network_state(
             )
         if allow_managed_vpn_handover and recognition_status == "dependency_missing":
             raise MissingHelperDependency("nmcli is unavailable")
+        if allow_managed_vpn_handover and handover_manager is not None and not handover_identity_is_current(
+            expected_handover_identity, device, handover_manager,
+        ):
+            raise RouteConflictError(
+                "The confirmed VPN owner changed before handover",
+                safe_message + " The confirmed interface owner changed; Ozero left this VPN unchanged.",
+                interface_name=device,
+                owner_name=owner_name,
+                handover_manager=handover_manager,
+            )
         if allow_managed_vpn_handover and handover_manager == "network-manager":
             connection_uuid = handover_connection[0]
             if on_handoff is None:
@@ -4553,6 +4876,22 @@ def validate_route_network_state(
                     handover_manager=handover_manager,
                 ) from None
             return True
+        if allow_managed_vpn_handover and handover_manager == "systemd-awg-quick":
+            if on_handoff is None:
+                raise HelperError("A VPN handover requires a recovery journal")
+            try:
+                on_handoff(handover_connection)
+                disconnect_awgquick_unit(handover_connection)
+            except HelperError:
+                raise RouteConflictError(
+                    "The systemd AmneziaWG VPN could not be handed over",
+                    f"Active VPN route: table {table} device {device}{owner_text}. "
+                    "AmneziaWG could not be disconnected safely.",
+                    interface_name=device,
+                    owner_name=owner_name,
+                    handover_manager=handover_manager,
+                ) from None
+            return True
         if allow_managed_vpn_handover:
             if recognition_status == "ambiguous":
                 message = "The NetworkManager VPN identity is ambiguous; no unique active VPN can be handed over. "
@@ -4589,6 +4928,7 @@ def validate_route_network_state(
             before_tunnel=before_tunnel,
             early_capture=early_capture,
             reject_foreign_lookups=reject_foreign_lookups,
+            expected_handover_identity=expected_handover_identity,
             _handover_consumed=True,
         )
 
@@ -4608,6 +4948,7 @@ def validate_route_network_state(
         rules = query_ip_json(rule_query)
         if not isinstance(rules, list):
             raise HelperError("Network rules could not be inspected")
+        rules = resolve_numeric_route_table_aliases(family, rules)
         reserved = {BYPASS_PRIORITY, MARK_PRIORITY, TUNNEL_PRIORITY}
         unresolved_priority = None
         for rule in rules:
@@ -4629,13 +4970,17 @@ def validate_route_network_state(
             if priority < TUNNEL_PRIORITY and not is_standard_local_rule(rule, priority):
                 if owned_warp_relay is not None and owned_tgwss_mark_rule(rule, family, owned_warp_relay):
                     continue
+                if tailscale_fwmark_rule(rule):
+                    # Tailscale's verified mark rules select the process-owned main/default
+                    # tables. Those tables are checked independently for foreign tunnel routes.
+                    continue
                 conflict = describe_conflicting_tunnel(rule, family)
                 if conflict is not None:
                     table, device, owner = conflict
                     if report_conflict(table, device, owner):
                         return recheck_after_handover()
                 observed = []
-                if inactive_early_lookup(rule, family, allow_routed=early_capture, observed=observed):
+                if admitted_early_lookup(rule, family, allow_routed=early_capture, observed=observed):
                     if reject_foreign_lookups:
                         if unresolved_priority is None:
                             unresolved_priority = priority
@@ -4695,6 +5040,50 @@ def routing_number(value):
     return None
 
 
+def resolve_numeric_route_table_aliases(family, rules):
+    def table_value(rule):
+        if "table" in rule and "lookup" in rule:
+            if rule["table"] != rule["lookup"]:
+                raise HelperError("Network rules could not be inspected")
+            return rule["table"]
+        return rule.get("table", rule.get("lookup"))
+
+    aliases = []
+    for rule in rules:
+        if not isinstance(rule, dict):
+            raise HelperError("Network rules could not be inspected")
+        value = table_value(rule)
+        if (isinstance(value, str) and routing_number(value) is None
+                and value not in {"local", "main", "default"}):
+            aliases.append(rule)
+    if not aliases:
+        return rules
+    numeric = query_ip_json(["-N", "-" + str(family), "rule", "show"])
+    if not isinstance(numeric, list) or len(numeric) != len(rules) or any(
+        not isinstance(rule, dict) for rule in numeric
+    ):
+        raise HelperError("Numeric network rules could not be inspected")
+
+    def identity(rule):
+        return {key: value for key, value in rule.items() if key not in {"table", "lookup", "protocol"}}
+
+    result = list(rules)
+    for alias in aliases:
+        matches = [candidate for candidate in numeric if identity(candidate) == identity(alias)]
+        if len(matches) != 1:
+            raise HelperError("Network table alias could not be verified")
+        candidate = matches[0]
+        numeric_table = table_value(candidate)
+        if routing_number(numeric_table) is None:
+            raise HelperError("Network table alias could not be verified")
+        alias_priority = route_rule_priority(alias)
+        indexes = [index for index, rule in enumerate(result) if rule is alias]
+        if alias_priority is None or len(indexes) != 1:
+            raise HelperError("Network table alias could not be verified")
+        result[indexes[0]] = candidate
+    return result
+
+
 def redirect_mark_tables(rules):
     if not isinstance(rules, list):
         raise HelperError("The local routing rules could not be inspected")
@@ -4709,8 +5098,8 @@ def redirect_mark_tables(rules):
             continue
         if routing_number(rule.get("fwmask", 0xFFFFFFFF)) != 0xFFFFFFFF:
             continue
-        table = routing_number(rule.get("table"))
-        if table is not None and table not in {0, 253, 254, 255}:
+        table = observed_route_table(rule.get("table"))
+        if table not in {0, 253, 254, 255}:
             tables.add(table)
     return tables
 
@@ -4883,13 +5272,24 @@ def describe_conflicting_tunnel(rule, family):
         routes = query_ip_json(["-" + str(family), "route", "show", "table", table], allow_missing=True)
     except Exception:
         return None
-    if not isinstance(routes, list) or cgnat_only_routes(routes, family):
+    if not isinstance(routes, list) or tailscale_only_routes(routes, family):
         return None
     for route in routes:
+        if rule_suppresses_route(rule, route):
+            continue
         conflict = describe_tunnel_route(table, route)
         if conflict is not None:
             return conflict
     return None
+
+
+def rule_suppresses_route(rule, route):
+    if not isinstance(rule, dict) or not isinstance(route, dict):
+        return False
+    table = rule.get("table", rule.get("lookup"))
+    if table not in ("main", "254", 254) or type(rule.get("suppress_prefixlen")) is not int:
+        return False
+    return rule["suppress_prefixlen"] == 0 and route.get("dst") == "default"
 
 
 def require_retained_guard_family(family, operations, relay, bridge_rules=(), allow_missing_tunnel_routes=False,
@@ -4966,7 +5366,8 @@ def require_retained_guard_family(family, operations, relay, bridge_rules=(), al
             continue
         if priority < TUNNEL_PRIORITY and (
             is_standard_local_rule(rule, priority)
-            or inactive_early_lookup(rule, family, allow_routed=has_early_capture) or inert_early_control_flow(rule, priority)
+            or admitted_early_lookup(rule, family, allow_routed=has_early_capture)
+            or inert_early_control_flow(rule, priority)
         ):
             continue
         if priority <= TUNNEL_PRIORITY:
@@ -5031,6 +5432,26 @@ def kernel_wireguard_interfaces():
             or link["ifname"] in names
         ):
             raise WireGuardObservationError("WireGuard returned invalid interface data")
+        names.add(link["ifname"])
+    return names
+
+
+def amneziawg_interfaces():
+    try:
+        links = query_ip_json(["-d", "link", "show", "type", "amneziawg"])
+    except HelperError as failure:
+        raise WireGuardObservationError("AmneziaWG interfaces could not be inspected") from failure
+    if not isinstance(links, list):
+        raise WireGuardObservationError("AmneziaWG returned invalid interface data")
+    names = set()
+    for link in links:
+        if (
+            not isinstance(link, dict) or not isinstance(link.get("ifname"), str)
+            or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", link["ifname"]) is None
+            or not isinstance(link.get("linkinfo"), dict) or link["linkinfo"].get("info_kind") != "amneziawg"
+            or link["ifname"] in names
+        ):
+            raise WireGuardObservationError("AmneziaWG returned invalid interface data")
         names.add(link["ifname"])
     return names
 
@@ -5136,6 +5557,35 @@ def validate_bridge_probe_lookups(value, plan, early_capture=False):
     return result
 
 
+IP_ROUTE_TABLE_IDS = {"main": 254, "local": 255, "default": 253}
+
+
+def observed_route_table(table):
+    number = routing_number(table)
+    if number is not None:
+        return number
+    if isinstance(table, str) and table in IP_ROUTE_TABLE_IDS:
+        return IP_ROUTE_TABLE_IDS[table]
+    raise HelperError("The local route table could not be inspected")
+
+
+def tunnel_prefixes_cover_default(prefixes, family):
+    # Match DesktopVpnRoutes.coversDefault for one interface, table and address family.
+    if "default" in prefixes:
+        return True
+    networks = []
+    for prefix in prefixes:
+        if not re.fullmatch(r"[0-9a-fA-F:.]+/[0-9]{1,3}", prefix):
+            continue
+        try:
+            network = ipaddress.ip_network(prefix, strict=False)
+        except ValueError:
+            continue
+        if network.version == family:
+            networks.append(network)
+    return any(network.prefixlen == 0 for network in ipaddress.collapse_addresses(networks))
+
+
 def selected_full_tunnel_devices(uid, exclude_ozero=False):
     links = query_ip_json(["-d", "link", "show"])
     if not isinstance(links, list):
@@ -5149,16 +5599,19 @@ def selected_full_tunnel_devices(uid, exclude_ozero=False):
         and (not exclude_ozero or link["ifname"] not in {"ozero0", "ozero-fptn", "ozero-urnet", "ozero-sbox"})
         and "UP" in link.get("flags", [])
         and isinstance(link.get("linkinfo"), dict)
-        and link["linkinfo"].get("info_kind") in {"tun", "wireguard", "vti", "vti6", "xfrm", "ovpn"}
+        and link["linkinfo"].get("info_kind") in {"tun", "wireguard", "amneziawg", "vti", "vti6", "xfrm", "ovpn"}
     }
     if not tunnels:
         return set()
     candidates = set()
-    for family, destinations, halves in (
-        (4, ("1.1.1.1", "149.112.112.112"), {"0.0.0.0/1", "128.0.0.0/1"}),
-        (6, ("2606:4700:4700::1111", "2620:fe::fe"), {"::/1", "8000::/1"}),
+    for family, destinations in (
+        (4, ("1.1.1.1", "149.112.112.112")),
+        (6, ("2606:4700:4700::1111", "2620:fe::fe")),
     ):
-        routes = query_ip_json(["-" + str(family), "route", "show", "table", "all"])
+        # iproute2 renders custom table IDs as rt_tables names unless -N is
+        # used consistently across the route dump, policy rules and both probes.
+        options = ["-N", "-" + str(family)]
+        routes = query_ip_json([*options, "route", "show", "table", "all"])
         if not isinstance(routes, list):
             raise HelperError("The local route table could not be inspected")
         prefixes = {}
@@ -5168,19 +5621,17 @@ def selected_full_tunnel_devices(uid, exclude_ozero=False):
             device = route.get("dev")
             destination = route.get("dst")
             if device in tunnels and isinstance(destination, str):
-                key = (device, str(route.get("table", "main")))
+                key = (device, observed_route_table(route.get("table", "main")))
                 prefixes.setdefault(key, set()).add(destination)
-        eligible = {
-            device for (device, _), values in prefixes.items()
-            if values & {"default", "0.0.0.0/0", "::/0"} or halves <= values
-        }
-        if not eligible:
+        full_routes = {key for key, values in prefixes.items() if tunnel_prefixes_cover_default(values, family)}
+        if not full_routes:
             continue
+        eligible = {device for device, _ in full_routes}
         selected = set()
         missing_ipv6 = 0
         for destination in destinations:
             try:
-                lookup = query_ip_json(["-" + str(family), "route", "get", destination, "uid", str(uid)])
+                lookup = query_ip_json([*options, "route", "get", destination, "uid", str(uid)])
             except UnreachableIpv6Observation:
                 if family != 6:
                     raise
@@ -5190,7 +5641,12 @@ def selected_full_tunnel_devices(uid, exclude_ozero=False):
                 not isinstance(row, dict) or not isinstance(row.get("dev"), str) for row in lookup
             ):
                 raise HelperError("The local route table could not be inspected")
-            selected.update(row["dev"] for row in lookup)
+            for row in lookup:
+                device = row["dev"]
+                if (device in eligible and "table" in row
+                        and (device, observed_route_table(row["table"])) not in full_routes):
+                    raise AmbiguousTunnelObservationError("The active tunnel route is ambiguous")
+                selected.add(device)
         if missing_ipv6 != len(destinations):
             if missing_ipv6 or len(selected) != 1:
                 raise AmbiguousTunnelObservationError("The active tunnel route is ambiguous")
@@ -5199,19 +5655,15 @@ def selected_full_tunnel_devices(uid, exclude_ozero=False):
         # tunnel handles traffic. Always inspect marked ownership below.
         # sing-tun can redirect local traffic in nftables before its marked
         # policy lookup. An ordinary route get then still selects the uplink.
-        rules = query_ip_json(["-" + str(family), "rule", "show"])
+        rules = query_ip_json([*options, "rule", "show"])
         marked_tables = redirect_mark_tables(rules)
-        marked_devices = {
-            device for (device, table), values in prefixes.items()
-            if routing_number(table) in marked_tables
-            and (values & {"default", "0.0.0.0/0", "::/0"} or halves <= values)
-        }
-        if not marked_devices:
+        marked_routes = {(device, table) for device, table in full_routes if table in marked_tables}
+        if not marked_routes:
             continue
         marked_selected = set()
         for destination in destinations:
             lookup = query_ip_json([
-                "-" + str(family), "route", "get", destination, "mark", "0x2023", "uid", str(uid),
+                *options, "route", "get", destination, "mark", "0x2023", "uid", str(uid),
             ])
             if not isinstance(lookup, list) or not lookup or any(
                 not isinstance(row, dict) or not isinstance(row.get("dev"), str)
@@ -5219,12 +5671,10 @@ def selected_full_tunnel_devices(uid, exclude_ozero=False):
             ):
                 raise HelperError("The marked tunnel route could not be inspected")
             for row in lookup:
-                table = str(routing_number(row["table"]))
-                values = prefixes.get((row["dev"], table), set())
-                if not (values & {"default", "0.0.0.0/0", "::/0"} or halves <= values):
+                if (row["dev"], routing_number(row["table"])) not in marked_routes:
                     raise AmbiguousTunnelObservationError("The marked tunnel route is ambiguous")
                 marked_selected.add(row["dev"])
-        if len(marked_selected) != 1 or not marked_selected <= marked_devices:
+        if len(marked_selected) != 1:
             raise AmbiguousTunnelObservationError("The marked tunnel route is ambiguous")
         if not singbox_redirect_mark_present():
             raise HelperError("The marked tunnel redirect could not be verified")
@@ -5245,12 +5695,55 @@ def karing_preflight_route(uid):
     if len(candidates) != 1:
         return {}
     device = next(iter(candidates))
+    try:
+        link_index = socket.if_nametoindex(device)
+    except OSError:
+        return {}
+    if link_index <= 0:
+        return {}
     owners = list(tunnel_fd_owners(device))
     if (len(owners) != 1 or owners[0][1] not in {0, uid}
             or owners[0][2].lower() not in {"karing", "karingservice", "karingservices"}
             or not karing_executable_verified(owners[0])):
         return {}
-    return {"interface": device, "owner": "karing"}
+    try:
+        if socket.if_nametoindex(device) != link_index:
+            return {}
+    except OSError:
+        return {}
+    return {"interface": device, "interfaceIndex": link_index, "owner": "karing"}
+
+
+def karing_installation_receipt(uid):
+    """Bind the current TUN owner to an installation without disclosing its path."""
+    route = karing_preflight_route(uid)
+    if not route:
+        return {}
+    device = route["interface"]
+    owners = list(tunnel_fd_owners(device))
+    if (len(owners) != 1 or owners[0][1] not in {0, uid}
+            or owners[0][2].lower() not in {"karing", "karingservice", "karingservices"}
+            or not karing_executable_verified(owners[0])):
+        return {}
+    owner = owners[0]
+    try:
+        executable = os.path.join("/proc", str(owner[0]), "exe")
+        target = os.readlink(executable)
+        if not os.path.isabs(target) or os.path.realpath(executable) != target:
+            return {}
+        directory = os.path.dirname(target)
+        identity = os.stat(directory, follow_symlinks=False)
+        if not stat.S_ISDIR(identity.st_mode):
+            return {}
+        material = os.fsencode(directory) + b"\0" + str(identity.st_dev).encode() + b"\0" + str(identity.st_ino).encode()
+        fingerprint = hashlib.sha256(material).hexdigest()
+        if (list(tunnel_fd_owners(device)) != owners or not karing_executable_verified(owner)
+                or os.readlink(executable) != target or os.stat(directory, follow_symlinks=False) != identity
+                or karing_preflight_route(uid) != route):
+            return {}
+        return {**route, "installationFingerprint": fingerprint}
+    except OSError:
+        return {}
 
 
 def karing_executable_verified(owner, proc_root="/proc"):
@@ -5293,7 +5786,7 @@ def retained_bypass_destination(rule, family):
 def require_retained_route_table(family, table, operations, route_kind, interface_name, active=True,
                                  allow_missing_tunnel_routes=False):
     family_arg = "-" + str(family)
-    label = "policy" if table == ROUTE_TABLE else "TGWSS relay"
+    label = "policy" if table == ROUTE_TABLE else "WARP relay"
     routes = query_ip_json([family_arg, "route", "show", "table", str(table)], allow_missing=True)
     expected_routes = {op["value"] for op in operations if op["kind"] == route_kind and op["family"] == family}
     seen_routes = set()
@@ -5340,7 +5833,7 @@ def require_retained_route_table(family, table, operations, route_kind, interfac
 
 def retained_policy_rule_changed(family, rule, priority):
     table = rule.get("table", rule.get("lookup"))
-    table_id = {"main": 254, "local": 255, "default": 253}.get(table) if isinstance(table, str) else None
+    table_id = IP_ROUTE_TABLE_IDS.get(table) if isinstance(table, str) else None
     table_id = table_id if table_id is not None else parse_rule_integer(table)
     fields = sorted(key for key in rule if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,32}", key))
     return HelperError(
@@ -6741,6 +7234,7 @@ def start_routes(lease_id, uid, plan, cancel_event=None, startup_guard_id=None):
         auxiliary_rules, _ = prepare_classifier_auxiliary_cleanup(tunnel_state)
         capture_required = validate_route_network_state(
             plan["interfaceName"], allow_managed_vpn_handover=plan["consentHandover"], on_handoff=record_handoff,
+            expected_handover_identity=plan.get("handoverIdentity"),
             early_capture=allow_early_capture,
             **({"reject_foreign_lookups": True} if not allow_early_capture else {}),
             **({"owned_warp_relay": relay_state} if relay_state is not None else {}),
@@ -7232,7 +7726,7 @@ def nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6=False, interface_name="oze
         raise DnsRedirectError("The DNS redirect tunnel identity is invalid")
     foreign_tunnel = (
         'meta oifname != "' + interface_name + '" '
-        'meta oifkind { "tun", "wireguard", "vti", "vti6", "xfrm", "ovpn" } return'
+        'meta oifkind { "tun", "wireguard", "amneziawg", "vti", "vti6", "xfrm", "ovpn" } return'
     )
     ipv4 = []
     ipv6 = []
@@ -7248,6 +7742,8 @@ def nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6=False, interface_name="oze
         "    ip daddr 127.0.0.0/8 return",
         "    ip6 daddr ::1 return",
         "    " + foreign_tunnel,
+        # Only the built-in Direct resolver may use marked UDP outside the tunnel.
+        f"    meta mark {FWMARK} ip daddr 77.88.8.8 udp dport 53 return",
     ]
     if ipv4:
         lines.append("    ip daddr { " + ", ".join(ipv4) + " } return")
@@ -7261,6 +7757,7 @@ def nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6=False, interface_name="oze
         "    ip daddr 127.0.0.0/8 return",
         "    ip6 daddr ::1 return",
         "    " + foreign_tunnel,
+        f"    meta mark {FWMARK} ip daddr 77.88.8.8 udp dport 53 return",
         # Existing conntrack entries can bypass the NAT hook. Never allow their
         # DNS packets to escape over the physical link while this lease is active.
         '    meta l4proto { tcp, udp } th dport 53 meta oifname != "' + interface_name + '" drop',
@@ -7490,6 +7987,23 @@ def tunnel_link_matches(interface_name, link_index):
     return current_index == link_index
 
 
+def resolved_cleanup_link_matches(interface_name, link_index):
+    if tunnel_link_matches(interface_name, link_index):
+        return True
+    # A lookup error or a renamed link does not prove that resolved discarded
+    # its per-link settings. Keep the journal and any guard if the original
+    # index still exists or the complete link list cannot be inspected.
+    links = query_ip_json(["link", "show"])
+    if (not isinstance(links, list) or any(
+        not isinstance(link, dict) or type(link.get("ifindex")) is not int or link["ifindex"] <= 0
+        for link in links
+    )):
+        raise HelperError("The DNS link identity could not be inspected; cleanup must be retried")
+    if any(link["ifindex"] == link_index for link in links):
+        raise HelperError("The DNS link identity changed; cleanup must be retried")
+    return False
+
+
 def revert_warp_dns(interface_name, backend=None, link_index=None, owner=None, expected_fingerprint=None):
     if link_index is None:
         if backend == "nftables" and expected_fingerprint is not None:
@@ -7505,7 +8019,6 @@ def revert_warp_dns(interface_name, backend=None, link_index=None, owner=None, e
                 return
             raise DnsRedirectError("Legacy DNS redirect ownership cannot be established; cleanup must be retried")
         return
-    matches = tunnel_link_matches(interface_name, link_index)
     if backend == "nftables" and link_index is not None:
         # A tagged table can outlive its link. Verify its persisted snapshot
         # whenever present, rather than destroying a table with changed rules.
@@ -7513,7 +8026,7 @@ def revert_warp_dns(interface_name, backend=None, link_index=None, owner=None, e
             remove_nft_dns_redirect(owner)
         else:
             remove_nft_dns_redirect(owner, expected_fingerprint)
-    elif backend == "resolved" and matches:
+    elif backend == "resolved" and resolved_cleanup_link_matches(interface_name, link_index):
         run_resolvectl(["revert", str(link_index)])
 
 
@@ -7744,7 +8257,7 @@ def revert_guarded_resolved_dns(state, interface_name):
     # the owned guard can outlive it. An ambiguous new journal never deletes
     # a same-name table; an actually absent table is an idempotent cleanup.
     present = require_resolved_guard_snapshot(state, allow_absent=True)
-    if tunnel_link_matches(interface_name, state.get("linkIndex")):
+    if resolved_cleanup_link_matches(interface_name, state.get("linkIndex")):
         run_resolvectl(["revert", str(state["linkIndex"])])
     if present:
         remove_nft_dns_redirect(state["uuid"], state["dnsResolvedGuard"]["fingerprint"])
@@ -7793,7 +8306,7 @@ def remove_awg_socket(interface_name):
         raise HelperError("The AmneziaWG UAPI socket could not be removed") from None
 
 
-def cleanup_warp_state(state):
+def cleanup_warp_state(state, started_process=None):
     preserve_on_conflict = state.get("preserveOnConflict", state.get("phase") != "active")
     state["preserveOnConflict"] = preserve_on_conflict
     state["phase"] = "stopping"
@@ -7801,6 +8314,12 @@ def cleanup_warp_state(state):
     # Stop the tunnel while its policy routes still point at the TUN interface. Removing
     # those routes first would let live WireGuard traffic fall back to the physical route.
     terminate_owned_process(state)
+    if started_process is not None:
+        # A readable pidfd proves exit, but only the Popen owner can reap this exact child.
+        try:
+            started_process.wait(timeout=AWG_STOP_TIMEOUT_SECONDS)
+        except (OSError, subprocess.TimeoutExpired):
+            raise HelperError("The AmneziaWG child could not be reaped") from None
     rollback_warp_routes(state)
     if state["dnsApplied"]:
         fingerprint = state.get("dnsGuardFingerprint")
@@ -7918,14 +8437,14 @@ def configure_awg(interface_name, runtime_profile, process, cancel_event=None):
     raise HelperError("The AmneziaWG UAPI did not become ready" + (": awg setconf: " + last_error if last_error else ""))
 
 
-def has_warp_peer_handshake(interface_name):
+def has_warp_peer_handshake(interface_name, expected_peer=None, not_before=0, timeout=None):
     try:
         result = subprocess.run(
             [AWG_PATH, "show", interface_name, "latest-handshakes"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            timeout=AWG_QUERY_TIMEOUT_SECONDS,
+            timeout=AWG_QUERY_TIMEOUT_SECONDS if timeout is None else min(AWG_QUERY_TIMEOUT_SECONDS, timeout),
             check=False,
             close_fds=True,
             env=SAFE_ENVIRONMENT,
@@ -7939,37 +8458,55 @@ def has_warp_peer_handshake(interface_name):
         or len(result.stderr) > MAX_PROC_OUTPUT_BYTES
     ):
         return False
-    for line in result.stdout.decode("utf-8", "replace").splitlines():
+    lines = result.stdout.decode("utf-8", "replace").splitlines()
+    # A validated WARP profile has exactly one peer. A second peer means the
+    # runtime no longer matches the configuration whose handshake we need.
+    if expected_peer is not None and len(lines) != 1:
+        return False
+    for line in lines:
         fields = line.split()
-        if len(fields) != 2:
+        if len(fields) != 2 or not re.fullmatch(r"[0-9]{1,20}", fields[1]):
             continue
         try:
             peer_key = base64.b64decode(fields[0], validate=True)
             handshake_timestamp = int(fields[1])
         except (binascii.Error, ValueError):
             continue
-        if len(peer_key) == 32 and handshake_timestamp > 0:
+        if expected_peer is not None and (peer_key != expected_peer or handshake_timestamp > int(time.time())):
+            continue
+        if len(peer_key) == 32 and handshake_timestamp > 0 and handshake_timestamp >= not_before:
             return True
     return False
 
 
+def warp_startup_profile(profile):
+    # Pinned amneziawg-go 08fe3d33 sends an immediate keepalive on link UP
+    # (device/device.go). A conflicting VPN can appear before route validation
+    # even without handover consent. device/uapi.go sends on the zero-to-N update.
+    match = re.search(r"(?m)^PersistentKeepalive = ([1-9][0-9]{0,4})$", profile)
+    if match is None:
+        return profile, None
+    return profile[:match.start(1)] + "0" + profile[match.end(1):], int(match[1])
+
+
 def startup_handshake_peer(profile):
-    # validate_warp_request normalizes absent and explicit zero to this exact value.
-    # Don't change a configured persistent interval. An idle full tunnel also needs a handshake.
+    # Covers an idle peer and a configured interval deferred until route admission.
     if "PersistentKeepalive = 0" not in profile.splitlines():
         return None
-    for line in profile.splitlines():
-        if line.startswith("PublicKey = "):
-            peer = line.removeprefix("PublicKey = ")
-            if valid_wg_key(peer):
-                return peer
+    lines = profile.splitlines()
+    keys = [line.removeprefix("PublicKey = ") for line in lines if line.startswith("PublicKey = ")]
+    routes = [line.removeprefix("AllowedIPs = ") for line in lines if line.startswith("AllowedIPs = ")]
+    if len(keys) == 1 and valid_wg_key(keys[0]) and len(routes) == 1 and routes[0]:
+        return keys[0], routes[0]
     raise HelperError("The WARP handshake peer is invalid")
 
 
-def set_egress_handshake_interval(interface_name, peer, seconds):
-    # addconf updates this field on the existing peer without replacing it or resetting its handshake.
-    # Keep the public identifier off the process command line and never surface config/tool output.
-    fragment = "[Peer]\nPublicKey = " + peer + "\nPersistentKeepalive = " + str(seconds) + "\n"
+def set_egress_handshake_interval(interface_name, handshake_peer, seconds):
+    # amneziawg-tools ee0f0a9 (src/config.c) sets WGPEER_REPLACE_ALLOWEDIPS
+    # for every [Peer], even for addconf. Replay the validated peer prefixes
+    # on both updates. The host route plan can be empty for egress-only WARP.
+    peer, allowed_ips = handshake_peer
+    fragment = f"[Peer]\nPublicKey = {peer}\nAllowedIPs = {allowed_ips}\nPersistentKeepalive = {seconds}\n"
     try:
         result = subprocess.run(
             [AWG_PATH, "addconf", interface_name, "/dev/stdin"],
@@ -7982,16 +8519,81 @@ def set_egress_handshake_interval(interface_name, peer, seconds):
         raise HelperError("Could not configure the WARP startup keepalive")
 
 
-def verify_warp_handshake(interface_name, process, cancel_event=None):
-    deadline = time.monotonic() + AWG_HANDSHAKE_TIMEOUT_SECONDS
+def set_warp_handshake_endpoint(interface_name, handshake_peer, endpoint, timeout):
+    # addconf replaces AllowedIPs for this peer, so replay only the validated prefixes.
+    peer, allowed_ips = handshake_peer
+    fragment = (f"[Peer]\nPublicKey = {peer}\nAllowedIPs = {allowed_ips}\n"
+                f"Endpoint = {endpoint}\nPersistentKeepalive = 1\n")
+    try:
+        result = subprocess.run(
+            [AWG_PATH, "addconf", interface_name, "/dev/stdin"],
+            input=fragment.encode("ascii"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=min(IP_TIMEOUT_SECONDS, timeout), check=False, close_fds=True, env=SAFE_ENVIRONMENT, shell=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise HelperError("Could not change the WARP startup endpoint") from None
+    if result.returncode:
+        raise HelperError("Could not change the WARP startup endpoint")
+
+
+def verify_warp_handshake(interface_name, process, cancel_event=None, profile=None, not_before=0,
+                          endpoints=(), handshake_peer=None, before_switch=None):
+    expected_peer = None
+    if profile is not None:
+        keys = [line.removeprefix("PublicKey = ") for line in profile.splitlines() if line.startswith("PublicKey = ")]
+        if len(keys) != 1 or not valid_wg_key(keys[0]):
+            raise HelperError("The WARP handshake peer is invalid")
+        expected_peer = base64.b64decode(keys[0], validate=True)
+    started = time.monotonic()
+    deadline = started + AWG_HANDSHAKE_TIMEOUT_SECONDS
+    candidates = iter(endpoints[1:])
+    next_endpoint = next(candidates, None)
+    next_change = started + 10
     while time.monotonic() < deadline:
         if STOP_REQUESTED or (cancel_event is not None and cancel_event.is_set()):
             raise HelperError("WARP handshake verification was interrupted")
         if process.poll() is not None:
             raise HelperError("The AmneziaWG process exited before peer handshake")
-        if has_warp_peer_handshake(interface_name):
+        if endpoints:
+            query_budget = deadline - time.monotonic()
+            if query_budget <= 0:
+                break
+            confirmed = has_warp_peer_handshake(interface_name, expected_peer, not_before, query_budget)
+        else:
+            confirmed = has_warp_peer_handshake(interface_name, expected_peer, not_before)
+        if STOP_REQUESTED or (cancel_event is not None and cancel_event.is_set()):
+            raise HelperError("WARP handshake verification was interrupted")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        if confirmed:
+            if process.poll() is not None:
+                raise HelperError("The AmneziaWG process exited before peer handshake")
             return
-        time.sleep(0.5)
+        if next_endpoint is not None and time.monotonic() >= next_change:
+            if handshake_peer is None:
+                raise HelperError("The WARP handshake peer is invalid")
+            if before_switch is not None:
+                before_switch()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            if process.poll() is not None:
+                raise HelperError("The AmneziaWG process exited before peer handshake")
+            set_warp_handshake_endpoint(interface_name, handshake_peer, next_endpoint, remaining)
+            if process.poll() is not None:
+                raise HelperError("The AmneziaWG process exited before peer handshake")
+            if before_switch is not None:
+                before_switch()
+            next_endpoint = next(candidates, None)
+            next_change = time.monotonic() + 10
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        if cancel_event is None:
+            time.sleep(min(0.5, remaining))
+        else:
+            cancel_event.wait(min(0.5, remaining))
     raise HelperError("The WARP peer did not complete a handshake")
 
 
@@ -7999,6 +8601,10 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
     def check_cancelled():
         if STOP_REQUESTED or (cancel_event is not None and cancel_event.is_set()):
             raise HelperError("WARP startup was cancelled")
+
+    def require_original_link():
+        if not tunnel_link_matches(interface_name, state["linkIndex"]):
+            raise HelperError("The tunnel link identity changed")
 
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A WARP lease with this ID already exists")
@@ -8060,7 +8666,9 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
         if not wait_for_warp_process_privileges(process, start_ticks, uid, gid, cancel_event):
             raise HelperError("AmneziaWG startup could not be verified")
 
-        configure_awg(interface_name, request["profile"], process, cancel_event)
+        initial_profile, deferred_keepalive = warp_startup_profile(request["profile"])
+        configured_at = int(time.time())
+        configure_awg(interface_name, initial_profile, process, cancel_event)
         run_ip(["link", "set", "dev", interface_name, "mtu", str(plan["mtu"])])
         for address in plan["addresses"]:
             run_ip(["address", "add", address, "dev", interface_name])
@@ -8078,6 +8686,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
             interface_name,
             allow_managed_vpn_handover=request.get("consentHandover", False),
             on_handoff=record_handoff,
+            expected_handover_identity=request.get("handoverIdentity"),
             early_capture=True,
         )
 
@@ -8090,8 +8699,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
 
         if not plan["egressOnly"]:
             state["dnsBackend"] = warp_dns_backend()
-            if not tunnel_link_matches(interface_name, state.get("linkIndex")):
-                raise HelperError("The tunnel link identity changed")
+            require_original_link()
             state["dnsApplied"] = True
             write_state(state)
             try:
@@ -8107,14 +8715,36 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
                 # before any further startup work, and refuse later foreign edits.
                 state["dnsGuardFingerprint"] = fingerprint
                 write_state(state)
-        # Neither a bridge before policy creation nor an idle full tunnel can be assumed
-        # to send user traffic. Temporarily trigger the exact configured peer handshake.
-        handshake_peer = startup_handshake_peer(request["profile"])
+        # Enable the configured interval only after route admission. Idle peers
+        # need a temporary trigger even when no user traffic is available.
+        check_cancelled()
+        handshake_peer = startup_handshake_peer(initial_profile)
         if handshake_peer is not None:
-            set_egress_handshake_interval(interface_name, handshake_peer, 25)
-        verify_warp_handshake(interface_name, process, cancel_event)
-        if handshake_peer is not None:
-            set_egress_handshake_interval(interface_name, handshake_peer, 0)
+            require_original_link()
+            if deferred_keepalive is not None:
+                configured_at = int(time.time())
+            set_egress_handshake_interval(interface_name, handshake_peer, deferred_keepalive or 25)
+        endpoints = request.get("peerEndpoints", [])
+        if endpoints:
+            def require_original_endpoint_owner():
+                check_cancelled()
+                require_original_link()
+                if process.poll() is not None or proc_start_ticks(process.pid) != start_ticks:
+                    raise HelperError("The AmneziaWG process identity changed")
+            verify_warp_handshake(interface_name, process, cancel_event, request["profile"], configured_at,
+                                  endpoints, handshake_peer, require_original_endpoint_owner)
+        else:
+            verify_warp_handshake(interface_name, process, cancel_event, request["profile"], configured_at)
+        if handshake_peer is not None and (deferred_keepalive is None or endpoints):
+            require_original_link()
+            set_egress_handshake_interval(interface_name, handshake_peer, deferred_keepalive or 0)
+        check_cancelled()
+        # A handshake proves peer contact, not that the original TUN survived
+        # the wait and keepalive reset with its configured MTU and addresses.
+        ensure_tun_interface(interface_name, plan)
+        require_original_link()
+        if process.poll() is not None:
+            raise HelperError("The AmneziaWG process exited after peer handshake")
         check_cancelled()
         state["phase"] = "active"
         write_state(state)
@@ -8126,8 +8756,11 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
             os.close(tun_descriptor)
         try:
             prepare_start_handoff_rollback(state, cancel_event)
-            cleanup_warp_state(state)
+            cleanup_warp_state(state, process)
         except HelperError as cleanup_failure:
+            if process is not None:
+                with FAILED_START_CLEANUPS_LOCK:
+                    FAILED_START_CLEANUPS[lease_id] = (uid, "warp", process, state["startTicks"])
             raise WarpStartupCleanupError(startup_failure, cleanup_failure) from None
         raise
 
@@ -8981,8 +9614,11 @@ def stop_lease(lease_id, uid, started_process=None, started_mode=None, start_tic
             if dependent is not None and dependent["mode"] == "singbox-tun" and lease_id in policy_parent_ids(dependent):
                 raise HelperError("The policy TUN must be stopped before its WARP target")
             if dependent is not None and dependent["mode"] == "tgwss-warp-egress" and dependent.get("parentUuid") == lease_id:
-                raise HelperError("Telegram WSS must stop before its WARP target")
-        cleanup_warp_state(state)
+                raise HelperError("The WARP relay must stop before its WARP target")
+        if started_process is None:
+            cleanup_warp_state(state)
+        else:
+            cleanup_warp_state(state, started_process)
         return
     if state["mode"] == "tgwss-warp-egress":
         state["phase"] = "stopping"
@@ -9339,10 +9975,9 @@ def read_socks_exact(connection, size):
 
 
 class WarpRelayScope:
-    def __init__(self, interface_name, link_index, full_fallback=False, ipv6_enabled=False):
+    def __init__(self, interface_name, link_index, ipv6_enabled=False):
         self.interface_name = validate_interface_name(interface_name)
         self.link_index = link_index
-        self.full_fallback = full_fallback
         self.ipv6_enabled = ipv6_enabled
         if type(link_index) is not int or link_index <= 0:
             raise HelperError("WARP relay requires a pinned leased interface")
@@ -9355,14 +9990,14 @@ class WarpRelayScope:
             raise HelperError("The WARP egress interface identity changed")
         connection.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_BINDTODEVICE", 25),
                               self.interface_name.encode("ascii") + b"\x00")
-        connection.setsockopt(socket.SOL_SOCKET, SO_MARK, TGWSS_FWMARK)
+        connection.setsockopt(socket.SOL_SOCKET, SO_MARK, WARP_RELAY_FWMARK)
         if not tunnel_link_matches(self.interface_name, self.link_index):
             raise HelperError("The WARP egress interface identity changed")
 
     def verify_destination_route(self, host):
         address = ipaddress.ip_address(host)
         routes = query_ip_json(
-            ["-" + str(address.version), "route", "get", str(address), "mark", str(TGWSS_FWMARK),
+            ["-" + str(address.version), "route", "get", str(address), "mark", str(WARP_RELAY_FWMARK),
              "oif", self.interface_name],
         )
         if (
@@ -9382,54 +10017,37 @@ class WarpRelayScope:
         )
 
 
-def tgwss_destination_allowed(host, port, socket_mark=None, scope=None):
-    if scope is not None and scope.full_fallback:
-        return socket_mark == TGWSS_FWMARK and scope.allows(host, port)
-    return (port in TGWSS_SOCKS_PORTS and host in TGWSS_SOCKS_IPS) or (
-        socket_mark == TGWSS_FWMARK and host == TGWSS_WARP_DOH_IP and port == 443
-    )
+def warp_relay_destination_allowed(host, port, socket_mark, scope):
+    return scope is not None and socket_mark == WARP_RELAY_FWMARK and scope.allows(host, port)
 
 
-def read_tgwss_socks_request(connection):
+def read_warp_socks_request(connection):
     version, command, reserved, address_type = read_socks_exact(connection, 4)
     if version != 5 or reserved != 0:
-        raise HelperError("TGWSS SOCKS request is invalid")
+        raise HelperError("WARP relay SOCKS request is invalid")
     if address_type == 1:
         host = socket.inet_ntop(socket.AF_INET, read_socks_exact(connection, 4))
     elif address_type == 4:
         host = socket.inet_ntop(socket.AF_INET6, read_socks_exact(connection, 16))
     else:
-        raise HelperError("TGWSS SOCKS requires a Telegram IP address")
+        raise HelperError("WARP relay SOCKS requires a numeric IP address")
     port = struct.unpack("!H", read_socks_exact(connection, 2))[0]
     return command, host, port
 
 
-def tgwss_socks_destination(connection, socket_mark=None, scope=None):
-    command, host, port = read_tgwss_socks_request(connection)
-    if command != 1:
-        raise HelperError("TGWSS underlay supports SOCKS CONNECT only")
-    if not tgwss_destination_allowed(host, port, socket_mark, scope):
-        raise HelperError("TGWSS SOCKS destination is not allowed")
-    return host, port
-
-
-def open_tgwss_underlay_socket(host, port, socket_mark, scope=None):
-    if not tgwss_destination_allowed(host, port, socket_mark, scope):
-        raise HelperError("TGWSS underlay destination is not allowed")
-    if scope is not None and scope.full_fallback:
-        scope.verify_destination_route(host)
+def open_warp_relay_socket(host, port, socket_mark, scope):
+    if not warp_relay_destination_allowed(host, port, socket_mark, scope):
+        raise HelperError("WARP relay destination is not allowed")
+    scope.verify_destination_route(host)
     candidates = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, flags=socket.AI_NUMERICHOST)
     last_error = None
     for family, socktype, protocol, _, address in candidates:
         ip = ipaddress.ip_address(address[0])
-        if not ip.is_global or str(ip) != host or not tgwss_destination_allowed(str(ip), port, socket_mark, scope):
+        if not ip.is_global or str(ip) != host or not warp_relay_destination_allowed(str(ip), port, socket_mark, scope):
             continue
         upstream = socket.socket(family, socktype, protocol)
         try:
-            if scope is not None:
-                scope.bind(upstream)
-            else:
-                upstream.setsockopt(socket.SOL_SOCKET, SO_MARK, socket_mark)
+            scope.bind(upstream)
             upstream.settimeout(10)
             upstream.connect(address)
             upstream.settimeout(None)
@@ -9442,10 +10060,13 @@ def open_tgwss_underlay_socket(host, port, socket_mark, scope=None):
             raise
     if last_error is not None:
         raise last_error
-    raise OSError("TGWSS destination has no globally routable address")
+    raise OSError("WARP relay destination has no globally routable address")
 
 
-def relay_tgwss_socks_connection(client, token, socket_mark, closing, connections, scope=None):
+def relay_warp_socks_connection(client, token, socket_mark, closing, connections, scope):
+    if scope is None or socket_mark != WARP_RELAY_FWMARK:
+        client.close()
+        raise HelperError("WARP relay requires an owned scoped interface")
     client.settimeout(5)
     upstream = None
     connected = False
@@ -9462,37 +10083,28 @@ def relay_tgwss_socks_connection(client, token, socket_mark, closing, connection
         password = bytearray(read_socks_exact(client, password_length))
         try:
             valid_token = secrets.compare_digest(password, token)
-            if scope is not None and scope.full_fallback:
-                # The private JVM DNS client uses the printable representation of
-                # this same random credential; the legacy raw form remains valid.
-                valid_token = valid_token or secrets.compare_digest(
-                    password, base64.urlsafe_b64encode(token).rstrip(b"="),
-                )
-            authenticated = auth_version == 1 and username == b"ozero-tgwss" and valid_token
+            # The JVM DNS client uses the printable form of the same random token.
+            valid_token = valid_token or secrets.compare_digest(
+                password, base64.urlsafe_b64encode(token).rstrip(b"="),
+            )
+            authenticated = auth_version == 1 and username == b"ozero-relay" and valid_token
         finally:
             password[:] = b"\x00" * len(password)
         client.sendall(b"\x01\x00" if authenticated else b"\x01\x01")
         if not authenticated or closing.is_set():
             return
-        if scope is not None and scope.full_fallback:
-            command, host, port = read_tgwss_socks_request(client)
-            if command == 3:
-                if host not in {"0.0.0.0", "127.0.0.1"} or port == 0:
-                    raise HelperError("WARP UDP association requires an explicit IPv4 loopback source port")
-                connected = True  # the UDP association owns its own SOCKS response
-                relay_warp_udp_association(client, port, scope, closing, connections)
-                return
-            if command != 1:
-                client.sendall(b"\x05\x07\x00\x01\x00\x00\x00\x00\x00\x00")
-                connected = True
-                return
-            upstream = open_tgwss_underlay_socket(host, port, socket_mark, scope)
-        elif scope is None:
-            host, port = tgwss_socks_destination(client, socket_mark)
-            upstream = open_tgwss_underlay_socket(host, port, socket_mark)
-        else:
-            host, port = tgwss_socks_destination(client, socket_mark, scope)
-            upstream = open_tgwss_underlay_socket(host, port, socket_mark, scope)
+        command, host, port = read_warp_socks_request(client)
+        if command == 3:
+            if host not in {"0.0.0.0", "127.0.0.1"} or port == 0:
+                raise HelperError("WARP UDP association requires an explicit IPv4 loopback source port")
+            connected = True
+            relay_warp_udp_association(client, port, scope, closing, connections)
+            return
+        if command != 1:
+            client.sendall(b"\x05\x07\x00\x01\x00\x00\x00\x00\x00\x00")
+            connected = True
+            return
+        upstream = open_warp_relay_socket(host, port, socket_mark, scope)
         with upstream_lock:
             connections.add(upstream)
         if closing.is_set():
@@ -9509,11 +10121,11 @@ def relay_tgwss_socks_connection(client, token, socket_mark, closing, connection
         client.settimeout(None)
         with upstream_lock:
             connections.add(client)
-        relay_tgwss_socks_stream(client, upstream, closing)
+        relay_warp_socks_stream(client, upstream, closing)
     except (HelperError, OSError, UnicodeDecodeError, ValueError) as failure:
         if not connected:
             with contextlib.suppress(OSError):
-                reply_code = tgwss_socks_reply_code(failure)
+                reply_code = warp_socks_reply_code(failure)
                 client.sendall(bytes((5, reply_code, 0, 1, 0, 0, 0, 0, 0, 0)))
     finally:
         with upstream_lock:
@@ -9638,7 +10250,7 @@ def relay_warp_udp_association(client, requested_port, scope, closing, connectio
     except (HelperError, OSError, ValueError) as failure:
         if not replied:
             with contextlib.suppress(OSError):
-                client.sendall(bytes((5, tgwss_socks_reply_code(failure), 0, 1, 0, 0, 0, 0, 0, 0)))
+                client.sendall(bytes((5, warp_socks_reply_code(failure), 0, 1, 0, 0, 0, 0, 0, 0)))
     finally:
         for connection in [local, *remotes.values()]:
             if connection is not None:
@@ -9648,7 +10260,7 @@ def relay_warp_udp_association(client, requested_port, scope, closing, connectio
                     connection.close()
 
 
-def tgwss_socks_reply_code(failure):
+def warp_socks_reply_code(failure):
     if isinstance(failure, HelperError):
         return 2
     if isinstance(failure, TimeoutError):
@@ -9663,7 +10275,7 @@ def tgwss_socks_reply_code(failure):
     return 1
 
 
-def relay_tgwss_socks_stream(client, upstream, closing):
+def relay_warp_socks_stream(client, upstream, closing):
     open_readers = [client, upstream]
     while open_readers and not closing.is_set():
         readable, _, exceptional = select.select(open_readers, [], open_readers, 0.2)
@@ -9683,69 +10295,7 @@ def relay_tgwss_socks_stream(client, upstream, closing):
 upstream_lock = threading.Lock()
 
 
-def supervise_tgwss_underlay(socket_mark, control_fd=None):
-    global STOP_REQUESTED
-    token = bytearray(secrets.token_bytes(32))
-    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
-    listener.bind(("127.0.0.1", 0))
-    listener.listen(32)
-    listener.settimeout(0.2)
-    closing = threading.Event()
-    connections = set()
-    workers = set()
-    try:
-        sys.stdout.write("READY " + str(listener.getsockname()[1]) + " " + base64.urlsafe_b64encode(token).decode("ascii").rstrip("=") + "\n")
-        sys.stdout.flush()
-    except OSError:
-        listener.close()
-        token[:] = b"\x00" * len(token)
-        return 1
-    input_fd = sys.stdin.fileno() if control_fd is None else control_fd
-    try:
-        while not STOP_REQUESTED and not closing.is_set():
-            readable, _, _ = select.select([input_fd], [], [], 0.1)
-            if readable:
-                data = os.read(input_fd, MAX_PLAN_BYTES + 1)
-                if data:
-                    raise HelperError("TGWSS underlay control input contains unexpected data")
-                break
-            try:
-                client, _ = listener.accept()
-            except socket.timeout:
-                continue
-            with upstream_lock:
-                if len(workers) >= 32:
-                    client.close()
-                    continue
-                connections.add(client)
-            def serve_client(connection):
-                try:
-                    relay_tgwss_socks_connection(connection, token, socket_mark, closing, connections)
-                finally:
-                    with upstream_lock:
-                        workers.discard(threading.current_thread())
-            worker = threading.Thread(target=serve_client, args=(client,), daemon=True)
-            with upstream_lock:
-                if closing.is_set():
-                    connections.discard(client)
-                    client.close()
-                    continue
-                workers.add(worker)
-                try:
-                    worker.start()
-                except Exception:
-                    workers.discard(worker)
-                    connections.discard(client)
-                    client.close()
-                    raise
-        return 0
-    finally:
-        close_tgwss_underlay_resources(listener, closing, connections, workers)
-        token[:] = b"\x00" * len(token)
-
-
-def close_tgwss_underlay_resources(listener, closing, connections, workers):
+def close_warp_relay_resources(listener, closing, connections, workers):
     closing.set()
     with contextlib.suppress(OSError):
         listener.close()
@@ -9761,8 +10311,10 @@ def close_tgwss_underlay_resources(listener, closing, connections, workers):
         worker.join(timeout=1)
 
 
-class TgwssRelaySession:
-    def __init__(self, socket_mark, scope=None):
+class WarpRelaySession:
+    def __init__(self, socket_mark, scope):
+        if socket_mark != WARP_RELAY_FWMARK or scope is None:
+            raise HelperError("WARP relay requires an owned scoped interface")
         self.socket_mark = socket_mark
         self.scope = scope
         self.token_bytes = bytearray(secrets.token_bytes(32))
@@ -9790,7 +10342,7 @@ class TgwssRelaySession:
         self._thread = threading.Thread(
             target=self._serve,
             args=(on_exit, stop_requested),
-            name="ozero-tgwss-underlay-session",
+            name="ozero-warp-relay-session",
             daemon=True,
         )
         self._thread.start()
@@ -9815,13 +10367,13 @@ class TgwssRelaySession:
 
                 def serve_client(connection):
                     try:
-                        relay_tgwss_socks_connection(
+                        relay_warp_socks_connection(
                             connection,
                             self.token_bytes,
                             self.socket_mark,
                             self.closing,
                             self.connections,
-                            *([self.scope] if self.scope is not None else []),
+                            self.scope,
                         )
                     except Exception:
                         pass
@@ -9856,7 +10408,7 @@ class TgwssRelaySession:
             if self.closing.is_set():
                 return
             self.closing.set()
-            close_tgwss_underlay_resources(self.listener, self.closing, self.connections, self.workers)
+            close_warp_relay_resources(self.listener, self.closing, self.connections, self.workers)
             self.token_bytes[:] = b"\x00" * len(self.token_bytes)
             self.token = ""
             thread = self._thread
@@ -10079,23 +10631,6 @@ def validate_singbox_dns_rules(rules, fakeip_tag, direct_dns_tag, rule_set_tags)
                 validate_singbox_match_values(field, rule[field])
 
 
-def materialize_policy_direct_dns(config):
-    """Do not let the nft redirect reflect our own fallback direct DNS back into the tunnel.
-
-    Only the exact built-in public resolver is upgraded to its same-provider, authenticated
-    HTTPS endpoint. This upgrade does not exempt any traffic from packet filtering.
-    The trusted Direct mark is added separately, never to protected engine DNS.
-    """
-    servers = config.get("dns", {}).get("servers", [])
-    legacy = {"type": "udp", "tag": "ozero-direct-dns", "server": "77.88.8.8", "server_port": 53}
-    if legacy not in servers or warp_dns_backend() != "nftables":
-        return
-    servers[servers.index(legacy)] = {
-        "type": "https", "tag": legacy["tag"], "server": legacy["server"], "server_port": 443,
-        "path": "/dns-query", "tls": {"enabled": True, "server_name": "common.dot.dns.yandex.net"},
-    }
-
-
 def materialize_policy_direct_mark(config):
     """Mark only validated direct traffic; never mark a protected engine or Bridge.
 
@@ -10120,7 +10655,6 @@ def materialize_singbox_rule_sets(config_json, uid, fingerprints=None):
     stay on their root-owned path.
     """
     config = json.loads(config_json)
-    materialize_policy_direct_dns(config)
     materialize_policy_direct_mark(config)
     if fingerprints is not None:
         # Include the effective DNS configuration, without generated memfd numbers.
@@ -11205,9 +11739,16 @@ class SessionBroker:
             if set(value) != {"requestId", "operation", "leaseId", "payload"}:
                 raise HelperError("Request schema is invalid")
             operation = value["operation"]
-            if operation not in {"start", "stop", "karing-preflight", "restart-singbox", "quiesce-singbox"}:
+            if operation not in {"start", "stop", "karing-preflight", "karing-identity", "restart-singbox", "quiesce-singbox",
+                                 "inspect-policy-dns"}:
                 raise HelperError("Request operation is unsupported")
             lease_id = validate_uuid(value["leaseId"])
+            if operation == "inspect-policy-dns":
+                if value["payload"] is not None:
+                    raise HelperError("System DNS proof is unavailable")
+                self._track_worker(lambda: self._policy_dns_worker(request_id, lease_id),
+                                   "ozero-helper-policy-dns-proof")
+                return True
             if operation == "karing-preflight":
                 if value["payload"] is not None:
                     raise HelperError("Preflight payload is invalid")
@@ -11215,6 +11756,11 @@ class SessionBroker:
                     lambda: self._karing_preflight_worker(request_id),
                     "ozero-helper-karing-preflight",
                 )
+                return True
+            if operation == "karing-identity":
+                if value["payload"] is not None:
+                    raise HelperError("Preflight payload is invalid")
+                self._track_worker(lambda: self._karing_identity_worker(request_id), "ozero-helper-karing-identity")
                 return True
             if operation == "stop":
                 yield_to_other_vpn = validate_stop_request(value["payload"])
@@ -11245,12 +11791,77 @@ class SessionBroker:
             self._respond_failure(request_id, self._safe_failure_message(failure), failure)
             return True
 
+    def _policy_dns_worker(self, request_id, lease_id):
+        try:
+            with lease_lock():
+                device = find_active_singbox_tun_lease(self.uid, POLICY_TUN_INTERFACE)
+                if device["uuid"] != lease_id:
+                    raise HelperError("System DNS proof is unavailable")
+                route = find_policy_route_guard(device, self.uid)
+                classifier = device.get("classifierUuid")
+                parents, parent_interfaces, parent_fingerprint = static_dns_parent_identity(device, self.uid)
+                ids = (lease_id, route["uuid"], classifier, *parents)
+                if not classifier or route.get("dnsBackend") != "nftables":
+                    raise HelperError("System DNS proof is unavailable")
+                with self._lock:
+                    owned = [self._leases.get(item) for item in ids]
+                    if (self._closing or any(item is None or item.stop_requested for item in owned)
+                            or any(item in self._stopping or item in self._quiescing for item in ids)):
+                        raise HelperError("System DNS proof is unavailable")
+                ensure_singbox_tun_interface(device, route["plan"])
+                if classifier_missing_addresses(device):
+                    raise HelperError("System DNS proof is unavailable")
+                require_retained_dns_guard(route)
+                fingerprints = []
+                handle = nft_dns_redirect_handle(route["uuid"], fingerprints)
+                if handle is None or fingerprints != [route.get("dnsGuardFingerprint")]:
+                    raise HelperError("System DNS proof is unavailable")
+                servers, config, module = static_dns_proof_configuration()
+                require_static_dns_packet_path(route, self.uid, servers, parent_interfaces)
+                if static_dns_parent_identity(device, self.uid) != (parents, parent_interfaces, parent_fingerprint):
+                    raise HelperError("System DNS proof is unavailable")
+                if len(route["plan"]["dnsServers"]) != 1:
+                    raise HelperError("System DNS proof is unavailable")
+                pid = owned[2].result.get("pid")
+                ticks = proc_start_ticks(pid) if type(pid) is int else None
+                if ticks is None or not verify_tunnel_process_privileges(pid, ticks, self.uid, self.gid,
+                                                                        SINGBOX_PATH, "sing-box"):
+                    raise HelperError("System DNS proof is unavailable")
+                index = tunnel_link_index(POLICY_TUN_INTERFACE)
+                if index != route.get("linkIndex"):
+                    raise HelperError("System DNS proof is unavailable")
+                with self._lock:
+                    if (self._closing or any(self._leases.get(item) is not lease for item, lease in zip(ids, owned))
+                            or any(lease.stop_requested for lease in owned)
+                            or any(item in self._stopping or item in self._quiescing for item in ids)):
+                        raise HelperError("System DNS proof is unavailable")
+                result = {"leaseId": lease_id, "routeId": route["uuid"], "classifierId": classifier,
+                          "ifIndex": index, "pid": pid, "startTicks": ticks,
+                          "resolver": route["plan"]["dnsServers"][0], "guardFingerprint": fingerprints[0],
+                          "guardHandle": handle, "configFingerprint": config, "nssFingerprint": module,
+                          "parentFingerprint": parent_fingerprint}
+            self._respond_success(request_id, result)
+        except Exception:
+            # Never include resolver addresses, host configuration or nft output in diagnostics.
+            self._respond_success(request_id, {"status": "unavailable"})
+        finally:
+            self._worker_finished(threading.current_thread())
+
     def _karing_preflight_worker(self, request_id):
         try:
             self._respond_success(request_id, karing_preflight_route(self.uid))
         except Exception as failure:
             self._emit_diagnostic("request", failure, request_id)
             self._respond_failure(request_id, self._safe_failure_message(failure), failure)
+        finally:
+            self._worker_finished(threading.current_thread())
+
+    def _karing_identity_worker(self, request_id):
+        try:
+            self._respond_success(request_id, karing_installation_receipt(self.uid))
+        except Exception:
+            # Do not disclose executable paths or process details in diagnostics.
+            self._respond_success(request_id, {})
         finally:
             self._worker_finished(threading.current_thread())
 
@@ -11926,11 +12537,8 @@ def validate_session_start_payload(value, uid):
         return validate_singbox_tun_request(value)
     if mode == "singbox-run":
         return validate_singbox_run_request(value)
-    if mode in {"tgwss-underlay", "tgwss-warp-egress"}:
-        request = validate_tgwss_underlay_request(value, uid)
-        if request["mode"] != mode:
-            raise HelperError("TGWSS helper operation does not match the requested route mode")
-        return request
+    if mode == "warp-full-egress":
+        return validate_warp_relay_request(value, uid)
     raise HelperError("Request mode is unsupported")
 
 
@@ -12554,6 +13162,140 @@ def require_retained_classifier_guard(policy_tun_state, uid, bridge_interface=No
         require_retained_dns_guard(route_state)
 
 
+def static_dns_proof_configuration():
+    """Admit only a completely understood, non-loopback IPv4 NSS/DNS setup."""
+    files = [read_resolver_config(path) for path in (RESOLV_CONF, "/etc/nsswitch.conf", "/etc/hosts")]
+    hosts_lines = [line.partition("#")[0].split() for line in files[1]]
+    hosts_lines = [line for line in hosts_lines if line and line[0] == "hosts:"]
+    # nss-mdns minimal returns UNAVAIL for non-.local names and does not read
+    # mdns.allow. Accept only the exact documented chain, never its fallback module.
+    supported_hosts = (["hosts:", "files", "dns"],
+                       ["hosts:", "files", "mdns4_minimal", "[NOTFOUND=return]", "dns"])
+    if len(hosts_lines) != 1 or hosts_lines[0] not in supported_hosts:
+        raise HelperError("System DNS proof is unavailable")
+    module_fingerprint = "none"
+    if hosts_lines[0] == supported_hosts[1]:
+        module = "/usr/lib/x86_64-linux-gnu/libnss_mdns4_minimal.so.2"
+        resolved = os.path.realpath(module)
+        if not resolved.startswith("/usr/lib/x86_64-linux-gnu/"):
+            raise HelperError("System DNS proof is unavailable")
+        for directory in ("/", "/usr", "/usr/lib", "/usr/lib/x86_64-linux-gnu"):
+            validate_root_directory(directory)
+        validate_installed_file(resolved)
+        module_fingerprint = file_sha256(resolved)
+    if any(os.path.lexists(path) for path in ("/run/nscd/socket", "/var/run/nscd/socket")):
+        raise HelperError("System DNS proof is unavailable")
+    probe_hosts = {"ipapi.co", "ifconfig.co", "www.cloudflare.com", "api.ipify.org"}
+    for line in files[2]:
+        fields = line.partition("#")[0].split()
+        if any(name.lower().rstrip(".") in probe_hosts for name in fields[1:]):
+            raise HelperError("System DNS proof is unavailable")
+    servers = []
+    seen_ndots = False
+    for line in files[0]:
+        fields = line.partition("#")[0].partition(";")[0].split()
+        if not fields:
+            continue
+        if fields[0] in ("search", "domain"):
+            raise HelperError("System DNS proof is unavailable")
+        if fields[0] == "options":
+            for option in fields[1:]:
+                if option.startswith("ndots:"):
+                    if seen_ndots or option not in ("ndots:0", "ndots:1"):
+                        raise HelperError("System DNS proof is unavailable")
+                    seen_ndots = True
+            continue
+        if fields[0] != "nameserver":
+            raise HelperError("System DNS proof is unavailable")
+        if len(fields) != 2:
+            raise HelperError("System DNS proof is unavailable")
+        try:
+            address = ipaddress.ip_address(fields[1])
+        except ValueError:
+            raise HelperError("System DNS proof is unavailable") from None
+        if (address.version != 4 or address.is_loopback or address.is_link_local or address.is_unspecified
+                or address.is_multicast or address.is_reserved):
+            raise HelperError("System DNS proof is unavailable")
+        servers.append(str(address))
+    if not servers or len(servers) > 3 or len(set(servers)) != len(servers):
+        raise HelperError("System DNS proof is unavailable")
+    return servers, hashlib.sha256(serialize_json(files)).hexdigest(), module_fingerprint
+
+
+def static_dns_parent_identity(device, uid):
+    parents = policy_parent_ids(device)
+    interfaces = bound_egress_parents(device, uid)
+    if len(parents) != len(interfaces) or len(set(interfaces)) != len(interfaces):
+        raise HelperError("System DNS proof is unavailable")
+    identities = []
+    for parent_id, interface in zip(parents, interfaces):
+        parent = read_state(parent_id)
+        index = parent.get("linkIndex") if parent else None
+        if type(index) is not int or index <= 0 or tunnel_link_index(interface) != index:
+            raise HelperError("System DNS proof is unavailable")
+        pid = parent.get("pid")
+        ticks = parent.get("startTicks")
+        if parent["mode"] == "warp" and (type(pid) is not int or type(ticks) is not int or
+                                         proc_start_ticks(pid) != ticks):
+            raise HelperError("System DNS proof is unavailable")
+        identities.append({"uuid": parent_id, "interface": interface, "index": index,
+                           "mode": parent["mode"], "pid": pid, "startTicks": ticks})
+    return parents, interfaces, hashlib.sha256(serialize_json(identities)).hexdigest()
+
+
+def require_static_dns_packet_path(route_state, uid, servers, parents=()):
+    """Reject unknown LOCAL_OUT hooks or foreign tunnels which can bypass the guard."""
+    for path in ("/proc/net/ip_tables_names", "/proc/net/ip6_tables_names"):
+        try:
+            if read_resolver_config(path):
+                raise HelperError("System DNS proof is unavailable")
+        except ResolverInspectionError:
+            if os.path.exists(path):
+                raise HelperError("System DNS proof is unavailable") from None
+    result = run_nft(["-j", "list", "ruleset"], stage="System DNS proof is unavailable")
+    try:
+        entries = json.loads(result.stdout)["nftables"]
+        if result.returncode != 0 or not isinstance(entries, list):
+            raise ValueError()
+        for item in entries:
+            if not isinstance(item, dict) or "flowtable" in item:
+                raise ValueError()
+            chain = item.get("chain")
+            if isinstance(chain, dict) and chain.get("hook") in ("output", "postrouting"):
+                if chain.get("family") != "inet" or chain.get("table") not in (NFT_DNS_TABLE, NFT_BOUND_TABLE):
+                    raise ValueError()
+                if chain.get("table") == NFT_BOUND_TABLE and not route_state.get("earlyLocalCapture"):
+                    raise ValueError()
+    except (ValueError, TypeError, KeyError):
+        raise HelperError("System DNS proof is unavailable") from None
+    links = query_ip_json(["-d", "link", "show"])
+    if not isinstance(links, list):
+        raise HelperError("System DNS proof is unavailable")
+    tunnel_kinds = {"tun", "wireguard", "amneziawg", "vti", "vti6", "xfrm", "ovpn"}
+    observed = set()
+    for link in links:
+        if not isinstance(link, dict) or not isinstance(link.get("ifname"), str):
+            raise HelperError("System DNS proof is unavailable")
+        observed.add(link["ifname"])
+        if (link.get("ifname") not in {POLICY_TUN_INTERFACE, *parents} and
+                isinstance(link.get("linkinfo"), dict) and link["linkinfo"].get("info_kind") in tunnel_kinds):
+            raise HelperError("System DNS proof is unavailable")
+    if not set(parents).issubset(observed):
+        raise HelperError("System DNS proof is unavailable")
+    for address in [*servers, *route_state["plan"]["dnsServers"]]:
+        rows = query_ip_json(["-4", "route", "get", address, "uid", str(uid)])
+        if (not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict)
+                or not isinstance(rows[0].get("dev"), str) or rows[0]["dev"] == "lo"
+                or rows[0].get("type", "unicast") != "unicast"):
+            raise HelperError("System DNS proof is unavailable")
+        # The DNS guard intentionally bypasses its own redirect for foreign/native
+        # tunnels. A resolver already routed there is not proof of this policy.
+        if rows[0]["dev"] in parents:
+            raise HelperError("System DNS proof is unavailable")
+        if address in route_state["plan"]["dnsServers"] and rows[0]["dev"] != POLICY_TUN_INTERFACE:
+            raise HelperError("System DNS proof is unavailable")
+
+
 def require_retained_dns_guard(route_state):
     require_bound_egress(route_state)
     plan = route_state["plan"]
@@ -12843,19 +13585,15 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
             return start_singbox_run_lease(lease_id, uid, gid, request, cancel_event,
                                            startup_guard_id=startup_guard_id)
         return start_singbox_run_lease(lease_id, uid, gid, request, cancel_event)
-    if mode == "tgwss-underlay":
-        relay = TgwssRelaySession(request["socketMark"])
-        result = {"ready": "READY", "port": relay.port, "token": relay.token}
-        return SessionBrokerLease(result, relay.close, relay.monitor)
-    if mode == "tgwss-warp-egress":
+    if mode == "warp-full-egress":
         with lease_lock():
-            scope_state = start_tgwss_underlay_routes(
+            scope_state = start_warp_relay_routes(
                 lease_id, uid, request["parentLeaseId"], request["interfaceName"],
-                **({"full_fallback": True, "ipv6_enabled": request["ipv6Enabled"]} if request.get("fullFallback") else {}),
+                ipv6_enabled=request["ipv6Enabled"],
             )
         relay = None
 
-        def cleanup_warp_egress_tgwss():
+        def cleanup_warp_relay():
             failure = None
             if relay is not None:
                 try:
@@ -12868,38 +13606,37 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
                 if failure is None:
                     failure = route_failure
                 else:
-                    append_cleanup_note(failure, "TGWSS route cleanup also failed")
+                    append_cleanup_note(failure, "WARP relay route cleanup also failed")
                     failure.__context__ = route_failure
             if failure is not None:
                 raise failure
 
         try:
             scope = WarpRelayScope(
-                scope_state["interfaceName"], scope_state["linkIndex"],
-                scope_state.get("fullFallback", False), scope_state.get("ipv6Enabled", False),
+                scope_state["interfaceName"], scope_state["linkIndex"], request["ipv6Enabled"],
             )
-            relay = TgwssRelaySession(request["socketMark"], scope)
+            relay = WarpRelaySession(request["socketMark"], scope)
             result = {"ready": "READY", "port": relay.port, "token": relay.token}
             return SessionBrokerLease(
                 result,
-                cleanup_warp_egress_tgwss,
+                cleanup_warp_relay,
                 relay.monitor,
             )
         except BaseException as start_failure:
             try:
-                cleanup_warp_egress_tgwss()
+                cleanup_warp_relay()
             except BaseException as cleanup_failure:
-                append_cleanup_note(start_failure, "TGWSS startup rollback also failed")
+                append_cleanup_note(start_failure, "WARP relay startup rollback also failed")
                 start_failure.__context__ = cleanup_failure
             raise
     if mode == "warp":
         validate_installation(require_warp=True)
         validate_warp_runtime()
         with lease_lock():
-            process, _ = start_warp_lease(lease_id, uid, gid, request, cancel_event)
+            process, start_ticks = start_warp_lease(lease_id, uid, gid, request, cancel_event)
         return SessionBrokerLease(
             {"ready": "READY"},
-            cleanup,
+            lambda: stop_owned_lease(lease_id, uid, process, mode, start_ticks),
             monitor_managed_process(lease_id, uid, process, mode),
             retain_on_exit=True,
         )
@@ -12969,12 +13706,153 @@ def log_session_startup_failure(failure):
     broker._emit_diagnostic("request", failure)
 
 
+def authorization_rule_name(uid):
+    if type(uid) is not int or not 0 < uid <= 0xFFFFFFFF:
+        raise HelperError("Invalid authorization user")
+    return "49-ozero-vpn-" + str(uid) + ".rules"
+
+
+def authorization_rule_text(uid, username):
+    authorization_rule_name(uid)
+    if not isinstance(username, str) or not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_.-]{0,255}\$?", username):
+        raise HelperError("Unsupported authorization account")
+    # Polkit exposes the account name. Check its current UID as well so a
+    # recycled name cannot inherit the grant.
+    return (
+        "// Ozero VPN authorization v1 uid=" + str(uid) + "\n"
+        "polkit.addRule(function(action, subject) {\n"
+        '  if (action.id !== "org.ozero.vpn.session.v2" ||\n'
+        '      action.lookup("program") !== "/usr/libexec/ozero/ozero-net-helper" ||\n'
+        '      action.lookup("user") !== "root" || !subject.local || !subject.active ||\n'
+        "      subject.user !== " + json.dumps(username) + ") return;\n"
+        '  try {\n'
+        '    var uid = polkit.spawn(["/usr/bin/id", "-u", "--", subject.user]).trim();\n'
+        "    if (uid === " + json.dumps(str(uid)) + ") return polkit.Result.YES;\n"
+        "  } catch (error) { }\n"
+        "});\n"
+    )
+
+
+def open_authorization_directory(create=False):
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd = os.open("/", flags)
+    try:
+        for component in ("etc", "polkit-1", "rules.d"):
+            if create and component == "rules.d":
+                try:
+                    os.mkdir(component, 0o755, dir_fd=fd)
+                except FileExistsError:
+                    pass
+            child = os.open(component, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+            info = os.fstat(fd)
+            if info.st_uid != 0 or info.st_mode & 0o022:
+                raise HelperError("Unsafe authorization directory")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def read_authorization_rule(directory, name):
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=directory)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022 or info.st_nlink != 1:
+            raise HelperError("Unsafe authorization rule")
+        data = stream.read(16385)
+        if len(data) > 16384:
+            raise HelperError("Invalid authorization rule")
+        return data
+
+
+def install_user_authorization(uid):
+    name = authorization_rule_name(uid)
+    try:
+        account = pwd.getpwuid(uid)
+    except KeyError:
+        raise HelperError("Authorization account is unavailable") from None
+    if account.pw_uid != uid:
+        raise HelperError("Invalid authorization account")
+    data = authorization_rule_text(uid, account.pw_name).encode("ascii")
+    directory = open_authorization_directory(create=True)
+    temporary = None
+    try:
+        try:
+            existing = read_authorization_rule(directory, name)
+        except FileNotFoundError:
+            existing = None
+        if existing is not None:
+            if existing != data:
+                raise HelperError("Authorization rule already exists with different contents")
+            return
+        temporary = ".ozero-vpn-" + secrets.token_hex(16)
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                     0o644, dir_fd=directory)
+        with os.fdopen(fd, "wb") as stream:
+            os.fchmod(stream.fileno(), 0o644)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(temporary, name, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
+        os.unlink(temporary, dir_fd=directory)
+        temporary = None
+        os.fsync(directory)
+    finally:
+        if temporary is not None:
+            os.unlink(temporary, dir_fd=directory)
+        os.close(directory)
+
+
+def revoke_user_authorizations(uid=None):
+    if uid is not None:
+        authorization_rule_name(uid)
+    try:
+        directory = open_authorization_directory()
+    except FileNotFoundError:
+        return
+    try:
+        names = [authorization_rule_name(uid)] if uid is not None else os.listdir(directory)
+        for name in names:
+            match = re.fullmatch(r"49-ozero-vpn-([1-9][0-9]{0,9})\.rules", name)
+            if not match:
+                continue
+            try:
+                data = read_authorization_rule(directory, name)
+            except FileNotFoundError:
+                continue
+            header = ("// Ozero VPN authorization v1 uid=" + match.group(1) + "\n").encode("ascii")
+            if not data.startswith(header):
+                raise HelperError("Unrecognized authorization rule")
+            os.unlink(name, dir_fd=directory)
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
 def main(arguments):
     global STOP_REQUESTED
     try:
-        if len(arguments) != 2:
-            raise HelperError("Usage: ozero-net-helper session|shutdown|resume")
+        if len(arguments) < 2:
+            raise HelperError("Invalid helper arguments")
         operation = arguments[1]
+        if operation in {"revoke-authorizations", "revoke-authorization"}:
+            if os.geteuid() != 0 or "PKEXEC_UID" in os.environ:
+                raise HelperError("Authorization maintenance requires root privileges")
+            if operation == "revoke-authorizations" and len(arguments) == 2:
+                uid = None
+            elif (operation == "revoke-authorization" and len(arguments) == 3 and
+                  re.fullmatch(r"[1-9][0-9]{0,9}", arguments[2])):
+                uid = int(arguments[2])
+                authorization_rule_name(uid)
+            else:
+                raise HelperError("Invalid authorization maintenance arguments")
+            validate_installation()
+            revoke_user_authorizations(uid)
+            return 0
+        if len(arguments) != 2:
+            raise HelperError("Invalid helper arguments")
         if operation in {"shutdown", "resume"}:
             if os.geteuid() != 0:
                 raise HelperError("Package maintenance requires root privileges")
@@ -12990,9 +13868,10 @@ def main(arguments):
             raise HelperError("Usage: ozero-net-helper session|shutdown|resume")
         STOP_REQUESTED = False
         uid, gid = validate_caller_identity()
+        validate_installation()
+        install_user_authorization(uid)
         sys.stdout.write(json.dumps({"event": "authorized", "version": 1, "uid": uid}, separators=(",", ":")) + "\n")
         sys.stdout.flush()
-        validate_installation()
         signal.signal(signal.SIGTERM, signal_stop_requested)
         signal.signal(signal.SIGINT, signal_stop_requested)
         return SessionBroker(uid, gid, sys.stdin.fileno(), sys.stdout).run()

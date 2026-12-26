@@ -11,13 +11,13 @@ import ru.ozero.desktop.DesktopVpnRouteOwner
 @EnabledOnOs(OS.WINDOWS)
 class WindowsExternalVpnPowerShellTest {
     @Test
-    fun `production script detects active split and default routes while excluding RAS and local routes`() {
+    fun `production script detects active split and default routes including RAS`() {
         val result = runFixture("normal")
         assertEquals(
             setOf(
                 DesktopVpnRouteOwner("Work WG", "WireGuard Tunnel", 1),
-                DesktopVpnRouteOwner("Tailnet", "Tailscale Tunnel", 2),
                 DesktopVpnRouteOwner("WARP", "Cloudflare WARP Interface", 3),
+                DesktopVpnRouteOwner("Native VPN", "WAN Miniport", 4),
             ),
             result,
         )
@@ -42,6 +42,19 @@ class WindowsExternalVpnPowerShellTest {
         assertEquals(
             setOf(DesktopVpnRouteOwner("Tailnet", "Tailscale Tunnel", 2)),
             runFixture("many"),
+        )
+    }
+
+    @Test
+    fun `tailscale CGNAT and fixed ULA are local while public adjacent ranges and exit routes remain visible`() {
+        assertEquals(emptySet<DesktopVpnRouteOwner>(), runFixture("tailscale-local"))
+        assertEquals(
+            setOf(DesktopVpnRouteOwner("Tailnet", "Tailscale Tunnel", 2)),
+            runFixture("tailscale-public-neighbor"),
+        )
+        assertEquals(
+            setOf(DesktopVpnRouteOwner("Tailnet", "Tailscale Tunnel", 2)),
+            runFixture("tailscale-exit"),
         )
     }
 
@@ -80,11 +93,35 @@ class WindowsExternalVpnPowerShellTest {
                 if ('$mode' -eq 'failure') { throw 'route lookup failed' }
                 if ('$mode' -eq 'many') {
                     for (${'$'}i=0; ${'$'}i -lt 500; ${'$'}i++) {
-                        [pscustomobject]@{ InterfaceIndex=2; DestinationPrefix='100.64.0.0/10'
+                        [pscustomobject]@{ InterfaceIndex=2; DestinationPrefix='100.128.0.0/10'
                         AddressFamily='IPv4'
                         Protocol='NetMgmt' }
                     }
                     return
+                }
+                if ('$mode' -eq 'tailscale-local') {
+                    return @(
+                        [pscustomobject]@{ InterfaceIndex=2; DestinationPrefix='100.64.0.0/10'
+                            AddressFamily='IPv4'; Protocol='NetMgmt' }
+                        [pscustomobject]@{ InterfaceIndex=2; DestinationPrefix='fd7a:115c:a1e0::/48'
+                            AddressFamily='IPv6'; Protocol='NetMgmt' }
+                    )
+                }
+                if ('$mode' -eq 'tailscale-public-neighbor') {
+                    return @(
+                        [pscustomobject]@{ InterfaceIndex=2; DestinationPrefix='100.128.0.0/10'
+                            AddressFamily='IPv4'; Protocol='NetMgmt' }
+                        [pscustomobject]@{ InterfaceIndex=2; DestinationPrefix='fd7a:115c:a1e1::/48'
+                            AddressFamily='IPv6'; Protocol='NetMgmt' }
+                    )
+                }
+                if ('$mode' -eq 'tailscale-exit') {
+                    return @(
+                        [pscustomobject]@{ InterfaceIndex=2; DestinationPrefix='0.0.0.0/0'
+                            AddressFamily='IPv4'; Protocol='NetMgmt' }
+                        [pscustomobject]@{ InterfaceIndex=2; DestinationPrefix='::/0'
+                            AddressFamily='IPv6'; Protocol='NetMgmt' }
+                    )
                 }
                 @(
                     [pscustomobject]@{ InterfaceIndex=1; DestinationPrefix='0.0.0.0/1'
@@ -92,6 +129,9 @@ class WindowsExternalVpnPowerShellTest {
                         Protocol='NetMgmt' }
                     [pscustomobject]@{ InterfaceIndex=2; DestinationPrefix='100.64.0.0/10'
                         AddressFamily='IPv4'
+                        Protocol='NetMgmt' }
+                    [pscustomobject]@{ InterfaceIndex=2; DestinationPrefix='fd7a:115c:a1e0::/48'
+                        AddressFamily='IPv6'
                         Protocol='NetMgmt' }
                     [pscustomobject]@{ InterfaceIndex=3; DestinationPrefix='::/0'
                         AddressFamily=23

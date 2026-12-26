@@ -90,7 +90,9 @@ object GfVpnRuntimeConfigs {
             "xhttp" -> stream.put("xhttpSettings", pathHost(node).put("mode", node.mode.ifEmpty { "auto" }))
             "grpc" -> stream.put(
                 "grpcSettings",
-                JSONObject().put("serviceName", node.serviceName).put("multiMode", node.mode == "multi"),
+                JSONObject().put("serviceName", node.serviceName).put("multiMode", node.mode == "multi").apply {
+                    if (node.grpcAuthority.isNotEmpty()) put("authority", node.grpcAuthority)
+                },
             )
             else -> if (node.headerType == "http") {
                 stream.put(

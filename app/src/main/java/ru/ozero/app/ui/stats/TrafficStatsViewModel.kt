@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ru.ozero.corestorage.dao.SessionStatsDao
 import ru.ozero.corestorage.entity.SessionStatsEntity
+import ru.ozero.enginescore.settings.LegacyEngineMigration
 import javax.inject.Inject
 
 @HiltViewModel
@@ -43,6 +44,15 @@ class TrafficStatsViewModel @Inject constructor(
         timeframeRef.flatMapLatest { tf ->
             val since = tf.periodMs?.let { System.currentTimeMillis() - it }
             if (since != null) dao.observeFrom(since) else dao.observeAll()
+        }.map { sessions ->
+            // Keep historical totals and row ids without offering a retired engine as a filter.
+            sessions.map { row ->
+                if (LegacyEngineMigration.isRemoved(row.engineId.substringBefore(':'))) {
+                    row.copy(engineId = "—")
+                } else {
+                    row
+                }
+            }
         }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.Eagerly,

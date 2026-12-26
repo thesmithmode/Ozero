@@ -12,6 +12,5 @@ internal fun DesktopAppState.configureTestHandoverRoute() {
         send = { error("Unexpected Karing command") },
         windows = { false },
         pause = {},
-        restorePause = {},
     )
 }

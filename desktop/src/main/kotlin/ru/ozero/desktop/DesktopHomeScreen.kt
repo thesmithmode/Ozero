@@ -12,10 +12,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,20 +22,24 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.AnnotatedString
 import kotlinx.coroutines.delay
+import ru.ozero.app.ui.MainScreenTestTags
 import ru.ozero.app.ui.HomeEnginePhase
 import ru.ozero.app.ui.components.ConnectionStatus
+import ru.ozero.app.ui.components.CompactHomeLayout
+import ru.ozero.app.ui.components.RegularHomeLayout
+import ru.ozero.app.ui.components.isCompactHomeLayout
 import ru.ozero.app.ui.components.ExitNodeCard
 import ru.ozero.app.ui.components.ExitNodeStatus
 import ru.ozero.app.ui.components.ExitNodeStatusValue
@@ -47,11 +49,12 @@ import ru.ozero.app.ui.components.ProxyEndpointContent
 import ru.ozero.app.ui.components.SharedPowerDisc
 import ru.ozero.app.ui.resolveHomeStatusEngine
 import ru.ozero.commonnet.CountryFlag
+import ru.ozero.enginescore.settings.TrafficMode
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
-import ru.ozero.desktop.engines.singbox.displayAddress
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.desktopCanSelectEngine
 import ru.ozero.desktop.settings.DesktopEngineChipsRow
+import ru.ozero.desktop.settings.DesktopEngineScrollbar
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DesktopLiveTrafficCard
@@ -67,98 +70,81 @@ internal fun HomePage(
     model: DesktopHomePageModel,
     actions: DesktopHomePageActions,
     homeScrollState: ScrollState = LocalDesktopAppUiOverrides.current.homeScrollState ?: rememberScrollState(),
+    dock: @Composable (Boolean) -> Unit = {},
 ) {
-    val onConnectAttempt = actions.onConnect
-    val profileError = model.profileError
     val connection = model.session.connection
     val connectionSnapshot = connection.snapshot
-    val warpSnapshot = model.session.warpSnapshot
     val engineAutoPriority = model.controls.engineAutoPriority
     val onManualEngineSelect = actions.onManualEngineSelect
-    val otherSessionActive = model.session.otherSession.active
-    val otherSessionLabel = model.session.otherSession.label
-    val otherSessionState = model.session.otherSession.state
-    val otherSessionOperationPending = model.session.otherSession.operationPending
     val idle = connectionSnapshot.state == DesktopVpnController.State.STOPPED
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val fullHeight = maxHeight + desktopDockHeight + OzeroDesktopTokens.MainBottomSpacing
-        val largeText = LocalDensity.current.fontScale > 1f
-        val compact = maxWidth < 360.dp || fullHeight < 720.dp || largeText
+        val compact = isCompactHomeLayout(maxWidth, maxHeight, LocalDensity.current.fontScale)
         val inset = OzeroDesktopTokens.MainHorizontalPadding
-        HomeLayout(
-            fitPowerDisc = compact,
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(homeScrollState)
-                .heightIn(min = maxHeight)
-                .padding(top = if (compact) 8.dp else 0.dp),
-            verticalArrangement = if (compact) {
-                Arrangement.spacedBy(8.dp, Alignment.Top)
-            } else {
-                Arrangement.SpaceBetween
-            },
-        ) {
-            if (!compact) {
-                Spacer(Modifier.height(16.dp))
-            }
-            Box(Modifier.padding(horizontal = inset)) {
-                HomeDesktopConnectionStatus(
-                    connectionSnapshot,
-                    otherSessionLabel,
-                    otherSessionState,
-                    otherSessionOperationPending,
-                    model.session.access,
-                    model.session.switching,
-                    model.session.switchingFrom,
-                    hasError = listOfNotNull(
-                        profileError, connectionSnapshot.errorMessage, warpSnapshot.errorMessage,
-                    ).isNotEmpty(),
-                )
-            }
-            HomePowerControl(model, actions, compact, idle, onConnectAttempt)
+        val engineScroll = rememberScrollState()
+        val status: @Composable () -> Unit = {
+            HomeStatus(model, inset)
+        }
+        val power: @Composable () -> Unit = {
+            HomePowerControl(model, actions, compact, idle, actions.onConnect)
+        }
+        val controls: @Composable () -> Unit = {
             HomeConnectionControls(
                 selectedEngineId = model.controls.uiSelectedEngineId,
                 engineAutoPriority = engineAutoPriority,
                 onManualEngineSelect = onManualEngineSelect,
                 gfVpnSupported = model.controls.gfVpnSupported,
+                compact = compact,
+                engineScroll = engineScroll,
                 onUnavailableEngine = actions.onOpenManualEngineSettings,
             ) {
                 HomeStatusCards(model.session, compact, actions.onRefreshIp)
+            }
+        }
+        if (compact) {
+            CompactHomeLayout(
+                scrollState = homeScrollState,
+                body = {
+                    status()
+                    power()
+                    controls()
+                },
+                dock = { dock(true) },
+            )
+        } else {
+            Box(
+                modifier = Modifier.fillMaxSize().verticalScroll(homeScrollState).heightIn(min = maxHeight),
+                propagateMinConstraints = true,
+            ) {
+                RegularHomeLayout(
+                    status = status,
+                    power = power,
+                    controls = { controls() },
+                    dock = { dock(false) },
+                    controlsDockGap = { DesktopEngineScrollbar(engineScroll, thin = true) },
+                )
             }
         }
     }
 }
 
 @Composable
-private fun HomeLayout(
-    fitPowerDisc: Boolean,
-    modifier: Modifier,
-    verticalArrangement: Arrangement.Vertical,
-    content: @Composable () -> Unit,
+private fun HomeStatus(
+    model: DesktopHomePageModel,
+    inset: androidx.compose.ui.unit.Dp,
 ) {
-    Layout(content = content, modifier = modifier) { children, bounds ->
-        val loose = bounds.copy(minWidth = 0, minHeight = 0)
-        val spacing = verticalArrangement.spacing.roundToPx() * (children.size - 1)
-        val items = if (fitPowerDisc) {
-            val (status, power, controls) = children
-            val header = status.measure(loose)
-            val body = controls.measure(loose)
-            val remaining = bounds.minHeight - header.height - body.height - spacing
-            val size = remaining.coerceIn(96.dp.roundToPx(), 204.dp.roundToPx())
-            val disc = power.measure(loose.copy(maxWidth = minOf(size, bounds.maxWidth), maxHeight = size))
-            listOf(header, disc, body)
-        } else {
-            children.map { it.measure(loose) }
-        }
-        val heights = IntArray(items.size) { items[it].height }
-        val height = maxOf(bounds.minHeight, heights.sum() + spacing)
-        val positions = IntArray(items.size)
-        with(verticalArrangement) { arrange(height, heights, positions) }
-        layout(bounds.maxWidth, height) {
-            items.forEachIndexed { index, item ->
-                item.placeRelative((bounds.maxWidth - item.width) / 2, positions[index])
-            }
-        }
+    val connection = model.session.connection.snapshot
+    Column(Modifier.padding(horizontal = inset), horizontalAlignment = Alignment.CenterHorizontally) {
+        HomeDesktopConnectionStatus(
+            connection,
+            model.session.otherSession.label,
+            model.session.otherSession.state,
+            model.session.otherSession.operationPending,
+            model.session.access,
+            model.session.switching,
+            model.session.switchingFrom,
+            hasError = listOfNotNull(model.profileError, connection.errorMessage,
+                model.session.warpSnapshot.errorMessage).isNotEmpty(),
+        )
     }
 }
 
@@ -213,14 +199,12 @@ private fun HomePowerControl(
 ) {
     val connectionSnapshot = model.session.connection.snapshot
     val otherSessionActive = model.session.otherSession.active
-    val otherSessionState = model.session.otherSession.state
-    val otherSessionOperationPending = model.session.otherSession.operationPending
     val showCancelConnect = model.showCancelConnect
     val action = model.powerAction()
     val powerDiscState = if (!otherSessionActive) {
         connectionSnapshot.powerDiscState()
     } else {
-        otherSessionState.toDesktopPowerDiscState(otherSessionOperationPending)
+        model.session.otherSession.state.toDesktopPowerDiscState(model.session.otherSession.operationPending)
     }
     DesktopPowerDisc(
         state = model.session.access.powerState(powerDiscState),
@@ -237,7 +221,6 @@ private fun HomePowerControl(
 private fun HomeStatusCards(session: DesktopHomePageSession, compact: Boolean, onRefreshIp: () -> Unit) {
     val inset = OzeroDesktopTokens.MainHorizontalPadding
     val connectionIpMetadata = session.connection.ipMetadata
-    val activeProxyEndpoint = session.connection.activeProxyEndpoint
     val liveTraffic = session.liveTraffic
     if (connectionIpMetadata != null) {
         val cardModifier = Modifier.padding(horizontal = inset)
@@ -248,11 +231,9 @@ private fun HomeStatusCards(session: DesktopHomePageSession, compact: Boolean, o
             if (refreshable) cardModifier.clickable(onClick = onRefreshIp) else cardModifier,
         )
     }
-    if (activeProxyEndpoint != null) {
-        DesktopProxyEndpointCard(
-            activeProxyEndpoint,
-            Modifier.padding(horizontal = inset),
-        )
+    val endpoint = session.connection.visibleProxyEndpoint(session.switching)
+    if (endpoint != null) {
+        DesktopProxyEndpointCard(endpoint, Modifier.padding(horizontal = inset))
     }
     val connection = session.connection.snapshot
     val other = session.otherSession
@@ -277,13 +258,23 @@ internal class DesktopHomePageModel(
     val autoConnectAtLaunch: Boolean,
     val showCancelConnect: Boolean,
     val failureCleanupComplete: Boolean = false,
+    val progress: DesktopConnectProgress? = null,
+    val policyGuidance: String? = null,
 )
 
 internal class DesktopHomePageConnection(
     val snapshot: SingboxDesktopConnection.Snapshot,
     val activeProxyEndpoint: SocksEndpoint?,
     val ipMetadata: DesktopConnectionIpMetadata?,
+    val trafficMode: TrafficMode = TrafficMode.TUN,
 )
+
+internal fun DesktopHomePageConnection.visibleProxyEndpoint(switching: Boolean): SocksEndpoint? =
+    activeProxyEndpoint?.takeIf {
+        trafficMode == TrafficMode.PROXY && !switching &&
+            snapshot.state == DesktopVpnController.State.VERIFIED && !snapshot.disconnecting &&
+            it.port in 1..65535
+    }
 
 internal class DesktopHomePageSession(
     val connection: DesktopHomePageConnection,
@@ -349,7 +340,7 @@ private fun DesktopIpInfoCard(metadata: DesktopConnectionIpMetadata, modifier: M
 
 @Composable
 private fun DesktopProxyEndpointCard(endpoint: SocksEndpoint, modifier: Modifier = Modifier) {
-    val clipboardManager = LocalClipboardManager.current
+    val clipboard = LocalClipboardManager.current
     ProxyEndpointContent(
         title = desktopString("main_proxy_endpoint_title"),
         type = desktopString("main_proxy_endpoint_type"),
@@ -357,8 +348,8 @@ private fun DesktopProxyEndpointCard(endpoint: SocksEndpoint, modifier: Modifier
         port = desktopString("main_proxy_endpoint_port", endpoint.port),
         copyLabel = desktopString("main_proxy_endpoint_copy"),
         hint = desktopString("main_proxy_endpoint_hint"),
-        onCopy = { clipboardManager.setText(AnnotatedString(endpoint.displayAddress())) },
-        modifier = modifier,
+        onCopy = { clipboard.setText(AnnotatedString("${endpoint.host}:${endpoint.port}")) },
+        modifier = modifier.testTag(MainScreenTestTags.PROXY_ENDPOINT_CARD),
         containerColor = OzeroDesktopPalette.GlassFill,
         textColor = OzeroDesktopPalette.Text,
         hintColor = OzeroDesktopPalette.Text3,
@@ -437,13 +428,15 @@ private fun homeDesktopConnectionStatus(
     access: DesktopHomeAccess,
 ): String = when {
     access == DesktopHomeAccess.Failed -> "Ошибка"
-    access == DesktopHomeAccess.Checking -> "Проверка подключения…"
-    access == DesktopHomeAccess.Local -> "Локальный режим"
-    access == DesktopHomeAccess.Unconfirmed -> "Маршрут активен"
+    access == DesktopHomeAccess.Recovering -> "Переподключение…"
+    access == DesktopHomeAccess.Checking -> if (otherSessionLabel == "WARP") "Подключение к WARP…" else "Подключение…"
+    access == DesktopHomeAccess.Local -> "Подключение…"
+    access == DesktopHomeAccess.RecoveryExhausted -> "Ошибка"
+    access == DesktopHomeAccess.Unconfirmed -> if (otherSessionLabel == "WARP") "Подключение к WARP…" else "Подключение…"
     otherSessionLabel == null -> connectionStatusText(snapshot)
     otherSessionState == DesktopVpnController.State.STOPPING -> "Отключение…"
     otherSessionOperationPending -> "Подключение…"
-    otherSessionState == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Проверка подключения…"
+    otherSessionState == DesktopVpnController.State.ACTIVE_UNVERIFIED -> if (otherSessionLabel == "WARP") "Подключение к WARP…" else "Подключение…"
     otherSessionState == DesktopVpnController.State.VERIFIED -> "Подключено"
     otherSessionState == DesktopVpnController.State.FAILED -> "Ошибка"
     else -> "Подключение…"
@@ -471,8 +464,6 @@ private fun DesktopPowerDisc(
             state = state.toSharedPowerDiscState(),
             diameter = discSize,
             inset = inset,
-            animateIdle = false,
-            neutral = state == DesktopPowerDiscState.Neutral,
             colors = PowerDiscColors(
                 connecting = OzeroDesktopPalette.StateConnecting,
                 connected = OzeroDesktopPalette.StateConnected,
@@ -503,7 +494,7 @@ private fun DesktopPowerDisc(
 internal fun DesktopPowerDiscState.toSharedPowerDiscState(): PowerDiscState = when (this) {
     DesktopPowerDiscState.Off -> PowerDiscState.Off
     DesktopPowerDiscState.Connecting -> PowerDiscState.Connecting
-    DesktopPowerDiscState.Connected, DesktopPowerDiscState.Neutral -> PowerDiscState.Connected
+    DesktopPowerDiscState.Connected -> PowerDiscState.Connected
 }
 
 @Composable
@@ -513,6 +504,8 @@ private fun HomeConnectionControls(
     onManualEngineSelect: (String?) -> Boolean,
     onUnavailableEngine: (String) -> Unit,
     gfVpnSupported: Boolean,
+    compact: Boolean,
+    engineScroll: ScrollState,
     statusCards: @Composable () -> Unit,
 ) {
     Column(
@@ -532,6 +525,8 @@ private fun HomeConnectionControls(
                 }
             },
             modifier = Modifier.fillMaxWidth(),
+            scrollState = engineScroll,
+            showScrollbar = compact,
         )
     }
 }
@@ -539,12 +534,14 @@ private fun HomeConnectionControls(
 internal fun desktopHomeStatusKey(status: String): String? = when (status) {
     "Отключено" -> "main_status_disconnected"
     "Подключение…" -> "main_status_connecting"
+    "Переподключение…" -> "main_status_reconnecting"
+    "Подключение к WARP…" -> "main_status_probing_warp"
     "Переключение…" -> "main_status_switching"
     "Подключено" -> "main_status_connected"
     "Отключение…" -> "main_status_disconnecting"
     "Ошибка" -> "main_status_failed"
     "Проверка подключения…" -> "desktop_status_checking"
     "Локальный режим" -> "desktop_status_local_mode"
-    "Маршрут активен" -> "desktop_status_route_active"
+    "Доступ в интернет не подтверждён" -> "desktop_status_unconfirmed"
     else -> null
 }

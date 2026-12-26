@@ -11,7 +11,6 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.LockSupport
-import ru.ozero.desktop.settings.DesktopEngineOutputLogger
 import ru.ozero.desktop.settings.parentBoundCommand
 import ru.ozero.desktop.settings.startParentBoundProcess
 
@@ -579,7 +578,7 @@ class DesktopSingboxProcess(
 }
 
 private fun captureOutput(process: Process, onLine: (String) -> Unit = {}): Thread =
-    DesktopEngineOutputLogger("sing-box").drain(process.inputStream, onLine)
+    drainSingboxOutput(process.inputStream, onLine)
 
 private fun configuredProcessBuilder(executable: Path, workingDirectory: Path, vararg command: String): ProcessBuilder {
     val builder = ProcessBuilder(parentBoundCommand(command.toList()))

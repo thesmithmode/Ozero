@@ -123,7 +123,6 @@ class SingboxPolicyTunRunnerBundledMatrixTest {
             SingboxPolicyTunRunner.extractBundled(
                 runtimeExtractor = { runtime },
                 operatingSystem = "Plan9",
-                copyWintun = {},
                 processFactory = { _, _ -> error("process factory must not be reached") },
             )
         }
@@ -133,36 +132,32 @@ class SingboxPolicyTunRunnerBundledMatrixTest {
     }
 
     @Test
-    fun `Windows extraction uses injected copy and fake process then closes runtime`() = withRuntime {
+    fun `Windows extraction leaves Wintun ownership to the privileged service`() = withRuntime {
             runtime,
             directory
         ->
-        val copiedTo = mutableListOf<Path>()
         var selectedLinux: Boolean? = null
         val fakeProcess = stoppedProcess()
         val runner = SingboxPolicyTunRunner.extractBundled(
             runtimeExtractor = { runtime },
             operatingSystem = "Windows 11",
-            copyWintun = { copiedTo.add(it) },
             processFactory = { linux, _ ->
                 selectedLinux = linux
                 fakeProcess
             },
         )
 
-        assertEquals(listOf(runtime.runtimeDirectory.resolve("wintun.dll")), copiedTo)
         assertEquals(false, selectedLinux)
         runner.close()
         assertFalse(Files.exists(directory))
     }
 
     @Test
-    fun `Linux extraction skips Wintun copy and selects fake process`() = withRuntime { runtime, directory ->
+    fun `Linux extraction selects fake process`() = withRuntime { runtime, directory ->
         var selectedLinux: Boolean? = null
         val runner = SingboxPolicyTunRunner.extractBundled(
             runtimeExtractor = { runtime },
             operatingSystem = "Linux",
-            copyWintun = { error("Linux must not copy Wintun") },
             processFactory = { linux, _ ->
                 selectedLinux = linux
                 stoppedProcess()
@@ -175,13 +170,12 @@ class SingboxPolicyTunRunnerBundledMatrixTest {
     }
 
     @Test
-    fun `runtime is closed when Windows copy fails`() = withRuntime { runtime, directory ->
+    fun `Windows runtime is closed when process construction fails`() = withRuntime { runtime, directory ->
         assertThrows(IllegalStateException::class.java) {
             SingboxPolicyTunRunner.extractBundled(
                 runtimeExtractor = { runtime },
                 operatingSystem = "Windows",
-                copyWintun = { error("fake copy failure") },
-                processFactory = { _, _ -> stoppedProcess() },
+                processFactory = { _, _ -> error("fake process construction failure") },
             )
         }
         assertFalse(Files.exists(directory))
@@ -193,7 +187,6 @@ class SingboxPolicyTunRunnerBundledMatrixTest {
             SingboxPolicyTunRunner.extractBundled(
                 runtimeExtractor = { runtime },
                 operatingSystem = "Linux",
-                copyWintun = {},
                 processFactory = { _, _ -> error("fake process construction failure") },
             )
         }

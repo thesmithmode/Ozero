@@ -11,10 +11,6 @@ import ru.ozero.app.ui.components.BottomDock
 import ru.ozero.app.ui.components.DockTab
 import ru.ozero.desktop.settings.desktopString
 
-internal val desktopDockHeight = with(OzeroDesktopTokens) {
-    DockVerticalPadding * 2 + DockButtonVerticalPadding * 2 + DockIconSize + 3.dp + 16.dp
-}
-
 @Composable
 internal fun DesktopDock(
     selectedTab: DesktopTab,
@@ -22,20 +18,7 @@ internal fun DesktopDock(
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val compact = maxWidth < 360.dp || maxHeight < 720.dp || LocalDensity.current.fontScale > 1f
-        BottomDock(
-            tabs = DesktopTab.entries.map { DockTab(it.dockId, it.icon.vector, desktopString(it.dockTitleKey())) },
-            activeTabId = selectedTab.dockId,
-            onTabSelected = { id -> onSelected(DesktopTab.entries.first { it.dockId == id }) },
-            modifier = Modifier.fillMaxWidth().padding(
-                start = OzeroDesktopTokens.MainHorizontalPadding,
-                end = OzeroDesktopTokens.MainHorizontalPadding,
-                top = if (compact) 4.dp else 0.dp,
-                bottom = if (compact) 4.dp else OzeroDesktopTokens.MainBottomSpacing,
-            ),
-            adaptiveLabels = compact,
-            edge = OzeroDesktopPalette.GlassEdge,
-            inactive = OzeroDesktopPalette.Text2,
-        )
+        DesktopDock(selectedTab, compact, onSelected)
     }
 }
 
@@ -46,3 +29,25 @@ private val DesktopTab.dockId: String
         DesktopTab.SplitTunnel -> "split_tunnel"
         DesktopTab.Settings -> "settings"
     }
+
+@Composable
+internal fun DesktopDock(
+    selectedTab: DesktopTab,
+    compact: Boolean,
+    onSelected: (DesktopTab) -> Unit,
+) {
+    BottomDock(
+        tabs = DesktopTab.entries.map { DockTab(it.dockId, it.icon.vector, desktopString(it.dockTitleKey())) },
+        activeTabId = selectedTab.dockId,
+        onTabSelected = { id -> onSelected(DesktopTab.entries.first { it.dockId == id }) },
+        modifier = Modifier.fillMaxWidth().padding(
+            start = OzeroDesktopTokens.MainHorizontalPadding,
+            end = OzeroDesktopTokens.MainHorizontalPadding,
+            top = if (compact) 4.dp else 0.dp,
+            bottom = if (compact) 4.dp else 0.dp,
+        ),
+        adaptiveLabels = compact,
+        edge = OzeroDesktopPalette.GlassEdge,
+        inactive = OzeroDesktopPalette.Text2,
+    )
+}

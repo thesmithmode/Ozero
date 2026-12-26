@@ -1,13 +1,61 @@
 package ru.ozero.desktop.engines.gfvpn
 
 import java.net.InetAddress
+import java.util.concurrent.CountDownLatch
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.core.SocksCredentials
 
 class GfVpnIpv4EndpointsTest {
+    @Test
+    fun `slow DNS queue cannot crowd out a numeric fallback in another pack`() {
+        val blocked = CountDownLatch(1)
+        val resolver = GfVpnIpv4Endpoints(
+            lookup = { _, _ ->
+                blocked.await()
+                emptyArray()
+            },
+            timeoutMillis = 100,
+        )
+        val domains = (1..16).map { "node$it.example" }
+        val literals = listOf("192.0.2.7", "2001:db8::1", "192.0.2.09", "127.1", "999.1.2.3")
+        try {
+            assertEquals(mapOf("192.0.2.7" to listOf("192.0.2.7")), resolver.resolve(domains + literals))
+        } finally {
+            blocked.countDown()
+        }
+    }
+
+    @Test
+    fun `cancelled ranking neither probes another address nor publishes a late result`() {
+        val node = GfVpnNode(GfVpnProtocol.TROJAN, "node", "node.example", 443, "fixture")
+        val addresses = mapOf(node.host to listOf("192.0.2.1", "192.0.2.2"))
+        for (lateResult in listOf(null, 10L)) {
+            val attempted = mutableListOf<String>()
+            val published = mutableListOf<String>()
+            val probe = ipv4Probe(
+                addresses,
+                GfVpnLatencyProbe {
+                    attempted += it.host
+                    Thread.currentThread().interrupt()
+                    lateResult
+                },
+            ) { _, address -> published += address }
+            try {
+                assertNull(probe.latencyMs(node))
+                assertTrue(Thread.currentThread().isInterrupted)
+            } finally {
+                Thread.interrupted()
+            }
+            assertEquals(listOf("192.0.2.1"), attempted)
+            assertTrue(published.isEmpty())
+        }
+    }
+
     @Test
     fun `resolution retains only IPv4 and skips unavailable endpoints`() {
         val ipv4 = InetAddress.getByAddress(byteArrayOf(192.toByte(), 0, 2, 1))
@@ -39,6 +87,22 @@ class GfVpnIpv4EndpointsTest {
         val hysteria = node.copy(protocol = GfVpnProtocol.HYSTERIA2, hostHeader = "header.example")
         assertEquals("node.example", hysteria.withIpv4Address("192.0.2.1").sni)
         assertEquals("tls.example", node.copy(sni = "tls.example").withIpv4Address("192.0.2.1").sni)
+    }
+
+    @Test
+    fun `Xray HTTP transport host falls back to SNI before the original address`() {
+        val transports = listOf("ws" to "tls", "httpupgrade" to "tls", "xhttp" to "tls", "xhttp" to "reality")
+        for ((network, security) in transports) {
+            val node = GfVpnNode(
+                GfVpnProtocol.VLESS, "node", "origin.example", 443, "secret",
+                network = network, security = security, sni = "tls.example",
+            )
+            assertEquals("tls.example", node.withIpv4Address("192.0.2.1").hostHeader)
+            val explicit = node.copy(hostHeader = "front.example")
+            assertEquals("front.example", explicit.withIpv4Address("192.0.2.1").hostHeader)
+            assertEquals("origin.example", node.copy(sni = "").withIpv4Address("192.0.2.1").hostHeader)
+            assertEquals("origin.example", node.copy(security = "none").withIpv4Address("192.0.2.1").hostHeader)
+        }
     }
 
     @Test

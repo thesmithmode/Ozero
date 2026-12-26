@@ -201,9 +201,9 @@ class RootNavigationScreensFlowTest {
         back()
         open("settings_warp_row")
         rule.onNodeWithTag("warp_settings").assertExists()
-        back()
-        open("settings_masque_row")
-        rule.onNodeWithText(rule.activity.getString(R.string.masque_title)).assertExists()
+        rule.onNodeWithTag("settings_masque_row").assertDoesNotExist()
+        rule.onNodeWithTag("warp_transport_awg").assertIsSelected()
+        rule.onNodeWithTag("warp_transport_masque").performClick().assertIsSelected()
         back()
         open("settings_opera_row")
         rule.onNodeWithText(rule.activity.getString(R.string.settings_opera_summary)).assertExists()
@@ -287,10 +287,8 @@ class RootNavigationScreensFlowTest {
             "settings_byedpi_engine_row" to TopScreen.ByeDpiEngineSettings,
             "settings_urnetwork_row" to TopScreen.UrnetworkEngineSettings,
             "settings_warp_row" to TopScreen.WarpEngineSettings,
-            "settings_masque_row" to TopScreen.MasqueSettings,
             "settings_singbox_row" to TopScreen.SingboxSettings,
             "settings_fptn_row" to TopScreen.FptnSettings,
-            "settings_tgwss_row" to TopScreen.TelegramWssSettings,
             "settings_opera_row" to TopScreen.OperaSettings,
             "settings_gfvpn_row" to TopScreen.GfVpnSettings,
             SettingsTestTags.ALLOWED_APPS_ROW to TopScreen.SplitTunnel,
@@ -307,22 +305,6 @@ class RootNavigationScreensFlowTest {
         rule.onNodeWithTag(SettingsTestTags.BACK).performClick()
         rule.runOnIdle {
             assertEquals(targets.values.toList(), events)
-            assertEquals(1, backClicks)
-        }
-    }
-
-    @Test
-    fun telegramRouteForwardsBothShortcutsAndBack() {
-        val main = mockk<MainViewModel>()
-        every { main.state } returns MutableStateFlow(TunnelState.Idle)
-        every { main.trafficMode } returns MutableStateFlow(TrafficMode.PROXY)
-        render(TopScreen.TelegramWssSettings, main)
-        rule.onNodeWithText(rule.activity.getString(R.string.tgwss_not_running)).assertExists()
-        rule.onNodeWithText(rule.activity.getString(R.string.settings_split_tunnel_title)).performClick()
-        rule.onNodeWithText(rule.activity.getString(R.string.settings_warp_title)).performClick()
-        rule.onNodeWithContentDescription(rule.activity.getString(R.string.settings_back)).performClick()
-        rule.runOnIdle {
-            assertEquals(listOf(TopScreen.SplitTunnel, TopScreen.WarpEngineSettings), events)
             assertEquals(1, backClicks)
         }
     }

@@ -10,7 +10,7 @@ import ru.ozero.desktop.DesktopVpnTakeoverDetector
 import ru.ozero.desktop.desktopTakeoverBaseline
 
 class KaringHandoverValidationTest {
-    private val route = DesktopVpnRouteOwner("tun0", "Karing")
+    private val route = DesktopVpnRouteOwner("tun0", "Karing", 7)
 
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
@@ -31,7 +31,6 @@ class KaringHandoverValidationTest {
                 },
                 windows = { false },
                 pause = {},
-                restorePause = {},
             )
             val result = handover.start(
                 true,
@@ -51,9 +50,9 @@ class KaringHandoverValidationTest {
             assertEquals(DesktopEngineStartOutcome.Failed(true, "invalid setup"), result)
             assertEquals(2, validations)
             assertEquals(0, starts)
-            assertEquals(if (foreignOwner) listOf(false) else listOf(false, true), commands)
+            assertEquals(if (foreignOwner) listOf(false) else listOf(false), commands)
             assertEquals(if (foreignOwner) setOf(foreign) else setOf(route), routes)
-            assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+            assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
         }
 
     @Test
@@ -89,7 +88,7 @@ class KaringHandoverValidationTest {
         val detector = DesktopVpnTakeoverDetector(baseline)
         assertEquals(null, detector.observe(routes))
         assertEquals(incoming, detector.observe(routes))
-        handover.finish(true, true)
+        handover.finish()
     }
 
     @Test
@@ -114,7 +113,6 @@ class KaringHandoverValidationTest {
             },
             windows = { false },
             pause = {},
-            restorePause = {},
         )
         val result = handover.start(
             true, true,
@@ -122,7 +120,7 @@ class KaringHandoverValidationTest {
             onHandoverReleased = { cancelled = true },
         ) { error("Unexpected startup") }
         assertEquals(DesktopEngineStartOutcome.Cancelled, result)
-        assertEquals(listOf(false, true), commands)
+        assertEquals(listOf(false), commands)
         assertEquals(setOf(route), routes)
     }
 
@@ -208,7 +206,7 @@ class KaringHandoverValidationTest {
             },
         ) { error("Unexpected startup") }
         assertEquals("tun0", (result as DesktopEngineStartOutcome.Failed).conflictInterface)
-        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
     }
 
     @Test

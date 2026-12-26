@@ -5,8 +5,10 @@ import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.tooling.CompositionData
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.runComposeUiTest
 import kotlinx.coroutines.job
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -15,6 +17,7 @@ import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.settings.DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG
 
 @OptIn(ExperimentalTestApi::class, InternalComposeApi::class)
 internal class MainRootEffectsTest : MainOrchestrationFixture() {
@@ -79,7 +82,7 @@ internal class MainRootEffectsTest : MainOrchestrationFixture() {
                     state.subscriptionGroups = listOf(invalid)
                 }
                 settle()
-                onNodeWithText("Сохранённый сервер подписки больше не поддерживается desktop.").assertExists()
+                onNodeWithText("Сохранённый сервер подписки больше не поддерживается desktop.").assertIsDisplayed()
                 assertNull(state.profile)
                 runOnIdle { state.subscriptionGroups = listOf(group) }
                 settle()
@@ -87,7 +90,8 @@ internal class MainRootEffectsTest : MainOrchestrationFixture() {
                 assertNull(state.subscriptionError)
                 assertEquals(server.profileJson, state.profile?.sourceJson)
                 assertEquals(server.id, state.selectedSubscriptionProfileId)
-                onNodeWithText("Выбрать другой JSON-профиль").assertExists()
+                onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("profile")
+                onNodeWithText("Выбрать другой JSON-профиль").assertIsDisplayed()
             }
         }
     }

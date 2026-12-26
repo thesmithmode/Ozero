@@ -6,13 +6,90 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.engines.tgwss.TelegramDestination
 import ru.ozero.desktop.engines.warp.hasFullWarpSocksIpv6Capability
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import java.net.InetAddress
 
 class DesktopWarpRoutePlanFactoryTest {
+    @Test
+    fun `linux hostname retries only resolved peers at the same port`() {
+        val config = parseProfile().copy(peerEndpoint = "warp.example:2408")
+        val resolver = UpstreamBypassResolver(lookup = {
+            arrayOf(
+                InetAddress.getByName("198.51.100.1"),
+                InetAddress.getByName("198.51.100.2"),
+            )
+        })
+        val linux = DesktopWarpRoutePlanFactory.createWithResolver(
+            config, resolver, DesktopWarpRoutePlanFactory.Options(true),
+        )
+        assertEquals(listOf("198.51.100.1:2408", "198.51.100.2:2408"), linux.peerEndpointCandidates)
+        assertEquals("198.51.100.1:2408", linux.config.peerEndpoint)
+        assertEquals(
+            emptyList<String>(),
+            DesktopWarpRoutePlanFactory.createWithResolver(
+                config, resolver, DesktopWarpRoutePlanFactory.Options(linux = false, egressOnly = true),
+            ).peerEndpointCandidates,
+        )
+        val numeric = DesktopWarpRoutePlanFactory.createWithResolver(
+            config.copy(peerEndpoint = "198.51.100.1:2408"), resolver, DesktopWarpRoutePlanFactory.Options(true),
+        )
+        assertEquals(emptyList<String>(), numeric.peerEndpointCandidates)
+        assertEquals(listOf("198.51.100.1"), numeric.upstreamHosts)
+    }
+
+    @Test
+    fun `linux policy attachment uses only this generation's admitted numeric peers`() {
+        val profile = parseProfile().copy(peerEndpoint = "warp.example:2408")
+        var lookups = 0
+        val resolver = UpstreamBypassResolver(lookup = {
+            lookups++
+            if (lookups > 1) error("DNS changed or became unavailable")
+            (1..6).map { InetAddress.getByName("198.51.100.$it") }.toTypedArray()
+        })
+        val first = DesktopWarpRoutePlanFactory.createWithResolver(
+            profile, resolver, DesktopWarpRoutePlanFactory.Options(linux = true, egressOnly = true),
+        )
+        assertEquals(4, first.upstreamHosts.size)
+        assertEquals(first.routePlan.bypassRoutes, resolver.resolve(first.upstreamHosts, false))
+        assertEquals(first.upstreamHosts.map { "$it:2408" }, first.peerEndpointCandidates)
+        assertEquals(1, lookups)
+        assertThrows(RouteConfigurationException::class.java) {
+            DesktopWarpRoutePlanFactory.createWithResolver(
+                profile, resolver, DesktopWarpRoutePlanFactory.Options(linux = true, egressOnly = true),
+            )
+        }
+        val replacement = UpstreamBypassResolver(lookup = { arrayOf(InetAddress.getByName("203.0.113.17")) })
+        val second = DesktopWarpRoutePlanFactory.createWithResolver(
+            profile, replacement, DesktopWarpRoutePlanFactory.Options(linux = true, egressOnly = true),
+        )
+        assertEquals(listOf("203.0.113.17"), second.upstreamHosts)
+        assertEquals(listOf("203.0.113.17/32"), second.routePlan.bypassRoutes)
+        assertEquals(first.routePlan.bypassRoutes, resolver.resolve(first.upstreamHosts, false))
+    }
+
+    @Test
+    fun `linux dual stack policy retains precisely the helper candidate set`() {
+        val profile = parseProfile().copy(
+            peerEndpoint = "warp.example:2408",
+            interfaceAddressV6 = "2001:db8::2/128",
+            allowedIps = listOf("0.0.0.0/0", "::/0"),
+        )
+        val resolver = UpstreamBypassResolver(lookup = {
+            arrayOf(InetAddress.getByName("198.51.100.1"), InetAddress.getByName("2001:db8::1"))
+        })
+        val plan = DesktopWarpRoutePlanFactory.createWithResolver(
+            profile, resolver, DesktopWarpRoutePlanFactory.Options(linux = true, egressOnly = true),
+        )
+        assertEquals(plan.routePlan.bypassRoutes.toSet(), resolver.resolve(plan.upstreamHosts, true).toSet())
+        val endpoints = plan.routePlan.bypassRoutes.map { route ->
+            val address = route.substringBeforeLast('/')
+            if (':' in address) "[$address]:2408" else "$address:2408"
+        }
+        assertEquals(endpoints.toSet(), plan.peerEndpointCandidates.toSet())
+    }
+
     @Test
     fun `peer lookup selects the resolver for the enabled address families`() {
         val resolver = UpstreamBypassResolver(
@@ -60,7 +137,7 @@ class DesktopWarpRoutePlanFactoryTest {
     }
 
     @Test
-    fun `Windows IPv4-only full tunnel route lease declares only exact Telegram routes for its adapter`() {
+    fun `Windows IPv4-only full tunnel route lease does not inject retired destination routes`() {
         val config = parseProfile().copy(
             interfaceAddressV6 = "",
             allowedIps = listOf("0.0.0.0/0"),
@@ -69,10 +146,7 @@ class DesktopWarpRoutePlanFactoryTest {
 
         assertEquals(listOf("10.64.0.2/32"), plan.addresses)
         assertTrue(WindowsRouteSafety.isFullTunnel(plan))
-        assertEquals(
-            TelegramDestination.underlayAddresses().map { WarpTelegramRoute(plan.interfaceName, "$it/32") },
-            plan.warpTelegramRoutes,
-        )
+        assertTrue(plan.warpTelegramRoutes.isEmpty())
     }
 
     @Test
@@ -199,6 +273,27 @@ class DesktopWarpRoutePlanFactoryTest {
                     assertTrue(plan.routePlan.egressOnly)
                 }
             }
+        }
+    }
+
+    @Test
+    fun `Windows validates only routed families after the IPv6 preference is applied`() {
+        val mixed = parseProfile().copy(
+            interfaceAddressV6 = "fd00::2/128",
+            allowedIps = listOf("0.0.0.0/0", "2001:db8::/32"),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopWarpRoutePlanFactory.create(mixed, linux = false)
+        }
+        val v4 = DesktopWarpRoutePlanFactory.create(mixed, linux = false, ipv6Enabled = false)
+        assertEquals(listOf("0.0.0.0/0"), v4.config.allowedIps)
+        assertTrue(WindowsRouteSafety.isFullIPv4Tunnel(v4.routePlan))
+        val v6 = mixed.copy(interfaceAddressV4 = "", allowedIps = listOf("::/0"))
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopWarpRoutePlanFactory.create(v6, linux = false, ipv6Enabled = false)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopWarpRoutePlanFactory.create(v6, linux = false, bypassLan = true)
         }
     }
 

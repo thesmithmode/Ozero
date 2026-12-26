@@ -156,6 +156,59 @@ class DesktopLogStoreTest {
     }
 
     @Test
+    fun `FPTN diagnostic prefixes cannot expose adjacent credentials in any log path`() {
+        val file = directory.resolve("desktop.log")
+        val store = DesktopLogStore(file, fixedClock())
+        val samples = listOf(
+            "FPTN: login failed password=demo-pass",
+            "FPTN: invalid token fptn:QUJD REVGR0hJ SktMTU5P UFFSU1RV",
+            "FPTN: invalid token fptnb:QUJD REVGR0hJ SktMTU5P UFFSU1RV",
+            "token=fptn:QUJD REVGR0hJ fptnb:QUJD REVGR0hJ SktMTU5P UFFSU1RV",
+            "FPTN: request failed Authorization: Basic demo-basic",
+            "FPTN:  request failed, token=demo-token; https://example.invalid/path",
+            "FPTN: QUJD REVGR0hJ SktMTU5P UFFSU1RV password=demo-next",
+            "token=fptnb: QUJD REVGR0hJ SktMTU5P UFFSU1RV; retry=3",
+            "token=fptn:QUJD REVGR0hJ password=demo-pass",
+            "Bearer fptn:QUJD REVGR0hJ SktMTU5P UFFSU1RV",
+            "token=fptn:QUJD REVGR0hJ Bearer _demo_value",
+            "Bearer fptn:QUJD REVGR0hJ Bearer -demo_suffix",
+            "Bearer fptn:QUJD REVGR0hJ Bearer .demo_suffix",
+            "Authorization: Bearer fptn:QUJD REVGR0hJ SktMTU5P UFFSU1RV password=demo-next",
+            "FPTN: login failed password\u000b=\u000bdemo-pass",
+            "fptnb:QUJDREVGR0hJSktMTU5PUFFSU1RV vless://secret@example.invalid:443",
+            "token=fptn:QUJD REVGR0hJ SktMTU5P UFFSU1RV vless://secret@example.invalid:443",
+        )
+        val secrets = listOf(
+            "demo-pass", "demo-basic", "demo-token", "demo-next", "QUJD", "REVGR0hJ", "SktMTU5P", "UFFSU1RV",
+            "secret@",
+            "_demo_value", "-demo_suffix", ".demo_suffix",
+        )
+        for (sample in samples) {
+            val display = DesktopLogStore.sanitizeForDisplay(sample)
+            val network = DesktopLogStore.sanitizeNetworkOutput(sample)
+            store.append(DesktopLogStore.Level.ERROR, sample, sample)
+            store.appendFailure("FPTN", sample, IllegalStateException(sample))
+            store.appendCaughtFailure("FPTN", "failure", IOException(sample))
+            listOf(display, network).forEach { output ->
+                secrets.forEach { secret -> assertFalse(output.contains(secret)) }
+            }
+        }
+        val disk = Files.readString(file)
+        val visible = store.readRecent().joinToString("\n")
+        secrets.forEach { secret ->
+            assertFalse(disk.contains(secret))
+            assertFalse(visible.contains(secret))
+        }
+        assertTrue(disk.contains("<redacted>"))
+        assertTrue(disk.contains("<redacted-uri>"))
+
+        val legacy = directory.resolve("legacy.log")
+        Files.writeString(legacy, samples.joinToString("\n"))
+        val sanitizedLegacy = DesktopLogStore(legacy, fixedClock()).readRecent().joinToString("\n")
+        secrets.forEach { secret -> assertFalse(sanitizedLegacy.contains(secret)) }
+    }
+
+    @Test
     fun `append keeps opaque UUID shaped values redacted`() {
         val store = DesktopLogStore(directory.resolve("desktop.log"), fixedClock())
         val opaqueValue = "12345678-1234-1234-1234-123456789abc"
@@ -241,6 +294,31 @@ class DesktopLogStoreTest {
         assertTrue(recorded.contains("https srv#"), recorded)
         assertTrue(recorded.contains("path#"))
         secrets.forEach { assertFalse(recorded.contains(it)) }
+    }
+
+    @Test
+    fun `network output and exception records remove full credentialed URI before masking its fields`() {
+        val file = directory.resolve("desktop.log")
+        val store = DesktopLogStore(file, fixedClock())
+        val source = "request https://user:pwd@logs.example.test/short-secret-endpoint?invite=abc&token=demo " +
+            "next https://other:pass@other.example.test/private-route?password=sample"
+        val secretParts = listOf(
+            "user", "pwd", "logs.example.test", "short-secret-endpoint", "invite=abc", "demo",
+            "other.example.test", "private-route", "sample", "pass@",
+        )
+        val network = DesktopLogStore.sanitizeNetworkOutput(source)
+        store.appendCaughtFailure("test", "lookup", IOException(source))
+        store.appendFailure("test", "lookup", IOException(source))
+        val disk = Files.readString(file)
+        val visible = store.readRecent().joinToString("\n")
+        assertEquals(2, Regex("https srv#").findAll(network).count())
+        for (output in listOf(network, disk, visible)) {
+            assertTrue(Regex("https srv#").findAll(output).count() >= 2)
+            secretParts.forEach { secret -> assertFalse(output.contains(secret)) }
+        }
+        val display = DesktopLogStore.sanitizeForDisplay(source)
+        assertTrue(display.contains("https://<redacted>@logs.example.test"))
+        assertFalse(display.contains("user:pwd"))
     }
 
     @Test

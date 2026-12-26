@@ -44,6 +44,14 @@ data class GfVpnV2Settings(
         )
     }
 
+    internal fun cyberportalOnly(): GfVpnV2Settings = copy(
+        manualLinks = "",
+        subscriptionUrls = subscriptionUrls.filter(GfVpnPublicSource::isCyberportalPackUrl),
+        backendSpec = "",
+        backendApiKey = "",
+        cachedLinks = cachedLinks.filter { it.source.isCyberportalSource() },
+    )
+
     override fun toString(): String = "GfVpnV2Settings(<redacted>)"
 }
 
@@ -70,10 +78,7 @@ class GfVpnV2Catalog(
 
         fun selectedNodes(selection: String): List<GfVpnNode> {
             if (all.size <= nodes.size) return nodes
-            if (selection.isBlank() ||
-                selection == GfVpnNodeSelector.AUTO ||
-                selection.startsWith("country:")
-            ) {
+            if (GfVpnNodeSelector.isGroup(selection)) {
                 return nodes
             }
             if (nodes.any { it.key == selection }) return nodes
@@ -107,10 +112,11 @@ class GfVpnV2Catalog(
         )
         val manual = GfVpnShareLinks.parseAll(snapshot.manualLinks)
         val admittedSources = configuredGfVpnSources(snapshot)
-        val cached = snapshot.cachedLinks.filter { it.source in admittedSources }.mapNotNull { entry ->
+        val retained = snapshot.cachedLinks.filter { it.source in admittedSources }
+        val cached = interleaveCyberportalPacks(retained).mapNotNull { entry ->
             runCatching {
                 val node = GfVpnShareLinks.parse(entry.link)
-                if (entry.source == GfVpnPublicSource.CACHE_SOURCE && !safePublicSourceNode(node)) {
+                if (GfVpnPublicSource.isPublicSubscriptionSource(entry.source) && !safePublicSourceNode(node)) {
                     return@runCatching null
                 }
                 entry.country?.let(GfVpnCountries::normalize)?.let { node.copy(countryCode = it) } ?: node
@@ -119,6 +125,19 @@ class GfVpnV2Catalog(
         val parsed = NodeCache(snapshot, (manual + cached).distinctBy(GfVpnNode::key))
         parsedNodes = parsed
         return parsed.selectedNodes(settings.selection)
+    }
+
+    /** One large CP pack must not occupy the entire 128-node start window. */
+    private fun interleaveCyberportalPacks(links: List<GfVpnCachedLink>): List<GfVpnCachedLink> {
+        val grouped = links.groupBy(GfVpnCachedLink::source)
+        if (grouped.size < 2 || grouped.keys.any { !it.isCyberportalSource() }) return links
+        val queues = grouped.values.mapTo(mutableListOf()) { ArrayDeque(it) }
+        return buildList {
+            while (queues.isNotEmpty()) {
+                queues.forEach { add(it.removeFirst()) }
+                queues.removeAll { it.isEmpty() }
+            }
+        }
     }
 
     fun refresh(settings: GfVpnV2Settings, nowMs: Long, ipv6Enabled: Boolean = true): GfVpnRefreshResult {
@@ -212,7 +231,16 @@ class GfVpnV2Catalog(
     }
 
     /** Config for [GfVpnV2Engine]; null when no usable node is configured. */
-    fun engineConfig(settings: GfVpnV2Settings): String? = engineConfig(nodes(settings), settings.selection)
+    fun engineConfig(settings: GfVpnV2Settings): String? =
+        engineConfig(startNodes(settings), GfVpnNodeSelector.runtimeSelection(settings.selection))
+
+    /** Select by source before deduplication. A manual link can have the same display key as a pack node. */
+    internal fun startNodes(settings: GfVpnV2Settings): List<GfVpnNode> =
+        if (settings.selection == GfVpnNodeSelector.WHITELIST) {
+            nodes(settings.cyberportalOnly())
+        } else {
+            nodes(settings)
+        }
 
     internal fun engineConfig(candidates: List<GfVpnNode>, selection: String): String? {
         val nodes = candidates.filter { it.link.isNotEmpty() }
@@ -222,7 +250,7 @@ class GfVpnV2Catalog(
     }
 
     /** Servers whose traffic must bypass the policy TUN so the runtime can reach them directly. */
-    fun upstreamHosts(settings: GfVpnV2Settings): List<String> = nodes(settings).map(GfVpnNode::host).distinct()
+    fun upstreamHosts(settings: GfVpnV2Settings): List<String> = startNodes(settings).map(GfVpnNode::host).distinct()
 
     private fun fetch(source: String, settings: GfVpnV2Settings, ipv6Enabled: Boolean): List<GfVpnNode> =
         if (source == BACKEND) {
@@ -255,3 +283,6 @@ internal fun configuredGfVpnSources(settings: GfVpnV2Settings): Set<String> {
     }
     return sources
 }
+
+internal fun String.isCyberportalSource(): Boolean = startsWith(GfVpnV2Catalog.SUBSCRIPTION) &&
+    GfVpnPublicSource.isCyberportalPackUrl(removePrefix(GfVpnV2Catalog.SUBSCRIPTION))

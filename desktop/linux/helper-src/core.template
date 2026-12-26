@@ -26,13 +26,24 @@ import time
 import traceback
 import uuid
 
+
+def first_existing_system_executable(candidates):
+    for candidate in candidates:
+        if os.path.lexists(candidate):
+            return candidate
+    return candidates[0]
+
+
 HELPER_PATH = "/usr/libexec/ozero/ozero-net-helper"
-IP_PATH = "/usr/sbin/ip"
+IP_CANDIDATES = ("/usr/sbin/ip", "/sbin/ip", "/bin/ip", "/usr/bin/ip")
+NFT_CANDIDATES = ("/usr/sbin/nft", "/sbin/nft", "/bin/nft", "/usr/bin/nft")
+IP_PATH = first_existing_system_executable(IP_CANDIDATES)
 NMCLI_PATH = "/usr/bin/nmcli"
 SYSTEMCTL_PATH = "/usr/bin/systemctl"
 WG_PATH = "/usr/bin/wg"
 OPENVPN_UNIT = re.compile(r"(openvpn(?:-client)?)@[A-Za-z0-9][A-Za-z0-9_.-]{0,47}\.service")
 WGQUICK_UNIT = re.compile(r"wg-quick@([A-Za-z0-9_.-]{1,15})\.service")
+AWGQUICK_UNIT = re.compile(r"awg-quick@([A-Za-z0-9_.-]{1,15})\.service")
 SETPRIV_PATH = "/usr/bin/setpriv"
 HEV_PATH = "/usr/libexec/ozero/hev-socks5-tunnel"
 AWG_GO_PATH = "/usr/libexec/ozero/amneziawg-go"
@@ -40,7 +51,7 @@ AWG_PATH = "/usr/libexec/ozero/awg"
 AWG_MANIFEST_PATH = "/usr/libexec/ozero/warp-source-manifest.json"
 RESOLVECTL_PATH = "/usr/bin/resolvectl"
 BUSCTL_PATH = "/usr/bin/busctl"
-NFT_PATH = "/usr/sbin/nft"
+NFT_PATH = first_existing_system_executable(NFT_CANDIDATES)
 NFT_DNS_TABLE = "ozero_dns"
 NFT_BOUND_TABLE = "ozero_bound_ipv4"
 SYSTEMD_RESOLVED_RUNTIME_FILES = ("/run/systemd/resolve/stub-resolv.conf", "/run/systemd/resolve/resolv.conf")
@@ -76,9 +87,11 @@ BYEDPI_SOURCE_COMMIT = "7efde1b1296eaaa187b70e951894dde17527489c"
 BYEDPI_PATCH_SHA256 = "1a9c8e1ca332c086e0e6ac84c956881678611f96f66fff53430f6bcabb7e6ef7"
 CAP_NET_ADMIN_MASK = 1 << 12
 FWMARK = 438
-TGWSS_FWMARK = 439
+WARP_RELAY_FWMARK = 439
+# Retained for rollback and validation of pre-existing route journals.
+TGWSS_FWMARK = WARP_RELAY_FWMARK
 SO_MARK = 36
-TGWSS_SOCKS_PORTS = {80, 443, 5222}
+# Legacy fixed target lists are retained only to validate and roll back old journals.
 TGWSS_WARP_DOH_IP = "1.1.1.1"
 TGWSS_SOCKS_IPS = frozenset({
     "149.154.175.50", "149.154.175.51", "149.154.175.53", "149.154.175.54", "149.154.175.52",
@@ -154,8 +167,7 @@ DIAGNOSTIC_REQUEST_MODES = {
     "urnetwork-tun",
     "singbox-tun",
     "singbox-run",
-    "tgwss-underlay",
-    "tgwss-warp-egress",
+    "warp-full-egress",
 }
 DIAGNOSTIC_REQUEST_ID = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
@@ -300,7 +312,7 @@ class RouteConflictError(HelperError):
             r"[A-Za-z0-9_.-]{1,128}", owner_name
         ) else None
         self.handover_manager = handover_manager if handover_manager in {
-            "network-manager", "systemd-openvpn", "systemd-wg-quick"
+            "network-manager", "systemd-openvpn", "systemd-wg-quick", "systemd-awg-quick"
         } else None
 
 
@@ -316,6 +328,7 @@ class SessionCapacityError(HelperError):
 @@OZERO_HELPER_LEASE_STATE@@
 @@OZERO_HELPER_CORE_ROUTE_LEASES@@
 @@OZERO_HELPER_CORE_ROUTE_CONFLICT_INSPECTION@@
+@@OZERO_HELPER_CORE_VPN_HANDOVER_NETWORK_MANAGER@@
 @@OZERO_HELPER_CORE_VPN_HANDOVER@@
 @@OZERO_HELPER_CORE_ROUTE_PLAN@@
 @@OZERO_HELPER_CORE_ROUTE_OBSERVATION_AND_STATE@@
@@ -326,18 +339,160 @@ class SessionCapacityError(HelperError):
 @@OZERO_HELPER_CORE_WARP_LEASE@@
 @@OZERO_HELPER_CORE_PROCESS_LAUNCH@@
 @@OZERO_HELPER_CORE_LEASE_SUPERVISION@@
-@@OZERO_HELPER_CORE_TGWSS_RELAY@@
+@@OZERO_HELPER_CORE_WARP_RELAY@@
 @@OZERO_HELPER_SINGBOX_VALIDATION@@
 @@OZERO_HELPER_CORE_SESSION_BROKER@@
 @@OZERO_HELPER_CORE_SESSION_BROKER_LIFECYCLE@@
 @@OZERO_HELPER_CORE_SESSION_START@@
+@@OZERO_HELPER_CORE_SESSION_CLASSIFIER_DNS@@
 @@OZERO_HELPER_CORE_SESSION_START_LEASES@@
+def authorization_rule_name(uid):
+    if type(uid) is not int or not 0 < uid <= 0xFFFFFFFF:
+        raise HelperError("Invalid authorization user")
+    return "49-ozero-vpn-" + str(uid) + ".rules"
+
+
+def authorization_rule_text(uid, username):
+    authorization_rule_name(uid)
+    if not isinstance(username, str) or not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_.-]{0,255}\$?", username):
+        raise HelperError("Unsupported authorization account")
+    # Polkit exposes the account name. Check its current UID as well so a
+    # recycled name cannot inherit the grant.
+    return (
+        "// Ozero VPN authorization v1 uid=" + str(uid) + "\n"
+        "polkit.addRule(function(action, subject) {\n"
+        '  if (action.id !== "org.ozero.vpn.session.v2" ||\n'
+        '      action.lookup("program") !== "/usr/libexec/ozero/ozero-net-helper" ||\n'
+        '      action.lookup("user") !== "root" || !subject.local || !subject.active ||\n'
+        "      subject.user !== " + json.dumps(username) + ") return;\n"
+        '  try {\n'
+        '    var uid = polkit.spawn(["/usr/bin/id", "-u", "--", subject.user]).trim();\n'
+        "    if (uid === " + json.dumps(str(uid)) + ") return polkit.Result.YES;\n"
+        "  } catch (error) { }\n"
+        "});\n"
+    )
+
+
+def open_authorization_directory(create=False):
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd = os.open("/", flags)
+    try:
+        for component in ("etc", "polkit-1", "rules.d"):
+            if create and component == "rules.d":
+                try:
+                    os.mkdir(component, 0o755, dir_fd=fd)
+                except FileExistsError:
+                    pass
+            child = os.open(component, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+            info = os.fstat(fd)
+            if info.st_uid != 0 or info.st_mode & 0o022:
+                raise HelperError("Unsafe authorization directory")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def read_authorization_rule(directory, name):
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=directory)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022 or info.st_nlink != 1:
+            raise HelperError("Unsafe authorization rule")
+        data = stream.read(16385)
+        if len(data) > 16384:
+            raise HelperError("Invalid authorization rule")
+        return data
+
+
+def install_user_authorization(uid):
+    name = authorization_rule_name(uid)
+    try:
+        account = pwd.getpwuid(uid)
+    except KeyError:
+        raise HelperError("Authorization account is unavailable") from None
+    if account.pw_uid != uid:
+        raise HelperError("Invalid authorization account")
+    data = authorization_rule_text(uid, account.pw_name).encode("ascii")
+    directory = open_authorization_directory(create=True)
+    temporary = None
+    try:
+        try:
+            existing = read_authorization_rule(directory, name)
+        except FileNotFoundError:
+            existing = None
+        if existing is not None:
+            if existing != data:
+                raise HelperError("Authorization rule already exists with different contents")
+            return
+        temporary = ".ozero-vpn-" + secrets.token_hex(16)
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                     0o644, dir_fd=directory)
+        with os.fdopen(fd, "wb") as stream:
+            os.fchmod(stream.fileno(), 0o644)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(temporary, name, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
+        os.unlink(temporary, dir_fd=directory)
+        temporary = None
+        os.fsync(directory)
+    finally:
+        if temporary is not None:
+            os.unlink(temporary, dir_fd=directory)
+        os.close(directory)
+
+
+def revoke_user_authorizations(uid=None):
+    if uid is not None:
+        authorization_rule_name(uid)
+    try:
+        directory = open_authorization_directory()
+    except FileNotFoundError:
+        return
+    try:
+        names = [authorization_rule_name(uid)] if uid is not None else os.listdir(directory)
+        for name in names:
+            match = re.fullmatch(r"49-ozero-vpn-([1-9][0-9]{0,9})\.rules", name)
+            if not match:
+                continue
+            try:
+                data = read_authorization_rule(directory, name)
+            except FileNotFoundError:
+                continue
+            header = ("// Ozero VPN authorization v1 uid=" + match.group(1) + "\n").encode("ascii")
+            if not data.startswith(header):
+                raise HelperError("Unrecognized authorization rule")
+            os.unlink(name, dir_fd=directory)
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
 def main(arguments):
     global STOP_REQUESTED
     try:
-        if len(arguments) != 2:
-            raise HelperError("Usage: ozero-net-helper session|shutdown|resume")
+        if len(arguments) < 2:
+            raise HelperError("Invalid helper arguments")
         operation = arguments[1]
+        if operation in {"revoke-authorizations", "revoke-authorization"}:
+            if os.geteuid() != 0 or "PKEXEC_UID" in os.environ:
+                raise HelperError("Authorization maintenance requires root privileges")
+            if operation == "revoke-authorizations" and len(arguments) == 2:
+                uid = None
+            elif (operation == "revoke-authorization" and len(arguments) == 3 and
+                  re.fullmatch(r"[1-9][0-9]{0,9}", arguments[2])):
+                uid = int(arguments[2])
+                authorization_rule_name(uid)
+            else:
+                raise HelperError("Invalid authorization maintenance arguments")
+            validate_installation()
+            revoke_user_authorizations(uid)
+            return 0
+        if len(arguments) != 2:
+            raise HelperError("Invalid helper arguments")
         if operation in {"shutdown", "resume"}:
             if os.geteuid() != 0:
                 raise HelperError("Package maintenance requires root privileges")
@@ -353,9 +508,10 @@ def main(arguments):
             raise HelperError("Usage: ozero-net-helper session|shutdown|resume")
         STOP_REQUESTED = False
         uid, gid = validate_caller_identity()
+        validate_installation()
+        install_user_authorization(uid)
         sys.stdout.write(json.dumps({"event": "authorized", "version": 1, "uid": uid}, separators=(",", ":")) + "\n")
         sys.stdout.flush()
-        validate_installation()
         signal.signal(signal.SIGTERM, signal_stop_requested)
         signal.signal(signal.SIGINT, signal_stop_requested)
         return SessionBroker(uid, gid, sys.stdin.fileno(), sys.stdout).run()

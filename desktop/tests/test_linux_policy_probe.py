@@ -1,6 +1,8 @@
 import errno
+import hashlib
 import io
 import json
+import os
 import pathlib
 import runpy
 import socket
@@ -33,11 +35,18 @@ class LinuxPolicyProbeTest(unittest.TestCase):
     def setUp(self):
         self.alias = ALIAS
         self.resolv = "nameserver 127.0.0.53\n"
+        self.nss = "hosts: files dns\n"
+        self.hosts_file = "127.0.0.1 localhost\n"
+        self.static_proof = None
         self.domains = f"Global:\nLink 2 (eth0): lan\n{PREFIX}~."
         self.dns = PREFIX + DNS
         self.routes = {DNS: TUN, FAKE: TUN}
         self.prefsrc = SOURCE
         self.hosts = HOSTS
+        self.ip_path = next((
+            candidate for candidate in ("/usr/sbin/ip", "/sbin/ip", "/bin/ip", "/usr/bin/ip")
+            if pathlib.Path(candidate).is_file() and os.access(candidate, os.X_OK)
+        ), "/usr/sbin/ip")
         self.index = self.mock("socket.if_nametoindex", return_value=15)
         self.lookup = self.mock("socket.getaddrinfo", return_value=[(2, 1, 6, "", (FAKE, 443))])
         self.socket = self.mock("socket.socket")
@@ -56,8 +65,9 @@ class LinuxPolicyProbeTest(unittest.TestCase):
         self.addCleanup(manager.stop)
         return manager.start()
 
-    def read(self, path):
-        return {"/sys/class/net/ozero-sbox/ifalias": self.alias, "/etc/resolv.conf": self.resolv}[str(path)]
+    def read(self, path, **_kwargs):
+        return {"/sys/class/net/ozero-sbox/ifalias": self.alias, "/etc/resolv.conf": self.resolv,
+                "/etc/nsswitch.conf": self.nss, "/etc/hosts": self.hosts_file}[str(path)]
 
     def query(self, command, **options):
         self.assertEqual(options, {"timeout": 1, "stderr": subprocess.DEVNULL, "text": True})
@@ -65,20 +75,43 @@ class LinuxPolicyProbeTest(unittest.TestCase):
             return self.domains
         if command == ("/usr/bin/resolvectl", "dns", TUN):
             return self.dns
-        self.assertEqual(command[:-1], ("/usr/sbin/ip", "-j", "-4", "route", "get"))
+        self.assertEqual(command[:-1], (self.ip_path, "-j", "-4", "route", "get"))
         return json.dumps([{"dev": self.routes[command[-1]], "prefsrc": self.prefsrc}])
 
     def probe(self, status):
         output = io.StringIO()
-        argv = [str(PROBE), TUN, SOURCE, "198.18.0.0/15", DNS, *self.hosts]
+        argv = [str(PROBE), TUN, SOURCE, "198.18.0.0/15", DNS,
+                *([self.static_proof] if self.static_proof else []), *self.hosts]
         with patch.object(sys, "argv", argv), redirect_stdout(output), self.assertRaises(SystemExit) as exited:
             runpy.run_path(str(PROBE), run_name="__main__")
         self.assertEqual(exited.exception.code, 0)
         data = json.loads(output.getvalue())
         self.assertEqual(data.pop("status"), status)
-        if status != "ok":
+        self.reason = data.pop("reason", None)
+        if status not in ("ok", "nft-ok"):
+            self.assertIn(self.reason, (None, "dns", "tls", "http", "network", "timeout", "mixed", "checker", "checker_ca"))
             self.assertEqual(data, {})
         return data
+
+    def test_failure_categories_are_bounded_and_do_not_change_probe_status(self):
+        self.lookup.side_effect = socket.gaierror(socket.EAI_AGAIN, "private.example")
+        self.probe("unavailable")
+        self.assertEqual(self.reason, "dns")
+        self.lookup.side_effect = None
+        self.context.wrap_socket.side_effect = ssl.SSLCertVerificationError("private certificate")
+        self.probe("unavailable")
+        self.assertEqual(self.reason, "tls")
+        self.context.wrap_socket.side_effect = None
+        self.stream.makefile.return_value = response(b"private response", status=503)
+        self.probe("unavailable")
+        self.assertEqual(self.reason, "http")
+        self.raw.connect.side_effect = TimeoutError("private destination")
+        self.probe("endpoints")
+        self.assertEqual(self.reason, "timeout")
+        self.raw.connect.side_effect = None
+        self.context.cert_store_stats.return_value = {"x509_ca": 0}
+        self.probe("unavailable")
+        self.assertEqual(self.reason, "checker_ca")
 
     def test_https_is_bound_before_connect_and_uses_only_validated_metadata(self):
         self.resolv = "nameserver 127.0.0.54\n"
@@ -94,6 +127,34 @@ class LinuxPolicyProbeTest(unittest.TestCase):
         ])
         self.context.wrap_socket.assert_called_once_with(self.raw, server_hostname=HOSTS[0])
         self.assertIn(b"GET /json/ HTTP/1.1\r\nHost: ipapi.co\r\n", self.stream.sendall.call_args.args[0])
+
+    def test_system_dns_is_rechecked_after_https_without_a_second_dns_query(self):
+        for change, status in (
+            (lambda: setattr(self, "resolv", "nameserver 192.168.1.1\n"), "egress"),
+            (lambda: setattr(self, "resolv", "nameserver 127.0.0.54\n"), "egress"),
+            (lambda: setattr(self, "dns", PREFIX + "9.9.9.9"), "dns"),
+            (lambda: setattr(self, "domains", PREFIX + "~.\nLink 7 (foreign): ~co"), "unavailable"),
+            (lambda: setattr(self, "alias", "Ozero sing-box 00000000-0000-4000-8000-000000000001"), "route"),
+        ):
+            with self.subTest(status=status):
+                self.resolv = "nameserver 127.0.0.53\n"
+                self.dns = PREFIX + DNS
+                self.domains = f"Global:\nLink 2 (eth0): lan\n{PREFIX}~."
+                self.alias = ALIAS
+                self.lookup.reset_mock()
+                def received_response(*_args, **_kwargs):
+                    change()
+                    return response({"ip": "8.8.8.8"})
+                self.stream.makefile.side_effect = received_response
+                self.probe(status)
+                self.lookup.assert_called_once_with("ipapi.co.", 443, socket.AF_INET, socket.SOCK_STREAM)
+
+    def test_ip_lookup_uses_a_fixed_non_usrmerge_candidate_when_usr_sbin_is_missing(self):
+        self.ip_path = "/bin/ip"
+        with patch("pathlib.Path.is_file", autospec=True, side_effect=lambda path: str(path) == "/bin/ip"), \
+                patch("os.access", return_value=True):
+            self.assertEqual(self.probe("ok")["ip"], "8.8.8.8")
+        self.assertTrue(any(call.args[0][0] == "/bin/ip" for call in self.commands.call_args_list))
 
     def test_redirect_is_not_followed_and_second_service_is_pinned(self):
         self.stream.makefile.side_effect = [
@@ -137,6 +198,37 @@ class LinuxPolicyProbeTest(unittest.TestCase):
         transaction = struct.unpack_from("!H", packet)[0]
         return (struct.pack("!6H", transaction, 0x8180, 1, 1, 0, 0) + packet[12:]
                 + b"\xc0\x0c" + struct.pack("!HHIH", 1, 1, 30, 4) + socket.inet_aton(FAKE))
+
+    def test_static_guard_proof_uses_each_system_server_and_preserves_bound_sockets(self):
+        self.resolv = "nameserver 192.168.1.1\nnameserver 8.8.8.8\n"
+        files = [item.splitlines() for item in (self.resolv, self.nss, self.hosts_file)]
+        digest = hashlib.sha256(json.dumps(files, separators=(",", ":"), sort_keys=True).encode()).hexdigest()
+        self.static_proof = "--static-proof=" + ALIAS.removeprefix("Ozero sing-box ") + ":15:" + digest
+        self.raw.recv.side_effect = self.static_dns_reply
+        self.probe("nft-ok")
+        self.lookup.assert_not_called()
+        self.assertEqual([call(("192.168.1.1", 53)), call(("8.8.8.8", 53)), call((FAKE, 443))],
+                         self.raw.connect.call_args_list)
+        self.assertEqual([call(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"ozero-sbox\0")] * 3,
+                         self.raw.setsockopt.call_args_list)
+
+    def test_changed_static_configuration_never_claims_verified_dns(self):
+        self.resolv = "nameserver 192.168.1.1\n"
+        self.static_proof = "--static-proof=" + ALIAS.removeprefix("Ozero sing-box ") + ":15:" + "0" * 64
+        self.raw.recv.side_effect = self.static_dns_reply
+        self.probe("egress")
+        self.assertEqual([call((DNS, 53)), call((FAKE, 443))], self.raw.connect.call_args_list)
+        self.lookup.assert_not_called()
+
+    def test_static_configuration_changed_during_https_downgrades_to_unverified(self):
+        self.resolv = "nameserver 192.168.1.1\n"
+        files = [item.splitlines() for item in (self.resolv, self.nss, self.hosts_file)]
+        digest = hashlib.sha256(json.dumps(files, separators=(",", ":"), sort_keys=True).encode()).hexdigest()
+        self.static_proof = "--static-proof=" + ALIAS.removeprefix("Ozero sing-box ") + ":15:" + digest
+        self.raw.recv.side_effect = self.static_dns_reply
+        self.stream.sendall.side_effect = lambda _: setattr(self, "hosts_file", "127.0.0.1 ipapi.co\n")
+        self.probe("egress")
+        self.lookup.assert_not_called()
 
     def test_static_dns_proves_bound_transport_without_claiming_system_dns_is_verified(self):
         self.dns = PREFIX
@@ -343,6 +435,27 @@ class LinuxPolicyProbeTest(unittest.TestCase):
         self.hosts = HOSTS
         self.raw.connect.side_effect = None
         self.context.wrap_socket.side_effect = ssl.SSLCertVerificationError()
+        self.probe("unavailable")
+
+    def test_unknown_endpoint_is_rejected_before_any_known_endpoint_is_contacted(self):
+        self.hosts = [HOSTS[0], "unsupported.example"]
+        self.probe("unavailable")
+        self.assertEqual(self.reason, "checker")
+        self.lookup.assert_not_called()
+        self.socket.assert_not_called()
+
+    def test_network_failures_with_dns_skip_or_duplicate_host_are_inconclusive(self):
+        self.hosts = ALL_HOSTS
+        self.lookup.side_effect = [
+            socket.gaierror(socket.EAI_AGAIN, "temporary failure"),
+            *[[(2, 1, 6, "", (FAKE, 443))]] * (len(ALL_HOSTS) - 1),
+        ]
+        self.raw.connect.side_effect = ConnectionRefusedError()
+        self.probe("unavailable")
+        self.assertEqual(self.raw.connect.call_count, len(ALL_HOSTS) - 1)
+
+        self.lookup.side_effect = None
+        self.hosts = [HOSTS[0], HOSTS[0]]
         self.probe("unavailable")
 
     def test_all_services_unreachable_is_inconclusive_not_a_teardown(self):

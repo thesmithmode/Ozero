@@ -41,7 +41,6 @@ class StartSequenceCoordinatorContractTest {
         val budgets = mapOf(
             EngineId.OPERA to 75_000L,
             EngineId.MASQUE to 60_000L,
-            EngineId.TGWSS to 180_000L,
             EngineId.GFVPN to 310_000L,
         )
         budgets.forEach { (engine, timeout) ->
@@ -59,7 +58,6 @@ class StartSequenceCoordinatorContractTest {
         val budgets = mapOf(
             EngineId.OPERA to 100_000L,
             EngineId.MASQUE to 90_000L,
-            EngineId.TGWSS to 210_000L,
             EngineId.GFVPN to 540_000L,
         )
         for (engine in EngineId.entries) {
@@ -113,8 +111,8 @@ class StartSequenceCoordinatorContractTest {
             "OzeroVpnService обязан инжектить startSequence через by lazy.",
         )
         assertTrue(
-            serviceSource.contains("startSequence.run()"),
-            "startVpn обязан вызывать startSequence.run() вместо inline runStartSequence.",
+            serviceSource.contains("startSequence.run(explicit)"),
+            "startVpn обязан передавать признак запуска в startSequence.run(explicit).",
         )
     }
 
@@ -265,7 +263,7 @@ class StartSequenceCoordinatorContractTest {
 
     @Test
     fun `run — onProbing вызывается ДО watchdog failure при no engine reachable — UI не застревает в Idle`() {
-        val runBody = source.substringAfter("suspend fun run()")
+        val runBody = source.substringAfter("suspend fun run(explicit: Boolean = false)")
             .substringBefore("private suspend fun resolveEnginePicks(")
         val noPicksIdx = runBody.indexOf("if (picks.isEmpty()) {")
         val handleIdx = runBody.indexOf("handleNoEnginePicks(manualEngine, effectiveSettings)")

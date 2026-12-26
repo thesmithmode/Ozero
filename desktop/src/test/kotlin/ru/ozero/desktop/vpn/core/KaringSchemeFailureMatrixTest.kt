@@ -126,7 +126,7 @@ class KaringSchemeFailureMatrixTest {
             )
             assertEquals(index == entries.lastIndex, result)
         }
-        assertEquals(listOf("/test/karing.desktop:karing://connect?background=true"), launches)
+        assertEquals(listOf("/opt/Karing App/karing:karing://connect?background=true"), launches)
         assertFalse(
             KaringScheme.linux(true, { "karing.desktop" }, { error("read denied") }) { _, _ ->
                 error("Unexpected launch")

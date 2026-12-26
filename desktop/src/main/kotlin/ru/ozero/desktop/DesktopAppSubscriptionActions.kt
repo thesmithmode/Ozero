@@ -191,6 +191,31 @@ internal fun DesktopAppState.changeSingboxChainMember(id: String, add: Boolean, 
     )
 }
 
+/** A stale row cannot reorder a live route or a chain with missing profiles. */
+internal fun DesktopAppState.moveSingboxChainMember(id: String, delta: Int) {
+    if (delta !in setOf(-1, 1) || desktopBackupRestoring || refreshingSubscriptionId != null) return
+    if (!subscriptionStoreAvailable || singboxProfileChangeBlocked(cachedSelection = true)) return
+    val ids = userPreferences.singboxChainProfileIds
+    val present = subscriptionGroups.flatMap { it.profiles }.map { it.id }.toSet()
+    if (ids.any { it !in present } || selectedSubscriptionProfileId?.let { it in ids } == true) return
+    val index = ids.indexOf(id)
+    val destination = index + delta
+    if (index < 0 || destination !in ids.indices) return
+    val updated = ids.toMutableList().apply {
+        removeAt(index)
+        add(destination, id)
+    }
+    val autoPlanFailed = singboxAutomaticSelected &&
+        singboxAutomaticCatalog.plan(subscriptionGroups, updated, userPreferences.ipv6Enabled).isFailure
+    if (autoPlanFailed) {
+        profileSaveError = "После изменения цепочки нет доступного маршрута для авто-выбора."
+        return
+    }
+    savePreferenceChange(
+        userPreferences.copy(singboxChainProfileIds = updated), "Не удалось сохранить цепочку sing-box.",
+    )
+}
+
 internal val DesktopAppState.setSubscriptionProfileSortByName: (Boolean) -> Unit get() = sort@{ enabled ->
     if (settingsChangeBlocked || preferenceGenerationBlocked || !subscriptionStoreAvailable) return@sort
     val updatedPreferences = userPreferences.copy(singboxSortByName = enabled)

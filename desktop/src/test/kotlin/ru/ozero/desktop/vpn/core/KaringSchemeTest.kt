@@ -50,8 +50,8 @@ class KaringSchemeTest {
         }
         assertEquals(
             listOf(
-                "/test/karing.desktop" to "karing://connect?background=true",
-                "/test/karing.desktop" to "karing://disconnect?background=true",
+                "karing" to "karing://connect?background=true",
+                "karing" to "karing://disconnect?background=true",
             ),
             calls,
         )

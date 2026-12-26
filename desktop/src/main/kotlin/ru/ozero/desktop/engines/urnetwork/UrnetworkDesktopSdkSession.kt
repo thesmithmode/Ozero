@@ -5,8 +5,10 @@ import java.io.IOException
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import com.sun.jna.ptr.PointerByReference
+import org.json.JSONObject
 import ru.ozero.desktop.vpn.core.withCleanupFailure
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 
@@ -18,6 +20,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
     private val packetBridge: UrnetworkPacketTunnelBridge,
     private val packetBridgeFailure: CompletableFuture<Throwable>,
     routeLease: AutoCloseable,
+    private val expectedLocation: UrnetworkDesktopLocationChoice?,
 ) : UrnetworkDesktopRuntimeSession {
     private val running = AtomicBoolean(true)
     private val closed = AtomicBoolean(false)
@@ -40,7 +43,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
         running.get() &&
             !closed.get() &&
             packetBridge.isHealthy() &&
-            hasConnectedProvider(nativeApi, connectController)
+            hasConnectedProvider(nativeApi, connectController, expectedLocation)
 
     @Synchronized
     override fun serviceSnapshot(query: String): UrnetworkDesktopServices? {
@@ -118,7 +121,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
                     failSession(bridgeFailure)
                     return
                 }
-                if (!hasConnectedProvider(nativeApi, connectController)) {
+                if (!hasConnectedProvider(nativeApi, connectController, expectedLocation)) {
                     failSession(IOException("URnetwork connection ended unexpectedly"))
                     return
                 }
@@ -157,7 +160,6 @@ internal class UrnetworkDesktopSdkSession private constructor(
     }
 
     companion object {
-        private const val START_TIMEOUT_SECONDS = 45L
         private const val MONITOR_INTERVAL_MILLIS = 250L
         private const val MONITOR_STOP_TIMEOUT_MILLIS = 2_000L
 
@@ -170,12 +172,13 @@ internal class UrnetworkDesktopSdkSession private constructor(
             callerOwnsStartupResources: Boolean = false,
             performanceSettings: UrnetworkDesktopPerformanceSettings? = null,
             selectedLocation: UrnetworkDesktopLocationChoice? = null,
+            controlPinsJson: String? = null,
         ): UrnetworkDesktopSdkSession {
             require(termsAccepted) { "URnetwork terms must be accepted before loading the SDK" }
             try {
                 return startSession(
                     tunnel, routeLease, storageDirectory, appVersion, termsAccepted,
-                    performanceSettings, selectedLocation,
+                    performanceSettings, selectedLocation, controlPinsJson,
                 )
             } catch (failure: Throwable) {
                 if (callerOwnsStartupResources) throw failure
@@ -199,12 +202,13 @@ internal class UrnetworkDesktopSdkSession private constructor(
             termsAccepted: Boolean,
             performanceSettings: UrnetworkDesktopPerformanceSettings?,
             selectedLocation: UrnetworkDesktopLocationChoice?,
+            controlPinsJson: String?,
         ): UrnetworkDesktopSdkSession {
             require(termsAccepted) { "URnetwork terms must be accepted before loading the SDK" }
             val loaded = UrnetworkNativeLibrary.load(storageDirectory.toAbsolutePath().toString())
             val api = loaded.api
             val bootstrap = UrnetworkDesktopAuthBootstrapper(api, storageDirectory, appVersion)
-                .bootstrap(termsAccepted)
+                .bootstrap(termsAccepted, controlPinsJson)
             var device = 0L
             var controller = 0L
             var bridge: UrnetworkPacketTunnelBridge? = null
@@ -236,28 +240,20 @@ internal class UrnetworkDesktopSdkSession private constructor(
                 val providerReady = AtomicBoolean(false)
                 val pumpFailure = activeBridge.start(providerReady::get)
                 connectUrnetworkLocation(api, controller, selectedLocation)
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(START_TIMEOUT_SECONDS)
-                while (System.nanoTime() < deadline) {
-                    pumpFailure.getNow(null)?.let { throw IllegalStateException("URnetwork packet path failed", it) }
-                    if (hasConnectedProvider(api, controller, starting = true)) {
-                        requireUrnetworkSelectedLocation(api, controller, selectedLocation)
-                        check(activeBridge.isHealthy()) { "URnetwork packet bridge is not ready" }
-                        providerReady.set(true)
-                        val session = UrnetworkDesktopSdkSession(
-                            api,
-                            bootstrap,
-                            device,
-                            controller,
-                            activeBridge,
-                            pumpFailure,
-                            routeLease,
-                        )
-                        activeBridge.takeTunnelOwnership()
-                        return session
-                    }
-                    Thread.sleep(START_POLL_INTERVAL_MILLIS)
-                }
-                throw IllegalStateException("URnetwork did not establish an authenticated connection")
+                awaitUrnetworkProvider(api, controller, selectedLocation, activeBridge, pumpFailure)
+                providerReady.set(true)
+                val session = UrnetworkDesktopSdkSession(
+                    api,
+                    bootstrap,
+                    device,
+                    controller,
+                    activeBridge,
+                    pumpFailure,
+                    routeLease,
+                    selectedLocation,
+                )
+                activeBridge.takeTunnelOwnership()
+                return session
             } catch (failure: Throwable) {
                 val cleanup = startupCleanup(api, bootstrap, bridge, controller, device)
                 throwAfterStartupCleanup(failure, cleanup)
@@ -297,9 +293,10 @@ internal class UrnetworkDesktopSdkSession private constructor(
             return SequentialStartupCleanup(resources)
         }
 
-        private fun hasConnectedProvider(
+        internal fun hasConnectedProvider(
             api: UrnetworkNativeApi,
             controller: Long,
+            selectedLocation: UrnetworkDesktopLocationChoice?,
             starting: Boolean = false,
         ): Boolean {
             val status = UrnetworkNativeLibrary.takeString(
@@ -307,17 +304,53 @@ internal class UrnetworkDesktopSdkSession private constructor(
                 api.urnet_connect_view_controller_get_connection_status(controller),
             )
             check(!starting || status != "CONNECT_FAILED") { "URnetwork could not establish a provider connection" }
-            return status == "CONNECTED" && api.urnet_connect_view_controller_get_connected(controller) != 0.toByte()
+            val linux = System.getProperty("os.name").orEmpty().startsWith("Linux", ignoreCase = true)
+            if (!linux && status != "CONNECTED") return false
+            if (linux && status != "CONNECTED" && status != "CONNECTING") return false
+            if (api.urnet_connect_view_controller_get_connected(controller) == 0.toByte()) return false
+            if (!linux) return true
+            val expected = JSONObject()
+            if (selectedLocation == null) {
+                expected.put("best_available", true)
+            } else {
+                expected.put("location_id", selectedLocation.id)
+            }
+            return api.urnet_ozero_provider_ready(controller, expected.toString()) != 0.toByte()
         }
 
         private const val DEVICE_DESCRIPTION = "Ozero Desktop"
         private const val DEVICE_SPEC = "desktop-x86_64"
-        private const val START_POLL_INTERVAL_MILLIS = 100L
     }
 }
 
+private fun awaitUrnetworkProvider(
+    api: UrnetworkNativeApi,
+    controller: Long,
+    selectedLocation: UrnetworkDesktopLocationChoice?,
+    bridge: UrnetworkPacketTunnelBridge,
+    pumpFailure: CompletableFuture<Throwable>,
+) {
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(45L)
+    while (System.nanoTime() < deadline) {
+        requireUrnetworkStartupNotInterrupted()
+        pumpFailure.getNow(null)?.let { throw IllegalStateException("URnetwork packet path failed", it) }
+        if (UrnetworkDesktopSdkSession.hasConnectedProvider(api, controller, selectedLocation, starting = true)) {
+            requireUrnetworkSelectedLocation(api, controller, selectedLocation)
+            check(bridge.isHealthy()) { "URnetwork packet bridge is not ready" }
+            requireUrnetworkStartupNotInterrupted()
+            return
+        }
+        Thread.sleep(100L)
+    }
+    throw TimeoutException("URnetwork provider readiness timed out after 45 seconds")
+}
+
+private fun requireUrnetworkStartupNotInterrupted() {
+    if (Thread.currentThread().isInterrupted) throw InterruptedException("URnetwork startup cancelled")
+}
+
 /** Native close and release are separate operations and may need separate retries. */
-private class NativeStartupHandle(
+internal class NativeStartupHandle(
     private val api: UrnetworkNativeApi,
     private val handle: Long,
     private val closeHandle: (Long) -> Unit,

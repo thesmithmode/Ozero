@@ -4,7 +4,6 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
-import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -15,8 +14,8 @@ import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.gfvpn.GfVpnBackendSource
 import ru.ozero.desktop.engines.gfvpn.GfVpnCachedLink
 import ru.ozero.desktop.engines.gfvpn.GfVpnLatencyProbe
-import ru.ozero.desktop.engines.gfvpn.GfVpnShareLinks
 import ru.ozero.desktop.engines.gfvpn.GfVpnNodeSelector
+import ru.ozero.desktop.engines.gfvpn.GfVpnShareLinks
 import ru.ozero.desktop.engines.gfvpn.GfVpnSubscriptionSource
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Catalog
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
@@ -104,6 +103,17 @@ class DesktopGfVpnControllerTest {
         assertEquals(listOf("127.0.0.1"), safe.getValue("manual.example"))
         val localOnly = publicSourceSafeAddresses(settings, mapOf("node.example" to listOf("127.0.0.1")))
         assertFalse(localOnly.containsKey("node.example"))
+
+        val cyberportalUrl = "https://warp-gen.cyb-portal.org/CP-002"
+        val cyberportalSettings = GfVpnV2Settings(
+            subscriptionUrls = listOf(cyberportalUrl),
+            cachedLinks = listOf(GfVpnCachedLink(link, "sub:$cyberportalUrl")),
+        )
+        assertEquals(
+            listOf("8.8.8.8"),
+            publicSourceSafeAddresses(cyberportalSettings, mapOf("node.example" to listOf("127.0.0.1", "8.8.8.8")))
+                .getValue("node.example"),
+        )
     }
 
     @Test
@@ -337,131 +347,5 @@ class DesktopGfVpnControllerTest {
             )
         })
         assertTrue(missingRuntime.validateStart(GfVpnV2Settings(manualLinks = fast)).isFailure)
-    }
-
-    @Test
-    fun prepareStartBuildsEngineConfigAndUpstreamHostsOnSupportedPlatforms() {
-        val settings = GfVpnV2Settings(manualLinks = fast + "\n" + slow, selection = "country:NL")
-        val controller = controller()
-        assertTrue(controller.supported)
-        val plan = controller.prepareStart(settings).getOrThrow()
-        plan.engine.use {
-            val config = JSONObject(plan.configJson)
-            assertEquals("country:NL", config.getString("selection"))
-            assertEquals(2, config.getJSONArray("links").length())
-            assertEquals(listOf("192.0.2.2", "2001:db8::2"), plan.upstreamHosts)
-        }
-    }
-
-    @Test
-    fun firstStartLoadsAnUncachedSubscriptionWithoutAllocatingDuringValidation() {
-        val controller = controller()
-        val settings = GfVpnV2Settings(subscriptionUrls = listOf("https://sub.example/private"))
-        assertTrue(controller.validateStart(settings).isSuccess)
-        val plan = controller.prepareStart(settings).getOrThrow()
-        plan.engine.use {
-            assertEquals(listOf("192.0.2.1", "2001:db8::1"), plan.upstreamHosts)
-            assertEquals(1, JSONObject(plan.configJson).getJSONArray("links").length())
-        }
-        assertEquals(GfVpnV2Settings(), controller.load().getOrThrow())
-    }
-
-    @Test
-    fun selectedManualNodeStartsWithoutReadingUnrelatedSources() {
-        val requests = mutableListOf<String>()
-        val controller = controller(onFetch = { requests += it })
-        val settings = GfVpnV2Settings(
-            manualLinks = slow,
-            subscriptionUrls = listOf("https://sub.example/new"),
-            backendSpec = "https://backend.example/config",
-        )
-        val selected = settings.copy(selection = controller.nodes(settings).single().key)
-        assertTrue(controller.validateStart(selected).isSuccess)
-        val plan = controller.prepareStart(selected).getOrThrow()
-        assertEquals(listOf("192.0.2.2", "2001:db8::2"), plan.upstreamHosts)
-        assertTrue(requests.isEmpty(), requests.toString())
-    }
-
-    @Test
-    fun unknownKeyAndGroupSelectionsStillLoadAnUncachedSubscriptionEvenWithManualNodes() {
-        val requests = mutableListOf<String>()
-        val controller = controller(onFetch = { requests += it })
-        val subscription = "https://sub.example/new"
-        val settings = GfVpnV2Settings(manualLinks = slow, subscriptionUrls = listOf(subscription))
-        val fastKey = controller.nodes(GfVpnV2Settings(manualLinks = fast)).single().key
-        val fastHosts = setOf("192.0.2.1", "2001:db8::1")
-        val slowHosts = setOf("192.0.2.2", "2001:db8::2")
-        val cases = mapOf(fastKey to fastHosts, "auto" to (fastHosts + slowHosts), "country:NL" to slowHosts)
-        for ((selection, expected) in cases) {
-            requests.clear()
-            val plan = controller.prepareStart(settings.copy(selection = selection)).getOrThrow()
-            assertEquals(listOf(subscription), requests, selection)
-            assertEquals(expected, plan.upstreamHosts.toSet(), selection)
-        }
-    }
-
-    @Test
-    fun cachedExplicitSelectionStartsWithoutRefreshingAnUnrelatedSource() {
-        val requests = mutableListOf<String>()
-        val controller = controller(onFetch = { requests += it })
-        val loaded = "https://sub.example/loaded"
-        val settings = GfVpnV2Settings(
-            subscriptionUrls = listOf(loaded, "https://sub.example/unrelated"),
-            cachedLinks = listOf(GfVpnCachedLink(fast, GfVpnV2Catalog.SUBSCRIPTION + loaded)),
-        )
-        val selected = settings.copy(selection = controller.nodes(settings).single().key)
-        assertTrue(controller.validateStart(selected).isSuccess)
-        val plan = controller.prepareStart(selected).getOrThrow()
-        assertEquals(listOf("192.0.2.1", "2001:db8::1"), plan.upstreamHosts)
-        assertNull(plan.initialRefresh)
-        assertTrue(requests.isEmpty())
-    }
-
-    @Test
-    fun cachedKeyFromRemovedSourceCannotBypassRefresh() {
-        val requests = mutableListOf<String>()
-        val controller = controller(subscription = slow, onFetch = { requests += it })
-        val subscription = "https://sub.example/new"
-        val settings = GfVpnV2Settings(
-            subscriptionUrls = listOf(subscription),
-            cachedLinks = listOf(GfVpnCachedLink(fast, "sub:https://sub.example/old")),
-        )
-        assertTrue(controller.nodes(settings).isEmpty())
-        val removedKey = controller.nodes(GfVpnV2Settings(manualLinks = fast)).single().key
-        val selected = settings.copy(selection = removedKey)
-        assertTrue(controller.prepareStart(selected).isFailure)
-        assertEquals(listOf(subscription), requests)
-        requests.clear()
-        val withoutSource = selected.copy(subscriptionUrls = emptyList())
-        assertFalse(controller.hasStartInput(withoutSource, controller.nodes(withoutSource)))
-        assertTrue(controller.prepareStart(withoutSource).isFailure)
-        assertTrue(requests.isEmpty())
-    }
-
-    @Test
-    fun unsupportedPlatformDoesNotReadSources() {
-        val requests = mutableListOf<String>()
-        val controller = controller(os = "Mac OS X", onFetch = { requests += it })
-        val settings = GfVpnV2Settings(subscriptionUrls = listOf("https://sub.example/new"))
-        assertEquals(GfVpnV2Runtime.UNSUPPORTED_MESSAGE, controller.prepareStart(settings).exceptionOrNull()?.message)
-        assertTrue(requests.isEmpty(), requests.toString())
-    }
-
-    @Test
-    fun prepareStartInIpv4ModeUsesOnlyResolvedIpv4Addresses() {
-        val plan = controller().prepareStart(GfVpnV2Settings(manualLinks = fast), ipv6Enabled = false).getOrThrow()
-        plan.engine.use {
-            assertEquals(listOf("192.0.2.1"), plan.upstreamHosts)
-        }
-    }
-
-    @Test
-    fun prepareStartExplainsMissingNodesAndUnsupportedPlatforms() {
-        val missing = controller().prepareStart(GfVpnV2Settings())
-        assertEquals(DesktopGfVpnController.MISSING_NODES_MESSAGE, missing.exceptionOrNull()?.message)
-
-        val windows = controller(os = "Windows 11")
-        assertTrue(windows.supported)
-        assertTrue(windows.prepareStart(GfVpnV2Settings(manualLinks = fast)).isSuccess)
     }
 }

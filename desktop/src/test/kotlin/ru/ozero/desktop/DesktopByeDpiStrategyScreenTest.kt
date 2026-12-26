@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -18,6 +19,8 @@ import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiSiteResult
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyCandidate
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyCatalog
@@ -129,6 +132,82 @@ internal class DesktopByeDpiStrategyScreenTest {
         onNodeWithText(DesktopStrings.get("desktop_bye_strategy_assets_missing", "en")).assertIsDisplayed()
         onNodeWithTag("desktop-byedpi-strategy-start").assertIsNotEnabled()
         onNodeWithTag("desktop-byedpi-strategy-group").assertIsNotEnabled()
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `running and pending cleanup block edits until explicit stop finishes`(cleanup: Boolean) = runComposeUiTest {
+        val state = mutableStateOf(DesktopByeDpiStrategyState(running = !cleanup, cleanupPending = cleanup))
+        var stops = 0
+        var starts = 0
+        setContent {
+            OzeroDesktopTheme(languageTag = "en") {
+                Box(Modifier.size(560.dp, 800.dp)) {
+                    DesktopByeDpiStrategyScreen(
+                        Modifier, state.value, canStart = true, canApply = true,
+                        onBack = {}, onStart = { starts++ }, onStop = {
+                            stops++
+                            state.value = DesktopByeDpiStrategyState()
+                        },
+                        onApply = {},
+                    )
+                }
+            }
+        }
+        onNodeWithTag("desktop-byedpi-strategy-group").assertIsNotEnabled()
+        onNodeWithTag("desktop-byedpi-strategy-start").assertDoesNotExist()
+        onNodeWithTag("desktop-byedpi-saved").performScrollTo().performClick()
+        onNodeWithTag("desktop-byedpi-saved-add").performScrollTo().assertIsNotEnabled()
+        onNodeWithTag("desktop-byedpi-strategy-stop").performScrollTo().assertIsDisplayed().performClick()
+        onNodeWithTag("desktop-byedpi-strategy-stop").assertDoesNotExist()
+        onNodeWithTag("desktop-byedpi-strategy-start").performScrollTo().assertIsEnabled().performClick()
+        onNodeWithTag("desktop-byedpi-saved-add").performScrollTo().assertIsEnabled()
+        runOnIdle {
+            assertEquals(1, stops)
+            assertEquals(1, starts)
+        }
+    }
+
+    @Test
+    fun `failed strategy save retains inputs and only a successful retry adds it`() = runComposeUiTest {
+        val entries = mutableStateOf(emptyList<DesktopSavedByeDpiStrategy>())
+        val attempts = mutableListOf<Pair<String, String>>()
+        var allowSave = false
+        setContent {
+            OzeroDesktopTheme(languageTag = "en") {
+                Box(Modifier.size(560.dp, 800.dp)) {
+                    DesktopByeDpiStrategyScreen(
+                        Modifier, DesktopByeDpiStrategyState(),
+                        canStart = true, canApply = true, onBack = {}, onStart = {}, onStop = {}, onApply = {},
+                        saved = DesktopSavedByeDpiPanel(
+                            entries = entries.value,
+                            edit = { id, name, args ->
+                                attempts += name to args
+                                if (allowSave) {
+                                    entries.value = DesktopSavedByeDpiStrategies.edit(entries.value, id, name, args)
+                                }
+                                allowSave
+                            },
+                        ),
+                    )
+                }
+            }
+        }
+        onNodeWithTag("desktop-byedpi-saved").performClick()
+        onNodeWithTag("desktop-byedpi-saved-add").performClick()
+        onNodeWithTag("desktop-byedpi-saved-confirm").assertIsNotEnabled()
+        onNodeWithTag("desktop-byedpi-saved-name").performTextInput("Retry candidate")
+        onNodeWithTag("desktop-byedpi-saved-args").performTextInput("-s2")
+        onNodeWithTag("desktop-byedpi-saved-confirm").performClick()
+        onNodeWithText(DesktopStrings.get("desktop_bye_strategy_library_failed", "en")).assertIsDisplayed()
+        assertEquals(emptyList<DesktopSavedByeDpiStrategy>(), entries.value)
+        runOnIdle { allowSave = true }
+        onNodeWithTag("desktop-byedpi-saved-confirm").performClick()
+        onNodeWithText("Retry candidate").assertIsDisplayed()
+        runOnIdle {
+            assertEquals(listOf("Retry candidate" to "-s2", "Retry candidate" to "-s2"), attempts)
+            assertEquals("-s2", entries.value.single().args)
+        }
     }
 
     @Test

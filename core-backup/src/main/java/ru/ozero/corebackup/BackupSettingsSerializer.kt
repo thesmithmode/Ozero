@@ -16,6 +16,7 @@ internal object BackupSettingsSerializer {
         s.splitMode?.let { obj.put("splitMode", it) }
         s.ipv6Enabled?.let { obj.put("ipv6Enabled", it) }
         s.autoStart?.let { obj.put("autoStart", it) }
+        s.engineConfirmationRequired?.let { obj.put("engineConfirmationRequired", it) }
         s.manualEngine?.let { obj.put("manualEngine", it) }
         s.bydpiWinningArgs?.let { obj.put("bydpiWinningArgs", it) }
         s.urnetworkEnabled?.let { obj.put("urnetworkEnabled", it) }
@@ -48,6 +49,7 @@ internal object BackupSettingsSerializer {
             splitMode = s.optString("splitMode").takeIf { it.isNotEmpty() },
             ipv6Enabled = s.booleanOrNull("ipv6Enabled"),
             autoStart = s.booleanOrNull("autoStart"),
+            engineConfirmationRequired = s.booleanOrNull("engineConfirmationRequired"),
             manualEngine = s.optString("manualEngine").takeIf { it.isNotEmpty() },
             bydpiWinningArgs = s.optString("bydpiWinningArgs").takeIf { it.isNotEmpty() },
             urnetworkEnabled = s.booleanOrNull("urnetworkEnabled"),

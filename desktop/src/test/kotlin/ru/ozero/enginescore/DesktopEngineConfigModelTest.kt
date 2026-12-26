@@ -49,8 +49,6 @@ class DesktopEngineConfigModelTest {
         assertEquals(EngineId.SINGBOX, singbox().engineId)
         assertEquals(EngineId.OPERA, EngineConfig.Opera().engineId)
         assertEquals("EU", EngineConfig.Opera().region)
-        assertEquals(EngineId.TGWSS, EngineConfig.TelegramWss().engineId)
-        assertTrue(EngineConfig.TelegramWss().tunnelMode)
         assertEquals(EngineId.GFVPN, EngineConfig.GfVpn.engineId)
         assertEquals(EngineId.MASQUE, EngineConfig.Masque("{}", "h3").engineId)
         val fptn = EngineConfig.Fptn()

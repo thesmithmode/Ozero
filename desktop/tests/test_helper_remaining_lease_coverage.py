@@ -35,6 +35,10 @@ def plan(**overrides):
         "mtu": 1500,
     }
     value.update(overrides)
+    if value.get("consentHandover") is True and "handoverIdentity" not in value:
+        value["handoverIdentity"] = {
+            "interfaceName": "tun0", "interfaceIndex": 7, "manager": "systemd-wg-quick",
+        }
     return value
 
 
@@ -210,12 +214,16 @@ class HelperWarpLeaseCoverageTest(unittest.TestCase):
             "plan": {"mtu": 1380, "addresses": ["10.0.0.1/32"], "egressOnly": egress_only},
             "dnsServers": ["9.9.9.9"],
             "consentHandover": True,
+            "handoverIdentity": {
+                "interfaceName": "tun0", "interfaceIndex": 7, "manager": "systemd-wg-quick",
+            },
         }
 
     def start_with_mocks(self, request, cancel_event=None, wait_ready=True, cleanup_failure=None,
                          active=True, route_preflight=None, dns_backend="nftables"):
         listener = mock.Mock()
         process = mock.Mock(pid=42)
+        process.poll.return_value = None
         snapshots = []
         fingerprint = "a" * 64 if dns_backend == "nftables" else None
         with contextlib.ExitStack() as stack:
@@ -237,6 +245,7 @@ class HelperWarpLeaseCoverageTest(unittest.TestCase):
             configure = stack.enter_context(mock.patch.object(helper, "configure_awg"))
             run_ip = stack.enter_context(mock.patch.object(helper, "run_ip"))
             stack.enter_context(mock.patch.object(helper, "active_interface", return_value=active))
+            stack.enter_context(mock.patch.object(helper, "ensure_tun_interface"))
             validate_routes = stack.enter_context(mock.patch.object(
                 helper, "validate_route_network_state", side_effect=route_preflight,
             ))
@@ -272,11 +281,14 @@ class HelperWarpLeaseCoverageTest(unittest.TestCase):
                 configure.assert_called_once_with("ozero0", self.request(egress_only)["profile"], process, None)
                 self.assertEqual(3, run_ip.call_count)
                 validate.assert_called_once_with("ozero0", allow_managed_vpn_handover=True, on_handoff=mock.ANY,
-                                                 early_capture=True)
+                                                 early_capture=True,
+                                                 expected_handover_identity={"interfaceName": "tun0",
+                                                     "interfaceIndex": 7, "manager": "systemd-wg-quick"})
                 routes.assert_called_once()
                 self.assertEqual(not egress_only, dns.called)
                 self.assertEqual([4] if egress_only else None, write.call_args.args[0].get("egressFamilies"))
-                handshake.assert_called_once_with("ozero0", process, None)
+                handshake.assert_called_once_with("ozero0", process, None, self.request(egress_only)["profile"], mock.ANY)
+                self.assertGreater(handshake.call_args.args[4], 0)
                 cleanup.assert_not_called()
                 listener.close.assert_called_once_with()
 

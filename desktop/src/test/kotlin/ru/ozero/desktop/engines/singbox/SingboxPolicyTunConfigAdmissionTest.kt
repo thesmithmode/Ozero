@@ -11,7 +11,9 @@ import org.junit.jupiter.api.parallel.ResourceLock
 import org.junit.jupiter.api.parallel.Resources
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
+import ru.ozero.desktop.vpn.routing.LinuxRouteHandoverIdentity
 import ru.ozero.desktop.vpn.routing.DesktopRoutingRule
+import ru.ozero.desktop.vpn.core.SocksCredentials
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingDnsMode
 import ru.ozero.shared.routingui.RoutingGroup
@@ -194,7 +196,7 @@ class SingboxPolicyTunConfigAdmissionTest {
     }
 
     @Test
-    fun `route plan rejects FakeIP conflicts on both platforms and protects Linux DNS`() {
+    fun `route plan rejects FakeIP conflicts and DNS collisions on both platforms`() {
         val target = socks("masque")
         val config = SingboxPolicyTunConfig.parse(build(target), target)
         val conflicts = listOf("198.18.0.1/32", "198.19.255.254/32", "fc00:3fff::1/128")
@@ -206,20 +208,22 @@ class SingboxPolicyTunConfigAdmissionTest {
                 assertEquals("An upstream bypass route conflicts with the policy TUN FakeIP range.", failure.message)
             }
             val routes = listOf("198.20.0.1/32", "fc00:4000::1/128")
-            val plan = SingboxPolicyTunRunner.policyRoutePlan(config, routes, linux, consentHandover = true)
+            val identity = LinuxRouteHandoverIdentity("tun0", 7, "systemd-wg-quick").takeIf { linux }
+            val plan = SingboxPolicyTunRunner.policyRoutePlan(
+                config, routes, linux, consentHandover = true, handoverIdentity = identity,
+            )
             assertEquals(routes, plan.bypassRoutes)
-            assertEquals(linux, plan.externalTunnel)
+            assertTrue(plan.externalTunnel)
             assertTrue(plan.consentHandover)
+            assertEquals(identity, plan.handoverIdentity)
         }
         val dnsRoute = listOf("${config.dnsServerAddress}/32")
-        val failure = assertThrows(IllegalArgumentException::class.java) {
-            SingboxPolicyTunRunner.policyRoutePlan(config, dnsRoute, linux = true, consentHandover = false)
+        for (linux in listOf(false, true)) {
+            val dnsCollision = assertThrows(IllegalArgumentException::class.java) {
+                SingboxPolicyTunRunner.policyRoutePlan(config, dnsRoute, linux, consentHandover = false)
+            }
+            assertEquals("The policy DNS server conflicts with an upstream bypass route.", dnsCollision.message)
         }
-        assertEquals("The policy DNS server conflicts with an upstream bypass route.", failure.message)
-        val nonLinuxPlan = SingboxPolicyTunRunner.policyRoutePlan(
-            config, dnsRoute, linux = false, consentHandover = false,
-        )
-        assertEquals(dnsRoute, nonLinuxPlan.bypassRoutes)
     }
 
     @Test
@@ -428,6 +432,99 @@ class SingboxPolicyTunConfigAdmissionTest {
         } finally {
             if (previous == null) System.clearProperty("os.name") else System.setProperty("os.name", previous)
         }
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `Windows policy rejects active process selectors but ignores disabled ones`() {
+        val previous = System.setProperty("os.name", "Windows 11")
+        try {
+            val target = socks("singbox")
+            val disabledProcessRule = DesktopRoutingRule(
+                "disabled-process", 1, false, processNames = listOf("browser.exe"),
+                action = DesktopRoutingAction.BLOCK,
+            )
+            val domainRule = DesktopRoutingRule(
+                "domain", 2, true, domains = listOf("example.org"), action = DesktopRoutingAction.BLOCK,
+            )
+            val permitted = SingboxPolicyTunConfig.build(
+                DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, listOf(disabledProcessRule, domainRule)), target,
+            )
+            assertTrue("example.org" in permitted)
+            assertTrue("browser.exe" !in permitted)
+
+            val activeProcessRule = disabledProcessRule.copy(
+                enabled = true, domains = listOf("example.org"),
+            )
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                SingboxPolicyTunConfig.build(
+                    DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, listOf(activeProcessRule)), target,
+                )
+            }
+            assertTrue(failure.message.orEmpty().contains("cannot identify the originating application"))
+
+            val source = JSONObject(build(target))
+            source.getJSONObject("route").getJSONArray("rules").getJSONObject(0)
+                .put("process_path_regex", JSONArray().put(".*browser.*"))
+            val parseFailure = assertThrows(IllegalArgumentException::class.java) {
+                SingboxPolicyTunConfig.parse(source.toString(), target)
+            }
+            assertTrue(parseFailure.message.orEmpty().contains("cannot identify the originating application"))
+
+            val warpTarget = DesktopPolicyTunBridgeTarget("warp", "ozeroWarp1", listOf("192.0.2.1"))
+            val warpRule = DesktopRoutingRule(
+                "warp", 3, true, domains = listOf("warp.example"),
+                action = DesktopRoutingAction.ENGINE, engineId = "warp",
+            )
+            val warpConfigWindows = SingboxPolicyTunConfig.parse(
+                SingboxPolicyTunConfig.build(
+                    DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, listOf(warpRule)),
+                    target,
+                    listOf(target, warpTarget),
+                ),
+                target,
+                listOf(target, warpTarget),
+            )
+            val credentials = SocksCredentials("ozero-policy", "test-secret")
+            val warpFailure = assertThrows(IllegalArgumentException::class.java) {
+                warpConfigWindows.windowsHevSourceJson(23456, credentials)
+            }
+            assertTrue(warpFailure.message.orEmpty().contains("active WARP lease"))
+
+            System.setProperty("os.name", "Linux")
+            val warpConfig = SingboxPolicyTunConfig.build(
+                DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, listOf(warpRule)),
+                target,
+                listOf(target, warpTarget),
+            )
+            System.setProperty("os.name", "Windows 11")
+            val parsedWarpConfig = SingboxPolicyTunConfig.parse(warpConfig, target, listOf(target, warpTarget))
+            val warpParseFailure = assertThrows(IllegalArgumentException::class.java) {
+                parsedWarpConfig.windowsHevSourceJson(23456, credentials)
+            }
+            assertTrue(warpParseFailure.message.orEmpty().contains("active WARP lease"))
+        } finally {
+            if (previous == null) System.clearProperty("os.name") else System.setProperty("os.name", previous)
+        }
+    }
+
+    @Test
+    fun `Windows HEV config replaces only the inbound with authenticated loopback SOCKS`() {
+        val target = socks("singbox")
+        val config = SingboxPolicyTunConfig.parse(build(target), target)
+        val before = JSONObject(config.sourceJson)
+        val credentials = SocksCredentials("ozero-policy", "random-test-secret")
+        val after = JSONObject(config.windowsHevSourceJson(23456, credentials))
+        val inbound = after.getJSONArray("inbounds").getJSONObject(0)
+
+        assertEquals("socks", inbound.getString("type"))
+        assertEquals("127.0.0.1", inbound.getString("listen"))
+        assertEquals(23456, inbound.getInt("listen_port"))
+        assertEquals("random-test-secret", inbound.getJSONArray("users").getJSONObject(0).getString("password"))
+        assertEquals(before.getJSONObject("route").toString(), after.getJSONObject("route").toString())
+        assertEquals(before.getJSONObject("dns").toString(), after.getJSONObject("dns").toString())
+        assertEquals(before.getJSONArray("outbounds").toString(), after.getJSONArray("outbounds").toString())
+        assertThrows(IllegalArgumentException::class.java) { config.windowsHevSourceJson(0, credentials) }
     }
 
     private fun assertPolicyCase(

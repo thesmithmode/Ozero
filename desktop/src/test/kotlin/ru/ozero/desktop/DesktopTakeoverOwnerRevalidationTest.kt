@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
@@ -82,5 +83,32 @@ class DesktopTakeoverOwnerRevalidationTest {
         assertTrue(check(session, null))
         assertTrue(check(null, baseline))
         assertFalse(check(null, DesktopTakeoverBaseline("policy:opera", replacement, emptySet())))
+    }
+
+    @Test
+    fun `standalone unverified WARP needs its live startup generation and baseline`() {
+        val snapshot = DesktopWarpConnection.Snapshot(
+            state = DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
+            operationPending = false,
+            errorMessage = null,
+            activeProfileName = null,
+            peerHandshakeConfirmed = false,
+            receivedBytes = null,
+            sentBytes = null,
+            sessionPresent = true,
+        )
+        val baseline = DesktopTakeoverBaseline("warp", null, emptySet(), warpGeneration = 7)
+        assertEquals("warp", standaloneWarpTakeoverOwner(snapshot, 7, baseline))
+        assertEquals(
+            "warp",
+            standaloneWarpTakeoverOwner(snapshot.copy(state = DesktopWarpConnection.State.VERIFIED), 7, baseline),
+        )
+        assertNull(standaloneWarpTakeoverOwner(snapshot, 8, baseline))
+        assertNull(standaloneWarpTakeoverOwner(snapshot, null, baseline))
+        assertNull(standaloneWarpTakeoverOwner(snapshot, 7, null))
+        assertNull(standaloneWarpTakeoverOwner(snapshot.copy(sessionPresent = false), 7, baseline))
+        assertNull(standaloneWarpTakeoverOwner(snapshot.copy(operationPending = true), 7, baseline))
+        val stopping = snapshot.copy(state = DesktopWarpConnection.State.STOPPING)
+        assertNull(standaloneWarpTakeoverOwner(stopping, 7, baseline))
     }
 }

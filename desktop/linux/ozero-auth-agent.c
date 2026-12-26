@@ -5,6 +5,7 @@
 #include <gtk/gtk.h>
 #include <gdk/gdkx.h>
 #include <X11/Xatom.h>
+#include <X11/Xutil.h>
 #include <polkit/polkit.h>
 #define POLKIT_AGENT_I_KNOW_API_IS_SUBJECT_TO_CHANGE
 #include <polkitagent/polkitagent.h>
@@ -212,43 +213,139 @@ static void dialog_response(GtkDialog *dialog, gint response, gpointer data) {
     clear_secret(answer);
 }
 
-/* Best effort on X11. Wayland does not allow cross-process window parenting. */
-static void attach_to_broker_window(GtkWidget *dialog) {
-    GdkDisplay *display = gtk_widget_get_display(dialog);
-    if (!GDK_IS_X11_DISPLAY(display)) return;
-    Display *x = GDK_DISPLAY_XDISPLAY(display);
-    Atom clients = XInternAtom(x, "_NET_CLIENT_LIST", True);
-    Atom pid_atom = XInternAtom(x, "_NET_WM_PID", True);
-    if (clients == None || pid_atom == None) return;
+/* X11 window metadata is only a placement hint. Polkit alone authenticates
+ * the request, its child process, the selected account and the session. */
+static gboolean is_broker_window(Display *x, Window window, Atom pid_atom) {
     Atom type;
     int format;
     unsigned long count, remaining;
-    unsigned char *windows = NULL;
-    gdk_x11_display_error_trap_push(display);
-    if (XGetWindowProperty(x, DefaultRootWindow(x), clients, 0, 4096, False,
-            XA_WINDOW, &type, &format, &count, &remaining, &windows) == Success &&
-        type == XA_WINDOW && format == 32 && windows) {
+    unsigned char *value = NULL;
+    gboolean matches = XGetWindowProperty(x, window, pid_atom, 0, 1, False, XA_CARDINAL,
+        &type, &format, &count, &remaining, &value) == Success &&
+        type == XA_CARDINAL && format == 32 && count == 1 && remaining == 0 && value &&
+        *(unsigned long *)value == (unsigned long)getppid();
+    if (value) XFree(value);
+    if (!matches) return FALSE;
+
+    XWindowAttributes attributes;
+    Window owner;
+    if (!XGetWindowAttributes(x, window, &attributes) || attributes.map_state != IsViewable ||
+        attributes.override_redirect || attributes.class != InputOutput ||
+        XGetTransientForHint(x, window, &owner)) return FALSE;
+    XClassHint hint = {0};
+    if (!XGetClassHint(x, window, &hint)) return FALSE;
+    matches = g_strcmp0(hint.res_class, "ru-ozero-desktop-MainKt") == 0 ||
+        g_strcmp0(hint.res_name, "ru-ozero-desktop-MainKt") == 0;
+    if (hint.res_class) XFree(hint.res_class);
+    if (hint.res_name) XFree(hint.res_name);
+    if (!matches) return FALSE;
+    char *title = NULL;
+    matches = XFetchName(x, window, &title) && g_strcmp0(title, "Ozero VPN") == 0;
+    if (title) XFree(title);
+    return matches;
+}
+
+static Window find_broker_window(Display *x) {
+    Atom clients = XInternAtom(x, "_NET_CLIENT_LIST", True);
+    Atom pid_atom = XInternAtom(x, "_NET_WM_PID", True);
+    if (pid_atom == None) return None;
+    Atom type;
+    int format;
+    unsigned long count = 0, remaining;
+    unsigned char *data = NULL;
+    Window *windows = NULL;
+    if (clients != None && XGetWindowProperty(x, DefaultRootWindow(x), clients, 0, 4096, False,
+            XA_WINDOW, &type, &format, &count, &remaining, &data) == Success &&
+            type == XA_WINDOW && format == 32 && data) {
+        if (remaining) { XFree(data); return None; }
+        windows = (Window *)data;
+    } else {
+        /* Without an EWMH manager only consider direct root children. */
+        if (data) XFree(data);
+        Window root, parent;
+        unsigned int children = 0;
+        if (!XQueryTree(x, DefaultRootWindow(x), &root, &parent, &windows, &children)) return None;
+        count = children;
+    }
+    Window match = None;
+    if (count <= 4096) {
         for (unsigned long i = 0; i < count; ++i) {
-            unsigned char *value = NULL;
-            unsigned long n = 0, rest = 0;
-            if (XGetWindowProperty(x, ((Window *)windows)[i], pid_atom, 0, 1, False,
-                    XA_CARDINAL, &type, &format, &n, &rest, &value) == Success &&
-                type == XA_CARDINAL && format == 32 && n == 1 && value &&
-                *(unsigned long *)value == (unsigned long)getppid()) {
-                GdkWindow *parent = gdk_x11_window_foreign_new_for_display(display, ((Window *)windows)[i]);
-                if (parent) {
-                    gtk_widget_realize(dialog);
-                    gdk_window_set_transient_for(gtk_widget_get_window(dialog), parent);
-                    g_object_unref(parent);
-                }
-                XFree(value);
-                break;
-            }
-            if (value) XFree(value);
+            if (!is_broker_window(x, windows[i], pid_atom)) continue;
+            if (match != None) { match = None; break; }
+            match = windows[i];
         }
     }
     if (windows) XFree(windows);
+    return match;
+}
+
+static void attach_to_broker_window(GtkWidget *dialog) {
+    GdkDisplay *display = gtk_widget_get_display(dialog);
+    /* Native Wayland placement belongs to the compositor. */
+    if (!GDK_IS_X11_DISPLAY(display)) return;
+    gdk_x11_display_error_trap_push(display);
+    Window id = find_broker_window(GDK_DISPLAY_XDISPLAY(display));
+    GdkWindow *parent = id == None ? NULL : gdk_x11_window_foreign_new_for_display(display, id);
+    if (parent) {
+        gint x, y, width, height;
+        gdk_window_get_geometry(parent, NULL, NULL, &width, &height);
+        GdkMonitor *monitor = gdk_display_get_monitor_at_window(display, parent);
+        if (monitor && gdk_window_get_origin(parent, &x, &y)) {
+            GdkRectangle area;
+            gdk_monitor_get_workarea(monitor, &area);
+            gtk_window_set_position(GTK_WINDOW(dialog), GTK_WIN_POS_NONE);
+            gtk_widget_realize(dialog);
+            gdk_window_set_transient_for(gtk_widget_get_window(dialog), parent);
+            gtk_window_set_skip_taskbar_hint(GTK_WINDOW(dialog), TRUE);
+            gint w, h;
+            gtk_window_get_size(GTK_WINDOW(dialog), &w, &h);
+            x = CLAMP(x + (width - w) / 2, area.x, area.x + MAX(0, area.width - w));
+            y = CLAMP(y + (height - h) / 2, area.y, area.y + MAX(0, area.height - h));
+            gtk_window_move(GTK_WINDOW(dialog), x, y);
+        }
+        g_object_unref(parent);
+    }
     gdk_x11_display_error_trap_pop_ignored(display);
+}
+
+static void style_auth_dialog(GtkWidget *dialog) {
+    /* Match OzeroPalette while preserving the native system dialog and focus indicators. */
+    static const char css[] =
+        "#ozero-auth { background-color: #0d1c3a; color: #f4f7fb; }"
+        "#ozero-auth label { color: #f4f7fb; }"
+        "#ozero-auth .auth-title { font-size: 120%; font-weight: bold; }"
+        "#ozero-auth .auth-notice { color: #ffb86b; }"
+        "#ozero-auth entry { background: #0a1220; color: #f4f7fb; border: 1px solid #6b7a93;"
+        " border-radius: 10px; padding: 6px 10px; }"
+        "#ozero-auth entry:focus { border-color: #5ad6ff; }"
+        "#ozero-auth button { background: #1a2f5c; border-radius: 10px; padding: 5px 12px; }"
+        "#ozero-auth button.suggested-action { background: #5fdcc1; }"
+        "#ozero-auth button.suggested-action label { color: #0a1220; text-shadow: none; }";
+    static gboolean installed = FALSE;
+    if (!installed) {
+        GtkCssProvider *provider = gtk_css_provider_new();
+        GError *error = NULL;
+        if (gtk_css_provider_load_from_data(provider, css, -1, &error)) {
+            gtk_style_context_add_provider_for_screen(gtk_widget_get_screen(dialog),
+                GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+            installed = TRUE;
+        }
+        g_clear_error(&error);
+        g_object_unref(provider);
+    }
+    gtk_widget_set_name(dialog, "ozero-auth");
+    GtkWidget *confirm = gtk_dialog_get_widget_for_response(GTK_DIALOG(dialog), GTK_RESPONSE_OK);
+    gtk_style_context_add_class(gtk_widget_get_style_context(confirm), GTK_STYLE_CLASS_SUGGESTED_ACTION);
+}
+
+static GtkWidget *auth_label(GtkWidget *box, const gchar *text) {
+    GtkWidget *label = gtk_label_new(text);
+    gtk_label_set_xalign(GTK_LABEL(label), 0);
+    gtk_label_set_max_width_chars(GTK_LABEL(label), 40);
+    gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
+    gtk_label_set_line_wrap_mode(GTK_LABEL(label), PANGO_WRAP_WORD_CHAR);
+    gtk_box_pack_start(GTK_BOX(box), label, FALSE, FALSE, 4);
+    return label;
 }
 
 static void request(PolkitAgentSession *session, const gchar *prompt, gboolean echo, gpointer data) {
@@ -265,37 +362,38 @@ static void request(PolkitAgentSession *session, const gchar *prompt, gboolean e
     self->dialog = gtk_dialog_new_with_buttons("Ozero",
         NULL, GTK_DIALOG_MODAL,
         tr("Cancel", "Отмена"), GTK_RESPONSE_CANCEL,
-        tr("Authenticate", "Авторизовать"), GTK_RESPONSE_OK, NULL);
+        tr("Authorize and remember", "Разрешить и запомнить"), GTK_RESPONSE_OK, NULL);
     gtk_window_set_position(GTK_WINDOW(self->dialog), GTK_WIN_POS_CENTER);
-    gtk_window_set_icon_name(GTK_WINDOW(self->dialog), "ozero");
+    gtk_window_set_icon_name(GTK_WINDOW(self->dialog), "ozero-Ozero");
+    gtk_window_set_resizable(GTK_WINDOW(self->dialog), FALSE);
+    gtk_window_set_default_size(GTK_WINDOW(self->dialog), 360, -1);
+    style_auth_dialog(self->dialog);
     GtkWidget *box = gtk_dialog_get_content_area(GTK_DIALOG(self->dialog));
     gtk_container_set_border_width(GTK_CONTAINER(box), 16);
-    GtkWidget *label = gtk_label_new(tr("Administrator authorization is required to start the Ozero VPN session.",
-        "Для запуска VPN-сессии Ozero нужны права администратора."));
-    gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
-    gtk_box_pack_start(GTK_BOX(box), label, FALSE, FALSE, 8);
+    GtkWidget *title = auth_label(box, tr("Ozero VPN authorization", "Авторизация Ozero VPN"));
+    gtk_style_context_add_class(gtk_widget_get_style_context(title), "auth-title");
+    auth_label(box, tr("Allow Ozero VPN for this account?",
+        "Разрешить Ozero VPN для этой учётной записи?"));
     gchar *caption = identity_caption(self->identity);
     if (caption) {
-        GtkWidget *account = gtk_label_new(caption);
-        gtk_label_set_line_wrap(GTK_LABEL(account), TRUE);
-        gtk_box_pack_start(GTK_BOX(box), account, FALSE, FALSE, 4);
+        auth_label(box, caption);
         g_free(caption);
     }
     if (self->notice) {
-        GtkWidget *notice = gtk_label_new(self->notice);
-        gtk_label_set_line_wrap(GTK_LABEL(notice), TRUE);
-        gtk_box_pack_start(GTK_BOX(box), notice, FALSE, FALSE, 4);
+        GtkWidget *notice = auth_label(box, self->notice);
+        gtk_style_context_add_class(gtk_widget_get_style_context(notice), "auth-notice");
         g_clear_pointer(&self->notice, g_free);
     }
-    GtkWidget *prompt_label = gtk_label_new(prompt);
-    gtk_box_pack_start(GTK_BOX(box), prompt_label, FALSE, FALSE, 4);
+    GtkWidget *prompt_label = auth_label(box, prompt);
     self->entry = gtk_entry_new();
+    gtk_label_set_mnemonic_widget(GTK_LABEL(prompt_label), self->entry);
     gtk_entry_set_visibility(GTK_ENTRY(self->entry), echo);
     if (!echo) gtk_entry_set_input_purpose(GTK_ENTRY(self->entry), GTK_INPUT_PURPOSE_PASSWORD);
     gtk_entry_set_activates_default(GTK_ENTRY(self->entry), TRUE);
     gtk_box_pack_start(GTK_BOX(box), self->entry, FALSE, FALSE, 4);
     gtk_dialog_set_default_response(GTK_DIALOG(self->dialog), GTK_RESPONSE_OK);
     g_signal_connect(self->dialog, "response", G_CALLBACK(dialog_response), self);
+    gtk_widget_show_all(box);
     attach_to_broker_window(self->dialog);
     gtk_widget_show_all(self->dialog);
     gtk_window_present(GTK_WINDOW(self->dialog));

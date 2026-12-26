@@ -142,7 +142,7 @@ internal class LinuxByeDpiProcessLauncher(
             return digest.digest().joinToString("") { "%02x".format(it) }
         }
 
-        private fun serializeRequest(port: Int, arguments: List<String>): String = JSONObject()
+        internal fun serializeRequest(port: Int, arguments: List<String>): String = JSONObject()
             .put("version", PROTOCOL_VERSION)
             .put("mode", "byedpi")
             .put("runtimeVersion", BYEDPI_VERSION)

@@ -43,12 +43,21 @@ class DesktopSpeedHistory(private val maxSamples: Int = MAX_SAMPLES) {
         require(maxSamples >= 0) { "maxSamples must not be negative" }
     }
 
+    /** Keep the baseline unchanged between chart updates so the rate covers the whole interval. */
+    internal fun recordLive(nowMs: Long, rxBytes: Long, txBytes: Long): DesktopLiveTraffic {
+        val rolledBack = nowMs < lastTs || rxBytes < lastRx || txBytes < lastTx
+        if (hasPrevious && rolledBack) reset()
+        if (hasPrevious && nowMs - lastTs < SPEED_SAMPLE_INTERVAL_MS) return current
+        return record(nowMs, rxBytes, txBytes)
+    }
+
     fun record(nowMs: Long, rxBytes: Long, txBytes: Long): DesktopLiveTraffic {
         if (startMs == 0L) startMs = nowMs
         var rxBps = 0.0
         var txBps = 0.0
         val elapsed = nowMs - lastTs
-        if (hasPrevious && elapsed > 0L && rxBytes >= lastRx && txBytes >= lastTx) {
+        val countersMonotonic = rxBytes >= lastRx && txBytes >= lastTx
+        if (hasPrevious && elapsed > 0L && countersMonotonic) {
             rxBps = (rxBytes - lastRx) * 1000.0 / elapsed
             txBps = (txBytes - lastTx) * 1000.0 / elapsed
             recordSample(nowMs, elapsed, rxBytes - lastRx, txBytes - lastTx)
@@ -109,6 +118,7 @@ class DesktopSpeedHistory(private val maxSamples: Int = MAX_SAMPLES) {
 
     companion object {
         const val MAX_SAMPLES = 3_600
+        private const val SPEED_SAMPLE_INTERVAL_MS = 1_000L
     }
 }
 

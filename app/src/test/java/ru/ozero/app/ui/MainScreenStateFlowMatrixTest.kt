@@ -62,7 +62,7 @@ class MainScreenStateFlowMatrixTest {
         every { viewModel.stagnant } returns MutableStateFlow(false)
         every { viewModel.healthStatus } returns MutableStateFlow(HealthMonitor.Status.UNKNOWN)
         every { viewModel.trafficMode } returns MutableStateFlow(TrafficMode.TUN)
-        every { viewModel.engineAutoPriority } returns MutableStateFlow(listOf(EngineId.OPERA, EngineId.TGWSS))
+        every { viewModel.engineAutoPriority } returns MutableStateFlow(listOf(EngineId.OPERA))
         every { viewModel.speedHistory } returns MutableStateFlow(emptyList<SpeedSample>())
         every { viewModel.ipInfo } returns MutableStateFlow(IpInfoState.Idle)
         every { viewModel.killswitchActive } returns MutableStateFlow(false)
@@ -96,6 +96,7 @@ class MainScreenStateFlowMatrixTest {
 
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(MainScreenTestTags.ENGINE_CHIPS_ROW).assertIsDisplayed()
+        composeRule.onNodeWithTag(MainScreenTestTags.ENGINE_CHIP_PREFIX + "TGWSS").assertDoesNotExist()
         composeRule.onNodeWithTag(MainScreenTestTags.ENGINE_CHIP_PREFIX + EngineId.OPERA.name).performClick()
         verify(exactly = 1) { viewModel.onManualEngineSelect(EngineId.OPERA) }
         composeRule.runOnIdle { manualEngine.value = EngineId.OPERA }

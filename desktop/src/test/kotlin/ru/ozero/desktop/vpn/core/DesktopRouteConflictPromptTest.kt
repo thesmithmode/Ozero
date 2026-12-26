@@ -5,8 +5,57 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
+import ru.ozero.desktop.DesktopVpnRouteOwner
 
 class DesktopRouteConflictPromptTest {
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `all eight engines admit only an identified Karing route`() {
+        val route = DesktopVpnRouteOwner("tun0", "tun0", 7)
+        val engines = listOf("WARP", "FPTN", "URNETWORK", "SINGBOX", "BYEDPI", "OPERA", "MASQUE", "GFVPN")
+        for (engine in engines) {
+            val prompt = DesktopRouteConflictPrompt(
+                engine, "tun0", "karing", DesktopVpnHandoverManager.KARING, route, 1,
+            )
+            assertTrue(prompt.canAutomaticallyHandover, engine)
+            assertTrue(desktopRouteConflictInstructions(prompt).contains("после вашего согласия"))
+            assertFalse(prompt.copy(ownerName = "other").canAutomaticallyHandover, engine)
+            assertFalse(prompt.copy(observedRoute = null).canAutomaticallyHandover, engine)
+            assertFalse(prompt.copy(observedRoute = route.copy(interfaceIndex = 0)).canAutomaticallyHandover, engine)
+            val replaced = prompt.copy(observedRoute = route.copy(interfaceName = "other"))
+            assertFalse(replaced.canAutomaticallyHandover, engine)
+        }
+        val unknown = DesktopRouteConflictPrompt(
+            "OTHER", "tun0", "karing", DesktopVpnHandoverManager.KARING, route, 1,
+        )
+        assertFalse(unknown.canAutomaticallyHandover)
+    }
+
+    @Test
+    fun `native engines without Linux identity propagation retain manual retry`() {
+        val platform = System.getProperty("os.name")
+        val linux = platform.startsWith("Linux", ignoreCase = true)
+        val windows = platform.startsWith("Windows", ignoreCase = true)
+        for (engine in listOf("FPTN", "URNETWORK", "BYEDPI", "TGWSS")) {
+            val prompt = DesktopRouteConflictPrompt(
+                engineId = engine,
+                interfaceName = "tun0",
+                ownerName = "Office",
+                handoverManager = DesktopVpnHandoverManager.NETWORK_MANAGER,
+                observedRoute = DesktopVpnRouteOwner("tun0", "Office", 7),
+                observedRouteCount = 1,
+            )
+            if (windows) {
+                assertTrue(prompt.canAutomaticallyHandover, engine)
+            } else {
+                assertFalse(prompt.canAutomaticallyHandover, engine)
+                if (linux) assertTrue(desktopRouteConflictInstructions(prompt).contains("не будет отключать"))
+            }
+        }
+    }
+
     @Test
     fun `prompt is absent unless conflict interface and recognized handover manager are present`() {
         val routeConflict = DesktopEngineStartOutcome.Failed(
@@ -31,6 +80,7 @@ class DesktopRouteConflictPromptTest {
             "network-manager" to "NetworkManager",
             "systemd-openvpn" to "systemd/OpenVPN",
             "systemd-wg-quick" to "systemd/wg-quick",
+            "systemd-awg-quick" to "systemd/awg-quick",
         )
 
         labels.forEach { (wireValue, label) ->
@@ -87,5 +137,24 @@ class DesktopRouteConflictPromptTest {
         assertEquals("wireguard", prompt?.ownerName)
         assertTrue(desktopRouteConflictTitle(requireNotNull(prompt)).contains("wg0"))
         assertTrue(desktopRouteConflictInstructions(requireNotNull(prompt)).contains("systemd/wg-quick"))
+    }
+
+    @Test
+    fun `confirmed packaged AmneziaWG quick manager permits explicit handover`() {
+        val prompt = requireNotNull(
+            desktopRouteConflictPrompt(
+                "warp",
+                DesktopEngineStartOutcome.Failed(
+                    cleanupComplete = true,
+                    message = "route conflict",
+                    errorCode = "ROUTE_CONFLICT",
+                    conflictInterface = "awg0",
+                    conflictOwner = "amneziawg",
+                    handoverManager = "systemd-awg-quick",
+                ),
+            ),
+        )
+        assertEquals(DesktopVpnHandoverManager.SYSTEMD_AWG_QUICK, prompt.handoverManager)
+        assertTrue(desktopRouteConflictInstructions(prompt).contains("systemd/awg-quick"))
     }
 }

@@ -95,7 +95,7 @@ class DesktopAppConnectGuidanceTest {
                 settle()
                 onNodeWithText("Подробнее").assertDoesNotExist()
                 waitUntil(timeoutMillis = 5_000) {
-                    fixture.logStore.readRecent().any { "Добавьте профиль WARP 2 (MASQUE)" in it }
+                    fixture.logStore.readRecent().any { "Добавьте профиль WARP (MASQUE)" in it }
                 }
                 assertEquals("MASQUE", DesktopPreferencesStore().load().manualEngineId)
             }

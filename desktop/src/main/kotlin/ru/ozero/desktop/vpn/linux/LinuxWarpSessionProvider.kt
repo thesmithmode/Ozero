@@ -5,6 +5,7 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.CompletionStage
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Owns a root-supervised AmneziaWG userspace tunnel through the installed network helper. */
 internal interface LinuxWarpSessionStarting {
@@ -15,6 +16,13 @@ internal interface LinuxWarpSessionStarting {
         routePlan: RoutePlan,
         dnsServers: List<String>,
     ): LinuxWarpSessionProvider.LinuxWarpSession
+
+    fun startWithCandidates(
+        configIni: String,
+        routePlan: RoutePlan,
+        dnsServers: List<String>,
+        peerEndpoints: List<String>,
+    ): LinuxWarpSessionProvider.LinuxWarpSession = start(configIni, routePlan, dnsServers)
 }
 
 internal class LinuxWarpSessionProvider(
@@ -22,6 +30,13 @@ internal class LinuxWarpSessionProvider(
     private val stopLease: (String, Long) -> Unit,
 ) : LinuxWarpSessionStarting {
     constructor() : this(LinuxHelperSessionBroker::start, LinuxHelperSessionBroker::stop)
+
+    constructor(cancelRequested: AtomicBoolean) : this(
+        startLease = { id, payload, timeout, cleanup ->
+            LinuxHelperSessionBroker.startCancellable(id, payload, timeout, cancelRequested, cleanup)
+        },
+        stopLease = LinuxHelperSessionBroker::stop,
+    )
 
     private val pendingCleanupLock = Any()
     private val pendingCleanupLeaseIds = linkedSetOf<String>()
@@ -36,7 +51,15 @@ internal class LinuxWarpSessionProvider(
         LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("warp"), CANCEL_TIMEOUT_MILLIS)
     }.getOrDefault(false)
 
-    override fun start(configIni: String, routePlan: RoutePlan, dnsServers: List<String>): LinuxWarpSession {
+    override fun start(configIni: String, routePlan: RoutePlan, dnsServers: List<String>): LinuxWarpSession =
+        startWithCandidates(configIni, routePlan, dnsServers, emptyList())
+
+    override fun startWithCandidates(
+        configIni: String,
+        routePlan: RoutePlan,
+        dnsServers: List<String>,
+        peerEndpoints: List<String>,
+    ): LinuxWarpSession {
         require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "Linux WARP runtime can run only on Linux."
         }
@@ -54,7 +77,7 @@ internal class LinuxWarpSessionProvider(
         try {
             lease = startLease(
                 leaseId,
-                serializeRequest(configIni, routePlan, dnsServers),
+                serializeRequest(configIni, routePlan, dnsServers, peerEndpoints),
                 START_TIMEOUT_SECONDS * 1_000,
                 ::retainPendingCleanup,
             )
@@ -80,7 +103,12 @@ internal class LinuxWarpSessionProvider(
         }
     }
 
-    private fun serializeRequest(configIni: String, plan: RoutePlan, dnsServers: List<String>): JSONObject =
+    private fun serializeRequest(
+        configIni: String,
+        plan: RoutePlan,
+        dnsServers: List<String>,
+        peerEndpoints: List<String>,
+    ): JSONObject =
         JSONObject()
             .put("version", PROTOCOL_VERSION)
             .put("mode", "warp")
@@ -93,8 +121,22 @@ internal class LinuxWarpSessionProvider(
             .put("bypassRoutes", jsonArray(plan.bypassRoutes))
             .put("egressOnly", plan.egressOnly)
             .put("consentHandover", plan.consentHandover)
+            .also { request ->
+                plan.handoverIdentity?.let { identity ->
+                    request.put(
+                        "handoverIdentity",
+                        org.json.JSONObject()
+                            .put("interfaceName", identity.interfaceName)
+                            .put("interfaceIndex", identity.interfaceIndex)
+                            .put("manager", identity.manager),
+                    )
+                }
+            }
             .put("dnsServers", jsonArray(dnsServers))
             .put("profile", configIni)
+            .also { request ->
+                if (peerEndpoints.isNotEmpty()) request.put("peerEndpoints", jsonArray(peerEndpoints))
+            }
             .also { request -> plan.policyGroupId?.let { request.put("policyGroupId", it) } }
 
     private fun jsonArray(values: List<String>): org.json.JSONArray =

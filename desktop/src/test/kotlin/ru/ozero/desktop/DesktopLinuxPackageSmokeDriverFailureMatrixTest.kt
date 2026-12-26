@@ -136,10 +136,10 @@ class DesktopLinuxPackageSmokeDriverFailureMatrixTest {
         override fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long): LinuxHelperSessionLease {
             calls += "start-${++starts}"
             failIf("start-$starts")
-            val token = ByteArray(32).also(issuedTokens::add)
+            val token = if (failureAt == "start-2") ByteArray(32) { 1 }.also(issuedTokens::add) else null
             return LinuxHelperSessionLease(
                 leaseId,
-                LinuxHelperReady(ready = "ready", pid = 5, port = 1080, token = token),
+                LinuxHelperReady(ready = "READY $starts", pid = starts.toLong(), token = token),
                 CompletableFuture(),
             ) {}
         }

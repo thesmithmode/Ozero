@@ -5,16 +5,25 @@ import java.net.InetSocketAddress
 import java.net.ProtocolException
 import java.net.Proxy
 import java.net.Socket
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Base64
 import java.util.concurrent.TimeUnit
+import org.json.JSONArray
 import org.json.JSONObject
 import ru.ozero.desktop.InstalledLinuxVpnLifecycleSmoke.RunDependencies
+import ru.ozero.desktop.engines.gfvpn.GfVpnPublicSource
+import ru.ozero.desktop.engines.gfvpn.GfVpnSubscriptionSource
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Catalog
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Engine
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
+import ru.ozero.desktop.engines.singbox.PolicyTunTargetFactory
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.singbox.createDesktopSingboxAutomaticPlan
-import ru.ozero.desktop.engines.tgwss.WarpSocksSocketFactory
+import ru.ozero.desktop.engines.warp.WarpSocksSocketFactory
 import ru.ozero.desktop.settings.DesktopGfVpnStartPlan
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
@@ -68,26 +77,8 @@ internal object InstalledLinuxGfVpnPolicySmoke {
                     "outbounds":[{"type":"socks","tag":"peer","server":"$PEER","server_port":1081}],
                     "route":{"final":"peer"}}""",
             )
-            val secondary = gfVpnPolicyTargetFactory(prepare = {
-                DesktopGfVpnStartPlan(
-                    createEngine = {
-                        GfVpnV2Runtime.bundled().createEngine(
-                            ipv4Hosts = mapOf(GF_PEER to listOf(GF_PEER)),
-                            trafficProbe = { port, credentials ->
-                                // A real authenticated SOCKS request through the packaged Xray peer,
-                                // not an assumed readiness result or a connection to the Internet.
-                                WarpSocksSocketFactory(port, credentials.username, credentials.password)
-                                    .createSocket(SECONDARY, PORT).use { request(it, SECONDARY) == MARKER }
-                            },
-                        )
-                    },
-                    configJson = GfVpnV2Engine.configJson(listOf(FIXTURE), "auto"),
-                    // A real subscription may contain more than the routing target's 128-host cap.
-                    // Keep all candidates admissible for startup, but only the actual connected
-                    // endpoint may get an underlay bypass route.
-                    upstreamHosts = listOf(GF_PEER) + (1..130).map { "198.51.100.$it" },
-                )
-            })
+            val vmessFixture = System.getenv("OZERO_INSTALLED_GFVPN_VMESS_FIXTURE") == "1"
+            val secondary = fixtureTarget(vmessFixture)
             DesktopPolicyRuntime(store).use { runtime ->
                 InstalledLinuxPolicyGroupsSmoke.verifyAndDisconnect(
                     disconnect = { runtime.disconnect().get(60, TimeUnit.SECONDS) },
@@ -121,6 +112,8 @@ internal object InstalledLinuxGfVpnPolicySmoke {
                     check(request(PRIMARY) == "policy-primary")
                     InstalledLinuxPolicyTunSmoke.requireUnavailable { request("2001:db8::7") }
                     println("OZERO_GFVPN_SECONDARY_TRAFFIC_OK")
+                    if (vmessFixture) println("OZERO_GFVPN_VMESS_WS_TLS_FIXTURE_OK")
+                    awaitInstalledHttpsProbe("OZERO_INSTALLED_GFVPN_HTTPS_LAB", "https-control", "gfVPN")
                 }
             }
             verifyAutomaticSelection(bundle)
@@ -128,6 +121,153 @@ internal object InstalledLinuxGfVpnPolicySmoke {
         InstalledLinuxPolicyTunSmoke.requireLabNetwork(dependencies, physicalDefault = true)
         InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, GF_PEER, "lab0")
         println("OZERO_GFVPN_SECONDARY_CLEANUP_OK")
+    }
+
+    private fun fixtureTarget(
+        vmessFixture: Boolean,
+        trojanFixture: Boolean = false,
+        hysteriaFixture: Boolean = false,
+    ): PolicyTunTargetFactory {
+        require(listOf(vmessFixture, trojanFixture, hysteriaFixture).count { it } <= 1)
+        val fixture = when {
+            hysteriaFixture -> hysteriaSubscription()
+            trojanFixture -> trojanSubscription()
+            vmessFixture -> vmessSubscription()
+            else -> FIXTURE
+        }
+        return gfVpnPolicyTargetFactory(prepare = {
+            DesktopGfVpnStartPlan(
+                createEngine = {
+                    GfVpnV2Runtime.bundled().createEngine(
+                        ipv4Hosts = mapOf(GF_PEER to listOf(GF_PEER), "origin.fixture.test" to listOf(GF_PEER)),
+                        processStarter = { builder ->
+                            if (hysteriaFixture) {
+                                installHysteriaFixtureTrust(builder)
+                            } else if (vmessFixture || trojanFixture) {
+                                installFixtureTrust(builder, trojanFixture)
+                            }
+                            GfVpnV2Runtime.startParentBound(builder)
+                        },
+                        trafficProbe = { port, credentials ->
+                            // A real authenticated SOCKS request through the packaged Xray peer.
+                            WarpSocksSocketFactory(port, credentials.username, credentials.password)
+                                .createSocket(SECONDARY, PORT).use { request(it, SECONDARY) == MARKER }
+                        },
+                    )
+                },
+                configJson = GfVpnV2Engine.configJson(listOf(fixture), "auto"),
+                // Only the selected connected endpoint may get an underlay bypass route.
+                upstreamHosts = listOf(GF_PEER) + (1..130).map { "198.51.100.$it" },
+            )
+        })
+    }
+
+    fun exerciseSingle(dependencies: RunDependencies) {
+        val trojan = System.getenv("OZERO_INSTALLED_GFVPN_TROJAN_FIXTURE") == "1"
+        val hysteria = System.getenv("OZERO_INSTALLED_GFVPN_HYSTERIA_FIXTURE") == "1"
+        val vmess = System.getenv("OZERO_INSTALLED_GFVPN_VMESS_FIXTURE") == "1"
+        check(listOf(trojan, hysteria, vmess).count { it } == 1)
+        val transport = when {
+            hysteria -> "HYSTERIA2"
+            trojan -> "TROJAN"
+            else -> "VMESS"
+        }
+        BundledSingboxRuntime.extract().use { bundle ->
+            val store = InstalledLinuxPolicyTunSmoke.createLabPolicyStore(
+                bundle.runtimeDirectory.resolve("gfvpn-single-policy.json"),
+            )
+            DesktopPolicyRuntime(store).use { runtime ->
+                InstalledLinuxPolicyGroupsSmoke.verifyAndDisconnect(
+                    disconnect = { runtime.disconnect().get(60, TimeUnit.SECONDS) },
+                    stopped = { runtime.snapshot().state == DesktopVpnController.State.STOPPED },
+                ) {
+                    val outcome = runtime.startTargets(
+                        emptyList(), bypassLan = false,
+                        targetFactories = listOf(fixtureTarget(vmess, trojan, hysteria)),
+                        activeEngineId = GFVPN_ENGINE_ID, ipv6Enabled = false,
+                    ).get(100, TimeUnit.SECONDS)
+                    check(outcome == DesktopProxyConnection.StartOutcome.Started)
+                    check(runtime.snapshot().liveEngineIds == listOf(GFVPN_ENGINE_ID))
+                    InstalledLinuxPolicyTunSmoke.requireRoute(
+                        dependencies, SECONDARY, RoutePlan.SINGBOX_LINUX_INTERFACE,
+                    )
+                    InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, GF_PEER, "lab0")
+                    check(request(SECONDARY) == MARKER)
+                    println("OZERO_GFVPN_SINGLE_${transport}_FIXTURE_TRAFFIC_OK")
+                    awaitInstalledHttpsProbe("OZERO_INSTALLED_GFVPN_HTTPS_LAB", "https-control", "gfVPN")
+                }
+            }
+        }
+        InstalledLinuxPolicyTunSmoke.requireLabNetwork(dependencies, physicalDefault = true)
+        println("OZERO_GFVPN_SINGLE_${transport}_FIXTURE_CLEANUP_OK")
+    }
+
+    private fun hysteriaSubscription(): String = catalogFixture(
+        "hy2://fixture-password@origin.fixture.test:1086?sni=tls.fixture.test#Fixture",
+    )
+
+    private fun trojanSubscription(): String = catalogFixture(
+        "trojan://fixture-password@origin.fixture.test:1085?security=tls&sni=tls.fixture.test#Fixture",
+    )
+
+    private fun vmessSubscription(): String {
+        val entry = JSONObject().put("v", "2").put("ps", "Fixture").put("add", "origin.fixture.test")
+            .put("port", "1084").put("id", "b831381d-6324-4d53-ad4f-8cda48b30811").put("aid", "0")
+            .put("net", "ws").put("type", "none").put("host", "ws.fixture.test")
+            .put("path", "/vmess-fixture").put("tls", "tls").put("sni", "tls.fixture.test")
+        val link = "vmess://" + Base64.getEncoder().encodeToString(entry.toString().toByteArray())
+        return catalogFixture(link)
+    }
+
+    private fun catalogFixture(link: String): String {
+        val body = Base64.getEncoder().encodeToString(link.toByteArray())
+        val url = GfVpnPublicSource.CYBERPORTAL_ORIGIN + "/CP-001"
+        val catalog = GfVpnV2Catalog(GfVpnSubscriptionSource { _, _ -> body })
+        val refreshed = catalog.refresh(GfVpnV2Settings(subscriptionUrls = listOf(url)), 42)
+        check(refreshed.errors.isEmpty())
+        return catalog.startNodes(refreshed.settings).single().link
+    }
+
+    private fun installHysteriaFixtureTrust(builder: ProcessBuilder) {
+        val ca = Path.of("/run/ozero-policy-lab/vmess-fixture/ca.pem")
+        check(Files.getOwner(ca).name == "root" && !Files.isWritable(ca))
+        val args = builder.command()
+        val configIndex = args.indexOf("-c")
+        check(configIndex >= 0 && configIndex + 1 < args.size)
+        val path = Path.of(args[configIndex + 1])
+        val config = JSONObject(Files.readString(path))
+        check(config.getString("server") == "$GF_PEER:1086")
+        val tls = config.getJSONObject("tls")
+        check(tls.getString("sni") == "tls.fixture.test" && !tls.getBoolean("insecure"))
+        check(!tls.has("ca") && !tls.has("pinSHA256"))
+        tls.put("ca", ca.toString())
+        Files.writeString(path, config.toString())
+    }
+
+    private fun installFixtureTrust(builder: ProcessBuilder, trojan: Boolean) {
+        val ca = Path.of("/run/ozero-policy-lab/vmess-fixture/ca.pem")
+        check(Files.getOwner(ca).name == "root" && !Files.isWritable(ca))
+        val path = Path.of(builder.command().last())
+        val config = JSONObject(Files.readString(path))
+        val outbound = config.getJSONArray("outbounds").getJSONObject(0)
+        val endpoints = outbound.getJSONObject("settings").getJSONArray(if (trojan) "servers" else "vnext")
+        check(endpoints.length() == 1 && endpoints.getJSONObject(0).getString("address") == GF_PEER)
+        check(outbound.getString("protocol") == if (trojan) "trojan" else "vmess")
+        val stream = outbound.getJSONObject("streamSettings")
+        val tls = stream.getJSONObject("tlsSettings")
+        check(stream.getString("network") == if (trojan) "tcp" else "ws")
+        check(tls.getString("serverName") == "tls.fixture.test")
+        if (!trojan) {
+            check(stream.getJSONObject("wsSettings").getString("host") == "ws.fixture.test")
+        }
+        check(!tls.has("allowInsecure") && !tls.has("certificates"))
+        check(!tls.has("pinnedPeerCertSha256") && !tls.has("verifyPeerCertByName"))
+        tls.put("disableSystemRoot", true)
+        tls.put(
+            "certificates",
+            JSONArray().put(JSONObject().put("usage", "verify").put("certificateFile", ca.toString())),
+        )
+        Files.writeString(path, config.toString())
     }
 
     /**

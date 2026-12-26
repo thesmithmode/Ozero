@@ -48,13 +48,12 @@
     <ID>ComplexCondition:LinuxHelperSessionBroker.kt$event != "diagnostic" || (version !is Int &amp;&amp; version !is Long) || version.toLong() != 1L</ID>
     <ID>ComplexCondition:LinuxHelperSessionBroker.kt$rawFile.length &gt; MAX_DIAGNOSTIC_FILE_LENGTH || rawFunction.length !in 1..MAX_DIAGNOSTIC_FUNCTION_LENGTH || !DIAGNOSTIC_FUNCTION.matches(rawFunction) || (rawLine !is Int &amp;&amp; rawLine !is Long) || rawLine.toDouble() != rawLine.toLong().toDouble() || rawLine.toLong() !in 0..MAX_DIAGNOSTIC_LINE_NUMBER</ID>
     <ID>ComplexCondition:LinuxHevPrivilegedProvider.kt$LinuxHevPrivilegedProvider$value.length &gt; 45 || '%' in value || ':' !in value || !value.all { it in "0123456789abcdefABCDEF:." }</ID>
-    <ID>ComplexCondition:LinuxTelegramUnderlayRelay.kt$LinuxTelegramUnderlayRelay.Companion$encoded.any { value -&gt; value !in 'A'.code.toByte()..'Z'.code.toByte() &amp;&amp; value !in 'a'.code.toByte()..'z'.code.toByte() &amp;&amp; value !in '0'.code.toByte()..'9'.code.toByte() &amp;&amp; value != '-'.code.toByte() &amp;&amp; value != '_'.code.toByte() }</ID>
-    <ID>ComplexCondition:LinuxTelegramUnderlayRelay.kt$LinuxTelegramUnderlayRelay.Companion$line.size &gt; MAX_READY_LINE_LENGTH || line.size &lt; 6 + 1 + 1 + 43 || line[0] != 'R'.code.toByte() || line[1] != 'E'.code.toByte() || line[2] != 'A'.code.toByte() || line[3] != 'D'.code.toByte() || line[4] != 'Y'.code.toByte() || line[5] != ' '.code.toByte()</ID>
+    <ID>ComplexCondition:LinuxWarpRelay.kt$LinuxWarpRelay.Companion$encoded.any { value -&gt; value !in 'A'.code.toByte()..'Z'.code.toByte() &amp;&amp; value !in 'a'.code.toByte()..'z'.code.toByte() &amp;&amp; value !in '0'.code.toByte()..'9'.code.toByte() &amp;&amp; value != '-'.code.toByte() &amp;&amp; value != '_'.code.toByte() }</ID>
+    <ID>ComplexCondition:LinuxWarpRelay.kt$LinuxWarpRelay.Companion$line.size &gt; MAX_READY_LINE_LENGTH || line.size &lt; 6 + 1 + 1 + 43 || line[0] != 'R'.code.toByte() || line[1] != 'E'.code.toByte() || line[2] != 'A'.code.toByte() || line[3] != 'D'.code.toByte() || line[4] != 'Y'.code.toByte() || line[5] != ' '.code.toByte()</ID>
     <ID>ComplexCondition:Main.kt$nextFptnSnapshot.state != fptnSnapshot.state || nextFptnSnapshot.operationPending != fptnSnapshot.operationPending || nextFptnSnapshot.errorMessage != fptnSnapshot.errorMessage || nextFptnSnapshot.diagnosticFailure !== fptnSnapshot.diagnosticFailure</ID>
     <ID>ComplexCondition:SingboxPolicyTunRunner.kt$SingboxPolicyTunRunner$currentState is State.Starting || currentState is State.Active || (currentState is State.Failed &amp;&amp; (deviceLease != null || routeLease != null || this.targets.isNotEmpty()))</ID>
     <ID>ComplexCondition:WarpRoutedSocksServer.kt$WarpRoutedSocksServer$!closed.get() &amp;&amp; isRouteActive() &amp;&amp; !client.isClosed &amp;&amp; !controlClosed.get()</ID>
     <ID>ComplexCondition:WarpRoutedSocksServer.kt$WarpRoutedSocksServer$frame.size &lt; UDP_HEADER_MIN_BYTES || frame[0] != 0.toByte() || frame[1] != 0.toByte() || frame[2] != 0.toByte()</ID>
-    <ID>ComplexCondition:WarpSocksRelay.kt$WarpSocksRelay$usernameBytes.isEmpty() || usernameBytes.size &gt; MAX_CREDENTIAL_BYTES || passwordBytes.isEmpty() || passwordBytes.size &gt; MAX_CREDENTIAL_BYTES</ID>
     <ID>ComplexCondition:WindowsEgressGuard.kt$WindowsEgressGuard.WfpEngine$filter.filterKey.toString() != key.toString() || actualProvider != providerKey.toString() || filter.subLayerKey.toString() != subLayerKey.toString() || (filter.flags and FWPM_FILTER_FLAG_PERSISTENT) == 0</ID>
     <ID>ComplexCondition:WindowsEgressGuard.kt$WindowsEgressGuard.WfpEngine$sublayer.subLayerKey.toString() != subLayerKey.toString() || actualProvider != providerKey.toString() || (sublayer.flags and FWPM_SUBLAYER_FLAG_PERSISTENT) == 0 || (sublayer.weight.toInt() and 0xFFFF) != 0xFFFF</ID>
     <ID>ComplexCondition:WindowsRouteConfigurator.kt$WindowsRouteConfigurator$after.interfaceIndex == after.tunnelIfIndex || after.interfaceIndex != before.interfaceIndex || after.nextHop != before.nextHop || !after.hardwareInterface</ID>
@@ -113,9 +112,9 @@
     <ID>InstanceOfCheckForException:LinuxHevPrivilegedProvider.kt$LinuxHevPrivilegedProvider$failure is InterruptedException</ID>
     <ID>InstanceOfCheckForException:LinuxRouteConfigurator.kt$failure is IllegalArgumentException</ID>
     <ID>InstanceOfCheckForException:LinuxRouteConfigurator.kt$failure is RouteConfigurationException</ID>
-    <ID>InstanceOfCheckForException:LinuxTelegramUnderlayRelay.kt$LinuxTelegramUnderlayRelay$failure is IOException</ID>
-    <ID>InstanceOfCheckForException:LinuxTelegramUnderlayRelay.kt$LinuxTelegramUnderlayRelay$failure is InterruptedException</ID>
-    <ID>InstanceOfCheckForException:LinuxTelegramUnderlayRelay.kt$LinuxTelegramUnderlayRelay.Session$failure is IOException</ID>
+    <ID>InstanceOfCheckForException:LinuxWarpRelay.kt$LinuxWarpRelay$failure is IOException</ID>
+    <ID>InstanceOfCheckForException:LinuxWarpRelay.kt$LinuxWarpRelay$failure is InterruptedException</ID>
+    <ID>InstanceOfCheckForException:LinuxWarpRelay.kt$LinuxWarpRelay.Session$failure is IOException</ID>
     <ID>InstanceOfCheckForException:LinuxWarpSessionProvider.kt$LinuxWarpSessionProvider$failure is IOException</ID>
     <ID>InstanceOfCheckForException:LinuxWarpSessionProvider.kt$LinuxWarpSessionProvider$failure is InterruptedException</ID>
     <ID>InstanceOfCheckForException:WarpSocksSocketFactory.kt$WarpSocksSocketFactory.AuthenticatedWarpSocksSocket$failure is IOException</ID>
@@ -134,8 +133,7 @@
     <ID>InstanceOfCheckForException:WindowsPowerShellProcess.kt$WindowsPowerShellProcess$failure is InterruptedException</ID>
     <ID>InstanceOfCheckForException:WindowsRouteConfigurator.kt$WindowsRouteConfigurator$failure is IllegalArgumentException</ID>
     <ID>InstanceOfCheckForException:WindowsRouteConfigurator.kt$WindowsRouteConfigurator$failure is RouteConfigurationException</ID>
-    <ID>InstanceOfCheckForException:WindowsTelegramUnderlayRelay.kt$WindowsTelegramUnderlayRelay.Session$failure is IOException</ID>
-    <ID>InstanceOfCheckForException:WindowsWarpTelegramSocketConnector.kt$WindowsWarpTelegramSocketConnector$failure is IOException</ID>
+    <ID>InstanceOfCheckForException:WindowsScopedWarpSocketConnector.kt$WindowsScopedWarpSocketConnector$failure is IOException</ID>
     <ID>LargeClass:DesktopBackupArchive.kt$DesktopBackupArchive</ID>
     <ID>LargeClass:DesktopLinuxPackageSmoke.kt$DesktopLinuxPackageSmoke</ID>
     <ID>LargeClass:DesktopWarpConnection.kt$DesktopWarpConnection : AutoCloseable</ID>
@@ -186,7 +184,6 @@
     <ID>NestedBlockDepth:Main.kt$@Composable internal fun OzeroDesktopApp( connection: SingboxDesktopConnection, warpConnection: DesktopWarpConnection, byeDpiRuntime: LinuxDesktopVpnRuntime, fptnConnection: FptnDesktopConnection, desktopTrafficStatsStore: DesktopTrafficStatsStore, autoConnectCoordinator: DesktopAutoConnectCoordinator, urNetworkConnection: UrnetworkDesktopConnection, policyRuntime: DesktopPolicyRuntime, routingPolicyStore: DesktopRoutingPolicyStore, desktopLogStore: DesktopLogStore, settingsScrollState: ScrollState = rememberScrollState(), )</ID>
     <ID>NestedBlockDepth:SingboxDesktopConfigInspector.kt$SingboxDesktopConfigInspector$private fun collectUpstreamHosts(outbound: JSONObject, hosts: MutableSet&lt;String&gt;)</ID>
     <ID>NestedBlockDepth:SingboxPolicyTunRunner.kt$SingboxPolicyTunRunner$private fun startLocked( configJson: String, targets: List&lt;PolicyTunTarget&gt;, bypassLan: Boolean, consentHandover: Boolean, ipv6Enabled: Boolean, ): State</ID>
-    <ID>NestedBlockDepth:TelegramWssProxy.kt$TelegramWssProxy$private fun accept(server: ServerSocket, exitSignal: CompletableFuture&lt;Int&gt;)</ID>
     <ID>NestedBlockDepth:UrnetworkNativeApi.kt$UrnetworkNativeLibrary$private fun copyResource(resource: String, destination: java.nio.file.Path)</ID>
     <ID>NestedBlockDepth:WarpRoutedSocksServer.kt$WarpRoutedSocksServer$private fun accept(server: ServerSocket)</ID>
     <ID>NestedBlockDepth:WarpRoutedSocksServer.kt$WarpRoutedSocksServer$private fun receiveUdp( client: Socket, relay: DatagramSocket, controlClosed: AtomicBoolean, request: SocksRequest, )</ID>
@@ -199,7 +196,6 @@
     <ID>NestedBlockDepth:WindowsNetworkServiceHost.kt$WindowsNetworkServiceHost.WinApi$private fun serveOnePipe(leases: WindowsNetworkLeaseService, journal: WindowsNetworkServiceJournal)</ID>
     <ID>NestedBlockDepth:WindowsPowerShellProcess.kt$WindowsPowerShellProcess$private fun terminateAndConfirm(process: Process)</ID>
     <ID>NestedBlockDepth:WindowsRouteConfigurator.kt$WindowsRouteConfigurator$override fun activate(plan: RoutePlan): AutoCloseable</ID>
-    <ID>NestedBlockDepth:WindowsTelegramUnderlayRelay.kt$WindowsTelegramUnderlayRelay.Session$override fun close()</ID>
     <ID>RethrowCaughtException:WindowsNetworkBrokerProtocol.kt$WindowsNetworkBrokerProtocol$throw e</ID>
     <ID>ReturnCount:DesktopAutoConnectCoordinator.kt$DesktopAutoConnectCoordinator$private fun runAttempt( attempt: Attempt, priority: List&lt;String&gt;, eligible: (String) -&gt; Boolean, allowFallback: Boolean, start: (String) -&gt; CompletableFuture&lt;DesktopEngineStartOutcome&gt;, ): Result</ID>
     <ID>ReturnCount:DesktopWarpAutoConfig.kt$DesktopWarpAutoConfig$private fun extractIniFromBody(body: String): String?</ID>
@@ -246,23 +242,19 @@
     <ID>ThrowsCount:LinuxHelperSessionBroker.kt$LinuxHelperSessionBrokerClient$private fun parseReady(result: JSONObject): LinuxHelperReady</ID>
     <ID>ThrowsCount:LinuxHelperSessionBroker.kt$LinuxHelperSessionBrokerClient$private fun request( operation: String, leaseId: String, payload: JSONObject?, timeoutMillis: Long, leaseState: LeaseState? = null, ): JSONObject</ID>
     <ID>ThrowsCount:LinuxRouteConfigurator.kt$internal fun activateLinuxRouteLease(start: () -&gt; Unit, stop: () -&gt; Unit): AutoCloseable</ID>
-    <ID>ThrowsCount:LinuxTelegramUnderlayRelay.kt$LinuxTelegramUnderlayRelay$private fun startSession( mode: String, socketMark: Int, parentLeaseId: String?, interfaceName: String?, ): Session</ID>
-    <ID>ThrowsCount:LinuxTelegramUnderlayRelay.kt$LinuxTelegramUnderlayRelay.Companion$internal fun parseReady(line: ByteArray): Pair&lt;Int, ByteArray&gt;</ID>
-    <ID>ThrowsCount:LinuxTelegramUnderlayRelay.kt$LinuxTelegramUnderlayRelay.Session$private fun connectTelegram(destination: InetSocketAddress, timeoutMillis: Int): Socket</ID>
+    <ID>ThrowsCount:LinuxWarpRelay.kt$LinuxWarpRelay$private fun startSession( mode: String, socketMark: Int, parentLeaseId: String?, interfaceName: String?, ): Session</ID>
+    <ID>ThrowsCount:LinuxWarpRelay.kt$LinuxWarpRelay.Companion$internal fun parseReady(line: ByteArray): Pair&lt;Int, ByteArray&gt;</ID>
+    <ID>ThrowsCount:LinuxWarpRelay.kt$LinuxWarpRelay.Session$private fun connectScopedTarget(destination: InetSocketAddress, timeoutMillis: Int): Socket</ID>
     <ID>ThrowsCount:LinuxWarpSessionProvider.kt$LinuxWarpSessionProvider$fun start(configIni: String, routePlan: RoutePlan, dnsServers: List&lt;String&gt;): LinuxWarpSession</ID>
     <ID>ThrowsCount:Main.kt$@Composable internal fun OzeroDesktopApp( connection: SingboxDesktopConnection, warpConnection: DesktopWarpConnection, byeDpiRuntime: LinuxDesktopVpnRuntime, fptnConnection: FptnDesktopConnection, desktopTrafficStatsStore: DesktopTrafficStatsStore, autoConnectCoordinator: DesktopAutoConnectCoordinator, urNetworkConnection: UrnetworkDesktopConnection, policyRuntime: DesktopPolicyRuntime, routingPolicyStore: DesktopRoutingPolicyStore, desktopLogStore: DesktopLogStore, settingsScrollState: ScrollState = rememberScrollState(), )</ID>
     <ID>ThrowsCount:SingboxDesktopConfigInspector.kt$SingboxDesktopConfigInspector$fun inspect(sourceJson: String): SingboxDesktopConfigInspection</ID>
     <ID>ThrowsCount:SingboxPolicyTunConfig.kt$SingboxPolicyTunConfig.Companion$fun parse( sourceJson: String, target: DesktopPolicyTunOutboundTarget, availableTargets: List&lt;DesktopPolicyTunOutboundTarget&gt; = listOf(target), bypassLan: Boolean = false, ipv6Enabled: Boolean = true, ): SingboxPolicyTunConfig</ID>
-    <ID>ThrowsCount:WarpSocksRelay.kt$WarpSocksRelay$fun relay(client: Socket, input: DataInputStream, request: SocksRequest, prefix: ByteArray? = null)</ID>
     <ID>ThrowsCount:WindowsAmneziaWarpSessionProvider.kt$WindowsAmneziaWarpSessionProvider$private fun queryWindowsServiceBinaryPath(name: String): String?</ID>
     <ID>ThrowsCount:WindowsEgressGuard.kt$WindowsEgressGuard$private fun acquireGlobalSemaphore(): SemaphoreLease</ID>
     <ID>ThrowsCount:WindowsEgressGuard.kt$WindowsEgressGuard.RecoveryRecord.Companion$fun decode(description: String): RecoveryRecord</ID>
     <ID>ThrowsCount:WindowsEgressGuard.kt$WindowsEgressGuard.WfpEngine$fun readMarker(): RecoveryRecord?</ID>
     <ID>ThrowsCount:WindowsRouteConfigurator.kt$WindowsBridgeAdapterResolver$fun interfaceIndexForEgress(interfaceName: String, output: String): Int</ID>
     <ID>ThrowsCount:WindowsRouteConfigurator.kt$WindowsRouteConfigurator.PowerShellRunner$private fun resolveSystemDirectory(): Path</ID>
-    <ID>ThrowsCount:WindowsTelegramUnderlayLiveTest.kt$WindowsTelegramUnderlayLiveTest$@Test fun `WFP denies unleased Telegram TCP and allows only the live WebSocket tuple`()</ID>
-    <ID>ThrowsCount:WindowsTelegramUnderlayRelay.kt$WindowsTelegramUnderlayRelay.Session$private fun connectTelegram(destination: InetSocketAddress, timeoutMillis: Int): Socket</ID>
-    <ID>ThrowsCount:WindowsTelegramUnderlayRelay.kt$WindowsTelegramUnderlayRelay.Session$private fun parseReady(line: String): Ready</ID>
     <ID>TooManyFunctions:ByeDpiDesktopEngine.kt$ByeDpiDesktopEngine : DesktopProxyEngineAutoCloseable</ID>
     <ID>TooManyFunctions:DesktopBackupArchive.kt$DesktopBackupArchive</ID>
     <ID>TooManyFunctions:DesktopLinuxPackageSmoke.kt$DesktopLinuxPackageSmoke</ID>
@@ -271,7 +263,7 @@
     <ID>TooManyFunctions:FptnDesktopConnection.kt$FptnDesktopConnection : AutoCloseable</ID>
     <ID>TooManyFunctions:LinuxHelperSessionBroker.kt$LinuxHelperSessionBrokerClient : AutoCloseable</ID>
     <ID>TooManyFunctions:Main.kt$ru.ozero.desktop.Main.kt</ID>
-    <ID>TooManyFunctions:TelegramSocketFactory.kt$TelegramUnderlaySocket : Socket</ID>
+    <ID>TooManyFunctions:WarpUnderlaySocketFactory.kt$WarpUnderlaySocket : Socket</ID>
     <ID>TooManyFunctions:UpstreamBypassResolver.kt$UpstreamBypassResolver</ID>
     <ID>TooManyFunctions:UrnetworkNativeApi.kt$UrnetworkNativeApi : Library</ID>
     <ID>TooManyFunctions:WarpRoutedSocksServer.kt$WarpRoutedSocksServer : Closeable</ID>
@@ -279,7 +271,6 @@
     <ID>TooManyFunctions:WindowsEgressGuard.kt$WindowsEgressGuard</ID>
     <ID>TooManyFunctions:WindowsNetworkBrokerProtocol.kt$WindowsNetworkBrokerProtocol</ID>
     <ID>TooManyFunctions:WindowsNetworkServiceJournal.kt$WindowsNetworkServiceJournal : WindowsRecoverableNetworkLeaseJournalWindowsDnsRecoveryJournalWindowsWarpTunnelJournalWindowsFailureJournal</ID>
-    <ID>TooManyFunctions:WindowsTelegramUnderlayRelay.kt$WindowsTelegramUnderlayRelay$LeasedRelaySocket : Socket</ID>
     <ID>UnusedParameter:WindowsNetworkServiceHost.kt$WindowsNetworkServiceHost.WinApi.ControlHandler$context: Pointer?</ID>
     <ID>UnusedParameter:WindowsNetworkServiceHost.kt$WindowsNetworkServiceHost.WinApi.ControlHandler$eventData: Pointer?</ID>
     <ID>UnusedParameter:WindowsNetworkServiceHost.kt$WindowsNetworkServiceHost.WinApi.ControlHandler$eventType: Int</ID>

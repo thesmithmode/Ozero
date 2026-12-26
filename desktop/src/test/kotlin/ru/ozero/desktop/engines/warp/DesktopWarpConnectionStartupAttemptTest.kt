@@ -16,23 +16,64 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
+import ru.ozero.desktop.DesktopIpInfo
+import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.linux.LinuxHelperReady
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
+import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 
 class DesktopWarpConnectionStartupAttemptTest {
     @Test
-    fun `Windows IPv4-only full tunnel supports the WARP SOCKS endpoint`() {
+    fun `Windows proof cannot verify a replacement WARP generation`() {
+        val connection = DesktopWarpConnection(
+            startupOutcomeProvider = { _, _ ->
+                DesktopWarpConnection.StartupOutcome.Started(
+                    WindowsNetworkBrokerClient.WindowsWarpBrokerSession(
+                        "ozero-warp0", AutoCloseable {}, verifyLease = { "ozero-warp0" },
+                    ),
+                    dnsServers = listOf("1.1.1.1", "2606:4700:4700::1111"),
+                )
+            },
+        )
+        val verified = LinuxPolicyProbeResult.Verified(DesktopIpInfo("8.8.8.8", null, null, null))
+        try {
+            assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, connection.connect(profile(), "one").get())
+            val first = checkNotNull(connection.windowsProbeLease())
+            assertEquals(listOf("1.1.1.1", "2606:4700:4700::1111"), first.dnsServers)
+            assertTrue(
+                connection.completeWindowsProbe(first.generation, LinuxPolicyProbeResult.Unavailable("No proof")),
+            )
+            assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, connection.snapshot().state)
+            connection.disconnect()
+            awaitSnapshot(connection) { it.state == DesktopWarpConnection.State.STOPPED && !it.operationPending }
+            assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, connection.connect(profile(), "two").get())
+            val second = checkNotNull(connection.windowsProbeLease())
+            assertFalse(connection.completeWindowsProbe(first.generation, verified))
+            assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, connection.snapshot().state)
+            assertTrue(connection.completeWindowsProbe(second.generation, verified))
+            assertEquals(DesktopWarpConnection.State.VERIFIED, connection.snapshot().state)
+            connection.disconnect()
+            awaitSnapshot(connection) { it.state == DesktopWarpConnection.State.STOPPED && !it.operationPending }
+            assertFalse(connection.withCurrentWindowsVerifiedProbe(second.generation) { error("stale proof") })
+            assertFalse(connection.completeWindowsProbe(second.generation, verified))
+        } finally {
+            connection.stopAndClose()
+        }
+    }
+
+    @Test
+    fun `Windows IPv4-only full tunnel does not activate a retired SOCKS route`() {
         val config = profile().config.copy(
             interfaceAddressV6 = "",
             allowedIps = listOf("0.0.0.0/0"),
         )
         val routePlan = DesktopWarpRoutePlanFactory.create(config, linux = false).routePlan
 
-        assertTrue(shouldEnableWindowsWarpSocks(routePlan))
+        assertFalse(shouldEnableWindowsWarpSocks(routePlan))
     }
 
     @Test
@@ -168,7 +209,7 @@ class DesktopWarpConnectionStartupAttemptTest {
                     upstreamHosts = listOf("198.51.100.1"),
                 )
             },
-            linuxTelegramConnectorFactory = { leaseId, interfaceName ->
+            linuxScopedConnectorFactory = { leaseId, interfaceName ->
                 assertEquals(parentLeaseId, leaseId)
                 assertEquals("ozero-warp0", interfaceName)
                 object : WarpTargetSocketConnector {
@@ -190,7 +231,7 @@ class DesktopWarpConnectionStartupAttemptTest {
                 DesktopWarpConnection.StartupAttemptResult.Active,
                 connection.connectEgressOnly(profile(), "Primary").get(2, TimeUnit.SECONDS),
             )
-            val config = JSONObject(connection.createTelegramWssEngineConfig("{}"))
+            val config = JSONObject(connection.createRoutedSocksConfig("{}"))
             assertTrue(config.getInt("warpSocksPort") in 1..65535)
             assertTrue(connection.stopAndClose())
             assertEquals(listOf("telegram-route", "warp-parent"), cleanup)
@@ -221,7 +262,7 @@ class DesktopWarpConnectionStartupAttemptTest {
                     upstreamHosts = listOf("198.51.100.1"),
                 )
             },
-            linuxTelegramConnectorFactory = { _, _ -> error("No relay without IPv4 peer routing") },
+            linuxScopedConnectorFactory = { _, _ -> error("No relay without IPv4 peer routing") },
         )
         val original = profile()
         val ipv6Profile = original.withConfig(original.config.copy(allowedIps = listOf("::/0")))
@@ -232,9 +273,9 @@ class DesktopWarpConnectionStartupAttemptTest {
             )
             for (full in listOf(false, true)) {
                 val refusal = assertThrows(IllegalStateException::class.java) {
-                    connection.createTelegramWssEngineConfig("{}", fullLinuxFallback = full)
+                    connection.createRoutedSocksConfig("{}", fullLinuxFallback = full)
                 }
-                assertEquals("Telegram WSS requires a complete IPv4 WARP peer route.", refusal.message)
+                assertEquals("WARP SOCKS requires a complete IPv4 WARP peer route.", refusal.message)
             }
             assertFalse(connection.fullLinuxFallbackIpv6Available())
         } finally {
@@ -308,7 +349,7 @@ class DesktopWarpConnectionStartupAttemptTest {
                 Socket("127.0.0.1", activePort).use { }
             }
         }
-        // Windows Telegram WSS needs a published egress target, not just a route lease.
+        // Windows WARP SOCKS needs a published egress target, not just a route lease.
         // The existing egress-only provider can publish one; the SOCKS server still binds loopback.
         val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
         val connection = if (windows) {
@@ -343,7 +384,7 @@ class DesktopWarpConnectionStartupAttemptTest {
                 !it.operationPending &&
                     it.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED
             }
-            val config = JSONObject(connection.createTelegramWssEngineConfig("{}"))
+            val config = JSONObject(connection.createRoutedSocksConfig("{}"))
             val socksPort = config.getInt("warpSocksPort")
             assertTrue(socksPort in 1..65535)
             port.set(socksPort)
@@ -357,7 +398,7 @@ class DesktopWarpConnectionStartupAttemptTest {
 
     @Test
     @EnabledOnOs(OS.WINDOWS)
-    fun `Windows Telegram WSS refuses without a verified WARP adapter`() {
+    fun `Windows WARP SOCKS refuses without a verified WARP adapter`() {
         val connection = DesktopWarpConnection(
             startupOutcomeProvider = { _, _ ->
                 DesktopWarpConnection.StartupOutcome.Started(
@@ -377,9 +418,9 @@ class DesktopWarpConnectionStartupAttemptTest {
                     it.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED
             }
             val refusal = assertThrows(IllegalStateException::class.java) {
-                connection.createTelegramWssEngineConfig("{}")
+                connection.createRoutedSocksConfig("{}")
             }
-            assertEquals("A verified WARP adapter is required for Telegram WSS on Windows.", refusal.message)
+            assertEquals("A verified WARP adapter is required for WARP SOCKS on Windows.", refusal.message)
         } finally {
             assertTrue(connection.stopAndClose())
         }

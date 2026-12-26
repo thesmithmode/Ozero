@@ -222,6 +222,11 @@ class WindowsNetworkServiceHostServeOnePipeMatrixTest {
             Request.ReleaseWarpFlow(UUID.randomUUID(), lease, flow),
             Request.DetachWarpPolicy(UUID.randomUUID(), lease, attachment),
             Request.Stop(UUID.randomUUID(), lease),
+            Request.Start(UUID.randomUUID(), UUID.randomUUID(), policy),
+            hev.copy(
+                requestId = UUID.randomUUID(),
+                routePlan = plan.copy(warpTelegramRoutes = policy.warpTelegramRoutes),
+            ),
             hev,
             Request.Health(UUID.randomUUID(), hev.leaseId),
             Request.Stop(UUID.randomUUID(), hev.leaseId),
@@ -231,11 +236,15 @@ class WindowsNetworkServiceHostServeOnePipeMatrixTest {
         val responses = serve(root, operations, requests)
 
         assertEquals(
-            listOf("startWarp", "attach", "permit", "release", "detach", "stop", "startHev", "health", "stop"),
+            listOf("startWarp", "release", "detach", "stop", "startHev", "health", "stop"),
             operations.calls,
         )
         assertEquals(requests.map { it.requestId }, responses.map { it.requestId })
-        assertTrue(responses.all { it.ok && it.errorCode == 0 })
+        assertEquals(
+            listOf(true, false, false, true, true, true, false, false, true, true, true),
+            responses.map { it.ok },
+        )
+        assertEquals(listOf(0, 2, 2, 0, 0, 0, 2, 2, 0, 0, 0), responses.map { it.errorCode })
         assertEquals("ozero123456789", responses.first().tunnelInterfaceName)
         assertTrue(responses.drop(1).all { it.tunnelInterfaceName == null })
         assertEquals(requests.map { if (it is Request.Health) 17 else null }, responses.map { it.processExitCode })

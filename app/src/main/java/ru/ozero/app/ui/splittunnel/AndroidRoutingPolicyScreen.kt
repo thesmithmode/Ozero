@@ -5,7 +5,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,7 +16,6 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -47,6 +45,8 @@ import ru.ozero.shared.routing.RoutingGroupList
 import ru.ozero.shared.routing.RoutingGroupRow
 import ru.ozero.shared.routing.RoutingListField
 import ru.ozero.shared.routing.RoutingPolicyDefaults
+import ru.ozero.shared.routing.RoutingPresetButtons
+import ru.ozero.shared.routing.RoutingPresetDialog
 import ru.ozero.shared.routing.RoutingRulePreviewCard
 import ru.ozero.shared.routing.routingGroupSourceSummary
 import ru.ozero.shared.routingui.RoutingConfig
@@ -111,8 +111,15 @@ internal fun AndroidRoutingPolicyScreen(
         AndroidRoutingPolicyBody(state, apps, editable, enabled, editor, editorRequester, onChange, onReset, padding)
     }
     editor.preset?.let { selected ->
-        AndroidPresetDialog(
-            selected = selected,
+        RoutingPresetDialog(
+            title = "Заменить группы правил?",
+            description = if (selected == "russia") {
+                "Группы будут заменены. Трафик вне групп пойдёт напрямую. DNS сохранится."
+            } else {
+                "Группы будут удалены. Трафик пойдёт через VPN. DNS сохранится."
+            },
+            confirm = "Заменить",
+            cancel = "Отмена",
             onDismiss = { editor.preset = null },
             onConfirm = {
                 if (config != null && enabled) {
@@ -156,14 +163,14 @@ private fun AndroidRoutingPolicyBody(
         } else {
             AndroidRoutingDefaults(config, enabled, onChange)
             RoutingRulePreviewCard(config)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { editor.preset = "russia" }, enabled = enabled) {
-                    Text("Россия")
-                }
-                TextButton(onClick = { editor.preset = "full" }, enabled = enabled) {
-                    Text("Весь трафик через VPN")
-                }
-            }
+            RoutingPresetButtons(
+                russiaLabel = "Россия",
+                fullLabel = "Весь трафик через VPN",
+                russiaEnabled = enabled,
+                fullEnabled = enabled,
+                onRussia = { editor.preset = "russia" },
+                onFull = { editor.preset = "full" },
+            )
             AndroidRoutingGroups(
                 config = config,
                 enabled = enabled,
@@ -303,27 +310,6 @@ private fun saveAndroidDraft(
         return
     }
     result(next, null)
-}
-
-@Composable
-private fun AndroidPresetDialog(selected: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Заменить группы правил?") },
-        text = {
-            Text(
-                if (selected == "russia") {
-                    "Группы будут заменены. Трафик вне групп пойдёт напрямую. DNS сохранится."
-                } else {
-                    "Группы будут удалены. Трафик пойдёт через VPN. DNS сохранится."
-                },
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = onConfirm) { Text("Заменить") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
-    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)

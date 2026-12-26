@@ -12,7 +12,7 @@ class DesktopPowerDiscAnimationTest {
     @Test
     fun `only connecting animates the halo`() {
         assertTrue(DesktopPowerDiscState.Connecting.toSharedPowerDiscState().hasAnimatedHalo)
-        listOf(DesktopPowerDiscState.Off, DesktopPowerDiscState.Connected, DesktopPowerDiscState.Neutral)
+        listOf(DesktopPowerDiscState.Off, DesktopPowerDiscState.Connected)
             .forEach { assertFalse(it.toSharedPowerDiscState().hasAnimatedHalo, it.name) }
     }
 
@@ -22,13 +22,6 @@ class DesktopPowerDiscAnimationTest {
         assertFalse(state.toSharedPowerDiscState().hasAnimatedHalo)
         assertEquals(DesktopPowerDiscState.Off, state)
         assertEquals(PowerDiscState.Off, state.toSharedPowerDiscState())
-    }
-
-    @Test
-    fun `local session remains steady and uses connected geometry`() {
-        val state = DesktopPowerDiscState.Neutral.toSharedPowerDiscState()
-        assertEquals(PowerDiscState.Connected, state)
-        assertFalse(state.hasAnimatedHalo)
     }
 
     @Test

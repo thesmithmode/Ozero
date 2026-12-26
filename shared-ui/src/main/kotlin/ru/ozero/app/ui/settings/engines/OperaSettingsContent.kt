@@ -80,7 +80,10 @@ internal fun OperaSettingsContent(
         }
         HorizontalDivider()
         Text(labels.region, style = MaterialTheme.typography.titleMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             labels.regions.forEach { (key, label) ->
                 FilterChip(selected = region == key, onClick = { onRegion(key) }, label = { Text(label) })
             }

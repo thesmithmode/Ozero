@@ -7,7 +7,6 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DESKTOP_SELECTABLE_ENGINE_IDS
-import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopEngineOption
 
 class DesktopProxyEngineFactoryTest {
@@ -33,24 +32,22 @@ class DesktopProxyEngineFactoryTest {
     }
 
     @Test
-    fun `TGWSS remains visible but cannot be selected until its direct and fallback routing are verified`() {
-        assertTrue(DesktopEngineOption.entries.any { it == DesktopEngineOption.TGWSS })
-        assertTrue(DesktopEngineOption.TGWSS.name !in DESKTOP_SELECTABLE_ENGINE_IDS)
-        assertFalse(DesktopEngineOption.TGWSS.name in DesktopProxyEngineFactory.supportedEngineIds())
-        assertTrue(DESKTOP_TGWSS_BLOCKER_UI.contains("WARP"))
-        assertTrue(DESKTOP_TGWSS_BLOCKER_UI.contains("не прошли полную проверку"))
+    fun `retired TGWSS cannot be selected or started`() {
+        assertFalse(DesktopEngineOption.entries.any { it.name == "TGWSS" })
+        assertTrue("TGWSS" !in DESKTOP_SELECTABLE_ENGINE_IDS)
+        assertFalse("TGWSS" in DesktopProxyEngineFactory.supportedEngineIds())
     }
 
     @Test
     fun `URnetwork is selectable after its desktop host adapter is available`() {
         assertTrue(DesktopEngineOption.entries.any { it == DesktopEngineOption.URNETWORK })
         assertTrue(DesktopEngineOption.entries.any { it == DesktopEngineOption.GFVPN })
-        assertTrue(DesktopEngineOption.entries.any { it == DesktopEngineOption.TGWSS })
+        assertFalse(DesktopEngineOption.entries.any { it.name == "TGWSS" })
         assertTrue(DesktopEngineOption.URNETWORK.name in DESKTOP_SELECTABLE_ENGINE_IDS)
         assertTrue(DesktopEngineOption.GFVPN.name in DESKTOP_SELECTABLE_ENGINE_IDS)
-        assertTrue(DesktopEngineOption.TGWSS.name !in DESKTOP_SELECTABLE_ENGINE_IDS)
+        assertTrue("TGWSS" !in DESKTOP_SELECTABLE_ENGINE_IDS)
         assertTrue(DesktopEngineOption.URNETWORK.name in DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY)
         assertFalse(DesktopEngineOption.GFVPN.name in DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY)
-        assertFalse(DesktopEngineOption.TGWSS.name in DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY)
+        assertFalse("TGWSS" in DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY)
     }
 }

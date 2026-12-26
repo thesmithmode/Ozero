@@ -14,6 +14,8 @@ $msiRoot = Join-Path $env:ProgramFiles 'Ozero'
 $installedSetup = Join-Path $env:ProgramFiles 'OzeroServiceSetup'
 $installedExe = Join-Path $installedSetup 'Ozero-Service-Setup.exe'
 $registration = 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\OzeroServiceSetup'
+$registrationStatePath = Join-Path $installedSetup 'registration-state.txt'
+$foreignRegistrationCreated = $false
 function Get-OzeroMsiProducts {
     $keys = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
         'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
@@ -21,6 +23,54 @@ function Get-OzeroMsiProducts {
         $_.DisplayName -eq 'Ozero' -and $_.WindowsInstaller -eq 1 -and
             $_.PSChildName -match '^\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}$'
     })
+}
+function Invoke-SetupAndCapture([string]$Executable, [string]$Argument, [int]$ExpectedExitCode, [string]$Operation) {
+    $diagnosticId = [Guid]::NewGuid().ToString('N')
+    $stdoutPath = Join-Path $ScratchParent ('ozero-bootstrap-' + $diagnosticId + '.out')
+    $stderrPath = Join-Path $ScratchParent ('ozero-bootstrap-' + $diagnosticId + '.err')
+    try {
+        $process = Start-Process -FilePath $Executable -ArgumentList $Argument -Wait -PassThru `
+            -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
+        if ($process.ExitCode -ne $ExpectedExitCode) {
+            $diagnostics = @(
+                (Get-Content -LiteralPath $stderrPath -Tail 40 -ErrorAction SilentlyContinue)
+                (Get-Content -LiteralPath $stdoutPath -Tail 40 -ErrorAction SilentlyContinue)
+            ) -join "`n"
+            if ($diagnostics.Length -gt 8000) { $diagnostics = $diagnostics.Substring(0, 8000) }
+            throw "$Operation failed with exit code $($process.ExitCode). Output: $diagnostics"
+        }
+        return $process
+    } finally {
+        Remove-Item -LiteralPath $stdoutPath, $stderrPath -Force -ErrorAction SilentlyContinue
+    }
+}
+# Each build shares this PowerShell process. A successful or failed compiler
+# invocation must leave its environment unchanged for subsequent releases.
+function Invoke-CheckedBootstrapBuild([string]$PackageRoot, [string]$Thumbprint, [bool]$ExpectCompileFailure = $false) {
+    $before = [Environment]::GetEnvironmentVariables('Process')
+    $failure = $null
+    try {
+        & (Join-Path $PackageRoot 'Build-ServiceBootstrapper.ps1') -PackageRoot $PackageRoot -PublisherThumbprint $Thumbprint
+    } catch { $failure = $_ } finally {
+        $after = [Environment]::GetEnvironmentVariables('Process')
+        $differentNames = @(
+            foreach ($name in (@($before.Keys) + @($after.Keys) | Select-Object -Unique)) {
+                if (-not $before.Contains($name) -or -not $after.Contains($name) -or $before[$name] -cne $after[$name]) {
+                    # Never print values or untrusted characters from an environment name.
+                    if ($name -match '^[A-Za-z_][A-Za-z0-9_()]{0,127}$') { $name }
+                    else { '<nonstandard-name>' }
+                }
+            }
+        )
+        if ($differentNames.Count) {
+            throw ("Bootstrapper build did not restore process environment names: " + ($differentNames -join ', '))
+        }
+    }
+    if ($ExpectCompileFailure) {
+        if (-not $failure -or $failure.Exception.Message -notmatch 'Native bootstrapper compilation failed') {
+            throw 'The invalid native source did not produce the expected compiler failure.'
+        }
+    } elseif ($failure) { throw $failure }
 }
 if ((Test-Path -LiteralPath $installedRoot) -or (Test-Path -LiteralPath $msiRoot) -or
     (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue) -or @(Get-OzeroMsiProducts).Count) {
@@ -49,7 +99,15 @@ try {
     $certificateFileCreated = $true
     Import-Certificate -FilePath $certificatePath -CertStoreLocation 'Cert:\LocalMachine\Root' | Out-Null
     Import-Certificate -FilePath $certificatePath -CertStoreLocation 'Cert:\LocalMachine\TrustedPublisher' | Out-Null
-    & (Join-Path $root 'Build-ServiceBootstrapper.ps1') -PackageRoot $root -PublisherThumbprint $thumbprint
+    # Fail after vcvars has been applied, then build three real releases in the
+    # same process. The source fixture is restored even when the check fails.
+    $nativeFixture = Join-Path $failureRoot 'OzeroBootstrapper.cpp'
+    $nativeBytes = [IO.File]::ReadAllBytes($nativeFixture)
+    try {
+        [IO.File]::WriteAllText($nativeFixture, '#error forced compiler failure', [Text.Encoding]::ASCII)
+        Invoke-CheckedBootstrapBuild $failureRoot $thumbprint $true
+    } finally { [IO.File]::WriteAllBytes($nativeFixture, $nativeBytes) }
+    Invoke-CheckedBootstrapBuild $root $thumbprint
     $bootstrapper = Join-Path $root 'Ozero-Service-Setup.exe'
     $signature = Get-AuthenticodeSignature -LiteralPath $bootstrapper
     if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $thumbprint) {
@@ -107,19 +165,59 @@ try {
             throw 'Bootstrapper did not preserve an existing MSI registration.'
         }
     } finally { Remove-Item -LiteralPath $fakeProduct -ErrorAction Stop }
-    $process = Start-Process -FilePath $bootstrapper -ArgumentList '--install' -Wait -PassThru
-    if ($process.ExitCode -ne 0) { throw "Signed bootstrapper installation failed: $($process.ExitCode)." }
+    # A pre-existing registration must never be adopted or overwritten, even
+    # when the parent ACL would otherwise make registration unavailable.
+    New-Item -Path $registration -ErrorAction Stop | Out-Null
+    try {
+        New-ItemProperty -LiteralPath $registration -Name 'FixtureOwner' -Value 'foreign' -PropertyType String | Out-Null
+        $blocked = Start-Process -FilePath $bootstrapper -ArgumentList '--install' -Wait -PassThru
+        if ($blocked.ExitCode -eq 0 -or (Get-ItemProperty -LiteralPath $registration).FixtureOwner -ne 'foreign' -or
+            (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $installedRoot)) {
+            throw 'A pre-existing foreign registration was not preserved.'
+        }
+    } finally { Remove-Item -LiteralPath $registration -ErrorAction Stop }
+    $diagnosticId = [Guid]::NewGuid().ToString('N')
+    $stdoutPath = Join-Path $ScratchParent ('ozero-bootstrap-' + $diagnosticId + '.out')
+    $stderrPath = Join-Path $ScratchParent ('ozero-bootstrap-' + $diagnosticId + '.err')
+    try {
+        $process = Start-Process -FilePath $bootstrapper -ArgumentList '--install' -Wait -PassThru `
+            -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
+        if ($process.ExitCode -ne 0) {
+            $diagnostics = @(
+                (Get-Content -LiteralPath $stderrPath -Tail 40 -ErrorAction SilentlyContinue)
+                (Get-Content -LiteralPath $stdoutPath -Tail 40 -ErrorAction SilentlyContinue)
+            ) -join "`n"
+            if ($diagnostics.Length -gt 8000) { $diagnostics = $diagnostics.Substring(0, 8000) }
+            throw "Signed bootstrapper installation failed: $($process.ExitCode). Output: $diagnostics"
+        }
+        $installationOutput = (Get-Content -LiteralPath $stdoutPath, $stderrPath -ErrorAction SilentlyContinue) -join "`n"
+    } finally {
+        Remove-Item -LiteralPath $stdoutPath, $stderrPath -Force -ErrorAction SilentlyContinue
+    }
     # This must be the very first operation after successful EXE completion.
     $service = Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop
     if ($service.Status -ne 'Running') { throw 'Bootstrapper did not start the network service.' }
     if (-not (Test-Path -LiteralPath (Join-Path $installedRoot 'Ozero.exe') -PathType Leaf)) {
         throw 'Bootstrapper did not install the application launcher.'
     }
-    $entry = Get-ItemProperty -LiteralPath $registration -ErrorAction Stop
-    if ($entry.UninstallString -cne ('"{0}" --uninstall' -f $installedExe) -or
-        -not (Test-Path -LiteralPath $installedExe -PathType Leaf)) {
-        throw 'Installed Apps & Features removal command is missing or incorrect.'
-    }
+    $registrationState = [IO.File]::ReadAllText($registrationStatePath)
+    if (-not (Test-Path -LiteralPath $installedExe -PathType Leaf)) { throw 'Installed uninstaller is missing.' }
+    if ($registrationState -eq 'registered:0') {
+        $entry = Get-ItemProperty -LiteralPath $registration -ErrorAction Stop
+        if ($entry.UninstallString -cne ('"{0}" --uninstall' -f $installedExe)) {
+            throw 'Installed Apps & Features removal command is incorrect.'
+        }
+    } elseif ($registrationState -eq 'unregistered:0') {
+        if ($installationOutput -notmatch 'Apps & Features registration is unavailable') {
+            throw 'Unregistered installation did not explain the unavailable registration.'
+        }
+        if (Test-Path -LiteralPath $registration) { throw 'Unregistered setup created a registry entry.' }
+        # A subsequently created foreign entry must not control or be removed by
+        # update/uninstall when the installed state says there is no registration.
+        New-Item -Path $registration -ErrorAction Stop | Out-Null
+        $foreignRegistrationCreated = $true
+        New-ItemProperty -LiteralPath $registration -Name 'FixtureOwner' -Value 'foreign' -PropertyType String | Out-Null
+    } else { throw 'Installed registration state is invalid.' }
     # Sign a test-only release whose updater fails after the setup swap. The
     # original service and installed uninstaller must both survive rollback.
     $failureScript = Join-Path $failureRoot 'update-network-service.ps1'
@@ -129,7 +227,7 @@ try {
     if ($parseErrors.Count -or -not $syntax.ParamBlock) { throw 'Could not prepare the update rollback fixture.' }
     $failureSource = $failureSource.Insert($syntax.ParamBlock.Extent.EndOffset, "`r`nthrow 'forced update smoke failure'`r`n")
     [IO.File]::WriteAllText($failureScript, $failureSource, [Text.UTF8Encoding]::new($false))
-    & (Join-Path $failureRoot 'Build-ServiceBootstrapper.ps1') -PackageRoot $failureRoot -PublisherThumbprint $thumbprint
+    Invoke-CheckedBootstrapBuild $failureRoot $thumbprint
     $oldExeHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installedExe).Hash
     $failedUpdate = Start-Process -FilePath (Join-Path $failureRoot 'Ozero-Service-Setup.exe') -ArgumentList '--update' -Wait -PassThru
     if ($failedUpdate.ExitCode -eq 0 -or (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop).Status -ne 'Running' -or
@@ -137,8 +235,32 @@ try {
         (Test-Path -LiteralPath "$installedSetup.old") -or (Test-Path -LiteralPath "$installedSetup.new")) {
         throw 'A failed setup update did not restore the installed removal entry and running service.'
     }
-    & (Join-Path $updateRoot 'Build-ServiceBootstrapper.ps1') -PackageRoot $updateRoot -PublisherThumbprint $thumbprint
+    Invoke-CheckedBootstrapBuild $updateRoot $thumbprint
     $updateExe = Join-Path $updateRoot 'Ozero-Service-Setup.exe'
+    $stateBytes = [IO.File]::ReadAllBytes($registrationStatePath)
+    try {
+        [IO.File]::WriteAllText($registrationStatePath, 'invalid', [Text.Encoding]::ASCII)
+        $blockedState = Start-Process -FilePath $updateExe -ArgumentList '--update' -Wait -PassThru
+        if ($blockedState.ExitCode -eq 0 -or (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop).Status -ne 'Running' -or
+            (Get-FileHash -Algorithm SHA256 -LiteralPath $installedExe).Hash -ne $oldExeHash) {
+            throw 'An invalid protected registration state was not rejected before update.'
+        }
+    } finally { [IO.File]::WriteAllBytes($registrationStatePath, $stateBytes) }
+    # Missing state must never be interpreted as a legacy registration.
+    try {
+        Remove-Item -LiteralPath $registrationStatePath -Force -ErrorAction Stop
+        $missingState = Start-Process -FilePath $updateExe -ArgumentList '--update' -Wait -PassThru
+        if ($missingState.ExitCode -eq 0 -or (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop).Status -ne 'Running' -or
+            (Get-FileHash -Algorithm SHA256 -LiteralPath $installedExe).Hash -ne $oldExeHash) {
+            throw 'A missing registration state was accepted during update.'
+        }
+        $missingStateRemoval = Start-Process -FilePath $installedExe -ArgumentList '--uninstall' -Wait -PassThru
+        if ($missingStateRemoval.ExitCode -eq 0 -or
+            (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop).Status -ne 'Running' -or
+            -not (Test-Path -LiteralPath $installedRoot)) {
+            throw 'A missing registration state was accepted during removal.'
+        }
+    } finally { [IO.File]::WriteAllBytes($registrationStatePath, $stateBytes) }
     $unknownRuntime = Join-Path $installedRoot ('unowned-' + [Guid]::NewGuid().ToString('N') + '.txt')
     if (Test-Path -LiteralPath $unknownRuntime) { throw 'Runtime preservation fixture already exists.' }
     New-Item -ItemType File -Path $unknownRuntime -ErrorAction Stop | Out-Null
@@ -153,11 +275,11 @@ try {
         $blockedRemoval = Start-Process -FilePath $installedExe -ArgumentList '--uninstall' -Wait -PassThru
         if ($blockedRemoval.ExitCode -eq 0 -or -not (Test-Path -LiteralPath $unknownRuntime) -or
             (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop).Status -ne 'Running' -or
-            -not (Test-Path -LiteralPath $registration)) {
+            ($registrationState -eq 'registered:0' -and -not (Test-Path -LiteralPath $registration))) {
             throw 'Uninstall did not preserve the unknown runtime file and running service.'
         }
     } finally { Remove-Item -LiteralPath $unknownRuntime -Force -ErrorAction Stop }
-    $update = Start-Process -FilePath $updateExe -ArgumentList '--update' -Wait -PassThru
+    $update = Invoke-SetupAndCapture $updateExe '--update' 0 'Signed bootstrapper update'
     if ($update.ExitCode -ne 0 -or (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop).Status -ne 'Running' -or
         (Test-Path -LiteralPath "$installedSetup.old") -or
         (Get-FileHash -Algorithm SHA256 -LiteralPath $updateExe).Hash -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $installedExe).Hash) {
@@ -171,7 +293,7 @@ try {
         $blocked = Start-Process -FilePath $installedExe -ArgumentList '--uninstall' -Wait -PassThru
         if ($blocked.ExitCode -eq 0 -or -not (Test-Path -LiteralPath $unknownSetup) -or
             (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop).Status -ne 'Running' -or
-            -not (Test-Path -LiteralPath $registration)) {
+            ($registrationState -eq 'registered:0' -and -not (Test-Path -LiteralPath $registration))) {
             throw 'Uninstall did not preserve the unknown setup file and running service.'
         }
     } finally { Remove-Item -LiteralPath $unknownSetup -Force -ErrorAction Stop }
@@ -188,23 +310,51 @@ try {
     }
     # Remove both original downloads before exercising the registered uninstaller.
     Remove-Item -LiteralPath $root, $updateRoot, $failureRoot -Recurse -Force -ErrorAction Stop
-    $remove = Start-Process -FilePath $installedExe -ArgumentList '--uninstall' -Wait -PassThru
+    if ($registrationState -eq 'registered:0') {
+        # Permit release and ACL checks, but fail the file update after the
+        # service, runtime and registry transition have already committed.
+        $reader = [IO.File]::Open($registrationStatePath, [IO.FileMode]::Open,
+            [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        try {
+            $interrupted = Start-Process -FilePath $installedExe -ArgumentList '--uninstall' -Wait -PassThru
+            if ($interrupted.ExitCode -in @(0, 3010) -or
+                [IO.File]::ReadAllText($registrationStatePath) -cne 'registered:0' -or
+                (Get-ItemProperty -LiteralPath $registration -ErrorAction Stop).OzeroPendingRemoval -ne 1 -or
+                (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue) -or
+                (Test-Path -LiteralPath $installedRoot)) {
+                throw 'Could not reproduce interruption between removal markers.'
+            }
+        } finally { $reader.Dispose() }
+    }
+    $remove = Invoke-SetupAndCapture $installedExe '--uninstall' 3010 'Installed signed bootstrapper removal'
     if ($remove.ExitCode -ne 3010) { throw "Installed uninstaller did not request restart: $($remove.ExitCode)." }
     if ((Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue) -or
-        (Test-Path -LiteralPath $installedRoot) -or (Test-Path -LiteralPath $registration) -or
+        (Test-Path -LiteralPath $installedRoot) -or
+        ($registrationState -eq 'registered:0' -and (Test-Path -LiteralPath $registration)) -or
         -not (Test-Path -LiteralPath (Join-Path $msiRoot 'Ozero.exe')) -or @(Get-OzeroMsiProducts).Count -ne 1) {
         throw 'Uninstall left the service, application, or Apps & Features registration behind.'
     }
+    if ($foreignRegistrationCreated -and (Get-ItemProperty -LiteralPath $registration -ErrorAction Stop).FixtureOwner -ne 'foreign') {
+        throw 'Uninstall changed the foreign registration.'
+    }
     $pending = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations).PendingFileRenameOperations
-    foreach ($name in @('Ozero-Service-Setup.exe', 'Invoke-ServiceBootstrap.ps1', 'uninstall-network-service.ps1', 'NetworkServicePackage.psm1')) {
+    foreach ($name in @('Ozero-Service-Setup.exe', 'Invoke-ServiceBootstrap.ps1', 'uninstall-network-service.ps1', 'NetworkServicePackage.psm1', 'registration-state.txt')) {
         if (-not @($pending | Where-Object { $_ -like "*$installedSetup\$name" }).Count) {
             throw "Installed setup file was not scheduled for reboot cleanup: $name"
         }
     }
 } catch { $primaryFailure = $_ } finally {
+    if ($foreignRegistrationCreated) {
+        try {
+            $foreign = Get-Item -LiteralPath $registration -ErrorAction Stop
+            if (@($foreign.GetSubKeyNames()).Count -or @($foreign.GetValueNames()).Count -ne 1 -or
+                $foreign.GetValue('FixtureOwner') -ne 'foreign') { throw 'Foreign registration changed; preserve it.' }
+            Remove-Item -LiteralPath $registration -ErrorAction Stop
+        } catch { $cleanupFailure = $_ }
+    }
     try {
         if ((Test-Path -LiteralPath $installedExe) -and (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue)) {
-            $process = Start-Process -FilePath $installedExe -ArgumentList '--uninstall' -Wait -PassThru
+            $process = Invoke-SetupAndCapture $installedExe '--uninstall' 3010 'Bootstrapper cleanup removal'
             if ($process.ExitCode -ne 3010) { throw "Bootstrapper cleanup failed: $($process.ExitCode)." }
         }
         if (Test-Path -LiteralPath $installedRoot) { throw 'Installation remains; preserving it for investigation.' }

@@ -16,11 +16,65 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.engines.warp.UnsupportedDesktopWarpPeerException
+import ru.ozero.enginescore.settings.ByeDpiUiSettings
 
 @Suppress("LargeClass")
 class DesktopBackupArchiveTest {
     @TempDir
     lateinit var directory: Path
+
+    @Test
+    fun `UI and command settings survive an encrypted backup in either selected mode`() {
+        val password = "file-test-password".toCharArray()
+        val ui = ByeDpiUiSettings.DEFAULT.copy(maxConnections = 256)
+        for (selected in listOf(true, false)) {
+            val settings = DesktopByeDpiSettings(args = "-s7 -An", useUiMode = selected, uiSettings = ui)
+            val source = DesktopBackupData(DesktopUserPreferences(), emptyList(), byeDpiSettings = settings)
+            val archive = DesktopBackupArchive.encrypt(source, password)
+            assertEquals(17, archive[4].toInt())
+            val restored = DesktopBackupArchive.decrypt(archive, password).byeDpiSettings
+            assertEquals(settings, restored)
+            assertEquals("-s7 -An", restored.copy(useUiMode = false).effectiveArgs())
+            assertEquals(
+                settings.copy(useUiMode = true).effectiveArgs(),
+                restored.copy(useUiMode = true).effectiveArgs(),
+            )
+        }
+    }
+
+    @Test
+    fun `version seventeen requires complete typed UI state and saved library`() {
+        val password = "file-test-password".toCharArray()
+        fun document(): JSONObject = versionSixDocument().apply {
+            remove("appMode")
+            put("version", 17)
+            put("categories", JSONArray().put("BYEDPI"))
+            put("localSingboxProfile", JSONObject.NULL)
+            put("masqueTransport", "AUTO")
+            put("routingPolicy", JSONObject.NULL)
+            put("gfVpn", JSONObject.NULL)
+            getJSONObject("byeDpiSettings")
+                .put("savedStrategies", JSONArray())
+                .put("useUiMode", true)
+                .put("uiSettings", JSONObject(ByeDpiUiSettings.DEFAULT.toJson()))
+        }
+        val valid = document()
+        assertTrue(
+            DesktopBackupArchive.decrypt(legacyArchive(valid.toString(), 17, password), password)
+                .byeDpiSettings.useUiMode,
+        )
+        val missingLibrary = document().also { it.getJSONObject("byeDpiSettings").remove("savedStrategies") }
+        val invalidMode = document().also { it.getJSONObject("byeDpiSettings").put("useUiMode", "true") }
+        val futureField = document().also {
+            it.getJSONObject("byeDpiSettings").getJSONObject("uiSettings").put("future", true)
+        }
+        listOf(missingLibrary, invalidMode, futureField).forEach { payload ->
+            assertThrows(java.io.IOException::class.java) {
+                DesktopBackupArchive.decrypt(legacyArchive(payload.toString(), 17, password), password)
+            }
+        }
+    }
 
     @Test
     fun `standalone transport requires a MASQUE category and an explicit supported mode`() {
@@ -65,9 +119,9 @@ class DesktopBackupArchiveTest {
                 DesktopBackupArchive.decrypt(legacyArchive(payload.toString(), 11, password), password)
             }
         }
-        val future = document().put("version", 16)
+        val future = document().put("version", 255)
         assertThrows(java.io.IOException::class.java) {
-            DesktopBackupArchive.decrypt(legacyArchive(future.toString(), 16, password), password)
+            DesktopBackupArchive.decrypt(legacyArchive(future.toString(), 255, password), password)
         }
     }
 
@@ -338,6 +392,17 @@ class DesktopBackupArchiveTest {
             assertThrows(java.io.IOException::class.java) {
                 DesktopBackupArchive.decrypt(legacyArchive(document.toString(), 6, password), password)
             }
+        }
+    }
+
+    @Test
+    fun `archive rejects unsupported WARP peer before returning a restore payload`() {
+        val password = "correct horse battery staple".toCharArray()
+        val entry = warpEntry(config = WARP_CONFIG + "\nPresharedKey = secret-value")
+        val document = versionSixDocument(JSONArray().put(entry))
+        val archive = legacyArchive(document.toString(), 6, password)
+        assertThrows(UnsupportedDesktopWarpPeerException::class.java) {
+            DesktopBackupArchive.decrypt(archive, password)
         }
     }
 
@@ -649,7 +714,7 @@ class DesktopBackupArchiveTest {
         val password = "correct horse battery staple".toCharArray()
         val legacyPreferences = JSONObject()
             .put("autoConnect", false)
-            .put("manualEngineId", DesktopEngineOption.TGWSS.name)
+            .put("manualEngineId", "TGWSS")
             .put(
                 "engineAutoPriority",
                 listOf("WARP", "URNETWORK", "BYEDPI", "GFVPN", "TGWSS").joinToString(","),
@@ -677,7 +742,7 @@ class DesktopBackupArchiveTest {
         val password = "correct horse battery staple".toCharArray()
         val preferences = JSONObject()
             .put("autoConnect", true)
-            .put("manualEngineId", DesktopEngineOption.TGWSS.name)
+            .put("manualEngineId", "TGWSS")
             .put("engineAutoPriority", listOf("WARP", "GFVPN", "TGWSS").joinToString(","))
             .put("splitTunnelMode", "FUTURE_MODE")
             .put("desktopProxyChainEnabled", true)
@@ -691,7 +756,7 @@ class DesktopBackupArchiveTest {
             restored.preferences.engineAutoPriority,
         )
         assertEquals(DesktopSplitTunnelMode.ALL, restored.preferences.splitTunnelMode)
-        assertTrue(restored.preferences.autoConnect)
+        assertFalse(restored.preferences.autoConnect)
         assertTrue(restored.preferences.desktopProxyChainEnabled)
         assertEquals(DEFAULT_FPTN_SNI_DOMAIN, restored.preferences.fptnSniDomain)
     }

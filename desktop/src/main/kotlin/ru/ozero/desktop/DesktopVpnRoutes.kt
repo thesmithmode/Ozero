@@ -2,15 +2,46 @@ package ru.ozero.desktop
 
 import java.math.BigInteger
 import java.net.InetAddress
+import java.nio.file.Files
+import java.nio.file.Path
 import org.json.JSONArray
 import org.json.JSONObject
 import ru.ozero.desktop.vpn.windows.BoundedProcessOutput
+
+private val DESKTOP_LINUX_TUNNEL_KINDS = setOf(
+    "tun",
+    "wireguard",
+    "amneziawg",
+    "vti",
+    "vti6",
+    "xfrm",
+    "ovpn",
+)
 
 internal data class DesktopVpnRouteOwner(
     val interfaceName: String,
     val displayName: String,
     val interfaceIndex: Int? = null,
+    /** Set only by an explicit handover prompt retry; snapshots never populate this field. */
+    val handoverManager: String? = null,
 )
+
+private fun desktopLinuxRouteCommand(arguments: List<String>): String = BoundedProcessOutput.run(
+    { ProcessBuilder(desktopLinuxIpCommand(arguments)).redirectErrorStream(true).start() },
+    8_000,
+    2_000_000,
+)
+
+private fun desktopWindowsRouteCommand(arguments: List<String>): String = BoundedProcessOutput.run(
+    { ProcessBuilder(arguments).redirectErrorStream(true).start() },
+    8_000,
+    2_000_000,
+)
+
+private fun desktopLinuxIpCommand(arguments: List<String>): List<String> {
+    require(arguments.firstOrNull() == "ip") { "Unexpected Linux route command" }
+    return listOf(DesktopVpnRoutes.linuxIpExecutable()) + arguments.drop(1)
+}
 
 internal object DesktopVpnRoutes {
     fun snapshot(): Set<DesktopVpnRouteOwner>? = snapshot(ignoreKnownInterfaces = true)
@@ -25,11 +56,8 @@ internal object DesktopVpnRoutes {
         }
     }.getOrNull()
 
-    private fun command(arguments: List<String>): String = BoundedProcessOutput.run(
-        { ProcessBuilder(arguments).redirectErrorStream(true).start() },
-        8_000,
-        2_000_000,
-    )
+    internal fun linuxIpExecutable(isExecutable: (Path) -> Boolean = { Files.isExecutable(it) }): String =
+        LINUX_IP_CANDIDATES.firstOrNull { isExecutable(Path.of(it)) } ?: LINUX_IP_CANDIDATES.first()
 
     internal class Ipv6RouteLookupUnavailable : IllegalStateException("IPv6 route lookup is unavailable")
 
@@ -37,7 +65,7 @@ internal object DesktopVpnRoutes {
         ignoreKnownInterfaces: Boolean = true,
         runCommand: ((List<String>) -> String)? = null,
     ): Set<DesktopVpnRouteOwner> {
-        val commandRunner = runCommand ?: ::command
+        val commandRunner = runCommand ?: ::desktopLinuxRouteCommand
         val lookupRunner = runCommand ?: ::linuxRouteLookup
         val links = JSONArray(commandRunner(listOf("ip", "-j", "-d", "link", "show")))
         val routes = JSONArray(commandRunner(listOf("ip", "-j", "-4", "route", "show", "table", "all")))
@@ -68,7 +96,7 @@ internal object DesktopVpnRoutes {
             val flags = link.optJSONArray("flags")
             val up = flags != null && (0 until flags.length()).any { flags.optString(it) == "UP" }
             val name = link.optString("ifname")
-            if (up && name.isNotBlank() && kind in setOf("tun", "wireguard", "vti", "vti6", "xfrm", "ovpn")) {
+            if (up && name.isNotBlank() && kind in DESKTOP_LINUX_TUNNEL_KINDS) {
                 put(name, DesktopVpnRouteOwner(name, name, link.optInt("ifindex").takeIf { it > 0 }))
             }
         }
@@ -114,7 +142,7 @@ internal object DesktopVpnRoutes {
     private fun linuxRouteLookup(arguments: List<String>): String {
         val output = BoundedProcessOutput.run(
             {
-                ProcessBuilder(arguments).redirectErrorStream(true).apply {
+                ProcessBuilder(desktopLinuxIpCommand(arguments)).redirectErrorStream(true).apply {
                     environment()["LC_ALL"] = "C"
                 }.start()
             },
@@ -213,7 +241,7 @@ internal object DesktopVpnRoutes {
 
     internal fun windows(
         ignoreKnownInterfaces: Boolean = true,
-        runCommand: (List<String>) -> String = ::command,
+        runCommand: (List<String>) -> String = ::desktopWindowsRouteCommand,
     ): Set<DesktopVpnRouteOwner> {
         val script = """
             [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()
@@ -309,6 +337,8 @@ internal object DesktopVpnRoutes {
     internal fun coversDefault(prefixes: Set<String>): Boolean =
         coversDefault(prefixes, "-4") || coversDefault(prefixes, "-6")
 }
+
+private val LINUX_IP_CANDIDATES = listOf("/usr/sbin/ip", "/sbin/ip", "/bin/ip", "/usr/bin/ip")
 
 private fun routingNumber(value: Any?): Long? = when (value) {
     is Int -> value.toLong().takeIf { it in 0..0xffffffffL }

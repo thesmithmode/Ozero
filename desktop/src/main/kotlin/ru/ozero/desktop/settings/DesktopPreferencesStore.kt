@@ -19,7 +19,6 @@ import ru.ozero.desktop.engines.opera.OperaDesktopConfig
 import ru.ozero.desktop.engines.opera.OperaServerAddress
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationChoice
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopPerformanceSettings
-import ru.ozero.enginescore.settings.LegacyEngineMigration
 import ru.ozero.enginewarp.DnsPresets
 
 private const val MAX_IDENTIFIER_LENGTH = 128
@@ -234,18 +233,22 @@ class DesktopPreferencesStore(
 
     private fun preferencesFrom(properties: Properties?): DesktopUserPreferences {
         if (properties == null) return DesktopUserPreferences()
-        val removedSelection = LegacyEngineMigration.isRemoved(properties.getProperty(KEY_MANUAL_ENGINE_ID)) ||
-            LegacyEngineMigration.isRemoved(properties.getProperty(KEY_LAST_ENGINE_ID))
+        val removedLast = removedDesktopEngine(properties.getProperty(KEY_LAST_ENGINE_ID))
+        val priority = parseDesktopPriority(properties.getProperty(KEY_ENGINE_AUTO_PRIORITY))
+        val allowAutoConnect = priority.allowsAutoConnect(
+            properties.getProperty(KEY_MANUAL_ENGINE_ID),
+            properties.getProperty(KEY_LAST_ENGINE_ID),
+        )
         return DesktopUserPreferences(
             languageTag = properties.getProperty(KEY_LANGUAGE_TAG)?.takeIf(::isLanguageTag),
             lastTabId = properties.getProperty(KEY_LAST_TAB_ID)?.takeIf(::isIdentifier),
             lastEngineId = properties.getProperty(KEY_LAST_ENGINE_ID)?.takeIf {
-                !removedSelection && isIdentifier(it)
+                !removedLast && isIdentifier(it)
             },
             selectedServerId = properties.getProperty(KEY_SELECTED_SERVER_ID)?.takeIf {
-                !removedSelection && isIdentifier(it)
+                !removedLast && isIdentifier(it)
             },
-            autoConnect = !removedSelection && properties.getProperty(KEY_AUTO_CONNECT) == "true",
+            autoConnect = allowAutoConnect && properties.getProperty(KEY_AUTO_CONNECT) == "true",
             splitTunnelMode = properties.getProperty(KEY_SPLIT_TUNNEL_MODE)
                 ?.let { runCatching { DesktopSplitTunnelMode.valueOf(it) }.getOrNull() }
                 ?: DesktopSplitTunnelMode.ALL,
@@ -262,17 +265,7 @@ class DesktopPreferencesStore(
                         ids.distinct().size == ids.size
                 }
                 ?: emptyList(),
-            engineAutoPriority = properties.getProperty(KEY_ENGINE_AUTO_PRIORITY)
-                ?.split(',')
-                ?.takeIf { order ->
-                    order.isNotEmpty() &&
-                        order.size <= DESKTOP_SELECTABLE_ENGINE_IDS.size + 1 &&
-                        order.all { it in DESKTOP_SELECTABLE_ENGINE_IDS || LegacyEngineMigration.isRemoved(it) } &&
-                        order.distinct().size == order.size
-                }
-                ?.filterNot(LegacyEngineMigration::isRemoved)
-                ?.takeIf { it.isNotEmpty() }
-                ?: DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY,
+            engineAutoPriority = priority.order,
             desktopProxyChainEnabled = properties.getProperty(KEY_DESKTOP_PROXY_CHAIN_ENABLED) == "true",
             operaRegion = properties.getProperty(KEY_OPERA_REGION)?.takeIf { it in setOf("EU", "AS", "AM") } ?: "EU",
             operaSelection = properties.getProperty(KEY_OPERA_SELECTION)
@@ -542,14 +535,15 @@ class DesktopPreferencesStore(
             }
         val localFptnServerId = load().fptnServerId
 
+        val removedSelection = removedDesktopEngine(properties.getProperty(KEY_LAST_ENGINE_ID))
         val preferences = try {
             DesktopUserPreferences(
                 languageTag = properties.getProperty(KEY_LANGUAGE_TAG),
                 lastTabId = properties.getProperty(KEY_LAST_TAB_ID),
-                lastEngineId = properties.getProperty(KEY_LAST_ENGINE_ID),
-                selectedServerId = properties.getProperty(KEY_SELECTED_SERVER_ID),
+                lastEngineId = properties.getProperty(KEY_LAST_ENGINE_ID).takeUnless { removedSelection },
+                selectedServerId = properties.getProperty(KEY_SELECTED_SERVER_ID).takeUnless { removedSelection },
                 fptnServerId = localFptnServerId,
-                autoConnect = autoConnect,
+                autoConnect = !removedSelection && autoConnect,
                 ipv6Enabled = ipv6Enabled,
                 dnsPresetId = properties.getProperty(KEY_DNS_PRESET_ID)
                     ?.takeIf { id -> DnsPresets.ALL.any { it.id == id } } ?: "cf",

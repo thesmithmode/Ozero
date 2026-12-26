@@ -5,6 +5,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 
 class DesktopVpnTakeoverMonitorTest {
     private val first = DesktopVpnRouteOwner("tun1", "First VPN")
@@ -112,6 +113,43 @@ class DesktopVpnTakeoverMonitorTest {
         )
         monitor.onNetworkChange()
         assertEquals(0, yields)
+    }
+
+    @Test
+    fun `unverified standalone WARP detects a foreign route but never yields a replacement generation`() = runBlocking {
+        val snapshot = DesktopWarpConnection.Snapshot(
+            state = DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
+            operationPending = false,
+            errorMessage = null,
+            activeProfileName = null,
+            peerHandshakeConfirmed = false,
+            receivedBytes = null,
+            sentBytes = null,
+            sessionPresent = true,
+        )
+        val original = DesktopTakeoverBaseline("warp", null, emptySet(), warpGeneration = 1)
+        var generation = 1L
+        var yields = 0
+        val monitor = DesktopVpnTakeoverMonitor(
+            snapshot = { setOf(first) },
+            pause = { generation = 2 },
+            isCurrentOwner = { standaloneWarpTakeoverOwner(snapshot, generation, original) == "warp" },
+            onTakeover = { yields++ },
+            baseline = original.routes,
+        )
+        monitor.onNetworkChange()
+        assertEquals(0, yields)
+
+        val replacement = DesktopTakeoverBaseline("warp", null, emptySet(), warpGeneration = generation)
+        val replacementMonitor = DesktopVpnTakeoverMonitor(
+            snapshot = { setOf(first) },
+            pause = {},
+            isCurrentOwner = { standaloneWarpTakeoverOwner(snapshot, generation, replacement) == "warp" },
+            onTakeover = { yields++ },
+            baseline = replacement.routes,
+        )
+        replacementMonitor.onNetworkChange()
+        assertEquals(1, yields)
     }
 
     @Test

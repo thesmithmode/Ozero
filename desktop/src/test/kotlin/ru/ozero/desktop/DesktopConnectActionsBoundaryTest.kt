@@ -40,19 +40,20 @@ internal class DesktopConnectActionsBoundaryTest : MainDesktopActionFixture() {
     private val urEntered = CountDownLatch(1)
 
     @Test
-    fun `handover consent is consumed only once across competing attempts`() {
-        val consent = DesktopHandoverConsent(true)
-        val gate = CountDownLatch(1)
+    fun `handover retry gate admits only one overlapping confirmation`() {
+        val gate = DesktopHandoverRetryGate()
+        val startGate = CountDownLatch(1)
         val attempts = List(8) {
             CompletableFuture.supplyAsync {
-                gate.await()
-                consent.consume()
+                startGate.await()
+                gate.begin(isCurrentPrompt = true)
             }
         }
-        gate.countDown()
+        startGate.countDown()
         assertEquals(1, attempts.count { it.get(5, TimeUnit.SECONDS) })
-        assertFalse(consent.consume())
-        assertFalse(DesktopHandoverConsent(false).consume())
+        gate.finish()
+        assertTrue(gate.begin(isCurrentPrompt = true))
+        assertFalse(gate.begin(isCurrentPrompt = false))
     }
 
     @Test

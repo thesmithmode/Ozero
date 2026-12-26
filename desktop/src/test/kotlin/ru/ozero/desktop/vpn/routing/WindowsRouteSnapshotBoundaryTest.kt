@@ -87,7 +87,7 @@ class WindowsRouteSnapshotBoundaryTest {
             val failure = assertThrows(IllegalArgumentException::class.java) {
                 configurator.verifyWarpTelegramRoute("ozero", address)
             }
-            assertEquals("WARP Telegram route verification requires an allowlisted IPv4 endpoint", failure.message)
+            assertEquals("WARP scoped route verification requires an allowlisted IPv4 endpoint", failure.message)
         }
         assertThrows(IllegalArgumentException::class.java) { configurator.verifyEgressTarget(plan) }
         assertTrue(backend.events.isEmpty())

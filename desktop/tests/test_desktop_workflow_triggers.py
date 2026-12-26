@@ -1,6 +1,4 @@
 from pathlib import Path
-import importlib.util
-import tempfile
 import unittest
 
 
@@ -30,35 +28,6 @@ def job_block(workflow_path, job):
 
 
 class DesktopWorkflowTriggersTest(unittest.TestCase):
-    def test_windows_live_result_validation(self):
-        path = REPOSITORY_ROOT / ".github/scripts/verify-windows-live-test.py"
-        spec = importlib.util.spec_from_file_location("verify_windows_live_test", path)
-        verifier = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(verifier)
-        suite = ('<testsuite name="{name}" tests="1" skipped="0" failures="0" errors="0">'
-                 '<testcase classname="{name}" name="live"/></testsuite>').format(name=verifier.CLASS)
-        with tempfile.TemporaryDirectory() as directory:
-            report = Path(directory) / "result.xml"
-            with self.assertRaises(OSError):
-                verifier.verify(report)
-            report.write_text(suite, encoding="utf-8")
-            verifier.verify(report)
-            variants = (
-                suite.replace('tests="1"', 'tests="0"'),
-                suite.replace('skipped="0"', 'skipped="1"'),
-                suite.replace('failures="0"', 'failures="1"'),
-                suite.replace('errors="0"', 'errors="1"'),
-                suite.replace('classname="' + verifier.CLASS, 'classname="other'),
-                suite.replace('name="live"/>', 'name="live"><skipped/></testcase>'),
-                suite.replace('name="live"/>', 'name="live"><failure/></testcase>'),
-                suite.replace('name="live"/>', 'name="live"><error/></testcase>'),
-            )
-            for invalid in variants:
-                with self.subTest(report=invalid):
-                    report.write_text(invalid, encoding="utf-8")
-                    with self.assertRaises(ValueError):
-                        verifier.verify(report)
-
     def test_junit_timings_are_summarized_for_both_platforms_and_workflows(self):
         script = (REPOSITORY_ROOT / ".github/scripts/junit-timings.ps1").read_text()
         self.assertIn("GetAttribute('classname')", script)
@@ -135,6 +104,14 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         coverage_scope = job_block(".github/workflows/desktop.yml", "desktop-coverage-scope")
         self.assertNotIn("refs/tags/deb-build/", coverage_scope)
         self.assertIn('echo "required=true" >> "$GITHUB_OUTPUT"', coverage_scope)
+
+    def test_coverage_scope_uses_shallow_checkout_and_deb_version_keeps_history(self):
+        workflow = ".github/workflows/desktop.yml"
+        scope = job_block(workflow, "desktop-coverage-scope")
+        self.assertIn("uses: actions/checkout@", scope)
+        self.assertIn("ref: ${{ inputs.desktop-ref || github.sha }}", scope)
+        self.assertNotIn("fetch-depth:", scope)
+        self.assertIn("fetch-depth: 0", job_block(workflow, "linux-deb-build"))
 
     def test_desktop_validation_runs_once_for_a_pc_pull_request(self):
         for workflow_path in (
@@ -316,14 +293,14 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("needs: [native-windows, windows-test-compile]", windows_tests)
         self.assertNotIn("native-windows-fptn", windows_tests)
         self.assertIn(
-            "pattern: 'native-windows-{hev,warp,tgwss-underlay,masque,singbox,byedpi,opera,urnetwork-sdk}'",
+            "pattern: 'native-windows-{hev,warp,masque,singbox,byedpi,opera,urnetwork-sdk}'",
             windows_tests,
         )
         expected_runtime_patterns = {
             "linux-routing-smokes": "native-linux-{hev,warp,singbox,byedpi,opera,masque}",
             "linux-functional-smokes": "native-linux-{hev,warp,singbox,byedpi,opera,masque}",
             "windows-routing-smokes": "native-windows-{singbox,warp}",
-            "windows-functional-smokes": "native-windows-{hev,warp,byedpi,singbox,tgwss-underlay}",
+            "windows-functional-smokes": "native-windows-{hev,warp,byedpi,singbox}",
         }
         for job_name, artifact_pattern in expected_runtime_patterns.items():
             job = job_block(workflow, job_name)
@@ -397,19 +374,6 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
                     "desktop/src/main/resources/native/masque/linux-x86_64/ozero-masque-ready",
                     job_block(".github/workflows/desktop.yml", job),
                 )
-
-    def test_linux_telegram_wss_package_smoke_runs_before_package_purge(self):
-        linux_package = job_block(".github/workflows/desktop.yml", "linux-deb")
-        smoke = "Verify Telegram WSS underlay against the live service"
-        purge = "Purge installed Debian package and verify removal"
-
-        self.assertLess(linux_package.index(smoke), linux_package.index(purge))
-        self.assertIn(
-            'sudo python desktop/tests/smoke_tgwss_underlay.py --owner-uid "$caller_uid"',
-            linux_package,
-        )
-        self.assertIn('if [[ -z "$diagnostic" ]]; then', linux_package)
-        self.assertIn('exit "$status"', linux_package)
 
     def test_linux_package_lifecycle_smoke_upgrades_and_removes_with_active_vpn(self):
         linux_package = job_block(".github/workflows/desktop.yml", "linux-deb")
@@ -485,7 +449,6 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         for step in (
             "Verify native ByeDPI and sing-box chain traffic",
             "Verify real Windows Wintun traffic through HEV",
-            "Verify live Windows Telegram WSS underlay and exact WFP kill-switch",
         ):
             with self.subTest(step=step):
                 self.assertIn(step, windows_functional)
@@ -499,30 +462,8 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             "smoke_linux_tunnel_traffic.py --hev desktop/src/main/resources/native/windows-x86_64/hev-socks5-tunnel.exe",
             windows_functional,
         )
-        self.assertIn("WindowsTelegramUnderlayLiveTest", windows_functional)
-        self.assertIn("needs: [native-windows, windows-test-compile]", windows_functional)
-        self.assertIn("always() && !cancelled()", windows_functional)
-        self.assertIn("needs.windows-test-compile.result == 'failure'", windows_functional)
-        self.assertIn("Windows compilation cache origin mismatch", windows_functional)
-        self.assertIn("MSYS_NO_PATHCONV", windows_functional)
-        self.assertIn("cmd.exe /d /c gradlew.bat", windows_functional)
-        self.assertIn("--no-daemon --build-cache", windows_functional)
-        self.assertIn("windows-shared-cache.init.gradle", windows_functional)
-        self.assertIn("windows-live-test.init.gradle", windows_functional)
-        live_init = (REPOSITORY_ROOT / ".github/scripts/windows-live-test.init.gradle").read_text()
-        self.assertIn("task.outputs.upToDateWhen { false }", live_init)
-        self.assertIn("task.outputs.doNotCacheIf", live_init)
-        self.assertIn("exceptionFormat = TestExceptionFormat.FULL", live_init)
-        self.assertIn("showStandardStreams = false", live_init)
-        self.assertIn("verify-windows-live-test.py", windows_functional)
-        self.assertIn("Remove-Item -LiteralPath $results", windows_functional)
-        self.assertIn("OZERO_WINDOWS_TGWSS_INTEGRATION: '1'", windows_functional)
-        self.assertIn("WINDOWS_COMPILE_RESULT: ${{ needs.windows-test-compile.result }}", windows_functional)
-        self.assertIn("Windows test compilation failed; live traffic test cannot run.", windows_functional)
-        self.assertIn("native/tgwss-underlay/windows-x86_64/ozero-tgwss-underlay.exe", windows_functional)
-        self.assertIn("native/tgwss-underlay/windows-x86_64/source-manifest.json", windows_functional)
-        self.assertLess(windows_functional.index("Verify real Windows Wintun traffic"),
-                        windows_functional.index("Download Windows compilation cache"))
+        self.assertNotIn("windows-test-compile", windows_functional)
+        self.assertIn("smoke_full_warp.py", linux_routing)
 
         self.assertIn("Verify Linux RPDB preflight in an isolated namespace", linux_route_preflight)
         self.assertIn("smoke_linux_rpdb_preflight.py", linux_route_preflight)
@@ -530,12 +471,11 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertNotIn("Verify Linux RPDB preflight in an isolated namespace", linux_routing)
         self.assertNotIn("Verify Linux RPDB preflight in an isolated namespace", linux_package)
         self.assertIn("Verify Telegram WARP target route isolation and cleanup", linux_routing)
-        self.assertIn("smoke_tgwss_warp_routes.py", linux_routing)
+        self.assertIn("smoke_warp_routes.py", linux_routing)
         self.assertNotIn("Verify Telegram WARP target route isolation and cleanup", linux_helpers)
 
         linux_package = job_block(workflow, "linux-deb")
         self.assertIn("Install Debian package and verify its launcher opens", linux_package)
-        self.assertIn("smoke_tgwss_underlay.py", linux_package)
         self.assertIn("Exercise installed Windows network service lifecycle", windows_package)
         self.assertIn("$primaryFailure = $null", windows_package)
         self.assertIn("$cleanupFailure = $null", windows_package)
@@ -555,8 +495,6 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         ):
             with self.subTest(job=job):
                 expected = "needs: [native-linux-test-runtimes, native-linux]" if native == "linux" else "needs: [native-windows]"
-                if job == "windows-functional-smokes":
-                    expected = "needs: [native-windows, windows-test-compile]"
                 self.assertIn(expected, block)
                 self.assertNotIn(job, package)
 
@@ -738,7 +676,6 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertLess(compile_job.index("Package compilation cache with its origin"), compile_job.index("Save Windows compilation entries"))
 
         script = (REPOSITORY_ROOT / ".github/scripts/windows-coverage.init.gradle").read_text()
-        self.assertIn("excludeTestsMatching('ru.ozero.desktop.vpn.windows.WindowsTelegramUnderlayLiveTest')", script)
         self.assertIn("if (!groups.containsKey(shard)) throw new GradleException", script)
         self.assertIn("project.tasks.withType(Test).configureEach", script)
         self.assertIn("task.outputs.upToDateWhen { false }", script)
@@ -894,7 +831,6 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             "Verify installed WARP handshake, traffic and reconnect with an isolated local peer",
             "Verify GitHub HTTPS over installed WARP before and after reconnect",
             "Render installed ByeDPI settings in a constrained viewport",
-            "Verify Telegram WSS underlay against the live service",
             "Verify Debian upgrade and removal stop active VPN sessions",
             "Purge installed Debian package and verify removal",
         ):

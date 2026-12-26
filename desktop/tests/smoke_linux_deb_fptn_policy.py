@@ -27,8 +27,10 @@ policy = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("smoke_li
 native_path = Path(__file__).parent / "native/fptn/real_peer_smoke.py"
 native = SimpleNamespace(**runpy.run_path(str(native_path)))
 lab, require, RUN = policy.lab, policy.require, policy.RUN
-PEER, CLIENT, DESTINATION = "192.0.2.130", "192.0.2.129", "203.0.113.10"
-PORT, HTTP_PORT, SNI = 4430, 18080, "example.test"
+PEER, CLIENT, DESTINATION = lab.BRIDGE_ENDPOINT, lab.BRIDGE_CLIENT, "203.0.113.10"
+PORT, HTTP_PORTS, SNI = 4430, (18080, 18081), "example.test"
+# Each fresh installed FPTN session uses a distinct destination port so the
+# kernel never has to accept a repeated TCP tuple across teardown/restart.
 # Pinned upstream server assigns a peer-side NAT address per logical session.
 # It rewrites the client TUN source before writing into fptn0; the client
 # lease address 10.0.0.1 is not the address seen by the server's HTTP/DNS peers.
@@ -38,6 +40,64 @@ INGRESS_COUNTERS = (
     "physical_http", "tunnel_http", "tunnel_dns", "unexpected_http", "unexpected_dns",
     "tunnel_syn", "tunnel_ack", "peer_synack", "peer_rst",
 )
+PEER_TCP_FIELDS = {
+    "Tcp": {
+        "InSegs": "tcp_in_segments",
+        "OutSegs": "tcp_out_segments",
+        "RetransSegs": "tcp_retrans_segments",
+        "InErrs": "tcp_in_errors",
+        "OutRsts": "tcp_out_resets",
+        "InCsumErrors": "tcp_in_checksum_errors",
+    },
+    "TcpExt": {
+        "TCPTimeouts": "tcp_timeouts",
+        "TCPSynRetrans": "tcp_syn_retransmits",
+        "PAWSActive": "tcp_paws_active",
+        "PAWSEstab": "tcp_paws_established",
+        "ListenOverflows": "tcp_listen_overflows",
+        "ListenDrops": "tcp_listen_drops",
+        "TCPReqQFullDoCookies": "tcp_req_queue_full_cookies",
+        "TCPReqQFullDrop": "tcp_req_queue_full_drops",
+        "TCPRcvQDrop": "tcp_receive_queue_drops",
+        "TCPBacklogDrop": "tcp_backlog_drops",
+    },
+}
+PEER_RP_FILTERS = ("all", "default", "lo", "lab1", "fptn0")
+
+
+def parse_proc_net_counters(snmp, netstat, rp_filter):
+    """Normalize selected kernel counters; reject malformed/duplicate records."""
+    result = {name: None for fields in PEER_TCP_FIELDS.values() for name in fields.values()}
+    for source, expected_prefix in ((snmp, "Tcp"), (netstat, "TcpExt")):
+        lines = source.splitlines()
+        index = 0
+        while index < len(lines):
+            header = lines[index]
+            prefix, separator, names = header.partition(":")
+            if not separator or prefix != expected_prefix:
+                index += 1
+                continue
+            if index + 1 >= len(lines):
+                raise ValueError("incomplete proc counter record")
+            value_prefix, value_separator, values = lines[index + 1].partition(":")
+            fields = PEER_TCP_FIELDS[prefix]
+            if value_prefix != prefix or not value_separator:
+                raise ValueError("mismatched proc counter record")
+            name_list, value_list = names.split(), values.split()
+            if len(name_list) != len(value_list) or len(set(name_list)) != len(name_list):
+                raise ValueError("invalid proc counter columns")
+            for field, output_name in fields.items():
+                if field in name_list:
+                    value = value_list[name_list.index(field)]
+                    if not value.isdecimal():
+                        raise ValueError("invalid proc counter value")
+                    result[output_name] = int(value)
+            index += 2
+    filter_values = rp_filter.split()
+    if len(filter_values) != len(PEER_RP_FILTERS) or any(value not in {"0", "1", "2"} for value in filter_values):
+        raise ValueError("invalid rp_filter record")
+    result.update({"rp_filter_" + key: int(value) for key, value in zip(PEER_RP_FILTERS, filter_values)})
+    return result
 
 
 def is_server_session_address(address):
@@ -105,6 +165,7 @@ def marker_ingress_rules():
     # address. A spoofed private source on lab1 is not a tunnel observation.
     network = SERVER_TUN_ADDRESS.network
     declarations = "\n".join(f"counter {name} {{ }}" for name in INGRESS_COUNTERS)
+    http_ports = "{ " + ", ".join(str(port) for port in HTTP_PORTS) + " }"
     return f"""
 table inet {INGRESS_TABLE} {{
  {declarations}
@@ -112,19 +173,19 @@ table inet {INGRESS_TABLE} {{
   type filter hook input priority -10; policy accept;
   # These counters have no verdict: they observe handshake direction without
   # changing the existing strict ingress classification or packet handling.
-  iifname "fptn0" ip saddr {network} ip daddr {DESTINATION} tcp dport {HTTP_PORT} tcp flags & (syn | ack) == syn counter name tunnel_syn
-  iifname "fptn0" ip saddr {network} ip daddr {DESTINATION} tcp dport {HTTP_PORT} tcp flags & (syn | ack) == ack counter name tunnel_ack
-  iifname "lab1" ip saddr {CLIENT} ip daddr {DESTINATION} tcp dport {HTTP_PORT} counter name physical_http return
-  iifname "fptn0" ip saddr {network} ip daddr {DESTINATION} tcp dport {HTTP_PORT} counter name tunnel_http return
+  iifname "fptn0" ip saddr {network} ip daddr {DESTINATION} tcp dport {http_ports} tcp flags & (syn | ack) == syn counter name tunnel_syn
+  iifname "fptn0" ip saddr {network} ip daddr {DESTINATION} tcp dport {http_ports} tcp flags & (syn | ack) == ack counter name tunnel_ack
+  iifname "lab1" ip saddr {CLIENT} ip daddr {DESTINATION} tcp dport {http_ports} counter name physical_http return
+  iifname "fptn0" ip saddr {network} ip daddr {DESTINATION} tcp dport {http_ports} counter name tunnel_http return
   iifname "fptn0" ip saddr {network} ip daddr {policy.DNS} udp dport 53 counter name tunnel_dns return
-  ip daddr {DESTINATION} tcp dport {HTTP_PORT} counter name unexpected_http
+  ip daddr {DESTINATION} tcp dport {http_ports} counter name unexpected_http
   ip daddr {policy.DNS} udp dport 53 counter name unexpected_dns
   ip daddr {policy.DNS} tcp dport 53 counter name unexpected_dns
  }}
  chain output {{
   type filter hook output priority -10; policy accept;
-  oifname "fptn0" ip saddr {DESTINATION} ip daddr {network} tcp sport {HTTP_PORT} tcp flags & (syn | ack) == (syn | ack) counter name peer_synack
-  oifname "fptn0" ip saddr {DESTINATION} ip daddr {network} tcp sport {HTTP_PORT} tcp flags & rst == rst counter name peer_rst
+  oifname "fptn0" ip saddr {DESTINATION} ip daddr {network} tcp sport {http_ports} tcp flags & (syn | ack) == (syn | ack) counter name peer_synack
+  oifname "fptn0" ip saddr {DESTINATION} ip daddr {network} tcp sport {http_ports} tcp flags & rst == rst counter name peer_rst
  }}
 }}
 """
@@ -169,12 +230,25 @@ def failed_peer_evidence(namespace, markers):
     except Exception:
         print("OZERO_FPTN_FAILURE_PEER_MARKER_TRANSCRIPT=UNAVAILABLE", flush=True)
     try:
+        counters = peer_tcp_diagnostics(namespace)
+        print("OZERO_FPTN_FAILURE_PEER_TCP_DIAGNOSTICS=" + json.dumps(counters, sort_keys=True), flush=True)
+    except Exception:
+        print("OZERO_FPTN_FAILURE_PEER_TCP_DIAGNOSTICS=UNAVAILABLE", flush=True)
+    try:
         snapshot = json.loads(lab.command(*native.inside(
             namespace, "/usr/sbin/nft", "-j", "list", "table", "inet", INGRESS_TABLE)))
         counters = parse_marker_ingress_counters(snapshot)
         print("OZERO_FPTN_FAILURE_PEER_INGRESS_COUNTS=" + json.dumps(counters, sort_keys=True), flush=True)
     except Exception:
         print("OZERO_FPTN_FAILURE_PEER_INGRESS_COUNTS=UNAVAILABLE", flush=True)
+
+
+def peer_tcp_diagnostics(namespace):
+    snmp = lab.command(*native.inside(namespace, "/bin/cat", "/proc/net/snmp"))
+    netstat = lab.command(*native.inside(namespace, "/bin/cat", "/proc/net/netstat"))
+    keys = ["net.ipv4.conf." + name + ".rp_filter" for name in PEER_RP_FILTERS]
+    rp_filter = lab.command(*native.inside(namespace, "/usr/sbin/sysctl", "-n", *keys))
+    return parse_proc_net_counters(snmp, netstat, rp_filter)
 
 
 def verify_cycle_stages(observed):
@@ -225,19 +299,22 @@ def serve_http(listener):
 def serve_markers():
     require(os.geteuid() != 0, "The isolated FPTN marker peer must be unprivileged")
     with ExitStack() as stack:
-        listener = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
-        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        listener.bind((DESTINATION, HTTP_PORT))
-        listener.listen(8)
+        listeners = []
+        for port in HTTP_PORTS:
+            listener = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind((DESTINATION, port))
+            listener.listen(8)
+            listeners.append(listener)
         dns = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
         dns.bind((policy.DNS, 53))
         print("ready", flush=True)
         while True:
-            readable, _, _ = select.select([listener, dns], [], [], 300)
+            readable, _, _ = select.select([*listeners, dns], [], [], 300)
             require(readable, "Isolated FPTN marker peer timed out")
             for ready in readable:
-                if ready == listener:
-                    serve_http(listener)
+                if ready in listeners:
+                    serve_http(ready)
                 else:
                     packet, source = dns.recvfrom(2048)
                     resolved = set()
@@ -385,11 +462,14 @@ def kill_exact_child(namespace, uid, launcher):
     print("OZERO_FPTN_LAB_EXACT_CHILD_SIGKILL", flush=True)
 
 
-def run_installed(client, peer, launcher, user, runtime_environment):
+def run_installed(client, peer, launcher, user, runtime_environment, https_probe=None):
+    extra_environment = ["OZERO_INSTALLED_FPTN_HTTPS_LAB=1"] if https_probe is not None else []
+    if https_probe is not None and https_probe.handover is not None:
+        extra_environment.extend(https_probe.handover.environment)
     process = subprocess.Popen(
         [*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--", "/usr/bin/env",
          "HOME=" + user.pw_dir, *runtime_environment, "OZERO_INSTALLED_POLICY_LAB=1", "OZERO_INSTALLED_POLICY_FPTN=1",
-         "/usr/bin/xvfb-run", "-a", launcher, "--linux-installed-vpn-smoke"],
+         *extra_environment, "/usr/bin/xvfb-run", "-a", launcher, "--linux-installed-vpn-smoke"],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
     lines = queue.Queue()
@@ -402,6 +482,7 @@ def run_installed(client, peer, launcher, user, runtime_environment):
     observed = []
     killed = False
     proofs = 0
+    https_done = False
     try:
         while time.monotonic() < deadline:
             line = lines.get(timeout=max(0.1, deadline - time.monotonic()))
@@ -423,7 +504,16 @@ def run_installed(client, peer, launcher, user, runtime_environment):
                           flush=True)
                 except Exception:
                     print(f"OZERO_FPTN_CYCLE_{proofs}_PEER_BASELINE=UNAVAILABLE", flush=True)
+                try:
+                    tcp_values = peer_tcp_diagnostics(peer)
+                    print(f"OZERO_FPTN_CYCLE_{proofs}_PEER_TCP_BASELINE=" +
+                          json.dumps(tcp_values, sort_keys=True), flush=True)
+                except Exception:
+                    print(f"OZERO_FPTN_CYCLE_{proofs}_PEER_TCP_BASELINE=UNAVAILABLE", flush=True)
                 verify_unprivileged_native_tun(client, user, launcher, proofs)
+            if line == "OZERO_INSTALLED_FPTN_POLICY_TRAFFIC_OK" and https_probe is not None and not https_done:
+                https_probe()
+                https_done = True
             if line == "OZERO_INSTALLED_FPTN_KILL_READY":
                 require(not killed, "Duplicate FPTN native loss stage")
                 kill_exact_child(client, user.pw_uid, launcher)
@@ -444,24 +534,21 @@ def run_installed(client, peer, launcher, user, runtime_environment):
     }.items():
         require(observed.count(marker) == count, "Missing installed FPTN proof: " + marker)
     verify_cycle_stages(observed)
+    if https_probe is not None and https_probe.handover is not None:
+        https_probe.handover.verify("\n".join(observed), echo=False)
     require(killed and proofs == 2, "Installed FPTN native ownership or interruption proof is incomplete")
+    require(https_probe is None or https_done, "Missing FPTN HTTPS probe")
     addresses = [str(ipaddress.IPv4Address(line.split("=", 1)[1])) for line in observed
                  if line.startswith("OZERO_INSTALLED_FPTN_EGRESS_V4=")]
     require(addresses == ["10.0.0.1", "10.0.0.1"], "Missing independent FPTN TUN addresses")
 
 
-def exercise(uid, launcher, server, passwd):
+def exercise(uid, launcher, server, passwd, prepare_https=None, coverage_scenario="fptn"):
     user = pwd.getpwuid(uid)
-    client, peer = lab.create_pair()
-    # 192.0.2.1 through .3 are reserved native Bridge return addresses. Keep
-    # both synthetic endpoints outside that pool instead of weakening the helper.
-    for namespace, device, old, new in ((client, "lab0", "192.0.2.1", CLIENT),
-                                        (peer, "lab1", "192.0.2.2", PEER)):
-        lab.deb.run_ip(namespace, "address", "del", old + "/30", "dev", device)
-        lab.deb.run_ip(namespace, "address", "add", new + "/30", "dev", device)
+    client, peer = lab.create_bridge_pair()
     policy.LAB.mkdir()
     (policy.LAB / "client-netns").write_text(lab.command(*lab.netns(client), "/usr/bin/readlink", "/proc/self/ns/net"))
-    runtime_environment = policy.isolated_native_workspace_environment(user, "fptn")
+    runtime_environment = policy.isolated_native_workspace_environment(user, coverage_scenario)
     calls, state = policy.install_private_resolver()
     lab.deb.run_ip(client, "route", "add", "default", "via", PEER, "dev", "lab0")
     for address in (DESTINATION, policy.DNS):
@@ -475,8 +562,9 @@ def exercise(uid, launcher, server, passwd):
         markers = start_markers(stack, peer, user)
         policy.wait_ipv6_ready(client)
         baseline = lab.deb.network_policy_state(client)
+        https_probe = prepare_https(uid, client, peer, stack) if prepare_https is not None else None
         try:
-            run_installed(client, peer, launcher, user, runtime_environment)
+            run_installed(client, peer, launcher, user, runtime_environment, https_probe)
         except Exception:
             failed_peer_evidence(peer, markers)
             raise
@@ -492,6 +580,8 @@ def exercise(uid, launcher, server, passwd):
         policy.verify_native_workspaces_retired()
         lab.deb.assert_interface_absent(client, "ozero-fptn")
         require(lab.deb.network_policy_state(client) == baseline, "Client routing was not restored")
+        if https_probe is not None:
+            https_probe.finish()
         upstream.terminate()
         require(upstream.wait(timeout=25) == 0, "Independent FPTN peer did not stop cleanly")
         require(native.ip(peer, "link", "show", "dev", "fptn0", check=False).returncode != 0,

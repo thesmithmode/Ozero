@@ -18,7 +18,7 @@ class UrnetworkBalanceCardSentinelTest {
     fun `BalanceCard не применяет cap — отображает реальный баланс от бэкенда`() {
         val balanceDetailsBody = source
             .substringAfter("private fun BalanceDetails(")
-            .substringBefore("private fun TrafficProgressBar(")
+            .substringBefore("private fun StatRow(")
         assertFalse(
             balanceDetailsBody.contains("FREE_TIER_CAP_BYTES"),
             "BalanceDetails не должен применять FREE_TIER_CAP_BYTES — баланс показывается как есть от бэкенда",
@@ -33,7 +33,7 @@ class UrnetworkBalanceCardSentinelTest {
     fun `BalanceDetails использует coerceAtLeast для защиты от отрицательных значений`() {
         val balanceDetailsBody = source
             .substringAfter("private fun BalanceDetails(")
-            .substringBefore("private fun TrafficProgressBar(")
+            .substringBefore("private fun StatRow(")
         assertTrue(
             balanceDetailsBody.contains("coerceAtLeast(0L)"),
             "displayBalance и displayStart обязаны использовать coerceAtLeast(0L) — бэкенд может вернуть отрицательное значение",

@@ -62,6 +62,7 @@ class HelperBrokerRequestValidationTest(unittest.TestCase):
 
     def test_resolved_cleanup_never_reverts_a_reused_link(self):
         with mock.patch.object(helper.socket, "if_nametoindex", return_value=42), \
+                mock.patch.object(helper, "query_ip_json", return_value=[{"ifindex": 42}]), \
                 mock.patch.object(helper, "run_resolvectl") as resolved:
             helper.revert_warp_dns("tun0", "resolved", 41)
             with self.assertRaisesRegex(helper.HelperError, "ownership"):

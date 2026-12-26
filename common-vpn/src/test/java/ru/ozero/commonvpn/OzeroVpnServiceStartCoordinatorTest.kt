@@ -104,6 +104,55 @@ class OzeroVpnServiceStartCoordinatorTest {
     }
 
     @Test
+    fun `accepted explicit start keeps its confirmation when duplicate starts arrive during shutdown`() = runTest {
+        val shutdown = Job()
+        val fixture = fixture()
+        fixture.shutdownJobRef.set(shutdown)
+
+        fixture.coordinator.start(explicit = true)
+        runCurrent()
+        fixture.coordinator.start(explicit = false) // System always-on request.
+        fixture.coordinator.start(explicit = true) // Repeated user request.
+        shutdown.complete()
+        runCurrent()
+
+        assertEquals(listOf(true), fixture.explicitStarts)
+    }
+
+    @Test
+    fun `ignored explicit start cannot confirm a pending or later automatic start`() = runTest {
+        val shutdown = Job()
+        val fixture = fixture()
+        fixture.shutdownJobRef.set(shutdown)
+
+        fixture.coordinator.start(explicit = false)
+        runCurrent()
+        fixture.coordinator.start(explicit = true)
+        shutdown.complete()
+        runCurrent()
+        fixture.coordinator.start(explicit = false)
+        runCurrent()
+
+        assertEquals(listOf(false, false), fixture.explicitStarts)
+    }
+
+    @Test
+    fun `cancelled explicit start cannot confirm a later automatic start`() = runTest {
+        val shutdown = Job()
+        val fixture = fixture()
+        fixture.shutdownJobRef.set(shutdown)
+        fixture.coordinator.start(explicit = true)
+        runCurrent()
+        fixture.startJobRef.getAndSet(null)!!.cancel()
+        runCurrent()
+        shutdown.complete()
+        fixture.coordinator.start(explicit = false)
+        runCurrent()
+
+        assertEquals(listOf(false), fixture.explicitStarts)
+    }
+
+    @Test
     fun `start waits previous shutdown and clears shutdown reference`() = runTest {
         val shutdown = Job()
         val fixture = fixture()
@@ -354,7 +403,8 @@ class OzeroVpnServiceStartCoordinatorTest {
                 isTunnelLibraryLoaded = { true },
                 acquireRuntime = acquireRuntime,
                 onShutdownCancelled = onShutdownCancelled,
-                startSequence = {
+                startSequence = { explicit ->
+                    fixture.explicitStarts.add(explicit)
                     fixture.startSequenceCalls++
                     startSequence()
                 },
@@ -377,6 +427,7 @@ class OzeroVpnServiceStartCoordinatorTest {
         var killswitchReleasedCalls = 0
         var loadCalls = 0
         var startSequenceCalls = 0
+        val explicitStarts = mutableListOf<Boolean>()
         lateinit var coordinator: OzeroVpnServiceStartCoordinator
     }
 }

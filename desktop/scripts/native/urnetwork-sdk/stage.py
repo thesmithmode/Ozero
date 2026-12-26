@@ -398,6 +398,183 @@ def disable_bootstrap_plain_dns(sources: dict[str, Path], lock: dict) -> str:
     return hashlib.sha256(patched.encode("utf-8")).hexdigest()
 
 
+def install_control_pins(sources: dict[str, Path], lock: dict) -> str:
+    """Install the reviewed, per-NetworkSpace desktop control-name pin seam."""
+    if lock.get("upstream", {}).get("sdk", {}).get("commit") != "e3e8fb3db456d9d0c4927522c4e64d746409bd36":
+        fail("URnetwork control pins require the reviewed SDK revision")
+    source = sources["sdk"] / "network_space.go"
+    original = source.read_text(encoding="utf-8")
+    field = "\tclientStrategy *connect.ClientStrategy\n"
+    update = "self.clientStrategy.SetInternalDohSettings(spaceControlDohSettings(&current))"
+    if original.count(field) != 1 or original.count(update) != 1:
+        fail("Pinned SDK control DNS anchors changed")
+    patched = original.replace(field, field + "\tozeroControlPins map[string][]string\n")
+    patched = patched.replace(update, "self.clientStrategy.SetInternalDohSettings(self.ozeroDohSettings(&current))")
+    signature = """func newNetworkSpaceWithConnectSettingsAndApiAlt(
+	ctx context.Context,
+	key NetworkSpaceKey,
+	values NetworkSpaceValues,
+	storagePath string,
+	connectSettings *connect.ConnectSettings,
+	hostedIncompatible bool,
+	apiAltEnabled bool,
+) *NetworkSpace {"""
+    replacement = """func newNetworkSpaceWithConnectSettingsAndApiAlt(
+	ctx context.Context,
+	key NetworkSpaceKey,
+	values NetworkSpaceValues,
+	storagePath string,
+	connectSettings *connect.ConnectSettings,
+	hostedIncompatible bool,
+	apiAltEnabled bool,
+) *NetworkSpace {
+	return ozeroNewNetworkSpace(ctx, key, values, storagePath, connectSettings, hostedIncompatible, apiAltEnabled, nil)
+}
+
+func ozeroNewNetworkSpace(
+	ctx context.Context,
+	key NetworkSpaceKey,
+	values NetworkSpaceValues,
+	storagePath string,
+	connectSettings *connect.ConnectSettings,
+	hostedIncompatible bool,
+	apiAltEnabled bool,
+	pins map[string][]string,
+) *NetworkSpace {"""
+    replacements = [
+        (signature, replacement),
+        (
+            "\tclientStrategySettings.DohSettings = spaceControlDohSettings(&values)\n",
+            "\tclientStrategySettings.DohSettings = spaceControlDohSettings(&values)\n"
+            "\tif pins != nil {\n"
+            "\t\tif clientStrategySettings.DohSettings.DnsResolverSettings == nil { clientStrategySettings.DohSettings.DnsResolverSettings = connect.DefaultDnsResolverSettings() }\n"
+            "\t\tclientStrategySettings.DohSettings.DnsResolverSettings.DohServerHostAddrs = ozeroClonePins(pins)\n\t}\n",
+        ),
+        (
+            "\t\tclientStrategy:                clientStrategy,\n"
+            "\t\tclientStrategySettings:        clientStrategySettings,\n"
+            "\t\thostedIncompatible:            hostedIncompatible,\n",
+            "\t\tclientStrategy:                clientStrategy,\n"
+            "\t\tozeroControlPins:               ozeroClonePins(pins),\n"
+            "\t\tclientStrategySettings:        clientStrategySettings,\n"
+            "\t\thostedIncompatible:            hostedIncompatible,\n",
+        ),
+        ("\tapiAltDisabled bool\n", "\tapiAltDisabled bool\n\tozeroControlPins map[string][]string\n"),
+        (
+            "func newNetworkSpaceManagerWithContextAndApiAlt(ctx context.Context, storagePath string, apiAltEnabled bool) *NetworkSpaceManager {\n",
+            "func newNetworkSpaceManagerWithContextAndApiAlt(ctx context.Context, storagePath string, apiAltEnabled bool) *NetworkSpaceManager {\n"
+            "\treturn ozeroNewNetworkSpaceManager(ctx, storagePath, apiAltEnabled, nil)\n}\n\n"
+            "func ozeroNewNetworkSpaceManager(ctx context.Context, storagePath string, apiAltEnabled bool, pins map[string][]string) *NetworkSpaceManager {\n",
+        ),
+        (
+            "\t\tapiAltDisabled:                    !apiAltEnabled,\n",
+            "\t\tapiAltDisabled:                    !apiAltEnabled,\n\t\tozeroControlPins:                  ozeroClonePins(pins),\n",
+        ),
+        (
+            "\tnetworkSpaceManager.load()\n\treturn networkSpaceManager\n",
+            "\tif err := networkSpaceManager.load(); pins != nil && err != nil && !os.IsNotExist(err) {\n"
+            "\t\tnetworkSpaceManager.Close()\n\t\treturn nil\n\t}\n\treturn networkSpaceManager\n",
+        ),
+        (
+            "\treturn newNetworkSpaceWithConnectSettingsAndApiAlt(self.ctx, key, values, storagePath, newNetworkSpaceConnectSettings(), false, !self.apiAltDisabled)\n",
+            "\tif self.ozeroControlPins != nil && !ozeroCompatibleControlSpace(&key, &values) { return nil }\n"
+            "\tsettings := newNetworkSpaceConnectSettings()\n"
+            "\tif settings.Log == nil { settings.Log = connect.NewNoopLogger() }\n"
+            "\treturn ozeroNewNetworkSpace(self.ctx, key, values, storagePath, settings, false, !self.apiAltDisabled, self.ozeroControlPins)\n",
+        ),
+        (
+            "func (self *NetworkSpace) applyInPlaceValues(values *NetworkSpaceValues) bool {\n",
+            "func (self *NetworkSpace) applyInPlaceValues(values *NetworkSpaceValues) bool {\n"
+            "\tself.stateLock.Lock()\n\tpinned, key := self.ozeroControlPins != nil, self.key\n\tself.stateLock.Unlock()\n"
+            "\tif pinned && !ozeroCompatibleControlSpace(&key, values) { return false }\n",
+        ),
+        (
+            "\tpreviousValues := copyValues\n\tcallback(&copyValues)\n",
+            "\tpreviousValues := copyValues\n\tcallback(&copyValues)\n"
+            "\tif self.ozeroControlPins != nil && !ozeroCompatibleControlSpace(key, &copyValues) { return nil }\n",
+        ),
+        (
+            "\tif values.MigrationHostName == toKey.HostName {\n\t\tvalues.MigrationHostName = \"\"\n\t}\n",
+            "\tif values.MigrationHostName == toKey.HostName {\n\t\tvalues.MigrationHostName = \"\"\n\t}\n"
+            "\tif self.ozeroControlPins != nil && !ozeroCompatibleControlSpace(toKey, &values) { return false }\n",
+        ),
+        (
+            "\treplacementNetworkSpaces := map[NetworkSpaceKey]*NetworkSpace{}\n",
+            "\tif self.ozeroControlPins != nil {\n"
+            "\t\tfor _, state := range storedState.NetworkSpaces {\n"
+            "\t\t\tif state == nil || !ozeroCompatibleControlSpace(&state.Key, &state.Values) { return fmt.Errorf(\"incompatible saved URnetwork space\") }\n"
+            "\t\t}\n\t}\n\treplacementNetworkSpaces := map[NetworkSpaceKey]*NetworkSpace{}\n",
+        ),
+        (
+            "\t\treplacement.setNetworkSpaceManager(self)\n",
+            "\t\tif replacement == nil { return fmt.Errorf(\"incompatible saved URnetwork space\") }\n"
+            "\t\treplacement.setNetworkSpaceManager(self)\n",
+        ),
+        (
+            "\tcopyNetworkSpace.setNetworkSpaceManager(self)\n",
+            "\tif copyNetworkSpace == nil { return nil }\n\tcopyNetworkSpace.setNetworkSpaceManager(self)\n",
+        ),
+        (
+            "\ttoNetworkSpace.setNetworkSpaceManager(self)\n",
+            "\tif toNetworkSpace == nil { return false }\n\ttoNetworkSpace.setNetworkSpaceManager(self)\n",
+        ),
+        (
+            "\treplacement := self.newNetworkSpace(*key, closedNetworkSpace.valuesCopy(), self.envStoragePath(key))\n\treplacement.setNetworkSpaceManager(self)\n",
+            "\treplacement := self.newNetworkSpace(*key, closedNetworkSpace.valuesCopy(), self.envStoragePath(key))\n"
+            "\tif replacement == nil { return }\n\treplacement.setNetworkSpaceManager(self)\n",
+        ),
+    ]
+    for before, after in replacements:
+        if patched.count(before) != 1:
+            fail("Pinned SDK early control-pin anchors changed")
+        patched = patched.replace(before, after, 1)
+    source.write_text(patched, encoding="utf-8", newline="\n")
+    for name, target in (
+        ("ozero_control_pins.go", sources["sdk"] / "ozero_control_pins.go"),
+        ("ozero_control_pins_test.go", sources["sdk"] / "ozero_control_pins_test.go"),
+        ("ozero_control_pins_cgo.go", sources["sdk"] / "cgo" / "ozero_control_pins_cgo.go"),
+    ):
+        if target.exists():
+            fail("Pinned SDK already contains the Ozero control pin source")
+        shutil.copyfile(Path(__file__).with_name(name), target)
+    return hashlib.sha256(patched.encode("utf-8")).hexdigest()
+
+
+def install_linux_provider_snapshot(sources: dict[str, Path], lock: dict) -> str:
+    """Bind the SDK's provider grid to the current controller and destination event."""
+    if lock.get("upstream", {}).get("sdk", {}).get("commit") != "e3e8fb3db456d9d0c4927522c4e64d746409bd36":
+        fail("URnetwork provider snapshot requires the reviewed SDK revision")
+    source = sources["sdk"] / "connect_view_controller.go"
+    patched = source.read_text(encoding="utf-8")
+    replacements = (
+        ("\tgeneration uint64\n\t// providerGridPointList", "\tgeneration uint64\n\tozeroEpoch uint64\n\t// providerGridPointList"),
+        ("\tgeneration uint64\n\n\tsideLength", "\tgeneration uint64\n\tozeroEpoch uint64\n\n\tsideLength"),
+        ("\t\t\tgrid.generation = self.generation\n", "\t\t\tgrid.generation = self.generation\n\t\t\tgrid.ozeroEpoch = self.ozeroEpoch\n"),
+        (
+            "func (self *ConnectViewController) ConnectLocationChanged(location *ConnectLocation) {\n"
+            "\tretainRemoteGrid := false\n\tselectedLocationChanged := false\n\tfunc() {\n"
+            "\t\tself.stateLock.Lock()\n\t\tdefer self.stateLock.Unlock()\n",
+            "func (self *ConnectViewController) ConnectLocationChanged(location *ConnectLocation) {\n"
+            "\tretainRemoteGrid := false\n\tselectedLocationChanged := false\n\tfunc() {\n"
+            "\t\tself.stateLock.Lock()\n\t\tdefer self.stateLock.Unlock()\n\t\tself.ozeroEpoch++\n",
+        ),
+    )
+    for before, after in replacements:
+        if patched.count(before) != 1:
+            fail("Pinned SDK provider snapshot anchors changed")
+        patched = patched.replace(before, after, 1)
+    source.write_text(patched, encoding="utf-8", newline="\n")
+    for name, target in (
+        ("ozero_provider_ready.go", sources["sdk"] / "ozero_provider_ready.go"),
+        ("ozero_provider_ready_test.go", sources["sdk"] / "ozero_provider_ready_test.go"),
+        ("ozero_provider_ready_cgo.go", sources["sdk"] / "cgo" / "ozero_provider_ready_cgo.go"),
+    ):
+        if target.exists():
+            fail("Pinned SDK already contains the Ozero provider snapshot source")
+        shutil.copyfile(Path(__file__).with_name(name), target)
+    return hashlib.sha256(patched.encode("utf-8")).hexdigest()
+
+
 def canonicalize_urnetwork_module_paths(contents: str, *, go_mod: bool) -> str:
     """Rewrite the old SDK paths to match the pinned modules' /v2026 module paths."""
     for old_path, canonical_path in SDK_CANONICAL_MODULE_PATHS.items():
@@ -491,6 +668,46 @@ def dns_test_overlay(connect: Path, temp: Path, native_test: Path) -> Path:
     return overlay
 
 
+def run_control_pins_test(go_binary: Path, sdk: Path, temp: Path, env: dict) -> None:
+    empty = temp / "ozero-sdk-empty-test.go"
+    empty.write_text("package sdk\n", encoding="utf-8")
+    replacements = {
+        str(path.resolve()): str(empty.resolve())
+        for path in sdk.glob("*_test.go")
+        if path.name not in {"ozero_control_pins_test.go", "ozero_provider_ready_test.go"}
+    }
+    overlay = temp / "ozero-sdk-pins-overlay.json"
+    overlay.write_text(json.dumps({"Replace": replacements}), encoding="utf-8")
+    run([str(go_binary), "test", "-overlay", str(overlay), "-count=1", "-run",
+         "^TestOzero(ControlPins|ProviderReady)$", "."],
+        cwd=sdk, env=env)
+
+
+def verify_control_pins_abi(library: Path, env: dict) -> None:
+    # Resolve the exact C ABI name and exercise only the invalid-handle guard.
+    # No NetworkSpace, network access, credentials, or route changes are involved.
+    probe = (
+        "import ctypes,sys; "
+        "lib=ctypes.CDLL(sys.argv[1]); fn=lib.urnet_ozero_set_control_pins; "
+        "fn.argtypes=[ctypes.c_uint64,ctypes.c_char_p]; fn.restype=ctypes.c_bool; "
+        "assert fn(0,b'{}') is False; "
+        "new=lib.urnet_ozero_new_pinned_network_space_manager; "
+        "new.argtypes=[ctypes.c_char_p,ctypes.c_char_p]; new.restype=ctypes.c_uint64; "
+        "assert new(b'',b'{}') == 0"
+    )
+    run([sys.executable, "-c", probe, str(library)], cwd=library.parent, env=env)
+
+
+def verify_linux_provider_abi(library: Path, env: dict) -> None:
+    probe = (
+        "import ctypes,sys; "
+        "lib=ctypes.CDLL(sys.argv[1]); fn=lib.urnet_ozero_provider_ready; "
+        "fn.argtypes=[ctypes.c_uint64,ctypes.c_char_p]; fn.restype=ctypes.c_bool; "
+        "assert fn(0,b'{}') is False"
+    )
+    run([sys.executable, "-c", probe, str(library)], cwd=library.parent, env=env)
+
+
 def build_linux(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Path, dict]:
     tools = lock["toolchains"]
     go_pin = tools["go"]["linuxX64"]
@@ -512,6 +729,8 @@ def build_linux(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Path,
     go_mod_path = cgo / "go.mod"
     module_path_patch_sha256 = apply_sdk_module_path_compatibility_patch(sources, lock)
     bootstrap_dns_sha256 = disable_bootstrap_plain_dns(sources, lock)
+    control_pins_sha256 = install_control_pins(sources, lock)
+    provider_snapshot_sha256 = install_linux_provider_snapshot(sources, lock)
     match = re.search(r"(?m)^go\s+([0-9]+\.[0-9]+\.[0-9]+)\s*$", go_mod_path.read_text(encoding="utf-8"))
     if match is None or match.group(1) != tools["go"]["version"]:
         fail("Pinned SDK cgo module Go directive does not match the locked Go toolchain")
@@ -529,6 +748,8 @@ def build_linux(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Path,
     env["CGO_ENABLED"] = "1"
     env["GOEXPERIMENT"] = "greenteagc"
     run([str(go_binary), "version"], cwd=cgo, env=env)
+    env["CC"] = env["LINUX_AMD64_CC"]
+    run_control_pins_test(go_binary, sources["sdk"], temp, env)
     run(["make", "build_linux_amd64"], cwd=cgo, env=env)
 
     native_test = Path(__file__).with_name("ozero_bootstrap_dns_test.go")
@@ -544,11 +765,15 @@ def build_linux(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Path,
     if not output.is_file() or output.stat().st_size == 0:
         fail("Pinned URnetwork SDK build did not produce libURnetworkSdk.so")
     verify_elf_x64(output)
+    verify_control_pins_abi(output, env)
+    verify_linux_provider_abi(output, env)
     return output, {
         "go": {"version": tools["go"]["version"], **go_pin},
         "zig": {"version": zig_pin["version"], "url": zig_pin["url"], "sha256": zig_pin["sha256"]},
         "modulePathCompatibilitySha256": module_path_patch_sha256,
         "bootstrapDnsSourceSha256": bootstrap_dns_sha256,
+        "controlPinsSourceSha256": control_pins_sha256,
+        "providerSnapshotSourceSha256": provider_snapshot_sha256,
     }
 
 
@@ -573,6 +798,7 @@ def build_windows(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Pat
     go_mod_path = cgo / "go.mod"
     module_path_patch_sha256 = apply_sdk_module_path_compatibility_patch(sources, lock)
     bootstrap_dns_sha256 = disable_bootstrap_plain_dns(sources, lock)
+    control_pins_sha256 = install_control_pins(sources, lock)
     match = re.search(r"(?m)^go\s+([0-9]+\.[0-9]+\.[0-9]+)\s*$", go_mod_path.read_text(encoding="utf-8"))
     if match is None or match.group(1) != tools["go"]["version"]:
         fail("Pinned SDK cgo module Go directive does not match the locked Go toolchain")
@@ -584,6 +810,9 @@ def build_windows(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Pat
     env["GOFLAGS"] = "-mod=readonly"
     env["GOTOOLCHAIN"] = "local"
     env["GOEXPERIMENT"] = "greenteagc"
+    env["CC"] = str(mingw_bin / "x86_64-w64-mingw32-clang.exe")
+    env["CGO_ENABLED"] = "1"
+    run_control_pins_test(go_binary, sources["sdk"], temp, env)
     script = sources["windows-build"] / lock["upstream"]["windowsBuildScript"]["path"]
     shell = shutil.which("pwsh") or shutil.which("powershell")
     if shell is None:
@@ -612,6 +841,7 @@ def build_windows(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Pat
     if not output.is_file() or output.stat().st_size == 0:
         fail("Pinned URnetwork SDK build did not produce URnetworkSdk.dll")
     verify_pe_x64(output)
+    verify_control_pins_abi(output, env)
     return output, {
         "go": {"version": tools["go"]["version"], **go_pin},
         "llvmMingw": {
@@ -622,6 +852,7 @@ def build_windows(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Pat
         },
         "modulePathCompatibilitySha256": module_path_patch_sha256,
         "bootstrapDnsSourceSha256": bootstrap_dns_sha256,
+        "controlPinsSourceSha256": control_pins_sha256,
     }
 
 
@@ -682,6 +913,10 @@ def main() -> int:
         source_files = {
             "urnetworkModulePathCompatibilityPatchSha256": toolchain["modulePathCompatibilitySha256"],
             "urnetworkBootstrapDnsSourceSha256": toolchain["bootstrapDnsSourceSha256"],
+            "urnetworkControlPinsSourceSha256": toolchain["controlPinsSourceSha256"],
+            "urnetworkControlPinsSdkSha256": sha256_file(Path(__file__).with_name("ozero_control_pins.go")),
+            "urnetworkControlPinsCgoSha256": sha256_file(Path(__file__).with_name("ozero_control_pins_cgo.go")),
+            "urnetworkControlPinsTestSha256": sha256_file(Path(__file__).with_name("ozero_control_pins_test.go")),
             "urnetworkBootstrapDnsTestSha256": sha256_file(Path(__file__).with_name("ozero_bootstrap_dns_test.go")),
             "cgoMakefileSha256": sha256_file(module_dir / "Makefile"),
             "cgoHeaderSha256": sha256_file(module_dir / "include/urnetwork_sdk.h"),
@@ -690,6 +925,13 @@ def main() -> int:
             "connectGoModSha256": sha256_file(sources["connect"] / "go.mod"),
             "connectSctpGoModSha256": sha256_file(sources["connect"] / "sctp/go.mod"),
         }
+        if target == "linux-x86_64":
+            source_files.update({
+                "urnetworkProviderSnapshotSourceSha256": toolchain["providerSnapshotSourceSha256"],
+                "urnetworkProviderSnapshotSdkSha256": sha256_file(Path(__file__).with_name("ozero_provider_ready.go")),
+                "urnetworkProviderSnapshotCgoSha256": sha256_file(Path(__file__).with_name("ozero_provider_ready_cgo.go")),
+                "urnetworkProviderSnapshotTestSha256": sha256_file(Path(__file__).with_name("ozero_provider_ready_test.go")),
+            })
         if target == "windows-x86_64":
             windows_script = sources["windows-build"] / lock["upstream"]["windowsBuildScript"]["path"]
             source_files["windowsBuildScriptSha256"] = sha256_file(windows_script)

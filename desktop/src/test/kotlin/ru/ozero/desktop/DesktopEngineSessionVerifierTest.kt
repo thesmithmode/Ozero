@@ -5,8 +5,21 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 class DesktopEngineSessionVerifierTest {
+    @Test
+    fun `HEV readiness remains unverified and requires the current ByeDPI owner`() {
+        for (state in DesktopVpnController.State.entries) {
+            assertEquals(
+                state == DesktopVpnController.State.ACTIVE_UNVERIFIED,
+                desktopAcceptByeDpiSession(true, null, "byedpi", state) { error("must stay unverified") },
+            )
+            assertFalse(desktopAcceptByeDpiSession(true, null, "other", state) { error("wrong owner") })
+            assertFalse(desktopAcceptByeDpiSession(true, null, null, state) { error("missing owner") })
+        }
+    }
+
     @Test
     fun `only the attempted and currently active engine is verified`() {
         val calls = mutableListOf<String>()

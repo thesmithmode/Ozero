@@ -27,8 +27,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -41,7 +39,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -69,6 +66,15 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import ru.ozero.app.R
+import ru.ozero.app.ui.settings.engines.SingboxAutoSelectionRow
+import ru.ozero.app.ui.settings.engines.SingboxChainHeading
+import ru.ozero.app.ui.settings.engines.SingboxChainStepPresentation
+import ru.ozero.app.ui.settings.engines.SingboxChainStepRow
+import ru.ozero.app.ui.settings.engines.SingboxProfileSelectionRow
+import ru.ozero.app.ui.settings.engines.SingboxConfirmDialog
+import ru.ozero.app.ui.settings.engines.SingboxSubscriptionFieldLabels
+import ru.ozero.app.ui.settings.engines.SingboxSubscriptionFields
+import ru.ozero.app.ui.settings.engines.SingboxSubscriptionHeader
 import ru.ozero.app.util.InputTooLargeException
 import ru.ozero.app.util.readTextBounded
 import ru.ozero.singboxroom.entity.ProxyProfile
@@ -187,42 +193,26 @@ private fun SingboxSettingsContent(
 ) {
     var pendingDeleteGroup by remember { mutableStateOf<SubscriptionGroup?>(null) }
     if (state.pendingInsecureRefreshGroupId != null) {
-        AlertDialog(
-            onDismissRequest = { viewModel.onConfirmInsecureRefresh(false) },
-            title = { Text(stringResource(R.string.singbox_insecure_retry_title)) },
-            text = { Text(stringResource(R.string.singbox_insecure_retry_message)) },
-            confirmButton = {
-                TextButton(onClick = { viewModel.onConfirmInsecureRefresh(true) }) {
-                    Text(stringResource(R.string.singbox_insecure_retry_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { viewModel.onConfirmInsecureRefresh(false) }) {
-                    Text(stringResource(R.string.singbox_cancel))
-                }
-            },
+        SingboxConfirmDialog(
+            title = stringResource(R.string.singbox_insecure_retry_title),
+            message = stringResource(R.string.singbox_insecure_retry_message),
+            confirmLabel = stringResource(R.string.singbox_insecure_retry_confirm),
+            cancelLabel = stringResource(R.string.singbox_cancel),
+            onConfirm = { viewModel.onConfirmInsecureRefresh(true) },
+            onDismiss = { viewModel.onConfirmInsecureRefresh(false) },
         )
     }
     pendingDeleteGroup?.let { group ->
-        AlertDialog(
-            onDismissRequest = { pendingDeleteGroup = null },
-            title = { Text(stringResource(R.string.singbox_group_delete_confirm_title)) },
-            text = { Text(stringResource(R.string.singbox_group_delete_confirm_message, group.name)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingDeleteGroup = null
-                        viewModel.onDeleteGroup(group)
-                    },
-                ) {
-                    Text(stringResource(R.string.singbox_group_delete))
-                }
+        SingboxConfirmDialog(
+            title = stringResource(R.string.singbox_group_delete_confirm_title),
+            message = stringResource(R.string.singbox_group_delete_confirm_message, group.name),
+            confirmLabel = stringResource(R.string.singbox_group_delete),
+            cancelLabel = stringResource(R.string.singbox_cancel),
+            onConfirm = {
+                pendingDeleteGroup = null
+                viewModel.onDeleteGroup(group)
             },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteGroup = null }) {
-                    Text(stringResource(R.string.singbox_cancel))
-                }
-            },
+            onDismiss = { pendingDeleteGroup = null },
         )
     }
     Column(
@@ -316,32 +306,21 @@ private fun SingboxChainSection(
     }
     val canAdd = allProfiles.any { profile -> profile.id != selectedProfileId && profile.id !in chainProfileIds }
     Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = stringResource(R.string.singbox_chain_title),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(vertical = 4.dp),
+        SingboxChainHeading(
+            title = stringResource(R.string.singbox_chain_title),
+            summary = stringResource(R.string.singbox_chain_summary),
+            empty = if (chain.isEmpty()) stringResource(R.string.singbox_chain_empty) else null,
         )
-        Text(
-            text = stringResource(R.string.singbox_chain_summary),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 8.dp),
-        )
-        if (chain.isEmpty()) {
-            Text(
-                text = stringResource(R.string.singbox_chain_empty),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 8.dp),
-            )
-        } else {
+        if (chain.isNotEmpty()) {
             chain.forEachIndexed { index, profile ->
                 SingboxChainStepRow(
-                    profile = profile,
-                    index = index,
-                    isFirst = index == 0,
-                    isLast = index == chain.lastIndex,
+                    presentation = SingboxChainStepPresentation(
+                        name = profile.name,
+                        stepLabel = stringResource(R.string.singbox_chain_step, index + 1),
+                        removeLabel = stringResource(R.string.singbox_chain_remove),
+                        first = index == 0,
+                        last = index == chain.lastIndex,
+                    ),
                     onRemove = { onRemove(profile.id) },
                     onMoveUp = { onMove(profile.id, -1) },
                     onMoveDown = { onMove(profile.id, 1) },
@@ -395,71 +374,17 @@ private fun SingboxChainSection(
 }
 
 @Composable
-private fun SingboxChainStepRow(
-    profile: ProxyProfile,
-    index: Int,
-    isFirst: Boolean,
-    isLast: Boolean,
-    onRemove: () -> Unit,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = profile.name,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                text = stringResource(R.string.singbox_chain_step, index + 1),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        IconButton(onClick = onMoveUp, enabled = !isFirst, modifier = Modifier.size(36.dp)) {
-            Icon(Icons.Default.KeyboardArrowUp, contentDescription = null)
-        }
-        IconButton(onClick = onMoveDown, enabled = !isLast, modifier = Modifier.size(36.dp)) {
-            Icon(Icons.Default.KeyboardArrowDown, contentDescription = null)
-        }
-        IconButton(onClick = onRemove, modifier = Modifier.size(36.dp)) {
-            Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.singbox_chain_remove))
-        }
-    }
-}
-
-@Composable
 private fun AutoSelectModeItem(
     isSelected: Boolean,
     onClick: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp)
-            .testTag("singbox_auto_mode_item"),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = isSelected, onClick = null)
-        Spacer(Modifier.width(4.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = stringResource(R.string.singbox_auto_mode_title),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                text = stringResource(R.string.singbox_auto_mode_desc),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
+    SingboxAutoSelectionRow(
+        selected = isSelected,
+        enabled = true,
+        title = stringResource(R.string.singbox_auto_mode_title),
+        description = stringResource(R.string.singbox_auto_mode_desc),
+        modifier = Modifier.clickable(onClick = onClick).testTag("singbox_auto_mode_item"),
+    )
 }
 
 private data class SubscriptionGroupUiState(
@@ -492,38 +417,13 @@ private fun SubscriptionGroupItem(
 ) {
     val group = state.group
     Column {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = actions.onToggle)
-                .padding(vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        SingboxSubscriptionHeader(
+            title = group.name,
+            status = subscriptionGroupStatusText(group),
+            expanded = state.isExpanded,
+            failed = group.lastRefreshErrorCode != null,
+            modifier = Modifier.clickable(onClick = actions.onToggle),
         ) {
-            Icon(
-                imageVector = if (state.isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = group.name,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = subscriptionGroupStatusText(group),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (group.lastRefreshErrorCode == null) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.error
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
             if (state.isRefreshing) {
                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                 IconButton(onClick = actions.onCancelRefresh, modifier = Modifier.size(36.dp)) {
@@ -597,36 +497,13 @@ private fun ProfileItem(
     onSelect: () -> Unit,
 ) {
     val display = remember(profile.name) { profile.name.toSingboxProfileDisplay() }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onSelect)
-            .heightIn(min = 56.dp)
-            .padding(start = 28.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(
-            selected = isSelected,
-            onClick = null,
-        )
-        Spacer(Modifier.width(4.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = display.title,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = display.subtitle.ifEmpty { "\u00A0" },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        Box(modifier = Modifier.width(76.dp), contentAlignment = Alignment.CenterEnd) {
+    SingboxProfileSelectionRow(
+        selected = isSelected,
+        enabled = true,
+        title = display.title,
+        subtitle = display.subtitle,
+        modifier = Modifier.clickable(onClick = onSelect),
+        status = {
             when {
                 isTesting -> CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                 isPending -> Unit
@@ -650,8 +527,8 @@ private fun ProfileItem(
                     maxLines = 1,
                 )
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -730,42 +607,26 @@ private fun AddGroupDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.singbox_add_group_title)) },
         text = {
-            Column {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = onNameChanged,
-                    label = { Text(stringResource(R.string.singbox_group_name_hint)) },
-                    placeholder = { Text(stringResource(R.string.singbox_group_name_auto_hint)) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("singbox_add_group_name"),
-                    singleLine = true,
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = onUrlChanged,
-                    label = { Text(stringResource(R.string.singbox_group_url_hint)) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("singbox_add_group_url"),
-                    singleLine = true,
-                    isError = error != null,
-                    supportingText = if (error != null) {
-                        {
-                            Text(
-                                if (error == "invalid_url") {
-                                    stringResource(R.string.singbox_refresh_error_invalid_url)
-                                } else {
-                                    stringResource(R.string.singbox_add_error_empty_fields)
-                                },
-                            )
-                        }
+            SingboxSubscriptionFields(
+                name = name,
+                url = url,
+                labels = SingboxSubscriptionFieldLabels(
+                    name = stringResource(R.string.singbox_group_name_hint),
+                    url = stringResource(R.string.singbox_group_url_hint),
+                    namePlaceholder = stringResource(R.string.singbox_group_name_auto_hint),
+                ),
+                onNameChange = onNameChanged,
+                onUrlChange = onUrlChanged,
+                urlError = error?.let {
+                    if (it == "invalid_url") {
+                        stringResource(R.string.singbox_refresh_error_invalid_url)
                     } else {
-                        null
-                    },
-                )
-            }
+                        stringResource(R.string.singbox_add_error_empty_fields)
+                    }
+                },
+                nameTag = "singbox_add_group_name",
+                urlTag = "singbox_add_group_url",
+            )
         },
         confirmButton = {
             TextButton(

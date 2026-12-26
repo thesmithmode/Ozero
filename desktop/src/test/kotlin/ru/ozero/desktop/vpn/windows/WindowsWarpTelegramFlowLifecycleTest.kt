@@ -83,13 +83,13 @@ class WindowsWarpTelegramFlowLifecycleTest {
         permitFailure: IOException? = null,
         connectFailure: IOException? = null,
         failCleanup: Boolean = false,
-    ): WindowsWarpTelegramSocketConnector {
+    ): WindowsScopedWarpSocketConnector {
         val addresses = listOf("::1", "0.0.0.0", "127.0.0.1", "169.254.1.1", "224.0.0.1") +
             if (usable) listOf(local) else emptyList()
-        return WindowsWarpTelegramSocketConnector(
+        return WindowsScopedWarpSocketConnector(
             interfaceName = "ozero-test",
             findAdapter = { name ->
-                WindowsWarpTelegramSocketConnector.Adapter(name, 12, addresses.asSequence().map(InetAddress::getByName))
+                WindowsScopedWarpSocketConnector.Adapter(name, 12, addresses.asSequence().map(InetAddress::getByName))
             },
             routeVerifier = {
                 { name, endpoint ->

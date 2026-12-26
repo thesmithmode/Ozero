@@ -1,6 +1,5 @@
 package ru.ozero.desktop.engines.urnetwork
 
-import java.net.InetAddress
 import java.net.UnknownHostException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -89,7 +88,7 @@ class UrnetworkDesktopEgressTargetTest {
                 if (host == "api.bringyour.com") listOf("198.51.100.9") else emptyList()
             }
         }
-        assertThrows(UnknownHostException::class.java) {
+        assertThrows(ru.ozero.desktop.vpn.routing.RouteConfigurationException::class.java) {
             UrnetworkDesktopHostAdapter.resolveControlPlaneEndpoints { host ->
                 if (host == "api.bringyour.com") throw UnknownHostException("DoH unavailable")
                 listOf("2001:db8::9")
@@ -98,26 +97,33 @@ class UrnetworkDesktopEgressTargetTest {
     }
 
     @Test
-    fun `secure endpoint resolver uses DoH for names and never resolves numeric addresses`() {
-        val lookedUp = mutableListOf<String>()
-        val resolver = UrnetworkDesktopHostAdapter.secureEndpointResolver { hostname ->
-            lookedUp += hostname
-            arrayOf(InetAddress.getByAddress(byteArrayOf(198.toByte(), 51, 100, 9)))
+    fun `SDK pins contain only protected addresses with empty unresolvable hosts`() {
+        val endpoints = createMetadata().controlPlaneEndpoints
+        val pins = org.json.JSONObject(UrnetworkDesktopHostAdapter.controlPlanePinsJson(endpoints))
+        assertEquals("198.51.100.9", pins.getJSONArray("api.bringyour.com").getString(0))
+        assertEquals("2001:db8::9", pins.getJSONArray("connect.bringyour.com").getString(0))
+        assertEquals(0, pins.getJSONArray("api.ur.network").length())
+        assertEquals(0, pins.getJSONArray("ur.network").length())
+        assertEquals(0, pins.getJSONArray("alt.bringyour.com").length())
+        assertEquals(20, pins.length())
+        assertThrows(IllegalArgumentException::class.java) {
+            UrnetworkDesktopHostAdapter.controlPlanePinsJson(
+                endpoints + UrnetworkControlPlaneEndpoint("untrusted.example", "192.0.2.50"),
+            )
         }
-
-        assertEquals(listOf("198.51.100.9"), resolver("api.example"))
-        assertEquals(listOf("192.0.2.10"), resolver("192.0.2.10"))
-        assertEquals(listOf("2001:db8::10"), resolver("2001:db8::10"))
-        assertEquals(listOf("api.example"), lookedUp)
     }
 
     @Test
-    fun `secure endpoint resolver fails closed when pinned DoH fails`() {
-        val resolver = UrnetworkDesktopHostAdapter.secureEndpointResolver {
-            throw UnknownHostException("DoH unavailable")
+    fun `IPv6 disabled sends no IPv6 pin to SDK`() {
+        val endpoints = UrnetworkDesktopHostAdapter.resolveControlPlaneEndpoints(ipv6Enabled = false) {
+            listOf("198.51.100.9", "2001:db8::9")
         }
-
-        assertThrows(UnknownHostException::class.java) { resolver("api.example") }
+        val pins = org.json.JSONObject(UrnetworkDesktopHostAdapter.controlPlanePinsJson(endpoints))
+        for (host in listOf("api.bringyour.com", "connect.bringyour.com", "alt.bringyour.com")) {
+            val addresses = pins.getJSONArray(host)
+            assertEquals(1, addresses.length())
+            assertEquals("198.51.100.9", addresses.getString(0))
+        }
     }
 
     @Test

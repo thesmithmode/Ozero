@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import javax.net.SocketFactory
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Dns
@@ -26,6 +27,7 @@ import ru.ozero.desktop.vpn.routing.UpstreamDnsCancellation
 internal class GfVpnSecureHttp(
     timeout: Duration,
     private val maxBytes: Int,
+    private val socketFactory: SocketFactory? = null,
     private val dnsFactory: (Boolean, UpstreamDnsCancellation) -> Dns = { ipv6Enabled, cancellation ->
         val secure = DnsOverHttpsUpstreamResolver(ipv4Only = !ipv6Enabled).asOkHttpDns(ipv6Enabled, cancellation)
         gfVpnBootstrapDns(secure)
@@ -46,29 +48,46 @@ internal class GfVpnSecureHttp(
         .retryOnConnectionFailure(false)
         .followRedirects(false)
         .followSslRedirects(false)
+        .apply {
+            if (socketFactory != null) {
+                this.socketFactory(socketFactory)
+            }
+        }
         .build()
 
     fun get(uri: URI, headers: Map<String, String>, ipv6Enabled: Boolean): String {
         val startedAtNanos = System.nanoTime()
         var target = GfVpnSources.requireHttpUri(uri.toString())
-        val publicSource = target.toString() == GfVpnPublicSource.URL
+        val publicSource = GfVpnPublicSource.isPublicHttpUrl(target.toString())
         var forwardedHeaders = headers
         repeat(MAX_REDIRECTS + 1) { redirects ->
-            if (!ipv6Enabled && ':' in target.host.removeSurrounding("[", "]")) {
-                throw IOException("IPv6 отключён")
-            }
+            requireTargetAddressFamily(target, ipv6Enabled)
             val request = Request.Builder().url(target.toString()).get()
                 .header("User-Agent", GfVpnHttpClient.USER_AGENT)
                 .apply { forwardedHeaders.forEach { (name, value) -> header(name, value) } }
                 .build()
             val cancellation = UpstreamDnsCancellation()
             val dns = dnsFactory(ipv6Enabled, cancellation)
-            val requestClient = client.newBuilder().dns(if (publicSource) publicSourceDns(dns) else dns).build()
+            val canRetryPublic = publicSource && headers.isEmpty()
+            val requestClient = client.newBuilder()
+                .dns(if (publicSource) publicSourceDns(dns) else dns)
+                .retryOnConnectionFailure(canRetryPublic)
+                .apply {
+                    if (canRetryPublic) {
+                        val remainingMillis = TimeUnit.NANOSECONDS.toMillis(remainingNanos(startedAtNanos))
+                        val connectBudget = minOf(MAX_PUBLIC_CONNECT_MILLIS, (remainingMillis / 2).coerceAtLeast(1))
+                        connectTimeout(connectBudget, TimeUnit.MILLISECONDS)
+                    }
+                }
+                .build()
             val response = execute(requestClient.newCall(request), cancellation, startedAtNanos)
             if (response.code in REDIRECT_CODES) {
                 val nextUrl = redirectUrl(target, response, redirects)
                 val next = GfVpnSources.requireHttpUri(nextUrl.toString())
-                if (publicSource) checkPublicRedirect(next)
+                if (publicSource) {
+                    checkPublicRedirect(next)
+                    requireSamePublicHost(request.url.host, next.host)
+                }
                 if (
                     request.url.scheme != nextUrl.scheme ||
                     request.url.host != nextUrl.host ||
@@ -78,11 +97,25 @@ internal class GfVpnSecureHttp(
                 }
                 target = next
             } else {
-                return response.body ?: throw IOException("Пустой ответ источника")
+                return response.body ?: emptyResponse()
             }
         }
         throw IOException("Слишком много перенаправлений")
     }
+
+    private fun requireTargetAddressFamily(target: URI, ipv6Enabled: Boolean) {
+        if (!ipv6Enabled && ':' in target.host.removeSurrounding("[", "]")) {
+            throw IOException("IPv6 отключён")
+        }
+    }
+
+    private fun requireSamePublicHost(currentHost: String, nextHost: String) {
+        if (!currentHost.equals(nextHost, ignoreCase = true)) {
+            throw IOException("Перенаправление публичного источника сменило адрес")
+        }
+    }
+
+    private fun emptyResponse(): Nothing = throw IOException("Пустой ответ источника")
 
     private fun checkPublicRedirect(next: URI) {
         if (!publicSourceRedirectAllowed(next)) {
@@ -186,6 +219,7 @@ internal class GfVpnSecureHttp(
 
     private companion object {
         const val MAX_REDIRECTS = 20
+        const val MAX_PUBLIC_CONNECT_MILLIS = 3_000L
         val REDIRECT_CODES = setOf(300, 301, 302, 303, 307, 308)
     }
 }
@@ -210,18 +244,13 @@ internal fun gfVpnBootstrapDns(secure: Dns): Dns = object : Dns {
 }
 
 /** The built-in public source may not redirect to an internal network or a different origin. */
-internal fun publicSourceRedirectAllowed(uri: URI): Boolean {
-    val originMatches = uri.scheme.equals("https", ignoreCase = true) &&
-        uri.host.equals("raw.githubusercontent.com", ignoreCase = true)
-    val portMatches = uri.port in setOf(-1, 443)
-    val hasNoExtras = uri.userInfo == null && uri.rawQuery == null && uri.rawFragment == null
-    val pathMatches = hasNoExtras && uri.rawPath == "/Pawdroid/Free-servers/main/sub"
-    return originMatches && portMatches && pathMatches
-}
+internal fun publicSourceRedirectAllowed(uri: URI): Boolean = GfVpnPublicSource.isPublicHttpUrl(uri.toString())
 
 internal fun publicSourceDns(delegate: Dns): Dns = object : Dns {
     override fun lookup(hostname: String): List<InetAddress> {
-        if (!hostname.equals("raw.githubusercontent.com", ignoreCase = true)) {
+        if (!hostname.equals("raw.githubusercontent.com", ignoreCase = true) &&
+            !hostname.equals("warp-gen.cyb-portal.org", ignoreCase = true)
+        ) {
             throw UnknownHostException("Unexpected public source hostname")
         }
         return delegate.lookup(hostname).filter { isPublicSourceAddress(it.hostAddress) }

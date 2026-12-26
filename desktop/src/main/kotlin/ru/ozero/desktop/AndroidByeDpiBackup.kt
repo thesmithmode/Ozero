@@ -1,12 +1,12 @@
 package ru.ozero.desktop
 
+import org.json.JSONException
 import org.json.JSONObject
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopArguments
 import ru.ozero.desktop.settings.DesktopByeDpiHostsMode
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopSavedByeDpiStrategies
 import ru.ozero.desktop.settings.DesktopSavedByeDpiStrategy
-import ru.ozero.enginebyedpi.ByeDpiUiArgsBuilder
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.settings.ByeDpiUiSettings
 import java.io.IOException
@@ -27,6 +27,9 @@ internal object AndroidByeDpiBackup {
                 skipped++
                 previous
             } catch (_: IOException) {
+                skipped++
+                previous
+            } catch (_: JSONException) {
                 skipped++
                 previous
             }
@@ -67,26 +70,40 @@ internal object AndroidByeDpiBackup {
             updated
         } catch (_: IOException) {
             null
+        } catch (_: IllegalArgumentException) {
+            null
         }
     }
 
     private fun restoreActive(source: JSONObject, previous: DesktopByeDpiSettings): DesktopByeDpiSettings {
-        val uiMode = if (source.has("bydpiUseUiMode")) {
-            requireNotNull(source.get("bydpiUseUiMode") as? Boolean)
-        } else {
-            source.has("bydpiUiSettingsJson")
+        val uiMode = when {
+            source.has("bydpiUseUiMode") -> requireNotNull(source.get("bydpiUseUiMode") as? Boolean)
+            source.has("bydpiUiSettingsJson") -> true
+            source.has("bydpiWinningArgs") -> false
+            else -> previous.useUiMode
         }
-        val raw = if (uiMode) {
-            val settings = source.optString("bydpiUiSettingsJson")
+        val uiSettings = if (source.has("bydpiUiSettingsJson")) {
+            val settings = requireNotNull(source.get("bydpiUiSettingsJson") as? String)
             val parsed = ByeDpiUiSettings.fromJson(settings)
             // Never silently turn a future/unsupported Android UI configuration into defaults.
             require(settings.isEmpty() || JSONObject(settings).similar(JSONObject(parsed.toJson())))
-            ByeDpiUiArgsBuilder.buildArgsOnly(parsed).joinToString(" ")
+            parsed
+        } else if (source.has("bydpiUseUiMode") && uiMode) {
+            ByeDpiUiSettings.DEFAULT
         } else {
-            source.optString("bydpiWinningArgs").takeIf(String::isNotBlank)
-                ?: if (source.has("bydpiUseUiMode")) EngineConfig.ByeDpi().args else previous.args
+            previous.uiSettings
         }
-        val args = requireNotNull(ByeDpiDesktopArguments.parse(raw)).joinToString(" ")
+        val args = if (source.has("bydpiWinningArgs")) {
+            val raw = requireNotNull(source.get("bydpiWinningArgs") as? String).takeIf(String::isNotBlank)
+                ?: if (source.has("bydpiUseUiMode")) EngineConfig.ByeDpi().args else previous.args
+            requireNotNull(
+                if (uiMode) ByeDpiDesktopArguments.parseSavedCommand(raw) else ByeDpiDesktopArguments.parse(raw),
+            ).joinToString(" ")
+        } else if (source.has("bydpiUseUiMode") && !uiMode) {
+            EngineConfig.ByeDpi().args
+        } else {
+            previous.args
+        }
         val mode = if (source.has("hostsMode")) {
             DesktopByeDpiHostsMode.valueOf(source.getString("hostsMode"))
         } else {
@@ -97,7 +114,13 @@ internal object AndroidByeDpiBackup {
         } else {
             previous.hosts
         }
-        return previous.copy(args = args, hostsMode = mode, hosts = DesktopByeDpiSettings.validateHosts(hosts))
+        return previous.copy(
+            args = args,
+            useUiMode = uiMode,
+            uiSettings = uiSettings,
+            hostsMode = mode,
+            hosts = DesktopByeDpiSettings.validateHosts(hosts),
+        )
             .also { it.persistedJson() }
     }
 

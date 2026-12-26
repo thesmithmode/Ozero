@@ -652,7 +652,7 @@ def validate_tgwss_underlay_state(value, lease_id):
     if isinstance(value, dict) and "linkIndex" in value:
         index = value["linkIndex"]
         if type(index) is not int or not 0 < index <= 2147483647:
-            raise HelperError("The TGWSS underlay route lease is invalid")
+            raise HelperError("The WARP relay route lease is invalid")
         state = validate_tgwss_underlay_state({key: item for key, item in value.items() if key != "linkIndex"}, lease_id)
         state["linkIndex"] = index
         return state
@@ -660,11 +660,11 @@ def validate_tgwss_underlay_state(value, lease_id):
         "version", "uuid", "uid", "mode", "phase", "interfaceName", "parentUuid", "pid", "startTicks", "applied",
     }
     if not isinstance(value, dict) or set(value) not in (fields, fields | {"fullFallback", "ipv6Enabled"}):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     full_fallback = value.get("fullFallback", False)
     ipv6_enabled = value.get("ipv6Enabled", False)
     if "fullFallback" in value and (full_fallback is not True or type(ipv6_enabled) is not bool):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     if (
         type(value["version"]) is not int
         or value["version"] != STATE_VERSION
@@ -674,17 +674,17 @@ def validate_tgwss_underlay_state(value, lease_id):
         or value["mode"] != "tgwss-warp-egress"
         or value["phase"] not in {"starting", "active", "stopping"}
     ):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     interface_name = validate_interface_name(value["interfaceName"])
     parent_uuid = validate_uuid(value["parentUuid"])
     pid = value["pid"]
     start_ticks = value["startTicks"]
     if pid is not None and (type(pid) is not int or pid <= 1):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     if start_ticks is not None and (type(start_ticks) is not int or start_ticks < 0):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     if (pid is None) != (start_ticks is None):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     expected = planned_tgwss_route_operations(interface_name, full_fallback, ipv6_enabled)
     legacy = [
         operation for operation in expected
@@ -692,12 +692,12 @@ def validate_tgwss_underlay_state(value, lease_id):
     ]
     applied = value["applied"]
     if not isinstance(applied, list):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     plans = (expected,) if full_fallback else (expected, legacy)
     if not any(len(applied) <= len(plan) and applied == plan[: len(applied)] for plan in plans):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     if value["phase"] == "active" and (pid is None or applied not in plans):
-        raise HelperError("The TGWSS underlay route lease is invalid")
+        raise HelperError("The WARP relay route lease is invalid")
     return {
         "version": STATE_VERSION,
         "uuid": lease_id,

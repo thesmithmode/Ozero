@@ -1,0 +1,149 @@
+import contextlib
+import io
+import json
+import os
+import runpy
+import socket
+import struct
+import tempfile
+from pathlib import Path
+import unittest
+from unittest import mock
+
+
+smoke = runpy.run_path(str(Path(__file__).with_name("smoke_linux_deb_urnetwork_fixture_https.py")))
+
+
+def ipv4(source="10.88.0.2", destination="203.0.113.20"):
+    packet = bytearray(20)
+    packet[0] = 0x45
+    packet[2:4] = len(packet).to_bytes(2, "big")
+    packet[12:16] = socket.inet_aton(source)
+    packet[16:20] = socket.inet_aton(destination)
+    return bytes(packet)
+
+
+def ipv6_control(kind, source="fe80::1", destination="ff02::2", hop=255, options=b"", body=b"\0" * 4):
+    icmp = bytes([kind, 0, 0, 0]) + body
+    protocol = 0 if options else 58
+    payload = options + icmp
+    return struct.pack("!IHBB16s16s", 6 << 28, len(payload), protocol, hop,
+                       socket.inet_pton(socket.AF_INET6, source),
+                       socket.inet_pton(socket.AF_INET6, destination)) + payload
+
+
+class UrnetworkFixtureHttpsTest(unittest.TestCase):
+    def test_underlay_mtu_carries_a_full_tun_packet_without_fragmentation(self):
+        self.assertGreaterEqual(smoke["UNDERLAY_MTU"], smoke["TUN_MTU"] + 20 + 8)
+        calls = []
+
+        def run_ip(namespace, *arguments):
+            calls.append((namespace, arguments))
+            if arguments[:3] == ("-j", "link", "show"):
+                return json.dumps([{"ifname": arguments[-1], "mtu": smoke["UNDERLAY_MTU"]}])
+            return ""
+
+        with mock.patch.object(smoke["lab"].deb, "run_ip", side_effect=run_ip):
+            smoke["prepare_underlay_mtu"]("client", "peer")
+        self.assertEqual(
+            [
+                ("client", ("link", "set", "dev", "lab0", "mtu", "1600")),
+                ("client", ("-j", "link", "show", "dev", "lab0")),
+                ("peer", ("link", "set", "dev", "lab1", "mtu", "1600")),
+                ("peer", ("-j", "link", "show", "dev", "lab1")),
+            ], calls,
+        )
+        validate = smoke["require_link_mtu"]
+        validate('[{"ifname":"lab0","mtu":1600}]', "lab0", 1528, exact=1600)
+        for document in (
+            '[{"ifname":"lab0","mtu":1527}]',
+            '[{"ifname":"lab0","mtu":true}]',
+            '[{"ifname":"lab1","mtu":1600}]',
+            '[]',
+        ):
+            with self.subTest(document=document), self.assertRaises(RuntimeError):
+                validate(document, "lab0", 1528, exact=1600)
+
+    def test_safe_client_progress_requires_in_order_known_stages(self):
+        stage = smoke["safe_client_stage"]
+        self.assertEqual("not_started", stage(""))
+        self.assertEqual("connect", stage("connect\n"))
+        self.assertEqual("tls", stage("connect\ntls\n"))
+        self.assertEqual("http", stage("connect\ntls\nhttp\n"))
+        for data in ("http\n", "connect\nconnect\n", "connect\nprivate.example\n", "x" * 1025):
+            self.assertEqual("invalid", stage(data))
+
+    def test_peer_diagnostics_use_unlinked_fd_and_only_safe_categories(self):
+        event = smoke["write_peer_event"]
+        events = smoke["safe_peer_events"]
+        output = io.StringIO()
+        with tempfile.TemporaryFile(mode="w+b") as stream:
+            event(stream.fileno(), "channel_address")
+            event(stream.fileno(), "OZERO_URNETWORK_FIXTURE_PUMP_ERROR=unexpected_ipv4")
+            event(stream.fileno(), "secret.example")
+            cursor = os.lseek(stream.fileno(), 0, os.SEEK_CUR)
+            with contextlib.redirect_stdout(output):
+                smoke["report_peer_events"](stream, "OZERO_URNETWORK_FIXTURE_PUMP_ERROR=unexpected_ipv4\n")
+            self.assertEqual(cursor, os.lseek(stream.fileno(), 0, os.SEEK_CUR))
+        lines = output.getvalue().splitlines()
+        self.assertEqual([
+            "OZERO_URNETWORK_FIXTURE_PEER_STAGE=channel_address",
+            "OZERO_URNETWORK_FIXTURE_PUMP_ERROR=unexpected_ipv4",
+        ], lines)
+        self.assertEqual([], events("x" * 4097))
+        event(-1, "channel_handoff")  # diagnostic I/O failure must not fail the transport
+
+    def test_helper_location_is_strictly_allowlisted(self):
+        safe = smoke["safe_helper_location"]
+        self.assertTrue(safe("validate_singbox_parent_lease:123"))
+        self.assertTrue(safe("unavailable"))
+        for value in ("secret:123", "run_ip:0", "run_ip:100001", "run_ip:1:extra", "run_ip:１"):
+            self.assertFalse(safe(value))
+
+    def test_fixture_accepts_only_complete_packets_for_the_expected_direction(self):
+        matches = smoke["packet_matches"]
+        packet = ipv4()
+        self.assertTrue(matches(packet, "10.88.0.2", "203.0.113.20"))
+        self.assertFalse(matches(packet, "203.0.113.20", "10.88.0.2"))
+        self.assertFalse(matches(ipv4(source="192.0.2.1"), "10.88.0.2", "203.0.113.20"))
+        self.assertFalse(matches(packet[:-1], "10.88.0.2", "203.0.113.20"))
+        self.assertFalse(matches(b"\x60" + packet[1:], "10.88.0.2", "203.0.113.20"))
+        self.assertFalse(matches(b"\x44" + packet[1:], "10.88.0.2", "203.0.113.20"))
+
+    def test_only_local_icmpv6_maintenance_is_discarded(self):
+        allowed = smoke["local_ipv6_control"]
+        self.assertTrue(allowed(ipv6_control(133)))
+        mld = b"\x3a\x00\x05\x02\x00\x00\x01\x00"
+        self.assertTrue(allowed(ipv6_control(143, destination="ff02::16", hop=1, options=mld)))
+        target = socket.inet_pton(socket.AF_INET6, "fd88::2")
+        self.assertTrue(allowed(ipv6_control(135, source="::", destination="ff02::1:ff00:2",
+                                             body=b"\0" * 4 + target)))
+        for packet in (
+            ipv6_control(133, source="2001:db8::1"),
+            ipv6_control(133, destination="2001:db8::2"),
+            ipv6_control(133, hop=1),
+            ipv6_control(128),
+            ipv6_control(143, destination="ff02::16", hop=1, options=b"\x3a\x00\x7f\x00\0\0\0\0"),
+            ipv6_control(135, source="::", destination="ff02::1:ff00:3", body=b"\0" * 4 + target),
+            ipv6_control(133)[:-1],
+            ipv4(),
+        ):
+            self.assertFalse(allowed(packet))
+
+    def test_only_allowlisted_pump_categories_can_be_reported(self):
+        safe = smoke["safe_peer_error"]
+        self.assertTrue(safe("OZERO_URNETWORK_FIXTURE_PUMP_ERROR=unexpected_ipv6"))
+        self.assertTrue(safe("OZERO_URNETWORK_FIXTURE_PUMP_ERROR=no_packet_timeout"))
+        self.assertTrue(safe("OZERO_URNETWORK_FIXTURE_PUMP_ERROR=peer_ended"))
+        self.assertFalse(safe("OZERO_URNETWORK_FIXTURE_PUMP_ERROR=private.example"))
+        self.assertFalse(safe("OZERO_URNETWORK_FIXTURE_PUMP_ERROR=sender:192.0.2.1"))
+        self.assertFalse(safe("OZERO_URNETWORK_FIXTURE_PUMP_ERROR=io_error\nsecret"))
+
+    def test_physical_https_is_dropped_independently_of_fixture_peer(self):
+        rules = smoke["rules"]()
+        self.assertIn('oifname "lab0"', rules)
+        self.assertIn("ip daddr 203.0.113.20 tcp dport 443 counter name direct drop", rules)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -15,9 +15,96 @@ loader.exec_module(helper)
 
 UUID = "12345678-1234-1234-1234-123456789abc"
 CONNECTION = {"uuid": UUID, "type": "vpn", "device": "tun0"}
+IPV4_QUARTERS = [{"dev": "tun1", "table": 2022, "dst": dst}
+                 for dst in ("0.0.0.0/2", "64.0.0.0/2", "128.0.0.0/2", "192.0.0.0/2")]
 
 
 class LiveVpnRestoreTest(unittest.TestCase):
+    def ipv4_snapshot(self, routes, first_table=2022, second_table=2022):
+        answers = {
+            ("-d", "link", "show"): [
+                {"ifname": name, "flags": ["UP"], "linkinfo": {"info_kind": "tun"}}
+                for name in ("tun1", "tailscale0")
+            ],
+            ("-N", "-4", "route", "show", "table", "all"): routes,
+            ("-N", "-6", "route", "show", "table", "all"): [],
+            ("-N", "-4", "route", "get", "1.1.1.1", "uid", "1000"): [{"dev": "tun1", "table": first_table}],
+            ("-N", "-4", "route", "get", "149.112.112.112", "uid", "1000"): [{"dev": "tun1", "table": second_table}],
+            ("-N", "-4", "rule", "show"): [],
+        }
+        return mock.patch.object(helper, "query_ip_json", side_effect=lambda args: answers[tuple(args)])
+
+    def test_quarters_must_cover_one_table_device_and_family(self):
+        with self.ipv4_snapshot(IPV4_QUARTERS):
+            self.assertEqual({"tun1"}, helper.selected_full_tunnel_devices(1000))
+        with self.ipv4_snapshot(IPV4_QUARTERS, second_table=52):
+            with self.assertRaises(helper.AmbiguousTunnelObservationError):
+                helper.selected_full_tunnel_devices(1000)
+        for extra in ([], [dict(IPV4_QUARTERS[-1], table=52)], [dict(IPV4_QUARTERS[-1], dev="tailscale0")],
+                      [dict(IPV4_QUARTERS[-1], dst="::/0")], [IPV4_QUARTERS[0]]):
+            with self.subTest(extra=extra), self.ipv4_snapshot(IPV4_QUARTERS[:-1] + extra):
+                self.assertEqual(set(), helper.selected_full_tunnel_devices(1000))
+
+    def test_equivalent_route_table_ids_match_both_probes(self):
+        for tables in (("main", 254, "254", "0xfe"), (2022, "2022", "0x7e6", 2022)):
+            routes = [dict(route, table=table) for route, table in zip(IPV4_QUARTERS, tables)]
+            with self.subTest(tables=tables), self.ipv4_snapshot(routes, tables[0], tables[-1]):
+                self.assertEqual({"tun1"}, helper.selected_full_tunnel_devices(1000))
+        with self.ipv4_snapshot(IPV4_QUARTERS, second_table=None):
+            with self.assertRaisesRegex(helper.HelperError, "route table could not be inspected"):
+                helper.selected_full_tunnel_devices(1000)
+        # An unresolved alias after -N cannot establish numeric ownership.
+        with self.ipv4_snapshot([dict(row, table="work") for row in IPV4_QUARTERS], "work", "work"):
+            with self.assertRaisesRegex(helper.HelperError, "route table could not be inspected"):
+                helper.selected_full_tunnel_devices(1000)
+
+    def test_overlapping_prefixes_and_invalid_destinations_cannot_fill_a_gap(self):
+        for family, prefixes, missing in (
+            (4, {"0.0.0.0/2", "32.0.0.0/3", "64.0.0.0/2", "128.0.0.0/1"}, "64.0.0.0/2"),
+            (6, {"::/2", "4000::/2", "8000::/2", "c000::/2"}, "8000::/2"),
+        ):
+            with self.subTest(family=family):
+                self.assertTrue(helper.tunnel_prefixes_cover_default(prefixes, family))
+                wrong_family = "::/0" if family == 4 else "0.0.0.0/0"
+                incomplete = (prefixes - {missing}) | {wrong_family, "localhost/0", "256.0.0.0/0", "ffff::/129"}
+                self.assertFalse(helper.tunnel_prefixes_cover_default(incomplete, family))
+
+    def test_rollback_never_restarts_awg_over_new_ipv4_quarters(self):
+        connection = {"unit": "awg-quick@awg0.service", "device": "awg0"}
+        for phase in ("active", "starting", "failed"):
+            state = {"uuid": "lease", "uid": 1000, "phase": phase, "applied": [],
+                     "handoffConnections": [connection.copy()]}
+            with (
+                self.subTest(phase=phase),
+                self.ipv4_snapshot(IPV4_QUARTERS) as query,
+                mock.patch.object(helper, "vpn_unit_properties", return_value={"ActiveState": "inactive"}) as properties,
+                mock.patch.object(helper, "amneziawg_interfaces", return_value=set()),
+                mock.patch.object(helper, "awgquick_unit_for_device", return_value=connection),
+                mock.patch.object(helper.os.path, "exists", side_effect=[False, True]),
+                mock.patch.object(helper, "run_systemctl") as systemctl,
+                mock.patch.object(helper, "write_state"),
+                mock.patch.object(helper, "remove_state") as remove,
+            ):
+                if phase == "active":
+                    helper.rollback_routes(state)
+                    self.assertEqual([], state["handoffConnections"])
+                    remove.assert_called_once_with("lease")
+                else:
+                    with self.assertRaisesRegex(helper.HelperError, "blocked by an active tunnel"):
+                        helper.rollback_routes(state)
+                    self.assertEqual([connection], state["handoffConnections"])
+                    remove.assert_not_called()
+                for address in ("1.1.1.1", "149.112.112.112"):
+                    query.assert_any_call(["-N", "-4", "route", "get", address, "uid", "1000"])
+                properties.assert_not_called()
+                systemctl.assert_not_called()
+                if phase != "active":
+                    with self.ipv4_snapshot(IPV4_QUARTERS[:-1]):
+                        helper.rollback_routes(state)
+                    systemctl.assert_called_once_with(["start", "--", connection["unit"]])
+                    self.assertEqual([], state["handoffConnections"])
+                    remove.assert_called_once_with("lease")
+
     def test_selected_full_tunnel_requires_both_route_probes(self):
         links = [{"ifname": "wg7", "flags": ["UP"], "linkinfo": {"info_kind": "wireguard"}}]
         routes = [{"dev": "wg7", "table": 2022, "dst": "0.0.0.0/1"},
@@ -27,6 +114,8 @@ class LiveVpnRestoreTest(unittest.TestCase):
             def query(arguments):
                 if arguments == ["-d", "link", "show"]:
                     return links
+                self.assertEqual("-N", arguments[0])
+                arguments = arguments[1:]
                 if arguments[1:3] == ["route", "show"]:
                     return routes if arguments[0] == "-4" else []
                 if arguments[1:3] == ["rule", "show"]:
@@ -228,6 +317,8 @@ class LiveVpnRestoreTest(unittest.TestCase):
         def query(arguments):
             if arguments == ["-d", "link", "show"]:
                 return links
+            self.assertEqual("-N", arguments[0])
+            arguments = arguments[1:]
             if arguments[1:3] == ["route", "show"]:
                 return [{"dev": "wg7" if arguments[0] == "-4" else "tun8", "dst": "default"}]
             if arguments[1:3] == ["rule", "show"]:

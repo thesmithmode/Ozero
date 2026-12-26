@@ -108,6 +108,58 @@ internal class MainByeDpiStrategyActionsTest : MainDesktopActionFixture() {
     }
 
     @Test
+    fun `cancelled scan releases reservation and a later scan can finish and save`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        val entered = CountDownLatch(1)
+        val starts = AtomicInteger()
+        val closed = AtomicInteger()
+        val engine = object : DesktopProxyEngine {
+            override val id = "byedpi"
+            override fun start(configJson: String): ProxyEngineSession {
+                starts.incrementAndGet()
+                return ProxyEngineSession("127.0.0.1", 24000) {}
+            }
+        }
+        val scanner = DesktopByeDpiStrategyScan(
+            openRuntime = { DesktopByeDpiScanRuntime(engine, AutoCloseable { closed.incrementAndGet() }) },
+            resolve = { InetAddress.getByAddress(byteArrayOf(192.toByte(), 0, 2, 5)) as Inet4Address },
+            idleNetwork = { true },
+            cancelPendingNativeStart = {},
+            probe = { host, _, _, _, _, _ ->
+                if (closed.get() == 0) {
+                    entered.countDown()
+                    CountDownLatch(1).await()
+                }
+                DesktopByeDpiSiteResult(host, 5, 204)
+            },
+        )
+        try {
+            with(desktop) {
+                SwingUtilities.invokeAndWait {
+                    ui = DesktopAppUiOverrides(byeDpiStrategyScan = scanner)
+                    startByeDpiStrategyProbe("telegram_lite")
+                }
+                assertTrue(entered.await(10, TimeUnit.SECONDS))
+                SwingUtilities.invokeAndWait { stopByeDpiStrategyProbe() }
+                awaitUi { !byeDpiStrategyBlocksConnection && byeDpiStrategyReservation == null }
+                assertEquals(1, closed.get())
+                assertNull(byeDpiStrategyHistoryStore.load())
+                SwingUtilities.invokeAndWait { startByeDpiStrategyProbe("telegram_lite") }
+                awaitUi { !byeDpiStrategyBlocksConnection && byeDpiStrategyReservation == null }
+                val saved = checkNotNull(byeDpiStrategyHistoryStore.load())
+                assertEquals("telegram_lite", saved.groupId)
+                assertEquals(DesktopByeDpiStrategyCatalog.candidates().size, saved.results.size)
+                assertTrue(saved.results.any { it.successfulSites > 0 })
+                assertTrue(starts.get() > 1)
+                assertEquals(2, closed.get())
+            }
+        } finally {
+            scanner.cancel()
+            scanner.stopAndClose()
+        }
+    }
+
+    @Test
     fun `complete scan is saved only after cleanup and restores results without changing engine settings`() {
         assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
         val closed = AtomicInteger()
@@ -175,6 +227,7 @@ internal class MainByeDpiStrategyActionsTest : MainDesktopActionFixture() {
             args = "-s1",
             hostsMode = DesktopByeDpiHostsMode.WHITELIST,
             hosts = listOf("allowed.example"),
+            useUiMode = true,
         )
         val good = DesktopByeDpiStrategyResult(
             DesktopByeDpiStrategyCandidate("-d1", "-d1"),
@@ -193,7 +246,7 @@ internal class MainByeDpiStrategyActionsTest : MainDesktopActionFixture() {
                 applyByeDpiStrategyResult(good.copy(candidate = DesktopByeDpiStrategyCandidate("-s2", "-s2")))
                 assertEquals(current, byeDpiSettingsStore.load())
                 applyByeDpiStrategyResult(good)
-                val expected = current.copy(args = "-d1")
+                val expected = current.copy(args = "-d1", useUiMode = false)
                 assertEquals(expected, byeDpiSettings)
                 assertEquals(expected, byeDpiSettingsStore.load())
             }
@@ -204,6 +257,7 @@ internal class MainByeDpiStrategyActionsTest : MainDesktopActionFixture() {
     fun `saved strategy actions are explicit, preserve active configuration and refuse a pending probe`() {
         val initial = DesktopByeDpiSettings(
             args = "-s1", hostsMode = DesktopByeDpiHostsMode.WHITELIST, hosts = listOf("allowed.example"),
+            useUiMode = true,
         )
         with(desktop) {
             SwingUtilities.invokeAndWait {
@@ -223,6 +277,8 @@ internal class MainByeDpiStrategyActionsTest : MainDesktopActionFixture() {
                 assertTrue(applyByeDpiSavedStrategy(saved.id))
                 val applied = byeDpiSettingsStore.load()
                 assertEquals("-s3", applied.args)
+                assertFalse(applied.useUiMode)
+                assertEquals("-s3", applied.effectiveArgs())
                 assertEquals(initial.hosts, applied.hosts)
                 assertEquals(initial.hostsMode, applied.hostsMode)
                 assertTrue(applied.savedStrategies.single().pinned)

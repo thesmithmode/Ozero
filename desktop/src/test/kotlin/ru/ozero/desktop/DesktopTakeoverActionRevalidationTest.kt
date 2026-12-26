@@ -13,8 +13,11 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.masque.MasqueProfile
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.DesktopRouteConflictPrompt
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
+import ru.ozero.desktop.vpn.core.DesktopVpnHandoverManager
 import ru.ozero.desktop.vpn.core.KaringHandover
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
@@ -88,18 +91,6 @@ internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture(
         }
     }
 
-    @Test
-    fun `manual consent applies only to first attempted engine`() {
-        val manual = DesktopHandoverConsent(true)
-        assertTrue(manual.consume())
-        assertFalse(manual.consume())
-        assertFalse(manual.consume())
-
-        val automatic = DesktopHandoverConsent(false)
-        assertFalse(automatic.consume())
-        assertFalse(automatic.consume())
-    }
-
     private fun DesktopAppState.configureMasqueForTakeover() {
         val profile = MasqueProfile.parse(
             """{"private_key":"synthetic-private-key","endpoint_pub_key":"synthetic-public-key",""" +
@@ -135,13 +126,20 @@ internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture(
                 windowsOwnerVerified = { true },
             )
             assertNull(karingStartupSetupFailure("MASQUE"))
+            val prompt = DesktopRouteConflictPrompt(
+                engineId = "MASQUE",
+                interfaceName = "Karing",
+                ownerName = "karing",
+                handoverManager = DesktopVpnHandoverManager.KARING,
+                observedRoute = DesktopVpnRouteOwner("Karing", "Karing", 7),
+            )
 
-            connectDesktopEngine()
-            awaitUi { !autoConnectPending && profileError != null }
+            val result = retryDesktopHandover(prompt).get(5, TimeUnit.SECONDS)
 
             assertEquals(1, reads.get())
             assertEquals(0, commands.get())
-            assertTrue(checkNotNull(profileError).contains(checkNotNull(karingStartupSetupFailure("MASQUE"))))
+            val failure = result as DesktopEngineStartOutcome.Failed
+            assertTrue(failure.message.contains("MASQUE-профиль"))
             assertNull(policyRuntime.currentPolicySession)
             assertFalse(handoverRetryInProgress)
         }
@@ -206,14 +204,22 @@ internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture(
                 windows = { true },
                 windowsOwnerVerified = { true },
             )
+            val prompt = DesktopRouteConflictPrompt(
+                engineId = "MASQUE",
+                interfaceName = "Karing",
+                ownerName = "karing",
+                handoverManager = DesktopVpnHandoverManager.KARING,
+                observedRoute = DesktopVpnRouteOwner("Karing", "Karing", 7),
+            )
             try {
-                connectDesktopEngine()
+                val retry = retryDesktopHandover(prompt)
                 assertTrue(inspecting.await(5, TimeUnit.SECONDS))
-                assertTrue(autoConnectCoordinator.cancel())
+                assertTrue(cancelEngineStart("MASQUE"))
+                release.countDown()
+                assertEquals(DesktopEngineStartOutcome.Cancelled, retry.get(5, TimeUnit.SECONDS))
             } finally {
                 release.countDown()
             }
-            awaitUi { !autoConnectPending }
             assertNull(profileError)
             assertEquals(0, commands.get())
             assertNull(policyRuntime.currentPolicySession)

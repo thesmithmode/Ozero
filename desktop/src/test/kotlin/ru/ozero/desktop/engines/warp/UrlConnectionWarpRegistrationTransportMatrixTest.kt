@@ -74,6 +74,56 @@ class UrlConnectionWarpRegistrationTransportMatrixTest {
     }
 
     @Test
+    fun `public generator HTTP 503 carries bounded retry metadata`() = runTest {
+        val connection = FakeConnection(
+            URL("https://warp-gen.cyb-portal.org/api/warp"),
+            status = 503,
+            retryAfter = "7",
+            errorResponse = "{\"retry\":true}".toByteArray(),
+        )
+
+        val reply = UrlConnectionWarpRegistrationTransport { connection }
+            .postJsonReply(connection.url.toString(), "{}", "agent").getOrThrow()
+
+        assertEquals(503, reply.status)
+        assertEquals(7L, reply.retryAfterSeconds)
+        assertEquals("{\"retry\":true}", reply.body)
+        assertEquals(1, connection.disconnectCount)
+    }
+
+    @Test
+    fun `generator read timeout is extended while connect timeout stays bounded`() = runTest {
+        val connection = FakeConnection(
+            URL("https://warp-gen.cyb-portal.org/api/warp"),
+            response = "ok".toByteArray(),
+        )
+        UrlConnectionWarpRegistrationTransport { connection }
+            .postJsonReply(connection.url.toString(), "{}", "agent", 75_000).getOrThrow()
+        assertEquals(12_000, connection.connectTimeout)
+        assertEquals(75_000, connection.readTimeout)
+    }
+
+    @Test
+    fun `public generator redirects cannot move acknowledgement query off origin`() = runTest {
+        val first = FakeConnection(
+            URL("https://warp-gen.cyb-portal.org/api/warp?ack=1&deliveryId=opaque"),
+            status = 302,
+            location = "https://other.example/collect",
+        )
+        var openedSecondConnection = false
+
+        val result = UrlConnectionWarpRegistrationTransport {
+            if (openedSecondConnection) error("unexpected second connection")
+            openedSecondConnection = true
+            first
+        }.getReply(first.url.toString(), "agent")
+
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("unexpected origin"))
+        assertEquals(1, first.disconnectCount)
+    }
+
+    @Test
     fun `returns failures and disconnects for response status and IO errors`() = runTest {
         val cases = listOf(
             Case("interim status", FakeConnection(URL(BASE), status = 100), "HTTP 100"),
@@ -127,6 +177,30 @@ class UrlConnectionWarpRegistrationTransportMatrixTest {
         assertEquals(1, first.disconnectCount)
         assertEquals(1, second.disconnectCount)
         assertEquals(1, final.disconnectCount)
+    }
+
+    @Test
+    fun `ordinary POST rejects the generator before opening a direct or redirected connection`() = runTest {
+        for (target in listOf(
+            DesktopWarpAutoConfig.CYBERPORTAL_API_URL,
+            "https://WARP-GEN.Cyb-Portal.ORG.:443/other?x=1",
+            "https://warp-gen.cyb-portal.org:8443/api/generate",
+        )) {
+            val first = FakeConnection(URL(BASE), status = 302, location = "/next")
+            val second = FakeConnection(URL("https://mirror.example/next"), status = 307, location = target)
+            val opened = mutableListOf<String>()
+            val transport = UrlConnectionWarpRegistrationTransport {
+                opened += it.toString()
+                if (opened.size == 1) first else second
+            }
+            assertTrue(transport.postJson(target, "{}", "agent").isFailure)
+            assertTrue(opened.isEmpty())
+            val result = transport.postJson(BASE, "{}", "agent")
+            assertTrue(result.isFailure)
+            assertEquals(listOf(BASE, second.url.toString()), opened)
+            assertEquals(1, first.disconnectCount)
+            assertEquals(1, second.disconnectCount)
+        }
     }
 
     @Test
@@ -256,6 +330,8 @@ class UrlConnectionWarpRegistrationTransportMatrixTest {
         private val status: Int = 200,
         private val location: String? = null,
         private val response: ByteArray = ByteArray(0),
+        private val errorResponse: ByteArray = ByteArray(0),
+        private val retryAfter: String? = null,
         private val contentLength: Long? = null,
         private val responseCodeFailure: IOException? = null,
         private val outputFailure: IOException? = null,
@@ -298,9 +374,12 @@ class UrlConnectionWarpRegistrationTransportMatrixTest {
 
         override fun getHeaderField(name: String?): String? = when (name) {
             "Location" -> location
+            "Retry-After" -> retryAfter
             "Content-Length" -> contentLength?.toString()
             else -> null
         }
+
+        override fun getErrorStream(): InputStream = ByteArrayInputStream(errorResponse)
 
         override fun disconnect() {
             disconnectCount++

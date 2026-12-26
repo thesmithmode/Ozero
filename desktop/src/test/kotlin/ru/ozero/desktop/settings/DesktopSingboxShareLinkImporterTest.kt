@@ -1,12 +1,42 @@
 package ru.ozero.desktop.settings
 
+import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.singbox.runtimeJson
 
 class DesktopSingboxShareLinkImporterTest {
+    @Test
+    fun androidRealityFieldsSurviveShareImportAndIpv4OnlyRuntimeConversion() {
+        val publicKey = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"
+        val link = "vless://00000000-0000-4000-8000-000000000000@192.0.2.7:443?type=tcp&security=reality" +
+            "&sni=edge.example&fp=firefox&pbk=$publicKey&sid=00ab12&flow=xtls-rprx-vision#Example"
+        val profile = DesktopSingboxShareLinkImporter.parse(link).profiles.single().profile
+        val jsonProfile = DesktopSingboxShareLinkImporter.parse(profile.sourceJson).profiles.single().profile
+        for (json in listOf(profile.runtimeJson(false), profile.runtimeJson(true), jsonProfile.runtimeJson(false))) {
+            val outbounds = JSONObject(json).getJSONArray("outbounds")
+            val outbound = (0 until outbounds.length()).map { outbounds.getJSONObject(it) }
+                .single { it.optString("tag") == "proxy" }
+            assertEquals("192.0.2.7", outbound.getString("server"))
+            assertEquals("xtls-rprx-vision", outbound.getString("flow"))
+            val tls = outbound.getJSONObject("tls")
+            assertEquals("edge.example", tls.getString("server_name"))
+            assertFalse(tls.optBoolean("insecure"))
+            assertTrue(tls.getJSONObject("utls").getBoolean("enabled"))
+            assertEquals("firefox", tls.getJSONObject("utls").getString("fingerprint"))
+            val reality = tls.getJSONObject("reality")
+            assertTrue(reality.getBoolean("enabled"))
+            assertEquals(publicKey, reality.getString("public_key"))
+            assertEquals("00ab12", reality.getString("short_id"))
+        }
+        assertThrows(DesktopSingboxShareImportException::class.java) {
+            DesktopSingboxShareLinkImporter.parse(link.replace("sid=00ab12", "sid=bad"))
+        }
+    }
+
     @Test
     fun `imports one supported VLESS link into a validated desktop SOCKS profile`() {
         val imported = DesktopSingboxShareLinkImporter.parse(vlessLink("edge.example", "Primary")).profiles

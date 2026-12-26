@@ -4,7 +4,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.parallel.ResourceLock
 import org.junit.jupiter.api.parallel.Resources
@@ -96,7 +95,7 @@ class SingboxPolicyTunConfigNestedAdmissionTest {
 
     @Test
     @ResourceLock(Resources.SYSTEM_PROPERTIES)
-    fun `Windows rejects a routed Telegram target without a WARP bridge`() {
+    fun `Windows and Linux reject a retired policy target before generating a route`() {
         val previous = System.getProperty("os.name")
         val telegram = object : DesktopPolicyTunOutboundTarget {
             override val engineId = "tgwss"
@@ -113,15 +112,13 @@ class SingboxPolicyTunConfigNestedAdmissionTest {
                 .put("server_port", port)
         }
         try {
-            System.setProperty("os.name", "Linux")
-            val source = SingboxPolicyTunConfig.build(RoutingConfig(privateDirect = false), telegram)
-            val parsed = SingboxPolicyTunConfig.parse(source, telegram)
-            assertTrue(parsed.warpTelegramRoutes.isEmpty())
-            System.setProperty("os.name", "Windows 11")
-            val failure = assertThrows(IllegalArgumentException::class.java) {
-                SingboxPolicyTunConfig.parse(source, telegram)
+            for (platform in listOf("Linux", "Windows 11")) {
+                System.setProperty("os.name", platform)
+                val failure = assertThrows(IllegalArgumentException::class.java) {
+                    SingboxPolicyTunConfig.build(RoutingConfig(privateDirect = false), telegram)
+                }
+                assertEquals("A retired engine cannot be used as a policy target.", failure.message)
             }
-            assertEquals("Windows TGWSS routing requires a live WARP bridge target.", failure.message)
         } finally {
             if (previous == null) System.clearProperty("os.name") else System.setProperty("os.name", previous)
         }

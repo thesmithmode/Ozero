@@ -162,6 +162,10 @@ class LinuxHelperSessionBrokerResponseEnvelopeTest {
                     client.start(UUID.randomUUID().toString(), JSONObject().put("mode", "hev"))
                 }
                 assertTrue(failure.message.orEmpty().contains(expected)) { "$code $params -> ${failure.message}" }
+                if (code == "WARP_HANDSHAKE_TIMEOUT") {
+                    assertTrue(failure.message.orEmpty().contains("Причина не установлена"))
+                    assertFalse(failure.message.orEmpty().contains("Cloudflare"))
+                }
             } finally {
                 client.close()
             }

@@ -274,7 +274,7 @@ class EngineOptionInteractionsComposeTest {
     fun operaAutomaticEngineParticipationIsIndependentOfServerPolicy() {
         val model = mockk<OperaEngineSettingsViewModel>(relaxed = true)
         val settings = MutableStateFlow(
-            SettingsModel.DEFAULT.copy(operaRegion = "EU", engineAutoPriority = listOf(EngineId.TGWSS)),
+            SettingsModel.DEFAULT.copy(operaRegion = "EU", engineAutoPriority = listOf(EngineId.WARP)),
         )
         every { model.settings } returns settings
         every { model.servers } returns MutableStateFlow(OperaEngineSettingsViewModel.ServerListState(region = "EU"))
@@ -283,7 +283,7 @@ class EngineOptionInteractionsComposeTest {
         toggle.assertIsOff().performClick()
         verify(exactly = 1) { model.setAutoEnabled(true) }
         rule.runOnIdle {
-            settings.value = settings.value.copy(engineAutoPriority = listOf(EngineId.TGWSS, EngineId.OPERA))
+            settings.value = settings.value.copy(engineAutoPriority = listOf(EngineId.WARP, EngineId.OPERA))
         }
         toggle.assertIsOn().performClick()
         verify(exactly = 1) { model.setAutoEnabled(false) }

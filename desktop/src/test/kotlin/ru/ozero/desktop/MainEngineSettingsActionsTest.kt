@@ -2,8 +2,10 @@ package ru.ozero.desktop
 
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.SwingUtilities
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -399,6 +401,57 @@ internal class MainEngineSettingsActionsTest : MainDesktopActionFixture() {
             userPreferences = userPreferences.copy(engineAutoPriority = listOf("GFVPN"))
             setGfVpnAutoEnabled(false)
             assertEquals(DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY, preferencesStore.load().engineAutoPriority)
+        }
+    }
+
+    @Test
+    fun `pending gfVPN preparation prevents edits and can be cancelled without starting policy`() {
+        with(desktop) {
+            val original = GfVpnV2Settings(manualLinks = "trojan://pw@node.example:443#Manual")
+            gfVpnSettings = original
+            val owner = requireNotNull(engineSwitch.registerCancellation("GFVPN"))
+            gfVpnStartOwner = owner
+            gfVpnStartInputs = gfVpnAttemptInputs()
+            assertFalse(gfVpnAttemptInputsChanged(owner))
+            userPreferences = userPreferences.copy(ipv6Enabled = !userPreferences.ipv6Enabled)
+            assertTrue(gfVpnAttemptInputsChanged(owner))
+            userPreferences = userPreferences.copy(ipv6Enabled = !userPreferences.ipv6Enabled)
+            val entered = CountDownLatch(1)
+            val started = AtomicBoolean(false)
+            val preparation = prepareGfVpnStart(
+                attempt = owner,
+                prepare = {
+                    entered.countDown()
+                    try {
+                        CountDownLatch(1).await()
+                        Result.success(Unit)
+                    } catch (failure: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        Result.failure(failure)
+                    }
+                },
+                start = {
+                    started.set(true)
+                    CompletableFuture.completedFuture(DesktopEngineStartOutcome.Started)
+                },
+                failure = {
+                    CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
+                },
+            )
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertEquals(State.STARTING, gfVpnConnectionState)
+            assertTrue(gfVpnOperationPending)
+            saveGfVpnSettings(original.copy(manualLinks = "changed"))
+            assertEquals(original, gfVpnSettings)
+            refreshDueGfVpn(Long.MAX_VALUE)
+            assertFalse(gfVpnAutoRefreshPending)
+            cancelGfVpnStart(owner)
+            assertEquals(DesktopEngineStartOutcome.Cancelled, preparation.get(5, TimeUnit.SECONDS))
+            assertFalse(started.get())
+            engineSwitch.releaseCancellation(owner)
+            gfVpnStartOwner = null
+            assertFalse(gfVpnOperationPending)
+            assertEquals(State.STOPPED, gfVpnConnectionState)
         }
     }
 

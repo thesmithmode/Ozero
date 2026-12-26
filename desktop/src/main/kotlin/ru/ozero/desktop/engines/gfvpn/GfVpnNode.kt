@@ -61,6 +61,8 @@ data class GfVpnNode(
     val countryCode: String? = null,
     /** Original share link, kept so caches and settings can store nodes as standard links. */
     val link: String = "",
+    /** gRPC :authority may differ from both the address and the TLS server name. */
+    val grpcAuthority: String = "",
 ) {
     init {
         require(host.isNotBlank()) { "gfVPN node host is required" }
@@ -85,8 +87,11 @@ data class GfVpnNode(
             legacyKey
         }
 
-    internal fun supportsAddressFamily(ipv6Enabled: Boolean): Boolean =
-        ipv6Enabled || protocol != GfVpnProtocol.WIREGUARD || localAddresses.any { ':' !in it }
+    internal fun supportsAddressFamily(ipv6Enabled: Boolean): Boolean {
+        if (ipv6Enabled) return true
+        if (':' in host) return false
+        return protocol != GfVpnProtocol.WIREGUARD || localAddresses.any { ':' !in it }
+    }
 
     /** Short label for UI lists. */
     val label: String get() = name.ifBlank { host + ":" + portSpec }

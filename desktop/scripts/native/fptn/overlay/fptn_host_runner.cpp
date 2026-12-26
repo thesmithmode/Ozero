@@ -108,7 +108,7 @@ class RequestSecretScrubber final {
     if (request_ == nullptr || !request_->is_object()) {
       return;
     }
-    for (const char* key : {"username", "password"}) {
+    for (const char* key : {"username", "password", "packetSecret"}) {
       auto found = request_->find(key);
       if (found != request_->end() && found->is_string()) {
         auto& value = found->get_ref<std::string&>();
@@ -246,7 +246,12 @@ int Run() {
   RequestSecretScrubber secret_scrubber(&request);
   if (!request.is_object() || !request.contains("version") ||
       !IntegerInRange(request.at("version"), 1U, 1U) ||
-      request.size() < 5U || request.size() > 9U) {
+      request.size() < 5U || request.size() >
+#ifdef _WIN32
+          11U) {
+#else
+          9U) {
+#endif
     WriteEvent({{"event", "ERROR"}, {"code", FPTN_HOST_ERROR_INVALID_ARGUMENT},
         {"message", "FPTN start request is invalid"}});
     return 1;
@@ -255,7 +260,11 @@ int Run() {
     const auto& key = field.key();
     if (key != "version" && key != "serverHost" && key != "serverPort" &&
         key != "sni" && key != "md5Fingerprint" && key != "username" &&
-        key != "password" && key != "interfaceName" && key != "mtu") {
+        key != "password" && key != "interfaceName" && key != "mtu"
+#ifdef _WIN32
+        && key != "packetPort" && key != "packetSecret"
+#endif
+        ) {
       WriteEvent({{"event", "ERROR"}, {"code", FPTN_HOST_ERROR_INVALID_ARGUMENT},
           {"message", "FPTN start request is invalid"}});
       return 1;
@@ -295,6 +304,18 @@ int Run() {
   std::uint32_t mtu = 1420U;
   std::uint16_t server_port = 0U;
   try {
+#ifdef _WIN32
+    const auto& packet_port = request.at("packetPort");
+    const auto& packet_secret = request.at("packetSecret");
+    if (!IntegerInRange(packet_port, 1U, std::numeric_limits<std::uint16_t>::max()) ||
+        !packet_secret.is_string()) {
+      throw std::runtime_error("invalid packet channel");
+    }
+    const auto& secret = packet_secret.get_ref<const std::string&>();
+    if (!fptn_host_windows_set_packet_channel(packet_port.get<std::uint16_t>(), secret.data(), secret.size())) {
+      throw std::runtime_error("invalid packet channel");
+    }
+#endif
     const auto& port = request.at("serverPort");
     if (!IntegerInRange(port, 1U, std::numeric_limits<std::uint16_t>::max())) {
       throw std::runtime_error("invalid port");

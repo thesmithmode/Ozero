@@ -1,5 +1,7 @@
+import base64
 import hashlib
 import io
+import itertools
 import json
 from pathlib import Path
 import os
@@ -9,6 +11,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -76,6 +79,19 @@ def stage_rulesets(source_desktop, desktop):
         (staged / name).write_bytes(data)
         manifest[name] = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data), "url": url}
     (staged / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    regions = {}
+    country_codes = [a + b for a, b in itertools.product("abcdefghijklmnopqrstuvwxyz", repeat=2)][:250]
+    for code in country_codes:
+        name = f"region-geoip-{code}.srs"
+        data = b"SRS" + code.encode()
+        (staged / name).write_bytes(data)
+        regions[name] = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+    for code in ("cn", "ir"):
+        name = f"region-geosite-{code}.srs"
+        data = b"SRSgeosite-" + code.encode()
+        (staged / name).write_bytes(data)
+        regions[name] = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+    (staged / "regions-manifest.json").write_text(json.dumps(regions), encoding="utf-8")
     return staged
 
 
@@ -233,12 +249,28 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                 contents = subprocess.run(
                     ["dpkg-deb", "--contents", str(package)], check=True, capture_output=True, text=True,
                 ).stdout
-                for name in ("manifest.json", "geosite-ru-blocked.srs", "geoip-telegram.srs"):
+                for name in (
+                    "manifest.json", "regions-manifest.json", "region-geoip-aa.srs",
+                    "region-geosite-cn.srs", "region-geosite-ir.srs",
+                    "geosite-ru-blocked.srs", "geoip-telegram.srs",
+                ):
                     self.assertIn("./usr/lib/ozero/rulesets/" + name, contents)
                 self.assertIn("./usr/libexec/ozero/ozero-auth-agent", contents)
                 self.assertIn("./usr/libexec/ozero/ozero-tray.py", contents)
                 self.assertIn("./opt/ozero/lib/Ozero.png", contents)
                 self.assertIn("./usr/libexec/ozero/ozero-net-helper", contents)
+                tampered_region = staged_rulesets / "region-geoip-aa.srs"
+                original_region = tampered_region.read_bytes()
+                tampered_region.write_bytes(original_region + b"x")
+                tampered_region_repack = subprocess.run(
+                    ["bash", str(scripts / "repack-linux-deb.sh")],
+                    env=package_environment,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(0, tampered_region_repack.returncode)
+                self.assertIn("regional rule-set does not match its manifest", tampered_region_repack.stderr)
+                tampered_region.write_bytes(original_region)
                 for name in (*FPTN_PACKAGE_MEMBERS, "SHA256SUMS", "provenance.json"):
                     row = next(line for line in contents.splitlines()
                                if line.endswith(" ./usr/libexec/ozero/fptn/" + name))
@@ -284,6 +316,15 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                     control_directory = Path(extracted_directory) / "control"
                     subprocess.run(["dpkg-deb", "--control", str(package), str(control_directory)], check=True)
                     self.assertTrue((Path(extracted_directory) / "opt/ozero/lib/ozero-Ozero.desktop").is_file())
+                    theme = Path(extracted_directory) / "usr/share/icons/hicolor"
+                    self.assertEqual(icon.read_bytes(), (theme / "192x192/apps/ozero-Ozero.png").read_bytes())
+                    viewport = ET.parse(theme / "scalable/apps/ozero-Ozero.svg").getroot()
+                    self.assertEqual("20 23 152 152", viewport.attrib["viewBox"])
+                    embedded = viewport[0].attrib["{http://www.w3.org/1999/xlink}href"]
+                    self.assertEqual(icon.read_bytes(), base64.b64decode(embedded.split(",", 1)[1], validate=True))
+                    for directory_name in ("opt/ozero/lib", "usr/share/applications"):
+                        entry = Path(extracted_directory) / directory_name / "ozero-Ozero.desktop"
+                        self.assertIn("Icon=ozero-Ozero", entry.read_text().splitlines())
                     for name in (*FPTN_PACKAGE_MEMBERS, "SHA256SUMS", "provenance.json"):
                         installed = Path(extracted_directory) / "usr/libexec/ozero/fptn" / name
                         self.assertEqual(installed.read_bytes(), (fptn / name).read_bytes())
@@ -303,6 +344,7 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                     postrm = control_directory / "postrm"
                     self.assertIn("ozero-net-helper resume", postinst.read_text(encoding="utf-8"))
                     self.assertIn("ozero-net-helper shutdown", prerm.read_text(encoding="utf-8"))
+                    self.assertIn("ozero-net-helper revoke-authorizations", prerm.read_text(encoding="utf-8"))
                     self.assertIn("abort-upgrade|abort-remove|abort-deconfigure", postrm.read_text(encoding="utf-8"))
                     self.assertTrue(os.access(postrm, os.X_OK))
                     for script in (postinst, prerm, postrm):
@@ -337,7 +379,7 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                     subprocess.run(["/bin/sh", str(postrm), "abort-upgrade"], check=True, env=environment)
                     subprocess.run(["/bin/sh", str(postrm), "remove"], check=True, env=environment)
                     self.assertEqual(
-                        ["resume", "shutdown", "shutdown", "resume", "shutdown"],
+                        ["resume", "shutdown", "shutdown", "revoke-authorizations", "resume", "shutdown"],
                         operations.read_text(encoding="utf-8").splitlines(),
                     )
 
@@ -350,7 +392,7 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                             aborted = subprocess.run(["/bin/sh", str(prerm), action], env=environment)
                             self.assertNotEqual(0, aborted.returncode)
                             subprocess.run(["/bin/sh", str(postinst), "abort-" + action], check=True, env=environment)
-                            self.assertEqual(["shutdown", "resume"], operations.read_text().splitlines())
+                            self.assertEqual(["shutdown"] + (["revoke-authorizations"] if action == "remove" else []) + ["resume"], operations.read_text().splitlines())
                     # Rollback after prerm successfully removed the launcher must restore it as well.
                     registered = directory / "menu-entry"
                     fake_xdg.write_text(
@@ -377,6 +419,7 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                         "fonts-wqy-microhei | fonts-noto-cjk", "fonts-lohit-deva | fonts-noto-core",
                         "libgl1", "libpng16-16t64 | libpng16-16", "libx11-6", "libxext6", "libxi6",
                         "libxrender1", "libxtst6", "xdg-utils", "zlib1g",
+                        "hicolor-icon-theme", "librsvg2-common",
                         "python3", "iproute2", "pkexec", "util-linux", "nftables",
                         "libgtk-3-0t64 | libgtk-3-0", "libpolkit-agent-1-0", "libpolkit-gobject-1-0",
                     } | ({

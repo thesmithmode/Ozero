@@ -29,6 +29,22 @@ class DesktopHomeErrorCardTest {
     }
 
     @Test
+    fun `regional probe guidance remains visible`() = runComposeUiTest {
+        val guidance = "Маршрутизация: добавьте ipapi.co с действием Текущий движок"
+        setContent { HomeErrorPage(HomeErrorPageFixture(policyGuidance = guidance)) }
+        onNodeWithText(guidance).assertIsDisplayed()
+    }
+
+    @Test
+    fun `regional probe guidance names the English routing controls`() = runComposeUiTest {
+        setContent {
+            HomeErrorPage(HomeErrorPageFixture(policyGuidance = "regional guidance", languageTag = "en"))
+        }
+        onNodeWithText("domain rule for ipapi.co", substring = true).assertIsDisplayed()
+        onNodeWithText("Current engine", substring = true).assertIsDisplayed()
+    }
+
+    @Test
     fun `idle home has no reserved error card or engine settings button`() = runComposeUiTest {
         setContent {
             HomeErrorPage(
@@ -45,11 +61,13 @@ class DesktopHomeErrorCardTest {
 
 private data class HomeErrorPageFixture(
     val profileError: String? = null,
+    val policyGuidance: String? = null,
     val connectionError: String? = null,
     val manualEngineId: String? = null,
     val engineAutoPriority: List<String> = listOf("WARP", "SINGBOX"),
     val width: Dp = 460.dp,
     val height: Dp = 800.dp,
+    val languageTag: String = "ru",
 )
 
 @Composable
@@ -59,11 +77,12 @@ private fun HomeErrorPage(
     onConnect: () -> Unit = {},
 ) {
     Box(Modifier.size(fixture.width, fixture.height)) {
-        OzeroDesktopTheme {
+        OzeroDesktopTheme(languageTag = fixture.languageTag) {
             HomePage(
                 homeScrollState = homeScrollState,
                 model = DesktopHomePageModel(
                     profileError = fixture.profileError,
+                    policyGuidance = fixture.policyGuidance,
                     session = DesktopHomePageSession(
                         connection = DesktopHomePageConnection(
                             snapshot = SingboxDesktopConnection.Snapshot(

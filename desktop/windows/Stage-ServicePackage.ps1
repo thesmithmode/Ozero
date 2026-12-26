@@ -23,6 +23,7 @@ foreach ($name in @('Build-ServiceBootstrapper.ps1', 'Invoke-ServiceBootstrap.ps
         'OzeroBootstrapper.cpp', 'OzeroBootstrapper.manifest', 'New-PackageManifest.ps1')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $OutputRoot
 }
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README-ServicePackage.md') -Destination $OutputRoot
 $manifestHash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $package 'package.sha256')).Hash.ToLowerInvariant()
 Write-Output "Windows package tree staged at $OutputRoot"
 Write-Output "Release metadata must publish this package manifest SHA-256 out-of-band: $manifestHash"

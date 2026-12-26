@@ -51,11 +51,11 @@ class WindowsEgressGuardFlowBoundaryTest {
             val missing = assertThrows(IllegalArgumentException::class.java) {
                 call(lease, "permitWarpTelegramFlow", warp.copy(interfaceName = "ozero-missing-adapter"))
             }
-            assertEquals("WARP Telegram interface does not exist", missing.message)
+            assertEquals("WARP scoped interface does not exist", missing.message)
             val stale = assertThrows(IllegalArgumentException::class.java) {
                 call(lease, "permitWarpTelegramFlow", warp.copy(interfaceName = loopback.name, interfaceIndex = 0))
             }
-            assertEquals("WARP Telegram flow interface identity changed", stale.message)
+            assertEquals("WARP scoped flow interface identity changed", stale.message)
             assertThrows(IllegalArgumentException::class.java) {
                 val unplanned = warp.copy(interfaceName = loopback.name, interfaceIndex = loopback.index)
                 call(lease, "permitWarpTelegramFlow", unplanned)
@@ -94,7 +94,7 @@ class WindowsEgressGuardFlowBoundaryTest {
             val rejected = assertThrows(IllegalArgumentException::class.java) {
                 validate(upstream, listOf(WindowsEgressGuard.WarpTelegramEndpoint(address, 12)))
             }
-            assertEquals("WARP Telegram endpoint must be a canonical IPv4 literal", rejected.message)
+            assertEquals("WARP scoped endpoint must be a canonical IPv4 literal", rejected.message)
         }
     }
 

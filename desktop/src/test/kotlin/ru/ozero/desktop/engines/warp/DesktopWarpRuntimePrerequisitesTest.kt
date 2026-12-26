@@ -39,7 +39,7 @@ class DesktopWarpRuntimePrerequisitesTest {
         val agent = "/usr/libexec/ozero/ozero-auth-agent"
         val pkexec = "/usr/bin/pkexec"
         val resolved = "/usr/bin/resolvectl"
-        val nft = "/usr/sbin/nft"
+        val nftCandidates = listOf("/usr/sbin/nft", "/sbin/nft", "/bin/nft", "/usr/bin/nft")
         fun inspect(vararg installed: String) = DesktopWarpSupport.evaluate(
             DesktopWarpPlatform.LINUX_X64,
             hasResource = { true },
@@ -48,7 +48,7 @@ class DesktopWarpRuntimePrerequisitesTest {
             checkWindowsService = { throw AssertionError("Windows service requested on Linux") },
         )
         val tun = "/dev/net/tun"
-        for (backend in listOf(resolved, nft)) {
+        for (backend in listOf(resolved) + nftCandidates) {
             val available = inspect(helper, agent, pkexec, backend, tun)
             assertTrue(available.canConnect)
             assertEquals("", available.connectionUnavailableReason)

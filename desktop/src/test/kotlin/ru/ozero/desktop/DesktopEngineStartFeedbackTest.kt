@@ -5,6 +5,8 @@ import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletionException
 import java.util.concurrent.ExecutionException
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
@@ -33,6 +35,36 @@ class DesktopEngineStartFeedbackTest {
         assertEquals("offline", engineStartError(null, IOException("offline"), "generic"))
         assertEquals("generic", engineStartError(null, IOException(), "generic"))
         assertEquals("unsafe", engineStartError(DesktopEngineStartOutcome.Started, IOException(), "generic", "unsafe"))
+    }
+
+    @Test
+    fun `exception and failed outcome redact credentials URLs and control characters`() {
+        val detail = "offline https://user:secret@example.test/private?token=secret\npassword=secret"
+        val outcome = DesktopEngineStartOutcome.Failed(true, detail)
+        for (message in listOf(
+            engineStartError(null, IOException(detail), "fallback"),
+            engineStartError(outcome, null, "fallback"),
+        )) {
+            val safe = checkNotNull(message)
+            assertFalse(safe.contains("secret"))
+            assertFalse(safe.contains("example.test"))
+            assertFalse(safe.contains("private"))
+            assertFalse(safe.contains("user"))
+            assertFalse(safe.contains('\n'))
+            assertTrue(safe.startsWith("offline"))
+        }
+        assertEquals(300, checkNotNull(engineStartError(null, IOException("word ".repeat(100)), "fallback")).length)
+    }
+
+    @Test
+    fun `synchronous retry failure becomes a completed failure for the dialog cleanup callback`() {
+        val failure = IOException("offline")
+        var callback = false
+        safeHandoverRetry { throw failure }.whenComplete { _, error ->
+            callback = true
+            assertEquals(failure, error)
+        }
+        assertTrue(callback)
     }
 
     @Test

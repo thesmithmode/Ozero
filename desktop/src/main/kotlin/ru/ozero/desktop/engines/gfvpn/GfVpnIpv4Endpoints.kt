@@ -2,6 +2,7 @@ package ru.ozero.desktop.engines.gfvpn
 
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -29,7 +30,17 @@ internal class GfVpnIpv4Endpoints(
         }
         val cancellation = UpstreamDnsCancellation()
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
-        val pending = unique.associateWith { host -> executor.submit<List<String>> { resolveHost(host, cancellation) } }
+        // A stalled DoH queue must not discard a later pack's ready-to-dial IP literal.
+        val pending = unique.associateWith { host ->
+            if (RoutingHostname.isNumericCandidate(host)) {
+                CompletableFuture.completedFuture(literalAddresses(host))
+            } else {
+                executor.submit<List<String>> {
+                    lookup(host, cancellation).filter { ipv6Enabled || it is Inet4Address }
+                        .map { it.hostAddress }.distinct()
+                }
+            }
+        }
         try {
             return pending.mapNotNull { (host, future) ->
                 val remaining = deadline - System.nanoTime()
@@ -56,13 +67,11 @@ internal class GfVpnIpv4Endpoints(
         }
     }
 
-    private fun resolveHost(host: String, cancellation: UpstreamDnsCancellation): List<String> {
-        if (RoutingHostname.isNumericCandidate(host)) {
-            val address = RouteInputs.ip(host)
-            return if (ipv6Enabled || address.family == 4) listOf(address.literal) else emptyList()
-        }
-        return lookup(host, cancellation).filter { ipv6Enabled || it is Inet4Address }
-            .map { it.hostAddress }.distinct()
+    private fun literalAddresses(host: String): List<String> = try {
+        val address = RouteInputs.ip(host)
+        if (ipv6Enabled || address.family == 4) listOf(address.literal) else emptyList()
+    } catch (_: IllegalArgumentException) {
+        emptyList()
     }
 
     private companion object {
@@ -76,7 +85,16 @@ internal fun GfVpnNode.withIpv4Address(address: String): GfVpnNode = copy(
     sni = sni.ifEmpty {
         if (protocol == GfVpnProtocol.HYSTERIA2) host else hostHeader.ifEmpty { host }
     },
-    hostHeader = hostHeader.ifEmpty { host },
+    // Match the Host fallback in Xray-core v26.11.9's websocket, httpupgrade and
+    // splithttp dialers before replacing the original destination with its IP.
+    hostHeader = hostHeader.ifEmpty {
+        val preferServerName = when (network) {
+            "ws", "httpupgrade" -> security == "tls"
+            "xhttp" -> security == "tls" || security == "reality"
+            else -> false
+        }
+        if (preferServerName && sni.isNotEmpty()) sni else host
+    },
 )
 
 internal fun ipv4Probe(
@@ -85,6 +103,9 @@ internal fun ipv4Probe(
     onReachableAddress: (GfVpnNode, String) -> Unit = { _, _ -> },
 ): GfVpnLatencyProbe = GfVpnLatencyProbe { node ->
     addresses[node.host].orEmpty().firstNotNullOfOrNull { address ->
-        probe.latencyMs(node.withIpv4Address(address))?.also { onReachableAddress(node, address) }
+        if (Thread.currentThread().isInterrupted) return@GfVpnLatencyProbe null
+        val latency = probe.latencyMs(node.withIpv4Address(address))
+        if (Thread.currentThread().isInterrupted) return@GfVpnLatencyProbe null
+        latency?.also { onReachableAddress(node, address) }
     }
 }

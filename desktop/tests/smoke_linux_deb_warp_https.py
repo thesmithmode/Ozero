@@ -38,7 +38,10 @@ def bridge(left, right):
     deadline = time.monotonic() + 25
     remaining = 256 * 1024
     while True:
-        ready = select.select([left, right], [], [], max(0, deadline - time.monotonic()))[0]
+        # TLS may already hold decrypted bytes although its socket is no longer readable.
+        ready = [stream for stream in (left, right) if isinstance(stream, ssl.SSLSocket) and stream.pending()]
+        if not ready:
+            ready = select.select([left, right], [], [], max(0, deadline - time.monotonic()))[0]
         require(ready and time.monotonic() < deadline, "HTTPS relay timed out")
         for source in ready:
             try:
@@ -111,9 +114,12 @@ def check_offline(target):
         require(sock.connect_ex((target, 443)) == errno.ENETUNREACH, "Unexpected direct HTTPS route")
 
 
-def check_https(target):
+def check_https(target, progress=lambda _: None):
+    progress("connect")
     with socket.create_connection((target, 443), timeout=10) as connection:
+        progress("tls")
         with ssl.create_default_context().wrap_socket(connection, server_hostname=HOST) as stream:
+            progress("http")
             stream.sendall(b"HEAD / HTTP/1.1\r\nHost: github.com\r\n"
                            b"User-Agent: Ozero-Desktop-Smoke/1.0\r\nConnection: close\r\n\r\n")
             response = http.client.HTTPResponse(stream)

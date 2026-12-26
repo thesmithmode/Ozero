@@ -88,7 +88,18 @@ class SingboxDesktopProxyEngineHandshakeTest {
     fun `closing an exited session cannot stop its healthy replacement on the same port`() {
         EphemeralSocksServer(byteArrayOf(5, 0)).use { server ->
             val privateDirectory = Files.createDirectory(temporaryDirectory.resolve("private"))
-            val original = ControlledProcess()
+            val outputDrained = CountDownLatch(1)
+            val original = object : ControlledProcess() {
+                override fun getInputStream(): InputStream {
+                    val message = "ERROR outbound/vless[proxy]: reality verification failed"
+                    return object : ByteArrayInputStream(message.toByteArray()) {
+                        override fun close() {
+                            super.close()
+                            outputDrained.countDown()
+                        }
+                    }
+                }
+            }
             val replacement = ControlledProcess()
             val children = listOf(original, replacement).iterator()
             val executable = Files.writeString(temporaryDirectory.resolve("sing-box"), "fixture")
@@ -102,10 +113,13 @@ class SingboxDesktopProxyEngineHandshakeTest {
                 },
             ).use { engine ->
                 val first = engine.start("{}")
+                assertTrue(outputDrained.await(5, TimeUnit.SECONDS))
+                assertEquals(true, first.realityVerificationFailed?.invoke())
                 original.destroy()
                 assertEquals(0, requireNotNull(first.onExit).toCompletableFuture().get(5, TimeUnit.SECONDS))
                 assertFalse(first.isAlive())
                 val second = engine.start("{}")
+                assertEquals(false, second.realityVerificationFailed?.invoke())
                 first.close()
                 assertTrue(replacement.isAlive)
                 assertTrue(second.isAlive())

@@ -3,8 +3,10 @@ package ru.ozero.desktop.settings
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.runComposeUiTest
@@ -65,6 +67,25 @@ class DesktopLogEntryRowTest {
         val message = onNodeWithTag(DESKTOP_LOG_ENTRY_MESSAGE_TAG).fetchSemanticsNode().boundsInRoot
         assertTrue(message.left > component.right)
         assertTrue(message.top == component.top)
+    }
+
+    @Test
+    fun `masked long log remains bounded and complete at 360 dp`() = runComposeUiTest {
+        val raw = "2026-12-08T10:00:00Z ERROR [Desktop] vless://secret@example.invalid " + "part.".repeat(100)
+        val entry = checkNotNull(DesktopLogFilter.parse(raw))
+        assertTrue("secret" !in entry.message)
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.width(360.dp).testTag("log-360-viewport")) {
+                    DesktopLogEntryRow(entry.timestamp, entry.component, entry.level, entry.message)
+                }
+            }
+        }
+        val viewport = onNodeWithTag("log-360-viewport").getUnclippedBoundsInRoot()
+        val message = onNodeWithTag(DESKTOP_LOG_ENTRY_MESSAGE_TAG).getUnclippedBoundsInRoot()
+        assertTrue(message.left >= viewport.left && message.right <= viewport.right)
+        assertTrue(message.bottom - message.top > 60.dp)
+        onNodeWithText(entry.message).assertExists()
     }
 
     @Test

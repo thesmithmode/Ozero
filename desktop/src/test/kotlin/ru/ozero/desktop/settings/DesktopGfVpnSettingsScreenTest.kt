@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
@@ -33,13 +34,13 @@ import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.gfvpn.GfVpnCachedLink
+import ru.ozero.desktop.engines.gfvpn.GfVpnCyberportalPack
+import ru.ozero.desktop.engines.gfvpn.GfVpnPublicSource
 import ru.ozero.desktop.engines.gfvpn.GfVpnShareLinks
-import ru.ozero.desktop.engines.gfvpn.GfVpnTcpLatencyProbe
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
@@ -53,44 +54,81 @@ class DesktopGfVpnSettingsScreenTest {
     private val nodes = GfVpnShareLinks.parseAll(links.joinToString(separator = "\n"))
 
     @Test
-    fun presentationCoversEveryConnectionState() {
-        val expected = mapOf(
-            DesktopVpnController.State.STOPPED to DesktopGfVpnPresentation("Отключено", true, "Подключить gfVPN"),
-            DesktopVpnController.State.STARTING to DesktopGfVpnPresentation("Подключение…", null, "Подключение…"),
-            DesktopVpnController.State.ACTIVE_UNVERIFIED to
-                DesktopGfVpnPresentation("Проверка подключения…", false, "Отключить gfVPN"),
-            DesktopVpnController.State.VERIFIED to
-                DesktopGfVpnPresentation("Подключено; внешний трафик проверен", false, "Отключить gfVPN"),
-            DesktopVpnController.State.STOPPING to DesktopGfVpnPresentation("Отключение…", null, "Отключение…"),
-            DesktopVpnController.State.FAILED to
-                DesktopGfVpnPresentation("Ошибка соединения", false, "Завершить отключение"),
-        )
-        DesktopVpnController.State.entries.forEach { assertEquals(expected[it], desktopGfVpnPresentation(it), it.name) }
+    fun splitTunnelControlFollowsConnectionState() = runComposeUiTest {
+        var state by mutableStateOf(DesktopVpnController.State.STOPPED)
+        var opened = 0
+        setContent { Screen(GfVpnV2Settings(), emptyList(), state = state, onOpenSplitTunnel = { opened++ }) }
+        gfVpnText("Раздельное туннелирование").assertIsEnabled().performClick()
+        assertEquals(1, opened)
+        runOnIdle { state = DesktopVpnController.State.STARTING }
+        gfVpnText("Раздельное туннелирование").assertIsNotEnabled()
     }
 
     @Test
-    fun latencyLabelsDistinguishMeasuredUnreachableAndUdpNodes() {
-        val (tcp, udp, plain) = nodes
-        val latencies = mapOf(
-            tcp.key to 42L,
-            udp.key to GfVpnTcpLatencyProbe.UDP_UNMEASURED,
-            plain.key to null,
-        )
-        assertEquals("42 мс", desktopGfVpnLatencyLabel(tcp, latencies))
-        assertEquals("UDP", desktopGfVpnLatencyLabel(udp, latencies))
-        assertEquals("недоступен", desktopGfVpnLatencyLabel(plain, latencies))
-        assertNull(desktopGfVpnLatencyLabel(tcp, emptyMap()))
-        assertEquals("9999 мс", desktopGfVpnLatencyLabel(tcp, mapOf(tcp.key to GfVpnTcpLatencyProbe.UDP_UNMEASURED)))
+    fun ownedPreparationCanBeCancelledWhileSourcesStayLocked() = runComposeUiTest {
+        var state by mutableStateOf(DesktopVpnController.State.STARTING)
+        var pending by mutableStateOf(true)
+        var cancellable by mutableStateOf(true)
+        var error by mutableStateOf<String?>(null)
+        var cancellations = 0
+        var refreshes = 0
+        setContent {
+            Screen(
+                GfVpnV2Settings(subscriptionUrls = listOf("https://example.test/sub")),
+                emptyList(),
+                state = state,
+                operationPending = pending,
+                canCancelStart = cancellable,
+                error = error,
+                onRefresh = { refreshes++ },
+                onDisconnect = {
+                    cancellations++
+                    state = DesktopVpnController.State.STOPPING
+                    cancellable = false
+                },
+            )
+        }
+        gfVpnText("Раздельное туннелирование").assertIsNotEnabled()
+        gfVpnNodeTag("gfvpn-load-public-source").assertIsNotEnabled()
+        gfVpnText("Обновить подписки").assertIsNotEnabled()
+        gfVpnText("Отмена").assertIsEnabled().performClick()
+        assertEquals(1, cancellations)
+        gfVpnNode(hasText("Отключение…") and hasClickAction()).assertIsNotEnabled()
+        assertEquals(0, refreshes)
+
+        runOnIdle {
+            state = DesktopVpnController.State.FAILED
+            pending = false
+            error = "Ошибка подготовки"
+        }
+        gfVpnText("Ошибка подготовки").assertIsDisplayed()
+        gfVpnText("Раздельное туннелирование").assertIsNotEnabled()
+        runOnIdle {
+            state = DesktopVpnController.State.STOPPED
+            error = null
+        }
+        gfVpnText("Раздельное туннелирование").assertIsEnabled()
+        gfVpnNodeTag("gfvpn-load-public-source").assertIsEnabled()
+        gfVpnText("Обновить подписки").assertIsEnabled()
     }
 
     @Test
     fun emptyCatalogExplainsSetupAndDisablesConnectAndRefresh() = runComposeUiTest {
-        setContent { Screen(GfVpnV2Settings(), emptyList()) }
+        var catalogueRequests = 0
+        setContent {
+            Screen(GfVpnV2Settings(), emptyList(), onLoadCyberportalPacks = { catalogueRequests++ })
+        }
         onAllNodesWithText("gfVPN").assertCountEquals(1)
         gfVpnText("Добавьте ссылку на сервер или подписку.").assertIsDisplayed()
         gfVpnText("Подключить gfVPN").assertIsNotEnabled()
         gfVpnText("Обновить подписки").assertIsNotEnabled()
         gfVpnText("Сохранить").assertIsNotEnabled()
+        gfVpnNodeTag("gfvpn-load-cyberportal-catalog").performClick()
+        onNodeWithText("При загрузке каталога Cyberportal увидит ваш IP", substring = true).assertIsDisplayed()
+        onNodeWithText("Все сохранённые подписки", substring = true).assertIsDisplayed()
+        assertEquals(0, catalogueRequests)
+        onNodeWithTag("gfvpn-cyberportal-consent-confirm").performClick()
+        assertEquals(1, catalogueRequests)
     }
 
     @Test
@@ -104,7 +142,7 @@ class DesktopGfVpnSettingsScreenTest {
         assertTrue(refreshes.isEmpty())
         gfVpnNodeTag("gfvpn-load-public-source").assertIsEnabled().performClick()
         waitForIdle()
-        assertEquals(listOf(ru.ozero.desktop.engines.gfvpn.GfVpnPublicSource.URL), settings.subscriptionUrls)
+        assertEquals(listOf(GfVpnPublicSource.URL), settings.subscriptionUrls)
         assertEquals(listOf(settings), refreshes)
         assertEquals("", settings.backendSpec)
     }
@@ -126,36 +164,105 @@ class DesktopGfVpnSettingsScreenTest {
     }
 
     @Test
-    fun publicSubscriptionCannotRefreshOtherConfiguredSources() = runComposeUiTest {
-        val current = GfVpnV2Settings(
-            subscriptionUrls = listOf("https://private.example/sub"),
+    fun publicSubscriptionRequiresConsentForEveryMixedRefreshAndPreservesSavedSources() = runComposeUiTest {
+        val pack = "https://warp-gen.cyb-portal.org/CP-002"
+        val initial = GfVpnV2Settings(
+            manualLinks = links.first(),
+            subscriptionUrls = listOf("https://private.example/sub", pack),
             backendSpec = "https://backend.example",
+            backendApiKey = "fixture-key",
+            selection = nodes.last().key,
+            cachedLinks = listOf(GfVpnCachedLink(links[1], "sub:$pack"), GfVpnCachedLink(links.last(), "backend")),
+            lastRefreshMs = 123L,
+            lastRefreshIncomplete = true,
         )
-        var refreshes = 0
-        setContent { Screen(current, emptyList(), onRefresh = { refreshes++ }) }
+        val stale = GfVpnCachedLink(links.first(), GfVpnPublicSource.CACHE_SOURCE)
+        var settings by mutableStateOf(initial.copy(cachedLinks = initial.cachedLinks + stale))
+        val saves = mutableListOf<GfVpnV2Settings>()
+        val refreshes = mutableListOf<GfVpnV2Settings>()
+        setContent {
+            Screen(
+                settings, nodes,
+                onSave = { saves += it },
+                onRefresh = { refreshes += settings },
+            )
+        }
+        gfVpnNodeTag("gfvpn-load-public-source").assertIsEnabled().performClick()
+        onNodeWithText("Обновятся все подписки", substring = true).assertIsDisplayed()
+        onNodeWithText("GitHub и другие источники увидят ваш IP", substring = true).assertIsDisplayed()
+        onNodeWithTag("gfvpn-public-refresh-cancel").performClick()
+        waitForIdle()
+        assertTrue(saves.isEmpty())
+        assertTrue(refreshes.isEmpty())
+
+        gfVpnNodeTag("gfvpn-load-public-source").performClick()
+        onNodeWithTag("gfvpn-public-refresh-confirm").performClick()
+        waitForIdle()
+        val expected = initial.copy(subscriptionUrls = initial.subscriptionUrls + GfVpnPublicSource.URL)
+        assertEquals(listOf(expected), saves)
+        assertTrue(refreshes.isEmpty())
         gfVpnNodeTag("gfvpn-load-public-source").assertIsNotEnabled()
-        assertEquals(0, refreshes)
+        settings = saves.single()
+        waitForIdle()
+        assertEquals(listOf(expected), refreshes)
+
+        gfVpnNodeTag("gfvpn-load-public-source").performClick()
+        onNodeWithTag("gfvpn-public-refresh-confirm").assertIsDisplayed()
+        assertEquals(listOf(expected), refreshes)
+        onNodeWithTag("gfvpn-public-refresh-confirm").performClick()
+        waitForIdle()
+        assertEquals(listOf(expected), saves)
+        assertEquals(listOf(expected, expected), refreshes)
     }
 
     @Test
-    fun publicSourceRequiresAUserClickAndOpensOnlyThePublishedPage() = runComposeUiTest {
-        var opened: String? = null
-        val handler = object : androidx.compose.ui.platform.UriHandler {
-            override fun openUri(uri: String) {
-                opened = uri
-            }
-        }
+    fun cyberportalCatalogueRequiresExplicitConsentAndPackSelectionSavesSourceBeforeRefresh() = runComposeUiTest {
+        val pack = GfVpnCyberportalPack("CP-002", "TLS pack", "https://warp-gen.cyb-portal.org/CP-002")
+        var settings by mutableStateOf(GfVpnV2Settings())
+        var packs by mutableStateOf(emptyList<GfVpnCyberportalPack>())
+        var loading by mutableStateOf(false)
+        var catalogueRequests = 0
+        val saved = mutableListOf<GfVpnV2Settings>()
+        val refreshed = mutableListOf<GfVpnV2Settings>()
         setContent {
-            androidx.compose.runtime.CompositionLocalProvider(
-                androidx.compose.ui.platform.LocalUriHandler provides handler,
-            ) {
-                Screen(GfVpnV2Settings(), emptyList())
-            }
+            Screen(
+                settings,
+                emptyList(),
+                cyberportalPacks = packs,
+                cyberportalLoading = loading,
+                onLoadCyberportalPacks = {
+                    catalogueRequests++
+                    loading = true
+                },
+                onSave = {
+                    saved += it
+                    settings = it
+                },
+                onRefresh = { refreshed += settings },
+            )
         }
-        gfVpnText("Сторонний источник: Киберпортал.", substring = true).assertIsDisplayed()
-        assertNull(opened)
-        gfVpnNodeTag("gfvpn-open-public-source").performClick()
-        assertEquals("https://warp-gen.cyb-portal.org/vless-keys", opened)
+        gfVpnNodeTag("gfvpn-load-cyberportal-catalog").performClick()
+        onNodeWithText("При загрузке каталога Cyberportal увидит ваш IP.", substring = true).assertIsDisplayed()
+        assertEquals(0, catalogueRequests)
+        onNodeWithTag("gfvpn-cyberportal-consent-cancel").performClick()
+        assertEquals(0, catalogueRequests)
+
+        gfVpnNodeTag("gfvpn-load-cyberportal-catalog").performClick()
+        onNodeWithTag("gfvpn-cyberportal-consent-confirm").performClick()
+        assertEquals(1, catalogueRequests)
+        waitForIdle()
+        loading = false
+        packs = listOf(pack)
+        waitForIdle()
+        onNodeWithTag(DESKTOP_GFVPN_CYBERPORTAL_PACK_TEST_TAG_PREFIX + pack.id).performClick()
+        waitForIdle()
+        assertEquals(listOf(pack.url), settings.subscriptionUrls)
+        assertEquals(listOf(settings), saved)
+        assertEquals(listOf(settings), refreshed)
+        // The subscriptions editor now directly follows the two source cards.
+        onAllNodes(hasText(pack.url) and !hasSetTextAction()).assertCountEquals(0)
+        gfVpnNode(hasSetTextAction() and hasText(pack.url)).assertIsDisplayed()
+        onAllNodesWithText(pack.url).assertCountEquals(1)
     }
 
     @Test
@@ -196,27 +303,35 @@ class DesktopGfVpnSettingsScreenTest {
     @Test
     fun serverListSelectsAutoCountryOrNodeAndMeasuresLatency() = runComposeUiTest {
         val selected = mutableListOf<String>()
+        var selection by mutableStateOf("auto")
         var measured = 0
         var connected = 0
         setContent {
             Screen(
-                GfVpnV2Settings(manualLinks = links.joinToString(separator = "\n"), selection = "auto"),
+                GfVpnV2Settings(manualLinks = links.joinToString(separator = "\n"), selection = selection),
                 nodes,
                 latencies = mapOf(nodes[0].key to 12L),
                 message = "Готово",
                 error = "Сбой источника",
-                onSelect = { selected += it },
+                onSelect = {
+                    selected += it
+                    selection = it
+                },
                 onMeasure = { measured++ },
                 onConnect = { connected++ },
             )
         }
         gfVpnNodeTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "auto").assertIsSelected()
-        gfVpnText("Страна: DE").assertIsDisplayed()
-        gfVpnText("Страна: NL").assertIsDisplayed()
-        gfVpnText("🇩🇪 Berlin · trojan · 12 мс", substring = true).assertIsDisplayed()
+        gfVpnText("🇩🇪 Германия — серверов: 1").assertIsDisplayed()
+        gfVpnText("🇳🇱 Нидерланды — серверов: 1").assertIsDisplayed()
+        gfVpnNodeTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "country:DE").performClick()
+        gfVpnText("Любой сервер группы").performClick()
+        onNodeWithTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + nodes[0].key).assertIsDisplayed().performClick()
+        gfVpnText("🇩🇪 Berlin · trojan · 12 мс", substring = true).assertIsDisplayed().performClick()
+        onNodeWithText("Любой сервер группы").assertIsDisplayed().performClick()
         gfVpnNodeTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "country:NL").performClick()
         gfVpnNodeTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + nodes[2].key).performClick()
-        assertEquals(listOf("country:NL", nodes[2].key), selected)
+        assertEquals(listOf("country:DE", nodes[0].key, "country:DE", "country:NL", nodes[2].key), selected)
         gfVpnText("Проверить задержку").performClick()
         assertEquals(1, measured)
         gfVpnText("Подключить gfVPN").performClick()
@@ -394,6 +509,7 @@ class DesktopGfVpnSettingsScreenTest {
         gfVpnText("Обновить подписки").assertIsEnabled().performClick()
 
         setText("Ключ доступа к get_config (необязательно)", " demo-key ")
+        gfVpnNodeTag("gfvpn-load-public-source").assertIsNotEnabled()
         gfVpnText("Подключить gfVPN").assertIsNotEnabled()
         gfVpnText("Обновить подписки").assertIsNotEnabled()
         gfVpnText("Сохранить").performClick()
@@ -432,6 +548,11 @@ class DesktopGfVpnSettingsScreenTest {
         assertTrue(onAllNodes(rows).fetchSemanticsNodes().size < 50)
         val lastTag = DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + full.last().key
         onNodeWithTag(lastTag).assertDoesNotExist()
+        gfVpnNodeTag("gfvpn-go-to-sources").performClick()
+        onNodeWithTag("gfvpn-load-cyberportal-catalog").assertIsDisplayed()
+        onNodeWithTag("gfvpn-load-public-source").assertIsDisplayed()
+        onNodeWithTag("gfvpn-back-to-modes").assertIsDisplayed().performClick()
+        onNodeWithTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "auto").assertIsDisplayed().assertIsSelected()
         onNodeWithTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("node:" + full.last().key)
         onNodeWithTag(lastTag).assertIsDisplayed().performClick()
         waitForIdle()
@@ -445,6 +566,38 @@ class DesktopGfVpnSettingsScreenTest {
         // A source failure must be immediately visible at the controls, not
         // 1024 rows away at the connection status.
         onNodeWithText("Refresh failed").assertIsDisplayed()
+    }
+
+    @Test
+    fun unrecognizedCountryDoesNotHideItsRealNode() = runComposeUiTest {
+        val node = nodes[2].copy(countryCode = "ZZ")
+        var selection by mutableStateOf("auto")
+        setContent { Screen(GfVpnV2Settings(selection = selection), listOf(node), onSelect = { selection = it }) }
+        onNodeWithTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "country:ZZ").assertDoesNotExist()
+        gfVpnNodeTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + node.key).performClick()
+        assertEquals(node.key, selection)
+    }
+
+    @Test
+    fun largeCountryKeepsNodesLazyAndSelectable() = runComposeUiTest {
+        val full = GfVpnShareLinks.parseAll(
+            (1..100).joinToString("\n") { "trojan://pw@node$it.example:443#🇩🇪 Node$it" },
+        )
+        var selection by mutableStateOf("country:DE")
+        setContent {
+            Screen(
+                GfVpnV2Settings(selection = selection),
+                full,
+                onSelect = { selection = it },
+            )
+        }
+        val last = full.last()
+        val lastTag = DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + last.key
+        onNodeWithTag(lastTag).assertDoesNotExist()
+        onNodeWithTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("node:" + last.key)
+        onNodeWithTag(lastTag).assertIsDisplayed().performClick()
+        assertEquals(last.key, selection)
+        onNodeWithTag(lastTag).assertIsSelected()
     }
 
     private fun androidx.compose.ui.test.ComposeUiTest.setText(label: String, value: String) {
@@ -463,6 +616,7 @@ class DesktopGfVpnSettingsScreenTest {
         error: String? = null,
         busy: Boolean = false,
         operationPending: Boolean = false,
+        canCancelStart: Boolean = false,
         state: DesktopVpnController.State = DesktopVpnController.State.STOPPED,
         runtimeSupported: Boolean = true,
         autoRefreshPending: Boolean = false,
@@ -473,6 +627,10 @@ class DesktopGfVpnSettingsScreenTest {
         onAutoEnabled: (Boolean) -> Unit = {},
         onConnect: () -> Unit = {},
         onDisconnect: () -> Unit = {},
+        cyberportalPacks: List<GfVpnCyberportalPack> = emptyList(),
+        cyberportalLoading: Boolean = false,
+        onLoadCyberportalPacks: (() -> Unit)? = null,
+        onOpenSplitTunnel: () -> Unit = {},
     ) {
         OzeroDesktopTheme {
             Box(Modifier.size(700.dp, 1100.dp)) {
@@ -481,12 +639,16 @@ class DesktopGfVpnSettingsScreenTest {
                     nodes = nodes,
                     latencies = latencies,
                     autoEnabled = autoEnabled,
-                    message = if (autoRefreshPending) "Подписки обновляются в фоне." else message,
-                    error = error,
-                    busy = busy,
+                    feedback = DesktopGfVpnScreenFeedback(
+                        message = if (autoRefreshPending) "Подписки обновляются в фоне." else message,
+                        error = error,
+                        busy = busy,
+                        operationPending = operationPending,
+                        canCancelStart = canCancelStart,
+                    ),
                     state = state,
-                    operationPending = operationPending,
                     runtimeSupported = runtimeSupported,
+                    cyberportalCatalog = DesktopGfVpnCatalogState(cyberportalPacks, cyberportalLoading),
                     actions = DesktopGfVpnActions(
                         onSave = onSave,
                         onRefresh = onRefresh.takeUnless { autoRefreshPending },
@@ -495,6 +657,8 @@ class DesktopGfVpnSettingsScreenTest {
                         onAutoEnabled = onAutoEnabled,
                         onConnect = onConnect,
                         onDisconnect = onDisconnect,
+                        onOpenSplitTunnel = onOpenSplitTunnel,
+                        onLoadCyberportalPacks = onLoadCyberportalPacks,
                     ),
                 )
             }

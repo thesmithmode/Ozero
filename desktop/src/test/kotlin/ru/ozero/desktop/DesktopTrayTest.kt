@@ -42,14 +42,14 @@ internal class DesktopTrayTest {
     @Test
     fun `tray power and status labels follow the chosen language without claiming a verified VPN`() {
         val keys = DesktopPowerAction.entries.flatMap { listOf(it.labelKey, it.statusKey) } +
-            listOf("desktop_tray_show", "desktop_tray_quit", "desktop_tg_unavailable", "desktop_servers_heading")
+            listOf("desktop_tray_show", "desktop_tray_quit", "desktop_removed_engine", "desktop_servers_heading")
         for (tag in DesktopStrings.SUPPORTED_TAGS.filter(String::isNotEmpty)) {
             for (key in keys) {
                 val text = DesktopStrings.get(key, tag)
                 assertTrue(text.isNotBlank(), "$key/$tag")
                 if (tag != "ru") assertFalse(text.any { it in 'А'..'я' }, "$key/$tag")
             }
-            assertTrue(DesktopStrings.get("desktop_tg_unavailable", tag).contains("WARP"), tag)
+            assertFalse(DesktopStrings.get("desktop_removed_engine", tag).contains("WARP"), tag)
         }
     }
 
@@ -179,6 +179,20 @@ internal class DesktopTrayTest {
         !idle -> "stop"
         other -> "other"
         else -> "connect"
+    }
+
+    @Test
+    fun `window icon family retains a centered visible mark at panel and high DPI sizes`() {
+        assertEquals(listOf(16, 24, 32, 48, 64, 96, 128), desktopWindowIcons.map { it.width })
+        for (image in desktopWindowIcons) {
+            val size = image.width
+            assertEquals(size, image.height)
+            val brightColumns = (0 until size).filter { x ->
+                (0 until size).any { y -> (image.getRGB(x, y) and 255) > 120 }
+            }
+            assertTrue(brightColumns.last() - brightColumns.first() + 1 >= size * 0.82 - 2, "Glyph too small at $size")
+            assertTrue(brightColumns.first() > 0 && brightColumns.last() < size - 1)
+        }
     }
 
     @Test

@@ -3,6 +3,7 @@ package ru.ozero.desktop
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
+import ru.ozero.desktop.engines.singbox.PolicyNetworkRecovery
 import ru.ozero.desktop.engines.singbox.PolicyRevisionProof
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
@@ -12,6 +13,40 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 
 class DesktopHomeConnectionStateTest {
+    @Test
+    fun `network recovery presentation is restricted to active owner and current evidence`() {
+        val policy = ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy(
+            ru.ozero.desktop.vpn.routing.DesktopRoutingAction.ENGINE,
+            emptyList(),
+        )
+        val evidence = LinuxPolicyProbeResult.Unavailable("offline")
+        for (engine in listOf("warp", "fptn", "urnetwork", "singbox", "opera", "masque", "gfvpn", "byedpi")) {
+            val session = DesktopPolicyRuntime.PolicySession(policy, engine, "1.1.1.1")
+            session.evidence = DesktopPolicyRuntime.PolicySession.Evidence(1, evidence)
+            val active = proxy(DesktopVpnController.State.ACTIVE_UNVERIFIED).copy(engineId = engine)
+            session.networkRecovery = PolicyNetworkRecovery.RECOVERING
+            assertEquals(DesktopHomeAccess.Recovering, desktopPolicyRecoveryAccess(active, session, evidence))
+            assertEquals(null, desktopPolicyRecoveryAccess(active.copy(engineId = "other"), session, evidence))
+            assertEquals(
+                null,
+                desktopPolicyRecoveryAccess(active, session, LinuxPolicyProbeResult.Unavailable("offline")),
+            )
+            assertEquals(null, desktopPolicyRecoveryAccess(active.copy(disconnecting = true), session, evidence))
+            session.networkRecovery = PolicyNetworkRecovery.EXHAUSTED
+            assertEquals(DesktopHomeAccess.RecoveryExhausted, desktopPolicyRecoveryAccess(active, session, evidence))
+            session.networkRecovery = PolicyNetworkRecovery.NONE
+            assertEquals(null, desktopPolicyRecoveryAccess(active, session, evidence))
+        }
+        assertEquals(
+            DesktopPowerDiscState.Connecting,
+            DesktopHomeAccess.Recovering.powerState(DesktopPowerDiscState.Connected),
+        )
+        assertEquals(
+            DesktopPowerDiscState.Off,
+            DesktopHomeAccess.RecoveryExhausted.powerState(DesktopPowerDiscState.Connected),
+        )
+    }
+
     @Test
     fun `guarded IP metadata belongs to the current proof including loading`() {
         val policy = ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy(
@@ -278,7 +313,7 @@ class DesktopHomeConnectionStateTest {
             DesktopVpnController.State.VERIFIED.toDesktopPowerDiscState(disconnecting = true),
         )
         assertEquals(DesktopPowerDiscState.Off, singbox(DesktopVpnController.State.STOPPED).powerDiscState())
-        assertEquals("Проверка подключения…", connectionStatusText(checking))
+        assertEquals("Подключение…", connectionStatusText(checking))
         assertEquals("Подключено", connectionStatusText(connected))
         assertEquals("Подключение…", connectionStatusText(connecting))
         assertEquals("Подключение…", connectionStatusText(singbox(DesktopVpnController.State.STARTING)))
@@ -313,11 +348,15 @@ class DesktopHomeConnectionStateTest {
         val noPolicy = proxy(stopped)
         val info = DesktopIpInfo("192.0.2.10", null, null, null)
         val evidence = LinuxPolicyProbeResult.Verified(info)
+        val hev = DesktopVpnController.State.ACTIVE_UNVERIFIED
+        assertEquals(DesktopHomeAccess.Unconfirmed, desktopHomeAccess(noPolicy, hev, true, null))
+        assertEquals(DesktopHomeAccess.Unconfirmed, desktopHomeAccess(noPolicy, hev, false, null))
+        assertEquals(DesktopHomeAccess.Standard, desktopHomeAccess(noPolicy, hev, true, null, connecting = true))
         val local = desktopHomeAccess(noPolicy, verified, true, evidence)
         assertEquals(DesktopHomeAccess.Local, local)
-        assertEquals(DesktopPowerDiscState.Neutral, local.powerState(DesktopPowerDiscState.Connected))
+        assertEquals(DesktopPowerDiscState.Connecting, local.powerState(DesktopPowerDiscState.Connected))
         assertEquals(
-            OzeroDesktopBackdropState.Off,
+            OzeroDesktopBackdropState.Connecting,
             desktopHomeBackdropState(
                 singbox(stopped),
                 warp(DesktopWarpConnection.State.STOPPED),
@@ -358,11 +397,18 @@ class DesktopHomeConnectionStateTest {
         assertEquals(null, desktopHomeIpMetadata(failed, "WARP", null, old))
         val policy = proxy(DesktopVpnController.State.VERIFIED)
         val unknown = desktopHomeAccess(policy, stopped, true, LinuxPolicyProbeResult.Unavailable("offline"))
+        assertEquals(
+            DesktopHomeAccess.Unconfirmed,
+            desktopHomeAccess(
+                proxy(DesktopVpnController.State.ACTIVE_UNVERIFIED), stopped, false,
+                LinuxPolicyProbeResult.Unavailable("no probe"),
+            ),
+        )
         assertEquals(DesktopHomeAccess.Unconfirmed, unknown)
-        assertEquals(DesktopPowerDiscState.Neutral, unknown.powerState(DesktopPowerDiscState.Connected))
+        assertEquals(DesktopPowerDiscState.Connecting, unknown.powerState(DesktopPowerDiscState.Connected))
         assertEquals(null, desktopHomeIpMetadata(unknown, "WARP", null, old))
         assertEquals(
-            OzeroDesktopBackdropState.Off,
+            OzeroDesktopBackdropState.Connecting,
             desktopHomeBackdropState(
                 singbox(stopped),
                 warp(DesktopWarpConnection.State.VERIFIED),

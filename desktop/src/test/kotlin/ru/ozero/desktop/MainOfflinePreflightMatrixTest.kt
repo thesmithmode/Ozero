@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.runComposeUiTest
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.job
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -93,20 +94,42 @@ internal class MainOfflinePreflightMatrixTest : MainOrchestrationFixture() {
         )
         DesktopPreferencesStore().save(preferences)
         val policy = desktopPolicyTestStore()
-        if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
-            policy.saveConfig(policy.loadConfig().copy(privateDirect = true))
-        }
+        // Reach chain validation with a valid LAN bypass policy on both Windows and Linux.
+        policy.saveConfig(policy.loadConfig().copy(privateDirect = true))
         val runtime = DesktopPolicyRuntime(policy) { error("Unusable profile reached the classifier") }
         assertTrue(runtime.stopAndClose())
-        app(fixture = DesktopAppTestFixture(home, policy, policyRuntime = runtime)) { fixture ->
-            click(onNodeWithContentDescription("Подключить VPN"))
-            awaitState {
-                fixture.logStore.readRecent().any { "Не удалось собрать цепочку sing-box из выбранных профилей." in it }
+        val fixture = DesktopAppTestFixture(home, policy, policyRuntime = runtime)
+        fixture.use {
+            // The root fixture uses real host route discovery; this test needs an offline handover.
+            val state = fixture.contentState()
+            val chainFailure = "Не удалось собрать цепочку sing-box из выбранных профилей."
+            assertNull(state.desktopRoutingSetupFailure("SINGBOX"))
+            assertEquals(chainFailure, state.karingStartupSetupFailure("SINGBOX"))
+            var sessionJob: kotlinx.coroutines.Job? = null
+            try {
+                runComposeUiTest {
+                    mainClock.autoAdvance = false
+                    setContent {
+                        state.coroutineScope = rememberCoroutineScope()
+                        state.DesktopAppContent()
+                    }
+                    settle()
+                    sessionJob = state.coroutineScope.coroutineContext.job
+                    click(onNodeWithContentDescription("Подключить VPN"))
+                    awaitState {
+                        !state.autoConnectPending && state.profileError == "Не удалось подключиться: $chainFailure"
+                    }
+                    awaitState { fixture.logStore.readRecent().any { chainFailure in it } }
+                    assertEquals(DesktopVpnController.State.STOPPED, fixture.connection.snapshot().state)
+                    assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
+                    assertNull(runtime.snapshot().diagnosticFailure)
+                    assertNull(runtime.currentPolicySession)
+                    assertEquals(preferences, DesktopPreferencesStore().load())
+                    assertEquals(listOf(group), DesktopSubscriptionStore().load())
+                }
+            } finally {
+                sessionJob?.let(::retireDesktopAppTestScope)
             }
-            assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
-            assertNull(runtime.snapshot().diagnosticFailure)
-            assertEquals(preferences, DesktopPreferencesStore().load())
-            assertEquals(listOf(group), DesktopSubscriptionStore().load())
         }
     }
 

@@ -72,7 +72,7 @@ internal class WarpProfileSettingsDraftAndRuntimeTest : WarpProfileSettingsScree
         onNodeWithText("Не удалось остановить интерфейс").assertIsDisplayed()
         onNodeWithText("Подключить").assertIsNotEnabled()
         onNodeWithText("Отключить").assertIsEnabled().performClick()
-        onNodeWithText("Переименовать").assertIsNotEnabled()
+        onNodeWithText("Изменить").assertIsNotEnabled()
         onNodeWithText("Создать копию").assertIsNotEnabled()
         assertEquals(listOf("disconnect"), calls.events)
     }
@@ -103,7 +103,7 @@ internal class WarpProfileSettingsDraftAndRuntimeTest : WarpProfileSettingsScree
         val calls = Calls()
         val initial = State(listOf(slot("a", "Travel", ipv6 = false)), "a", stopped)
         val update = render(initial, calls)
-        click("Переименовать")
+        click("Изменить")
         onNode(hasSetTextAction() and hasText("Travel")).performTextReplacement("   ")
         onNodeWithText("Сохранить").assertIsNotEnabled()
         onNodeWithText("Отмена").performClick()

@@ -18,6 +18,9 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 
 @EnabledOnOs(OS.LINUX)
 class LinuxHelperLeasePublicationTest {
+    private fun LinuxWarpRelay.startRelay() =
+        startWarpFullEgress("12345678-1234-4234-8234-123456789abc", "ozero-warp", false)
+
     private val plan = RoutePlan(
         interfaceName = "ozero-warp",
         fwmark = 438,
@@ -31,7 +34,7 @@ class LinuxHelperLeasePublicationTest {
     fun `Linux providers refuse stale configuration on another platform before invoking the helper`() {
         val os = System.getProperty("os.name")
         val relay =
-            LinuxTelegramUnderlayRelay({
+            LinuxWarpRelay({
                 error("unexpected uid lookup")
             }, { _, _ -> error("unexpected Stop") }) { _, _, _, _ ->
                 error("unexpected relay startup")
@@ -43,7 +46,7 @@ class LinuxHelperLeasePublicationTest {
         LinuxDesktopVpnRuntime(engineFactory = { error("unexpected engine startup") }).use { runtime ->
             try {
                 System.setProperty("os.name", "Windows 11")
-                assertThrows(IllegalArgumentException::class.java) { relay.start() }
+                assertThrows(IllegalArgumentException::class.java) { relay.startRelay() }
                 assertThrows(IllegalArgumentException::class.java) { startWarp(warp) }
                 val failure = assertThrows(IllegalStateException::class.java) { runtime.connect("byedpi", "{}") }
                 assertEquals("Linux desktop VPN runtime can only run on Linux", failure.message)
@@ -61,18 +64,20 @@ class LinuxHelperLeasePublicationTest {
     fun `relay validates owner and parent before asking the helper to start`() {
         val parent = "12345678-1234-4234-8234-123456789abc"
         var attempts = 0
-        fun relay(uid: Long) = LinuxTelegramUnderlayRelay({
+        fun relay(uid: Long) = LinuxWarpRelay({
             uid
         }, { _, _ -> error("unexpected Stop") }) { id, _, _, _ ->
             attempts++
             val ready = LinuxHelperReady("READY", port = 443, token = ByteArray(32))
             LinuxHelperSessionLease(id, ready, CompletableFuture()) {}
         }
-        assertThrows(IOException::class.java) { relay(4_294_967_296L).start().close() }
-        assertThrows(IOException::class.java) { relay(1000L).startWarpEgress(parent.uppercase(), "ozero").close() }
-        assertThrows(IOException::class.java) { relay(1000L).startWarpEgress(parent, "eth0").close() }
+        assertThrows(IOException::class.java) { relay(4_294_967_296L).startRelay().close() }
+        assertThrows(IOException::class.java) {
+            relay(1000L).startWarpFullEgress(parent.uppercase(), "ozero", false).close()
+        }
+        assertThrows(IOException::class.java) { relay(1000L).startWarpFullEgress(parent, "eth0", false).close() }
         assertEquals(0, attempts)
-        relay(4_294_967_295L).startWarpEgress(parent, "Ozero-123456789").close()
+        relay(4_294_967_295L).startWarpFullEgress(parent, "Ozero-123456789", false).close()
         assertEquals(1, attempts)
     }
 
@@ -102,7 +107,7 @@ class LinuxHelperLeasePublicationTest {
     }
 
     @Test
-    fun `TGWSS wipes credentials before stopping a lease with partial or conflicting metadata`() {
+    fun `WARP wipes credentials before stopping a lease with partial or conflicting metadata`() {
         for (metadata in listOf(
             LinuxHelperReady("WAIT", port = 12345),
             LinuxHelperReady("READY"),
@@ -111,13 +116,13 @@ class LinuxHelperLeasePublicationTest {
         )) {
             val token = ByteArray(32) { 42 }
             val rollback = IOException("stop rejected")
-            val relay = LinuxTelegramUnderlayRelay({ 1000L }, { _, _ -> error("unexpected Stop") }) { id, _, _, _ ->
+            val relay = LinuxWarpRelay({ 1000L }, { _, _ -> error("unexpected Stop") }) { id, _, _, _ ->
                 LinuxHelperSessionLease(id, metadata.copy(token = token), CompletableFuture()) {
                     assertArrayEquals(ByteArray(32), token)
                     throw rollback
                 }
             }
-            val failure = assertThrows(IOException::class.java) { relay.start() }
+            val failure = assertThrows(IOException::class.java) { relay.startRelay() }
             assertSame(rollback, failure.suppressed.single())
             assertArrayEquals(ByteArray(32), token)
         }
@@ -163,7 +168,7 @@ class LinuxHelperLeasePublicationTest {
     }
 
     @Test
-    fun `TGWSS rejects malformed or already exited leases and wipes credentials before rollback`() {
+    fun `WARP rejects malformed or already exited leases and wipes credentials before rollback`() {
         for ((size, exited) in listOf(31 to false, 33 to false, 32 to true)) {
             val token = ByteArray(size) { 42 }
             val signal = CompletableFuture<Int>()
@@ -171,7 +176,7 @@ class LinuxHelperLeasePublicationTest {
             val rollback = IOException("stop rejected")
             val timeouts = mutableListOf<Long>()
             val relay =
-                LinuxTelegramUnderlayRelay({ 1000L }, { _, _ -> error("unexpected Stop") }) { id, request, _, _ ->
+                LinuxWarpRelay({ 1000L }, { _, _ -> error("unexpected Stop") }) { id, request, _, _ ->
                     assertEquals(1000L, request.getLong("ownerUid"))
                     val ready = LinuxHelperReady("READY", port = 12345, token = token)
                     LinuxHelperSessionLease(id, ready, signal) { timeout ->
@@ -180,8 +185,8 @@ class LinuxHelperLeasePublicationTest {
                         throw rollback
                     }
                 }
-            val failure = assertThrows(IOException::class.java) { relay.start() }
-            assertEquals("Linux TGWSS helper returned invalid readiness metadata", failure.message)
+            val failure = assertThrows(IOException::class.java) { relay.startRelay() }
+            assertEquals("Linux WARP helper returned invalid readiness metadata", failure.message)
             assertSame(rollback, failure.suppressed.single())
             assertEquals(listOf(120_000L), timeouts)
             assertArrayEquals(ByteArray(size), token)
@@ -189,13 +194,13 @@ class LinuxHelperLeasePublicationTest {
     }
 
     @Test
-    fun `TGWSS preserves exact cleanup identity when startup is uncommitted or READY is invalid`() {
+    fun `WARP preserves exact cleanup identity when startup is uncommitted or READY is invalid`() {
         for (preReady in listOf(true, false)) {
             val attempted = mutableListOf<String>()
             val retried = mutableListOf<String>()
             val token = ByteArray(32) { 42 }
             val rollback = IOException("cleanup incomplete")
-            val relay = LinuxTelegramUnderlayRelay(
+            val relay = LinuxWarpRelay(
                 ownerUid = { 1000L },
                 stopLease = { id, timeout ->
                     assertEquals(120_000L, timeout)
@@ -215,7 +220,7 @@ class LinuxHelperLeasePublicationTest {
                     throw rollback
                 }
             }
-            val failure = assertThrows(LinuxTelegramRelayStartupFailure::class.java) { relay.start() }
+            val failure = assertThrows(LinuxWarpRelayStartupFailure::class.java) { relay.startRelay() }
             if (!preReady) assertSame(rollback, failure.suppressed.single())
             assertSame(rollback, assertThrows(IOException::class.java) { failure.pendingCleanup.close() })
             failure.pendingCleanup.close()
@@ -233,10 +238,10 @@ class LinuxHelperLeasePublicationTest {
                 stopLease = { _, _ -> error("no lease to stop") },
             )
             val relay =
-                LinuxTelegramUnderlayRelay({
+                LinuxWarpRelay({
                     1000L
                 }, { _, _ -> error("unexpected Stop") }) { _, _, _, _ -> throw cause }
-            for (start in listOf<() -> Unit>({ startWarp(warp) }, { relay.start() })) {
+            for (start in listOf<() -> Unit>({ startWarp(warp) }, { relay.startRelay() })) {
                 try {
                     val failure = assertThrows(IOException::class.java) { start() }
                     assertSame(cause, failure.cause)

@@ -74,7 +74,8 @@ class NavigationAndEndpointComponentsMatrixTest {
     fun `engine chips render auto and ordered engines and forward selection`() {
         val selected = mutableListOf<EngineId?>()
         val current = mutableStateOf<EngineId?>(null)
-        val order = listOf(EngineId.WARP, EngineId.BYEDPI, EngineId.SINGBOX)
+        val order = listOf(EngineId.WARP, EngineId.MASQUE, EngineId.BYEDPI, EngineId.SINGBOX)
+        val visible = listOf(EngineId.WARP, EngineId.BYEDPI, EngineId.SINGBOX)
 
         composeRule.setContent {
             OzeroTheme {
@@ -85,7 +86,7 @@ class NavigationAndEndpointComponentsMatrixTest {
         composeRule.onNodeWithTag(MainScreenTestTags.ENGINE_CHIPS_ROW).assertIsDisplayed()
         composeRule.onNodeWithTag("${MainScreenTestTags.ENGINE_CHIP_PREFIX}AUTO").assertIsSelected()
         val row = composeRule.onNodeWithTag(MainScreenTestTags.ENGINE_CHIPS_ROW)
-        order.forEachIndexed { index, engine ->
+        visible.forEachIndexed { index, engine ->
             row.performScrollToIndex(index + 1)
             composeRule.onNodeWithTag("${MainScreenTestTags.ENGINE_CHIP_PREFIX}${engine.name}")
                 .assertIsNotSelected()
@@ -100,6 +101,10 @@ class NavigationAndEndpointComponentsMatrixTest {
         row.performScrollToIndex(1)
         composeRule.onNodeWithTag("${MainScreenTestTags.ENGINE_CHIP_PREFIX}BYEDPI").assertIsSelected()
         composeRule.onNodeWithTag("${MainScreenTestTags.ENGINE_CHIP_PREFIX}WARP").assertIsNotSelected()
+        composeRule.runOnIdle { current.value = EngineId.MASQUE }
+        composeRule.onNodeWithTag("${MainScreenTestTags.ENGINE_CHIP_PREFIX}MASQUE").assertDoesNotExist()
+        composeRule.onNodeWithTag("${MainScreenTestTags.ENGINE_CHIP_PREFIX}WARP").assertIsSelected().performClick()
+        assertEquals(EngineId.MASQUE, selected.last())
     }
 
     @Test

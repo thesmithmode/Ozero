@@ -85,6 +85,54 @@ class SharedControlsOptionsComposeTest {
     }
 
     @Test
+    fun discAnimationOptionsRetainClickableStates() {
+        val mode = mutableStateOf(0)
+        val clicked = mutableListOf<Int>()
+        rule.setContent {
+            OzeroTheme {
+                when (mode.value) {
+                    0 -> SharedPowerDisc(
+                        state = PowerDiscState.Connecting,
+                        onClick = { clicked += 0 },
+                        contentDescription = "Connecting",
+                        diameter = 204.dp,
+                        animateIdle = false,
+                        animateHalo = false,
+                    ) { Box(it) }
+                    1 -> SharedPowerDisc(
+                        state = PowerDiscState.Switching,
+                        onClick = { clicked += 1 },
+                        contentDescription = "Switching",
+                        diameter = 204.dp,
+                        modifier = Modifier,
+                        inset = 22.dp,
+                        enabled = true,
+                        animateIdle = false,
+                        neutral = false,
+                        colors = PowerDiscColors(),
+                        buttonModifier = Modifier.testTag(POWER_DISC_TEST_TAG),
+                        animateHalo = true,
+                    ) { Box(it) }
+                    else -> SharedPowerDisc(
+                        state = PowerDiscState.Connected,
+                        onClick = { clicked += 2 },
+                        contentDescription = "Neutral",
+                        diameter = 204.dp,
+                        animateIdle = false,
+                        neutral = true,
+                        animateHalo = false,
+                    ) { Box(it) }
+                }
+            }
+        }
+        listOf("Connecting", "Switching", "Neutral").forEachIndexed { index, label ->
+            rule.runOnIdle { mode.value = index }
+            rule.onNodeWithTag(POWER_DISC_TEST_TAG).assertContentDescriptionEquals(label).performClick()
+        }
+        assertEquals(listOf(0, 1, 2), clicked)
+    }
+
+    @Test
     fun backgroundRetainsContentWhenAnimationAndPaletteChange() {
         val state = mutableStateOf(OzeroBackgroundState.Off)
         val animate = mutableStateOf(false)

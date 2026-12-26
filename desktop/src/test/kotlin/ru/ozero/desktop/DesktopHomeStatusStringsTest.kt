@@ -35,11 +35,23 @@ class DesktopHomeStatusStringsTest {
     }
 
     @Test
+    fun onlyAnOwnedVerifiedTunCanShowSingboxAsConnected() {
+        assertNull(singboxTunStatusKey(null, DesktopHomeAccess.Confirmed))
+        assertNull(singboxTunStatusKey("warp", DesktopHomeAccess.Confirmed))
+        assertNull(singboxTunStatusKey("singbox", DesktopHomeAccess.Standard))
+        assertEquals("desktop_status_checking", singboxTunStatusKey("singbox", DesktopHomeAccess.Checking))
+        assertEquals("desktop_status_unconfirmed", singboxTunStatusKey("singbox", DesktopHomeAccess.Unconfirmed))
+        assertEquals("main_status_connected", singboxTunStatusKey("singbox", DesktopHomeAccess.Confirmed))
+        assertEquals("main_status_connected", singboxTunStatusKey("byedpi-singbox", DesktopHomeAccess.Confirmed))
+        assertEquals("main_status_failed", singboxTunStatusKey("singbox", DesktopHomeAccess.Failed))
+    }
+
+    @Test
     fun `checking local and unverified routes never masquerade as verified in any UI language`() {
         val statuses = mapOf(
             "Проверка подключения…" to "Checking connection…",
             "Локальный режим" to "Local mode",
-            "Маршрут активен" to "Route active",
+            "Доступ в интернет не подтверждён" to "Internet access unverified",
         )
         val keys = statuses.map { (russian, english) ->
             val key = requireNotNull(desktopHomeStatusKey(russian)) { russian }

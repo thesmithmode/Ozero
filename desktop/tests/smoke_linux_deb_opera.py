@@ -113,13 +113,13 @@ class FixtureServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, handler, tls=None, port=0):
+    def __init__(self, handler, tls=None, port=0, host="127.0.0.1"):
         self.tls = tls
         self.events = []
         self.errors = []
         self.accepts = 0
         self.lock = threading.Lock()
-        super().__init__(("127.0.0.1", port), handler)
+        super().__init__((host, port), handler)
 
     def get_request(self):
         connection, address = super().get_request()
@@ -187,7 +187,7 @@ def read_headers(stream):
 
 
 class ProxyHandler(socketserver.StreamRequestHandler):
-    def handle(self):
+    def authorize(self):
         lines = read_headers(self.rfile)
         target = self.server.target
         require(lines and lines[0] == f"CONNECT {target} HTTP/1.1\r\n".encode(), "Unexpected CONNECT target")
@@ -199,6 +199,9 @@ class ProxyHandler(socketserver.StreamRequestHandler):
         expected = "Basic " + base64.b64encode(f"{username}:{DEVICE_PASSWORD}".encode()).decode()
         require(secrets.compare_digest(headers.get("proxy-authorization", ""), expected), "Invalid proxy authentication")
         self.server.record("connect")
+
+    def handle(self):
+        self.authorize()
         with socket.create_connection(("127.0.0.1", self.server.origin_port), timeout=5) as origin:
             self.wfile.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             request = read_headers(self.rfile)
@@ -222,8 +225,8 @@ class OriginHandler(socketserver.StreamRequestHandler):
 
 
 @contextmanager
-def serving(handler, tls=None, port=0):
-    with FixtureServer(handler, tls, port) as server:
+def serving(handler, tls=None, port=0, host="127.0.0.1"):
+    with FixtureServer(handler, tls, port, host) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:

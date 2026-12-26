@@ -33,6 +33,66 @@ class LinuxHelperSessionBrokerTest {
     lateinit var tempDir: Path
 
     @Test
+    fun `DNS inspection uses only the already owned device lease and no payload`() {
+        val requests = mutableListOf<JSONObject>()
+        val process = FakeBrokerProcess(responseOverride = { request ->
+            requests += request
+            val result = if (request.getString("operation") == "inspect-policy-dns") {
+                JSONObject().put("status", "unavailable")
+            } else {
+                JSONObject()
+            }
+            JSONObject().put("requestId", request.getString("requestId")).put("ok", true).put("result", result)
+        })
+        newClient(process).use { client ->
+            val id = uuid()
+            assertThrows(IllegalStateException::class.java) { client.inspectPolicyDns(id, 2_000) }
+            val lease = client.start(id, JSONObject().put("mode", "singbox-tun"))
+            assertEquals("unavailable", client.inspectPolicyDns(id, 2_000).getString("status"))
+            val inspection = requests.single { it.getString("operation") == "inspect-policy-dns" }
+            assertEquals(id, inspection.getString("leaseId"))
+            assertTrue(inspection.isNull("payload"))
+            lease.close()
+        }
+    }
+
+    @Test
+    fun `cancelling DNS inspection while its frame is being written preserves the broker`() {
+        val process = FakeBrokerProcess()
+        val client = newClient(process)
+        LinuxHelperSessionBroker.installClientForPackageSmoke(client).use {
+            client.use {
+                val id = uuid()
+                val lease = client.start(id, JSONObject().put("mode", "singbox-tun"))
+                process.holdNextWrite()
+                val interrupted = AtomicBoolean(false)
+                val caller = Thread {
+                    try {
+                        LinuxHelperSessionBroker.dnsInspection.inspect(id, 2_000)
+                    } catch (_: InterruptedException) {
+                        interrupted.set(true)
+                    }
+                }
+                try {
+                    caller.start()
+                    assertTrue(process.heldWriteEntered.await(2, TimeUnit.SECONDS))
+                    caller.interrupt()
+                    caller.join(2_000)
+                    assertFalse(caller.isAlive)
+                    assertTrue(interrupted.get())
+                    assertEquals(0, process.destroyCalls.get())
+                } finally {
+                    process.releaseHeldWrite()
+                    caller.join(2_000)
+                }
+                assertTrue(process.awaitRequestCount(2, 2_000))
+                lease.close()
+                assertEquals(0, process.destroyCalls.get())
+            }
+        }
+    }
+
+    @Test
     fun `Karing preflight uses a read-only request and preserves helper failures`() {
         val requests = mutableListOf<JSONObject>()
         val process = FakeBrokerProcess(responseOverride = { request ->
@@ -41,7 +101,10 @@ class LinuxHelperSessionBrokerTest {
                 JSONObject()
                     .put("requestId", request.getString("requestId"))
                     .put("ok", true)
-                    .put("result", JSONObject().put("interface", "tun0").put("owner", "karing"))
+                    .put(
+                        "result",
+                        JSONObject().put("interface", "tun0").put("owner", "karing").put("interfaceIndex", 7),
+                    )
             } else {
                 JSONObject()
                     .put("requestId", request.getString("requestId"))
@@ -52,7 +115,9 @@ class LinuxHelperSessionBrokerTest {
             }
         })
         newClient(process).use { client ->
-            assertEquals("tun0", client.karingPreflight().getString("interface"))
+            val owner = ru.ozero.desktop.vpn.core.parseKaringPreflight(client.karingPreflight())
+            assertEquals("tun0", owner?.interfaceName)
+            assertEquals(7, owner?.interfaceIndex)
             val failure = assertThrows(LinuxHelperBrokerException::class.java) { client.karingPreflight() }
             assertEquals("HELPER_FAILED", failure.errorCode)
             assertEquals(listOf("karing-preflight", "karing-preflight"), requests.map { it.getString("operation") })
@@ -146,7 +211,9 @@ class LinuxHelperSessionBrokerTest {
         assertEquals("NekoRay/NekoBox", linuxConflictingVpnProduct("tun0", "nekobox_core")?.name)
         assertEquals("sing-box", linuxConflictingVpnProduct("tun0", "sing-box")?.name)
         assertEquals("Xray/V2Ray", linuxConflictingVpnProduct("tun0", "xray")?.name)
-        assertEquals("AmneziaVPN", linuxConflictingVpnProduct("amn0", null)?.name)
+        assertEquals(null, linuxConflictingVpnProduct("amn0", null))
+        assertEquals("AmneziaVPN", linuxConflictingVpnProduct("awg0", "amneziawg")?.name)
+        assertEquals("AmneziaVPN", linuxConflictingVpnProduct("awg0", "amneziawg-go uid=1000")?.name)
         assertEquals("OpenVPN", linuxConflictingVpnProduct("tun0", "openvpn")?.name)
         assertEquals("ZeroTier", linuxConflictingVpnProduct("ztabcdef", null)?.name)
         assertEquals(null, linuxConflictingVpnProduct("tun7", "unknown-daemon"))
@@ -1257,6 +1324,9 @@ class LinuxHelperSessionBrokerTest {
         private val blockedPipeOutput = PipedOutputStream(blockedPipeInput)
         private val releaseBlockedPipeReader = CountDownLatch(1)
         private var blockRequestWrites = false
+        private val holdNextRequestWrite = AtomicBoolean(false)
+        private val heldWriteRelease = CountDownLatch(1)
+        val heldWriteEntered = CountDownLatch(1)
         private val exited = CountDownLatch(1)
         private val exitFuture = CompletableFuture<Process>()
         private val stopFailuresRemaining = AtomicInteger(stopFailureCount)
@@ -1265,6 +1335,10 @@ class LinuxHelperSessionBrokerTest {
         val requestBytes = java.io.ByteArrayOutputStream()
         private val requestOutput = object : OutputStream() {
             override fun write(value: Int) {
+                if (holdNextRequestWrite.compareAndSet(true, false)) {
+                    heldWriteEntered.countDown()
+                    heldWriteRelease.await()
+                }
                 if (blockRequestWrites) {
                     writeEntered.countDown()
                     blockedPipeOutput.write(value)
@@ -1402,7 +1476,7 @@ class LinuxHelperSessionBrokerTest {
                 when (request.optJSONObject("payload")?.optString("mode")) {
                     "hev", "warp" -> JSONObject().put("ready", "READY")
                     "byedpi" -> JSONObject().put("ready", "READY 42").put("pid", 42)
-                    "tgwss-underlay" ->
+                    "warp-full-egress" ->
                         JSONObject().put("ready", "READY").put("port", 12345).put("token", "A".repeat(43))
                     else -> JSONObject()
                 }
@@ -1452,6 +1526,12 @@ class LinuxHelperSessionBrokerTest {
             check(blockedPipeInput.available() == 1_024)
             blockRequestWrites = true
         }
+
+        fun holdNextWrite() {
+            check(holdNextRequestWrite.compareAndSet(false, true))
+        }
+
+        fun releaseHeldWrite() = heldWriteRelease.countDown()
 
         fun awaitRequestCount(expectedCount: Int, timeoutMillis: Long): Boolean {
             val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)

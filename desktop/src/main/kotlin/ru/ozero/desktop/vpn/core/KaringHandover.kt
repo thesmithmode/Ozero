@@ -19,7 +19,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import ru.ozero.desktop.DesktopVpnRouteOwner
 import ru.ozero.desktop.DesktopVpnRoutes
@@ -34,9 +33,20 @@ internal fun isKaringOwner(owner: String?): Boolean =
     owner?.lowercase()?.removeSuffix(".exe") in setOf("karing", "karingservice", "karingservices")
 
 internal const val KARING_DISPATCH_FAILURE_MESSAGE =
-    "Не удалось отправить команду отключения Karing. Включите System Scheme Call и проверьте ассоциацию karing://."
+    "Не удалось отправить команду отключения Karing. Проверьте получателя и ассоциацию karing://. " +
+        "Отключите VPN вручную; при старой версии Karing или Ozero обновите приложение."
 internal const val KARING_DISCONNECT_TIMEOUT_MESSAGE =
-    "Не удалось подтвердить отключение VPN Karing. Проверьте System Scheme Call и ассоциацию karing://."
+    "Не удалось подтвердить отключение VPN Karing. Проверьте состояние Karing и отключите VPN вручную."
+
+private fun karingPreflightFailure(failure: Exception): DesktopEngineStartOutcome.Failed {
+    val code = (failure as? LinuxHelperBrokerException)?.errorCode
+    val message = if (code != null && code in linuxLocalAuthorizationErrorCodes) {
+        linuxHelperFailureText(code, JSONObject())
+    } else {
+        "Не удалось проверить маршруты VPN."
+    }
+    return DesktopEngineStartOutcome.Failed(true, message, errorCode = "ROUTING_POLICY_UNVERIFIED")
+}
 
 private fun isLocalWindowsPath(path: String): Boolean = Regex("""^[A-Za-z]:[\\/].+""").matches(path)
 
@@ -47,7 +57,7 @@ internal object KaringScheme {
 
     fun send(connect: Boolean): Boolean = dispatch(
         System.getProperty("os.name"),
-        linux = { sendLinux(connect) },
+        linux = { KaringLinuxScheme.send(connect) },
         windows = { sendWindows(connect) },
     )
 
@@ -59,33 +69,10 @@ internal object KaringScheme {
         }
     }.getOrDefault(false)
 
-    private fun sendLinux(connect: Boolean): Boolean = linux(
-        connect,
-        queryHandler = {
-            BoundedProcessOutput.run(
-                {
-                    ProcessBuilder("xdg-mime", "query", "default", "x-scheme-handler/karing")
-                        .redirectErrorStream(true)
-                        .start()
-                },
-                3_000,
-                1_024,
-            ).trim()
-        },
-        readDesktop = { readDesktop(it) },
-        launch = { path, uri ->
-            awaitLaunch(
-                ProcessBuilder("gio", "launch", path, uri)
-                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                    .redirectError(ProcessBuilder.Redirect.DISCARD)
-                    .start(),
-            )
-        },
-        ready = KaringLinuxExecutable::linuxExecutableReady,
-        packageReady = { token ->
-            KaringLinuxExecutable.resolveLinuxExecutable(token)
-                ?.let { KaringLinuxExecutable.verifiedKaringDeb(it) } == true
-        },
+    internal fun sendVerified(connect: Boolean, expected: DesktopVpnRouteOwner?): Boolean = dispatch(
+        System.getProperty("os.name"),
+        linux = { KaringLinuxScheme.send(connect, expected) },
+        windows = { sendWindows(connect) },
     )
 
     private fun sendWindows(connect: Boolean): Boolean = windows(
@@ -119,7 +106,7 @@ internal object KaringScheme {
             val desktop = readDesktop(handler) ?: return false
             val candidate = KaringLinuxDesktop.candidate(desktop) ?: return false
             if (!ready(candidate.token) || (candidate.packageProof && !packageReady(candidate.token))) return false
-            launch(desktop.path, if (connect) CONNECT else DISCONNECT)
+            launch(candidate.token, if (connect) CONNECT else DISCONNECT)
         }.getOrDefault(false)
     }
 
@@ -147,7 +134,7 @@ internal object KaringScheme {
     internal fun awaitLaunch(process: Process): Boolean {
         // A launcher may already have delivered the URI before its wait times out.
         // Treat that outcome as possibly dispatched so the caller observes routes
-        // and can restore Karing if the handover is cancelled or fails.
+        // and avoids dispatching a second command after an uncertain result.
         val completed = try {
             process.waitFor(5, TimeUnit.SECONDS)
         } catch (_: InterruptedException) {
@@ -160,7 +147,7 @@ internal object KaringScheme {
             java.util.logging.Logger.getLogger("KaringHandover")
                 .warning(
                     "Проверка запуска Karing превысила время ожидания. " +
-                        "Проверьте System Scheme Call и ассоциацию karing://.",
+                        "Проверьте состояние Karing и ассоциацию karing://.",
                 )
             return true
         }
@@ -363,7 +350,7 @@ internal object KaringLinuxExecutable {
             directoryPermissions.none { it.name in unsafe }
     }.getOrDefault(false)
 
-    private fun linuxPackageQuery(command: List<String>): String = BoundedProcessOutput.run(
+    internal fun linuxPackageQuery(command: List<String>): String = BoundedProcessOutput.run(
         { ProcessBuilder(command).redirectErrorStream(true).start() },
         3_000,
         1_024,
@@ -422,6 +409,55 @@ private val karingCancellation = KaringCancellationRegistry()
 internal fun cancelKaringHandover(engineId: String): Boolean = karingCancellation.cancel(engineId)
 internal fun cancelCurrentKaringHandover(): Boolean = karingCancellation.cancelCurrent()
 
+private data class LinuxPreflightResult(
+    val route: DesktopVpnRouteOwner? = null,
+    val failure: DesktopEngineStartOutcome.Failed? = null,
+)
+
+private fun DesktopVpnRouteOwner.matchesLinuxInterface(verified: DesktopVpnRouteOwner?): Boolean =
+    verified != null &&
+        interfaceName == verified.interfaceName &&
+        interfaceIndex != null &&
+        interfaceIndex > 0 &&
+        interfaceIndex == verified.interfaceIndex
+
+private fun selectExpectedRoute(
+    localRoutes: Set<DesktopVpnRouteOwner>?,
+    expectedRoute: DesktopVpnRouteOwner?,
+): DesktopVpnRouteOwner? {
+    if (expectedRoute == null) return localRoutes?.singleOrNull()
+    return localRoutes?.filter { it.interfaceName == expectedRoute.interfaceName }
+        ?.singleOrNull()?.takeIf { it == expectedRoute }
+}
+
+private fun inspectKaringLocalRoutes(snapshot: () -> Set<DesktopVpnRouteOwner>?): Set<DesktopVpnRouteOwner>? = try {
+    snapshot()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    null
+}
+
+private fun canAutomaticallyHandoverKaring(
+    failure: DesktopEngineStartOutcome.Failed,
+    consent: Boolean,
+    systemVpn: Boolean,
+): Boolean =
+    consent &&
+        systemVpn &&
+        failure.cleanupComplete &&
+        failure.errorCode == "ROUTE_CONFLICT" &&
+        isKaringOwner(failure.conflictOwner) &&
+        failure.conflictInterface != null
+
+private fun karingRouteConflict(route: DesktopVpnRouteOwner) = DesktopEngineStartOutcome.Failed(
+    cleanupComplete = true,
+    message = "Обнаружен активный VPN Karing.",
+    errorCode = "ROUTE_CONFLICT",
+    conflictInterface = route.interfaceName,
+    conflictOwner = "karing",
+)
+
 internal class KaringHandover(
     private val linuxPreflight: (() -> DesktopVpnRouteOwner?)?,
     private val snapshot: () -> Set<DesktopVpnRouteOwner>?,
@@ -429,8 +465,8 @@ internal class KaringHandover(
     private val windows: () -> Boolean,
     private val windowsOwnerVerified: () -> Boolean = { false },
     private val pause: suspend () -> Unit = { delay(1_000) },
-    private val restorePause: suspend () -> Unit = { delay(1_000) },
     private val windowsExternalProbe: (() -> Set<DesktopVpnRouteOwner>)? = null,
+    private val sendVerified: ((Boolean, DesktopVpnRouteOwner?) -> Boolean)? = null,
 ) {
     constructor(
         snapshot: () -> Set<DesktopVpnRouteOwner>?,
@@ -441,20 +477,17 @@ internal class KaringHandover(
 
     private val owner = AtomicReference<Job?>(null)
 
-    // Reserve ownership while restoration is in progress, even after the caller claims it.
-    private val restoringOwner = Job()
-
     suspend fun start(
         consent: Boolean,
         systemVpn: Boolean,
         isCancelled: () -> Boolean = { false },
-        onRestoreFailed: () -> Unit = {},
         onWaiting: () -> Boolean = { true },
         onStarting: () -> Unit = {},
         onHandoverReleased: () -> Unit = {},
         validateBeforeHandover: () -> String? = { null },
+        prepareBeforeHandover: (suspend () -> DesktopEngineStartOutcome?)? = null,
         expectedRoute: DesktopVpnRouteOwner? = null,
-        retryCancelledWithoutStart: () -> Boolean = { false },
+        onRestoreResult: (KaringRestoreResult) -> Unit = {},
         start: suspend () -> DesktopEngineStartOutcome,
     ): DesktopEngineStartOutcome {
         startGuard(isCancelled)?.let { return it }
@@ -465,7 +498,9 @@ internal class KaringHandover(
             preflightOwner = selected
         }
         if (expectedRoute != null && preflightOwner != expectedRoute) {
-            return DesktopEngineStartOutcome.Failed(true, "VPN изменился во время подготовки подключения.")
+            return DesktopEngineStartOutcome.Failed(
+                true, "VPN изменился во время подготовки подключения.", errorCode = "ROUTING_POLICY_UNVERIFIED",
+            )
         }
         val initial = preflight ?: run {
             onStarting()
@@ -473,8 +508,23 @@ internal class KaringHandover(
             start()
         }
         val failure = initial as? DesktopEngineStartOutcome.Failed ?: return initial
-        val unverifiedLinuxOwner = !windows() && linuxPreflight != null && preflightOwner == null
-        if (!canHandover(failure, consent, systemVpn) || unverifiedLinuxOwner) return initial
+        // A startup conflict can report a process name even when the helper could not prove ownership.
+        val unverifiedLinuxOwner = !windows() && linuxPreflight != null && preflight == null
+        if (!canAutomaticallyHandoverKaring(failure, consent, systemVpn) || unverifiedLinuxOwner) return initial
+        handoverPreparationFailure(onWaiting, isCancelled, validateBeforeHandover, prepareBeforeHandover)
+            ?.let { return it }
+        return performHandover(
+            failure, preflightRoutes, preflightOwner, isCancelled, onStarting,
+            onHandoverReleased, validateBeforeHandover, onRestoreResult, start,
+        )
+    }
+
+    private suspend fun handoverPreparationFailure(
+        onWaiting: () -> Boolean,
+        isCancelled: () -> Boolean,
+        validateBeforeHandover: () -> String?,
+        prepareBeforeHandover: (suspend () -> DesktopEngineStartOutcome?)?,
+    ): DesktopEngineStartOutcome? {
         if (!onWaiting() || isCancelled()) return DesktopEngineStartOutcome.Cancelled
         val validationFailure = validateBeforeHandover()
         val blocked = when {
@@ -483,34 +533,18 @@ internal class KaringHandover(
             else -> null
         }
         if (blocked != null) return blocked
-        return performHandover(
-            failure, preflightRoutes, preflightOwner, isCancelled, onRestoreFailed, onStarting,
-            onHandoverReleased, validateBeforeHandover, retryCancelledWithoutStart, start,
-        )
+        if (prepareBeforeHandover != null) {
+            prepareBeforeHandover()?.let { return it }
+            if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
+            validateBeforeHandover()?.let { return DesktopEngineStartOutcome.Failed(true, it) }
+        }
+        return null
     }
 
     private fun startGuard(isCancelled: () -> Boolean): DesktopEngineStartOutcome? = when {
         owner.get() != null -> DesktopEngineStartOutcome.Rejected
         isCancelled() -> DesktopEngineStartOutcome.Cancelled
         else -> null
-    }
-
-    private fun canHandover(
-        failure: DesktopEngineStartOutcome.Failed,
-        consent: Boolean,
-        systemVpn: Boolean,
-    ): Boolean {
-        if (!consent || !systemVpn || !failure.cleanupComplete) return false
-        if (failure.errorCode != "ROUTE_CONFLICT") return false
-        return isKaringOwner(failure.conflictOwner) && failure.conflictInterface != null
-    }
-
-    private fun inspectLocalRoutes(): Set<DesktopVpnRouteOwner>? = try {
-        snapshot()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        null
     }
 
     private suspend fun preparePreflight(
@@ -520,59 +554,87 @@ internal class KaringHandover(
         expectedRoute: DesktopVpnRouteOwner?,
         onObserved: (Set<DesktopVpnRouteOwner>, DesktopVpnRouteOwner?) -> Unit,
     ): DesktopEngineStartOutcome? {
-        if (systemVpn && windows() && windowsExternalProbe != null) {
-            val externalFailure = inspectWindowsExternalRoutes()
-            if (externalFailure != null) return externalFailure
-        }
-        val shouldInspectLinux = consent && systemVpn && !windows()
-        val verifiedLinuxRoute = if (shouldInspectLinux && linuxPreflight != null) {
-            try {
-                withContext(Dispatchers.IO) {
-                    // This unprivileged snapshot is an optional handover hint, not
-                    // the authoritative routing admission. Unknown or ambiguous
-                    // observations must not prevent the real helper from checking
-                    // the network. They never authorize an automatic disconnect.
-                    val localRoutes = inspectLocalRoutes()
-                    val selected = if (expectedRoute == null) {
-                        localRoutes?.singleOrNull()
-                    } else {
-                        localRoutes?.filter { it.interfaceName == expectedRoute.interfaceName }
-                            ?.singleOrNull()?.takeIf { it == expectedRoute }
-                    }
-                    if (localRoutes != null) onObserved(localRoutes, selected)
-                    if (selected != null) linuxPreflight.invoke() else null
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                return preflightFailure(failure)
-            }
-        } else {
-            null
-        }
+        inspectWindowsPreflightFailure(systemVpn, onObserved)?.let { return it }
+        val linuxPreflight = inspectLinuxPreflightRoute(consent, systemVpn, expectedRoute, onObserved)
+        linuxPreflight.failure?.let { return it }
         if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
-        return if (consent && systemVpn) {
-            val route = if (windows()) {
-                routes()?.let { observed ->
-                    observed.singleOrNull().also { onObserved(observed, it) }?.takeIf { isVerifiedKaring(it) }
+        return selectedHandoverRoute(consent, systemVpn, linuxPreflight.route, onObserved)
+    }
+
+    private suspend fun inspectWindowsPreflightFailure(
+        systemVpn: Boolean,
+        onObserved: (Set<DesktopVpnRouteOwner>, DesktopVpnRouteOwner?) -> Unit,
+    ): DesktopEngineStartOutcome.Failed? {
+        if (!systemVpn || !windows() || windowsExternalProbe == null) return null
+        val externalFailure = inspectWindowsExternalRoutes() ?: return null
+        if (!isKaringOwner(externalFailure.conflictOwner)) return externalFailure
+        val observed = withContext(Dispatchers.IO) { inspectKaringLocalRoutes(snapshot) }
+        val candidate = observed?.singleOrNull()
+        val selected = candidate?.takeIf {
+            it.interfaceName.equals(externalFailure.conflictInterface, true) &&
+                it.interfaceIndex != null &&
+                isVerifiedKaring(it)
+        }
+        if (observed == null || selected == null) {
+            return externalFailure.copy(conflictOwner = null, handoverManager = "manual")
+        }
+        onObserved(observed, selected)
+        return externalFailure
+    }
+
+    private suspend fun inspectLinuxPreflightRoute(
+        consent: Boolean,
+        systemVpn: Boolean,
+        expectedRoute: DesktopVpnRouteOwner?,
+        onObserved: (Set<DesktopVpnRouteOwner>, DesktopVpnRouteOwner?) -> Unit,
+    ): LinuxPreflightResult {
+        if (!consent || !systemVpn) return LinuxPreflightResult()
+        if (windows() || linuxPreflight == null) return LinuxPreflightResult()
+        return try {
+            withContext(Dispatchers.IO) {
+                // This unprivileged snapshot is an optional handover hint, not
+                // the authoritative routing admission. Unknown or ambiguous
+                // observations never authorize an automatic disconnect.
+                val localRoutes = inspectKaringLocalRoutes(snapshot)
+                val selected = selectExpectedRoute(localRoutes, expectedRoute)
+                if (localRoutes != null) onObserved(localRoutes, selected)
+                if (selected == null) return@withContext LinuxPreflightResult()
+                val verified = linuxPreflight.invoke()
+                if (verified != null && !selected.matchesLinuxInterface(verified)) {
+                    // A later startup conflict cannot renew consent for a changed interface.
+                    return@withContext LinuxPreflightResult(
+                        failure = DesktopEngineStartOutcome.Failed(
+                            true, "VPN изменился во время подготовки подключения.",
+                            errorCode = "ROUTE_CONFLICT",
+                            conflictInterface = selected.interfaceName,
+                            handoverManager = "manual",
+                        ),
+                    )
                 }
-            } else {
-                verifiedLinuxRoute
+                LinuxPreflightResult(route = verified)
             }
-            if (route != null) {
-                DesktopEngineStartOutcome.Failed(
-                    cleanupComplete = true,
-                    message = "Обнаружен активный VPN Karing.",
-                    errorCode = "ROUTE_CONFLICT",
-                    conflictInterface = route.interfaceName,
-                    conflictOwner = "karing",
-                )
-            } else {
-                null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            LinuxPreflightResult(failure = karingPreflightFailure(failure))
+        }
+    }
+
+    private suspend fun selectedHandoverRoute(
+        consent: Boolean,
+        systemVpn: Boolean,
+        verifiedLinuxRoute: DesktopVpnRouteOwner?,
+        onObserved: (Set<DesktopVpnRouteOwner>, DesktopVpnRouteOwner?) -> Unit,
+    ): DesktopEngineStartOutcome? {
+        if (!consent || !systemVpn) return null
+        val route = if (windows()) {
+            routes()?.let { observed ->
+                observed.singleOrNull().also { onObserved(observed, it) }?.takeIf { isVerifiedKaring(it) }
             }
         } else {
-            null
+            verifiedLinuxRoute
         }
+        return route?.let(::karingRouteConflict)
     }
 
     private suspend fun inspectWindowsExternalRoutes(): DesktopEngineStartOutcome.Failed? {
@@ -596,9 +658,21 @@ internal class KaringHandover(
                 false
             }
             if (verifiedKaring) {
-                val handled = withContext(Dispatchers.IO) { inspectLocalRoutes() }
-                    ?.any { it.interfaceName == route.interfaceName && it.interfaceIndex == route.interfaceIndex }
-                if (handled == true) continue
+                val handled = withContext(Dispatchers.IO) {
+                    inspectKaringLocalRoutes(snapshot)?.filter {
+                        it.interfaceName == route.interfaceName && it.interfaceIndex == route.interfaceIndex
+                    }?.singleOrNull()
+                }
+                if (handled == route) {
+                    return DesktopEngineStartOutcome.Failed(
+                        cleanupComplete = true,
+                        message = "Обнаружен активный VPN Karing.",
+                        errorCode = "ROUTE_CONFLICT",
+                        conflictInterface = route.interfaceName,
+                        conflictOwner = "karing",
+                        conflictAdapterDescription = route.displayName,
+                    )
+                }
             }
             return DesktopEngineStartOutcome.Failed(
                 cleanupComplete = true,
@@ -623,7 +697,7 @@ internal class KaringHandover(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                return preflightFailure(failure)
+                return karingPreflightFailure(failure)
             }
         } else {
             null
@@ -643,15 +717,12 @@ internal class KaringHandover(
         ) {
             return failure
         }
-        if (!windows() && linuxPreflight != null && !route.interfaceName.equals(verified?.interfaceName, true)) {
-            return failure
-        }
+        if (!windows() && linuxPreflight != null && !route.matchesLinuxInterface(verified)) return failure
         return null
     }
 
     private class HandoverProgress {
         var dispatched = false
-        var retryInvoked = false
         var retryResult: DesktopEngineStartOutcome? = null
     }
 
@@ -660,11 +731,10 @@ internal class KaringHandover(
         preflightRoutes: Set<DesktopVpnRouteOwner>?,
         preflightOwner: DesktopVpnRouteOwner?,
         isCancelled: () -> Boolean,
-        onRestoreFailed: () -> Unit,
         onStarting: () -> Unit,
         onHandoverReleased: () -> Unit,
         validateBeforeHandover: () -> String?,
-        retryCancelledWithoutStart: () -> Boolean,
+        onRestoreResult: (KaringRestoreResult) -> Unit,
         start: suspend () -> DesktopEngineStartOutcome,
     ): DesktopEngineStartOutcome {
         val job = currentCoroutineContext()[Job] ?: return failure
@@ -679,7 +749,9 @@ internal class KaringHandover(
                 val changed = validateConflict(failure, preflightRoutes, preflightOwner)
                 if (changed == null && !isCancelled() && job.isActive) {
                     withContext(NonCancellable) {
-                        if (!isCancelled() && job.isActive) progress.dispatched = send(false)
+                        if (!isCancelled() && job.isActive) {
+                            progress.dispatched = sendVerified?.invoke(false, preflightOwner) ?: send(false)
+                        }
                     }
                 }
                 changed
@@ -696,7 +768,7 @@ internal class KaringHandover(
                 failure, progress, isCancelled, onStarting, onHandoverReleased, validateBeforeHandover, start,
             )
         } finally {
-            releaseHandover(job, progress, failure, onRestoreFailed, retryCancelledWithoutStart)
+            releaseHandover(job, progress, onRestoreResult)
         }
     }
 
@@ -726,7 +798,6 @@ internal class KaringHandover(
                 onHandoverReleased()
                 onStarting()
                 if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
-                progress.retryInvoked = true
                 progress.retryResult = start()
                 return checkNotNull(progress.retryResult)
             }
@@ -735,120 +806,25 @@ internal class KaringHandover(
         return timeout
     }
 
-    private suspend fun releaseHandover(
+    private fun releaseHandover(
         job: Job,
         progress: HandoverProgress,
-        failure: DesktopEngineStartOutcome.Failed,
-        onRestoreFailed: () -> Unit,
-        retryCancelledWithoutStart: () -> Boolean,
+        onRestoreResult: (KaringRestoreResult) -> Unit,
     ) {
         if (progress.retryResult == DesktopEngineStartOutcome.Started) return
-        if (!progress.dispatched) {
-            owner.compareAndSet(job, null)
-            return
-        }
-        val cleaned = !progress.retryInvoked ||
-            (progress.retryResult as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true ||
-            (progress.retryResult == DesktopEngineStartOutcome.Cancelled && retryCancelledWithoutStart())
-        val pending = failure.conflictInterface.takeIf { !progress.retryInvoked }
-        if (finishOwned(job, false, cleaned, pending) == KaringRestoreResult.FAILED) onRestoreFailed()
-    }
-
-    suspend fun finish(success: Boolean, cleanupComplete: Boolean): KaringRestoreResult {
-        val job = currentCoroutineContext()[Job] ?: return KaringRestoreResult.SKIPPED
-        return finishOwned(job, success, cleanupComplete)
-    }
-
-    private suspend fun finishOwned(
-        job: Job,
-        success: Boolean,
-        cleanupComplete: Boolean,
-        pendingDisconnect: String? = null,
-    ): KaringRestoreResult {
-        if (!owner.compareAndSet(job, restoringOwner)) return KaringRestoreResult.SKIPPED
+        owner.compareAndSet(job, null)
+        if (!progress.dispatched) return
         try {
-            if (success || !cleanupComplete) return KaringRestoreResult.SKIPPED
-            return withContext(NonCancellable + Dispatchers.IO) {
-                // Cleanup must survive cancellation of the startup. Its own timeout still
-                // cancels suspended waits if route inspection or recovery takes too long.
-                try {
-                    withTimeoutOrNull(24_000) { restoreRoutes(pendingDisconnect) } ?: restoreFailed()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    restoreFailed()
-                }
-            }
-        } finally {
-            owner.compareAndSet(restoringOwner, null)
+            onRestoreResult(KaringRestoreResult.SKIPPED)
+        } catch (_: Exception) {
+            // Diagnostics must not alter cleanup or the original outcome.
         }
     }
 
-    private suspend fun restoreRoutes(pendingDisconnect: String?): KaringRestoreResult {
-        var observed = snapshot()
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12)
-        var remaining = 12
-        while (remaining-- > 0) {
-            val route = observed?.singleOrNull() ?: break
-            if (pendingDisconnect == null || !route.interfaceName.equals(pendingDisconnect, true)) break
-            if (!isRestorableKaring(route)) break
-            if (System.nanoTime() >= deadline) break
-            restorePause()
-            observed = snapshot()
-        }
-        if (observed == null || observed.isNotEmpty()) return KaringRestoreResult.SKIPPED
-        if (!send(true)) return restoreFailed()
-
-        // The scheme handler acknowledges delivery only. Observe the route without
-        // sending another command, and stop if ownership becomes ambiguous.
-        val restoreDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12)
-        repeat(13) { attempt ->
-            val routes = snapshot() ?: return restoreFailed()
-            if (routes.isNotEmpty()) {
-                val route = routes.singleOrNull()
-                return if (route != null && isRestorableKaring(route)) {
-                    KaringRestoreResult.RESTORED
-                } else {
-                    restoreFailed()
-                }
-            }
-            if (attempt == 12 || System.nanoTime() >= restoreDeadline) return restoreFailed()
-            restorePause()
-        }
-        return restoreFailed()
-    }
-
-    private fun restoreFailed(): KaringRestoreResult {
-        java.util.logging.Logger.getLogger("KaringHandover")
-            .warning(
-                "Не удалось подтвердить восстановление Karing. " +
-                    "Проверьте System Scheme Call и ассоциацию karing://.",
-            )
-        return KaringRestoreResult.FAILED
-    }
-
-    private suspend fun isRestorableKaring(route: DesktopVpnRouteOwner): Boolean = try {
-        if (windows()) {
-            isVerifiedKaring(route)
-        } else if (linuxPreflight != null) {
-            route.interfaceName.equals(linuxPreflight.invoke()?.interfaceName, true)
-        } else {
-            isVerifiedKaring(route)
-        }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        false
-    }
-
-    private fun preflightFailure(failure: Exception): DesktopEngineStartOutcome.Failed {
-        val code = (failure as? LinuxHelperBrokerException)?.errorCode
-        val message = if (code != null && code in linuxLocalAuthorizationErrorCodes) {
-            linuxHelperFailureText(code, JSONObject())
-        } else {
-            "Не удалось проверить маршруты VPN."
-        }
-        return DesktopEngineStartOutcome.Failed(true, message, errorCode = "ROUTING_POLICY_UNVERIFIED")
+    suspend fun finish(): KaringRestoreResult {
+        val job = currentCoroutineContext()[Job] ?: return KaringRestoreResult.SKIPPED
+        owner.compareAndSet(job, null)
+        return KaringRestoreResult.SKIPPED
     }
 
     private suspend fun routes(): Set<DesktopVpnRouteOwner>? = withContext(Dispatchers.IO) { snapshot() }
@@ -867,15 +843,18 @@ internal class KaringHandover(
 
 internal fun parseKaringPreflight(result: JSONObject): DesktopVpnRouteOwner? {
     if (result.length() == 0) return null
-    require(result.length() == 2 && result.getString("owner") == "karing")
+    require(result.length() == 3 && result.getString("owner") == "karing")
     val name = result.getString("interface")
     require(Regex("[A-Za-z0-9_.-]{1,15}").matches(name))
-    return DesktopVpnRouteOwner(name, "karing")
+    val index = result.get("interfaceIndex")
+    require(index is Int && index > 0)
+    return DesktopVpnRouteOwner(name, "karing", index)
 }
 
 internal val defaultKaringHandover = KaringHandover(
     snapshot = DesktopVpnRoutes::preflightSnapshot,
     send = KaringScheme::send,
+    sendVerified = KaringScheme::sendVerified,
     windows = { System.getProperty("os.name").startsWith("Windows", true) },
     windowsOwnerVerified = KaringScheme::windowsReady,
     windowsExternalProbe = WindowsExternalVpnPreflight::snapshot,
@@ -891,12 +870,12 @@ internal suspend fun startWithKaringHandover(
     systemVpn: Boolean = false,
     engineId: String,
     isCancelled: () -> Boolean = { false },
-    onRestoreFailed: () -> Unit = {},
     handover: KaringHandover = defaultKaringHandover,
     onHandoverReleased: () -> Unit = {},
     validateBeforeHandover: () -> String? = { null },
+    prepareBeforeHandover: (suspend () -> DesktopEngineStartOutcome?)? = null,
     expectedRoute: DesktopVpnRouteOwner? = null,
-    retryCancelledWithoutStart: () -> Boolean = { false },
+    onRestoreResult: (KaringRestoreResult) -> Unit = {},
     start: suspend () -> DesktopEngineStartOutcome,
 ): DesktopEngineStartOutcome {
     val attempt = KaringCancellationRegistry.Attempt(engineId)
@@ -905,13 +884,13 @@ internal suspend fun startWithKaringHandover(
         handover.start(
             consent, systemVpn,
             isCancelled = { attempt.cancelled.get() || isCancelled() },
-            onRestoreFailed = onRestoreFailed,
             onWaiting = { karingCancellation.register(attempt) },
             onStarting = { karingCancellation.release(attempt) },
             onHandoverReleased = onHandoverReleased,
             validateBeforeHandover = validateBeforeHandover,
+            prepareBeforeHandover = prepareBeforeHandover,
             expectedRoute = expectedRoute,
-            retryCancelledWithoutStart = retryCancelledWithoutStart,
+            onRestoreResult = onRestoreResult,
             start = start,
         )
     } finally {
@@ -920,9 +899,5 @@ internal suspend fun startWithKaringHandover(
 }
 
 internal suspend fun finishKaringHandover(
-    success: Boolean,
-    cleanupComplete: Boolean = false,
     handover: KaringHandover = defaultKaringHandover,
-): KaringRestoreResult {
-    return handover.finish(success, cleanupComplete)
-}
+): KaringRestoreResult = handover.finish()

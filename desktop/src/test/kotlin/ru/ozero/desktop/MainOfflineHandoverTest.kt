@@ -3,7 +3,10 @@ package ru.ozero.desktop
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import java.io.ByteArrayOutputStream
@@ -93,10 +96,18 @@ internal class MainOfflineHandoverTest : MainOrchestrationFixture() {
                 runOnIdle { state.autoConnectDesktopEngine() }
                 awaitMessage(title)
                 try {
-                    click("Отключить и продолжить")
+                    if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+                        // Linux FPTN does not carry an identity-bound handover yet.
+                        onNodeWithText("Отключить и продолжить").assertDoesNotExist()
+                        click("Повторить")
+                    } else {
+                        onNodeWithText("Повторить").assertDoesNotExist()
+                        click("Отключить и продолжить")
+                    }
                     awaitState { attempts.get() == 3 }
-                    onNodeWithText(decline).assertIsNotEnabled()
-                    onNodeWithText("Подключение…").assertIsNotEnabled()
+                    onNodeWithText(decline).assertDoesNotExist()
+                    onNodeWithText("Отменить подключение").assertIsEnabled()
+                    onNode(hasText("Подключение…") and hasClickAction()).assertIsNotEnabled()
                 } finally {
                     release.countDown()
                 }

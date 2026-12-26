@@ -42,6 +42,11 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("CERT_SHA1_HASH_PROP_ID", native)
         self.assertIn("OZERO_SCRIPT_HASH", native)
         self.assertIn("CREATE_UNICODE_ENVIRONMENT", native)
+        environment = native[native.index("std::wstring environment;"):native.index("if (!CreateProcessW(")]
+        self.assertIn('environmentItem(environment, L"PATH", system);', environment)
+        self.assertIn('environmentItem(environment, L"PATHEXT", L".EXE");', environment)
+        self.assertEqual(environment.count('L"PATHEXT"'), 1)
+        self.assertNotIn("GetEnvironmentVariable", environment)
         self.assertIn("OZERO_MANIFEST_HASH", native)
         self.assertIn("MOVEFILE_DELAY_UNTIL_REBOOT", native)
         self.assertIn("ERROR_SUCCESS_REBOOT_REQUIRED", native)
@@ -51,9 +56,18 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("OzeroServiceApp", runner)
         self.assertIn("OZERO_UNINSTALL_HASH", native)
         self.assertIn("OZERO_MODULE_HASH", native)
+        self.assertIn("readBootstrapStage", native)
+        self.assertIn("Win32 error ", native)
+        self.assertIn("Child PowerShell exited with code ", native)
         self.assertIn("Global\\\\OzeroServiceSetup-operation-v1", native)
         self.assertIn("/DEPENDENTLOADFLAG:0x800", builder)
         self.assertIn("Set-AuthenticodeSignature", builder)
+        self.assertIn("[switch]$Install", builder)
+        self.assertIn("-Verb RunAs -Wait -PassThru", builder)
+        self.assertLess(builder.index("The generated service setup did not pass publisher signature verification"), builder.index("if ($Install)"))
+        self.assertIn("ozero-windows-service-package-unsigned", (ROOT / "docs/desktop-windows-privilege.md").read_text(encoding="utf-8"))
+        stager = PACKAGE_STAGER.read_text(encoding="utf-8")
+        self.assertIn("README-ServicePackage.md", stager)
         self.assertIn("Test-OzeroPackage", runner)
         self.assertIn("Assert-Publisher $To", runner)
         self.assertLess(runner.index("Installer component does not match the signed release"), runner.index("Import-Module"))
@@ -66,6 +80,9 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("Start-Process -FilePath $bootstrapper -ArgumentList '--install'", smoke)
         self.assertIn("Start-Process -FilePath $installedExe -ArgumentList '--uninstall'", smoke)
         self.assertIn("Bootstrapper did not start the network service", smoke)
+        self.assertIn("-RedirectStandardError $stderrPath", smoke)
+        self.assertIn("bootstrap-stage.txt", runner)
+        self.assertIn("Set-BootstrapStage 'service-install-started'", runner)
         self.assertIn("desktop/windows/Test-ServiceBootstrapper.ps1", workflow)
         self.assertIn("Exercise installed Windows network service lifecycle after EXE", workflow)
 
@@ -182,16 +199,35 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
     def test_service_pipe_accept_observes_stop_and_restores_blocking_io(self):
         source = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
         accept = source[source.index("internal fun awaitPipeClient"):source.index("internal fun activeConsoleCaller")]
+        serve = source[source.index("internal fun serveOnePipe"):source.index("internal fun awaitPipeClient")]
         self.assertIn("PIPE_NOWAIT", source)
         self.assertIn("while (!stopRequested.get())", accept)
         self.assertIn("ERROR_PIPE_LISTENING -> Thread.sleep(50)", accept)
         self.assertIn("ERROR_PIPE_CONNECTED -> return true", accept)
-        self.assertIn("SetNamedPipeHandleState", source)
-        stop_check = source.index("if (!pipeIo.awaitClient(pipe) || stopRequested.get()) return")
-        restore_mode = source.index("SetNamedPipeHandleState")
-        authenticate = source.index("pipeIo.authenticate(pipe, allowedCaller, authenticatedProcessId)")
+        stop_check = serve.index("if (!pipeIo.awaitClient(pipe) || stopRequested.get()) return")
+        restore_mode = serve.index("SetNamedPipeHandleState")
+        authenticate = serve.index("pipeIo.authenticate(pipe, allowedCaller, authenticatedProcessId)")
         self.assertLess(stop_check, restore_mode)
         self.assertLess(restore_mode, authenticate)
+
+    def test_packet_pipe_authenticates_native_process_before_accepting_owner(self):
+        source = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
+        packet = source[source.index("private inner class PacketPipeSession"):source.index("internal fun serveOnePipe")]
+        native_pid = packet.index("namedPipeClientProcessId(pipe)")
+        owner_check = packet.index("pid == expected.processId")
+        authenticate = packet.index("authenticateCaller(pipe, expected, pid)")
+        self.assertLess(native_pid, owner_check)
+        self.assertLess(owner_check, authenticate)
+
+    def test_urnetwork_uses_service_owned_packet_tunnel_on_windows(self):
+        adapter_path = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/engines/urnetwork/UrnetworkDesktopHostAdapter.kt"
+        source = adapter_path.read_text(encoding="utf-8")
+        windows = source[source.index("internal fun openWindowsTunnel"):source.index("internal class UrnetworkWindowsServiceTunnel")]
+        self.assertIn("WindowsNetworkBrokerClient.shared.startPacketSession", windows)
+        self.assertIn("WindowsPacketTunnelKind.URNETWORK", windows)
+        self.assertIn("platformLease = session.lease", windows)
+        self.assertNotIn("WintunTunnelProvider", windows)
+        self.assertNotIn("wintun.dll", windows.lower())
 
     def test_service_reads_only_bounded_frame_length_before_authenticating_each_request(self):
         host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
@@ -247,7 +283,16 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         loop_start = host.index("internal fun runServiceLoop")
         production = host[host.index("private fun runService()"):loop_start]
         binding = production[production.index("runServiceLoop("):]
-        self.assertIn("recoverHev = hevBackend::recoverBeforeNetworkRestoration", binding)
+        self.assertIn("directRegistry = installedWindowsDirectSmokeRegistry", production)
+        release = (ROOT / "desktop/src/production/kotlin/ru/ozero/desktop/ReleasePackageChecks.kt").read_text(
+            encoding="utf-8",
+        )
+        self.assertRegex(release, r"installedWindowsDirectSmokeRegistry\([\s\S]*?\):[^=]+ = null")
+        self.assertRegex(
+            binding,
+            r"recoverHev\s*=\s*\{\s*classifierStager\.recover\(\)\s*"
+            r"hevBackend\.recoverBeforeNetworkRestoration\(\)\s*\},",
+        )
         self.assertIn("recoverWarp = { journal.recoverWarpTunnel(warpBackend) }", binding)
         self.assertIn("recoverNetwork = configurator::recoverServiceNetworkState", binding)
         self.assertIn("acceptClient = { serveOnePipe(leases, journal) }", binding)
@@ -295,11 +340,22 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertLess(running, loop.index("leases.retryDisconnectedOwnerCleanup()"))
         self.assertLess(loop.index("leases.retryDisconnectedOwnerCleanup()"), loop.index("acceptClient()"))
         lease = (SERVICE_SOURCE / "WindowsNetworkLeaseService.kt").read_text(encoding="utf-8")
-        steps = lease[lease.index("recoverHevProcesses: () -> Unit"):lease.index("fun stopForServiceShutdown")]
+        steps = lease[lease.index("recoverHevProcesses: () -> Unit"):lease.index("internal fun stopNetworkLease")]
         self.assertLess(steps.index("recoverHevProcesses()"), steps.index("recoverWarpTunnel()"))
         self.assertLess(steps.index("recoverWarpTunnel()"), steps.index("recoverNetworkState()"))
         self.assertLess(steps.index("recoverNetworkState()"), steps.index("clearRecovered()"))
         self.assertIn("releaseOwner = leases::releaseAfterPipeDisconnect", serve_method)
+        release = lease[lease.index("override fun releaseAfterPipeDisconnect"):lease.index("val retryDisconnectedOwnerCleanup")]
+        self.assertLess(release.index("markDisconnected(caller)"), release.index("stopNetworkLease()"))
+        self.assertLess(release.index("classifierRegistry?.disconnect(caller)"), release.index("stopNetworkLease()"))
+        self.assertLess(release.index("stopNetworkLease()"), release.index("retryDisconnected()"))
+        self.assertIn("lease.owner == caller", release)
+        self.assertIn("current == null", release)
+        shutdown = lease[
+            lease.index("internal fun WindowsNetworkLeaseService.stopForServiceShutdown"):
+            lease.index("internal fun WindowsNetworkLeaseService.recoverBeforeAcceptingClients")
+        ]
+        self.assertLess(shutdown.index("stopNetworkLease()"), shutdown.index("packetRegistry?.shutdown()"))
 
     def test_installer_and_updater_enable_scm_restart_for_process_failures(self):
         installer = INSTALLER.read_text(encoding="utf-8")
@@ -386,6 +442,9 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertGreater(installer.rindex("Test-OzeroPackage"), installer.index("Set-OzeroInstallAcl"))
         self.assertIn("$serviceCreated = $false", installer)
         self.assertLess(installer.index("$serviceCreated = $true"), installer.index("sc.exe sdset OzeroNetworkBroker"))
+        self.assertIn("New-Service -Name 'OzeroNetworkBroker' -BinaryPathName $serviceImagePath", installer)
+        self.assertLess(installer.index("$registeredService = Get-CimInstance"), installer.index("sc.exe start OzeroNetworkBroker"))
+        self.assertIn("$registeredService.StartName -notin @('LocalSystem', 'NT AUTHORITY\\SYSTEM')", installer)
         rollback = installer[installer.index("} catch {"):]
         self.assertLess(rollback.index("if ($serviceCreated)"), rollback.index("sc.exe delete OzeroNetworkBroker"))
         self.assertIn("catch {\n            throw \"Installation failed and the newly created service could not be stopped", rollback)
@@ -539,12 +598,12 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         acl_start = backend.index("private fun restrictDirectoryAcl")
         acl_end = backend.index("private fun requireSecureDirectory")
         acl = backend[acl_start:acl_end]
-        self.assertIn('"Could not reset HEV service runtime ACL", "/reset"', acl)
+        self.assertIn('"Could not reset HEV service runtime ACL", listOf("/reset")', acl)
         self.assertIn('"/inheritance:r"', acl)
         self.assertIn('"/grant:r"', acl)
         self.assertIn('"*S-1-5-18:(OI)(CI)F"', acl)
         self.assertIn('"*S-1-5-32-544:(OI)(CI)F"', acl)
-        self.assertIn('"HEV service runtime ACL verification failed", "/verify"', acl)
+        self.assertIn('"HEV service runtime ACL verification failed", listOf("/verify")', acl)
         reset_call = acl.index('"/reset"')
         inheritance_call = acl.index('"/inheritance:r"')
         self.assertNotIn('"/reset"', acl[inheritance_call:])
@@ -611,6 +670,21 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("warp-(installed|synthetic)-cleanup-attempt-[12]", sanitizer)
         self.assertIn("scm-config", sanitizer)
         self.assertNotIn("Get-Content -LiteralPath $stagePath -Raw", helper)
+
+    def test_installed_packet_smoke_requires_both_kinds_and_two_restored_exchanges(self):
+        helper = (ROOT / "desktop/tests/Invoke-LimitedTokenProcess.ps1").read_text(encoding="utf-8")
+        stages = (ROOT / "desktop/tests/Get-SafeSmokeStages.ps1").read_text(encoding="utf-8")
+        smoke = (ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/InstalledWindowsPacketSmoke.kt").read_text(
+            encoding="utf-8",
+        )
+        self.assertIn("Assert-PacketSmokeStages -Path $env:OZERO_WINDOWS_HEALTHCHECK_STAGE", helper)
+        self.assertIn("foreach ($kind in @('urnetwork', 'fptn'))", stages)
+        self.assertIn("@('device-ready', 'echo-verified', 'routes-restored')", stages)
+        self.assertIn(".Count -ne 2", stages)
+        self.assertIn("repeat(2) { runScenario(scenario, routesBefore, reportStage) }", smoke)
+        self.assertIn("WindowsPacketTunnelKind.URNETWORK", smoke)
+        self.assertIn("WindowsPacketTunnelKind.FPTN", smoke)
+        self.assertIn("fptn-packet-echo-verified", stages)
 
     def test_safe_stage_allowlist_regexes_are_valid_narrow_and_bounded(self):
         sanitizer = (ROOT / "desktop/tests/Get-SafeSmokeStages.ps1").read_text(encoding="utf-8")
@@ -838,7 +912,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         connection = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/engines/warp/DesktopWarpConnection.kt").read_text(encoding="utf-8")
         normalized_connection = re.sub(r"\s+", "", connection)
         self.assertIn(
-            "valoutcome=startupOutcomeProvider?.invoke(profile,bypassLan)?:startPlatformSession(profile,bypassLan,ipv6Enabled=ipv6Enabled)",
+            "valoutcome=startupOutcomeProvider?.invoke(profile,bypassLan)?:startPlatformSession(profile,bypassLan,consentHandover=consentHandover,ipv6Enabled=ipv6Enabled,)",
             normalized_connection,
         )
         self.assertIn("startupOutcomeDecorator?.invoke(profile, bypassLan, outcome) ?: outcome", connection)
@@ -846,7 +920,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("failureInjectedAfterLease = true", smoke)
         self.assertIn("check(routesBefore.isEmpty())", smoke)
         self.assertIn("routesDuringLease != routesBefore", smoke)
-        self.assertIn('it.startsWith("$TUNNEL_ROUTE|")', smoke)
+        self.assertIn('it.startsWith("${WindowsWarpRollbackSmokePlan.TUNNEL_ROUTE}|")', smoke)
         self.assertIn("snapshot(prefixes) == routesBefore", smoke)
         self.assertIn("connection.stopAndClose()", smoke)
         self.assertIn("check(serviceExists(tunnelName))", smoke)
@@ -856,11 +930,48 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
         self.assertIn("$warpRuntime = Join-Path $env:ProgramData 'Ozero/WarpRuntime'", workflow)
         self.assertIn("Installed WARP smoke left service-owned runtime files behind", workflow)
-        self.assertIn('private const val TUNNEL_ROUTE = "192.0.2.77/32"', smoke)
-        self.assertIn('private const val PEER_ROUTE = "198.51.100.1/32"', smoke)
-        self.assertNotIn("AllowedIPs = 0.0.0.0/0", smoke)
-        self.assertNotIn("AllowedIPs = ::/0", smoke)
-        self.assertNotIn("https://", smoke[smoke.index("private val ROLLBACK_PROFILE"):])
+        plan = (ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/WindowsWarpRollbackSmokePlan.kt").read_text(
+            encoding="utf-8",
+        )
+        self.assertIn('const val TUNNEL_ROUTE = "192.0.2.77/32"', plan)
+        self.assertIn('const val PEER_ROUTE = "198.51.100.1/32"', plan)
+        self.assertIn("AllowedIPs = $TUNNEL_ROUTE", plan)
+        self.assertIn("Address = 192.0.2.9/32", plan)
+        self.assertIn("DNS = 192.0.2.53", plan)
+        self.assertIn("Endpoint = 198.51.100.1:2408", plan)
+        self.assertIn('addresses = listOf("192.0.2.9/32")', plan)
+        self.assertIn("fwmark = null", plan)
+        self.assertIn("tunnelRoutes = listOf(TUNNEL_ROUTE)", plan)
+        self.assertIn("bypassRoutes = listOf(PEER_ROUTE)", plan)
+        self.assertIn("if (bypassLan || egressOnly || config != expectedConfig) return null", plan)
+        self.assertIn("WindowsWarpRollbackSmokePlan.build(", smoke)
+        self.assertIn("requireIsolatedRollbackPlan(routePlan)", smoke)
+        self.assertIn("WindowsNetworkBrokerClient.shared.startWarpSession(", smoke)
+        self.assertIn("DesktopWarpConnection.StartupOutcome.Started(session, session.interfaceName)", smoke)
+        for source in (plan, smoke):
+            self.assertNotIn("AllowedIPs = 0.0.0.0/0", source)
+            self.assertNotIn("AllowedIPs = ::/0", source)
+        self.assertNotIn("https://", plan)
+
+    def test_isolated_warp_smoke_plan_is_compiled_only_into_acceptance_builds(self):
+        build = (ROOT / "desktop/build.gradle.kts").read_text(encoding="utf-8")
+        release = (ROOT / "desktop/src/production/kotlin/ru/ozero/desktop/ReleasePackageChecks.kt").read_text(
+            encoding="utf-8",
+        )
+        acceptance = (ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/InstalledPackageChecks.kt").read_text(
+            encoding="utf-8",
+        )
+        backend = (SERVICE_SOURCE / "WindowsWarpTunnelServiceBackend.kt").read_text(encoding="utf-8")
+        self.assertIn('if (desktopPackageSmokes) "src/smoke/kotlin" else "src/production/kotlin"', build)
+        self.assertIn('kotlin.srcDir(packageChecksSource)', build)
+        self.assertIn('.orElse(false)', build[build.index('val desktopPackageSmokes'):build.index('val packageChecksSource')])
+        self.assertRegex(release, r'internal fun installedWindowsWarpSmokePlan\([\s\S]*?RoutePlan\? = null')
+        self.assertIn("WindowsWarpRollbackSmokePlan.build(config, tunnelName, bypassLan, egressOnly)", acceptance)
+        self.assertNotIn("WindowsWarpRollbackSmokePlan", release)
+        self.assertNotIn("System.getenv", release)
+        self.assertIn("smokePlan(config, tunnelName, bypassLan, egressOnly)?.let { return it }", backend)
+        self.assertIn("DesktopWarpRoutePlanFactory.create(", backend)
+        self.assertIn("linux = false", backend)
 
     def test_installed_warp_rollback_reports_only_fixed_phases(self):
         smoke = (ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
@@ -897,7 +1008,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
             smoke.index("internal fun routeSnapshot"):smoke.index("internal fun warpTunnelServiceExists")
         ]
         service_query = smoke[
-            smoke.index("internal fun warpTunnelServiceExists"):smoke.index("private const val TUNNEL_ROUTE")
+            smoke.index("internal fun warpTunnelServiceExists"):smoke.index("private fun requestObserverSnapshot(")
         ]
 
         self.assertIn('requestObserverSnapshot("ROUTES", prefixes.sorted(), reportStage)', route_query)

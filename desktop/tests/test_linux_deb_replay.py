@@ -13,6 +13,36 @@ import smoke_linux_deb_replay as replay
 
 
 class LinuxDebReplayTest(unittest.TestCase):
+    def test_packaged_srs_decoder_uses_one_unique_tag_per_file_and_exact_counts(self):
+        bundled = ["bundled-{:02d}.srs".format(index) for index in range(38)]
+        regional_geoip = [
+            "region-geoip-{}{}.srs".format(chr(97 + index // 26), chr(97 + index % 26))
+            for index in range(250)
+        ]
+        regional = regional_geoip + ["region-geosite-cn.srs", "region-geosite-ir.srs"]
+
+        document, count = replay.packaged_ruleset_check_config(bundled, regional, Path("/package/rulesets"))
+
+        rule_sets = document["route"]["rule_set"]
+        tags = [rule_set["tag"] for rule_set in rule_sets]
+        references = document["route"]["rules"][0]["rule_set"]
+        self.assertEqual(290, count)
+        self.assertEqual(290, len(rule_sets))
+        self.assertEqual(290, len(set(tags)))
+        self.assertEqual(tags, references)
+        self.assertEqual("/package/rulesets/region-geosite-ir.srs", rule_sets[-1]["path"])
+        self.assertTrue(all(rule_set["format"] == "binary" for rule_set in rule_sets))
+
+    def test_packaged_srs_decoder_rejects_an_incomplete_regional_catalog(self):
+        bundled = ["bundled-{:02d}.srs".format(index) for index in range(38)]
+        regional = [
+            "region-geoip-{}{}.srs".format(chr(97 + index // 26), chr(97 + index % 26))
+            for index in range(249)
+        ] + ["region-geosite-cn.srs", "region-geosite-ir.srs"]
+
+        with self.assertRaisesRegex(RuntimeError, "regional rule-set count"):
+            replay.packaged_ruleset_check_config(bundled, regional)
+
     def test_nmcli_fixture_distinguishes_wireguard_from_unverified_vpn(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -49,11 +79,18 @@ class LinuxDebReplayTest(unittest.TestCase):
             self.assertEqual(len(replay.helper_smoke.read_dns_calls(calls)), 5)
 
     def test_managed_route_plan_requires_explicit_handover_consent(self):
-        declined = replay.managed_route_plan(consent=False)
-        accepted = replay.managed_route_plan(consent=True)
+        namespace = "ozero-replay"
+        declined = replay.managed_route_plan(consent=False, namespace=namespace)
+        with mock.patch.object(replay, "managed_ip", return_value='[{"ifindex":7}]'):
+            accepted = replay.managed_route_plan(consent=True, namespace=namespace)
 
         self.assertIs(declined["consentHandover"], False)
         self.assertIs(accepted["consentHandover"], True)
+        self.assertNotIn("handoverIdentity", declined)
+        self.assertEqual(
+            {"interfaceName": replay.MANAGED_INTERFACE, "interfaceIndex": 7, "manager": "network-manager"},
+            accepted["handoverIdentity"],
+        )
         for plan in (declined, accepted):
             self.assertEqual(plan["mode"], "routes")
             self.assertEqual(plan["dnsServers"], ["192.0.2.53"])
@@ -110,16 +147,16 @@ class LinuxDebReplayTest(unittest.TestCase):
     def test_installed_managed_handover_decline_failure_and_retry_are_ordered(self):
         source = inspect.getsource(replay.Replay.managed_handover)
         stages = (
-            "generic = broker.request(\"start\", generic_id, managed_route_plan(consent=True))",
+            "generic = broker.request(\"start\", generic_id, managed_route_plan(consent=True, namespace=namespace))",
             "assert_handover_declined(generic)",
             'managed_ip(namespace, "link", "add", "dev", MANAGED_INTERFACE, "type", "wireguard")',
-            'declined = broker.request("start", route_id, managed_route_plan(consent=False))',
+            'declined = broker.request("start", route_id, managed_route_plan(consent=False, namespace=namespace))',
             "assert_handover_declined(declined)",
             "fail_domain.touch()",
-            'failed = broker.request("start", route_id, managed_route_plan(consent=True))',
+            'failed = broker.request("start", route_id, managed_route_plan(consent=True, namespace=namespace))',
             "assert_dns_handover_failure(failed)",
             "fail_domain.unlink()",
-            'started = broker.request("start", route_id, managed_route_plan(consent=True))',
+            'started = broker.request("start", route_id, managed_route_plan(consent=True, namespace=namespace))',
             "Clean retry did not connect after managed handover DNS rollback",
             "managed VPN fixture was not restored after Ozero stopped",
         )
@@ -145,6 +182,65 @@ class LinuxDebReplayTest(unittest.TestCase):
             prefix + ("-6", "route", "add", "2001:db8:ffff::/48", "dev", "lo", "table", "2022"),
             commands,
         )
+
+    def test_tailscale_non_exit_fixture_uses_exact_dual_stack_rules_and_only_tailnet_routes(self):
+        with mock.patch.object(replay, "run_privileged") as run_privileged:
+            replay.install_policy_fixture("test-ns", "tailscale-no-exit")
+        commands = [call.args for call in run_privileged.call_args_list]
+        prefix = (replay.IP, "netns", "exec", "test-ns", replay.IP)
+        for family in ("-4", "-6"):
+            self.assertIn(
+                prefix + (
+                    family, "rule", "add", "priority", "5210", "fwmark", replay.TAILSCALE_MARK, "lookup", "main",
+                ),
+                commands,
+            )
+            self.assertIn(
+                prefix + (
+                    family, "rule", "add", "priority", "5230", "fwmark", replay.TAILSCALE_MARK, "lookup", "default",
+                ),
+                commands,
+            )
+            self.assertIn(
+                prefix + (
+                    family, "rule", "add", "priority", "5250", "fwmark", replay.TAILSCALE_MARK, "unreachable",
+                ),
+                commands,
+            )
+            self.assertIn(
+                prefix + (family, "rule", "add", "priority", "5270", "lookup", replay.TAILSCALE_ROUTE_TABLE),
+                commands,
+            )
+        self.assertIn(
+            prefix + (
+                "-4", "route", "add", replay.TAILSCALE_IPV4_ROUTE, "dev", "lo",
+                "table", replay.TAILSCALE_ROUTE_TABLE,
+            ),
+            commands,
+        )
+        self.assertIn(
+            prefix + (
+                "-6", "route", "add", replay.TAILSCALE_IPV6_ROUTE, "dev", "lo",
+                "table", replay.TAILSCALE_ROUTE_TABLE,
+            ),
+            commands,
+        )
+
+    def test_routing_snapshot_explicitly_preserves_table_52_routes(self):
+        def managed_ip(_namespace, *arguments):
+            if arguments[-4:] == ("route", "show", "table", "all"):
+                return "[]"
+            if arguments[-2:] == ("rule", "show"):
+                return "[]"
+            raise AssertionError(arguments)
+
+        route4 = {"dst": replay.TAILSCALE_IPV4_ROUTE, "dev": "lo", "table": 52}
+        route6 = {"dst": replay.TAILSCALE_IPV6_ROUTE, "dev": "lo", "table": 52}
+        with mock.patch.object(replay, "managed_ip", side_effect=managed_ip), \
+                mock.patch.object(replay, "managed_route_table", side_effect=[[route4], [route6]]):
+            snapshot = replay.routing_policy_snapshot("test-ns")
+        self.assertEqual(snapshot["-4"]["table52"], [json.dumps(route4, sort_keys=True, separators=(",", ":"))])
+        self.assertEqual(snapshot["-6"]["table52"], [json.dumps(route6, sort_keys=True, separators=(",", ":"))])
 
     def test_policy_refusal_requires_helper_diagnostic_and_persistent_typed_error(self):
         output = "\n".join((
@@ -183,6 +279,7 @@ class LinuxDebReplayTest(unittest.TestCase):
         names = (
             '"app-harmless-policy-traffic"',
             '"app-ipv6-effective-policy-refusal"',
+            '"app-tailscale-mesh-traffic"',
             '"app-vpn-lifecycle"',
         )
         positions = [source.index(name) for name in names]
@@ -277,6 +374,7 @@ class LinuxDebReplayTest(unittest.TestCase):
 
             with (
                 mock.patch.object(replay, "lease_snapshot", return_value=set()),
+                mock.patch.object(instance, "package_ruleset_decoder", return_value="native rules checked"),
                 mock.patch.object(instance, "helper_cleanup", side_effect=RuntimeError("fixture failure")),
                 mock.patch.object(
                     instance,
@@ -294,11 +392,11 @@ class LinuxDebReplayTest(unittest.TestCase):
 
         self.assertEqual(
             later,
-            ["managed", "effective-ipv4", "harmless-empty-and-nop", "effective-ipv6", "clean"],
+            ["managed", "effective-ipv4", "harmless-empty-and-nop", "effective-ipv6", "tailscale-no-exit", "clean"],
         )
         self.assertEqual(
             [result["status"] for result in instance.results],
-            ["failed", "passed", "passed", "passed", "passed", "passed"],
+            ["passed", "failed", "passed", "passed", "passed", "passed", "passed", "passed"],
         )
 
     def _write_log(self, line):

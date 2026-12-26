@@ -35,7 +35,7 @@ class HelperStopLeaseEdgeTest(unittest.TestCase):
         child = {"uid": 1000, "mode": "tgwss-warp-egress", "parentUuid": LEASE_ID}
         with mock.patch.object(helper, "read_state", side_effect=[parent, child]), \
                 mock.patch.object(helper, "lease_files", return_value=["child"]), \
-                self.assertRaisesRegex(helper.HelperError, "Telegram WSS must stop"):
+                self.assertRaisesRegex(helper.HelperError, "WARP relay must stop"):
             helper.stop_lease(LEASE_ID, 1000)
 
     def test_hev_cleanup_skips_self_and_reports_unreadable_dependent_routes(self):

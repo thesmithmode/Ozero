@@ -22,7 +22,7 @@ class LinuxHelperRouteConflictParametersTest {
 
     @Test
     fun `supported handover managers preserve validated ownership`() {
-        val managers = listOf("network-manager", "systemd-openvpn", "systemd-wg-quick")
+        val managers = listOf("network-manager", "systemd-openvpn", "systemd-wg-quick", "systemd-awg-quick")
         for (manager in managers) {
             val params = JSONObject()
                 .put("interface", "tun-0.1")

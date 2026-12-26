@@ -21,7 +21,7 @@ class EngineContractCiReportTest(unittest.TestCase):
     def test_catalog_covers_all_engine_ids_and_selections_exist(self):
         self.assertEqual(
             set(engine_ci.ENGINES),
-            {"BYEDPI", "FPTN", "MASQUE", "WARP", "OPERA", "SINGBOX", "URNETWORK", "GFVPN", "TGWSS"},
+            {"BYEDPI", "FPTN", "MASQUE", "WARP", "OPERA", "SINGBOX", "URNETWORK", "GFVPN"},
         )
         self.assertFalse(any(engine_ci.selected_test_files().values()))
         enum_source = (ROOT / "engines-core/src/main/java/ru/ozero/enginescore/EngineId.kt").read_text(encoding="utf-8")
@@ -51,8 +51,8 @@ class EngineContractCiReportTest(unittest.TestCase):
         results = {warp_class: {"tests": 2, "failures": 0, "errors": 0, "skipped": 2}}
         outcomes = engine_ci.engine_results(results)
         self.assertEqual(outcomes["WARP"]["status"], "not-run")
-        self.assertIn("offline", outcomes["TGWSS"]["coverage"])
-        self.assertIn("no connectivity or traffic assertion", outcomes["TGWSS"]["coverage"])
+        self.assertIn("offline", outcomes["GFVPN"]["coverage"])
+        self.assertIn("no connectivity or traffic assertion", outcomes["GFVPN"]["coverage"])
         report = engine_ci.markdown_report(outcomes)
         self.assertIn("do not prove VPN connectivity or routed traffic", report)
         self.assertIn("existing Linux routing and functional smoke jobs", report)
@@ -61,6 +61,15 @@ class EngineContractCiReportTest(unittest.TestCase):
         outcomes = engine_ci.engine_results({}, {"SINGBOX": ["missing test source"]})
         self.assertEqual(outcomes["SINGBOX"]["status"], "missing-selection")
         self.assertEqual(outcomes["BYEDPI"]["status"], "not-run")
+
+    def test_byedpi_requires_both_lifecycle_classes(self):
+        names = engine_ci.ENGINES["BYEDPI"]["classes"]
+        port_class = "ru.ozero.desktop.engines.byedpi.ByeDpiDesktopEnginePortLifecycleTest"
+        self.assertIn(port_class, names)
+        self.assertIsNotNone(engine_ci.selected_test_file(engine_ci.TEST_ROOT, port_class))
+        results = {name: {"tests": 1, "failures": 0, "errors": 0, "skipped": 0} for name in names}
+        del results[port_class]
+        self.assertEqual(engine_ci.engine_results(results)["BYEDPI"]["status"], "not-run")
 
     def test_masque_readiness_and_recovery_require_their_own_results(self):
         names = engine_ci.ENGINES["MASQUE"]["classes"]

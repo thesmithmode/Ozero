@@ -159,6 +159,17 @@ class TrafficStatsViewModelTest {
         }
 
         @Test
+        fun `retired transport sessions retain traffic and ids without advertising an obsolete engine`() = runTest {
+            val vm = vm()
+            dao.flow.value = listOf(sample(1L, "TGWSS"), sample(2L, "TGWSS:PROXY"), sample(3L, "WARP"))
+            advanceUntilIdle()
+            assertEquals(listOf("WARP", "—"), vm.availableEngines.value)
+            assertEquals(300L, vm.summary.value.totalRx)
+            assertEquals(setOf(1L, 2L, 3L), vm.sessions.value.map { it.id }.toSet())
+            assertEquals("TGWSS", dao.flow.value.first().engineId)
+        }
+
+        @Test
         fun `no filter returns all engines`() = runTest {
             val vm = vm()
             advanceUntilIdle()

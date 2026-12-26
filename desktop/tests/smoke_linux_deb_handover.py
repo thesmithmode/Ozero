@@ -130,7 +130,7 @@ def extract_fixture():
 def install_handler():
     data = ROOT / "data/applications"
     config = ROOT / "config"
-    handler = ROOT / "handler/karing"
+    handler = ROOT / "runtime/karing"
     for directory in (data, config, handler.parent, ROOT / "home", ROOT / "session"):
         directory.mkdir(parents=True, exist_ok=True)
     for directory in (data.parent, data, config, handler.parent):
@@ -299,7 +299,9 @@ def exercise(uid):
                 '["karing_preflight_route"](int(sys.argv[2]))))',
                 lab.deb.HELPER, str(uid),
             )
-            require(json.loads(verified) == {"interface": "foreign0", "owner": "karing"},
+            link = json.loads(lab.deb.run_ip(client, "-j", "link", "show", "dev", "foreign0"))[0]
+            require(json.loads(verified) == {"interface": "foreign0", "interfaceIndex": link["ifindex"],
+                                             "owner": "karing"},
                     "Fixture is not the verified tunnel owner")
         environment = {
             "PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8",

@@ -26,6 +26,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerClient
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
@@ -267,14 +268,38 @@ class FptnPrePublicationCleanupTest {
     fun `Windows egress uses the runner interface without requesting a Linux parent lease`() {
         val os = System.getProperty("os.name")
         val child = ExitingHost()
+        val boundary = mutableListOf<String>()
+        val device = object : PacketTunnelDevice {
+            override val name = "ozero-fptn"
+            override fun readPacket(): ByteArray? = null
+            override fun writePacket(packet: ByteArray) = Unit
+            override fun close() = Unit
+        }
         try {
             System.setProperty("os.name", "Windows 11")
-            FptnDesktopConnection(
+            FptnDesktopConnection.forWindowsPacketTesting(
                 tunInterfaceExists = { error("Unexpected Linux interface probe") },
                 resolveServerIpv4 = { "192.0.2.1" },
-                launchRunnerProcessForTesting = {
+                launch = {
                     workspace = it
                     child
+                },
+                tunnelFactory = {
+                    boundary += "service-tunnel"
+                    WindowsFptnTunnel(device, AutoCloseable { boundary += "service-close" })
+                },
+                relayFactory = { observedDevice, observedChild ->
+                    assertSame(device, observedDevice)
+                    assertSame(child, observedChild)
+                    boundary += "relay-start"
+                    object : WindowsFptnRelay {
+                        override val port = 24001
+                        override val failure = CompletableFuture<Throwable>()
+                        override fun secretHex() = "a".repeat(64)
+                        override fun close() {
+                            boundary += "relay-close"
+                        }
+                    }
                 },
             ).use { connection ->
                 val result = attempt(connection, null)
@@ -283,12 +308,15 @@ class FptnPrePublicationCleanupTest {
                 assertEquals(null, target.parentHelperLeaseId)
                 assertTrue(target.isReady())
                 assertEquals(listOf("192.0.2.1"), target.upstreamHosts)
+                assertEquals(24001, child.request().getInt("packetPort"))
+                assertEquals("a".repeat(64), child.request().getString("packetSecret"))
             }
         } finally {
             System.setProperty("os.name", os)
         }
         assertFalse(Files.exists(workspace))
         assertEquals(1, child.waits)
+        assertEquals(listOf("service-tunnel", "relay-start", "relay-close", "service-close"), boundary)
     }
 
     @Test

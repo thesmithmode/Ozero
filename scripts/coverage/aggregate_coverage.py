@@ -31,7 +31,6 @@ ANDROID_MODULES = (
     "common-dns",
     "common-crypto",
     "common-net",
-    "engine-tgwss",
     "engine-singbox",
     "singbox-process",
     "singbox-core",
@@ -81,7 +80,6 @@ POLICY_PROBE = "desktop/src/main/resources/linux_policy_probe.py"
 PYTHON_TARGETS = (*CORE_SOURCES, *PYTHON_MODULES, POLICY_PROBE)
 GO_TARGETS = (
     "desktop/scripts/native/masque/ready-hook/main.go",
-    "desktop/windows/tgwss-underlay/main_windows.go",
 )
 POWERSHELL_TARGETS = (
     "desktop/windows/install-network-service.ps1",
@@ -104,8 +102,21 @@ INSTALLED_LINUX_SCENARIOS = (
     "policy-gfvpn",
     "policy-groups",
     "policy-ordinary",
-    "tgwss-grouped",
-    "tgwss-secondary",
+    "fptn-fixture",
+    "fptn-handover",
+    "urnetwork-fixture",
+    "urnetwork-handover",
+    "opera-fixture",
+    "opera-auto",
+    "opera-handover",
+    "warp-fixture",
+    "warp-handover",
+    "gfvpn-fixture",
+    "gfvpn-handover",
+    "byedpi-fixture",
+    "byedpi-handover",
+    "singbox-fixture",
+    "singbox-handover",
 )
 INSTALLED_EXEC_DIR = "desktop/build/jacoco/installed-linux"
 MAX_INSTALLED_EXEC_BYTES = 16 * 1024 * 1024

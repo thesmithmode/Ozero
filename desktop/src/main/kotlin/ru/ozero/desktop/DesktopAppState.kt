@@ -18,16 +18,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.sync.Mutex
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopCapabilities
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopSupport
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
+import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshResult
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
+import ru.ozero.desktop.engines.gfvpn.GfVpnCyberportalPack
 import ru.ozero.desktop.engines.opera.OperaDesktopServerListState
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
-import ru.ozero.desktop.engines.tgwss.TelegramWssRuntime
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpAutoConfig
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -90,7 +90,7 @@ internal class DesktopAppState(
     val initialOnboarding: Boolean,
     val byeDpiCapabilities: ByeDpiDesktopCapabilities = ByeDpiDesktopSupport.currentCapabilities(),
     val routingEditor: DesktopRoutingEditorState = DesktopRoutingEditorState(routingPolicyStore),
-    val telegramWssRuntime: TelegramWssRuntime = TelegramWssRuntime(warpConnection),
+    gfVpnControllerFactory: (DesktopGfVpnSettingsStore) -> DesktopGfVpnController = { DesktopGfVpnController(it) },
 ) {
     var karingHandover = defaultKaringHandover
     val takeoverBaseline = MutableStateFlow<DesktopTakeoverBaseline?>(null)
@@ -145,13 +145,25 @@ internal class DesktopAppState(
     val routingBackupBoundary = run { DesktopRoutingBackupBoundary(routingPolicyStore) }
     var onboarding by run { mutableStateOf(initialOnboarding) }
     val preferencesStore = run { DesktopPreferencesStore() }
-    var userPreferences by run {
-        mutableStateOf(
-            runCatching {
-                if (initialOnboarding) preferencesStore.load() else preferencesStore.loadMigratingLegacySetup()
-            }.getOrDefault(DesktopUserPreferences()),
-        )
-    }
+    val gfVpnHomeInputRevision = AtomicLong()
+    val progressOwner = AtomicReference<Pair<DesktopEngineSwitch.Cancellation, DesktopConnectProgress>?>(null)
+    val operaAttemptGeneration = AtomicLong()
+    val operaAttemptLock = Any()
+    private val userPreferencesState = mutableStateOf(
+        runCatching {
+            if (initialOnboarding) preferencesStore.load() else preferencesStore.loadMigratingLegacySetup()
+        }.getOrDefault(DesktopUserPreferences()),
+    )
+    var userPreferences: DesktopUserPreferences
+        get() = userPreferencesState.value
+        set(value) {
+            synchronized(operaAttemptLock) {
+                val old = userPreferencesState.value
+                if (old != value) gfVpnHomeInputRevision.incrementAndGet()
+                if (old.operaAttemptInputs() != value.operaAttemptInputs()) operaAttemptGeneration.incrementAndGet()
+                userPreferencesState.value = value
+            }
+        }
     var settingsDestination by navigationState.settingsDestinationState
     val singboxProfileStore = DesktopSingboxProfileStore()
     val singboxAutomaticCatalog = DesktopSingboxAutomaticCatalog()
@@ -159,6 +171,12 @@ internal class DesktopAppState(
     var profileError by run { mutableStateOf<String?>(null) }
     var homeDismissedFailure by run { mutableStateOf(false) }
     var handoverPrompt by run { mutableStateOf<DesktopRouteConflictPrompt?>(null) }
+
+    @Volatile
+    var handoverActiveControl: DesktopHandoverRetryControl? = null
+
+    var handoverRetryGuard: Pair<DesktopRouteConflictPrompt, DesktopEngineSwitch.RetryGuard>? = null
+    var handoverOperaGuard: Pair<DesktopRouteConflictPrompt, OperaAttemptGuard>? = null
     var handoverRetryInProgress by run { mutableStateOf(false) }
     var handoverRetryError by run { mutableStateOf<String?>(null) }
     val subscriptionStore = run { DesktopSubscriptionStore() }
@@ -236,13 +254,25 @@ internal class DesktopAppState(
         mutableStateOf(loadedFptnToken.getOrNull()?.rawToken)
     }
     val gfVpnSettingsStore = run { DesktopGfVpnSettingsStore() }
-    val gfVpnController = run { DesktopGfVpnController(gfVpnSettingsStore) }
+    val gfVpnController = run { gfVpnControllerFactory(gfVpnSettingsStore) }
     val loadedGfVpnSettings = run { gfVpnController.load() }
-    var gfVpnSettings by run {
-        mutableStateOf(loadedGfVpnSettings.getOrDefault(GfVpnV2Settings()))
-    }
+    private val gfVpnSettingsState = mutableStateOf(loadedGfVpnSettings.getOrDefault(GfVpnV2Settings()))
+    var gfVpnSettings: GfVpnV2Settings
+        get() = gfVpnSettingsState.value
+        set(value) {
+            if (gfVpnSettingsState.value != value) gfVpnHomeInputRevision.incrementAndGet()
+            gfVpnSettingsState.value = value
+        }
+    val gfVpnStartGeneration = AtomicLong()
+    var gfVpnPreHandoverRefresh: GfVpnRefreshResult? = null
+    var gfVpnStartInputs: GfVpnAttemptInputs? = null
+    var gfVpnStartOwner by mutableStateOf<DesktopEngineSwitch.Cancellation?>(null)
+    val operaAttemptInputsByOwner = mutableMapOf<DesktopEngineSwitch.Cancellation, OperaAttemptInputs>()
+    var gfVpnStartCancelling by mutableStateOf(false)
     var gfVpnLatencies by run { mutableStateOf<Map<String, Long?>>(emptyMap()) }
     var gfVpnBusy by run { mutableStateOf(false) }
+    var gfVpnPublicPacks by run { mutableStateOf<List<GfVpnCyberportalPack>>(emptyList()) }
+    var gfVpnPublicPacksLoading by run { mutableStateOf(false) }
     var gfVpnAutoRefreshPending by mutableStateOf(false)
     var gfVpnAutoRefreshError by mutableStateOf<String?>(null)
     var gfVpnLastAutoRefreshAttemptMs = 0L
@@ -291,8 +321,10 @@ internal class DesktopAppState(
     var byeDpiSettingsError by run {
         mutableStateOf(if (loadedByeDpiSettings.isFailure) "Не удалось загрузить параметры ByeDPI." else null)
     }
+    var connectProgress by mutableStateOf<DesktopConnectProgress?>(null)
     var autoConnectPending by run { mutableStateOf(false) }
     var homeFailureCleanupComplete by mutableStateOf(false)
+    var homeCancelledAttempt by mutableStateOf(false)
     var homeSwitchSelection by run { mutableStateOf<DesktopHomeSwitchSelection?>(null) }
     var homeSwitchQueued by run { mutableStateOf(false) }
     var fptnSnapshot by run { mutableStateOf(fptnConnection.snapshot()) }
@@ -319,7 +351,8 @@ internal class DesktopAppState(
     val coroutineExceptionHandler = run {
         DesktopApplicationExceptionLogging.coroutineExceptionHandler(desktopLogStore)
     }
-    val diagnosticOperations = Mutex()
+    val diagnosticQueue = DesktopDiagnosticQueue()
+    var readDesktopLog: () -> List<String> = { desktopLogStore.readRecent() }
     var desktopLogEntries by run {
         mutableStateOf(runCatching { desktopLogStore.readRecent() }.getOrDefault(emptyList()))
     }
@@ -388,19 +421,6 @@ internal class DesktopAppState(
                 },
                 cancelStart = { connection.cancelConnect() },
                 stop = { connection.disconnect() },
-            ),
-            "TGWSS" to DesktopEngineSwitch.Session(
-                readState = {
-                    when (telegramWssRuntime.state) {
-                        TelegramWssRuntime.State.STOPPED -> DesktopVpnController.State.STOPPED
-                        TelegramWssRuntime.State.STARTING -> DesktopVpnController.State.STARTING
-                        TelegramWssRuntime.State.ACTIVE -> DesktopVpnController.State.ACTIVE_UNVERIFIED
-                        TelegramWssRuntime.State.STOPPING -> DesktopVpnController.State.STOPPING
-                        TelegramWssRuntime.State.FAILED -> DesktopVpnController.State.FAILED
-                    }
-                },
-                cancelStart = { telegramWssRuntime.cancelStart() },
-                stop = { telegramWssRuntime.stop().await() },
             ),
             "WARP" to DesktopEngineSwitch.Session(
                 readState = {
