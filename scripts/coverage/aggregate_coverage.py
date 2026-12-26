@@ -102,6 +102,21 @@ INSTALLED_LINUX_SCENARIOS = (
     "policy-gfvpn",
     "policy-groups",
     "policy-ordinary",
+    "fptn-fixture",
+    "fptn-handover",
+    "urnetwork-fixture",
+    "urnetwork-handover",
+    "opera-fixture",
+    "opera-auto",
+    "opera-handover",
+    "warp-fixture",
+    "warp-handover",
+    "gfvpn-fixture",
+    "gfvpn-handover",
+    "byedpi-fixture",
+    "byedpi-handover",
+    "singbox-fixture",
+    "singbox-handover",
 )
 INSTALLED_EXEC_DIR = "desktop/build/jacoco/installed-linux"
 MAX_INSTALLED_EXEC_BYTES = 16 * 1024 * 1024

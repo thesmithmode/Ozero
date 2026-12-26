@@ -550,13 +550,13 @@ def verify_native_workspaces_retired():
     print("OZERO_INSTALLED_NATIVE_NOEXEC_TRAFFIC_AND_CLEANUP_OK", flush=True)
 
 
-def exercise(uid, launcher, groups=False, gfvpn=False, prepare_https=None):
+def exercise(uid, launcher, groups=False, gfvpn=False, prepare_https=None, coverage_scenario=None):
     user = pwd.getpwuid(uid)
     client, server = lab.create_pair()
     LAB.mkdir()
     namespace = lab.command(*lab.netns(client), "/usr/bin/readlink", "/proc/self/ns/net")
     (LAB / "client-netns").write_text(namespace)
-    scenario = "policy-groups" if groups else "policy-gfvpn" if gfvpn else "policy-ordinary"
+    scenario = coverage_scenario or ("policy-groups" if groups else "policy-gfvpn" if gfvpn else "policy-ordinary")
     runtime_environment = isolated_native_workspace_environment(user, scenario)
     calls, state = install_private_resolver()
     helper = SimpleNamespace(**runpy.run_path(lab.deb.HELPER))

@@ -33,7 +33,77 @@ SCENARIOS = {
              "InstalledLinuxFptnPolicySmoke"),
     "ipv6-block": ("installed-linux-ipv6-block-smoke.log", "OZERO_INSTALLED_LINUX_IPV6_BLOCK_LAB_OK",
                    "InstalledLinuxIpv6BlockSmoke"),
+    "fptn-fixture": ("installed-linux-fptn-https-smoke.log",
+                     "OZERO_INSTALLED_FPTN_POLICY_LAB_OK", "InstalledLinuxFptnPolicySmoke"),
+    "fptn-handover": ("installed-linux-fptn-handover-https-smoke.log",
+                      "OZERO_INSTALLED_FPTN_POLICY_LAB_OK", "InstalledLinuxFixtureHandoverSmoke"),
+    "urnetwork-fixture": ("installed-linux-urnetwork-packet-fixture-https-smoke.log",
+                          "OZERO_INSTALLED_URNETWORK_PACKET_FIXTURE_TUN_HTTPS_OK", "InstalledLinuxUrnetworkPacketFixtureSmoke"),
+    "urnetwork-handover": ("handover-installed-linux-urnetwork-packet-fixture-https-smoke.log",
+                           "OZERO_INSTALLED_URNETWORK_PACKET_FIXTURE_TUN_HTTPS_OK", "InstalledLinuxFixtureHandoverSmoke"),
+    "opera-fixture": ("installed-linux-opera-policy-https-smoke.log",
+                      "OZERO_INSTALLED_OPERA_POLICY_TUN_FIXTURE_HTTPS_OK", "InstalledLinuxNativeProxyPolicySmoke"),
+    "opera-auto": ("installed-linux-opera-auto-policy-https-smoke.log",
+                   "OZERO_INSTALLED_OPERA_AUTO_POLICY_TUN_FIXTURE_HTTPS_OK", "InstalledLinuxNativeProxyPolicySmoke"),
+    "opera-handover": ("handover-installed-linux-opera-policy-https-smoke.log",
+                       "OZERO_INSTALLED_OPERA_POLICY_TUN_FIXTURE_HTTPS_OK", "InstalledLinuxFixtureHandoverSmoke"),
+    "warp-fixture": ("installed-linux-warp-policy-https-smoke.log",
+                     "OZERO_INSTALLED_WARP_POLICY_TUN_FIXTURE_HTTPS_OK", "InstalledLinuxWarpPolicyFixtureSmoke"),
+    "warp-handover": ("handover-installed-linux-warp-policy-https-smoke.log",
+                      "OZERO_INSTALLED_WARP_POLICY_TUN_FIXTURE_HTTPS_OK", "InstalledLinuxFixtureHandoverSmoke"),
+    "gfvpn-fixture": ("installed-linux-gfvpn-https-smoke.log",
+                      "OZERO_GFVPN_HTTPS_TUN_VLESS_OK", "InstalledLinuxGfVpnPolicySmoke"),
+    "gfvpn-handover": ("handover-installed-linux-gfvpn-https-smoke.log",
+                       "OZERO_GFVPN_HTTPS_TUN_VLESS_OK", "InstalledLinuxFixtureHandoverSmoke"),
+    "byedpi-fixture": ("installed-linux-bye-https-smoke.log",
+                       "OZERO_INSTALLED_BYEDPI_POLICY_TUN_HTTPS_OK", "InstalledLinuxByeDpiPolicySmoke"),
+    "byedpi-handover": ("handover-installed-linux-bye-https-smoke.log",
+                        "OZERO_INSTALLED_BYEDPI_POLICY_TUN_HTTPS_OK", "InstalledLinuxFixtureHandoverSmoke"),
+    "singbox-fixture": ("installed-linux-singbox-https-smoke.log",
+                        "OZERO_INSTALLED_SINGBOX_POLICY_TUN_FIXTURE_HTTPS_OK", "InstalledLinuxPolicyTunSmoke"),
+    "singbox-handover": ("handover-installed-linux-singbox-https-smoke.log",
+                         "OZERO_INSTALLED_SINGBOX_POLICY_TUN_FIXTURE_HTTPS_OK", "InstalledLinuxFixtureHandoverSmoke"),
 }
+
+
+BASE_SCENARIOS = frozenset({"policy-ordinary", "policy-groups", "policy-gfvpn", "fptn", "ipv6-block"})
+
+
+def required_scenarios():
+    """Match the workflow conditions that actually execute the HTTPS fixtures."""
+    event = os.environ.get("GITHUB_EVENT_NAME")
+    ref = os.environ.get("GITHUB_REF")
+    full = (event == "push" and ref in {"refs/heads/PC", "refs/heads/PC-grok-bot", "refs/heads/dot"}) or (
+        event == "pull_request" and os.environ.get("GITHUB_BASE_REF") == "PC"
+    )
+    return SCENARIOS if full else {name: SCENARIOS[name] for name in SCENARIOS if name in BASE_SCENARIOS}
+
+
+def handover_evidence(lines, scenario):
+    if not scenario.endswith("-handover"):
+        return True
+    engine = scenario.removesuffix("-handover")
+    pattern = re.compile(
+        r"OZERO_FIXTURE_HANDOVER_(OWNER_REJECTED|RELEASED|HTTPS_OK|RESTORED|CLEANUP) engine=" +
+        re.escape(engine) + r" attempt=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
+    )
+    matches = [match.groups() for line in lines if (match := pattern.fullmatch(line))]
+    if [stage for stage, _ in matches] != ["OWNER_REJECTED", "RELEASED", "HTTPS_OK", "RESTORED", "CLEANUP"]:
+        return False
+    attempt = matches[1][1]
+    return matches[0][1] != attempt and all(value == attempt for _, value in matches[1:])
+
+
+
+def workload_evidence(lines, scenario, marker):
+    if scenario in BASE_SCENARIOS:
+        return marker in lines
+    fptn_https = scenario not in {"fptn-fixture", "fptn-handover"} or (
+        lines.count("OZERO_INSTALLED_FPTN_NATIVE_TUN_FIXTURE_HTTPS_OK") == 1
+    )
+    return (lines.count(marker) == 1 and fptn_https and
+            lines.count("OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=" + scenario) == 1 and
+            handover_evidence(lines, scenario))
 
 
 def require(condition, message):
@@ -309,7 +379,8 @@ def capture(app_directory, package, build_info, output):
 
 def collect(root, logs, output):
     path = validated_root(root, os.getuid())
-    require(set(item.name for item in (path / "data").iterdir()) == {name + ".exec" for name in SCENARIOS},
+    scenarios = required_scenarios()
+    require(set(item.name for item in (path / "data").iterdir()) == {name + ".exec" for name in scenarios},
             "Installed coverage has missing or unexpected workload files")
     manifest = json.loads((output / "classes.json").read_text())
     # The ordinary policy script runs three distinct full installed scenarios.
@@ -318,14 +389,15 @@ def collect(root, logs, output):
     require(policy_lines.count("OZERO_INSTALLED_LINUX_POLICY_LAB_OK") == 3,
             "The three installed policy peer/cleanup workloads did not all complete")
     receipt = {}
-    for scenario, (log, marker, _) in SCENARIOS.items():
+    for scenario, (log, marker, _) in scenarios.items():
         log_path = logs / log
-        require(log_path.is_file() and marker in log_path.read_text(errors="replace").splitlines(),
+        lines = log_path.read_text(errors="replace").splitlines() if log_path.is_file() else []
+        require(workload_evidence(lines, scenario, marker),
                 "Missing successful installed traffic assertion: " + scenario)
         source = path / "data" / (scenario + ".exec")
         require(source.lstat().st_uid == os.getuid(), "Unexpected installed coverage execution owner")
         receipt[scenario] = check_execution(source, scenario, manifest)
-    for scenario in SCENARIOS:
+    for scenario in scenarios:
         shutil.copyfile(path / "data" / (scenario + ".exec"), output / (scenario + ".exec"))
     write_json(output / "completed.json", receipt)
 
@@ -345,7 +417,7 @@ def diagnose(root, logs, captured, diagnostic):
     write_json(diagnostic / "origin.json", recorded)
     write_json(diagnostic / "classes.json", manifest)
     statuses = {}
-    for scenario, (log, marker, _) in SCENARIOS.items():
+    for scenario, (log, marker, _) in required_scenarios().items():
         source = path / "data" / (scenario + ".exec")
         log_path = logs / log
         result = {"probe": "missing", "traffic_marker_present": (
@@ -379,12 +451,13 @@ def verify(receipt_directory, output, compiled_directories):
     compiled = compiled_class_manifest(compiled_directories)
     require(packaged == compiled, "Installed and same-run compiled production class bytes differ")
     completed = json.loads((receipt_directory / "completed.json").read_text())
-    require(set(completed) == set(SCENARIOS), "Installed coverage completion receipt is incomplete")
+    scenarios = required_scenarios()
+    require(set(completed) == set(scenarios), "Installed coverage completion receipt is incomplete")
     for scenario, digest in completed.items():
         require(check_execution(receipt_directory / (scenario + ".exec"), scenario, packaged) == digest,
                 "Installed coverage execution digest mismatch")
     output.mkdir(parents=True, exist_ok=False)
-    for scenario in SCENARIOS:
+    for scenario in scenarios:
         shutil.copyfile(receipt_directory / (scenario + ".exec"), output / (scenario + ".exec"))
     # The whole-repository consumer must be able to check these exact verified bytes and their origin.
     write_json(output / "origin.json", recorded)

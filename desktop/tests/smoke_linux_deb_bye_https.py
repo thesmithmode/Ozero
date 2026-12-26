@@ -306,7 +306,8 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
     policy.LAB.mkdir()
     namespace = lab.command(*lab.netns(client), '/usr/bin/readlink', '/proc/self/ns/net')
     (policy.LAB / 'client-netns').write_text(namespace)
-    environment = policy.isolated_native_workspace_environment(user, 'policy-gfvpn')
+    scenario = 'byedpi-handover' if handover_fixture else 'byedpi-fixture'
+    environment = policy.isolated_native_workspace_environment(user, scenario)
     calls, state = policy.install_private_resolver()
     policy.configure_direct_peer(client, peer)
     lab.deb.run_ip(peer, 'address', 'add', DESTINATION + '/32', 'dev', 'lab1')

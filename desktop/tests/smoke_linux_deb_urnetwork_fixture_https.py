@@ -189,7 +189,8 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
     policy.LAB.mkdir()
     namespace = lab.command(*lab.netns(client), "/usr/bin/readlink", "/proc/self/ns/net")
     (policy.LAB / "client-netns").write_text(namespace)
-    environment = policy.isolated_native_workspace_environment(user, "policy-ordinary")
+    scenario = "urnetwork-handover" if handover_fixture else "urnetwork-fixture"
+    environment = policy.isolated_native_workspace_environment(user, scenario)
     calls, state = policy.install_private_resolver()
     # This gateway exists only inside the lab; the peer itself has no default route.
     require(not lab.deb.run_ip(peer, "route", "show", "default"), "Fixture peer has an external route")

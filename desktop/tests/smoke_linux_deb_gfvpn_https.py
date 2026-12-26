@@ -150,7 +150,8 @@ def exercise(uid, launcher, channel, vmess_fixture=False, handover_fixture=False
     policy.LAB.mkdir()
     namespace = lab.command(*lab.netns(client), '/usr/bin/readlink', '/proc/self/ns/net')
     (policy.LAB / 'client-netns').write_text(namespace)
-    runtime_environment = policy.isolated_native_workspace_environment(user, 'policy-gfvpn')
+    scenario = None if vmess_fixture else 'gfvpn-handover' if handover_fixture else 'gfvpn-fixture'
+    runtime_environment = policy.isolated_native_workspace_environment(user, scenario)
     calls, state = policy.install_private_resolver()
     policy.configure_direct_peer(client, peer)
     lab.deb.run_ip(peer, 'address', 'add', policy.GF_DEST + '/32', 'dev', 'lo')
@@ -341,7 +342,8 @@ def main():
                         '1' if args.handover_fixture else '0', '1' if args.single_vmess else '0',
                         *map(str, child_fds)],
                        pass_fds=child_fds, check=True, timeout=260, stderr=subprocess.DEVNULL,
-                       env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C.UTF-8', 'HOME': '/'})
+                       env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C.UTF-8', 'HOME': '/',
+                            **policy.coverage_child_environment()})
         right.close()
         stage = 'egress-cleanup'
         require(egress.wait(timeout=10) == 0, 'Runner HTTPS egress failed')

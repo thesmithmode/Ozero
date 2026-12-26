@@ -84,7 +84,8 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False, dns_fallback=
     namespace = warp.command(*warp.netns(client), '/usr/bin/readlink', '/proc/self/ns/net')
     (policy.LAB / 'client-netns').write_text(namespace)
     stage = 'setup-workspace'
-    environment = policy.isolated_native_workspace_environment(user, None)
+    scenario = None if dns_fallback else 'warp-handover' if handover_fixture else 'warp-fixture'
+    environment = policy.isolated_native_workspace_environment(user, scenario)
     stage = 'setup-resolver'
     calls, state = policy.install_private_resolver()
     stage = 'setup-peer-keys'

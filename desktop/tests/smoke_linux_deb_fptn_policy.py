@@ -543,12 +543,12 @@ def run_installed(client, peer, launcher, user, runtime_environment, https_probe
     require(addresses == ["10.0.0.1", "10.0.0.1"], "Missing independent FPTN TUN addresses")
 
 
-def exercise(uid, launcher, server, passwd, prepare_https=None):
+def exercise(uid, launcher, server, passwd, prepare_https=None, coverage_scenario="fptn"):
     user = pwd.getpwuid(uid)
     client, peer = lab.create_bridge_pair()
     policy.LAB.mkdir()
     (policy.LAB / "client-netns").write_text(lab.command(*lab.netns(client), "/usr/bin/readlink", "/proc/self/ns/net"))
-    runtime_environment = policy.isolated_native_workspace_environment(user, "fptn")
+    runtime_environment = policy.isolated_native_workspace_environment(user, coverage_scenario)
     calls, state = policy.install_private_resolver()
     lab.deb.run_ip(client, "route", "add", "default", "via", PEER, "dev", "lab0")
     for address in (DESTINATION, policy.DNS):

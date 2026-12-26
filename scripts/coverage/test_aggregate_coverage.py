@@ -856,10 +856,7 @@ class AggregateTest(unittest.TestCase):
             self.assertTrue(any(target in issue for issue in missing), missing)
 
     def test_genuine_installed_workloads_are_required_not_unplanned_or_optional(self):
-        scenarios = {
-            "fptn", "ipv6-block", "policy-gfvpn", "policy-groups",
-            "policy-ordinary",
-        }
+        scenarios = set(coverage.INSTALLED_LINUX_SCENARIOS)
         installed = {
             f"desktop/build/jacoco/installed-linux/{name}.exec" for name in scenarios
         }

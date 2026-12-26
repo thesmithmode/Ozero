@@ -136,7 +136,8 @@ def isolated(uid, launcher, handover_fixture, descriptors):
     with https.inherited_channel(descriptors[-2]) as channel, https.inherited_channel(descriptors[-1]) as gate:
         def prepare(owner, client, peer, stack):
             return HttpsFixture(owner, client, peer, stack, channel, gate, handover_fixture == "1")
-        scenario = functools.partial(policy.exercise, prepare_https=prepare)
+        coverage_scenario = "singbox-handover" if handover_fixture == "1" else "singbox-fixture"
+        scenario = functools.partial(policy.exercise, prepare_https=prepare, coverage_scenario=coverage_scenario)
         policy.isolated(uid, launcher, descriptors[:-2], scenario=scenario)
 
 

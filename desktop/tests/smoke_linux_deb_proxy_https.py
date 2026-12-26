@@ -152,7 +152,9 @@ def launch_delayed(uid, script, *arguments):
              'int(sys.argv[2]),*sys.argv[4:4+n],list(map(int,sys.argv[4+n:])))',
              script, str(uid), str(len(arguments)), *map(str, arguments), *map(str, child_fds)],
             check=True, pass_fds=child_fds, timeout=540,
-            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8", "HOME": "/"},
+            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8", "HOME": "/",
+                 **({"OZERO_CI_INSTALLED_COVERAGE_ROOT": os.environ["OZERO_CI_INSTALLED_COVERAGE_ROOT"]}
+                    if os.environ.get("OZERO_CI_INSTALLED_COVERAGE_ROOT") else {})},
         )
         data_right.close()
         gate_right.close()

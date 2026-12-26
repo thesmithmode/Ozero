@@ -167,7 +167,9 @@ def isolated(uid, launcher, server, passwd, handover_fixture, descriptors):
     with https.inherited_channel(descriptors[-2]) as channel, https.inherited_channel(descriptors[-1]) as gate:
         def prepare(owner, client, peer, stack):
             return HttpsProbe(owner, client, peer, stack, channel, gate, handover_fixture == "1")
-        scenario = functools.partial(fptn.exercise, server=server, passwd=passwd, prepare_https=prepare)
+        coverage_scenario = "fptn-handover" if handover_fixture == "1" else "fptn-fixture"
+        scenario = functools.partial(fptn.exercise, server=server, passwd=passwd, prepare_https=prepare,
+                                     coverage_scenario=coverage_scenario)
         policy.isolated(uid, launcher, descriptors[:-2], scenario=scenario)
 
 

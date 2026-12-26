@@ -2175,10 +2175,12 @@ jobs:
           set -Eeuo pipefail
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
           log="$RUNNER_TEMP/installed-linux-singbox-https-smoke.log"
-          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_singbox_https.py \
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_singbox_https.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee "$log"
           grep -Fqx 'OZERO_INSTALLED_SINGBOX_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
           grep -Fqx 'OZERO_INSTALLED_LINUX_POLICY_LAB_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=singbox-fixture' >> "$log"
       - name: Verify synthetic VPN handover and sing-box policy TUN HTTPS
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
@@ -2188,8 +2190,11 @@ jobs:
         run: |
           set -Eeuo pipefail
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
-          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_singbox_https.py \
-            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --handover-fixture
+          log="$RUNNER_TEMP/handover-installed-linux-singbox-https-smoke.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_singbox_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --handover-fixture 2>&1 | tee "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=singbox-handover' >> "$log"
       - name: Verify installed policy DNS DNAT proof without systemd-resolved
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 7
@@ -2212,9 +2217,11 @@ jobs:
           set -Eeuo pipefail
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
           log="$RUNNER_TEMP/installed-linux-urnetwork-packet-fixture-https-smoke.log"
-          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_urnetwork_fixture_https.py \
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_urnetwork_fixture_https.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee "$log"
           grep -Fqx 'OZERO_INSTALLED_URNETWORK_PACKET_FIXTURE_TUN_HTTPS_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=urnetwork-fixture' >> "$log"
       - name: Verify synthetic VPN handover and URnetwork packet fixture policy TUN HTTPS
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
@@ -2226,9 +2233,11 @@ jobs:
           set -Eeuo pipefail
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
           log="$RUNNER_TEMP/handover-installed-linux-urnetwork-packet-fixture-https-smoke.log"
-          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_urnetwork_fixture_https.py \
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_urnetwork_fixture_https.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --handover-fixture 2>&1 | tee "$log"
           grep -Fqx 'OZERO_INSTALLED_URNETWORK_PACKET_FIXTURE_TUN_HTTPS_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=urnetwork-handover' >> "$log"
       - name: Verify GitHub HTTPS through installed ByeDPI policy TUN and fixture peer
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
@@ -2240,9 +2249,11 @@ jobs:
           set -Eeuo pipefail
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
           log="$RUNNER_TEMP/installed-linux-bye-https-smoke.log"
-          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_bye_https.py \
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_bye_https.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee "$log"
           grep -Fqx 'OZERO_INSTALLED_BYEDPI_POLICY_TUN_HTTPS_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=byedpi-fixture' >> "$log"
       - name: Verify synthetic VPN handover and ByeDPI policy TUN HTTPS
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
@@ -2254,9 +2265,11 @@ jobs:
           set -Eeuo pipefail
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
           log="$RUNNER_TEMP/handover-installed-linux-bye-https-smoke.log"
-          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_bye_https.py \
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_bye_https.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --handover-fixture 2>&1 | tee "$log"
           grep -Fqx 'OZERO_INSTALLED_BYEDPI_POLICY_TUN_HTTPS_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=byedpi-handover' >> "$log"
       - name: Verify installed FPTN policy against pinned upstream peer and physical decoy
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 12
@@ -2298,12 +2311,14 @@ jobs:
           echo "e01e2784f3ba7789e3d9462c71ef48dbaa8e9d944bd333dcb59d494e14281fa5  $package" | sha256sum --check --strict
           dpkg-deb --extract "$package" "$fixture/peer"
           log="$RUNNER_TEMP/installed-linux-fptn-https-smoke.log"
-          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_fptn_https.py \
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_fptn_https.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" \
             --server "$fixture/peer/usr/bin/fptn-server" --passwd "$fixture/peer/usr/bin/fptn-passwd" \
             2>&1 | tee "$log"
           grep -Fqx 'OZERO_INSTALLED_FPTN_NATIVE_TUN_FIXTURE_HTTPS_OK' "$log"
           grep -Fqx 'OZERO_INSTALLED_FPTN_POLICY_LAB_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=fptn-fixture' >> "$log"
       - name: Verify synthetic VPN handover and FPTN policy TUN HTTPS
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
@@ -2323,12 +2338,14 @@ jobs:
           echo "e01e2784f3ba7789e3d9462c71ef48dbaa8e9d944bd333dcb59d494e14281fa5  $package" | sha256sum --check --strict
           dpkg-deb --extract "$package" "$fixture/peer"
           log="$RUNNER_TEMP/installed-linux-fptn-handover-https-smoke.log"
-          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_fptn_https.py \
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_fptn_https.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" \
             --server "$fixture/peer/usr/bin/fptn-server" --passwd "$fixture/peer/usr/bin/fptn-passwd" --handover-fixture \
             2>&1 | tee "$log"
           grep -Fqx 'OZERO_INSTALLED_FPTN_NATIVE_TUN_FIXTURE_HTTPS_OK' "$log"
           grep -Fqx 'OZERO_INSTALLED_FPTN_POLICY_LAB_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=fptn-handover' >> "$log"
       - name: Verify installed Debian IPv6 blocking in isolated namespaces
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 8
@@ -2342,41 +2359,6 @@ jobs:
             /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_ipv6_block.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee -a "$smoke_log"
           grep -Fqx 'OZERO_INSTALLED_LINUX_IPV6_BLOCK_LAB_OK' "$smoke_log"
-      - name: Collect genuine installed workload coverage only after successful traffic markers
-        id: installed-coverage-collect
-        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
-        timeout-minutes: 2
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          : "${OZERO_CI_INSTALLED_COVERAGE_ROOT:?verified installed coverage workspace is required}"
-          root="$OZERO_CI_INSTALLED_COVERAGE_ROOT"
-          [[ "$root" =~ ^/var/tmp/ozero-installed-coverage\.[a-zA-Z0-9]{6}$ ]]
-          trap 'sudo rm -rf -- "$root"' EXIT
-          if python3 desktop/tests/installed_linux_coverage.py collect \
-            --root "$root" --logs "$RUNNER_TEMP" --output "$RUNNER_TEMP/desktop-installed-coverage"; then
-            exit 0
-          else
-            collect_status=$?
-            python3 desktop/tests/installed_linux_coverage.py diagnose \
-              --root "$root" --logs "$RUNNER_TEMP" --captured "$RUNNER_TEMP/desktop-installed-coverage" \
-              --diagnostic "$RUNNER_TEMP/desktop-installed-coverage-diagnostic" || echo "Installed probe diagnostics unavailable"
-            exit "$collect_status"
-          fi
-      - name: Upload incomplete installed probe diagnostics (never a coverage gate input)
-        if: ${{ !cancelled() && steps.installed-coverage-collect.outcome == 'failure' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: desktop-installed-probe-diagnostic-only
-          path: ${{ runner.temp }}/desktop-installed-coverage-diagnostic
-          if-no-files-found: ignore
-      - name: Upload installed Linux JaCoCo receipt
-        if: ${{ !cancelled() && steps.installed-coverage-collect.outcome == 'success' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: desktop-jacoco-installed-linux
-          path: ${{ runner.temp }}/desktop-installed-coverage
-          if-no-files-found: error
       - name: Verify installed Debian helper rollback in an isolated network namespace
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 8
@@ -2451,9 +2433,11 @@ jobs:
           set -Eeuo pipefail
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
           log="$RUNNER_TEMP/installed-linux-opera-policy-https-smoke.log"
-          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_native_proxy_policy_https.py \
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_native_proxy_policy_https.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --engine opera 2>&1 | tee "$log"
           grep -Fqx 'OZERO_INSTALLED_OPERA_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=opera-fixture' >> "$log"
       - name: Verify installed Opera automatic retry and policy TUN HTTPS
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
@@ -2465,9 +2449,11 @@ jobs:
           set -Eeuo pipefail
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
           log="$RUNNER_TEMP/installed-linux-opera-auto-policy-https-smoke.log"
-          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_native_proxy_policy_https.py \
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_native_proxy_policy_https.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --engine opera --opera-auto 2>&1 | tee "$log"
           grep -Fqx 'OZERO_INSTALLED_OPERA_AUTO_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=opera-auto' >> "$log"
       - name: Verify synthetic VPN handover and Opera policy TUN HTTPS
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
@@ -2479,9 +2465,11 @@ jobs:
           set -Eeuo pipefail
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
           log="$RUNNER_TEMP/handover-installed-linux-opera-policy-https-smoke.log"
-          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_native_proxy_policy_https.py \
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_native_proxy_policy_https.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --engine opera --handover-fixture 2>&1 | tee "$log"
           grep -Fqx 'OZERO_INSTALLED_OPERA_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=opera-handover' >> "$log"
       - name: Build isolated MASQUE HTTPS fixture peer
         id: masque-https-peer
         if: >-
@@ -2594,8 +2582,11 @@ jobs:
         run: |
           set -Eeuo pipefail
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
-          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
-            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER"
+          log="$RUNNER_TEMP/installed-linux-gfvpn-https-smoke.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=gfvpn-fixture' >> "$log"
       - name: Verify installed WARP policy TUN HTTPS through AWG fixture
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
@@ -2605,8 +2596,11 @@ jobs:
         run: |
           set -Eeuo pipefail
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
-          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_warp_policy_https.py \
-            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER"
+          log="$RUNNER_TEMP/installed-linux-warp-policy-https-smoke.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_warp_policy_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=warp-fixture' >> "$log"
       - name: Verify WARP uses the second fixture DNS address after a missed handshake
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
@@ -2627,8 +2621,11 @@ jobs:
         run: |
           set -Eeuo pipefail
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
-          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_warp_policy_https.py \
-            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --handover-fixture
+          log="$RUNNER_TEMP/handover-installed-linux-warp-policy-https-smoke.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_warp_policy_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --handover-fixture 2>&1 | tee "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=warp-handover' >> "$log"
       - name: Verify synthetic VPN handover and gfVPN policy TUN HTTPS
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
@@ -2638,8 +2635,11 @@ jobs:
         run: |
           set -Eeuo pipefail
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
-          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
-            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --handover-fixture
+          log="$RUNNER_TEMP/handover-installed-linux-gfvpn-https-smoke.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --handover-fixture 2>&1 | tee "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=gfvpn-handover' >> "$log"
       - name: Diagnose public gfVPN catalog and CP-001 parsing
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
@@ -2685,6 +2685,41 @@ jobs:
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
           sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --vmess-fixture
+      - name: Collect genuine installed workload coverage only after successful traffic markers
+        id: installed-coverage-collect
+        if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_CI_INSTALLED_COVERAGE_ROOT:?verified installed coverage workspace is required}"
+          root="$OZERO_CI_INSTALLED_COVERAGE_ROOT"
+          [[ "$root" =~ ^/var/tmp/ozero-installed-coverage\.[a-zA-Z0-9]{6}$ ]]
+          trap 'sudo rm -rf -- "$root"' EXIT
+          if python3 desktop/tests/installed_linux_coverage.py collect \
+            --root "$root" --logs "$RUNNER_TEMP" --output "$RUNNER_TEMP/desktop-installed-coverage"; then
+            exit 0
+          else
+            collect_status=$?
+            python3 desktop/tests/installed_linux_coverage.py diagnose \
+              --root "$root" --logs "$RUNNER_TEMP" --captured "$RUNNER_TEMP/desktop-installed-coverage" \
+              --diagnostic "$RUNNER_TEMP/desktop-installed-coverage-diagnostic" || echo "Installed probe diagnostics unavailable"
+            exit "$collect_status"
+          fi
+      - name: Upload incomplete installed probe diagnostics (never a coverage gate input)
+        if: ${{ !cancelled() && steps.installed-coverage-collect.outcome == 'failure' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-installed-probe-diagnostic-only
+          path: ${{ runner.temp }}/desktop-installed-coverage-diagnostic
+          if-no-files-found: ignore
+      - name: Upload installed Linux JaCoCo receipt
+        if: ${{ !cancelled() && steps.installed-coverage-collect.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-jacoco-installed-linux
+          path: ${{ runner.temp }}/desktop-installed-coverage
+          if-no-files-found: error
       - name: Render installed ByeDPI settings in a constrained viewport
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 2

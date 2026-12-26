@@ -109,7 +109,11 @@ def exercise(uid, launcher, channel, gate, engine, peer_path, transport, handove
     policy.LAB.mkdir()
     namespace = lab.command(*lab.netns(client), "/usr/bin/readlink", "/proc/self/ns/net")
     (policy.LAB / "client-netns").write_text(namespace)
-    environment = policy.isolated_native_workspace_environment(user, "policy-ordinary")
+    if engine == "opera":
+        scenario = "opera-auto" if automatic else "opera-handover" if handover_fixture else "opera-fixture"
+    else:
+        scenario = None
+    environment = policy.isolated_native_workspace_environment(user, scenario)
     calls, state = policy.install_private_resolver()
     lab.command(*lab.netns(peer), "/usr/sbin/sysctl", "-q", "-w", "net.ipv4.ip_unprivileged_port_start=0")
     fixture = policy.LAB / "native-proxy"

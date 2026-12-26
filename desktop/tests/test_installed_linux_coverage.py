@@ -24,6 +24,77 @@ def exec_data(session, class_id, name, probes=True):
 
 
 class InstalledLinuxCoverageTest(unittest.TestCase):
+    def test_extended_scenarios_match_the_workflow_scope_and_require_ordered_handover(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(set(cov.required_scenarios()), cov.BASE_SCENARIOS)
+        for environment in (
+            {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/PC"},
+            {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_BASE_REF": "PC"},
+        ):
+            with patch.dict(os.environ, environment, clear=True):
+                self.assertEqual(set(cov.required_scenarios()), set(cov.SCENARIOS))
+        attempt = "12345678-1234-4234-8234-123456789abc"
+        lines = ["OZERO_FIXTURE_HANDOVER_OWNER_REJECTED engine=warp "
+                 "attempt=22345678-1234-4234-8234-123456789abc"] + [
+            f"OZERO_FIXTURE_HANDOVER_{stage} engine=warp attempt={attempt}"
+            for stage in ("RELEASED", "HTTPS_OK", "RESTORED", "CLEANUP")
+        ]
+        self.assertTrue(cov.handover_evidence(lines, "warp-handover"))
+        self.assertFalse(cov.handover_evidence(lines[:-1], "warp-handover"))
+        self.assertFalse(cov.handover_evidence(list(reversed(lines)), "warp-handover"))
+        self.assertFalse(cov.handover_evidence(lines[1:] + lines[:1], "warp-handover"))
+        self.assertFalse(cov.handover_evidence(lines[:-1] + [lines[-1].replace(attempt, "0" * 36)], "warp-handover"))
+        self.assertFalse(cov.handover_evidence(lines, "opera-handover"))
+        marker = cov.SCENARIOS["warp-handover"][1]
+        completion = "OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=warp-handover"
+        self.assertTrue(cov.workload_evidence(lines + [marker, completion], "warp-handover", marker))
+        self.assertFalse(cov.workload_evidence(lines + [marker], "warp-handover", marker))
+        self.assertFalse(cov.workload_evidence(lines + [completion], "warp-handover", marker))
+        self.assertFalse(cov.workload_evidence(lines + [marker, completion, completion], "warp-handover", marker))
+
+    @patch.dict(os.environ, {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/PC"})
+    def test_collect_requires_completed_outer_workloads_and_matching_handover(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            root, logs, receipt = base / "root", base / "logs", base / "receipt"
+            (root / "data").mkdir(parents=True)
+            logs.mkdir()
+            receipt.mkdir()
+            manifest = {}
+            attempt = "12345678-1234-4234-8234-123456789abc"
+            for scenario, (log, marker, class_name) in cov.SCENARIOS.items():
+                name = cov.PREFIX + class_name
+                identity = cov.class_receipt(bytes.fromhex("cafebabe0000003d") + name.encode())
+                manifest[name + ".class"] = identity
+                (root / "data" / (scenario + ".exec")).write_bytes(
+                    exec_data(scenario, identity["jacoco_id"], name)
+                )
+                with (logs / log).open("a") as output:
+                    output.write(marker + "\n")
+                    if scenario not in cov.BASE_SCENARIOS:
+                        output.write("OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=" + scenario + "\n")
+                    if scenario.startswith("fptn-"):
+                        output.write("OZERO_INSTALLED_FPTN_NATIVE_TUN_FIXTURE_HTTPS_OK\n")
+                    if scenario.endswith("-handover"):
+                        engine = scenario.removesuffix("-handover")
+                        output.write(f"OZERO_FIXTURE_HANDOVER_OWNER_REJECTED engine={engine} "
+                                     "attempt=22345678-1234-4234-8234-123456789abc\n")
+                        for stage in ("RELEASED", "HTTPS_OK", "RESTORED", "CLEANUP"):
+                            output.write(f"OZERO_FIXTURE_HANDOVER_{stage} engine={engine} attempt={attempt}\n")
+            with (logs / cov.POLICY_LOG).open("a") as output:
+                output.write("OZERO_INSTALLED_LINUX_POLICY_LAB_OK\n" * 3)
+            cov.write_json(receipt / "classes.json", manifest)
+            missing = logs / cov.SCENARIOS["warp-handover"][0]
+            original = missing.read_text()
+            missing.write_text(original.replace("OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=warp-handover\n", ""))
+            with patch.object(cov, "validated_root", return_value=root):
+                with self.assertRaisesRegex(RuntimeError, "warp-handover"):
+                    cov.collect(root, logs, receipt)
+                self.assertFalse((receipt / "completed.json").exists())
+                missing.write_text(original)
+                cov.collect(root, logs, receipt)
+            self.assertEqual(set(json.loads((receipt / "completed.json").read_text())), set(cov.SCENARIOS))
+
     def test_exact_java_opts_and_no_silent_reuse(self):
         with patch.dict(os.environ, {}, clear=True):
             self.assertEqual(cov.java_environment(1001, "fptn"), [])
@@ -162,6 +233,7 @@ class InstalledLinuxCoverageTest(unittest.TestCase):
                     cov.verify(target, base / "verified", [classes])
                 self.assertFalse((base / "verified").exists())
 
+    @patch.dict(os.environ, {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/PC"})
     def test_aggregate_requires_complete_same_origin_same_class_real_receipt(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
