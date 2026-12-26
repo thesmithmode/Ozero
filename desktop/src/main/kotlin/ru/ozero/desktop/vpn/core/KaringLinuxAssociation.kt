@@ -7,7 +7,8 @@ import ru.ozero.desktop.DesktopVpnRouteOwner
 
 /** The packaged desktop entry can lack MIME registration; explicit XDG choices always take precedence. */
 internal object KaringLinuxAssociation {
-    private val officialDesktop = Path.of("/usr/share/applications/karing.desktop")
+    private const val OFFICIAL_DESKTOP = "/usr/share/applications/karing.desktop"
+    private val officialDesktop = Path.of(OFFICIAL_DESKTOP)
     private val officialExecutable = Path.of("/opt/karing/karing")
     private val mimeSections = setOf("Default Applications", "Added Associations", "Removed Associations")
     private const val scheme = "x-scheme-handler/karing"
@@ -21,12 +22,12 @@ internal object KaringLinuxAssociation {
     ): KaringLinuxDesktop.Candidate? = runCatching {
         if ((!connect && expected == null) || handler().trim().isNotEmpty()) return null
         val entry = desktop() ?: return null
-        if (entry.path != officialDesktop.toString() || !verify(entry)) return null
+        if (entry.path != OFFICIAL_DESKTOP || !verify(entry)) return null
         KaringLinuxDesktop.candidate(entry)?.takeIf { it.packageProof }
     }.getOrNull()
 
     fun officialUnassociated(desktop: KaringScheme.DesktopEntry): Boolean = runCatching {
-        if (desktop.path != officialDesktop.toString() || !secureRootFile(officialDesktop)) return false
+        if (desktop.path != OFFICIAL_DESKTOP || !secureRootFile(officialDesktop)) return false
         val candidate = KaringLinuxDesktop.candidate(desktop) ?: return false
         if (!candidate.packageProof) return false
         if (KaringLinuxExecutable.resolveLinuxExecutable(candidate.token) != officialExecutable) return false
