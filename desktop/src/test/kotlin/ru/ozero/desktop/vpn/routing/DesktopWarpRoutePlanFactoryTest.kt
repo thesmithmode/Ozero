@@ -32,12 +32,62 @@ class DesktopWarpRoutePlanFactoryTest {
                 config, resolver, DesktopWarpRoutePlanFactory.Options(linux = false, egressOnly = true),
             ).peerEndpointCandidates,
         )
-        assertEquals(
-            emptyList<String>(),
-            DesktopWarpRoutePlanFactory.createWithResolver(
-                config.copy(peerEndpoint = "198.51.100.1:2408"), resolver, DesktopWarpRoutePlanFactory.Options(true),
-            ).peerEndpointCandidates,
+        val numeric = DesktopWarpRoutePlanFactory.createWithResolver(
+            config.copy(peerEndpoint = "198.51.100.1:2408"), resolver, DesktopWarpRoutePlanFactory.Options(true),
         )
+        assertEquals(emptyList<String>(), numeric.peerEndpointCandidates)
+        assertEquals(listOf("198.51.100.1"), numeric.upstreamHosts)
+    }
+
+    @Test
+    fun `linux policy attachment uses only this generation's admitted numeric peers`() {
+        val profile = parseProfile().copy(peerEndpoint = "warp.example:2408")
+        var lookups = 0
+        val resolver = UpstreamBypassResolver(lookup = {
+            lookups++
+            if (lookups > 1) error("DNS changed or became unavailable")
+            (1..6).map { InetAddress.getByName("198.51.100.$it") }.toTypedArray()
+        })
+        val first = DesktopWarpRoutePlanFactory.createWithResolver(
+            profile, resolver, DesktopWarpRoutePlanFactory.Options(linux = true, egressOnly = true),
+        )
+        assertEquals(4, first.upstreamHosts.size)
+        assertEquals(first.routePlan.bypassRoutes, resolver.resolve(first.upstreamHosts, false))
+        assertEquals(first.upstreamHosts.map { "$it:2408" }, first.peerEndpointCandidates)
+        assertEquals(1, lookups)
+        assertThrows(RouteConfigurationException::class.java) {
+            DesktopWarpRoutePlanFactory.createWithResolver(
+                profile, resolver, DesktopWarpRoutePlanFactory.Options(linux = true, egressOnly = true),
+            )
+        }
+        val replacement = UpstreamBypassResolver(lookup = { arrayOf(InetAddress.getByName("203.0.113.17")) })
+        val second = DesktopWarpRoutePlanFactory.createWithResolver(
+            profile, replacement, DesktopWarpRoutePlanFactory.Options(linux = true, egressOnly = true),
+        )
+        assertEquals(listOf("203.0.113.17"), second.upstreamHosts)
+        assertEquals(listOf("203.0.113.17/32"), second.routePlan.bypassRoutes)
+        assertEquals(first.routePlan.bypassRoutes, resolver.resolve(first.upstreamHosts, false))
+    }
+
+    @Test
+    fun `linux dual stack policy retains precisely the helper candidate set`() {
+        val profile = parseProfile().copy(
+            peerEndpoint = "warp.example:2408",
+            interfaceAddressV6 = "2001:db8::2/128",
+            allowedIps = listOf("0.0.0.0/0", "::/0"),
+        )
+        val resolver = UpstreamBypassResolver(lookup = {
+            arrayOf(InetAddress.getByName("198.51.100.1"), InetAddress.getByName("2001:db8::1"))
+        })
+        val plan = DesktopWarpRoutePlanFactory.createWithResolver(
+            profile, resolver, DesktopWarpRoutePlanFactory.Options(linux = true, egressOnly = true),
+        )
+        assertEquals(plan.routePlan.bypassRoutes.toSet(), resolver.resolve(plan.upstreamHosts, true).toSet())
+        val endpoints = plan.routePlan.bypassRoutes.map { route ->
+            val address = route.substringBeforeLast('/')
+            if (':' in address) "[$address]:2408" else "$address:2408"
+        }
+        assertEquals(endpoints.toSet(), plan.peerEndpointCandidates.toSet())
     }
 
     @Test

@@ -45,7 +45,10 @@ object DesktopWarpRoutePlanFactory {
             }
         }
         val (peerHost, peerPort) = parseEndpoint(config.peerEndpoint)
-        val bypassRoutes = resolvePeer(peerHost, ipv6Enabled, resolver)
+        val resolvedRoutes = resolvePeer(peerHost, ipv6Enabled, resolver)
+        // The helper admits at most this many fallback peers. Keep the route lease and
+        // later policy attachment bound to precisely the same numeric set.
+        val bypassRoutes = if (linux) resolvedRoutes.take(MAX_PEER_CANDIDATES) else resolvedRoutes
         require(bypassRoutes.isNotEmpty()) { "The WARP peer endpoint did not resolve." }
         val resolvedPeer = bypassRoutes.first().substringBeforeLast('/')
         val endpointHost = if (resolvedPeer.contains(':')) "[$resolvedPeer]" else resolvedPeer
@@ -105,7 +108,11 @@ object DesktopWarpRoutePlanFactory {
             interfaceName = interfaceName,
             config = resolvedConfig,
             routePlan = routePlan,
-            upstreamHosts = (listOf(peerHost) + bypassRoutes.map { it.substringBeforeLast('/') }).distinct(),
+            upstreamHosts = if (linux) {
+                bypassRoutes.map { it.substringBeforeLast('/') }
+            } else {
+                (listOf(peerHost) + bypassRoutes.map { it.substringBeforeLast('/') }).distinct()
+            },
             peerEndpointCandidates = peerCandidates(linux, peerHost, peerPort, bypassRoutes),
         )
     }

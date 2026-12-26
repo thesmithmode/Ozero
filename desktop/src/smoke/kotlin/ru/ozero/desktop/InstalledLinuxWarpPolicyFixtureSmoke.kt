@@ -50,11 +50,8 @@ internal object InstalledLinuxWarpPolicyFixtureSmoke {
                     bundle.runtimeDirectory.resolve("warp-fixture-policy.json"),
                 )
                 DesktopPolicyRuntime(store).use { runtime ->
-                    // The private resolver exists only inside this smoke; the fixture peer is numeric
-                    // once its selected endpoint has been verified by the harness.
-                    val fixtureEgress = if (fallback) egress.copy(upstreamHosts = listOf("192.0.2.2")) else egress
                     val target = PolicyTunTargetBridge.fromWarp(
-                        "warp", fixtureEgress, AutoCloseable { connection.closeEgressSession() },
+                        "warp", egress, AutoCloseable { connection.closeEgressSession() },
                         isAlive = {
                             connection.snapshot().state in setOf(
                                 DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
