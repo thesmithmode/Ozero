@@ -146,6 +146,23 @@ class SingboxProfileSummaryScreenTest {
 @OptIn(ExperimentalTestApi::class)
 class SingboxProfileSettingsScreenTest {
     @Test
+    fun `automatic selection does not claim cached servers are available`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val initial = Model(snapshot = stopped, automaticSelected = true)
+        val update = render(initial, events)
+
+        onNodeWithTag("singbox_auto_mode_item").assertIsSelected()
+        onAllNodesWithText("Доступные серверы:", substring = true).assertCountEquals(0)
+        onNodeWithText("Нет доступных маршрутов. Проверьте подписки и цепочку.").assertDoesNotExist()
+
+        update(initial.copy(automaticUnavailable = true))
+        onNodeWithTag("singbox_auto_mode_item").assertIsSelected()
+        onNodeWithText("Нет доступных маршрутов. Проверьте подписки и цепочку.").assertExists()
+        onAllNodesWithText("Доступные серверы:", substring = true).assertCountEquals(0)
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
     fun `maximum subscription catalog composes only visible rows`() = runComposeUiTest {
         val events = mutableListOf<String>()
         val raw = profileJson("cached.example")
@@ -956,6 +973,8 @@ private data class Model(
     val chain: List<String> = emptyList(),
     val sortByName: Boolean = false,
     val advanced: Boolean = false,
+    val automaticSelected: Boolean = false,
+    val automaticUnavailable: Boolean = false,
 )
 
 @OptIn(ExperimentalTestApi::class)
@@ -1004,6 +1023,8 @@ private fun ComposeUiTest.render(
                         sortSubscriptionProfilesByName = model.sortByName,
                         onSubscriptionProfileSortChanged = { events += "sort:$it" },
                         onSelectSubscriptionProfile = { events += "select:${it.id}" },
+                        automaticSelected = model.automaticSelected,
+                        automaticUnavailable = model.automaticUnavailable,
                     ),
                     onSelectImportedProfile = { events += "imported:${it.socksPort}" },
                     onImport = { events += "import" },

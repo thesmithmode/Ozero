@@ -51,10 +51,6 @@ internal val desktopUrnetworkLabels = mapOf(
         "ru" to "Состояние встроенного компонента",
         "en" to "Built-in component status",
     ),
-    "ur_runtime_ok" to mapOf(
-        "ru" to "Встроенный runtime доступен на Windows и Linux x64.",
-        "en" to "The built-in runtime is available on Windows and Linux x64.",
-    ),
     "ur_runtime_unsupported" to mapOf(
         "ru" to (
             "Встроенный runtime поддерживает только Windows и Linux x64; на этой системе " +

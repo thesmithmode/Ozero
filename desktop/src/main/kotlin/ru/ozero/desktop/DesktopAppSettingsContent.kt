@@ -312,7 +312,6 @@ private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier, advanced: Boo
             onSubscriptionProfileSortChanged = setSubscriptionProfileSortByName,
             onSelectSubscriptionProfile = { selectSubscriptionProfile(it) },
             automaticSelected = singboxAutomaticSelected,
-            automaticCandidateCount = autoPlan?.getOrNull()?.candidateCount ?: 0,
             automaticUnavailable = autoPlan?.isFailure == true,
             onSelectAutomatic = { selectAutomaticSingbox() },
         ),

@@ -46,6 +46,29 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkServiceLoad
 @OptIn(ExperimentalTestApi::class)
 class UrnetworkDesktopSettingsScreenTest {
     @Test
+    fun `supported platform with failed session does not claim runtime availability`() = runComposeUiTest {
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(460.dp, 900.dp)) {
+                    UrnetworkDesktopSettingsScreen(
+                        termsAccepted = true,
+                        connection = UrnetworkDesktopConnection.Snapshot(
+                            UrnetworkDesktopConnection.State.FAILED,
+                            "engine failure detail",
+                        ),
+                        runtimeSupported = true,
+                        onAcceptTerms = { true },
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("Встроенный runtime доступен на Windows и Linux x64.").assertDoesNotExist()
+        onNodeWithText("Сеанс: ошибка").assertIsDisplayed()
+        onNodeWithText("Ошибка. Подробности смотрите в журнале.").assertIsDisplayed()
+    }
+
+    @Test
     fun `unsupported failed runtime shows safe status and keeps terms dialog open after save failure`() =
         runComposeUiTest {
             var acceptanceAttempts = 0

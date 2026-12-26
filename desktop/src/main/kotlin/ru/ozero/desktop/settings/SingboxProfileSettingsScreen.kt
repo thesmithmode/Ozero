@@ -120,7 +120,6 @@ internal data class SingboxSubscriptionSelection(
     val onSubscriptionProfileSortChanged: (Boolean) -> Unit = {},
     val onSelectSubscriptionProfile: (DesktopSubscriptionProfile) -> Unit = {},
     val automaticSelected: Boolean = false,
-    val automaticCandidateCount: Int = 0,
     val automaticUnavailable: Boolean = false,
     val onSelectAutomatic: () -> Unit = {},
 )
@@ -625,13 +624,9 @@ private fun AutoSelectModeItem(selection: SingboxSubscriptionSelection, enabled:
             onClick = selection.onSelectAutomatic,
         ).testTag("singbox_auto_mode_item"),
         extraStatus = {
-            if (selection.automaticSelected) {
+            if (selection.automaticSelected && selection.automaticUnavailable) {
                 Text(
-                    if (selection.automaticUnavailable) {
-                        desktopString("desktop_singbox_auto_unavailable")
-                    } else {
-                        desktopString("desktop_singbox_auto_candidates", selection.automaticCandidateCount)
-                    },
+                    desktopString("desktop_singbox_auto_unavailable"),
                     style = MaterialTheme.typography.bodySmall,
                     color = OzeroDesktopPalette.Text2,
                 )

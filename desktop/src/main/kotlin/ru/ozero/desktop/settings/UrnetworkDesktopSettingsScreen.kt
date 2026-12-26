@@ -224,13 +224,7 @@ private fun UrnetworkRuntimeCard(
     runtimeSupported: Boolean,
 ) {
     DesktopUrnetworkInfoCard(desktopString("ur_runtime_title")) {
-        Text(
-            if (runtimeSupported) {
-                desktopString("ur_runtime_ok")
-            } else {
-                desktopString("ur_runtime_unsupported")
-            },
-        )
+        if (!runtimeSupported) Text(desktopString("ur_runtime_unsupported"))
         val session = connectionLabel(connection, LocalDesktopSessionStatus.current, LocalDesktopLanguageTag.current)
         Text("${desktopString("ur_session")}: $session")
         Text(desktopString("ur_traffic_explanation"), style = MaterialTheme.typography.bodySmall)
