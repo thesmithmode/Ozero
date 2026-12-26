@@ -67,10 +67,14 @@ def assert_direct_blocked(client, user):
 
 
 class HttpsFixture:
-    def __init__(self, uid, client, peer, stack, channel, gate):
+    def __init__(self, uid, client, peer, stack, channel, gate, handover_fixture=False):
         self.client, self.peer, self.stack = client, peer, stack
         self.user = pwd.getpwuid(uid)
         self.channel, self.gate = channel, gate
+        self.handover = None
+        if handover_fixture:
+            fixture = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("smoke_linux_fixture_handover.py"))))
+            self.handover = fixture.Fixture(stack, client, uid, "singbox")
         self.control = policy.LAB / "singbox-https-control"
         self.control.mkdir(mode=0o700)
         os.chown(self.control, self.user.pw_uid, self.user.pw_gid)
@@ -89,6 +93,9 @@ class HttpsFixture:
         return self.upstream
 
     def run_app(self, command):
+        if self.handover:
+            index = command.index("/usr/bin/xvfb-run")
+            command[index:index] = self.handover.environment
         with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as output:
             process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT, text=True)
             try:
@@ -111,7 +118,10 @@ class HttpsFixture:
                 pending.replace(self.control / "result")
                 require(process.wait(timeout=220) == 0, "Installed sing-box policy smoke failed")
                 output.seek(0)
-                return subprocess.CompletedProcess(command, process.returncode, output.read())
+                text = output.read()
+                if self.handover:
+                    self.handover.verify(text)
+                return subprocess.CompletedProcess(command, process.returncode, text)
             finally:
                 lab.stop_process(process)
 
@@ -121,11 +131,11 @@ class HttpsFixture:
         print("OZERO_INSTALLED_SINGBOX_POLICY_TUN_FIXTURE_HTTPS_OK", flush=True)
 
 
-def isolated(uid, launcher, descriptors):
+def isolated(uid, launcher, handover_fixture, descriptors):
     require(len(descriptors) == len(lab.NS_TYPES) + 2, "Missing isolated HTTPS channels")
     with https.inherited_channel(descriptors[-2]) as channel, https.inherited_channel(descriptors[-1]) as gate:
         def prepare(owner, client, peer, stack):
-            return HttpsFixture(owner, client, peer, stack, channel, gate)
+            return HttpsFixture(owner, client, peer, stack, channel, gate, handover_fixture == "1")
         scenario = functools.partial(policy.exercise, prepare_https=prepare)
         policy.isolated(uid, launcher, descriptors[:-2], scenario=scenario)
 
@@ -134,10 +144,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--owner-uid", type=int, required=True)
     parser.add_argument("--launcher", required=True)
+    parser.add_argument("--handover-fixture", action="store_true")
     args = parser.parse_args()
     launcher = Path(args.launcher).resolve(strict=True)
     require(launcher.name == "Ozero", "Expected installed Ozero launcher")
-    proxy_https.launch_delayed(args.owner_uid, SCRIPT, launcher)
+    proxy_https.launch_delayed(args.owner_uid, SCRIPT, launcher, "1" if args.handover_fixture else "0")
 
 
 if __name__ == "__main__":

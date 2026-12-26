@@ -142,7 +142,7 @@ def prepare_vmess_tls(user):
     return directory
 
 
-def exercise(uid, launcher, channel, vmess_fixture=False):
+def exercise(uid, launcher, channel, vmess_fixture=False, handover_fixture=False):
     global stage
     user = pwd.getpwuid(uid)
     stage = 'topology'
@@ -178,6 +178,10 @@ def exercise(uid, launcher, channel, vmess_fixture=False):
         stage = 'peer'
         upstream = policy.start_service(stack, peer, user.pw_name, 'gf_primary_peer', uid)
         marker = policy.start_service(stack, peer, user.pw_name, 'gf_marker_peer', uid)
+        handover = None
+        if handover_fixture:
+            fixture = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name('smoke_linux_fixture_handover.py'))))
+            handover = fixture.Fixture(stack, client, uid, 'gfvpn')
         tls_dir = prepare_vmess_tls(user) if vmess_fixture else None
         xray = policy.start_gf_xray_peer(stack, peer, user, allow_https=True, vmess_tls=tls_dir)
         policy.start_service(stack, client, user.pw_name, 'stub', uid)
@@ -209,6 +213,7 @@ def exercise(uid, launcher, channel, vmess_fixture=False):
                        'HOME=' + str(home), *runtime_environment, 'OZERO_INSTALLED_POLICY_LAB=1',
                        'OZERO_INSTALLED_POLICY_GFVPN_SECONDARY=1', 'OZERO_INSTALLED_GFVPN_HTTPS_LAB=1',
                        'OZERO_INSTALLED_GFVPN_VMESS_FIXTURE=' + ('1' if vmess_fixture else '0'),
+                       *(handover.environment if handover else []),
                        '/usr/bin/xvfb-run', '-a', launcher, '--linux-installed-vpn-smoke']
             app = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
             stack.callback(lab.stop_process, app)
@@ -247,6 +252,8 @@ def exercise(uid, launcher, channel, vmess_fixture=False):
             lines = log.read().splitlines()
             if vmess_fixture:
                 require('OZERO_GFVPN_VMESS_WS_TLS_FIXTURE_OK' in lines, 'Missing VMess fixture assertion')
+            if handover:
+                handover.verify('\n'.join(lines))
             for expected in ('OZERO_INSTALLED_LINUX_POLICY_TUN_OK', 'OZERO_GFVPN_SECONDARY_TRAFFIC_OK',
                              'OZERO_GFVPN_SECONDARY_CLEANUP_OK', 'OZERO_SINGBOX_AUTOMATIC_EGRESS_OK',
                              'OZERO_POLICY_PROCESS_ENGINE_PRECEDENCE_OK'):
@@ -267,13 +274,13 @@ def exercise(uid, launcher, channel, vmess_fixture=False):
           else 'OZERO_GFVPN_HTTPS_TUN_VLESS_OK', flush=True)
 
 
-def isolated(uid, descriptors, launcher, vmess_fixture=False):
+def isolated(uid, descriptors, launcher, vmess_fixture=False, handover_fixture=False):
     global stage
     require(len(descriptors) == len(lab.NS_TYPES) + 1, 'Missing isolated HTTPS channel')
     channel = https.inherited_channel(descriptors[-1])
     try:
         policy.isolated(uid, launcher, descriptors[:-1],
-                        scenario=lambda owner, app: exercise(owner, app, channel, vmess_fixture))
+                        scenario=lambda owner, app: exercise(owner, app, channel, vmess_fixture, handover_fixture))
     except Exception:
         print('OZERO_GFVPN_HTTPS_FAILED stage=' + stage, flush=True)
         sys.exit(1)
@@ -287,6 +294,7 @@ def main():
     parser.add_argument('--owner-uid', type=int, required=True)
     parser.add_argument('--launcher', required=True)
     parser.add_argument('--vmess-fixture', action='store_true')
+    parser.add_argument('--handover-fixture', action='store_true')
     args = parser.parse_args()
     require(os.geteuid() == 0 and args.owner_uid > 0, 'Expected root and a non-root owner')
     require(Path(args.launcher).is_absolute() and Path(args.launcher).name == 'Ozero', 'Invalid launcher')
@@ -312,9 +320,9 @@ def main():
         subprocess.run(['/usr/bin/unshare', '--mount', '--net', '--pid', '--fork', '--kill-child',
                         '--mount-proc', '--propagation', 'private', '--', *RUN, '-c',
                         'import runpy,sys; runpy.run_path(sys.argv[1])["isolated"]('
-                        'int(sys.argv[2]),list(map(int,sys.argv[5:])),sys.argv[3],sys.argv[4]=="1")',
+                        'int(sys.argv[2]),list(map(int,sys.argv[6:])),sys.argv[3],sys.argv[4]=="1",sys.argv[5]=="1")',
                         SCRIPT, str(args.owner_uid), args.launcher, '1' if args.vmess_fixture else '0',
-                        *map(str, child_fds)],
+                        '1' if args.handover_fixture else '0', *map(str, child_fds)],
                        pass_fds=child_fds, check=True, timeout=260, stderr=subprocess.DEVNULL,
                        env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C.UTF-8', 'HOME': '/'})
         right.close()

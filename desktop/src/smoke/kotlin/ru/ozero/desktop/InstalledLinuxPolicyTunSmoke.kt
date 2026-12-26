@@ -135,6 +135,19 @@ internal object InstalledLinuxPolicyTunSmoke {
     }
 
     fun exercise(dependencies: RunDependencies) {
+        if (System.getenv("OZERO_INSTALLED_FIXTURE_HANDOVER") == "1") {
+            val engine = when {
+                System.getenv("OZERO_INSTALLED_POLICY_GFVPN_SECONDARY") == "1" -> "gfvpn"
+                System.getenv("OZERO_INSTALLED_SINGBOX_HTTPS_LAB") == "1" -> "singbox"
+                else -> error("Unsupported fixture handover engine")
+            }
+            InstalledLinuxFixtureHandoverSmoke.exercise(engine) { exerciseSelected(dependencies) }
+        } else {
+            exerciseSelected(dependencies)
+        }
+    }
+
+    private fun exerciseSelected(dependencies: RunDependencies) {
         if (System.getenv("OZERO_INSTALLED_STATIC_DNS_PROOF_LAB") == "1") {
             InstalledLinuxStaticDnsProofSmoke.exercise(dependencies)
             return
