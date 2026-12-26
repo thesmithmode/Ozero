@@ -2454,6 +2454,20 @@ jobs:
           sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_native_proxy_policy_https.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --engine opera 2>&1 | tee "$log"
           grep -Fqx 'OZERO_INSTALLED_OPERA_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
+      - name: Verify installed Opera automatic retry and policy TUN HTTPS
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          log="$RUNNER_TEMP/installed-linux-opera-auto-policy-https-smoke.log"
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_native_proxy_policy_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --engine opera --opera-auto 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_OPERA_AUTO_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
       - name: Verify synthetic VPN handover and Opera policy TUN HTTPS
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (

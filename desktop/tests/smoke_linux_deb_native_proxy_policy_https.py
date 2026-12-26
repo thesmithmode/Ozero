@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import pwd
 import runpy
+import socket
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -49,7 +50,7 @@ class HttpsProxy(opera.ProxyHandler):
         print("https-relayed", flush=True)
 
 
-def serve_peer(descriptor, uid, directory):
+def serve_peer(descriptor, uid, directory, automatic):
     user = pwd.getpwuid(int(uid))
     with https.inherited_channel(descriptor) as channel, ExitStack() as stack:
         os.setgroups([])
@@ -74,9 +75,14 @@ def serve_peer(descriptor, uid, directory):
         server.claim = claim
         require(ca == directory / "ca.pem", "Unexpected fixture CA path")
         (directory / "port").write_text(str(server.server_address[1]), encoding="ascii")
+        if automatic == "1":
+            dead = stack.enter_context(socket.socket())
+            dead.bind((lab.ENDPOINT, 0))
+            (directory / "dead-port").write_text(str(dead.getsockname()[1]), encoding="ascii")
         print("ready", flush=True)
         require(sys.stdin.readline() == "stop\n", "Missing fixture stop")
-        require(api.events == ["subscriber", "device"] and server.events == ["connect", "https-relayed"],
+        registrations = ["subscriber", "device"] * (2 if automatic == "1" else 1)
+        require(api.events == registrations and server.events == ["connect", "https-relayed"],
                 "Opera fixture did not observe the complete connection")
         require(not api.errors and not server.errors, "Opera fixture protocol failed")
         print("complete", flush=True)
@@ -95,7 +101,7 @@ def exec_masque(descriptor, uid, directory, executable, transport):
     })
 
 
-def exercise(uid, launcher, channel, gate, engine, peer_path, transport, handover_fixture=False):
+def exercise(uid, launcher, channel, gate, engine, peer_path, transport, handover_fixture=False, automatic=False):
     global stage
     stage = "topology"
     user = pwd.getpwuid(uid)
@@ -123,7 +129,7 @@ def exercise(uid, launcher, channel, gate, engine, peer_path, transport, handove
         events_path = fixture / "events.log"
         events = stack.enter_context(events_path.open("w", encoding="ascii"))
         if engine == "opera":
-            peer_command = [*lab.netns(peer), *worker("serve_peer", fd, uid, fixture)]
+            peer_command = [*lab.netns(peer), *worker("serve_peer", fd, uid, fixture, "1" if automatic else "0")]
         else:
             require(transport in ("h2", "h3") and peer_path, "Invalid MASQUE fixture arguments")
             peer_command = [*lab.netns(peer), *worker("exec_masque", fd, uid, fixture, peer_path, transport)]
@@ -149,6 +155,7 @@ def exercise(uid, launcher, channel, gate, engine, peer_path, transport, handove
         command = [*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--", "/usr/bin/env",
                    "HOME=" + user.pw_dir, *environment, "OZERO_INSTALLED_POLICY_LAB=1",
                    "OZERO_INSTALLED_POLICY_NATIVE_HTTPS=1", "OZERO_INSTALLED_POLICY_NATIVE_ENGINE=" + engine,
+                   "OZERO_INSTALLED_OPERA_AUTO_FIXTURE=" + ("1" if automatic else "0"),
                    *(handover.environment if handover else []),
                    "/usr/bin/xvfb-run", "-a", launcher,
                    "--linux-installed-vpn-smoke"]
@@ -179,7 +186,10 @@ def exercise(uid, launcher, channel, gate, engine, peer_path, transport, handove
             lines = output.read().splitlines()
             if handover:
                 handover.verify("\n".join(lines))
-            label = "OPERA" if engine == "opera" else "MASQUE_" + transport.upper()
+            label = ("OPERA_AUTO" if automatic else "OPERA") if engine == "opera" else "MASQUE_" + transport.upper()
+            if automatic:
+                require("OZERO_INSTALLED_OPERA_AUTO_RETRY_WINNER_OK" in lines,
+                        "Missing native Opera retry and selected endpoint evidence")
             require("OZERO_INSTALLED_" + label + "_POLICY_TUN_CLEANUP_OK" in lines and
                     "OZERO_INSTALLED_LINUX_POLICY_TUN_OK" in lines, "Missing installed native cleanup markers")
         peer_process.stdin.write("stop\n" if engine == "opera" else "quit\n")
@@ -199,12 +209,13 @@ def exercise(uid, launcher, channel, gate, engine, peer_path, transport, handove
     print("OZERO_INSTALLED_" + label + "_POLICY_TUN_FIXTURE_HTTPS_OK", flush=True)
 
 
-def isolated(uid, launcher, engine, peer_path, transport, handover_fixture, descriptors):
+def isolated(uid, launcher, engine, peer_path, transport, handover_fixture, automatic, descriptors):
     require(len(descriptors) == len(lab.NS_TYPES) + 2, "Missing isolated HTTPS channels")
     with https.inherited_channel(descriptors[-2]) as channel, https.inherited_channel(descriptors[-1]) as gate:
         try:
             policy.isolated(uid, launcher, descriptors[:-2],
-                            scenario=lambda owner, app: exercise(owner, app, channel, gate, engine, peer_path, transport, handover_fixture == "1"))
+                            scenario=lambda owner, app: exercise(owner, app, channel, gate, engine, peer_path, transport,
+                                                                handover_fixture == "1", automatic == "1"))
         except Exception:
             print("OZERO_NATIVE_PROXY_POLICY_FIXTURE_FAILED stage=" + stage, flush=True)
             sys.exit(1)
@@ -218,14 +229,16 @@ def main():
     parser.add_argument("--peer", default="")
     parser.add_argument("--transport", choices=("h2", "h3"))
     parser.add_argument("--handover-fixture", action="store_true")
+    parser.add_argument("--opera-auto", action="store_true")
     args = parser.parse_args()
     launcher = Path(args.launcher).resolve(strict=True)
     require(launcher.name == "Ozero", "Expected installed Ozero launcher")
     require((args.engine == "opera" and not args.peer and args.transport is None) or
             (args.engine == "masque" and args.peer and args.transport), "Invalid native fixture selection")
+    require(not args.opera_auto or args.engine == "opera", "Automatic selection requires Opera")
     peer_path = str(Path(args.peer).resolve(strict=True)) if args.peer else ""
     proxy.launch_delayed(args.owner_uid, SCRIPT, launcher, args.engine, peer_path, args.transport or "",
-                         "1" if args.handover_fixture else "0")
+                         "1" if args.handover_fixture else "0", "1" if args.opera_auto else "0")
 
 
 if __name__ == "__main__":
