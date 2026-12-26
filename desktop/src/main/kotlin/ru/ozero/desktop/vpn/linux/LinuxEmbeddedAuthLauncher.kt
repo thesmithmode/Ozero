@@ -20,29 +20,41 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import ru.ozero.desktop.settings.startSelfParentBoundLinuxProcess
+import ru.ozero.desktop.settings.stopCancelledLaunch
 
 internal object LinuxEmbeddedAuthLauncher {
     private val timer = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "ozero-auth-timeout").apply { isDaemon = true }
     }
 
-    fun launch(command: List<String>, configure: (ProcessBuilder) -> Unit): Process {
+    fun launch(command: List<String>, configure: (ProcessBuilder) -> Unit): Process =
+        launchWith(command, configure)
+
+    internal fun launchWith(
+        command: List<String>,
+        configure: (ProcessBuilder) -> Unit,
+        openServer: (Path) -> ServerSocketChannel = { ServerSocketChannel.open(StandardProtocolFamily.UNIX) },
+        startProcess: (ProcessBuilder) -> Process = ::startSelfParentBoundLinuxProcess,
+        deletePath: (Path) -> Unit = { Files.deleteIfExists(it) },
+    ): Process {
         val directory = Files.createTempDirectory(
             Path.of("/tmp"),
             "ozero-auth-",
             PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")),
         )
         val path = directory.resolve("s")
-        val server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
+        var server: ServerSocketChannel? = null
         try {
-            server.bind(UnixDomainSocketAddress.of(path))
+            val boundServer = openServer(path)
+            server = boundServer
+            boundServer.bind(UnixDomainSocketAddress.of(path))
             val random = ByteArray(32).also(SecureRandom()::nextBytes)
             val secret = random.joinToString("") { "%02x".format(it.toInt() and 255) }
             random.fill(0)
             val builder = ProcessBuilder(command)
             configure(builder)
             builder.environment()["OZERO_EMBEDDED_AUTH"] = "1"
-            val process = startSelfParentBoundLinuxProcess(builder)
+            val process = startProcess(builder)
             try {
                 val setup = "$path $secret\n".toByteArray(StandardCharsets.US_ASCII)
                 try {
@@ -51,20 +63,28 @@ internal object LinuxEmbeddedAuthLauncher {
                 } finally {
                     setup.fill(0)
                 }
-                Thread({ serve(server, path, directory, secret, process) }, "ozero-auth-channel").apply {
+                Thread({ serve(boundServer, path, directory, secret, process) }, "ozero-auth-channel").apply {
                     isDaemon = true
                     start()
                 }
                 return process
             } catch (failure: Throwable) {
-                process.destroyForcibly()
+                suppressCleanupFailure(failure) { stopCancelledLaunch(process) }
                 throw failure
             }
         } catch (failure: Throwable) {
-            server.close()
-            Files.deleteIfExists(path)
-            Files.deleteIfExists(directory)
+            suppressCleanupFailure(failure) { server?.close() }
+            suppressCleanupFailure(failure) { deletePath(path) }
+            suppressCleanupFailure(failure) { deletePath(directory) }
             throw failure
+        }
+    }
+
+    private inline fun suppressCleanupFailure(primary: Throwable, cleanup: () -> Unit) {
+        try {
+            cleanup()
+        } catch (failure: Throwable) {
+            if (failure !== primary) primary.addSuppressed(failure)
         }
     }
 

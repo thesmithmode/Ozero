@@ -1,12 +1,20 @@
 package ru.ozero.desktop.vpn.linux
 
+import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -26,6 +34,99 @@ class LinuxEmbeddedAuthLauncherTest {
         assumeTrue(System.getProperty("os.name").contains("Linux") && Files.isExecutable(Path.of("/usr/bin/python3")))
         return LinuxEmbeddedAuthLauncher.launch(listOf("/usr/bin/python3", "-c", fakeAgent, mode)) {}
             .also { child = it }
+    }
+
+    @Test
+    fun `socket creation failure removes private directory and preserves original error`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        val original = IOException("socket open failed")
+        lateinit var directory: Path
+        val failure = assertThrows(IOException::class.java) {
+            LinuxEmbeddedAuthLauncher.launchWith(
+                command = listOf("unused"),
+                configure = {},
+                openServer = { path ->
+                    directory = path.parent
+                    assertEquals(
+                        PosixFilePermissions.fromString("rwx------"),
+                        Files.getPosixFilePermissions(directory),
+                    )
+                    throw original
+                },
+            )
+        }
+        assertSame(original, failure)
+        assertFalse(Files.exists(directory))
+    }
+
+    @Test
+    fun `setup write failure waits for child and retains cleanup errors without masking failure`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        val original = IOException("setup write failed")
+        val cleanup = IOException("socket cleanup failed")
+        val destroyFailure = IllegalStateException("graceful stop failed")
+        val process = FailingSetupProcess(original, destroyFailure)
+        lateinit var directory: Path
+        val failure = assertThrows(IOException::class.java) {
+            LinuxEmbeddedAuthLauncher.launchWith(
+                command = listOf("unused"),
+                configure = {},
+                startProcess = { process },
+                deletePath = { path ->
+                    if (path.fileName.toString() == "s") {
+                        directory = path.parent
+                        Files.deleteIfExists(path)
+                        throw cleanup
+                    }
+                    Files.deleteIfExists(path)
+                },
+            )
+        }
+        assertSame(original, failure)
+        assertEquals(listOf(destroyFailure, cleanup), failure.suppressed.toList())
+        assertEquals(listOf("destroy", "force", "wait"), process.events)
+        assertFalse(process.isAlive)
+        assertFalse(Files.exists(directory))
+    }
+
+    private class FailingSetupProcess(
+        private val failure: IOException,
+        private val destroyFailure: RuntimeException,
+    ) : Process() {
+        val events = mutableListOf<String>()
+        private var alive = true
+        private var forced = false
+
+        override fun getOutputStream(): OutputStream = object : OutputStream() {
+            override fun write(value: Int) {
+                throw failure
+            }
+        }
+
+        override fun getInputStream(): InputStream = ByteArrayInputStream(byteArrayOf())
+        override fun getErrorStream(): InputStream = ByteArrayInputStream(byteArrayOf())
+        override fun waitFor(): Int = error("Unexpected unbounded wait")
+
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+            events += "wait"
+            if (forced) alive = false
+            return !alive
+        }
+
+        override fun exitValue(): Int = if (alive) throw IllegalThreadStateException() else 0
+
+        override fun destroy() {
+            events += "destroy"
+            throw destroyFailure
+        }
+
+        override fun destroyForcibly(): Process {
+            events += "force"
+            forced = true
+            return this
+        }
+
+        override fun isAlive(): Boolean = alive
     }
 
     @Test
