@@ -214,9 +214,18 @@ def has_warp_peer_handshake(interface_name, expected_peer=None, not_before=0):
     return False
 
 
+def warp_handover_profile(profile):
+    # Pinned amneziawg-go 08fe3d33 sends an immediate keepalive on link UP
+    # (device/device.go). Defer it until the previous VPN has relinquished
+    # its routes. device/uapi.go sends immediately on the zero-to-N update.
+    match = re.search(r"(?m)^PersistentKeepalive = ([1-9][0-9]{0,4})$", profile)
+    if match is None:
+        return profile, None
+    return profile[:match.start(1)] + "0" + profile[match.end(1):], int(match[1])
+
+
 def startup_handshake_peer(profile):
-    # validate_warp_request normalizes absent and explicit zero to this exact value.
-    # Don't change a configured persistent interval. An idle full tunnel also needs a handshake.
+    # Covers an idle peer and a configured interval deferred until VPN handover.
     if "PersistentKeepalive = 0" not in profile.splitlines():
         return None
     for line in profile.splitlines():
@@ -342,8 +351,11 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
         if not wait_for_warp_process_privileges(process, start_ticks, uid, gid, cancel_event):
             raise HelperError("AmneziaWG startup could not be verified")
 
+        initial_profile, deferred_keepalive = request["profile"], None
+        if request.get("consentHandover", False):
+            initial_profile, deferred_keepalive = warp_handover_profile(initial_profile)
         configured_at = int(time.time())
-        configure_awg(interface_name, request["profile"], process, cancel_event)
+        configure_awg(interface_name, initial_profile, process, cancel_event)
         run_ip(["link", "set", "dev", interface_name, "mtu", str(plan["mtu"])])
         for address in plan["addresses"]:
             run_ip(["address", "add", address, "dev", interface_name])
@@ -393,12 +405,14 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
         # Neither a bridge before policy creation nor an idle full tunnel can be assumed
         # to send user traffic. Temporarily trigger the exact configured peer handshake.
         check_cancelled()
-        handshake_peer = startup_handshake_peer(request["profile"])
+        handshake_peer = startup_handshake_peer(initial_profile)
         if handshake_peer is not None:
             require_original_link()
-            set_egress_handshake_interval(interface_name, handshake_peer, 25)
+            if deferred_keepalive is not None:
+                configured_at = int(time.time())
+            set_egress_handshake_interval(interface_name, handshake_peer, deferred_keepalive or 25)
         verify_warp_handshake(interface_name, process, cancel_event, request["profile"], configured_at)
-        if handshake_peer is not None:
+        if handshake_peer is not None and deferred_keepalive is None:
             require_original_link()
             set_egress_handshake_interval(interface_name, handshake_peer, 0)
         check_cancelled()
