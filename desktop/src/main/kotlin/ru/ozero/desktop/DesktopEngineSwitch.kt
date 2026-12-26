@@ -98,7 +98,10 @@ internal class DesktopEngineSwitch(
     }
 
     /** The owner advances only when a retry is admitted under the switch lock. */
-    class RetryGuard internal constructor(internal var owner: Cancellation)
+    class RetryGuard internal constructor(
+        internal var owner: Cancellation?,
+        internal val activeSessions: Set<Session>,
+    )
 
     private val cancellations = mutableMapOf<String, Cancellation>()
     private var active: Cancellation? = null
@@ -111,7 +114,13 @@ internal class DesktopEngineSwitch(
         if (latestAdmittedOwner === owner && !owner.isCancelled) publish()
     }
 
-    fun retryGuard(owner: Cancellation): RetryGuard = RetryGuard(owner)
+    fun retryGuard(owner: Cancellation?, sessions: List<Session>): RetryGuard =
+        RetryGuard(owner, sessions.filter { it.readState().isActiveForRetry() }.toSet())
+
+    private fun State.isActiveForRetry(): Boolean = this != State.STOPPED && this != State.FAILED
+
+    private fun hasNewActiveSession(sessions: List<Session>, guard: RetryGuard?): Boolean =
+        sessions.any { it.readState().isActiveForRetry() && (guard == null || it !in guard.activeSessions) }
 
     fun registerCancellation(engineId: String): Cancellation? = synchronized(lock) {
         if (idleProbeOwner != null || engineId in cancellations) {
@@ -165,6 +174,9 @@ internal class DesktopEngineSwitch(
         val admission = admit(engineId, owner, attempt, allowReplacement, retryGuard)
         admission.failure?.let { return it }
         return try {
+            if (!allowReplacement && hasNewActiveSession(sessions, retryGuard)) {
+                return DesktopEngineStartOutcome.Rejected
+            }
             cleanupAndStart(attempt, admission.predecessor, sessions, start)
         } finally {
             synchronized(lock) {

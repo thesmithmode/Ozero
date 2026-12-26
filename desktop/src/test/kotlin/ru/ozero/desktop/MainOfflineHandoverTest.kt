@@ -3,11 +3,9 @@ package ru.ozero.desktop
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runComposeUiTest
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.hasRole
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.onNode
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import java.io.ByteArrayOutputStream
@@ -107,7 +105,7 @@ internal class MainOfflineHandoverTest : MainOrchestrationFixture() {
                     }
                     awaitState { attempts.get() == 3 }
                     onNodeWithText(decline).assertIsNotEnabled()
-                    onNode(hasText("Подключение…") and hasRole(Role.Button)).assertIsNotEnabled()
+                    onNode(hasText("Подключение…") and hasClickAction()).assertIsNotEnabled()
                 } finally {
                     release.countDown()
                 }

@@ -39,6 +39,7 @@ internal class MainHandoverFailureContentTest : MainAppContentFixture() {
                 cancelStart = { error("Previous session already started") },
                 stop = { throw CompletionException(message, IOException("Interrupted cleanup")) },
             )
+            handoverRetryGuard = prompt to engineSwitch.retryGuard(null, switchSessions)
         }) { state ->
             val context = state.coroutineScope.coroutineContext
             state.coroutineScope = CoroutineScope(context + SupervisorJob(context.job))
@@ -71,6 +72,7 @@ internal class MainHandoverFailureContentTest : MainAppContentFixture() {
                 cancelStart = { error("Previous session already started") },
                 stop = { throw CancellationException("internal cancellation detail") },
             )
+            handoverRetryGuard = prompt to engineSwitch.retryGuard(null, switchSessions)
         }) { state ->
             click("Отключить и продолжить")
             settle()

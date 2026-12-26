@@ -17,9 +17,9 @@ class DesktopHandoverRetryOwnershipTest {
         val original = checkNotNull(transition.registerCancellation("WARP"))
         transition.connect("WARP", emptyList(), original) { DesktopEngineStartOutcome.Failed(true, "conflict") }
         transition.releaseCancellation(original)
-        val guard = transition.retryGuard(original)
         var state = initial
         val session = DesktopEngineSwitch.Session({ state }, {}, { state = State.STOPPED })
+        val guard = transition.retryGuard(original, listOf(session))
         val retry = checkNotNull(transition.registerCancellation("WARP"))
         assertEquals(
             DesktopEngineStartOutcome.Started,
@@ -37,7 +37,7 @@ class DesktopHandoverRetryOwnershipTest {
         val original = checkNotNull(transition.registerCancellation("WARP"))
         transition.connect("WARP", emptyList(), original) { DesktopEngineStartOutcome.Failed(true, "conflict") }
         transition.releaseCancellation(original)
-        val guard = transition.retryGuard(original)
+        val guard = transition.retryGuard(original, emptyList())
         transition.connect("FPTN", emptyList()) { DesktopEngineStartOutcome.Started }
         var stopped = false
         val session = DesktopEngineSwitch.Session({ State.VERIFIED }, {}, { stopped = true })
@@ -53,12 +53,37 @@ class DesktopHandoverRetryOwnershipTest {
     }
 
     @Test
+    fun `retry rejects sessions activated or replaced after the prompt snapshot`() = runTest {
+        for (replace in listOf(false, true)) {
+            val transition = DesktopEngineSwitch()
+            val original = checkNotNull(transition.registerCancellation("WARP"))
+            transition.connect("WARP", emptyList(), original) { DesktopEngineStartOutcome.Failed(true, "conflict") }
+            transition.releaseCancellation(original)
+            var state = State.STOPPED
+            var stopped = false
+            val prior = DesktopEngineSwitch.Session({ state }, {}, { stopped = true })
+            val guard = transition.retryGuard(original, listOf(prior))
+            state = State.VERIFIED
+            val current = if (replace) DesktopEngineSwitch.Session({ state }, {}, { stopped = true }) else prior
+            val retry = checkNotNull(transition.registerCancellation("WARP"))
+            assertEquals(
+                DesktopEngineStartOutcome.Rejected,
+                transition.connect("WARP", listOf(current), retry, allowReplacement = false, retryGuard = guard) {
+                    error("New owner was replaced")
+                },
+            )
+            assertFalse(stopped)
+            transition.releaseCancellation(retry)
+        }
+    }
+
+    @Test
     fun `guard follows retries and auto fallback but rejects a later unrelated start`() = runTest {
         val transition = DesktopEngineSwitch()
         val original = checkNotNull(transition.registerCancellation("WARP"))
         transition.connect("WARP", emptyList(), original) { DesktopEngineStartOutcome.Failed(true, "conflict") }
         transition.releaseCancellation(original)
-        val guard = transition.retryGuard(original)
+        val guard = transition.retryGuard(original, emptyList())
         val first = checkNotNull(transition.registerCancellation("WARP"))
         transition.connect("WARP", emptyList(), first, allowReplacement = false, retryGuard = guard) {
             DesktopEngineStartOutcome.Failed(true, "retry failed")
