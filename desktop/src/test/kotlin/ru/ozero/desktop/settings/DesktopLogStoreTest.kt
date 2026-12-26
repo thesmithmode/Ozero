@@ -161,6 +161,9 @@ class DesktopLogStoreTest {
         val store = DesktopLogStore(file, fixedClock())
         val samples = listOf(
             "FPTN: login failed password=demo-pass",
+            "FPTN: invalid token fptn:QUJD REVGR0hJ SktMTU5P UFFSU1RV",
+            "FPTN: invalid token fptnb:QUJD REVGR0hJ SktMTU5P UFFSU1RV",
+            "token=fptn:QUJD REVGR0hJ fptnb:QUJD REVGR0hJ SktMTU5P UFFSU1RV",
             "FPTN: request failed Authorization: Basic demo-basic",
             "FPTN:  request failed, token=demo-token; https://example.invalid/path",
             "FPTN: QUJD REVGR0hJ SktMTU5P UFFSU1RV password=demo-next",
@@ -176,7 +179,8 @@ class DesktopLogStoreTest {
             "token=fptn:QUJD REVGR0hJ SktMTU5P UFFSU1RV vless://secret@example.invalid:443",
         )
         val secrets = listOf(
-            "demo-pass", "demo-basic", "demo-token", "demo-next", "QUJD", "secret@",
+            "demo-pass", "demo-basic", "demo-token", "demo-next", "QUJD", "REVGR0hJ", "SktMTU5P", "UFFSU1RV",
+            "secret@",
             "_demo_value", "-demo_suffix", ".demo_suffix",
         )
         for (sample in samples) {

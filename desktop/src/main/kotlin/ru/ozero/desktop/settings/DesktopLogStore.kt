@@ -164,7 +164,8 @@ class DesktopLogStore(
         private val FPTN_TOKEN = Regex(
             """(?i)\bfptnb?:(?:$TOKEN_SPACE++(?=(?:[a-z0-9+/]$TOKEN_SPACE*+){16}|""" +
                 """(?:[a-z0-9+/]$TOKEN_SPACE*+){2,}+={1,2}))?""" +
-                """[a-z0-9+/]++(?:$TOKEN_SPACE++[a-z0-9+/]++)*+(?:$TOKEN_SPACE*+=$TOKEN_SPACE*+=?)?""",
+                """(?!fptnb?:)[a-z0-9+/]++(?:$TOKEN_SPACE++(?!fptnb?:)[a-z0-9+/]++)*+""" +
+                """(?:$TOKEN_SPACE*+=$TOKEN_SPACE*+=?)?""",
         )
 
         private const val SENSITIVE_NAME =
