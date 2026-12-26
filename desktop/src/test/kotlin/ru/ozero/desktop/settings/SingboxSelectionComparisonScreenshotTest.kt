@@ -57,7 +57,7 @@ class SingboxSelectionComparisonScreenshotTest {
     fun sharedSubscriptionFieldsAt360Dp() = runComposeUiTest {
         val name = mutableStateOf("")
         val url = mutableStateOf("")
-        setContent { SingboxSubscriptionFieldsComparisonFixture(name, url) }
+        setContent { OzeroDesktopTheme { SingboxSubscriptionFieldsComparisonFixture(name, url) } }
         val viewport = onNodeWithTag("singbox_fields_viewport").assertIsDisplayed()
         assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().right - viewport.getUnclippedBoundsInRoot().left)
         saveComparisonScreenshot(viewport, "singbox-subscription-fields-360.png")

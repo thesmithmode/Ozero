@@ -42,7 +42,7 @@ class UrnetworkSettingsScreen360Test {
     @Test
     fun `shared settings card matches Android at 360dp`() = runComposeUiTest {
         var clicks = 0
-        setContent { UrnetworkSettingsComparisonFixture { clicks++ } }
+        setContent { OzeroDesktopTheme { UrnetworkSettingsComparisonFixture { clicks++ } } }
         val viewport = onNodeWithTag("urnetwork_card_viewport").assertIsDisplayed()
         assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().right - viewport.getUnclippedBoundsInRoot().left)
         saveComparisonScreenshot(viewport, "urnetwork-card-shared-360.png")
@@ -54,7 +54,7 @@ class UrnetworkSettingsScreen360Test {
     fun `shared location rows retain selection at 360dp`() = runComposeUiTest {
         val selected = mutableStateOf("Germany")
         val names = mutableStateOf(listOf("Germany", "Japan"))
-        setContent { UrnetworkLocationsComparisonFixture(selected, names.value) }
+        setContent { OzeroDesktopTheme { UrnetworkLocationsComparisonFixture(selected, names.value) } }
         val viewport = onNodeWithTag("urnetwork_locations_viewport").assertIsDisplayed()
         assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().right - viewport.getUnclippedBoundsInRoot().left)
         saveComparisonScreenshot(viewport, "urnetwork-locations-shared-360.png")
