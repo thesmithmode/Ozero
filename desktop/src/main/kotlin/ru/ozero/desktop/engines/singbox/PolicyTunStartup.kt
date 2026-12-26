@@ -37,6 +37,7 @@ internal class PolicyTunStartup(
         if (routesFirst) return startRoutesFirst(deferredTargets)
         val classifierFailure = startClassifier()
         if (classifierFailure != null) return classifierFailure
+        windowsPolicyHev?.registerClassifier(runningPid())
         if (windowsPolicyHev != null && !awaitWindowsPolicyHev(windowsPolicyHev, runningPid())) {
             return "The Windows policy SOCKS listener did not match the sing-box process."
         }

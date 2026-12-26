@@ -9,6 +9,7 @@ import com.sun.jna.Pointer
 import com.sun.jna.WString
 import com.sun.jna.win32.StdCallLibrary
 import ru.ozero.desktop.vpn.routing.WindowsRouteConfigurator
+import ru.ozero.desktop.installedWindowsDirectSmokeRegistry
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
@@ -525,8 +526,9 @@ internal object WindowsNetworkServiceHost {
                 hevBackend = hevBackend,
                 packetRegistry = packetRegistry,
                 classifierRegistry = classifierRegistry,
-                // Direct remains unavailable until the classifier endpoint and lifecycle are integrated.
-                directRegistry = null,
+                directRegistry = installedWindowsDirectSmokeRegistry { caller, id ->
+                    openPacketPipe(caller, DIRECT_PIPE_PREFIX + id)
+                },
             )
             runServiceLoop(
                 leases,

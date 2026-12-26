@@ -11,6 +11,11 @@ function Assert-PacketSmokeStages {
             }
         }
     }
+    foreach ($stage in @('direct-policy-active', 'direct-https-dns-verified', 'direct-routes-restored')) {
+        if (@($lines | Where-Object { $_ -ceq "package:$stage" }).Count -ne 1) {
+            throw 'Required Windows Direct smoke stages are incomplete.'
+        }
+    }
 }
 
 function Get-SafeSmokeStages {
@@ -50,6 +55,7 @@ function Get-SafeSmokeStages {
         'fptn-packet-service-start-requested', 'fptn-packet-service-start-accepted',
         'fptn-packet-data-open-started', 'fptn-packet-data-open-completed',
         'fptn-packet-device-ready', 'fptn-packet-echo-verified', 'fptn-packet-routes-restored',
+        'direct-policy-active', 'direct-https-dns-verified', 'direct-routes-restored',
         'warp-synthetic-connect-started', 'warp-synthetic-session-verified',
         'warp-synthetic-cleanup-verified', 'warp-installed-connect-started',
         'warp-installed-connect-verified', 'warp-installed-snapshot-verified',

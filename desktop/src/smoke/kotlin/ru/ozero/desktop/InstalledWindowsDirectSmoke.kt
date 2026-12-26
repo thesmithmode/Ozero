@@ -1,0 +1,115 @@
+package ru.ozero.desktop
+
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.URI
+import javax.net.ssl.HttpsURLConnection
+import ru.ozero.desktop.engines.singbox.PolicyTunTargetProxy
+import ru.ozero.desktop.engines.singbox.SingboxPolicyTunConfig
+import ru.ozero.desktop.engines.singbox.SingboxPolicyTunRunner
+import ru.ozero.desktop.vpn.core.DesktopProxyEngine
+import ru.ozero.desktop.vpn.core.ProxyEngineSession
+import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.shared.routingui.RoutingDnsMode
+import ru.ozero.shared.routingui.RoutingGroup
+import ru.ozero.shared.routingui.RoutingGroupAction
+import ru.ozero.shared.routingui.RoutingGroupSources
+
+/** Runs only in the isolated acceptance package; the normal service has no Direct registry. */
+internal object InstalledWindowsDirectSmoke {
+    fun run(reportStage: (String) -> Unit) {
+        val prefixes = setOf("0.0.0.0/1", "128.0.0.0/1", "8.8.8.8/32")
+        val before = DesktopWindowsPackageSmoke.routeSnapshot(prefixes)
+        val target = PolicyTunTargetProxy.start(
+            engine = object : DesktopProxyEngine {
+                override val id = "singbox"
+                override fun start(configJson: String) = ProxyEngineSession("127.0.0.1", 9) {}
+            },
+            configJson = "{}",
+            upstreamHosts = listOf("8.8.8.8"),
+        )
+        val runner = SingboxPolicyTunRunner.extractWindowsDirectSmoke()
+        val policy = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "direct-ci", "Direct", true, RoutingGroupAction.Direct,
+                    RoutingGroupSources(domains = listOf("github.com")), dnsMode = RoutingDnsMode.DIRECT,
+                ),
+            ),
+            privateDirect = false,
+        )
+        val result = runCatching {
+            val config = SingboxPolicyTunConfig.build(
+                policy, target, ipv6Enabled = false, directDnsAddress = "1.1.1.1", allowWindowsDirect = true,
+            )
+            check(runner.start(config, listOf(target), ipv6Enabled = false) == SingboxPolicyTunRunner.State.Active) {
+                "Windows Direct policy did not become active"
+            }
+            reportStage("package:direct-policy-active")
+            verifyDns()
+            val connection = URI("https://github.com/").toURL().openConnection(Proxy.NO_PROXY) as HttpsURLConnection
+            try {
+                connection.connectTimeout = 15_000
+                connection.readTimeout = 15_000
+                connection.instanceFollowRedirects = false
+                connection.setRequestProperty("Connection", "close")
+                check(connection.responseCode == 200) { "Windows Direct HTTPS response was not successful" }
+                connection.inputStream.use { check(it.read() >= 0) { "Windows Direct HTTPS body was empty" } }
+            } finally {
+                connection.disconnect()
+            }
+            val evidence = checkNotNull(runner.windowsDirectEvidence) { "Windows Direct evidence is unavailable" }
+            check(evidence.first > 0 && evidence.second > 0) { "Windows Direct TCP and UDP flows were not observed" }
+            reportStage("package:direct-https-dns-verified")
+        }
+        val stopped = runCatching {
+            var status = runner.stop()
+            if (status != SingboxPolicyTunRunner.State.Stopped) status = runner.stop()
+            check(status == SingboxPolicyTunRunner.State.Stopped) { "Windows Direct cleanup is incomplete" }
+            runner.close()
+            check(runner.state() == SingboxPolicyTunRunner.State.Stopped && !runner.hasPendingCleanup()) {
+                "Windows Direct runtime cleanup is incomplete"
+            }
+            target.close()
+            check(DesktopWindowsPackageSmoke.routeSnapshot(prefixes) == before) { "Windows Direct routes were not restored" }
+        }
+        result.exceptionOrNull()?.let { failure ->
+            stopped.exceptionOrNull()?.let(failure::addSuppressed)
+            throw failure
+        }
+        stopped.getOrThrow()
+        reportStage("package:direct-routes-restored")
+    }
+
+    private fun verifyDns() {
+        // A fixed, non-secret A query through the policy TUN; no response contents are logged.
+        val query = byteArrayOf(
+            0x4f, 0x5a, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+            6, 103, 105, 116, 104, 117, 98, 3, 99, 111, 109, 0, 0, 1, 0, 1,
+        )
+        DatagramSocket().use { socket ->
+            socket.soTimeout = 10_000
+            socket.connect(InetSocketAddress(InetAddress.getByName("1.1.1.1"), 53))
+            socket.send(DatagramPacket(query, query.size))
+            val response = DatagramPacket(ByteArray(512), 512)
+            socket.receive(response)
+            check(validDnsResponse(query, response.data, response.length)) { "Windows Direct DNS response was invalid" }
+        }
+    }
+
+    internal fun validDnsResponse(query: ByteArray, bytes: ByteArray, length: Int): Boolean {
+        if (query.size < 12 || length < query.size + 12 || length > bytes.size) return false
+        val matchesId = bytes[0] == query[0] && bytes[1] == query[1]
+        val validFlags = bytes[2].toInt() and 0x80 != 0 && bytes[2].toInt() and 0x02 == 0
+        val validCode = bytes[3].toInt() and 0x0f == 0
+        val oneQuestion = bytes[4] == 0.toByte() && bytes[5] == 1.toByte()
+        val hasAnswer = bytes[6] != 0.toByte() || bytes[7] != 0.toByte()
+        val sameQuestion = bytes.copyOfRange(12, query.size).contentEquals(query.copyOfRange(12, query.size))
+        val headerValid = matchesId && validFlags && validCode
+        val contentValid = oneQuestion && hasAnswer && sameQuestion
+        return headerValid && contentValid
+    }
+}

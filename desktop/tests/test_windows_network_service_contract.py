@@ -283,7 +283,11 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         loop_start = host.index("internal fun runServiceLoop")
         production = host[host.index("private fun runService()"):loop_start]
         binding = production[production.index("runServiceLoop("):]
-        self.assertIn("directRegistry = null", production)
+        self.assertIn("directRegistry = installedWindowsDirectSmokeRegistry", production)
+        release = (ROOT / "desktop/src/production/kotlin/ru/ozero/desktop/ReleasePackageChecks.kt").read_text(
+            encoding="utf-8",
+        )
+        self.assertRegex(release, r"installedWindowsDirectSmokeRegistry\([\s\S]*?\):[^=]+ = null")
         self.assertRegex(
             binding,
             r"recoverHev\s*=\s*\{\s*classifierStager\.recover\(\)\s*"

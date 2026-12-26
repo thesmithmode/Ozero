@@ -22,6 +22,12 @@ import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 
 /** Bridges the unelevated policy classifier to the service-owned Windows packet tunnel. */
 internal interface WindowsPolicyTunBridge {
+    fun prepareDirect(config: SingboxPolicyTunConfig, process: PolicyTunProcess) = Unit
+    fun registerClassifier(processPid: Long) = Unit
+    fun closeDirectTransport() = Unit
+    fun releaseDirect() = Unit
+    val hasPendingDirect: Boolean get() = false
+    val directEvidence: Pair<Int, Int>? get() = null
     fun singboxConfig(config: SingboxPolicyTunConfig): String
     fun isReady(processPid: Long): Boolean
     fun activate(
@@ -39,8 +45,36 @@ internal class WindowsPolicyHevBridge(
     private val captureLeaseVerifier: (String) -> (() -> String) =
         WindowsNetworkBrokerClient.shared::captureHevLeaseVerifier,
 ) : WindowsPolicyTunBridge {
+    private var direct: WindowsPolicyDirectSession? = null
+
+    override val hasPendingDirect: Boolean get() = direct != null
+    override val directEvidence: Pair<Int, Int>? get() = direct?.evidence
+
+    override fun prepareDirect(config: SingboxPolicyTunConfig, process: PolicyTunProcess) {
+        if (!config.requiresWindowsDirect) return
+        check(direct == null) { "A Direct classifier session is already owned" }
+        val selectable = process as? WindowsSelectablePolicyProcess
+            ?: throw IllegalStateException("Protected Windows classifier selection is unavailable")
+        val session = WindowsPolicyDirectSession(selectable)
+        direct = session
+        session.prepare()
+    }
+
+    override fun registerClassifier(processPid: Long) {
+        direct?.register(processPid)
+    }
+
+    override fun closeDirectTransport() {
+        direct?.closeTransport()
+    }
+
+    override fun releaseDirect() {
+        direct?.release()
+        direct = null
+    }
+
     override fun singboxConfig(config: SingboxPolicyTunConfig): String =
-        config.windowsHevSourceJson(port, credentials)
+        config.windowsHevSourceJson(port, credentials, direct?.endpoint)
 
     override fun isReady(processPid: Long): Boolean = runCatching {
         require(processPid > 0)
@@ -99,6 +133,7 @@ internal class WindowsPolicyHevBridge(
         val tunnel = HevSocksTunnel.start(session, provider, tunnelConfig, routePlan)
         return try {
             val verify = captureLeaseVerifier(config.interfaceName)
+            direct?.activate()
             ResolvedPolicyTunRouteLease(tunnel, routePlan.bypassRoutes, tunnel.processExit, verify)
         } catch (failure: Throwable) {
             try {
