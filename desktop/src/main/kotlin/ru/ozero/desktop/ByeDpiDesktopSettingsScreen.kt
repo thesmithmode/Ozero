@@ -17,11 +17,6 @@ import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopByeDpiSettingsEditor
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
-internal data class ByeDpiConnectionPresentation(
-    val sharedPolicy: Boolean = false,
-    val unconfirmed: Boolean = false,
-)
-
 @Composable
 internal fun ByeDpiDesktopSettingsScreen(
     modifier: Modifier = Modifier,

@@ -25,9 +25,12 @@ internal class DesktopAppHomeProjectionTest : MainDesktopActionFixture() {
             val model = homeModel(DesktopHomeAccess.Unconfirmed, result)
             assertEquals(result.message, model.policyGuidance)
             assertNull(model.profileError)
-            assertNull(homeModel(DesktopHomeAccess.Unconfirmed, result.copy(
-                kind = LinuxPolicyProbeResult.UnavailableKind.CHECKER_UNAVAILABLE,
-            )).policyGuidance)
+            assertNull(
+                homeModel(
+                    DesktopHomeAccess.Unconfirmed,
+                    result.copy(kind = LinuxPolicyProbeResult.UnavailableKind.CHECKER_UNAVAILABLE),
+                ).policyGuidance,
+            )
         }
     }
 

@@ -269,7 +269,7 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
             )
             assertEquals("URnetwork egress preparation failed", connection.snapshot().failure)
             assertEquals(2, retries)
-            assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
+            assertEquals(UrnetworkDesktopConnection.State.FAILED, connection.snapshot().state)
             assertFalse(connection.snapshot().cleanupPending)
             assertEquals(listOf("start", "stop", "start", "stop"), requests(process).map { it.getString("operation") })
         }

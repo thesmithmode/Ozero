@@ -330,28 +330,35 @@ private fun DesktopAppState.homeRetryCleanupComplete(): Boolean {
         !policy.operationPending &&
         policy.engineId == null &&
         policy.reservedEngineIds.isEmpty()
-    val noPendingOperation = !connectionSnapshot.operationPending &&
-        !fptnSnapshot.operationPending &&
-        !byeDpiOperationPending &&
-        !policy.disconnecting
-    val othersStopped = connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-        fptnSnapshot.state == DesktopVpnController.State.STOPPED &&
-        byeDpiState == DesktopVpnController.State.STOPPED &&
-        !warpSessionBusy
-    if (homeCancelledAttempt && noPendingOperation && othersStopped) {
-        val livePolicy = policyRuntime.snapshot()
-        val liveUrnetwork = urNetworkConnection.snapshot()
-        val policyIdle = !livePolicy.operationPending && !livePolicy.disconnecting
-        val policyReleasedNow = livePolicy.engineId == null && livePolicy.reservedEngineIds.isEmpty()
-        val policyStopped = livePolicy.state == DesktopVpnController.State.STOPPED && policyIdle && policyReleasedNow
-        val urnetworkStopped = liveUrnetwork.state == UrnetworkDesktopConnection.State.STOPPED &&
-            !liveUrnetwork.cleanupPending
-        if (policyStopped && urnetworkStopped) return true
-    }
+    val noPendingOperation = homeRetryHasNoPendingOperation(policy.disconnecting)
+    val othersStopped = homeRetryOtherSessionsStopped()
+    if (homeCancelledAttempt && noPendingOperation && othersStopped && cancelledUrnetworkOwnersStopped()) return true
     if (!policyReleased || !noPendingOperation || !othersStopped) return false
     return (homeFailureCleanupComplete || homeDismissedFailure) &&
         !urNetworkSnapshot.cleanupPending &&
         !urNetworkConnection.snapshot().cleanupPending
+}
+
+private fun DesktopAppState.homeRetryHasNoPendingOperation(policyDisconnecting: Boolean): Boolean =
+    !connectionSnapshot.operationPending &&
+        !fptnSnapshot.operationPending &&
+        !byeDpiOperationPending &&
+        !policyDisconnecting
+
+private fun DesktopAppState.homeRetryOtherSessionsStopped(): Boolean =
+    connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+        fptnSnapshot.state == DesktopVpnController.State.STOPPED &&
+        byeDpiState == DesktopVpnController.State.STOPPED &&
+        !warpSessionBusy
+
+private fun DesktopAppState.cancelledUrnetworkOwnersStopped(): Boolean {
+    val policy = policyRuntime.snapshot()
+    val urnetwork = urNetworkConnection.snapshot()
+    val policyIdle = !policy.operationPending && !policy.disconnecting
+    val policyReleased = policy.engineId == null && policy.reservedEngineIds.isEmpty()
+    val policyStopped = policy.state == DesktopVpnController.State.STOPPED && policyIdle && policyReleased
+    val urnetworkStopped = urnetwork.state == UrnetworkDesktopConnection.State.STOPPED && !urnetwork.cleanupPending
+    return policyStopped && urnetworkStopped
 }
 
 internal fun DesktopAppState.homeModel(
