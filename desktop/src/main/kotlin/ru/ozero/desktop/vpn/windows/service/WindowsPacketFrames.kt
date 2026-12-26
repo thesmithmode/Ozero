@@ -25,17 +25,17 @@ internal object WindowsPacketFrames {
         } catch (failure: EOFException) {
             throw IOException("Truncated packet frame", failure)
         }
-        requirePacket(packet)
+        validate(packet)
         return packet
     }
 
     fun write(output: DataOutputStream, packet: ByteArray) {
-        requirePacket(packet)
+        validate(packet)
         output.writeInt(packet.size)
         output.write(packet)
     }
 
-    private fun requirePacket(packet: ByteArray) {
+    fun validate(packet: ByteArray) {
         if (packet.isEmpty() || packet.size > WintunConfig.MAX_IP_PACKET_SIZE) {
             throw IOException("Invalid packet frame length")
         }
