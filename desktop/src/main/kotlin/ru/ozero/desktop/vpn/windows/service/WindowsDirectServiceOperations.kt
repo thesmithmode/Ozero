@@ -10,7 +10,7 @@ internal class WindowsDirectServiceOperations(
     private val packets: WindowsPacketLeaseRegistry?,
     private val requireIdle: () -> Unit,
     private val authorizeRoute: (WindowsPipeCaller, WindowsNetworkBrokerProtocol.Request.StartDirect) ->
-        ((Boolean) -> Boolean),
+    ((Boolean) -> Boolean),
     private val requireActiveRoute: (WindowsPipeCaller, UUID) -> Unit,
 ) {
     fun prepare(caller: WindowsPipeCaller, id: UUID) = synchronized(ownerLock) {
