@@ -8,6 +8,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -59,7 +60,9 @@ internal class WindowsHevTunnelServiceBackend(
         Files.createDirectory(directory)
         report(WindowsPacketStartupStage.PACKET_RUNTIME_DIRECTORY_CREATED)
         val staged = WindowsStagedWintun(directory.resolve(WINTUN_FILE)) {
-            (treeDeleter ?: ::deleteTree)(directory)
+            deletePacketWintunWithRetry(directory.resolve(WINTUN_FILE)) {
+                (treeDeleter ?: ::deleteTree)(directory)
+            }
         }
         try {
             (restrictAcl ?: ::restrictDirectoryAcl)(directory)
@@ -402,6 +405,30 @@ internal class WindowsHevTunnelServiceBackend(
         const val MAX_DIAGNOSTIC_CHARS = 4_096
         const val INVALID_FILE_ATTRIBUTES = -1
         const val FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+    }
+}
+
+/** Wintun can briefly retain its DLL while its own asynchronous device cleanup finishes. */
+internal fun deletePacketWintunWithRetry(
+    dll: Path,
+    pause: () -> Unit = { Thread.sleep(250) },
+    delete: () -> Unit,
+) {
+    repeat(20) { attempt ->
+        try {
+            delete()
+            return
+        } catch (failure: AccessDeniedException) {
+            val failedPath = failure.file?.let { runCatching { Path.of(it).toAbsolutePath().normalize() }.getOrNull() }
+            if (failedPath != dll.toAbsolutePath().normalize() || attempt == 19) throw failure
+            try {
+                pause()
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                failure.addSuppressed(interrupted)
+                throw failure
+            }
+        }
     }
 }
 
