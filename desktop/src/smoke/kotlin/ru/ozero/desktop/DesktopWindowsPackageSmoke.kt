@@ -143,6 +143,7 @@ internal object DesktopWindowsPackageSmoke {
 
         override fun verifyHevTraffic(reportStage: (String) -> Unit) {
             verifyInstalledHevTraffic(reportStage)
+            InstalledWindowsPacketSmoke.run(reportStage)
         }
 
         override fun environment(name: String): String? = System.getenv(name)
