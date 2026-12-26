@@ -1,14 +1,18 @@
 package ru.ozero.desktop
 
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -24,9 +28,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.gfvpn.GfVpnShareLinks
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
-import ru.ozero.desktop.settings.DesktopGfVpnSettingsStore
 import ru.ozero.desktop.settings.DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG
+import ru.ozero.desktop.settings.DesktopGfVpnSettingsStore
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 
@@ -125,8 +129,15 @@ class DesktopAppGfVpnSelectionTest {
             onNodeWithTag(choiceTag).assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
             settle()
         }
-        // The closed dropdown displays the exact selection. Reopening after restart must not change it.
-        onNodeWithText("$label · vless").assertIsDisplayed()
+        // A popup can remain in semantics while its exit animation starts on the manual clock.
+        waitUntil(timeoutMillis = 5_000) {
+            mainClock.advanceTimeBy(16)
+            onAllNodesWithTag(choiceTag).fetchSemanticsNodes().isEmpty()
+        }
+        onNodeWithTag(choiceTag).assertDoesNotExist()
+        // The closed button displays the exact selection, including after recreating the app.
+        val button = hasText("$label · vless") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
+        onNode(button).assertIsDisplayed()
     }
 
     private fun ComposeUiTest.scrollGfVpnToKey(key: String) {
