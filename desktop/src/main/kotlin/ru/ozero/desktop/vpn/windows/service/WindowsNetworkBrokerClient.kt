@@ -127,6 +127,10 @@ class WindowsNetworkBrokerClient internal constructor(
 
     @Volatile private var activePacket: WindowsBrokerPacketLease? = null
 
+    @Volatile private var activeClassifier: WindowsBrokerClassifierLease? = null
+
+    @Volatile private var classifierStarting = false
+
     @Volatile private var packetStarting = false
 
     @Volatile private var networkStarting = false
@@ -204,14 +208,14 @@ class WindowsNetworkBrokerClient internal constructor(
 
     @Synchronized
     private fun reserveNetworkConnection(allowPacket: Boolean = true): WindowsBrokerPipe? {
-        val startupBusy = packetStarting || networkStarting || packetRetiring
-        val leaseBusy = activeLease != null || (!allowPacket && activePacket != null)
+        val startupBusy = packetStarting || networkStarting || packetRetiring || classifierStarting
+        val leaseBusy = activeLease != null || (!allowPacket && (activePacket != null || activeClassifier != null))
         if (startupBusy || leaseBusy) {
             throw RouteConfigurationException("Windows network service is already in use")
         }
         networkStarting = true
         return try {
-            activePacket?.borrow()
+            activeClassifier?.borrow() ?: activePacket?.borrow()
         } catch (failure: Throwable) {
             networkStarting = false
             throw failure
@@ -230,7 +234,7 @@ class WindowsNetworkBrokerClient internal constructor(
         } catch (failure: Throwable) {
             val samePacket = packet != null && activePacket === packet
             val networkIdle = activeLease == null && !networkStarting
-            if (samePacket && networkIdle && packet != null) {
+            if (samePacket && networkIdle && packet != null && activeClassifier == null) {
                 packet.retire()
                 val pending = rollbackPacketAfterNetworkFailure(packet, failure)
                 if (pending != null) {
@@ -276,8 +280,8 @@ class WindowsNetworkBrokerClient internal constructor(
         openData: (UUID) -> WindowsPacketClientChannel = { id -> PipeConnection.openPacket(id) },
     ): WindowsBrokerPacketSession {
         synchronized(this) {
-            val startsIdle = !packetStarting && !networkStarting
-            val leasesIdle = activePacket == null && activeLease == null
+            val startsIdle = !packetStarting && !networkStarting && !classifierStarting
+            val leasesIdle = activePacket == null && activeLease == null && activeClassifier == null
             check(startsIdle && leasesIdle) {
                 "A Windows network service lease is already connected"
             }
@@ -304,7 +308,7 @@ class WindowsNetworkBrokerClient internal constructor(
         report("control-open-completed")
         val lease = WindowsBrokerPacketLease(
             id, shared, shared.acquire(), reconnect = { pipeFactory {} },
-            routeInUse = { activeLease != null || networkStarting },
+            routeInUse = { activeLease != null || activeClassifier != null || networkStarting || classifierStarting },
             onClosed = ::clearPacketLease,
         )
         synchronized(this) { activePacket = lease }
@@ -349,6 +353,53 @@ class WindowsNetworkBrokerClient internal constructor(
     @Synchronized
     private fun clearPacketLease(lease: WindowsBrokerPacketLease) {
         if (activePacket === lease) activePacket = null
+    }
+
+    internal fun prepareClassifier(
+        programData: java.nio.file.Path = java.nio.file.Path.of(
+            checkNotNull(System.getenv("ProgramData")) { "ProgramData is unavailable" },
+        ),
+    ): WindowsBrokerClassifierLease {
+        val packet = synchronized(this) {
+            val busy = packetStarting || networkStarting || classifierStarting || packetRetiring
+            check(!busy && activeLease == null && activeClassifier == null) { "Windows broker is already in use" }
+            classifierStarting = true
+            activePacket
+        }
+        try {
+            val acquire: () -> WindowsBrokerPipe = if (packet != null) {
+                packet::borrow
+            } else {
+                val shared = WindowsSharedBrokerPipe(pipeFactory {})
+                shared::acquire
+            }
+            val lease = WindowsBrokerClassifierLease(
+                UUID.randomUUID(), acquire(), acquire, reconnect = { pipeFactory {} },
+                routeInUse = { activeLease != null || networkStarting },
+                onClosed = ::clearClassifierLease,
+                programData = programData,
+            )
+            synchronized(this) { activeClassifier = lease }
+            try {
+                lease.prepare()
+                return lease
+            } catch (failure: Throwable) {
+                try {
+                    lease.close()
+                } catch (cleanupFailure: Throwable) {
+                    failure.addSuppressed(cleanupFailure)
+                    throw RouteConfigurationException("Windows classifier cleanup is incomplete", failure, lease)
+                }
+                throw RouteConfigurationException("Windows classifier preparation failed", failure)
+            }
+        } finally {
+            synchronized(this) { classifierStarting = false }
+        }
+    }
+
+    @Synchronized
+    private fun clearClassifierLease(lease: WindowsBrokerClassifierLease) {
+        if (activeClassifier === lease) activeClassifier = null
     }
 
     /** Starts WARP through the installed system service; no local process or elevation path exists here. */
