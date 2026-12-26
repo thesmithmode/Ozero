@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -37,6 +38,14 @@ class DesktopPhysicalNetworkFingerprintTest {
     }
 
     @Test
+    fun `owned tunnel names are excluded independently of their addresses`() {
+        listOf("ozero-warp", "ozero-sbox", "ozero-urnet", "OZERO TUN").forEach {
+            assertTrue(DesktopPhysicalNetworkFingerprint.isOzeroInterface(it))
+        }
+        assertFalse(DesktopPhysicalNetworkFingerprint.isOzeroInterface("wlan0"))
+    }
+
+    @Test
     fun `guard ignores unchanged heartbeats and invalidates only a changed physical fingerprint`() {
         val guard = DesktopWarpPhysicalNetworkGuard()
         val baseline = listOf("eth0:192.0.2.10", "default:192.0.2.1")
@@ -58,4 +67,27 @@ class DesktopPhysicalNetworkFingerprintTest {
         assertTrue(guard.sessionChanged(6, null))
         assertTrue(guard.networkChanged(6, listOf("now available")))
     }
+    @Test
+    fun `address-only change invalidates the current session and a new session starts with a fresh baseline`() =
+        runBlocking {
+            var generation: Long? = 7
+            var physical = listOf("link:wlan0:192.0.2.10", "default:wlan0:192.0.2.1")
+            val invalidated = mutableListOf<Long>()
+            val observer = DesktopWarpNetworkObserver(
+                activeGeneration = { generation },
+                markChanged = { invalidated.add(it) },
+                fingerprint = { physical },
+            )
+            observer.observeSession(generation)
+            observer.recheck() // An unchanged network event.
+            assertTrue(invalidated.isEmpty())
+            physical = listOf("link:wlan0:192.0.2.11", "default:wlan0:192.0.2.1")
+            observer.recheck() // A wake or route event uses the same check.
+            assertEquals(listOf(7L), invalidated)
+            generation = 8
+            observer.observeSession(generation)
+            observer.recheck()
+            assertEquals(listOf(7L), invalidated)
+        }
+
 }

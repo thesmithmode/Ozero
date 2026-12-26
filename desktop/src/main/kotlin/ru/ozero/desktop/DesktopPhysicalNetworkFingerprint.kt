@@ -7,17 +7,10 @@ import org.json.JSONArray
 import ru.ozero.desktop.vpn.routing.WindowsRouteConfigurator
 import ru.ozero.desktop.vpn.windows.BoundedProcessOutput
 
-/** Physical link and default-gateway evidence used to ignore Ozero's own tunnel route events. */
+/** Physical links, addresses and default gateways; Ozero tunnel interfaces are excluded. */
 internal object DesktopPhysicalNetworkFingerprint {
-    fun current(osName: String = System.getProperty("os.name").orEmpty()): List<String>? =
-        read(osName, includeAddresses = false)
-
-    // Policy verification also needs to notice address changes on the same physical link.
-    fun currentForPolicy(osName: String = System.getProperty("os.name").orEmpty()): List<String>? =
-        read(osName, includeAddresses = true)
-
-    private fun read(osName: String, includeAddresses: Boolean): List<String>? = runCatching {
-        val interfaces = physicalInterfaces(includeAddresses)
+    fun currentForPolicy(osName: String = System.getProperty("os.name").orEmpty()): List<String>? = runCatching {
+        val interfaces = physicalInterfaces()
         val routes = when {
             osName.startsWith("Linux", ignoreCase = true) -> linuxDefaultRoutes()
             osName.startsWith("Windows", ignoreCase = true) -> windowsDefaultRoutes()
@@ -67,7 +60,7 @@ internal object DesktopPhysicalNetworkFingerprint {
         }.sorted()
     }
 
-    private fun physicalInterfaces(includeAddresses: Boolean): List<String> {
+    private fun physicalInterfaces(): List<String> {
         val availableInterfaces = NetworkInterface.getNetworkInterfaces() ?: return emptyList()
         val physical = Collections.list(availableInterfaces).filterNot {
             isExcludedPhysicalInterface(it)
@@ -76,13 +69,8 @@ internal object DesktopPhysicalNetworkFingerprint {
             if (!network.isUp) return@mapNotNull null
             val hardwareAddress = network.hardwareAddress?.joinToString("") { "%02x".format(it.toInt() and 0xff) }
                 .orEmpty()
-            val addresses = if (includeAddresses) {
-                Collections.list(network.inetAddresses).map { it.hostAddress }.sorted().joinToString(",")
-            } else {
-                ""
-            }
-            val link = "link:${network.name}:${network.displayName.orEmpty()}:$hardwareAddress"
-            if (includeAddresses) "$link:$addresses" else link
+            val addresses = Collections.list(network.inetAddresses).map { it.hostAddress }.sorted().joinToString(",")
+            "link:${network.name}:${network.displayName.orEmpty()}:$hardwareAddress:$addresses"
         }
     }
 
@@ -115,7 +103,7 @@ internal object DesktopPhysicalNetworkFingerprint {
         return parseWindowsDefaultRoutes(output)
     }
 
-    private fun isOzeroInterface(name: String): Boolean = name.startsWith("ozero", ignoreCase = true)
+    internal fun isOzeroInterface(name: String): Boolean = name.startsWith("ozero", ignoreCase = true)
 
     private val WINDOWS_DEFAULT_ROUTE_SNAPSHOT = """
         ${'$'}routes = @(Get-NetRoute -PolicyStore ActiveStore -ErrorAction Stop | Where-Object {
@@ -137,7 +125,7 @@ internal object DesktopPhysicalNetworkFingerprint {
     """.trimIndent()
 }
 
-/** Session-scoped comparison: only a real physical-link/default-gateway change invalidates WARP. */
+/** Session-scoped comparison invalidates WARP when physical links, addresses or gateways change. */
 internal class DesktopWarpPhysicalNetworkGuard {
     private var generation: Long? = null
     private var baseline: List<String>? = null
@@ -162,5 +150,31 @@ internal class DesktopWarpPhysicalNetworkGuard {
         if (sessionGeneration == null || generation != sessionGeneration) return false
         val previous = baseline ?: return true
         return current == null || current != previous
+    }
+}
+
+/** Session observations and both network-change sources compare the same private fingerprint. */
+internal class DesktopWarpNetworkObserver(
+    private val activeGeneration: () -> Long?,
+    private val markChanged: (Long) -> Boolean,
+    private val fingerprint: suspend () -> List<String>?,
+) {
+    private val guard = DesktopWarpPhysicalNetworkGuard()
+
+    suspend fun observeSession(generation: Long?) {
+        if (generation == null) {
+            guard.sessionChanged(null, null)
+            return
+        }
+        val current = fingerprint()
+        if (activeGeneration() != generation) return
+        if (guard.sessionChanged(generation, current)) markChanged(generation)
+    }
+
+    suspend fun recheck() {
+        val generation = activeGeneration() ?: return
+        val current = fingerprint()
+        if (activeGeneration() != generation) return
+        if (guard.networkChanged(generation, current)) markChanged(generation)
     }
 }

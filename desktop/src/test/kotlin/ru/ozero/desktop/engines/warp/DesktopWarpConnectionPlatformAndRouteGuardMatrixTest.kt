@@ -5,6 +5,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.parallel.ResourceLock
 import org.junit.jupiter.api.parallel.Resources
+import ru.ozero.desktop.DesktopWarpNetworkObserver
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.linux.LinuxHelperDependency
 
@@ -98,6 +100,35 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
             assertFalse(connection.markPhysicalNetworkChanged(generation + 1))
         }
         assertEquals(1, session.closeCalls)
+    }
+
+    @Test
+    fun `address change on the same gateway un-verifies the owned WARP session without exposing it`() = runBlocking {
+        DesktopWarpConnection(
+            startupOutcomeProvider = { _, _ -> DesktopWarpConnection.StartupOutcome.Started(RecordingSession()) },
+        ).use { connection ->
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connect(profile(), "Physical address change").get(5, TimeUnit.SECONDS),
+            )
+            val generation = checkNotNull(connection.activeNetworkGuardGeneration())
+            var fingerprint = listOf("link:eth0:192.0.2.10", "gateway:192.0.2.1")
+            val observer = DesktopWarpNetworkObserver(
+                activeGeneration = connection::activeNetworkGuardGeneration,
+                markChanged = connection::markPhysicalNetworkChanged,
+                fingerprint = { fingerprint },
+            )
+            observer.observeSession(generation)
+            assertTrue(connection.markVerified())
+            observer.recheck()
+            assertEquals(DesktopWarpConnection.State.VERIFIED, connection.snapshot().state)
+            fingerprint = listOf("link:eth0:192.0.2.11", "gateway:192.0.2.1")
+            observer.recheck()
+            val snapshot = connection.snapshot()
+            assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, snapshot.state)
+            assertFalse(connection.markVerified())
+            assertFalse(snapshot.errorMessage.orEmpty().contains("192.0.2."))
+        }
     }
 
     @Test
