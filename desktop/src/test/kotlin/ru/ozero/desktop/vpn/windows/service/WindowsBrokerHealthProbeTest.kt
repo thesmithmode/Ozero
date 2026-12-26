@@ -7,9 +7,11 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 
 class WindowsBrokerHealthProbeTest {
     @Test
@@ -101,6 +103,56 @@ class WindowsBrokerHealthProbeTest {
         lease.close()
         lease.checkWarpHealth()
         assertEquals(1, stops)
+    }
+
+    @Test
+    fun `late HEV poll failure cannot replace successful explicit stop`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val pipe = object : WindowsBrokerPipe {
+            override fun exchange(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response {
+                if (request is WindowsNetworkBrokerProtocol.Request.Stop) {
+                    entered.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                }
+                return WindowsNetworkBrokerProtocol.Response(request.requestId, true)
+            }
+            override fun close() = Unit
+        }
+        val lease = WindowsNetworkBrokerClient.BrokerLease(WindowsNetworkBrokerClient(), pipe, UUID.randomUUID())
+        val handle = WindowsNetworkBrokerClient.BrokerHevProcessHandle(lease)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val close = executor.submit { handle.close() }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            handle.recordHealthFailure(IllegalStateException("late poll"))
+            assertFalse(handle.onExit.toCompletableFuture().isDone)
+            release.countDown()
+            close.get(5, TimeUnit.SECONDS)
+            assertEquals(0, handle.onExit.toCompletableFuture().get(5, TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `failed HEV stop stays unconfirmed until retry succeeds`() {
+        var stopAccepted = false
+        val pipe = object : WindowsBrokerPipe {
+            override fun exchange(request: WindowsNetworkBrokerProtocol.Request) =
+                WindowsNetworkBrokerProtocol.Response(request.requestId, true)
+            override fun stop(request: WindowsNetworkBrokerProtocol.Request.Stop) = stopAccepted
+            override fun close() = Unit
+        }
+        val lease = WindowsNetworkBrokerClient.BrokerLease(WindowsNetworkBrokerClient(), pipe, UUID.randomUUID())
+        val handle = WindowsNetworkBrokerClient.BrokerHevProcessHandle(lease)
+        assertThrows(RouteConfigurationException::class.java) { handle.close() }
+        handle.recordHealthFailure(IllegalStateException("late poll"))
+        assertFalse(handle.onExit.toCompletableFuture().isDone)
+        stopAccepted = true
+        handle.close()
+        assertEquals(0, handle.onExit.toCompletableFuture().get(5, TimeUnit.SECONDS))
     }
 
     private class BlockingHealthPipe : WindowsCancellableBrokerPipe {

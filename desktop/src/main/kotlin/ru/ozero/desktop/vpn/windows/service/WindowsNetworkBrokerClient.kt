@@ -771,8 +771,10 @@ class WindowsNetworkBrokerClient internal constructor(
         }
     }
 
-    private class BrokerHevProcessHandle(private val lease: BrokerLease) : HevProcessHandle {
+    internal class BrokerHevProcessHandle(private val lease: BrokerLease) : HevProcessHandle {
         private val exit = CompletableFuture<Int>()
+        private val stateLock = Any()
+        private var stopping = false
         private val poller = Executors.newSingleThreadScheduledExecutor { task ->
             Thread(task, "ozero-windows-hev-status").apply { isDaemon = true }
         }
@@ -786,15 +788,25 @@ class WindowsNetworkBrokerClient internal constructor(
         override val ownsRoutePlan: Boolean = true
 
         private fun pollExit() {
-            if (exit.isDone) return
+            synchronized(stateLock) { if (stopping || exit.isDone) return }
             try {
                 val status = lease.healthCheck().processExitCode
                 if (status != null) {
-                    exit.complete(status)
-                    poll.cancel(false)
-                    poller.shutdown()
+                    synchronized(stateLock) {
+                        if (!stopping) {
+                            exit.complete(status)
+                            poll.cancel(false)
+                            poller.shutdown()
+                        }
+                    }
                 }
             } catch (failure: Throwable) {
+                recordHealthFailure(failure)
+            }
+        }
+
+        internal fun recordHealthFailure(failure: Throwable) = synchronized(stateLock) {
+            if (!stopping) {
                 exit.completeExceptionally(failure)
                 poll.cancel(false)
                 poller.shutdown()
@@ -828,10 +840,11 @@ class WindowsNetworkBrokerClient internal constructor(
         }
 
         override fun close() {
+            synchronized(stateLock) { stopping = true }
             poll.cancel(false)
             poller.shutdown()
             lease.close()
-            exit.complete(0)
+            synchronized(stateLock) { exit.complete(0) }
         }
     }
 
