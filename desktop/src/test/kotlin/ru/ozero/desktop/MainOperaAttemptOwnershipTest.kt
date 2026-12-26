@@ -20,8 +20,8 @@ import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopRouteConflictPrompt
-import ru.ozero.desktop.vpn.core.DesktopVpnHandoverManager
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
+import ru.ozero.desktop.vpn.core.DesktopVpnHandoverManager
 
 @EnabledOnOs(OS.LINUX)
 internal class MainOperaAttemptOwnershipTest : MainDesktopActionFixture() {
