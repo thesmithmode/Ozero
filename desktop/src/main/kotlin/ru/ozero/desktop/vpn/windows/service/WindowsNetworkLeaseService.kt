@@ -653,7 +653,8 @@ internal class WindowsNetworkLeaseService(
         check(lease.ready && !lease.stopping && lease.resource != null) { "Windows network lease is not active" }
         return when (kind) {
             WindowsVerifiedLeaseKind.WARP -> {
-                check(lease.warp && lease.policyAttachment == null) { "Windows WARP lease is unavailable" }
+                val fullTunnel = lease.warp && !lease.warpEgressOnly && lease.networkJournaled
+                check(fullTunnel && lease.policyAttachment == null) { "Windows WARP lease is unavailable" }
                 checkNotNull(lease.warpTunnelName) { "Windows WARP interface identity is unavailable" }
             }
             WindowsVerifiedLeaseKind.HEV -> {

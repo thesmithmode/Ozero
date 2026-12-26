@@ -187,7 +187,8 @@ class WindowsNetworkBrokerClient internal constructor(
             connection.exchange(
                 WindowsNetworkBrokerProtocol.Request.Start(UUID.randomUUID(), leaseId, plan),
             )
-            return BrokerLease(this, connection, leaseId).also { active ->
+            val ownedConnection = borrowed ?: WindowsSharedBrokerPipe(connection).acquire()
+            return BrokerLease(this, ownedConnection, leaseId, reconnect = { pipeFactory {} }).also { active ->
                 synchronized(this) {
                     check(activeLease == null) { "A Windows network service lease is already connected" }
                     activeLease = active
@@ -419,7 +420,8 @@ class WindowsNetworkBrokerClient internal constructor(
             val interfaceName = requireNotNull(response.tunnelInterfaceName) {
                 "Windows network service did not return the WARP tunnel identity"
             }
-            val lease = BrokerLease(this, connection, leaseId, warpEgressOnly = egressOnly) { pipeFactory {} }
+            val ownedConnection = WindowsSharedBrokerPipe(connection).acquire()
+            val lease = BrokerLease(this, ownedConnection, leaseId, warpEgressOnly = egressOnly) { pipeFactory {} }
             reportStage("broker-lease-publication-started")
             synchronized(this) {
                 check(activeLease == null) { "A Windows network service lease is already connected" }
@@ -456,7 +458,8 @@ class WindowsNetworkBrokerClient internal constructor(
         val connection = borrowed ?: pipeFactory {}
         try {
             connection.exchange(request)
-            val lease = BrokerLease(this, connection, request.leaseId)
+            val ownedConnection = borrowed ?: WindowsSharedBrokerPipe(connection).acquire()
+            val lease = BrokerLease(this, ownedConnection, request.leaseId, reconnect = { pipeFactory {} })
             synchronized(this) {
                 check(activeLease == null) { "A Windows network service lease is already connected" }
                 activeLease = lease
@@ -525,13 +528,15 @@ class WindowsNetworkBrokerClient internal constructor(
 
     internal class BrokerLease(
         private val client: WindowsNetworkBrokerClient,
-        private var connection: WindowsBrokerPipe,
+        @Volatile private var connection: WindowsBrokerPipe,
         private val leaseId: UUID,
         val warpEgressOnly: Boolean = false,
         private val reconnect: () -> WindowsBrokerPipe = { PipeConnection.open() },
     ) : AutoCloseable {
         // A failed stop may have already removed part of the service-owned network state.
         private var closing = false
+        @Volatile private var verificationRevoked = false
+        private val verificationInFlight = AtomicBoolean(false)
         private var stopOutcomeUnknown = false
         private var stopConfirmed = false
         private val flows = linkedMapOf<UUID, FlowLease>()
@@ -592,15 +597,59 @@ class WindowsNetworkBrokerClient internal constructor(
             return connection.exchange(WindowsNetworkBrokerProtocol.Request.Health(UUID.randomUUID(), leaseId))
         }
 
-        @Synchronized
         fun verify(kind: WindowsVerifiedLeaseKind, expectedInterfaceName: String): String {
-            check(!closing && client.activeLease === this) { "Windows network service lease is not active" }
-            val response = connection.exchange(
-                WindowsNetworkBrokerProtocol.Request.VerifyLease(UUID.randomUUID(), leaseId, kind),
-            )
+            check(verificationInFlight.compareAndSet(false, true)) { "Windows lease verification is already in progress" }
+            val pipe = connection
+            val result = CompletableFuture<String>()
+            try {
+                Thread({
+                    try {
+                        result.complete(verifyOnPipe(pipe, kind, expectedInterfaceName))
+                    } catch (failure: Throwable) {
+                        result.completeExceptionally(failure)
+                    } finally {
+                        verificationInFlight.set(false)
+                    }
+                }, "ozero-windows-lease-verifier").apply { isDaemon = true }.start()
+            } catch (failure: Throwable) {
+                verificationInFlight.set(false)
+                throw failure
+            }
+            return awaitVerification(result, pipe)
+        }
+
+        private fun awaitVerification(result: CompletableFuture<String>, pipe: WindowsBrokerPipe): String = try {
+            result.get(VERIFY_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+        } catch (timeout: TimeoutException) {
+            verificationRevoked = true
+            val failure = IllegalStateException("Windows service lease verification timed out", timeout)
+            runCatching { (pipe as? WindowsAbortableBrokerPipe)?.abort() }.onFailure(failure::addSuppressed)
+            throw failure
+        } catch (interrupted: InterruptedException) {
+            verificationRevoked = true
+            val failure = IllegalStateException("Windows service lease verification was interrupted", interrupted)
+            runCatching { (pipe as? WindowsAbortableBrokerPipe)?.abort() }.onFailure(failure::addSuppressed)
+            Thread.currentThread().interrupt()
+            throw failure
+        } catch (failure: ExecutionException) {
+            throw failure.cause ?: failure
+        }
+
+        private fun verifyOnPipe(
+            pipe: WindowsBrokerPipe,
+            kind: WindowsVerifiedLeaseKind,
+            expectedInterfaceName: String,
+        ): String {
+            synchronized(this) {
+                val active = !closing && !verificationRevoked && connection === pipe && client.activeLease === this
+                check(active) { "Windows network service lease is not active" }
+            }
+            val response = pipe.exchange(WindowsNetworkBrokerProtocol.Request.VerifyLease(UUID.randomUUID(), leaseId, kind))
             val observed = checkNotNull(response.tunnelInterfaceName) { "Windows service lease identity is absent" }
-            check(observed == expectedInterfaceName && !closing && client.activeLease === this) {
-                "Windows service lease identity changed"
+            synchronized(this) {
+                check(observed == expectedInterfaceName && !closing && !verificationRevoked && client.activeLease === this) {
+                    "Windows service lease identity changed"
+                }
             }
             return observed
         }
@@ -624,6 +673,11 @@ class WindowsNetworkBrokerClient internal constructor(
         override fun close() {
             if (stopConfirmed) return
             closing = true
+            if (verificationRevoked) {
+                connection.close()
+                verificationRevoked = false
+                stopOutcomeUnknown = true
+            }
             if (stopOutcomeUnknown) {
                 connection = reconnect()
                 stopOutcomeUnknown = false
@@ -741,6 +795,8 @@ class WindowsNetworkBrokerClient internal constructor(
 
     companion object {
         val shared = WindowsNetworkBrokerClient()
+
+        private const val VERIFY_TIMEOUT_MILLIS = 5_000L
 
         internal fun isTrustedServiceIdentity(
             pipeServerPid: Int,

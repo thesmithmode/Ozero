@@ -256,6 +256,18 @@ class WindowsWarpBrokerLeaseIntegrationTest {
     }
 
     @Test
+    fun `WARP egress only lease cannot be verified as standalone full tunnel`() {
+        val session = client.startWarpSession("fixture", false, true)
+        try {
+            assertThrows(RouteConfigurationException::class.java) { session.verifyWarpLease() }
+            assertEquals(1, requests.filterIsInstance<Request.VerifyLease>().size)
+        } finally {
+            session.close()
+        }
+        assertTrue(requests.last() is Request.Stop)
+    }
+
+    @Test
     fun `large fragmented start and health share a single lease through rejected stop and retry`() {
         val config = "[Interface]\n" + "# пример\n".repeat(3000)
         val session = client.startWarpSession(config, bypassLan = false, egressOnly = false) {
