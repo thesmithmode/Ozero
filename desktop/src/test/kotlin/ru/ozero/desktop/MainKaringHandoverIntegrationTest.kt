@@ -13,7 +13,6 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -274,9 +273,8 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
             assertEquals(failure, state.startDesktopEngineAttempt("FPTN", true).get(5, TimeUnit.SECONDS))
             assertFalse(routeActive.get())
             fun warnings() = runBlocking {
-                state.diagnosticOperations.withLock {
-                    state.desktopLogStore.readRecent().count { "WARN [Karing]" in it }
-                }
+                state.diagnosticQueue.awaitPending()
+                state.desktopLogStore.readRecent().count { "WARN [Karing]" in it }
             }
             assertEquals(1, warnings())
 

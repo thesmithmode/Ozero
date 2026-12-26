@@ -3,7 +3,6 @@ package ru.ozero.desktop
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.withLock
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -81,7 +80,8 @@ internal class MainWindowsWarpRoutingGateTest : MainDesktopActionFixture() {
         )
         assertFalse(autoConnectPending)
         val entries = runBlocking {
-            diagnosticOperations.withLock { desktopLogStore.readRecent() }
+            diagnosticQueue.awaitPending()
+            desktopLogStore.readRecent()
         }
         val message = "connect_blocked reason=unsupported_warp_routing engine=WARP"
         assertEquals(expectedEvents, entries.count { message in it })

@@ -654,8 +654,11 @@ private fun AddGroupDialog(
                 onNameChange = onNameChanged,
                 onUrlChange = onUrlChanged,
                 urlError = error?.let {
-                    if (it == "invalid_url") stringResource(R.string.singbox_refresh_error_invalid_url)
-                    else stringResource(R.string.singbox_add_error_empty_fields)
+                    if (it == "invalid_url") {
+                        stringResource(R.string.singbox_refresh_error_invalid_url)
+                    } else {
+                        stringResource(R.string.singbox_add_error_empty_fields)
+                    }
                 },
                 nameTag = "singbox_add_group_name",
                 urlTag = "singbox_add_group_url",

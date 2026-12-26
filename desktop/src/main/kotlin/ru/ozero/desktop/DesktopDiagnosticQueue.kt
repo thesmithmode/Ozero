@@ -33,6 +33,12 @@ internal class DesktopDiagnosticQueue {
         }
     }
 
+    /** Wait for operations admitted so far without closing the queue. */
+    suspend fun awaitPending() {
+        val jobs = synchronized(admission) { pending.toList() }
+        jobs.joinAll()
+    }
+
     /** Call off the UI thread after engine shutdown, while its coroutine scope is still alive. */
     fun closeAndFlush(timeoutMillis: Long = 2_000): Boolean {
         val jobs = synchronized(admission) {
