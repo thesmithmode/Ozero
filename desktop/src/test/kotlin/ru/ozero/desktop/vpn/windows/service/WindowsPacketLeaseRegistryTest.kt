@@ -106,6 +106,34 @@ class WindowsPacketLeaseRegistryTest {
     }
 
     @Test
+    fun `an old stop request cannot retire the next lease even for the same process`() {
+        val closed = mutableListOf<UUID>()
+        val registry = WindowsPacketLeaseRegistry { _, leaseId, _ -> AutoCloseable { closed += leaseId } }
+        val next = UUID.randomUUID()
+        registry.start(owner, id, WindowsPacketTunnelKind.FPTN)
+        registry.stop(owner, id)
+        registry.start(owner, next, WindowsPacketTunnelKind.URNETWORK)
+        assertThrows(IllegalArgumentException::class.java) { registry.stop(owner, id) }
+        assertThrows(IllegalArgumentException::class.java) { registry.requireOwner(owner, id) }
+        registry.requireOwner(owner, next)
+        assertEquals(listOf(id), closed)
+        registry.stop(owner, next)
+        assertEquals(listOf(id, next), closed)
+    }
+
+    @Test
+    fun `different session or SID cannot attach to a packet lease with the same PID`() {
+        val registry = WindowsPacketLeaseRegistry { _, _, _ -> AutoCloseable {} }
+        registry.start(owner, id, WindowsPacketTunnelKind.FPTN)
+        for (impostor in listOf(owner.copy(sessionId = 2), owner.copy(userSid = "S-1-5-21-101"))) {
+            assertThrows(IllegalArgumentException::class.java) { registry.requireOwner(impostor, id) }
+            assertThrows(IllegalArgumentException::class.java) { registry.stop(impostor, id) }
+        }
+        registry.requireOwner(owner, id)
+        registry.stop(owner, id)
+    }
+
+    @Test
     fun `cleanup does not hold the registry lock while listener checks ownership`() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
@@ -148,6 +176,42 @@ class WindowsPacketLeaseRegistryTest {
             assertThrows(ExecutionException::class.java) { start.get(5, TimeUnit.SECONDS) }
             assertEquals(1, closed)
             assertThrows(IllegalStateException::class.java) { registry.requireOwner(owner, id) }
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `disconnected failed startup keeps incomplete cleanup until retry`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        var cleanupCalls = 0
+        val registry = WindowsPacketLeaseRegistry { _, _, _ ->
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            throw WindowsPacketStartFailure(
+                AutoCloseable {
+                    cleanupCalls++
+                    if (cleanupCalls == 1) error("cleanup pending")
+                },
+                IllegalStateException("startup failed"),
+            )
+        }
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val start = executor.submit { registry.start(owner, id, WindowsPacketTunnelKind.FPTN) }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            registry.markDisconnected(owner)
+            release.countDown()
+            val failure = assertThrows(ExecutionException::class.java) { start.get(5, TimeUnit.SECONDS) }
+            assertTrue(failure.cause is WindowsPacketStartFailure)
+            assertThrows(IllegalArgumentException::class.java) { registry.requireOwner(owner, id) }
+            assertThrows(IllegalStateException::class.java) { registry.retryDisconnected() }
+            assertThrows(IllegalStateException::class.java) { registry.requireNoActivePacketTunnel() }
+            registry.retryDisconnected()
+            registry.requireNoActivePacketTunnel()
+            assertEquals(2, cleanupCalls)
         } finally {
             release.countDown()
             executor.shutdownNow()

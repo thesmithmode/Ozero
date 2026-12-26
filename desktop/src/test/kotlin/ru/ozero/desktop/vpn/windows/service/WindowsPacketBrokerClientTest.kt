@@ -126,6 +126,41 @@ class WindowsPacketBrokerClientTest {
         assertEquals(1, next.closes)
     }
 
+    @Test
+    fun `failed data cleanup keeps the lease and defers service stop until retry`() {
+        val events = mutableListOf<String>()
+        val client = WindowsNetworkBrokerClient { Pipe(events) }
+        val channel = Channel(events).apply { failClose = true }
+        val first = client.startPacketSession(WindowsPacketTunnelKind.FPTN) { channel }
+        assertThrows(IllegalStateException::class.java) { first.lease.close() }
+        assertEquals(listOf("start-packet", "data-close-failed"), events)
+        assertThrows(IllegalStateException::class.java) {
+            client.startPacketSession(WindowsPacketTunnelKind.URNETWORK) { Channel(events) }
+        }
+        channel.failClose = false
+        first.lease.close()
+        assertEquals(
+            listOf("start-packet", "data-close-failed", "data-close", "data-release", "stop-packet", "pipe-close"),
+            events,
+        )
+    }
+
+    @Test
+    fun `confirmed packet stop is not repeated if releasing the control pipe fails`() {
+        val events = mutableListOf<String>()
+        val pipe = Pipe(events).apply { failClose = true }
+        val client = WindowsNetworkBrokerClient { pipe }
+        val first = client.startPacketSession(WindowsPacketTunnelKind.FPTN) { Channel(events) }
+        assertThrows(IllegalStateException::class.java) { first.lease.close() }
+        assertThrows(IllegalStateException::class.java) {
+            client.startPacketSession(WindowsPacketTunnelKind.URNETWORK) { Channel(events) }
+        }
+        pipe.failClose = false
+        first.lease.close()
+        assertEquals(1, events.count { it == "stop-packet" })
+        assertEquals(2, pipe.closes)
+    }
+
     private fun plan() = RoutePlan(
         interfaceName = "ozero-fptn",
         fwmark = null,
@@ -137,6 +172,7 @@ class WindowsPacketBrokerClientTest {
         var closes = 0
         var failRouteStart = false
         var failPacketStop = false
+        var failClose = false
         override fun exchange(request: WindowsNetworkBrokerProtocol.Request) = exchange(request) {}
         override fun exchange(
             request: WindowsNetworkBrokerProtocol.Request,
@@ -160,6 +196,7 @@ class WindowsPacketBrokerClientTest {
         override fun close() {
             closes++
             events += "pipe-close"
+            if (failClose) error("control close failed")
         }
     }
 
@@ -170,8 +207,13 @@ class WindowsPacketBrokerClientTest {
         override val output = DataOutputStream(ByteArrayOutputStream())
         private var aborted = false
         private var released = false
+        var failClose = false
         override fun close() {
             if (aborted) return
+            if (failClose) {
+                events += "data-close-failed"
+                error("data close failed")
+            }
             peer.close()
             input.close()
             events += "data-close"
