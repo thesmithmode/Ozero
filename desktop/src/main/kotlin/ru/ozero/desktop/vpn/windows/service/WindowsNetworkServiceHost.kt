@@ -12,6 +12,7 @@ import ru.ozero.desktop.vpn.routing.WindowsRouteConfigurator
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
 
@@ -178,6 +179,7 @@ internal object WindowsNetworkServiceHost {
     private const val SERVICE_NAME = "OzeroNetworkBroker"
     private const val PIPE_NAME = "\\\\.\\pipe\\OzeroNetworkBroker"
     private const val PACKET_PIPE_NAME = "\\\\.\\pipe\\OzeroNetworkPacket"
+    private const val DIRECT_PIPE_PREFIX = "\\\\.\\pipe\\OzeroNetworkDirect-"
     private const val SERVICE_STOPPED = 1
     private const val SERVICE_START_PENDING = 2
     private const val SERVICE_RUNNING = 4
@@ -271,14 +273,19 @@ internal object WindowsNetworkServiceHost {
                 is WindowsNetworkBrokerProtocol.Request.StopPacket ->
                     leases.stopPacket(authenticatedCaller, request.leaseId)
                 is WindowsNetworkBrokerProtocol.Request.PrepareClassifier ->
-                    leases.prepareClassifier(authenticatedCaller, request.leaseId)
+                    checkNotNull(leases.directOperations).prepare(authenticatedCaller, request.leaseId)
                 is WindowsNetworkBrokerProtocol.Request.ClassifierState -> {
-                    processExitCode = leases.classifierState(authenticatedCaller, request.leaseId).wireCode
+                    processExitCode = checkNotNull(leases.directOperations)
+                        .state(authenticatedCaller, request.leaseId).wireCode
                 }
                 is WindowsNetworkBrokerProtocol.Request.RegisterClassifier ->
-                    leases.registerClassifier(authenticatedCaller, request.leaseId, request.processId)
+                    checkNotNull(leases.directOperations).register(authenticatedCaller, request.leaseId, request.processId)
                 is WindowsNetworkBrokerProtocol.Request.StopClassifier ->
-                    leases.stopClassifier(authenticatedCaller, request.leaseId)
+                    checkNotNull(leases.directOperations).stopClassifier(authenticatedCaller, request.leaseId)
+                is WindowsNetworkBrokerProtocol.Request.StartDirect ->
+                    checkNotNull(leases.directOperations).start(authenticatedCaller, request)
+                is WindowsNetworkBrokerProtocol.Request.StopDirect ->
+                    checkNotNull(leases.directOperations).stop(authenticatedCaller, request.leaseId, request.flowId)
                 is WindowsNetworkBrokerProtocol.Request.AttachWarpPolicy ->
                     throw IllegalArgumentException("Retired WARP scoped policy is unavailable")
                 is WindowsNetworkBrokerProtocol.Request.DetachWarpPolicy -> leases.detachWarpPolicy(
@@ -518,6 +525,8 @@ internal object WindowsNetworkServiceHost {
                 hevBackend = hevBackend,
                 packetRegistry = packetRegistry,
                 classifierRegistry = classifierRegistry,
+                // Direct remains unavailable until the classifier endpoint and lifecycle are integrated.
+                directRegistry = null,
             )
             runServiceLoop(
                 leases,
@@ -587,7 +596,7 @@ internal object WindowsNetworkServiceHost {
 
         /** Creates the endpoint and releases its temporary security descriptor on every outcome. */
         internal fun createPipe(descriptor: Pointer, attributes: Memory, pipeName: String = PIPE_NAME): Pointer {
-            val packetPipe = pipeName == PACKET_PIPE_NAME
+            val packetPipe = pipeName != PIPE_NAME
             val pipe = try {
                 nativeCalls.kernelPointer(
                     "CreateNamedPipeW",
@@ -606,8 +615,11 @@ internal object WindowsNetworkServiceHost {
             return pipe
         }
 
-        internal fun openPacketPipe(caller: WindowsPipeCaller): WindowsPacketPipeSession {
-            val pipe = createNamedPipeForCaller(caller, PACKET_PIPE_NAME)
+        internal fun openPacketPipe(
+            caller: WindowsPipeCaller,
+            pipeName: String = PACKET_PIPE_NAME,
+        ): WindowsPacketPipeSession {
+            val pipe = createNamedPipeForCaller(caller, pipeName)
             try {
                 return PacketPipeSession(caller, pipe)
             } catch (failure: WindowsPacketStartFailure) {
@@ -993,7 +1005,10 @@ internal object WindowsNetworkServiceHost {
 
     private fun WinApi.createNamedPipeForCaller(caller: WindowsPipeCaller, pipeName: String): Pointer {
         caller.requireInteractiveLocal()
-        require(pipeName == PIPE_NAME || pipeName == PACKET_PIPE_NAME) { "Unsupported service pipe" }
+        val directId = pipeName.removePrefix(DIRECT_PIPE_PREFIX)
+        val directPipe = pipeName.startsWith(DIRECT_PIPE_PREFIX) &&
+            runCatching { UUID.fromString(directId).toString() == directId }.getOrDefault(false)
+        require(pipeName == PIPE_NAME || pipeName == PACKET_PIPE_NAME || directPipe) { "Unsupported service pipe" }
         val descriptorOut = Memory(Native.POINTER_SIZE.toLong())
         val pipeSddl = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;${caller.userSid})"
         val sddl = Memory((pipeSddl.length + 1L) * Native.WCHAR_SIZE)

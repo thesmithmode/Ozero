@@ -172,11 +172,12 @@ internal object WindowsEgressGuard {
             require(protocol == IPPROTO_TCP || protocol == IPPROTO_UDP)
             val local = RouteInputs.ip(localAddress)
             val remote = RouteInputs.ip(remoteAddress)
-            require(local.family == 4 && remote.family == 4)
+            require(local.family == remote.family)
             require(local.literal == localAddress && remote.literal == remoteAddress)
             val localInet = java.net.InetAddress.getByName(local.literal)
-            require(!localInet.isAnyLocalAddress && !localInet.isLoopbackAddress &&
-                !localInet.isLinkLocalAddress && !localInet.isMulticastAddress)
+            val routableSource = !localInet.isAnyLocalAddress && !localInet.isLoopbackAddress
+            val unicastSource = !localInet.isLinkLocalAddress && !localInet.isMulticastAddress
+            require(routableSource && unicastSource)
             require(isGlobalUnicast(remote.literal))
         }
 
@@ -917,9 +918,10 @@ internal object WindowsEgressGuard {
     }
 
     private fun buildPhysicalFlowPermit(flow: DirectFlow, label: String, interfaceLuid: Long?): FilterSpec {
+        val family = RouteInputs.ip(flow.remoteAddress).family
         return FilterSpec(
             UUID.randomUUID(),
-            layerTransportOutboundV4,
+            if (family == 4) layerTransportOutboundV4 else layerTransportOutboundV6,
             label,
             FWP_ACTION_PERMIT,
             FWP_UINT8,

@@ -283,6 +283,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         loop_start = host.index("internal fun runServiceLoop")
         production = host[host.index("private fun runService()"):loop_start]
         binding = production[production.index("runServiceLoop("):]
+        self.assertIn("directRegistry = null", production)
         self.assertRegex(
             binding,
             r"recoverHev\s*=\s*\{\s*classifierStager\.recover\(\)\s*"
@@ -340,7 +341,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertLess(steps.index("recoverWarpTunnel()"), steps.index("recoverNetworkState()"))
         self.assertLess(steps.index("recoverNetworkState()"), steps.index("clearRecovered()"))
         self.assertIn("releaseOwner = leases::releaseAfterPipeDisconnect", serve_method)
-        release = lease[lease.index("override fun releaseAfterPipeDisconnect"):lease.index("fun retryDisconnectedOwnerCleanup")]
+        release = lease[lease.index("override fun releaseAfterPipeDisconnect"):lease.index("val retryDisconnectedOwnerCleanup")]
         self.assertLess(release.index("markDisconnected(caller)"), release.index("stopNetworkLease()"))
         self.assertLess(release.index("classifierRegistry?.disconnect(caller)"), release.index("stopNetworkLease()"))
         self.assertLess(release.index("stopNetworkLease()"), release.index("retryDisconnected()"))

@@ -137,6 +137,13 @@ class WindowsNetworkBrokerClient internal constructor(
 
     @Volatile private var packetRetiring = false
 
+    internal val directBroker: WindowsDirectBroker
+        get() = synchronized(this) {
+            val route = checkNotNull(activeLease) { "No Windows route lease is active" }
+            val classifier = checkNotNull(activeClassifier) { "No Windows classifier lease is active" }
+            WindowsDirectBroker(route.leaseId, classifier)
+        }
+
     override fun activate(plan: RoutePlan): AutoCloseable {
         if (activeLease != null) return attachRoutes(plan)
         require(plan.fwmark == null) { "Windows network broker rejects Linux route plans" }
@@ -197,7 +204,8 @@ class WindowsNetworkBrokerClient internal constructor(
 
     @Synchronized
     private fun reserveNetworkConnection(allowPacket: Boolean = true): WindowsBrokerPipe? {
-        val startupBusy = packetStarting || networkStarting || packetRetiring || classifierStarting
+        val packetBusy = packetStarting || packetRetiring
+        val startupBusy = packetBusy || networkStarting || classifierStarting
         val leaseBusy = activeLease != null || (!allowPacket && (activePacket != null || activeClassifier != null))
         if (startupBusy || leaseBusy) {
             throw RouteConfigurationException("Windows network service is already in use")
@@ -223,7 +231,9 @@ class WindowsNetworkBrokerClient internal constructor(
         } catch (failure: Throwable) {
             val samePacket = packet != null && activePacket === packet
             val networkIdle = activeLease == null && !networkStarting
-            if (samePacket && networkIdle && packet != null && activeClassifier == null) {
+            val classifierIdle = activeClassifier == null
+            val cleanupSafe = networkIdle && classifierIdle
+            if (samePacket && packet != null && cleanupSafe) {
                 packet.retire()
                 val pending = rollbackPacketAfterNetworkFailure(packet, failure)
                 if (pending != null) {
@@ -298,7 +308,11 @@ class WindowsNetworkBrokerClient internal constructor(
         val lease = WindowsBrokerPacketLease(
             id, shared, shared.acquire(), reconnect = { pipeFactory {} },
             routeInUse = { activeLease != null || activeClassifier != null || networkStarting || classifierStarting },
-            onClosed = { closed -> synchronized(this) { if (activePacket === closed) activePacket = null } },
+            onClosed = { closed ->
+                synchronized(this) {
+                    if (activePacket === closed) activePacket = null
+                }
+            },
         )
         synchronized(this) { activePacket = lease }
         var device: WindowsBrokerPacketDevice? = null
@@ -345,7 +359,8 @@ class WindowsNetworkBrokerClient internal constructor(
         ),
     ): WindowsBrokerClassifierLease {
         val packet = synchronized(this) {
-            val busy = packetStarting || networkStarting || classifierStarting || packetRetiring
+            val packetBusy = packetStarting || packetRetiring
+            val busy = packetBusy || networkStarting || classifierStarting
             check(!busy && activeLease == null && activeClassifier == null) { "Windows broker is already in use" }
             classifierStarting = true
             activePacket
@@ -360,7 +375,11 @@ class WindowsNetworkBrokerClient internal constructor(
             val lease = WindowsBrokerClassifierLease(
                 UUID.randomUUID(), acquire(), acquire, reconnect = { pipeFactory {} },
                 routeInUse = { activeLease != null || networkStarting },
-                onClosed = { closed -> synchronized(this) { if (activeClassifier === closed) activeClassifier = null } },
+                onClosed = { closed ->
+                    synchronized(this) {
+                        if (activeClassifier === closed) activeClassifier = null
+                    }
+                },
                 programData = programData,
             )
             synchronized(this) { activeClassifier = lease }
@@ -545,12 +564,13 @@ class WindowsNetworkBrokerClient internal constructor(
     internal class BrokerLease(
         private val client: WindowsNetworkBrokerClient,
         @Volatile private var connection: WindowsBrokerPipe,
-        private val leaseId: UUID,
+        internal val leaseId: UUID,
         val warpEgressOnly: Boolean = false,
         private val reconnect: () -> WindowsBrokerPipe = { PipeConnection.open() },
     ) : AutoCloseable {
         // A failed stop may have already removed part of the service-owned network state.
         private var closing = false
+
         @Volatile private var verificationRevoked = false
         private val verificationInFlight = AtomicBoolean(false)
         private var stopOutcomeUnknown = false
@@ -618,11 +638,14 @@ class WindowsNetworkBrokerClient internal constructor(
             val pipe = connection
             val result = CompletableFuture<String>()
             try {
-                Thread({
-                    val outcome = runCatching { verifyOnPipe(pipe, kind, expectedInterfaceName) }
-                    verificationInFlight.set(false)
-                    outcome.fold(result::complete, result::completeExceptionally)
-                }, "ozero-windows-lease-verifier").apply { isDaemon = true }.start()
+                Thread(
+                    {
+                        val outcome = runCatching { verifyOnPipe(pipe, kind, expectedInterfaceName) }
+                        verificationInFlight.set(false)
+                        outcome.fold(result::complete, result::completeExceptionally)
+                    },
+                    "ozero-windows-lease-verifier",
+                ).apply { isDaemon = true }.start()
             } catch (failure: Throwable) {
                 verificationInFlight.set(false)
                 throw failure
@@ -656,10 +679,13 @@ class WindowsNetworkBrokerClient internal constructor(
                 val active = !closing && !verificationRevoked && connection === pipe && client.activeLease === this
                 check(active) { "Windows network service lease is not active" }
             }
-            val response = pipe.exchange(WindowsNetworkBrokerProtocol.Request.VerifyLease(UUID.randomUUID(), leaseId, kind))
+            val response = pipe.exchange(
+                WindowsNetworkBrokerProtocol.Request.VerifyLease(UUID.randomUUID(), leaseId, kind),
+            )
             val observed = checkNotNull(response.tunnelInterfaceName) { "Windows service lease identity is absent" }
             synchronized(this) {
-                check(observed == expectedInterfaceName && !closing && !verificationRevoked && client.activeLease === this) {
+                val leaseActive = !closing && !verificationRevoked && client.activeLease === this
+                check(observed == expectedInterfaceName && leaseActive) {
                     "Windows service lease identity changed"
                 }
             }
@@ -711,7 +737,9 @@ class WindowsNetworkBrokerClient internal constructor(
             flows.values.forEach(FlowLease::markClosed)
             flows.clear()
             policyAttachment?.markClosed()
-            client.clearLease(this)
+            synchronized(client) {
+                if (client.activeLease === this) client.activeLease = null
+            }
             runCatching(connection::close)
         }
 
@@ -800,11 +828,6 @@ class WindowsNetworkBrokerClient internal constructor(
         }
     }
 
-    @Synchronized
-    private fun clearLease(lease: BrokerLease) {
-        if (activeLease === lease) activeLease = null
-    }
-
     companion object {
         val shared = WindowsNetworkBrokerClient()
 
@@ -881,6 +904,7 @@ class WindowsNetworkBrokerClient internal constructor(
         companion object {
             private const val PIPE = "\\\\.\\pipe\\OzeroNetworkBroker"
             private const val PACKET_PIPE = "\\\\.\\pipe\\OzeroNetworkPacket"
+            private const val DIRECT_PIPE = "\\\\.\\pipe\\OzeroNetworkDirect-"
             private const val WAIT_TIMEOUT = 10_000
             private const val GENERIC_READ = 0x80000000.toInt()
             private const val GENERIC_WRITE = 0x40000000
@@ -935,16 +959,26 @@ class WindowsNetworkBrokerClient internal constructor(
                 api: Api,
                 leaseId: UUID,
                 requireWindows: Boolean = true,
+            ): WindowsPacketClientChannel = openData(api, leaseId, PACKET_PIPE, requireWindows)
+
+            internal fun openDirect(flowId: UUID): WindowsPacketClientChannel =
+                openData(Api(), flowId, DIRECT_PIPE + flowId, requireWindows = true)
+
+            private fun openData(
+                api: Api,
+                leaseId: UUID,
+                pipeName: String,
+                requireWindows: Boolean,
             ): WindowsPacketClientChannel {
                 check(!requireWindows || System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
                     "Windows packet service is available only on Windows"
                 }
                 WindowsPipeAvailability.await(WAIT_TIMEOUT.toLong(), wait = { timeout ->
-                    val succeeded = api.waitNamedPipe(WString(PACKET_PIPE), timeout) != 0
+                    val succeeded = api.waitNamedPipe(WString(pipeName), timeout) != 0
                     WindowsPipeWaitResult(succeeded, if (succeeded) 0 else api.lastError())
                 })
                 val handle = api.createFile(
-                    WString(PACKET_PIPE), GENERIC_READ or GENERIC_WRITE, 0, Pointer.NULL,
+                    WString(pipeName), GENERIC_READ or GENERIC_WRITE, 0, Pointer.NULL,
                     OPEN_EXISTING, 0x40000000, Pointer.NULL,
                 )
                 check(handle != null && Pointer.nativeValue(handle) != 0L && Pointer.nativeValue(handle) != -1L) {
@@ -1010,7 +1044,9 @@ class WindowsNetworkBrokerClient internal constructor(
     internal class WindowsWarpBrokerSession(
         val interfaceName: String,
         private val lease: AutoCloseable,
-        private val verifyLease: () -> String = { throw IllegalStateException("Windows WARP lease verification is unavailable") },
+        private val verifyLease: () -> String = {
+            throw IllegalStateException("Windows WARP lease verification is unavailable")
+        },
         private val checkLease: () -> Unit = {},
     ) : AutoCloseable {
         private val exit = CompletableFuture<Int>()

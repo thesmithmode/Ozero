@@ -33,7 +33,12 @@ internal object WindowsNetworkBrokerProtocol {
     private const val CLASSIFIER_STATE = 15
     private const val REGISTER_CLASSIFIER = 16
     private const val STOP_CLASSIFIER = 17
+    private const val START_DIRECT = 18
+    private const val STOP_DIRECT = 19
     private const val MAX_WARP_CONFIG_BYTES = MAX_FRAME_BYTES - 64
+
+    data class DirectIdentity(val uiPort: Int, val classifierPort: Int, val classifierUdpPort: Int?)
+    data class DirectDestination(val address: String, val port: Int, val transport: WindowsDirectTransport)
 
     sealed interface Request {
         val requestId: UUID
@@ -55,6 +60,19 @@ internal object WindowsNetworkBrokerProtocol {
             val processId: Int,
         ) : Request
         data class StopClassifier(override val requestId: UUID, override val leaseId: UUID) : Request
+        data class StartDirect(
+            override val requestId: UUID,
+            override val leaseId: UUID,
+            val classifierId: UUID,
+            val flowId: UUID,
+            val identity: DirectIdentity,
+            val destination: DirectDestination,
+        ) : Request
+        data class StopDirect(
+            override val requestId: UUID,
+            override val leaseId: UUID,
+            val flowId: UUID,
+        ) : Request
         data class PermitWarpFlow(
             override val requestId: UUID,
             override val leaseId: UUID,
@@ -172,6 +190,13 @@ internal object WindowsNetworkBrokerProtocol {
                 writeUuid(out, request.requestId)
                 writeUuid(out, request.leaseId)
             }
+            is Request.StartDirect -> writeDirect(out, request)
+            is Request.StopDirect -> {
+                out.writeByte(STOP_DIRECT)
+                writeUuid(out, request.requestId)
+                writeUuid(out, request.leaseId)
+                writeUuid(out, request.flowId)
+            }
             is Request.PermitWarpFlow -> {
                 out.writeByte(PERMIT_WARP_FLOW)
                 writeUuid(out, request.requestId)
@@ -200,42 +225,8 @@ internal object WindowsNetworkBrokerProtocol {
                 writeUuid(out, request.leaseId)
                 out.writeByte(if (request.kind == WindowsVerifiedLeaseKind.WARP) 1 else 2)
             }
-            is Request.StartWarp -> {
-                require(
-                    request.configIni.isNotBlank() &&
-                        request.configIni.toByteArray(StandardCharsets.UTF_8).size <= MAX_WARP_CONFIG_BYTES,
-                ) {
-                    "WARP profile exceeds broker limit"
-                }
-                require(!request.egressOnly || !request.bypassLan) { "WARP egress mode cannot bypass LAN" }
-                out.writeByte(START_WARP)
-                writeUuid(out, request.requestId)
-                writeUuid(out, request.leaseId)
-                writeString(out, request.configIni, MAX_WARP_CONFIG_BYTES)
-                out.writeBoolean(request.bypassLan)
-                out.writeBoolean(request.egressOnly)
-            }
-            is Request.StartHev -> {
-                validateHevRequest(request)
-                out.writeByte(START_HEV)
-                writeUuid(out, request.requestId)
-                writeUuid(out, request.leaseId)
-                writeString(out, request.proxyHost, 64)
-                out.writeInt(request.proxyPort)
-                out.writeBoolean(request.socksCredentials != null)
-                request.socksCredentials?.let { credentials ->
-                    writeString(out, credentials.username, 255)
-                    writeString(out, credentials.password, 255)
-                }
-                writeString(out, request.interfaceName, 64)
-                out.writeInt(request.mtu)
-                writeString(out, request.ipv4Address, 64)
-                writeString(out, request.ipv6Address.orEmpty(), 64)
-                out.writeBoolean(request.udpMode)
-                out.writeLong(request.wintunRingCapacityBytes)
-                out.writeLong(request.startupGraceMillis)
-                writePlan(out, request.routePlan)
-            }
+            is Request.StartWarp -> writeWarp(out, request)
+            is Request.StartHev -> writeHev(out, request)
             is Request.AttachWarpPolicy -> {
                 require(request.attachmentId != request.leaseId) { "WARP attachment identity must be distinct" }
                 require(
@@ -261,83 +252,162 @@ internal object WindowsNetworkBrokerProtocol {
         }
     }
 
+    private fun writeDirect(out: DataOutputStream, request: Request.StartDirect) {
+        validateDirectRequest(request)
+        out.writeByte(START_DIRECT)
+        writeUuid(out, request.requestId)
+        writeUuid(out, request.leaseId)
+        writeUuid(out, request.classifierId)
+        writeUuid(out, request.flowId)
+        out.writeInt(request.identity.uiPort)
+        out.writeInt(request.identity.classifierPort)
+        out.writeInt(request.identity.classifierUdpPort ?: 0)
+        writeString(out, request.destination.address, 64)
+        out.writeInt(request.destination.port)
+        out.writeByte(if (request.destination.transport == WindowsDirectTransport.TCP) 1 else 2)
+    }
+
+    private fun writeWarp(out: DataOutputStream, request: Request.StartWarp) {
+        require(
+            request.configIni.isNotBlank() &&
+                request.configIni.toByteArray(StandardCharsets.UTF_8).size <= MAX_WARP_CONFIG_BYTES,
+        ) { "WARP profile exceeds broker limit" }
+        require(!request.egressOnly || !request.bypassLan) { "WARP egress mode cannot bypass LAN" }
+        out.writeByte(START_WARP)
+        writeUuid(out, request.requestId)
+        writeUuid(out, request.leaseId)
+        writeString(out, request.configIni, MAX_WARP_CONFIG_BYTES)
+        out.writeBoolean(request.bypassLan)
+        out.writeBoolean(request.egressOnly)
+    }
+
+    private fun writeHev(out: DataOutputStream, request: Request.StartHev) {
+        validateHevRequest(request)
+        out.writeByte(START_HEV)
+        writeUuid(out, request.requestId)
+        writeUuid(out, request.leaseId)
+        writeString(out, request.proxyHost, 64)
+        out.writeInt(request.proxyPort)
+        out.writeBoolean(request.socksCredentials != null)
+        request.socksCredentials?.let { credentials ->
+            writeString(out, credentials.username, 255)
+            writeString(out, credentials.password, 255)
+        }
+        writeString(out, request.interfaceName, 64)
+        out.writeInt(request.mtu)
+        writeString(out, request.ipv4Address, 64)
+        writeString(out, request.ipv6Address.orEmpty(), 64)
+        out.writeBoolean(request.udpMode)
+        out.writeLong(request.wintunRingCapacityBytes)
+        out.writeLong(request.startupGraceMillis)
+        writePlan(out, request.routePlan)
+    }
+
     fun decodeRequest(bytes: ByteArray): Request {
         require(bytes.size <= MAX_FRAME_BYTES) { "Broker request frame is too large" }
         val input = DataInputStream(ByteArrayInputStream(bytes))
         require(input.readInt() == MAGIC) { "Invalid broker request signature" }
         require(input.readUnsignedShort() == VERSION) { "Unsupported broker protocol version" }
-        val request = when (input.readUnsignedByte()) {
-            START -> Request.Start(readUuid(input), readUuid(input), readPlan(input))
-            STOP -> Request.Stop(readUuid(input), readUuid(input))
-            START_PACKET -> Request.StartPacket(
-                readUuid(input), readUuid(input),
-                when (input.readUnsignedByte()) {
-                    1 -> WindowsPacketTunnelKind.FPTN
-                    2 -> WindowsPacketTunnelKind.URNETWORK
-                    else -> throw IllegalArgumentException("Unsupported packet tunnel kind")
-                },
-            )
-            STOP_PACKET -> Request.StopPacket(readUuid(input), readUuid(input))
-            PREPARE_CLASSIFIER -> Request.PrepareClassifier(readUuid(input), readUuid(input))
-            CLASSIFIER_STATE -> Request.ClassifierState(readUuid(input), readUuid(input))
-            REGISTER_CLASSIFIER -> Request.RegisterClassifier(readUuid(input), readUuid(input), input.readInt()).also {
-                require(it.processId > 0) { "Invalid classifier process identity" }
-            }
-            STOP_CLASSIFIER -> Request.StopClassifier(readUuid(input), readUuid(input))
-            PERMIT_WARP_FLOW -> Request.PermitWarpFlow(
-                requestId = readUuid(input),
-                leaseId = readUuid(input),
-                flowId = readUuid(input),
-                interfaceName = readString(input, 64),
-                interfaceIndex = input.readInt(),
-                localAddress = readString(input, 64),
-                localPort = input.readInt(),
-                remoteAddress = readString(input, 64),
-            ).also {
-                require(it.interfaceIndex > 0 && it.localPort in 1..65_535) { "Invalid WARP flow socket identity" }
-            }
-            RELEASE_WARP_FLOW -> Request.ReleaseWarpFlow(readUuid(input), readUuid(input), readUuid(input))
-            HEALTH -> Request.Health(readUuid(input), readUuid(input))
-            VERIFY_LEASE -> Request.VerifyLease(
-                readUuid(input), readUuid(input),
-                when (input.readUnsignedByte()) {
-                    1 -> WindowsVerifiedLeaseKind.WARP
-                    2 -> WindowsVerifiedLeaseKind.HEV
-                    else -> throw IllegalArgumentException("Unsupported verified lease kind")
-                },
-            )
-            START_WARP -> Request.StartWarp(
-                readUuid(input), readUuid(input), readString(input, MAX_WARP_CONFIG_BYTES),
-                input.readBoolean(), input.readBoolean(),
-            ).also { request ->
-                require(request.configIni.isNotBlank()) { "WARP profile is empty" }
-                require(!request.egressOnly || !request.bypassLan) { "WARP egress mode cannot bypass LAN" }
-            }
-            START_HEV -> Request.StartHev(
-                readUuid(input), readUuid(input), readString(input, 64), input.readInt(),
-                if (input.readBoolean()) SocksCredentials(readString(input, 255), readString(input, 255)) else null,
-                readString(input, 64), input.readInt(), readString(input, 64),
-                readString(input, 64).ifEmpty { null }, input.readBoolean(), input.readLong(), input.readLong(),
-                readPlan(input),
-            ).also(::validateHevRequest)
-            ATTACH_WARP_POLICY -> Request.AttachWarpPolicy(
-                readUuid(input), readUuid(input), readUuid(input), readPlan(input),
-            ).also { request ->
-                require(request.attachmentId != request.leaseId) { "WARP attachment identity must be distinct" }
-                require(!request.plan.egressOnly && !request.plan.externalTunnel) {
-                    "WARP policy attachment must be an ordinary Windows policy route plan"
-                }
-                require(request.plan.warpTelegramRoutes.isNotEmpty()) {
-                    "WARP policy attachment requires WARP route targets"
-                }
-            }
-            DETACH_WARP_POLICY -> Request.DetachWarpPolicy(readUuid(input), readUuid(input), readUuid(input)).also {
-                require(it.attachmentId != it.leaseId) { "WARP attachment identity must be distinct" }
-            }
-            else -> throw IllegalArgumentException("Unsupported broker operation")
+        val opcode = input.readUnsignedByte()
+        val request = if (opcode in START_PACKET..STOP_DIRECT) {
+            readModernRequest(opcode, input)
+        } else {
+            readLegacyRequest(opcode, input)
         }
         require(input.available() == 0) { "Trailing data in broker request" }
         return request
+    }
+
+    private fun readModernRequest(opcode: Int, input: DataInputStream): Request = when (opcode) {
+        START_PACKET -> Request.StartPacket(
+            readUuid(input), readUuid(input),
+            when (input.readUnsignedByte()) {
+                1 -> WindowsPacketTunnelKind.FPTN
+                2 -> WindowsPacketTunnelKind.URNETWORK
+                else -> throw IllegalArgumentException("Unsupported packet tunnel kind")
+            },
+        )
+        STOP_PACKET -> Request.StopPacket(readUuid(input), readUuid(input))
+        PREPARE_CLASSIFIER -> Request.PrepareClassifier(readUuid(input), readUuid(input))
+        CLASSIFIER_STATE -> Request.ClassifierState(readUuid(input), readUuid(input))
+        REGISTER_CLASSIFIER -> Request.RegisterClassifier(readUuid(input), readUuid(input), input.readInt()).also {
+            require(it.processId > 0) { "Invalid classifier process identity" }
+        }
+        STOP_CLASSIFIER -> Request.StopClassifier(readUuid(input), readUuid(input))
+        START_DIRECT -> Request.StartDirect(
+            readUuid(input), readUuid(input), readUuid(input), readUuid(input),
+            DirectIdentity(input.readInt(), input.readInt(), input.readInt().takeUnless { it == 0 }),
+            DirectDestination(
+                readString(input, 64), input.readInt(),
+                when (input.readUnsignedByte()) {
+                    1 -> WindowsDirectTransport.TCP
+                    2 -> WindowsDirectTransport.UDP
+                    else -> throw IllegalArgumentException("Unsupported direct transport")
+                },
+            ),
+        ).also(::validateDirectRequest)
+        STOP_DIRECT -> Request.StopDirect(readUuid(input), readUuid(input), readUuid(input))
+        VERIFY_LEASE -> Request.VerifyLease(
+            readUuid(input), readUuid(input),
+            when (input.readUnsignedByte()) {
+                1 -> WindowsVerifiedLeaseKind.WARP
+                2 -> WindowsVerifiedLeaseKind.HEV
+                else -> throw IllegalArgumentException("Unsupported verified lease kind")
+            },
+        )
+        else -> throw IllegalArgumentException("Unsupported broker operation")
+    }
+
+    private fun readLegacyRequest(opcode: Int, input: DataInputStream): Request = when (opcode) {
+        START -> Request.Start(readUuid(input), readUuid(input), readPlan(input))
+        STOP -> Request.Stop(readUuid(input), readUuid(input))
+        PERMIT_WARP_FLOW -> Request.PermitWarpFlow(
+            requestId = readUuid(input),
+            leaseId = readUuid(input),
+            flowId = readUuid(input),
+            interfaceName = readString(input, 64),
+            interfaceIndex = input.readInt(),
+            localAddress = readString(input, 64),
+            localPort = input.readInt(),
+            remoteAddress = readString(input, 64),
+        ).also {
+            require(it.interfaceIndex > 0 && it.localPort in 1..65_535) { "Invalid WARP flow socket identity" }
+        }
+        RELEASE_WARP_FLOW -> Request.ReleaseWarpFlow(readUuid(input), readUuid(input), readUuid(input))
+        HEALTH -> Request.Health(readUuid(input), readUuid(input))
+        START_WARP -> readWarp(input)
+        START_HEV -> Request.StartHev(
+            readUuid(input), readUuid(input), readString(input, 64), input.readInt(),
+            if (input.readBoolean()) SocksCredentials(readString(input, 255), readString(input, 255)) else null,
+            readString(input, 64), input.readInt(), readString(input, 64),
+            readString(input, 64).ifEmpty { null }, input.readBoolean(), input.readLong(), input.readLong(),
+            readPlan(input),
+        ).also(::validateHevRequest)
+        ATTACH_WARP_POLICY -> readWarpAttachment(input)
+        DETACH_WARP_POLICY -> Request.DetachWarpPolicy(readUuid(input), readUuid(input), readUuid(input)).also {
+            require(it.attachmentId != it.leaseId) { "WARP attachment identity must be distinct" }
+        }
+        else -> throw IllegalArgumentException("Unsupported broker operation")
+    }
+
+    private fun readWarp(input: DataInputStream): Request.StartWarp = Request.StartWarp(
+        readUuid(input), readUuid(input), readString(input, MAX_WARP_CONFIG_BYTES),
+        input.readBoolean(), input.readBoolean(),
+    ).also { request ->
+        require(request.configIni.isNotBlank()) { "WARP profile is empty" }
+        require(!request.egressOnly || !request.bypassLan) { "WARP egress mode cannot bypass LAN" }
+    }
+
+    private fun readWarpAttachment(input: DataInputStream): Request.AttachWarpPolicy = Request.AttachWarpPolicy(
+        readUuid(input), readUuid(input), readUuid(input), readPlan(input),
+    ).also { request ->
+        require(request.attachmentId != request.leaseId) { "WARP attachment identity must be distinct" }
+        require(!request.plan.egressOnly && !request.plan.externalTunnel) {
+            "WARP policy attachment must be an ordinary Windows policy route plan"
+        }
+        require(request.plan.warpTelegramRoutes.isNotEmpty()) {
+            "WARP policy attachment requires WARP route targets"
+        }
     }
 
     fun encode(response: Response): ByteArray = frame { out ->
@@ -489,6 +559,24 @@ internal object WindowsNetworkBrokerProtocol {
         require(request.routePlan.fwmark == null && request.routePlan.interfaceName == request.interfaceName) {
             "HEV route plan must own the same Ozero interface"
         }
+    }
+
+    private fun validateDirectRequest(request: Request.StartDirect) {
+        require(request.leaseId != request.classifierId && request.flowId != request.leaseId &&
+            request.flowId != request.classifierId
+        ) { "Direct identities must be distinct" }
+        require(request.identity.uiPort in 1..65_535 && request.identity.classifierPort in 1..65_535 &&
+            request.destination.port in 1..65_535
+        ) { "Direct socket port is invalid" }
+        require(
+            if (request.destination.transport == WindowsDirectTransport.UDP) {
+                request.identity.classifierUdpPort?.let { it in 1..65_535 } == true
+            } else {
+                request.identity.classifierUdpPort == null
+            },
+        ) { "Direct datagram identity is invalid" }
+        val destination = RouteInputs.ip(request.destination.address)
+        require(destination.literal == request.destination.address) { "Direct destination is not a canonical IP literal" }
     }
 
     private fun writeStrings(out: DataOutputStream, values: List<String>) {

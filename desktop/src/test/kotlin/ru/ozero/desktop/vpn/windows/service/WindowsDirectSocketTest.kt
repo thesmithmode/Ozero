@@ -61,6 +61,24 @@ class WindowsDirectSocketTest {
     }
 
     @Test
+    fun `IPv6 binds the paired IPv6 index in host order and keeps the physical guard index`() {
+        val api = FakeWinsock().apply { reportedInterface = 77 }
+        val socket = WindowsDirectSocket.openBound(
+            api, 42, "2606:4700:4700::1001", "2606:4700:4700::1111", 53,
+            WindowsDirectTransport.UDP, socketIndex = 77,
+        ) {}
+        try {
+            assertEquals(42, socket.flow.interfaceIndex)
+            assertEquals(77, api.interfaceValue)
+            assertEquals(41, api.interfaceLevel)
+            socket.connect()
+            assertEquals(28, api.lastAddressLength)
+        } finally {
+            socket.close()
+        }
+    }
+
+    @Test
     fun `nonpublic or nonnumeric destination is rejected before Winsock setup`() {
         for (destination in listOf("127.0.0.1", "192.0.2.1", "example.invalid")) {
             val api = FakeWinsock()
@@ -150,6 +168,10 @@ class WindowsDirectSocketTest {
     private class FakeWinsock : WindowsDirectWinsock {
         val events = mutableListOf<String>()
         var interfaceValue = 0
+        var interfaceLevel = -1
+        var lastAddressLength = 0
+        private var family = 0
+        private var boundAddress = byteArrayOf()
         var reportedInterface = 42
         var bindFailure = false
         var closeFailure = false
@@ -161,30 +183,31 @@ class WindowsDirectSocketTest {
         val selectEntered = CountDownLatch(1)
         private val selectReleased = CountDownLatch(1)
         private val socket = Pointer.createConstant(1234)
-        override fun WSAStartup(version: Int, data: Pointer): Int {
+        override fun wsaStartup(version: Int, data: Pointer): Int {
             events += "startup"
             return 0
         }
-        override fun WSACleanup(): Int {
+        override fun wsaCleanup(): Int {
             events += "cleanup"
             return 0
         }
-        override fun WSAGetLastError(): Int = error("A second native call would overwrite the saved error")
         override fun socket(family: Int, type: Int, protocol: Int): Pointer {
             events += "socket"
+            this.family = family
             return socket
         }
         override fun setsockopt(socket: Pointer, level: Int, option: Int, value: Pointer, length: Int): Int {
-            if (level == 0) {
+            if (level == 0 || level == 41) {
                 events += "interface"
                 interfaceValue = value.getInt(0)
+                interfaceLevel = level
             } else {
                 events += "exclusive"
             }
             return 0
         }
         override fun getsockopt(socket: Pointer, level: Int, option: Int, value: Pointer, length: IntByReference): Int {
-            if (level == 0) {
+            if (level == 0 || level == 41) {
                 events += "interface-query"
                 value.setInt(0, reportedInterface)
             } else {
@@ -199,17 +222,19 @@ class WindowsDirectSocketTest {
         }
         override fun bind(socket: Pointer, address: Pointer, length: Int): Int {
             events += "bind"
+            boundAddress = address.getByteArray(if (family == 23) 8 else 4, if (family == 23) 16 else 4)
             return if (bindFailure) -1 else 0
         }
         override fun getsockname(socket: Pointer, address: Pointer, length: IntByReference): Int {
             events += "getsockname"
-            address.setShort(0, 2)
+            address.setShort(0, family.toShort())
             address.setShort(2, java.lang.Short.reverseBytes(50_000.toShort()))
-            address.write(4, byteArrayOf(192.toByte(), 168.toByte(), 1, 10), 0, 4)
+            address.write(if (family == 23) 8 else 4, boundAddress, 0, boundAddress.size)
             return 0
         }
         override fun connect(socket: Pointer, address: Pointer, length: Int): Int {
             events += "connect"
+            lastAddressLength = length
             if (pendingConnect) Native.setLastError(10035)
             return if (pendingConnect) -1 else 0
         }

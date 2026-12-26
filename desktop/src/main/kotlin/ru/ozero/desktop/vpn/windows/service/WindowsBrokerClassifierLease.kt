@@ -29,6 +29,8 @@ internal class WindowsBrokerClassifierLease(
         return acquire()
     }
 
+    internal fun reconnectAfterAbort(): WindowsBrokerPipe = reconnect()
+
     fun prepare() {
         exchange(WindowsNetworkBrokerProtocol.Request.PrepareClassifier(UUID.randomUUID(), id))
         await(WindowsDirectClassifierState.READY)

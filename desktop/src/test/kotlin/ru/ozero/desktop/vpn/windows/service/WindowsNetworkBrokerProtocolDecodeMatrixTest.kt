@@ -11,6 +11,22 @@ import ru.ozero.desktop.vpn.routing.WarpTelegramRoute
 
 class WindowsNetworkBrokerProtocolDecodeMatrixTest {
     @Test
+    fun `direct requests reject hostname missing UDP identity and reused lease identifiers`() {
+        val request = WindowsNetworkBrokerProtocol.Request.StartDirect(
+            ID, LEASE, ATTACHMENT, FLOW,
+            WindowsNetworkBrokerProtocol.DirectIdentity(10001, 10002, 10003),
+            WindowsNetworkBrokerProtocol.DirectDestination("8.8.8.8", 53, WindowsDirectTransport.UDP),
+        )
+        for (bad in listOf(
+            request.copy(destination = request.destination.copy(address = "example.invalid")),
+            request.copy(identity = request.identity.copy(classifierUdpPort = null)),
+            request.copy(flowId = LEASE),
+        )) {
+            assertThrows(IllegalArgumentException::class.java) { WindowsNetworkBrokerProtocol.encode(bad) }
+        }
+    }
+
+    @Test
     fun `classifier registration rejects zero pid and trailing bytes`() {
         val request = WindowsNetworkBrokerProtocol.Request.RegisterClassifier(ID, LEASE, 123)
         val encoded = WindowsNetworkBrokerProtocol.encode(request)
@@ -25,6 +41,7 @@ class WindowsNetworkBrokerProtocolDecodeMatrixTest {
             WindowsNetworkBrokerProtocol.decodeRequest(encoded + byteArrayOf(0))
         }
     }
+
     @Test
     fun `every typed request variant round trips through the binary contract`() {
         val requests = listOf(
@@ -41,6 +58,17 @@ class WindowsNetworkBrokerProtocolDecodeMatrixTest {
             WindowsNetworkBrokerProtocol.Request.ClassifierState(ID, LEASE),
             WindowsNetworkBrokerProtocol.Request.RegisterClassifier(ID, LEASE, 123),
             WindowsNetworkBrokerProtocol.Request.StopClassifier(ID, LEASE),
+            WindowsNetworkBrokerProtocol.Request.StartDirect(
+                ID, LEASE, ATTACHMENT, FLOW,
+                WindowsNetworkBrokerProtocol.DirectIdentity(10001, 10002, null),
+                WindowsNetworkBrokerProtocol.DirectDestination("8.8.8.8", 443, WindowsDirectTransport.TCP),
+            ),
+            WindowsNetworkBrokerProtocol.Request.StartDirect(
+                ID, LEASE, ATTACHMENT, FLOW,
+                WindowsNetworkBrokerProtocol.DirectIdentity(10001, 10002, 10003),
+                WindowsNetworkBrokerProtocol.DirectDestination("8.8.8.8", 53, WindowsDirectTransport.UDP),
+            ),
+            WindowsNetworkBrokerProtocol.Request.StopDirect(ID, LEASE, FLOW),
             WindowsNetworkBrokerProtocol.Request.StartWarp(ID, LEASE, "typed-profile", false, false),
             WindowsNetworkBrokerProtocol.Request.StartHev(
                 requestId = ID,

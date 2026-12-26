@@ -11,15 +11,6 @@ import java.net.Socket
 
 /** Proves both halves of the exact established loopback socket before SOCKS credentials are sent. */
 internal object WindowsPolicySocksSocketOwnership {
-    private data class Connection(
-        val state: Int,
-        val localAddress: Int,
-        val localPort: Int,
-        val remoteAddress: Int,
-        val remotePort: Int,
-        val ownerPid: Long,
-    )
-
     private interface IpHelperApi : StdCallLibrary {
         fun getExtendedTcpTable(
             table: Pointer?,
@@ -101,57 +92,54 @@ internal object WindowsPolicySocksSocketOwnership {
             !ProcessHandle.of(expectedServerPid).map { it.isAlive }.orElse(false)
         ) return false
         if (clientPort !in 1..65_535 || serverPort !in 1..65_535) return false
-        val connections = readConnections() ?: return false
-        val loopback = LOOPBACK_ADDRESS
-        val client = connections.singleOrNull {
-            it.state == TCP_ESTABLISHED &&
-                it.localAddress == loopback &&
-                it.localPort == clientPort &&
-                it.remoteAddress == loopback &&
-                it.remotePort == serverPort &&
-                it.ownerPid == clientPid
-        }
-        val server = connections.singleOrNull {
-            it.state == TCP_ESTABLISHED &&
-                it.localAddress == loopback &&
-                it.localPort == serverPort &&
-                it.remoteAddress == loopback &&
-                it.remotePort == clientPort &&
-                it.ownerPid == expectedServerPid
-        }
-        return client != null && server != null
+        return readMatchingPair(clientPort, clientPid, serverPort, expectedServerPid)
     }
 
-    private fun readConnections(): List<Connection>? = runCatching {
+    private fun readMatchingPair(clientPort: Int, clientPid: Long, serverPort: Int, serverPid: Long): Boolean = runCatching {
         val size = IntByReference(0)
         var result = api.getExtendedTcpTable(null, size, 0, AF_INET, OWNER_PID_CONNECTIONS, 0)
-        if (result != ERROR_INSUFFICIENT_BUFFER) return@runCatching null
+        if (result != ERROR_INSUFFICIENT_BUFFER) return@runCatching false
         repeat(MAX_TABLE_ATTEMPTS) {
             val byteCount = size.value
-            if (byteCount !in MIN_TABLE_BYTES..MAX_TABLE_BYTES) return@runCatching null
+            if (byteCount !in MIN_TABLE_BYTES..MAX_TABLE_BYTES) return@runCatching false
             Memory(byteCount.toLong()).use { table ->
                 result = api.getExtendedTcpTable(table, size, 0, AF_INET, OWNER_PID_CONNECTIONS, 0)
                 if (result == ERROR_INSUFFICIENT_BUFFER) return@repeat
-                if (result != NO_ERROR) return@runCatching null
-                val count = table.getInt(0)
-                if (count < 0 || count > (byteCount - TABLE_HEADER_BYTES) / TCP_ROW_BYTES) {
-                    return@runCatching null
-                }
-                return@runCatching List(count) { index ->
-                    val offset = TABLE_HEADER_BYTES + index.toLong() * TCP_ROW_BYTES
-                    Connection(
-                        state = table.getInt(offset),
-                        localAddress = table.getInt(offset + 4),
-                        localPort = networkPort(table.getInt(offset + 8)),
-                        remoteAddress = table.getInt(offset + 12),
-                        remotePort = networkPort(table.getInt(offset + 16)),
-                        ownerPid = Integer.toUnsignedLong(table.getInt(offset + 20)),
-                    )
-                }
+                if (result != NO_ERROR) return@runCatching false
+                return@runCatching matchesTcpTable(table, byteCount, clientPort, clientPid, serverPort, serverPid)
             }
         }
-        null
-    }.getOrNull()
+        false
+    }.getOrDefault(false)
+
+    internal fun matchesTcpTable(
+        table: Pointer,
+        byteCount: Int,
+        clientPort: Int,
+        clientPid: Long,
+        serverPort: Int,
+        serverPid: Long,
+    ): Boolean {
+        if (byteCount < TABLE_HEADER_BYTES) return false
+        val count = table.getInt(0)
+        if (count < 0 || count > (byteCount - TABLE_HEADER_BYTES) / TCP_ROW_BYTES) return false
+        var clients = 0
+        var servers = 0
+        repeat(count) { index ->
+            val offset = TABLE_HEADER_BYTES + index.toLong() * TCP_ROW_BYTES
+            if (table.getInt(offset) != TCP_ESTABLISHED || table.getInt(offset + 4) != LOOPBACK_ADDRESS ||
+                table.getInt(offset + 12) != LOOPBACK_ADDRESS
+            ) {
+                return@repeat
+            }
+            val localPort = networkPort(table.getInt(offset + 8))
+            val remotePort = networkPort(table.getInt(offset + 16))
+            val pid = Integer.toUnsignedLong(table.getInt(offset + 20))
+            if (localPort == clientPort && remotePort == serverPort && pid == clientPid) clients++
+            if (localPort == serverPort && remotePort == clientPort && pid == serverPid) servers++
+        }
+        return clients == 1 && servers == 1
+    }
 
     private fun networkPort(value: Int): Int =
         java.lang.Short.toUnsignedInt(java.lang.Short.reverseBytes(value.toShort()))

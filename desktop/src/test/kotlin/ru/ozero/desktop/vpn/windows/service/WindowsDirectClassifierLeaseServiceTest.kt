@@ -30,7 +30,9 @@ class WindowsDirectClassifierLeaseServiceTest {
                         events += "terminate"
                         alive = false
                     }
-                    override fun close() { events += "process-close" }
+                    override fun close() {
+                        events += "process-close"
+                    }
                 }
             },
         )
@@ -48,12 +50,12 @@ class WindowsDirectClassifierLeaseServiceTest {
             override fun clear(leaseId: UUID) = Unit
         }
         val service = WindowsNetworkLeaseService(routes, journal, classifierRegistry = registry)
-        service.prepareClassifier(owner, classifierId)
+        service.directOperations.prepare(owner, classifierId)
         awaitState(service, WindowsDirectClassifierState.READY)
         assertThrows(IllegalArgumentException::class.java) {
-            service.classifierState(owner.copy(processId = 124), classifierId)
+            service.directOperations.state(owner.copy(processId = 124), classifierId)
         }
-        service.registerClassifier(owner, classifierId, 333)
+        service.directOperations.register(owner, classifierId, 333)
         awaitState(service, WindowsDirectClassifierState.REGISTERED)
         service.start(
             owner,
@@ -63,14 +65,16 @@ class WindowsDirectClassifierLeaseServiceTest {
                 bypassRoutes = listOf("198.51.100.1/32"),
             ),
         )
-        assertThrows(IllegalStateException::class.java) { service.stopClassifier(owner, classifierId) }
+        assertThrows(IllegalStateException::class.java) { service.directOperations.stopClassifier(owner, classifierId) }
         service.releaseAfterPipeDisconnect(owner)
         assertEquals(listOf("terminate", "process-close", "remove", "route-close"), events)
     }
 
     private fun awaitState(service: WindowsNetworkLeaseService, expected: WindowsDirectClassifierState) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (System.nanoTime() < deadline && service.classifierState(owner, classifierId) != expected) Thread.sleep(5)
-        assertEquals(expected, service.classifierState(owner, classifierId))
+        while (System.nanoTime() < deadline && service.directOperations.state(owner, classifierId) != expected) {
+            Thread.sleep(5)
+        }
+        assertEquals(expected, service.directOperations.state(owner, classifierId))
     }
 }

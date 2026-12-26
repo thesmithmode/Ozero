@@ -39,7 +39,25 @@ class WindowsPacketPipeNativeTest {
         assertEquals(1, native.closeCount)
     }
 
-    private class NativeFake(id: UUID) : WindowsNetworkServiceNativeCalls {
+    @Test
+    fun `direct flow pipe retains overlapped IO and rejects an unrelated client`() {
+        val name = "\\\\.\\pipe\\OzeroNetworkDirect-$id"
+        val native = NativeFake(id, name)
+        val session = WindowsNetworkServiceHost.WinApi(native).openPacketPipe(owner, name)
+        assertTrue(session.accept { false })
+        assertEquals(id, session.readLeaseId { false })
+        assertThrows(IllegalArgumentException::class.java) { session.authenticate() }
+        session.close()
+        assertEquals(1, native.closeCount)
+        assertThrows(IllegalArgumentException::class.java) {
+            WindowsNetworkServiceHost.WinApi(native).openPacketPipe(owner, "\\\\.\\pipe\\OzeroNetworkDirect-not-a-uuid")
+        }
+    }
+
+    private class NativeFake(
+        id: UUID,
+        private val pipeName: String = "\\\\.\\pipe\\OzeroNetworkPacket",
+    ) : WindowsNetworkServiceNativeCalls {
         private val pipe = Pointer.createConstant(0x1010)
         private val descriptor = Pointer.createConstant(0x2020)
         private val bytes = ByteBuffer.allocate(16)
@@ -103,7 +121,7 @@ class WindowsPacketPipeNativeTest {
 
         override fun kernelPointer(name: String, arguments: Array<out Any?>): Pointer? = when (name) {
             "CreateNamedPipeW" -> {
-                assertEquals("\\\\.\\pipe\\OzeroNetworkPacket", arguments[0].toString())
+                assertEquals(pipeName, arguments[0].toString())
                 assertTrue((arguments[2] as Int) and 0x8 != 0)
                 assertTrue((arguments[1] as Int) and 0x40000000 != 0)
                 pipe
