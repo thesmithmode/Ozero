@@ -147,7 +147,10 @@ class DesktopAppSubscriptionRefreshRecoveryTest {
                         "Manual refresh should finish its loopback response",
                     )
                     awaitUi(timeoutMillis = 10_000) {
-                        DesktopSubscriptionStore().load().single().profiles.single().name == "FreshPrimary"
+                        mainClock.advanceTimeByFrame()
+                        // The profile cache is written before the selection and UI have been updated.
+                        preferencesStore.load().selectedServerId == null &&
+                            DesktopSubscriptionStore().load().single().profiles.single().name == "FreshPrimary"
                     }
                     settle()
                     val freshId = DesktopSubscriptionStore().load().single().profiles.single().id
