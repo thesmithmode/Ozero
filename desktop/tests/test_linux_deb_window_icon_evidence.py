@@ -89,6 +89,15 @@ class InstalledWindowIconEvidenceTest(unittest.TestCase):
         self.assertEqual(("configure", {"x": 12, "height": 700}), calls[-1])
         self.assertEqual(3, len(calls))
 
+    def test_dimension_diagnostics_never_include_pixel_values(self):
+        data = record(24, artwork(24)) + record(64, artwork(64))
+        frames = icon["net_wm_icon_frames"](data)
+        self.assertEqual([(24, 24), (64, 64)], icon["net_wm_icon_dimensions"](frames))
+        self.assertTrue(icon["check_net_wm_icon"](data))
+        self.assertIsNone(icon["net_wm_icon_frames"](data + [3]))
+        self.assertFalse(icon["check_net_wm_icon"](data + [3]))
+        self.assertIsNone(icon["net_wm_icon_frames"]([64, 64, 0xff102539]))
+
     def test_malformed_or_truncated_property_fails_closed(self):
         self.assertEqual([], icon["ozero_net_wm_icons"]([64, 64, 0xff102539]))
         self.assertEqual([], icon["ozero_net_wm_icons"]([0, 64]))

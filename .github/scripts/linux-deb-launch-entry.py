@@ -79,17 +79,30 @@ def contrasting_icon(pixels, *, alpha=False):
     return bright >= 4 and dark >= 8
 
 
-def check_net_wm_icon(data):
+def net_wm_icon_frames(data):
     offset = 0
-    visible = False
+    frames = []
     while offset + 2 <= len(data):
-        width, height = data[offset:offset + 2]
-        assert 0 < width <= 1024 and 0 < height <= 1024
+        width, height = map(int, data[offset:offset + 2])
+        if not (0 < width <= 1024 and 0 < height <= 1024):
+            return None
         end = offset + 2 + width * height
-        assert end <= len(data)
-        visible |= width >= 24 and height >= 24 and contrasting_icon(data[offset + 2:end], alpha=True)
+        if end > len(data):
+            return None
+        frames.append((width, height, data[offset + 2:end]))
         offset = end
-    return offset == len(data) and visible
+    return frames if offset == len(data) else None
+
+
+def has_contrasting_icon(frames):
+    return frames is not None and any(
+        width >= 24 and height >= 24 and contrasting_icon(pixels, alpha=True)
+        for width, height, pixels in frames
+    )
+
+
+def check_net_wm_icon(data):
+    return has_contrasting_icon(net_wm_icon_frames(data))
 
 
 def ozero_icon_metrics(pixels, width, height):
@@ -118,21 +131,24 @@ def ozero_icon_metrics(pixels, width, height):
     return dark, white, left, right, lower
 
 
-def ozero_net_wm_icons(data):
-    offset = 0
+def ozero_icon_matches(frames):
+    if frames is None:
+        return []
     matches = []
-    while offset + 2 <= len(data):
-        width, height = map(int, data[offset:offset + 2])
-        if not (0 < width <= 1024 and 0 < height <= 1024):
-            return []
-        end = offset + 2 + width * height
-        if end > len(data):
-            return []
-        metrics = ozero_icon_metrics(data[offset + 2:end], width, height)
+    for width, height, pixels in frames:
+        metrics = ozero_icon_metrics(pixels, width, height)
         if metrics is not None:
             matches.append((width, *metrics))
-        offset = end
-    return matches if offset == len(data) else []
+    return matches
+
+
+def ozero_net_wm_icons(data):
+    return ozero_icon_matches(net_wm_icon_frames(data))
+
+
+def net_wm_icon_dimensions(frames):
+    """Return only validated dimensions, never icon pixels."""
+    return None if frames is None else [(width, height) for width, height, _ in frames]
 
 
 def require_ewmh_icon_capability(connection):
@@ -274,11 +290,17 @@ def verify_window_icon(window_id, expected_pid):
         classes = window.get_wm_class()
         assert classes and "ru-ozero-desktop-MainKt" in classes, classes
         icon = window.get_full_property(connection.intern_atom("_NET_WM_ICON"), Xatom.CARDINAL)
+        frames = net_wm_icon_frames(icon.value) if icon is not None and icon.format == 32 else None
         if os.environ.get("OZERO_MINT_EWMH_REQUIRED") == "1":
             require_ewmh_icon_capability(connection)
             assert icon is not None and icon.format == 32, "Missing EWMH window icon"
-            matches = ozero_net_wm_icons(icon.value)
+            dimensions = net_wm_icon_dimensions(frames)
+            matches = ozero_icon_matches(frames)
             sizes = sorted({item[0] for item in matches})
+            observed = sorted(set(dimensions or []))
+            safe_sizes = ",".join(f"{width}x{height}" for width, height in observed[:16]) or "none"
+            print("OZERO_MINT_EWMH_ICON_DIAG entries=" + str(len(dimensions or [])) +
+                  " sizes=" + safe_sizes + " artwork_sizes=" + str(len(sizes)), flush=True)
             assert len(sizes) >= 2 and sizes[-1] >= 64, "Missing Ozero artwork at multiple sizes"
             largest = max(matches, key=lambda entry: entry[0])
             area = largest[0] * largest[0]
@@ -287,7 +309,7 @@ def verify_window_icon(window_id, expected_pid):
                   " dark_pct=" + str(100 * largest[1] // area) +
                   " white_pct=" + str(100 * largest[2] // area), flush=True)
         if icon is not None:
-            assert icon.format == 32 and check_net_wm_icon(icon.value), "Window EWMH icon missing or black"
+            assert icon.format == 32 and has_contrasting_icon(frames), "Window EWMH icon missing or black"
             backend = "EWMH"
         else:
             assert check_icccm_icon(connection, window), "Window ICCCM icon missing or black"

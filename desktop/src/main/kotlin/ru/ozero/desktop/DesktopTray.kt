@@ -20,7 +20,9 @@ import java.awt.RenderingHints
 import java.awt.SystemTray
 import java.awt.TrayIcon
 import java.awt.image.BufferedImage
+import java.beans.PropertyChangeListener
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.imageio.ImageIO
 import javax.swing.ImageIcon
 import kotlinx.coroutines.Dispatchers
@@ -104,8 +106,30 @@ internal val desktopWindowIcons by lazy {
     listOf(16, 24, 32, 48, 64, 96, 128).map(::desktopLauncherIcon)
 }
 
-internal fun applyDesktopWindowIcons(frame: Frame) {
-    frame.setIconImages(desktopWindowIcons)
+/** Compose can later replace the AWT family with its single painter image. */
+internal fun applyDesktopWindowIcons(frame: Frame): AutoCloseable {
+    val active = AtomicBoolean(true)
+    val applying = AtomicBoolean(false)
+    fun restore() {
+        if (!active.get() || !applying.compareAndSet(false, true)) return
+        try {
+            if (frame.iconImages != desktopWindowIcons) frame.setIconImages(desktopWindowIcons)
+        } finally {
+            applying.set(false)
+        }
+    }
+    val listener = PropertyChangeListener { restore() }
+    frame.addPropertyChangeListener("iconImage", listener)
+    try {
+        restore()
+    } catch (failure: Throwable) {
+        active.set(false)
+        frame.removePropertyChangeListener("iconImage", listener)
+        throw failure
+    }
+    return AutoCloseable {
+        if (active.compareAndSet(true, false)) frame.removePropertyChangeListener("iconImage", listener)
+    }
 }
 
 @Composable

@@ -8,6 +8,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -376,7 +377,10 @@ internal fun runDesktopApplication(
             title = "Ozero VPN",
             state = rememberWindowState(width = 460.dp, height = 800.dp),
         ) {
-            LaunchedEffect(window) { applyDesktopWindowIcons(window) }
+            DisposableEffect(window) {
+                val binding = applyDesktopWindowIcons(window)
+                onDispose { binding.close() }
+            }
             val exit by rememberUpdatedState(shutdown::requestShutdown)
             val host = remember(window) { DesktopTrayHost(window) { exit() } }
             CompositionLocalProvider(LocalDesktopTray provides host) {
