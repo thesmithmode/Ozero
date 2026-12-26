@@ -45,6 +45,7 @@ import ru.ozero.desktop.engines.fptn.FptnRunnerSession
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.desktopPolicyRuntimeFakeRunner
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopSessionStatus
@@ -409,6 +410,45 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
                 }
                 resolveConflict(state, scenario, probeEntered, probeRelease, events)
                 assertHandoverResult(state, events, scenario)
+                assertAttemptEvidence(fixture.logStore, scenario)
+            }
+        }
+    }
+
+    private fun ComposeUiTest.assertAttemptEvidence(log: DesktopLogStore, scenario: String) {
+        val expected = when (scenario) {
+            "manual-karing-cancel" -> "cancelled"
+            "manual-karing-unreachable" -> "failed"
+            "manual-karing-verified" -> "completed"
+            else -> return
+        }
+        var attempt = ""
+        var run = ""
+        awaitState {
+            val lines = log.readRecent()
+            val released = lines.lastOrNull {
+                "engineId=WARP" in it && "subject=karing status=confirmed" in it
+            }
+            if (released != null) {
+                attempt = released.substringAfter("attempt=").substringBefore(' ')
+                run = released.substringAfter("run=").substringBefore(' ')
+            }
+            val related = lines.filter { "attempt=$attempt " in it && "run=$run " in it }
+            val identified = attempt.isNotEmpty() && run.isNotEmpty()
+            val proofComplete = related.any { "subject=https " in it } &&
+                related.any { "subject=restore " in it }
+            val terminal = related.any { "connect phase=" in it && "outcome=$expected" in it }
+            identified && proofComplete && terminal
+        }
+        val related = log.readRecent().filter { "attempt=$attempt " in it && "run=$run " in it }
+        if (expected == "completed") {
+            assertTrue(related.any { "subject=https status=confirmed" in it })
+            assertTrue(related.any { "subject=restore status=finish_skipped" in it })
+        } else {
+            assertTrue(related.none { "subject=https status=confirmed" in it })
+            assertTrue(related.any { "subject=restore status=confirmed" in it })
+            if (expected == "cancelled") {
+                assertTrue(related.any { "outcome=cancel_requested" in it })
             }
         }
     }

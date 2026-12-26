@@ -157,6 +157,26 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(set(), evidence.evaluate(success(run=first) + [mismatched], first))
         self.assertEqual({'WARP'}, evidence.evaluate([block] + success(run=first), first))
 
+    def test_later_failure_of_another_engine_cannot_borrow_a_previous_engine_proof(self):
+        warp = success('WARP', attempt=1)
+        fptn = [phase(attempt=2, component='FPTN'),
+                proof('FPTN', 'fptn', attempt=2),
+                proof('FPTN', 'fptn', 'https', 'probe_failed', attempt=2, step=2),
+                proof('FPTN', 'fptn', 'restore', 'confirmed', attempt=2, step=3),
+                phase('failed', attempt=2, component='FPTN')]
+        self.assertEqual({'WARP'}, evidence.evaluate(warp + fptn))
+        self.assertIsNone(evidence.summarize(warp + fptn)['FPTN'][0])
+        wrong_owner = fptn.copy()
+        wrong_owner[2] = proof('FPTN', 'warp', 'https', 'confirmed', attempt=2, step=2)
+        self.assertEqual({'WARP'}, evidence.evaluate(warp + wrong_owner))
+
+    def test_missing_current_log_never_uses_an_old_rotated_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'desktop.log'
+            path.with_name('desktop.log.1').write_text('\n'.join(success()) + '\n', encoding='utf-8')
+            with self.assertRaises(evidence.EvidenceError):
+                evidence.read_logs(path)
+
     def test_phase_component_verification_and_safe_failure_code(self):
         lines = success()
         lines[-1] = lines[-1].replace('phase=VERIFYING', 'phase=STARTING')
