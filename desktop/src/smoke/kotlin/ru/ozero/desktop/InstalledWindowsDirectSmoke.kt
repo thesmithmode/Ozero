@@ -31,6 +31,7 @@ internal object InstalledWindowsDirectSmoke {
             configJson = "{}",
             upstreamHosts = listOf("8.8.8.8"),
         )
+        reportStage("package:direct-extracting")
         val runner = SingboxPolicyTunRunner.extractWindowsDirectSmoke()
         val policy = RoutingConfig(
             groups = listOf(
@@ -42,14 +43,20 @@ internal object InstalledWindowsDirectSmoke {
             privateDirect = false,
         )
         val result = runCatching {
+            reportStage("package:direct-configuring")
             val config = SingboxPolicyTunConfig.build(
                 policy, target, ipv6Enabled = false, directDnsAddress = "1.1.1.1", allowWindowsDirect = true,
             )
-            check(runner.start(config, listOf(target), ipv6Enabled = false) == SingboxPolicyTunRunner.State.Active) {
-                "Windows Direct policy did not become active"
+            reportStage("package:direct-starting")
+            val state = runner.start(config, listOf(target), ipv6Enabled = false)
+            if (state != SingboxPolicyTunRunner.State.Active) {
+                val failure = state as? SingboxPolicyTunRunner.State.Failed
+                reportStage("package:direct-failed-" + failureCategory(failure))
+                throw IllegalStateException("Windows Direct policy did not become active", failure?.failure)
             }
             reportStage("package:direct-policy-active")
             verifyDns()
+            reportStage("package:direct-dns-verified")
             val connection = URI("https://github.com/").toURL().openConnection(Proxy.NO_PROXY) as HttpsURLConnection
             try {
                 connection.connectTimeout = 15_000
@@ -84,6 +91,25 @@ internal object InstalledWindowsDirectSmoke {
         }
         stopped.getOrThrow()
         reportStage("package:direct-routes-restored")
+    }
+
+    // Keep the CI log restricted to fixed categories. Raw exception text may contain a path or endpoint.
+    internal fun failureCategory(state: SingboxPolicyTunRunner.State.Failed?): String {
+        val failure = state?.failure
+        return when (failure?.message ?: state?.message) {
+            "Classifier service request failed" -> "classifier-rpc"
+            "Classifier service preparation failed" -> "classifier-prepare"
+            "Classifier service preparation timed out" -> "classifier-timeout"
+            "Windows broker is already in use" -> "broker-busy"
+            "The Windows policy SOCKS listener did not match the sing-box process." -> "listener"
+            "sing-box or an engine target exited before protected routes were installed." -> "early-exit"
+            else -> when (failure) {
+                is IllegalArgumentException -> "configuration"
+                is ru.ozero.desktop.vpn.routing.RouteConfigurationException -> "routes"
+                is java.io.IOException -> "io"
+                else -> "startup"
+            }
+        }
     }
 
     private fun verifyDns() {
