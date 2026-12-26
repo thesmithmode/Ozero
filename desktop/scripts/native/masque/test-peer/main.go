@@ -44,6 +44,8 @@ var (
 	destinationPort uint16 = 18080
 	httpsChannel net.Conn
 	httpsOnce sync.Once
+	policyFixture bool
+	listenHost = "127.0.0.1"
 )
 
 // Events contain only fixed labels and the public loopback port.
@@ -70,7 +72,7 @@ func writeConfig(dir, name string, client, pin *ecdsa.PrivateKey) {
 	config := map[string]string{
 		"private_key": base64.StdEncoding.EncodeToString(der),
 		"endpoint_pub_key": publicPEM(pin),
-		"endpoint_v4": "127.0.0.1", "endpoint_h2_v4": "127.0.0.1",
+		"endpoint_v4": listenHost, "endpoint_h2_v4": listenHost,
 		"ipv4": clientIP.String(), "ipv6": "fd00::2", "id": "local-fixture",
 	}
 	data := must(json.Marshal(config))
@@ -121,6 +123,13 @@ func forwardHTTPS(conn net.Conn) {
 	defer httpsChannel.Close()
 	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
 	_ = httpsChannel.SetDeadline(time.Now().Add(30 * time.Second))
+	if policyFixture {
+		var address [4]byte
+		if _, err := io.ReadFull(httpsChannel, address[:]); err != nil {
+			event("ERROR https-address")
+			return
+		}
+	}
 	if _, err := httpsChannel.Write([]byte("H")); err != nil {
 		event("ERROR https-relay")
 		return
@@ -237,6 +246,24 @@ func main() {
 		httpsChannel = channel
 		destinationPort = 443
 	}
+	if os.Getenv("OZERO_MASQUE_POLICY_FIXTURE") == "1" {
+		interfaces := must(net.Interfaces())
+		peer := must(net.InterfaceByName("lab1"))
+		addresses := must(peer.Addrs())
+		found := false
+		for _, address := range addresses {
+			if address.String() == "192.0.2.2/30" {
+				found = true
+			}
+		}
+		if httpsChannel == nil || len(interfaces) != 2 || !found {
+			panic("policy fixture requires an isolated peer namespace")
+		}
+		policyFixture = true
+		listenHost = "192.0.2.2"
+		clientIP = netip.MustParseAddr("10.254.254.2")
+		serverIP = netip.MustParseAddr("203.0.113.14")
+	}
 	client := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
 	server := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
 	wrong := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
@@ -278,7 +305,7 @@ func main() {
 	port := 0
 	start := func() {
 		if useH2 {
-			tcp := must(net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port)))
+			tcp := must(net.Listen("tcp4", net.JoinHostPort(listenHost, strconv.Itoa(port))))
 			port = tcp.Addr().(*net.TCPAddr).Port
 			serverHTTP2 = &http.Server{
 				TLSConfig: tlsConfig.Clone(), Handler: http.HandlerFunc(handleH2Tunnel),
@@ -297,7 +324,7 @@ func main() {
 			event("READY %d", port)
 			return
 		}
-		udp = must(net.ListenPacket("udp4", fmt.Sprintf("127.0.0.1:%d", port)))
+		udp = must(net.ListenPacket("udp4", net.JoinHostPort(listenHost, strconv.Itoa(port))))
 		port = udp.LocalAddr().(*net.UDPAddr).Port
 		serverHTTP = &http3.Server{
 			TLSConfig: tlsConfig, EnableDatagrams: true,

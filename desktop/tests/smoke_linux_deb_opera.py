@@ -113,13 +113,13 @@ class FixtureServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, handler, tls=None, port=0):
+    def __init__(self, handler, tls=None, port=0, host="127.0.0.1"):
         self.tls = tls
         self.events = []
         self.errors = []
         self.accepts = 0
         self.lock = threading.Lock()
-        super().__init__(("127.0.0.1", port), handler)
+        super().__init__((host, port), handler)
 
     def get_request(self):
         connection, address = super().get_request()
@@ -225,8 +225,8 @@ class OriginHandler(socketserver.StreamRequestHandler):
 
 
 @contextmanager
-def serving(handler, tls=None, port=0):
-    with FixtureServer(handler, tls, port) as server:
+def serving(handler, tls=None, port=0, host="127.0.0.1"):
+    with FixtureServer(handler, tls, port, host) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:

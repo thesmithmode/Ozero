@@ -134,6 +134,14 @@ internal object InstalledLinuxPolicyTunSmoke {
     }
 
     fun exercise(dependencies: RunDependencies) {
+        if (System.getenv("OZERO_INSTALLED_POLICY_NATIVE_HTTPS") == "1") {
+            when (System.getenv("OZERO_INSTALLED_POLICY_NATIVE_ENGINE")) {
+                "opera" -> InstalledLinuxNativeProxyPolicySmoke.exerciseOpera(dependencies)
+                "masque" -> InstalledLinuxNativeProxyPolicySmoke.exerciseMasque(dependencies)
+                else -> error("Unsupported installed native proxy fixture")
+            }
+            return
+        }
         if (System.getenv("OZERO_INSTALLED_POLICY_BYEDPI") == "1") {
             InstalledLinuxByeDpiPolicySmoke.exercise(dependencies)
             return
