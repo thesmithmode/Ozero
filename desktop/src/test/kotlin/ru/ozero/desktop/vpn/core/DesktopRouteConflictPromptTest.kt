@@ -5,9 +5,34 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import ru.ozero.desktop.DesktopVpnRouteOwner
 
 class DesktopRouteConflictPromptTest {
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `all eight engines admit only an identified Karing route`() {
+        val route = DesktopVpnRouteOwner("tun0", "tun0", 7)
+        val engines = listOf("WARP", "FPTN", "URNETWORK", "SINGBOX", "BYEDPI", "OPERA", "MASQUE", "GFVPN")
+        for (engine in engines) {
+            val prompt = DesktopRouteConflictPrompt(
+                engine, "tun0", "karing", DesktopVpnHandoverManager.KARING, route, 1,
+            )
+            assertTrue(prompt.canAutomaticallyHandover, engine)
+            assertTrue(desktopRouteConflictInstructions(prompt).contains("после вашего согласия"))
+            assertFalse(prompt.copy(ownerName = "other").canAutomaticallyHandover, engine)
+            assertFalse(prompt.copy(observedRoute = null).canAutomaticallyHandover, engine)
+            assertFalse(prompt.copy(observedRoute = route.copy(interfaceIndex = 0)).canAutomaticallyHandover, engine)
+            val replaced = prompt.copy(observedRoute = route.copy(interfaceName = "other"))
+            assertFalse(replaced.canAutomaticallyHandover, engine)
+        }
+        val unknown = DesktopRouteConflictPrompt(
+            "OTHER", "tun0", "karing", DesktopVpnHandoverManager.KARING, route, 1,
+        )
+        assertFalse(unknown.canAutomaticallyHandover)
+    }
+
     @Test
     fun `native engines without Linux identity propagation retain manual retry`() {
         val platform = System.getProperty("os.name")

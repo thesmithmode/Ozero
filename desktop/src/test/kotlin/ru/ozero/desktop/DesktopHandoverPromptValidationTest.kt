@@ -36,7 +36,8 @@ internal class DesktopHandoverPromptValidationTest : MainDesktopActionFixture() 
             ).join()
             assertTrue(direct is DesktopEngineStartOutcome.Failed && direct.cleanupComplete)
             assertFalse(policyRuntime.snapshot().operationPending)
-            assertTrue(canAutomaticallyHandover(prompt.copy(handoverManager = DesktopVpnHandoverManager.KARING)))
+            val karingPrompt = prompt.copy(ownerName = "karing", handoverManager = DesktopVpnHandoverManager.KARING)
+            assertTrue(canAutomaticallyHandover(karingPrompt))
         }
     }
 
@@ -54,6 +55,10 @@ internal class DesktopHandoverPromptValidationTest : MainDesktopActionFixture() 
         for (invalid in listOf(
             prompt.copy(interfaceName = "tun1"),
             prompt.copy(observedRoute = route.copy(interfaceIndex = null)),
+            prompt.copy(observedRoute = route.copy(interfaceIndex = 0)),
+            prompt.copy(observedRoute = route.copy(interfaceIndex = -1)),
+            prompt.copy(ownerName = "other"),
+            prompt.copy(engineId = "OTHER"),
             prompt.copy(observedRoute = null),
         )) {
             val result = desktop.retryDesktopHandover(invalid).join()

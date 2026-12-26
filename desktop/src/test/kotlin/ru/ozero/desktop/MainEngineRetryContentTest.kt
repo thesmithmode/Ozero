@@ -26,6 +26,45 @@ import ru.ozero.shared.routingui.RoutingGroupAction
 internal class MainEngineRetryContentTest : MainAppContentFixture() {
     @Test
     @EnabledOnOs(OS.LINUX)
+    fun `all engine Karing prompts show explicit consent and retry revalidates the route`() {
+        saveLocalFptnToken()
+        val snapshots = AtomicInteger()
+        val prompt = DesktopRouteConflictPrompt(
+            "WARP", "tun0", "karing", DesktopVpnHandoverManager.KARING, testHandoverRoute, 1,
+        )
+        content(configure = {
+            handoverPrompt = prompt
+            takeoverRouteSnapshot = {
+                snapshots.incrementAndGet()
+                emptySet()
+            }
+            karingHandover = KaringHandover(
+                linuxPreflight = { error("The changed route must be rejected first") },
+                snapshot = { error("The changed route must be rejected first") },
+                send = { error("The changed route must not be disconnected") },
+                windows = { false },
+            )
+        }) { state ->
+            val engines = listOf("WARP", "FPTN", "URNETWORK", "SINGBOX", "BYEDPI", "OPERA", "MASQUE", "GFVPN")
+            for (engine in engines) {
+                runOnIdle { state.handoverPrompt = prompt.copy(engineId = engine) }
+                settle()
+                onNodeWithText("Отключить и продолжить").assertIsEnabled()
+                onNodeWithText("Повторить").assertDoesNotExist()
+            }
+            runOnIdle { state.handoverPrompt = prompt.copy(engineId = "FPTN") }
+            settle()
+            click("Отключить и продолжить")
+            awaitState { state.handoverRetryError != null }
+            val expected = "VPN изменился или его маршрут не удалось определить. Повторите подключение."
+            assertEquals(expected, state.handoverRetryError)
+            assertTrue(snapshots.get() > 0)
+            assertNull(state.policyRuntime.currentPolicySession)
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
     fun `queued manual retry never becomes automatic consent when policy becomes safe`() {
         val preflights = AtomicInteger()
         val prompt = DesktopRouteConflictPrompt(

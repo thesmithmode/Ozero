@@ -26,11 +26,25 @@ internal data class DesktopRouteConflictPrompt(
     /** Null for a manual start. Auto resumes at the conflicting engine, even when it is the last one. */
     val remainingAutoPriority: List<String>? = null,
 ) {
-    val canAutomaticallyHandover: Boolean get() =
-        handoverManager != DesktopVpnHandoverManager.MANUAL &&
-            desktopIdentityBoundHandoverSupported(engineId) &&
-            observedRoute?.let { it.interfaceName == interfaceName && it.interfaceIndex != null } == true &&
-            (observedRouteCount <= 1 || handoverManager == DesktopVpnHandoverManager.KARING)
+    val canAutomaticallyHandover: Boolean
+        get() {
+            if (handoverManager == DesktopVpnHandoverManager.MANUAL) return false
+            val supported = if (handoverManager == DesktopVpnHandoverManager.KARING) {
+                isKaringOwner(ownerName) && desktopKaringHandoverSupported(engineId)
+            } else {
+                desktopIdentityBoundHandoverSupported(engineId)
+            }
+            val route = observedRoute ?: return false
+            val sameRoute = route.interfaceName == interfaceName && (route.interfaceIndex ?: 0) > 0
+            val routeCountAllowed = observedRouteCount <= 1 || handoverManager == DesktopVpnHandoverManager.KARING
+            return supported && sameRoute && routeCountAllowed
+        }
+}
+
+private fun desktopKaringHandoverSupported(engineId: String): Boolean {
+    val os = System.getProperty("os.name").orEmpty()
+    return (os.startsWith("Linux", ignoreCase = true) || os.startsWith("Windows", ignoreCase = true)) &&
+        engineId.uppercase() in setOf("WARP", "FPTN", "URNETWORK", "SINGBOX", "BYEDPI", "OPERA", "MASQUE", "GFVPN")
 }
 
 internal fun desktopIdentityBoundHandoverSupported(engineId: String): Boolean = when {

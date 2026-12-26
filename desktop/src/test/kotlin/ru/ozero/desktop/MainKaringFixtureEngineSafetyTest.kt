@@ -23,6 +23,8 @@ import ru.ozero.desktop.settings.DesktopGfVpnController
 import ru.ozero.desktop.settings.DesktopGfVpnSettingsStore
 import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.DesktopRouteConflictPrompt
+import ru.ozero.desktop.vpn.core.DesktopVpnHandoverManager
 import ru.ozero.desktop.vpn.core.KARING_DISCONNECT_TIMEOUT_MESSAGE
 import ru.ozero.desktop.vpn.core.KaringHandover
 import ru.ozero.desktop.vpn.core.cancelKaringHandover
@@ -143,6 +145,25 @@ internal class MainKaringFixtureEngineSafetyTest : MainDesktopActionFixture() {
         assertEquals(1, starts)
         finishKaringHandover(success = true, handover = routes.handover)
         assertEquals(emptySet<DesktopVpnRouteOwner>(), routes.snapshot())
+    }
+
+    @ParameterizedTest(name = "{0}: explicit Karing retry reaches route revalidation")
+    @ValueSource(
+        strings = ["WARP", "FPTN", "URNETWORK", "SINGBOX", "BYEDPI", "OPERA", "MASQUE-H2", "MASQUE-H3", "GFVPN"],
+    )
+    fun `confirmed prompt retry respects retained Karing route`(engine: String) {
+        val (state, routes) = configure(engine, AfterDisconnect.RETAINED)
+        val engineId = engine.substringBefore('-')
+        val prompt = DesktopRouteConflictPrompt(
+            engineId, karing.interfaceName, "karing", DesktopVpnHandoverManager.KARING, karing, 1,
+        )
+        assertTrue(state.canAutomaticallyHandover(prompt), engine)
+        val result = state.retryDesktopHandover(prompt).get(5, TimeUnit.SECONDS)
+        assertTrue(result is DesktopEngineStartOutcome.Failed, "$engine: $result")
+        assertEquals(KARING_DISCONNECT_TIMEOUT_MESSAGE, (result as DesktopEngineStartOutcome.Failed).message)
+        assertEquals(listOf(false), routes.commands.toList())
+        assertEquals(setOf(karing), routes.snapshot())
+        assertNull(state.policyRuntime.currentPolicySession)
     }
 
     @ParameterizedTest(name = "{0}: fixture owner remains or changes, no engine start")
