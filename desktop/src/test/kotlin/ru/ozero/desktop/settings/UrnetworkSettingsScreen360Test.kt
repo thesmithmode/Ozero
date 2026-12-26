@@ -1,7 +1,9 @@
 package ru.ozero.desktop.settings
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -12,11 +14,11 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
@@ -46,7 +48,12 @@ class UrnetworkSettingsScreen360Test {
         )
         setContent {
             OzeroDesktopTheme {
-                Box(Modifier.size(360.dp, 720.dp).testTag("ur_screen_360")) {
+                // Repaint the gaps between cards when the connected list removes the offline row.
+                Box(
+                    Modifier.size(360.dp, 720.dp)
+                        .background(MaterialTheme.colorScheme.background)
+                        .testTag("ur_screen_360"),
+                ) {
                     UrnetworkDesktopSettingsScreen(
                         termsAccepted = true,
                         runtimeSupported = true,
@@ -84,19 +91,32 @@ class UrnetworkSettingsScreen360Test {
         val bounds = viewport.getUnclippedBoundsInRoot()
         assertEquals(360.dp, bounds.right - bounds.left)
         assertEquals(720.dp, bounds.bottom - bounds.top)
-        onNodeWithText(DesktopStrings.get("urnetwork_balance_empty", "ru")).assertIsDisplayed()
-        onNodeWithText(DesktopStrings.get("urnetwork_location_connect_first", "ru")).assertIsDisplayed()
-        saveComparisonScreenshot(viewport, "urnetwork-offline-360.png")
         val scroll = onNodeWithTag("urnetwork_desktop_settings")
+        val title = onNodeWithText(DesktopStrings.get("urnetwork_balance_title", "ru"))
+        fun showFirstCard() {
+            scroll.performScrollToIndex(0)
+            waitForIdle()
+            mainClock.advanceTimeByFrame()
+            waitForIdle()
+            title.assertIsDisplayed()
+        }
+        showFirstCard()
+        val titleTop = title.getUnclippedBoundsInRoot().top
+        onNodeWithText(DesktopStrings.get("urnetwork_balance_empty", "ru")).assertIsDisplayed()
+        val connectFirst = onNodeWithText(DesktopStrings.get("urnetwork_location_connect_first", "ru"))
+        connectFirst.assertIsDisplayed()
+        saveComparisonScreenshot(viewport, "urnetwork-offline-360.png")
         scroll.performScrollToNode(hasTestTag("urnetwork-mode-quality"))
         onNodeWithTag("urnetwork-mode-quality")
             .performScrollTo().assertIsDisplayed().performClick().assertIsSelected()
         runOnIdle { assertEquals(UrnetworkDesktopWindow.QUALITY, performance.window) }
         scroll.performScrollToNode(hasTestTag("urnetwork_check_ip"))
         onNodeWithTag("urnetwork_check_ip").performScrollTo().assertIsDisplayed()
-        scroll.performScrollToNode(hasText(DesktopStrings.get("urnetwork_balance_title", "ru")))
         runOnIdle { connected = true }
-        waitForIdle()
+        showFirstCard()
+        assertEquals(titleTop, title.getUnclippedBoundsInRoot().top)
+        onNodeWithText("Загрузка баланса…").assertIsDisplayed()
+        connectFirst.assertDoesNotExist()
         saveComparisonScreenshot(viewport, "urnetwork-ready-360.png")
         scroll.performScrollToNode(hasTestTag("urnetwork-location-search"))
         onNodeWithTag("urnetwork-location-search").assertIsDisplayed().performTextInput("Germany")
