@@ -113,6 +113,17 @@ class DesktopGfVpnSettingsScreenTest {
     }
 
     @Test
+    fun splitTunnelControlFollowsConnectionState() = runComposeUiTest {
+        var state by mutableStateOf(DesktopVpnController.State.STOPPED)
+        var opened = 0
+        setContent { Screen(GfVpnV2Settings(), emptyList(), state = state, onOpenSplitTunnel = { opened++ }) }
+        gfVpnText("Раздельное туннелирование").assertIsEnabled().performClick()
+        assertEquals(1, opened)
+        runOnIdle { state = DesktopVpnController.State.STARTING }
+        gfVpnText("Раздельное туннелирование").assertIsNotEnabled()
+    }
+
+    @Test
     fun emptyCatalogExplainsSetupAndDisablesConnectAndRefresh() = runComposeUiTest {
         var catalogueRequests = 0
         setContent {
@@ -629,6 +640,7 @@ class DesktopGfVpnSettingsScreenTest {
         cyberportalPacks: List<GfVpnCyberportalPack> = emptyList(),
         cyberportalLoading: Boolean = false,
         onLoadCyberportalPacks: (() -> Unit)? = null,
+        onOpenSplitTunnel: () -> Unit = {},
     ) {
         OzeroDesktopTheme {
             Box(Modifier.size(700.dp, 1100.dp)) {
@@ -654,6 +666,7 @@ class DesktopGfVpnSettingsScreenTest {
                         onAutoEnabled = onAutoEnabled,
                         onConnect = onConnect,
                         onDisconnect = onDisconnect,
+                        onOpenSplitTunnel = onOpenSplitTunnel,
                         onLoadCyberportalPacks = onLoadCyberportalPacks,
                     ),
                 )

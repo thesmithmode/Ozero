@@ -648,6 +648,7 @@ internal fun DesktopAppState.AppSettingsGfVpn(modifier: Modifier) {
                 null
             },
             onConnect = connectGfVpn,
+            onOpenSplitTunnel = { navigationState.openSettingsTab(DesktopTab.SplitTunnel) },
             onDisconnect = {
                 val owner = gfVpnStartOwner
                 if (owner != null) {

@@ -14,7 +14,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -99,19 +98,22 @@ fun GfVpnSettingsScreen(
                 )
                 Text(stringResource(R.string.gfvpn_trust_warning), style = MaterialTheme.typography.bodySmall)
             } else {
-                Text(stringResource(R.string.gfvpn_summary), style = MaterialTheme.typography.bodyMedium)
-                Text(stringResource(if (available) R.string.gfvpn_installed else R.string.gfvpn_missing))
-                if (!editable) Text(stringResource(R.string.gfvpn_disconnect_to_edit))
-                OutlinedButton(onClick = onOpenSplitTunnel, enabled = editable) {
-                    Text(stringResource(R.string.settings_split_tunnel_title))
+                GfVpnSettingsOverview(
+                    labels = GfVpnOverviewLabels(
+                        summary = stringResource(R.string.gfvpn_summary),
+                        availability = stringResource(if (available) R.string.gfvpn_installed else R.string.gfvpn_missing),
+                        editingWarning = stringResource(R.string.gfvpn_disconnect_to_edit).takeUnless { editable },
+                        splitTunnel = stringResource(R.string.settings_split_tunnel_title),
+                    ),
+                    splitTunnelEnabled = editable,
+                    onOpenSplitTunnel = onOpenSplitTunnel,
+                ) {
+                    GfVpnServerModes(
+                        options = model.gfVpnOptions,
+                        enabled = editable,
+                        update = viewModel::updateOptions,
+                    )
                 }
-
-                HorizontalDivider()
-                GfVpnServerModes(
-                    options = model.gfVpnOptions,
-                    enabled = editable,
-                    update = viewModel::updateOptions,
-                )
                 HorizontalDivider()
                 GfVpnSectionTitle(stringResource(R.string.gfvpn_country))
                 GfVpnServerSelectionList(
