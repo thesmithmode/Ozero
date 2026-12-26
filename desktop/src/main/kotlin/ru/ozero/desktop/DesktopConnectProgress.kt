@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopLogStore
@@ -28,6 +29,7 @@ internal class DesktopConnectProgress(
 ) {
     private val attempt = attemptSequence.incrementAndGet()
     private val started = System.nanoTime()
+    private val cancellationRecorded = AtomicBoolean(false)
     val engine = desktopEngineLogLabel(engineId)
     val evidence = DesktopConnectionEvidence(engineId, attempt, processRunId) { message ->
         try {
@@ -43,6 +45,7 @@ internal class DesktopConnectProgress(
         private set
 
     fun requestCancellation() {
+        if (!cancellationRecorded.compareAndSet(false, true)) return
         cancelling = true
         report("cancel_requested")
     }

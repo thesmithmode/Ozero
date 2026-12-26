@@ -65,6 +65,19 @@ internal class DesktopConnectProgressTest {
     }
 
     @Test
+    fun `repeated cancellation is recorded once for the same attempt`() {
+        val progress = attempt()
+        val pending = progress.trace { CompletableFuture<DesktopEngineStartOutcome>() }
+        progress.requestCancellation()
+        progress.requestCancellation()
+        pending.complete(DesktopEngineStartOutcome.Cancelled)
+        val messages = logs.readRecent()
+        assertEquals(1, messages.count { "outcome=cancel_requested" in it })
+        assertEquals(1, messages.count { "outcome=cancelled" in it })
+        assertTrue(progress.cancelling)
+    }
+
+    @Test
     fun `an old cancellation cannot replace the phase of the next attempt`() {
         val old = attempt()
         val pending = old.trace { CompletableFuture<DesktopEngineStartOutcome>() }
