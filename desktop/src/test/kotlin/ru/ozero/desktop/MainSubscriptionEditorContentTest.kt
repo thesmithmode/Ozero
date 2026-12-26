@@ -7,6 +7,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -46,6 +47,27 @@ internal class MainSubscriptionEditorContentTest : MainAppContentFixture() {
             remove.assertDoesNotExist()
             assertEquals(emptyList<String>(), state.preferencesStore.load().singboxChainProfileIds)
             assertEquals(group.profiles.first().profileJson, state.resolveConfiguredSingbox().getOrThrow().sourceJson)
+        }
+    }
+
+    @Test
+    fun `visible chain controls reorder and remove the selected hops`() {
+        val groups = (0..2).map { cachedSource("Group $it", it) }
+        val profiles = groups.flatMap { it.profiles }
+        val chain = profiles.drop(1).take(2).map { it.id }
+        content(SettingsDestination.Singbox, configure = {
+            subscriptionGroups = groups
+            selectSubscriptionProfile(profiles.first())
+            userPreferences = userPreferences.copy(singboxChainProfileIds = chain)
+            preferencesStore.save(userPreferences)
+        }) { state ->
+            scrollLazy("chain")
+            val firstDown = onNodeWithTag("desktop-singbox-chain-${chain.first()}-down")
+            firstDown.assertIsEnabled()
+            click(firstDown)
+            assertEquals(chain.reversed(), state.preferencesStore.load().singboxChainProfileIds)
+            click(onNodeWithTag("desktop-singbox-chain-${chain.first()}-remove"))
+            assertEquals(listOf(chain.last()), state.preferencesStore.load().singboxChainProfileIds)
         }
     }
 

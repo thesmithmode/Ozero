@@ -297,6 +297,7 @@ private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier) {
             selectedSubscriptionProfileId = selectedSubscriptionProfileId,
             chainProfileIds = userPreferences.singboxChainProfileIds,
             onChainProfileToggle = { id, enabled -> changeSingboxChainMember(id, enabled) },
+            onMoveChainProfile = ::moveSingboxChainMember,
             onRemoveMissingChainProfile = { id -> changeSingboxChainMember(id, add = false, missingOnly = true) },
             sortSubscriptionProfilesByName = userPreferences.singboxSortByName,
             onSubscriptionProfileSortChanged = setSubscriptionProfileSortByName,

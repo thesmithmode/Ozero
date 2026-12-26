@@ -19,6 +19,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -28,10 +31,13 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import ru.ozero.app.ui.saveComparisonScreenshot
+import ru.ozero.app.ui.settings.engines.SingboxChainComparisonFixture
 import ru.ozero.app.ui.settings.engines.SingboxConfirmDialog
 import ru.ozero.app.ui.settings.engines.SingboxSelectionComparisonFixture
 import ru.ozero.app.ui.settings.engines.SingboxSubscriptionFieldsComparisonFixture
 import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.singboxroom.entity.ProxyProfile
+import ru.ozero.singboxroom.entity.SubscriptionGroup
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w360dp-h800dp-mdpi")
@@ -96,6 +102,50 @@ class SingboxSelectionComparisonScreenshotTest {
             assertEquals("Example", name.value)
             assertEquals("https://example.org/sub", url.value)
         }
+    }
+
+    @Test
+    fun sharedChainAt360Dp() {
+        val order = mutableStateOf(listOf("Berlin", "Tokyo"))
+        compose.setContent {
+            view = LocalView.current
+            SingboxChainComparisonFixture(order)
+        }
+        val viewport = compose.onNodeWithTag("singbox_chain_viewport").assertIsDisplayed()
+        val bounds = viewport.fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-chain-360.png") }
+        compose.onNodeWithTag("chain-Berlin-down").performClick()
+        assertEquals(listOf("Tokyo", "Berlin"), order.value)
+    }
+
+    @Test
+    fun actualAndroidScreenWithChainAt360Dp() {
+        val group = SubscriptionGroup(
+            id = 8, name = "Fixture subscription", subscriptionUrl = "https://example.org/sub",
+        )
+        val profiles = listOf("Primary", "Berlin", "Tokyo").mapIndexed { index, name ->
+            ProxyProfile((index + 1).toLong(), group.id, name, byteArrayOf(), 0)
+        }
+        val state = SingboxSettingsUiState(
+            groups = listOf(group),
+            allProfiles = profiles,
+            groupProfiles = mapOf(group.id to profiles),
+            selectedProfileId = 1,
+            chainProfileIds = listOf(2, 3),
+        )
+        val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
+        every { model.state } returns MutableStateFlow(state)
+        compose.setContent {
+            view = LocalView.current
+            OzeroTheme {
+                Box(Modifier.size(360.dp, 720.dp).testTag("singbox_android_screen")) {
+                    SingboxEngineSettingsScreen(onBack = {}, viewModel = model)
+                }
+            }
+        }
+        val viewport = compose.onNodeWithTag("singbox_android_screen").assertIsDisplayed()
+        val bounds = viewport.fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-android-screen-360.png") }
     }
 
     @Test

@@ -42,6 +42,36 @@ internal class MainSubscriptionActionsTest : MainDesktopActionFixture() {
     }
 
     @Test
+    fun `chain reorder persists and rejects stale busy and failed changes`() {
+        val third = cachedSource("Third", 2)
+        with(desktop) {
+            subscriptionGroups = groups + third
+            selectSubscriptionProfile(first.profiles.first())
+            val secondId = second.profiles.first().id
+            val thirdId = third.profiles.first().id
+            val original = listOf(secondId, thirdId)
+            userPreferences = userPreferences.copy(singboxChainProfileIds = original)
+            preferencesStore.save(userPreferences)
+            moveSingboxChainMember(secondId, 1)
+            assertEquals(original.reversed(), preferencesStore.load().singboxChainProfileIds)
+            refreshingSubscriptionId = first.id
+            moveSingboxChainMember(secondId, -1)
+            assertEquals(original.reversed(), userPreferences.singboxChainProfileIds)
+            refreshingSubscriptionId = null
+            subscriptionGroups = groups
+            moveSingboxChainMember(secondId, -1)
+            assertEquals(original.reversed(), userPreferences.singboxChainProfileIds)
+            subscriptionGroups = groups + third
+            blockWrites(DesktopPaths.current.preferences()) {
+                moveSingboxChainMember(secondId, -1)
+                assertEquals(original.reversed(), userPreferences.singboxChainProfileIds)
+            }
+            moveSingboxChainMember(secondId, -1)
+            assertEquals(original, preferencesStore.load().singboxChainProfileIds)
+        }
+    }
+
+    @Test
     fun `moves respect boundaries and leave order unchanged after a failed write`() {
         with(desktop) {
             subscriptionGroups = groups

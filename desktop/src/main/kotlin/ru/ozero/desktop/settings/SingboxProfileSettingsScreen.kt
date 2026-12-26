@@ -51,6 +51,8 @@ import androidx.compose.ui.unit.dp
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import ru.ozero.app.ui.settings.engines.SingboxAutoSelectionRow
 import ru.ozero.app.ui.settings.engines.SingboxChainHeading
+import ru.ozero.app.ui.settings.engines.SingboxChainStepPresentation
+import ru.ozero.app.ui.settings.engines.SingboxChainStepRow
 import ru.ozero.app.ui.settings.engines.SingboxProfileSelectionRow
 import ru.ozero.app.ui.settings.engines.SingboxConfirmDialog
 import ru.ozero.app.ui.settings.engines.SingboxSubscriptionFieldLabels
@@ -103,6 +105,7 @@ internal data class SingboxSubscriptionSelection(
     val selectedSubscriptionProfileId: String? = null,
     val chainProfileIds: List<String> = emptyList(),
     val onChainProfileToggle: (String, Boolean) -> Unit = { _, _ -> },
+    val onMoveChainProfile: (String, Int) -> Unit = { _, _ -> },
     val onRemoveMissingChainProfile: (String) -> Unit = {},
     val sortSubscriptionProfilesByName: Boolean = false,
     val onSubscriptionProfileSortChanged: (Boolean) -> Unit = {},
@@ -871,7 +874,28 @@ private fun ChainRecoveryControls(
 ) {
     val ids = selection.chainProfileIds
     if (ids.isEmpty()) return
-    val present = remember(subscriptions) { subscriptions.flatMap { group -> group.profiles.map { it.id } }.toSet() }
+    val profiles = remember(subscriptions) { subscriptions.flatMap { it.profiles }.associateBy { it.id } }
+    val present = profiles.keys
+    val selectedIsHop = selection.selectedSubscriptionProfileId?.let { it in ids } == true
+    val canReorder = enabled && !selectedIsHop && ids.all { it in present }
+    ids.forEachIndexed { index, id ->
+        profiles[id]?.let { profile ->
+            SingboxChainStepRow(
+                presentation = SingboxChainStepPresentation(
+                    name = profile.name,
+                    stepLabel = desktopString("singbox_chain_step", index + 1),
+                    removeLabel = desktopString("singbox_chain_remove"),
+                    first = index == 0 || !canReorder,
+                    last = index == ids.lastIndex || !canReorder,
+                    enabled = enabled,
+                ),
+                onRemove = { selection.onChainProfileToggle(id, false) },
+                onMoveUp = { selection.onMoveChainProfile(id, -1) },
+                onMoveDown = { selection.onMoveChainProfile(id, 1) },
+                testTagPrefix = "desktop-singbox-chain-$id-",
+            )
+        }
+    }
     if (ids.size >= MAX_SINGBOX_CHAIN_PROFILES) {
         Text("Достигнут лимит: $MAX_SINGBOX_CHAIN_PROFILES узлов.", style = MaterialTheme.typography.bodySmall)
     }

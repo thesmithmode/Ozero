@@ -27,8 +27,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -70,6 +68,8 @@ import kotlinx.coroutines.runInterruptible
 import ru.ozero.app.R
 import ru.ozero.app.ui.settings.engines.SingboxAutoSelectionRow
 import ru.ozero.app.ui.settings.engines.SingboxChainHeading
+import ru.ozero.app.ui.settings.engines.SingboxChainStepPresentation
+import ru.ozero.app.ui.settings.engines.SingboxChainStepRow
 import ru.ozero.app.ui.settings.engines.SingboxProfileSelectionRow
 import ru.ozero.app.ui.settings.engines.SingboxConfirmDialog
 import ru.ozero.app.ui.settings.engines.SingboxSubscriptionFieldLabels
@@ -314,10 +314,13 @@ private fun SingboxChainSection(
         if (chain.isNotEmpty()) {
             chain.forEachIndexed { index, profile ->
                 SingboxChainStepRow(
-                    profile = profile,
-                    index = index,
-                    isFirst = index == 0,
-                    isLast = index == chain.lastIndex,
+                    presentation = SingboxChainStepPresentation(
+                        name = profile.name,
+                        stepLabel = stringResource(R.string.singbox_chain_step, index + 1),
+                        removeLabel = stringResource(R.string.singbox_chain_remove),
+                        first = index == 0,
+                        last = index == chain.lastIndex,
+                    ),
                     onRemove = { onRemove(profile.id) },
                     onMoveUp = { onMove(profile.id, -1) },
                     onMoveDown = { onMove(profile.id, 1) },
@@ -366,45 +369,6 @@ private fun SingboxChainSection(
                     }
                 },
             )
-        }
-    }
-}
-
-@Composable
-private fun SingboxChainStepRow(
-    profile: ProxyProfile,
-    index: Int,
-    isFirst: Boolean,
-    isLast: Boolean,
-    onRemove: () -> Unit,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = profile.name,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                text = stringResource(R.string.singbox_chain_step, index + 1),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        IconButton(onClick = onMoveUp, enabled = !isFirst, modifier = Modifier.size(36.dp)) {
-            Icon(Icons.Default.KeyboardArrowUp, contentDescription = null)
-        }
-        IconButton(onClick = onMoveDown, enabled = !isLast, modifier = Modifier.size(36.dp)) {
-            Icon(Icons.Default.KeyboardArrowDown, contentDescription = null)
-        }
-        IconButton(onClick = onRemove, modifier = Modifier.size(36.dp)) {
-            Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.singbox_chain_remove))
         }
     }
 }
