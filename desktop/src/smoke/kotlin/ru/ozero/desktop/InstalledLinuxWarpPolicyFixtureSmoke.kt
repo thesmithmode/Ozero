@@ -29,7 +29,7 @@ internal object InstalledLinuxWarpPolicyFixtureSmoke {
         val resolver = if (fallback) {
             UpstreamBypassResolver(lookup = { host ->
                 check(host == "warp.fixture.test")
-                arrayOf(InetAddress.getByName("192.0.2.1"), InetAddress.getByName("192.0.2.2"))
+                arrayOf(InetAddress.getByName("192.0.2.10"), InetAddress.getByName("192.0.2.2"))
             })
         } else {
             null

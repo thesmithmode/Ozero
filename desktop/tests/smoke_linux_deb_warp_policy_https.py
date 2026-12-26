@@ -103,10 +103,16 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False, dns_fallback=
     stage = 'setup-direct-block'
     singbox.assert_direct_blocked(client, user.pw_name)
     if dns_fallback:
+        warp.deb.run_ip(client, 'route', 'add', '192.0.2.10/32', 'via', warp.ENDPOINT, 'dev', 'lab0')
+        fallback_route = json.loads(warp.deb.run_ip(client, '-j', 'route', 'get', '192.0.2.10'))
+        require(len(fallback_route) == 1 and fallback_route[0]['dev'] == 'lab0'
+                and fallback_route[0].get('gateway') == warp.ENDPOINT, 'Fixture first peer route is invalid')
+        fallback_entry = json.loads(warp.deb.run_ip(client, '-j', 'route', 'show', 'exact', '192.0.2.10/32'))
+        require(len(fallback_entry) == 1, 'Fixture first peer route is ambiguous')
         rules = ('add table inet ozero_warp_fallback_fixture\n'
                  'add chain inet ozero_warp_fallback_fixture output '
                  '{ type filter hook output priority -10; policy accept; }\n'
-                 'add rule inet ozero_warp_fallback_fixture output ip daddr 192.0.2.1 udp dport 2408 counter\n')
+                 'add rule inet ozero_warp_fallback_fixture output ip daddr 192.0.2.10 udp dport 2408 counter drop\n')
         warp.command(*warp.netns(client), '/usr/sbin/nft', '-f', '-', data=rules)
     with ExitStack() as stack:
         stage = 'peer'
@@ -179,8 +185,13 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False, dns_fallback=
             require('OZERO_INSTALLED_WARP_POLICY_FIXTURE_CLEANUP_OK' in lines
                     and 'OZERO_INSTALLED_LINUX_POLICY_TUN_OK' in lines, 'Missing installed WARP cleanup')
         if dns_fallback:
+            after_route = json.loads(warp.deb.run_ip(client, '-j', 'route', 'show', 'exact', '192.0.2.10/32'))
+            require(after_route == fallback_entry, 'Fixture first peer route changed during cleanup')
             warp.command(*warp.netns(client), '/usr/sbin/nft', 'delete', 'table', 'inet',
                          'ozero_warp_fallback_fixture')
+            warp.deb.run_ip(client, 'route', 'del', '192.0.2.10/32', 'via', warp.ENDPOINT, 'dev', 'lab0')
+            require(not json.loads(warp.deb.run_ip(client, '-j', 'route', 'show', 'exact', '192.0.2.10/32')),
+                    'Fixture first peer route survived cleanup')
         policy.verify_cleanup(client, calls, state)
         policy.verify_native_workspaces_retired()
         warp.deb.assert_interface_absent(client, identity[3])
