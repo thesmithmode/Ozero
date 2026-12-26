@@ -2,7 +2,6 @@ package ru.ozero.desktop
 
 import java.net.DatagramPacket
 import java.net.DatagramSocket
-import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
 import java.util.concurrent.CompletableFuture
@@ -36,10 +35,6 @@ internal object InstalledLinuxUrnetworkPacketFixtureSmoke {
     private const val PEER = "192.0.2.130"
     private const val PORT = 19443
     private const val DESTINATION = "203.0.113.20"
-    private val peerAddress = InetAddress.getByName(PEER)
-
-    internal fun acceptsPeerDatagram(packet: DatagramPacket): Boolean =
-        packet.address == peerAddress && packet.port == PORT
 
     fun exercise(dependencies: RunDependencies) {
         stage("entry")
@@ -254,7 +249,6 @@ internal object InstalledLinuxUrnetworkPacketFixtureSmoke {
                     try {
                         val packet = DatagramPacket(buffer, buffer.size)
                         socket.receive(packet)
-                        if (!acceptsPeerDatagram(packet)) continue
                         onBatch(UrnetworkPacketBatchCodec.encode(listOf(packet.data.copyOf(packet.length))))
                     } catch (_: SocketTimeoutException) {
                         // Poll for orderly shutdown.
