@@ -2,6 +2,8 @@ package ru.ozero.desktop
 
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.withLock
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -46,7 +48,7 @@ internal class MainWindowsWarpRoutingGateTest : MainDesktopActionFixture() {
             assertNull(manualEngineSetupMessage("WARP"))
             assertTrue(routingEditor.applyFullTunnelPreset())
             assertTrue(routingEditor.setDnsProvider(DnsProvider.QUAD9))
-            assertManualRestriction()
+            assertManualRestriction(expectedEvents = 1)
             assertTrue(routingEditor.setDnsProvider(DnsProvider.ENGINE))
             assertTrue(
                 routingEditor.insert(
@@ -56,7 +58,7 @@ internal class MainWindowsWarpRoutingGateTest : MainDesktopActionFixture() {
                     ),
                 ),
             )
-            assertManualRestriction()
+            assertManualRestriction(expectedEvents = 2)
             userPreferences = userPreferences.copy(manualEngineId = null)
             connectDesktopEngine()
             awaitUi { !autoConnectPending && profileError != null }
@@ -70,7 +72,7 @@ internal class MainWindowsWarpRoutingGateTest : MainDesktopActionFixture() {
         }
     }
 
-    private fun DesktopAppState.assertManualRestriction() {
+    private fun DesktopAppState.assertManualRestriction(expectedEvents: Int) {
         connectDesktopEngine()
         assertEquals(
             "Windows не поддерживает WARP внутри пользовательских правил маршрутизации. " +
@@ -78,8 +80,13 @@ internal class MainWindowsWarpRoutingGateTest : MainDesktopActionFixture() {
             profileError,
         )
         assertFalse(autoConnectPending)
-        val log = desktopLogStore.readRecent().joinToString("\n")
-        assertTrue(log.contains("connect_blocked reason=unsupported_warp_routing engine=WARP"))
+        val entries = runBlocking {
+            diagnosticOperations.withLock { desktopLogStore.readRecent() }
+        }
+        val message = "connect_blocked reason=unsupported_warp_routing engine=WARP"
+        assertEquals(expectedEvents, entries.count { message in it })
+        val log = entries.joinToString("\n")
+        assertTrue(log.contains(message))
         assertFalse(log.contains("198.51.100.11"))
         assertEquals(0, starts.get())
         assertEquals(0, routeChecks.get())
