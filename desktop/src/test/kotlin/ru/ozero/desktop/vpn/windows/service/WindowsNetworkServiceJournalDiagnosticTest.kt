@@ -39,6 +39,26 @@ class WindowsNetworkServiceJournalDiagnosticTest {
     }
 
     @Test
+    fun `suppressed cleanup failures survive long stacks and cycles with redaction`() {
+        val journal = WindowsNetworkServiceJournal(temp)
+        val cause = IOException("snapshot failed")
+        val failure = IllegalStateException("start failed", cause)
+        val cleanup = IOException("rollback token=secret https://example.invalid/private")
+        cleanup.initCause(failure)
+        failure.addSuppressed(cleanup)
+        repeat(12) { index -> failure.addSuppressed(IOException("extra-$index")) }
+        failure.stackTrace = Array(200) { StackTraceElement("x".repeat(200), "method", "long.kt", it) }
+        journal.recordFailure("PACKET_START", failure)
+        val rendered = Files.readString(temp.resolve("service-diagnostics.log"))
+        assertTrue(rendered.contains("snapshot failed"))
+        assertTrue(rendered.contains("Suppressed: java.io.IOException: rollback token=<redacted> <uri-redacted>"))
+        assertFalse(rendered.contains("token=secret"))
+        assertFalse(rendered.contains("example.invalid"))
+        assertTrue(rendered.length <= 12 * 1024)
+        assertTrue(rendered.lines().count { it.startsWith("Suppressed: ") } <= 4)
+    }
+
+    @Test
     fun `diagnostic rotation preserves previous file and starts a fresh active log`() {
         val journal = WindowsNetworkServiceJournal(temp)
         val active = temp.resolve("service-diagnostics.log")

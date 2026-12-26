@@ -119,6 +119,22 @@ internal object DesktopStrings {
 }
 
 private val routingRegionLabels = mapOf(
+    "routing_preset_title" to mapOf("ru" to "Заменить группы правил?", "en" to "Replace routing groups?"),
+    "routing_preset_russia_detail" to mapOf(
+        "ru" to "Группы будут заменены. Трафик вне групп пойдёт напрямую. DNS сохранится.",
+        "en" to "Groups will be replaced. Traffic outside the groups will go direct. DNS will be kept.",
+    ),
+    "routing_preset_full_detail" to mapOf(
+        "ru" to "Группы будут удалены. Трафик пойдёт через VPN. DNS сохранится.",
+        "en" to "Groups will be removed. Traffic will go through the VPN. DNS will be kept.",
+    ),
+    "routing_preset_confirm" to mapOf("ru" to "Заменить", "en" to "Replace"),
+    "routing_preset_cancel" to mapOf("ru" to "Отмена", "en" to "Cancel"),
+    "routing_preset_changed" to mapOf(
+        "ru" to "Правила изменились. Закройте окно и выберите пресет снова.",
+        "en" to "The rules changed. Close this dialog and choose the preset again.",
+    ),
+    "routing_current_default" to mapOf("ru" to "Сейчас", "en" to "Current"),
     "routing_region_title" to mapOf("ru" to "Регион", "en" to "Region"),
     "routing_region_none" to mapOf("ru" to "Без региона", "en" to "No region"),
     "routing_region_direct" to mapOf(

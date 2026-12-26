@@ -59,6 +59,8 @@ import ru.ozero.shared.routing.RoutingGroupList
 import ru.ozero.shared.routing.RoutingGroupRow
 import ru.ozero.shared.routing.RoutingListField
 import ru.ozero.shared.routing.RoutingPolicyDefaults
+import ru.ozero.shared.routing.RoutingPresetButtons
+import ru.ozero.shared.routing.RoutingPresetDialog
 import ru.ozero.shared.routing.RoutingRegionSelector
 import ru.ozero.shared.routing.RoutingRulePreviewCard
 import ru.ozero.shared.routing.RoutingRulePreviewLabels
@@ -179,7 +181,11 @@ internal fun DesktopRoutingScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         RoutingScreenHeader(state, error, editingError, importError, selectedMode, onModeChange)
-        DefaultRouteCard(state, availableEngineIds)
+        DefaultRouteCard(state, availableEngineIds) {
+            creating = false
+            editing = null
+            editingError = null
+        }
         RoutingRegionSection(state, regionLanguageTag)
         SectionCard(desktopString("desktop_route_groups")) {
             val groups = state.config.groups
@@ -408,14 +414,23 @@ private suspend fun BringIntoViewRequester.revealAfterLayout() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DefaultRouteCard(state: DesktopRoutingEditorState, availableEngineIds: List<String>) {
+private fun DefaultRouteCard(
+    state: DesktopRoutingEditorState,
+    availableEngineIds: List<String>,
+    onPresetApplied: () -> Unit,
+) {
+    var pending by remember { mutableStateOf<Pair<Boolean, RoutingConfig>?>(null) }
+    var presetError by remember { mutableStateOf<String?>(null) }
+    val languageTag = LocalDesktopLanguageTag.current
     SectionCard(desktopString("desktop_route_default")) {
         Text(
             desktopString("desktop_route_default_hint"),
             style = MaterialTheme.typography.bodySmall,
             color = OzeroDesktopPalette.Text2,
         )
-        val languageTag = LocalDesktopLanguageTag.current
+        val currentLabel = DesktopStrings.get("routing_current_default", languageTag)
+        val currentAction = routingActionLabel(state.config.finalAction, languageTag)
+        Text("$currentLabel: $currentAction", style = MaterialTheme.typography.bodySmall)
         RoutingPolicyDefaults(
             config = state.config,
             engines = availableEngineIds.filterNot(::removedDesktopEngine),
@@ -431,13 +446,20 @@ private fun DefaultRouteCard(state: DesktopRoutingEditorState, availableEngineId
             },
             privateModifier = Modifier.testTag(DesktopRoutingScreenTags.PRIVATE_DIRECT),
         )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(
-                onClick = { state.applyRussiaPreset() },
-                enabled = state.directAllowed,
-            ) { Text(desktopString("desktop_route_russia")) }
-            TextButton(onClick = { state.applyFullTunnelPreset() }) { Text(desktopString("desktop_route_full")) }
-        }
+        RoutingPresetButtons(
+            russiaLabel = desktopString("desktop_route_russia"),
+            fullLabel = desktopString("desktop_route_full"),
+            russiaEnabled = state.directAllowed && !state.saving,
+            fullEnabled = !state.saving,
+            onRussia = {
+                presetError = null
+                pending = true to state.config
+            },
+            onFull = {
+                presetError = null
+                pending = false to state.config
+            },
+        )
         if (!state.directAllowed) {
             Text(
                 desktopString("desktop_route_russia_windows_unavailable"),
@@ -445,6 +467,35 @@ private fun DefaultRouteCard(state: DesktopRoutingEditorState, availableEngineId
                 color = OzeroDesktopPalette.Text2,
             )
         }
+    }
+    pending?.let { (russia, original) ->
+        RoutingPresetDialog(
+            title = DesktopStrings.get("routing_preset_title", languageTag),
+            description = DesktopStrings.get(
+                if (russia) "routing_preset_russia_detail" else "routing_preset_full_detail", languageTag,
+            ),
+            confirm = DesktopStrings.get("routing_preset_confirm", languageTag),
+            cancel = DesktopStrings.get("routing_preset_cancel", languageTag),
+            onDismiss = {
+                pending = null
+                presetError = null
+            },
+            onConfirm = {
+                if (state.config != original) {
+                    presetError = DesktopStrings.get("routing_preset_changed", languageTag)
+                } else {
+                    val saved = if (russia) state.applyRussiaPreset() else state.applyFullTunnelPreset()
+                    if (saved) {
+                        pending = null
+                        presetError = null
+                        onPresetApplied()
+                    } else {
+                        presetError = state.error
+                    }
+                }
+            },
+            error = presetError,
+        )
     }
 }
 

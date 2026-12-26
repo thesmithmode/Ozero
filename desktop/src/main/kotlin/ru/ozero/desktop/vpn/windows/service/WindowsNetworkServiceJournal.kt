@@ -446,14 +446,35 @@ internal class WindowsNetworkServiceJournal private constructor(
         append(Instant.now())
         append(" ")
         append(category)
+        val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Throwable, Boolean>())
+        val causes = mutableListOf<Throwable>()
         var current: Throwable? = failure
-        var causes = 0
-        while (current != null && causes < MAX_DIAGNOSTIC_CAUSES) {
+        while (current != null && causes.size < MAX_DIAGNOSTIC_CAUSES && seen.add(current)) {
+            causes += current
+            current = current.cause
+        }
+        val suppressed = mutableListOf<Throwable>()
+        val pending = java.util.ArrayDeque<Throwable>()
+        causes.forEach { item -> item.suppressed.take(MAX_DIAGNOSTIC_SUPPRESSED).forEach(pending::addLast) }
+        while (pending.isNotEmpty() && suppressed.size < MAX_DIAGNOSTIC_SUPPRESSED) {
+            val item = pending.removeFirst()
+            if (!seen.add(item)) continue
+            suppressed += item
+            item.cause?.let(pending::addLast)
+            item.suppressed.take(MAX_DIAGNOSTIC_SUPPRESSED).forEach(pending::addLast)
+        }
+        // Emit all bounded messages first so long stacks cannot hide rollback failures.
+        (causes.map { false to it } + suppressed.map { true to it }).forEach { (isSuppressed, item) ->
             append("\n")
-            append(current.javaClass.name.take(128))
+            if (isSuppressed) append("Suppressed: ")
+            append(item.javaClass.name.take(128))
             append(": ")
-            append(sanitize(current.message.orEmpty()).take(MAX_DIAGNOSTIC_MESSAGE_CHARS))
-            current.stackTrace.take(MAX_DIAGNOSTIC_STACK_FRAMES).forEach { frame ->
+            append(sanitize(item.message.orEmpty()).take(MAX_DIAGNOSTIC_MESSAGE_CHARS))
+        }
+        (causes + suppressed).forEachIndexed { index, item ->
+            append("\n  stack ")
+            append(index + 1)
+            item.stackTrace.take(MAX_DIAGNOSTIC_STACK_FRAMES).forEach { frame ->
                 append("\n  at ")
                 append(frame.className.take(96))
                 append(".")
@@ -464,8 +485,6 @@ internal class WindowsNetworkServiceJournal private constructor(
                 append(frame.lineNumber)
                 append(")")
             }
-            current = current.cause
-            causes++
         }
         append("\n")
     }
@@ -746,6 +765,7 @@ internal class WindowsNetworkServiceJournal private constructor(
         private const val MAX_DIAGNOSTIC_MESSAGE_CHARS = 512
         private const val MAX_DIAGNOSTIC_STACK_FRAMES = 12
         private const val MAX_DIAGNOSTIC_CAUSES = 4
+        private const val MAX_DIAGNOSTIC_SUPPRESSED = 4
         private const val DIAGNOSTIC_RATE_LIMIT_MILLIS = 30_000L
         private val STARTUP_STAGES = WindowsPacketStartupStage.entries.map { it.name }.toSet() + setOf(
             "SERVICE_STARTING",

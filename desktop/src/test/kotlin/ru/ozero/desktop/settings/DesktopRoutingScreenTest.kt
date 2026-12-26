@@ -30,6 +30,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 import java.time.ZoneOffset
@@ -100,6 +101,62 @@ class DesktopRoutingScreenTest {
             }
         }
         waitForIdle()
+    }
+
+    @Test
+    fun `preset cancellation and failed save preserve rules and editor until a successful confirmation`() =
+        runComposeUiTest {
+            val original = RoutingConfig(
+                groups = listOf(
+                    RoutingGroup(
+                        "custom", "Custom", true, RoutingGroupAction.Auto,
+                        RoutingGroupSources(domains = listOf("example.com")),
+                    ),
+                ),
+            )
+            val policyStore = store()
+            policyStore.saveConfig(original)
+            val state = DesktopRoutingEditorState(policyStore, "Linux")
+            show(state, width = 360, height = 640)
+            onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performScrollTo().performClick()
+            onNodeWithTag(DesktopRoutingScreenTags.EDITOR).assertExists()
+            onNodeWithTag("routing_preset_full").performScrollTo().performClick()
+            onNodeWithTag("routing_preset_cancel").performClick()
+            assertEquals(original, state.config)
+            assertEquals(original, policyStore.loadConfig())
+            onNodeWithTag(DesktopRoutingScreenTags.EDITOR).assertExists()
+
+            val file = root.resolve("config/routing-policy.json")
+            val bytes = Files.readAllBytes(file)
+            Files.delete(file)
+            Files.createDirectory(file)
+            onNodeWithTag("routing_preset_full").performScrollTo().performClick()
+            onNodeWithTag("routing_preset_confirm").performClick()
+            assertEquals(original, state.config)
+            assertFalse(state.valid)
+            onNodeWithTag("routing_preset_dialog").assertExists()
+            onNodeWithTag(DesktopRoutingScreenTags.EDITOR).assertExists()
+            Files.delete(file)
+            Files.write(file, bytes)
+            onNodeWithTag("routing_preset_confirm").performClick()
+            assertEquals(ru.ozero.shared.routingui.RoutingPresets.fullTunnel(), policyStore.loadConfig())
+            assertTrue(state.valid)
+            onNodeWithTag("routing_preset_dialog").assertDoesNotExist()
+            onNodeWithTag(DesktopRoutingScreenTags.EDITOR).assertDoesNotExist()
+        }
+
+    @Test
+    fun `preset confirmation rejects a changed policy`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        show(state)
+        onNodeWithTag("routing_preset_full").performScrollTo().performClick()
+        runOnIdle { assertTrue(state.setFinal(RoutingGroupAction.Block)) }
+        val current = state.config
+        onNodeWithTag("routing_preset_confirm").performClick()
+        assertEquals(current, state.config)
+        assertEquals(current, store().loadConfig())
+        onNodeWithTag("routing_preset_dialog").assertExists()
+        onNodeWithTag("routing_preset_cancel").performClick()
     }
 
     @Test
