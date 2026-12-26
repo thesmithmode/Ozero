@@ -74,21 +74,24 @@ class PolicyProbeRoutingTest {
                     RoutingGroupSources(domains = listOf(REGION_PROBE_HOST)),
                 )
                 val chosen = regional.copy(groups = listOf(explicit) + regional.groups)
-                assertEquals(listOf(REGION_PROBE_HOST), PROBE_HOSTS.filter {
-                    publicHealthProbePolicy(chosen, engine).allowsProbe(it, engine)
-                })
+                assertEquals(
+                    listOf(REGION_PROBE_HOST),
+                    PROBE_HOSTS.filter { publicHealthProbePolicy(chosen, engine).allowsProbe(it, engine) },
+                )
                 for (action in listOf(RoutingGroupAction.Direct, RoutingGroupAction.Block)) {
                     val denied = chosen.copy(groups = listOf(explicit.copy(action = action)) + regional.groups)
-                    assertEquals(emptyList<String>(), PROBE_HOSTS.filter {
-                        publicHealthProbePolicy(denied, engine).allowsProbe(it, engine)
-                    })
+                    assertEquals(
+                        emptyList<String>(),
+                        PROBE_HOSTS.filter { publicHealthProbePolicy(denied, engine).allowsProbe(it, engine) },
+                    )
                 }
                 val foreign = chosen.copy(
                     groups = listOf(explicit.copy(action = RoutingGroupAction.engine("different"))) + regional.groups,
                 )
-                assertEquals(emptyList<String>(), PROBE_HOSTS.filter {
-                    publicHealthProbePolicy(foreign, engine).allowsProbe(it, engine)
-                })
+                assertEquals(
+                    emptyList<String>(),
+                    PROBE_HOSTS.filter { publicHealthProbePolicy(foreign, engine).allowsProbe(it, engine) },
+                )
             }
         }
     }
