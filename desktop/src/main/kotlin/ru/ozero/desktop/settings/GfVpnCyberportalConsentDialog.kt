@@ -1,12 +1,16 @@
 package ru.ozero.desktop.settings
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun GfVpnCyberportalConsentDialog(
@@ -20,7 +24,11 @@ internal fun GfVpnCyberportalConsentDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (russian) "Источник Cyberportal" else "Cyberportal source") },
         text = {
-            Column {
+            Column(
+                Modifier.heightIn(max = 180.dp)
+                    .verticalScroll(rememberScrollState())
+                    .testTag("gfvpn-cyberportal-consent-body"),
+            ) {
                 Text(
                     if (russian) {
                         "При загрузке каталога Cyberportal увидит ваш IP. Все сохранённые подписки и данные " +
@@ -34,11 +42,13 @@ internal fun GfVpnCyberportalConsentDialog(
                             "only if you trust them."
                     } + if (onQuickStart != null) {
                         if (russian) {
-                            " При выборе «Загрузить и подключить» приложение выберет до трёх пакетов, " +
-                                "сохранит их подписки, обновит их и подключит VPN."
+                            " При выборе «Загрузить и подключить» приложение случайно выберет до трёх пакетов, " +
+                                "сохранит и обновит их подписки, подключит VPN и будет автоматически повторять " +
+                                "обновления. Выбранные серверы могут видеть трафик."
                         } else {
-                            " Load and connect selects up to three packs, saves and refreshes their " +
-                                "subscriptions, then connects the VPN."
+                            " Load and connect randomly selects up to three packs, saves and refreshes their " +
+                                "subscriptions, connects the VPN and automatically repeats updates. " +
+                                "Selected servers may see traffic."
                         }
                     } else {
                         ""

@@ -7,7 +7,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -281,7 +283,9 @@ class DesktopHomeScreenTest {
             )
         }
         onNodeWithContentDescription("Подключить VPN").performClick()
-        onNodeWithText("сохранит их подписки", substring = true).assertIsDisplayed()
+        onNodeWithText("сохранит и обновит их подписки", substring = true).assertIsDisplayed()
+        onNodeWithTag("gfvpn-cyberportal-consent-body")
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy))
         assertEquals(0, loads)
         onNodeWithTag("gfvpn-cyberportal-consent-quick-start").performClick()
         onNodeWithText("Загрузка каталога…").assertIsDisplayed()
@@ -308,7 +312,7 @@ class DesktopHomeScreenTest {
             )
         }
         onNodeWithTag("home-gfvpn-catalog").performClick()
-        onNodeWithText("selects up to three packs", substring = true).assertIsDisplayed()
+        onNodeWithText("randomly selects up to three packs", substring = true).assertIsDisplayed()
         onNodeWithText("Load catalogue").assertIsEnabled()
         onNodeWithText("Load and connect").assertIsEnabled().performClick()
         waitForIdle()

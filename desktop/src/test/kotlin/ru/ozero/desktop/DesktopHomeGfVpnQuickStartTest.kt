@@ -107,6 +107,41 @@ internal class DesktopHomeGfVpnQuickStartTest : MainDesktopActionFixture() {
     }
 
     @Test
+    fun `catalogue exception is recorded with its own stage and does not save`() {
+        runBlocking {
+            withContext(Dispatchers.Main) {
+                selectGfVpn()
+                desktop.quickStartGfVpnFromHome(
+                    DesktopHomeAccess.Standard,
+                    fetch = { throw IOException("fixture catalogue failure") },
+                    connect = { error("Catalogue failure must not connect") },
+                )
+                assertTrue(desktop.gfVpnSettings.subscriptionUrls.isEmpty())
+                assertTrue(checkNotNull(desktop.profileError).contains("каталог"))
+            }
+        }
+        awaitUi { desktopLogStore.readRecent().any { "Home quick start failed at catalogue" in it } }
+    }
+
+    @Test
+    fun `connection exception is reported after saving and recorded separately from catalogue failure`() {
+        runBlocking {
+            withContext(Dispatchers.Main) {
+                selectGfVpn()
+                desktop.quickStartGfVpnFromHome(
+                    DesktopHomeAccess.Standard,
+                    fetch = { packs },
+                    connect = { throw IOException("fixture connect failure") },
+                )
+                assertEquals(3, desktop.gfVpnSettings.subscriptionUrls.size)
+                assertTrue(checkNotNull(desktop.profileError).contains("подключение"))
+                assertFalse(desktop.gfVpnBusy)
+            }
+        }
+        awaitUi { desktopLogStore.readRecent().any { "Home quick start failed at connect" in it } }
+    }
+
+    @Test
     fun `busy reservation reports a refusal without fetching or saving`() = runBlocking {
         withContext(Dispatchers.Main) {
             selectGfVpn()

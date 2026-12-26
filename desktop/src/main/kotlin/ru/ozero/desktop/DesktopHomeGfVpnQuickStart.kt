@@ -10,6 +10,12 @@ import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.selectGfVpnQuickPacks
 import ru.ozero.desktop.settings.startGfVpnPacks
 
+private enum class GfVpnQuickStartStage {
+    CATALOGUE,
+    SAVE,
+    CONNECT,
+}
+
 /** Called only after the explicit home consent; cancellation never saves a catalogue result. */
 internal suspend fun DesktopAppState.quickStartGfVpnFromHome(
     access: DesktopHomeAccess,
@@ -32,6 +38,7 @@ internal suspend fun DesktopAppState.quickStartGfVpnFromHome(
     val original = gfVpnSettings
     val ipv6 = userPreferences.ipv6Enabled
     var released = false
+    var stage = GfVpnQuickStartStage.CATALOGUE
     gfVpnBusy = true
     gfVpnPublicPacksLoading = true
     gfVpnMessage = "Загрузка каталога Cyberportal…"
@@ -49,6 +56,7 @@ internal suspend fun DesktopAppState.quickStartGfVpnFromHome(
         if (!revisionsMatch || !homeSelected || !idle) return
         if (!startAllowed) return
         if (packs.isEmpty()) {
+            recordDesktopEvent(ru.ozero.desktop.settings.DesktopLogStore.Level.WARN, "gfVPN", "Home catalogue empty")
             profileError = quickStartCatalogueError()
             return
         }
@@ -64,17 +72,27 @@ internal suspend fun DesktopAppState.quickStartGfVpnFromHome(
             published = packs,
             chosen = selectGfVpnQuickPacks(packs),
             save = { next ->
+                stage = GfVpnQuickStartStage.SAVE
                 saveGfVpnSettings(next)
                 (gfVpnSettings == next && gfVpnError == null).also { saved = it }
             },
-            connect = connect,
+            connect = {
+                stage = GfVpnQuickStartStage.CONNECT
+                connect()
+            },
         )
         if (!saved) profileError = gfVpnError ?: quickStartCatalogueError()
     } catch (cancelled: CancellationException) {
         throw cancelled
-    } catch (_: Exception) {
-        if (inputRevision == gfVpnHomeInputRevision.get() && navigationRevision == navigationState.revision) {
-            profileError = quickStartCatalogueError()
+    } catch (failure: Exception) {
+        recordDesktopFailure("gfVPN", "Home quick start failed at ${stage.name.lowercase()}", failure)
+        val inputsCurrent = stage != GfVpnQuickStartStage.CATALOGUE || inputRevision == gfVpnHomeInputRevision.get()
+        if (inputsCurrent && navigationRevision == navigationState.revision) {
+            profileError = when (stage) {
+                GfVpnQuickStartStage.CATALOGUE -> quickStartCatalogueError()
+                GfVpnQuickStartStage.SAVE -> quickStartSaveError()
+                GfVpnQuickStartStage.CONNECT -> quickStartConnectError()
+            }
         }
     } finally {
         if (!released) reservation.close()
@@ -96,4 +114,18 @@ private fun DesktopAppState.quickStartBusyError(): String =
         "Другая сетевая операция уже выполняется. Дождитесь её завершения и повторите попытку."
     } else {
         "Another network operation is in progress. Wait for it to finish and try again."
+    }
+
+private fun DesktopAppState.quickStartSaveError(): String =
+    if (DesktopStrings.resolveTag(userPreferences.languageTag).startsWith("ru", ignoreCase = true)) {
+        "Не удалось сохранить подписки Cyberportal. Повторите попытку."
+    } else {
+        "Could not save the Cyberportal subscriptions. Try again."
+    }
+
+private fun DesktopAppState.quickStartConnectError(): String =
+    if (DesktopStrings.resolveTag(userPreferences.languageTag).startsWith("ru", ignoreCase = true)) {
+        "Подписки сохранены, но не удалось запустить подключение. Повторите попытку."
+    } else {
+        "Subscriptions were saved, but the connection could not start. Try again."
     }
