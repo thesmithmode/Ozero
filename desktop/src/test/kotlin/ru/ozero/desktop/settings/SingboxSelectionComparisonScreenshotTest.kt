@@ -9,6 +9,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -16,12 +17,40 @@ import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import ru.ozero.app.ui.settings.engines.SingboxConfirmDialog
 import ru.ozero.app.ui.settings.engines.SingboxSelectionComparisonFixture
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.saveComparisonScreenshot
 
 @OptIn(ExperimentalTestApi::class)
 class SingboxSelectionComparisonScreenshotTest {
+    @Test
+    fun sharedConfirmationAt360Dp() = runComposeUiTest {
+        var confirmed = 0
+        var dismissed = 0
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(360.dp, 720.dp)) {
+                    SingboxConfirmDialog(
+                        title = "Remove subscription?",
+                        message = "The source and its saved servers will be removed.",
+                        confirmLabel = "Remove",
+                        cancelLabel = "Cancel",
+                        onConfirm = { confirmed++ },
+                        onDismiss = { dismissed++ },
+                    )
+                }
+            }
+        }
+        val dialog = onNode(isDialog()).assertIsDisplayed()
+        saveComparisonScreenshot(dialog, "singbox-confirm-dialog-360.png")
+        onNodeWithText("Cancel").performClick()
+        assertEquals(1, dismissed)
+        assertEquals(0, confirmed)
+        onNodeWithText("Remove").performClick()
+        assertEquals(1, confirmed)
+    }
+
     @Test
     fun sharedSelectionAt360Dp() = runComposeUiTest {
         val automatic = mutableStateOf(true)

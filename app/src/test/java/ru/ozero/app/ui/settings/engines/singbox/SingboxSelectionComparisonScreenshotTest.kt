@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
@@ -24,8 +25,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 import ru.ozero.app.ui.saveComparisonScreenshot
+import ru.ozero.app.ui.settings.engines.SingboxConfirmDialog
 import ru.ozero.app.ui.settings.engines.SingboxSelectionComparisonFixture
+import ru.ozero.app.ui.theme.OzeroTheme
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w360dp-h800dp-mdpi")
@@ -33,6 +37,44 @@ import ru.ozero.app.ui.settings.engines.SingboxSelectionComparisonFixture
 class SingboxSelectionComparisonScreenshotTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private lateinit var view: View
+
+    @Test
+    @Config(qualifiers = "w360dp-h720dp-mdpi")
+    fun sharedConfirmationAt360Dp() {
+        var confirmed = 0
+        var dismissed = 0
+        compose.setContent {
+            OzeroTheme {
+                Box(Modifier.size(360.dp, 720.dp)) {
+                    SingboxConfirmDialog(
+                        title = "Remove subscription?",
+                        message = "The source and its saved servers will be removed.",
+                        confirmLabel = "Remove",
+                        cancelLabel = "Cancel",
+                        onConfirm = { confirmed++ },
+                        onDismiss = { dismissed++ },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Remove subscription?").assertIsDisplayed()
+        compose.runOnIdle {
+            val decor = checkNotNull(ShadowDialog.getLatestDialog()?.window?.decorView)
+            check(decor.width > 0 && decor.height > 0)
+            saveComparisonScreenshot(
+                decor,
+                Rect(0f, 0f, decor.width.toFloat(), decor.height.toFloat()),
+                "singbox-confirm-dialog-360.png",
+            )
+        }
+        compose.onNodeWithText("Cancel").performClick()
+        compose.runOnIdle {
+            assertEquals(1, dismissed)
+            assertEquals(0, confirmed)
+        }
+        compose.onNodeWithText("Remove").performClick()
+        compose.runOnIdle { assertEquals(1, confirmed) }
+    }
 
     @Test
     fun sharedSelectionAt360Dp() {
