@@ -21,7 +21,9 @@ class WindowsPacketPumpTest {
     fun `both directions forward complete packets and closing leaves device ownership with lease`() {
         val channel = Channel()
         val tunnel = Tunnel()
-        val pump = WindowsPacketPump(tunnel, channel) { timeout -> tunnel.signal.tryAcquire(timeout, TimeUnit.MILLISECONDS) }
+        val pump = WindowsPacketPump(tunnel, channel) { timeout ->
+            tunnel.signal.tryAcquire(timeout, TimeUnit.MILLISECONDS)
+        }
         val executor = Executors.newSingleThreadExecutor()
         try {
             pump.start()
@@ -50,7 +52,9 @@ class WindowsPacketPumpTest {
     fun `malformed frames terminate the channel without forwarding data`() {
         val channel = Channel()
         val tunnel = Tunnel()
-        val pump = WindowsPacketPump(tunnel, channel) { timeout -> tunnel.signal.tryAcquire(timeout, TimeUnit.MILLISECONDS) }
+        val pump = WindowsPacketPump(tunnel, channel) { timeout ->
+            tunnel.signal.tryAcquire(timeout, TimeUnit.MILLISECONDS)
+        }
         try {
             pump.start()
             channel.peerOutput.writeInt(65_536)
@@ -67,7 +71,9 @@ class WindowsPacketPumpTest {
     fun `device backpressure has a bounded retry budget`() {
         val channel = Channel()
         val tunnel = Tunnel().apply { overflows = 9 }
-        val pump = WindowsPacketPump(tunnel, channel) { timeout -> tunnel.signal.tryAcquire(timeout, TimeUnit.MILLISECONDS) }
+        val pump = WindowsPacketPump(tunnel, channel) { timeout ->
+            tunnel.signal.tryAcquire(timeout, TimeUnit.MILLISECONDS)
+        }
         try {
             pump.start()
             WindowsPacketFrames.write(channel.peerOutput, ipv4(20))

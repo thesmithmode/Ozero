@@ -42,7 +42,8 @@ class WindowsPacketPipeNativeTest {
     private class NativeFake(id: UUID) : WindowsNetworkServiceNativeCalls {
         private val pipe = Pointer.createConstant(0x1010)
         private val descriptor = Pointer.createConstant(0x2020)
-        private val bytes = ByteBuffer.allocate(16).putLong(id.mostSignificantBits).putLong(id.leastSignificantBits).array()
+        private val bytes = ByteBuffer.allocate(16)
+            .putLong(id.mostSignificantBits).putLong(id.leastSignificantBits).array()
         private var position = 0
         private var lastErrorCode = 0
         var impersonated = false

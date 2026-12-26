@@ -30,7 +30,9 @@ class WindowsPacketTunnelServiceBackendTest {
             assertEquals(listOf("stage", "open", "configure", "listen"), calls)
             resource.close()
             resource.close()
-            assertEquals(listOf("stage", "open", "configure", "listen", "listener", "cleanup", "device", "runtime"), calls)
+            assertEquals(
+                listOf("stage", "open", "configure", "listen", "listener", "cleanup", "device", "runtime"), calls,
+            )
         }
     }
 
@@ -67,7 +69,10 @@ class WindowsPacketTunnelServiceBackendTest {
         assertEquals(listOf("stage", "open", "configure", "listen", "listener"), calls)
         retry = true
         failure.retained.close()
-        assertEquals(listOf("stage", "open", "configure", "listen", "listener", "listener", "cleanup", "device", "runtime"), calls)
+        assertEquals(
+            listOf("stage", "open", "configure", "listen", "listener", "listener", "cleanup", "device", "runtime"),
+            calls,
+        )
     }
 
     private data class Expected(

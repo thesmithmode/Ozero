@@ -71,7 +71,9 @@ internal class WindowsPacketLeaseRegistry(private val backend: WindowsPacketTunn
     fun requireOwner(caller: WindowsPipeCaller, leaseId: UUID) {
         caller.requireInteractiveLocal()
         val lease = checkNotNull(active) { "No Windows packet tunnel is owned" }
-        require(lease.ready && !lease.disconnected && !lease.retiring && lease.caller == caller && lease.id == leaseId) {
+        val available = lease.ready && !lease.disconnected && !lease.retiring
+        val sameOwner = lease.caller == caller && lease.id == leaseId
+        require(available && sameOwner) {
             "Packet tunnel does not belong to this control-pipe process"
         }
     }

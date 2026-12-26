@@ -46,11 +46,14 @@ class WindowsPacketWintunStagingTest {
         val bytes = byteArrayOf(1)
         val id = UUID.randomUUID()
         var deletionAttempts = 0
-        val backend = backend(root, bytes, sha256(bytes), restrict = { error("ACL") }, delete = {
-            deletionAttempts++
-            if (deletionAttempts == 1) throw IOException("locked")
-            Files.delete(it)
-        })
+        val backend = backend(
+            root, bytes, sha256(bytes), restrict = { error("ACL") },
+            delete = {
+                deletionAttempts++
+                if (deletionAttempts == 1) throw IOException("locked")
+                Files.delete(it)
+            },
+        )
         val failure = assertThrows(WindowsPacketStartFailure::class.java) { backend.stagePacketWintun(id) }
         assertTrue(Files.isDirectory(root.resolve(id.toString())))
         failure.retained.close()

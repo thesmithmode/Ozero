@@ -33,7 +33,9 @@ class WindowsPacketBrokerLeaseTest {
         val fixture = Fixture()
         val service = fixture.service
         service.startPacket(caller, packetId, WindowsPacketTunnelKind.URNETWORK)
-        assertThrows(IllegalArgumentException::class.java) { service.start(caller.copy(processId = 124), routeId, plan()) }
+        assertThrows(IllegalArgumentException::class.java) {
+            service.start(caller.copy(processId = 124), routeId, plan())
+        }
         service.start(caller, routeId, plan())
         assertThrows(IllegalStateException::class.java) { service.stopPacket(caller, packetId) }
         service.stop(caller, routeId)
