@@ -352,4 +352,67 @@ class SharedEngineHostTest {
         rule.onNodeWithTag("default").performClick().assertIsSelected()
         rule.runOnIdle { assertEquals(null, current) }
     }
+
+    @Test
+    fun unmaskedTokenDraftAcceptsExplicitClearingAndDisplaysValidationErrors() {
+        var token by mutableStateOf("sample")
+        var validationError by mutableStateOf<String?>(null)
+        var saved: String? = null
+        rule.setContent {
+            OzeroTheme {
+                FptnTokenCard(
+                    tokenDraft = token,
+                    error = validationError,
+                    labels = FptnTokenLabels("Key", "Provider key", "Token", "Save", "Edit", "Help"),
+                    tokenEditing = true,
+                    tokenSaving = false,
+                    onDraftChange = { token = it },
+                    onEdit = { error("Already editing") },
+                    onSave = {
+                        saved = token
+                        validationError = if (token.isEmpty()) "Missing token" else null
+                    },
+                )
+            }
+        }
+        val field = rule.onNodeWithTag("fptn_token_field")
+        field.assertIsEnabled().performTextReplacement("")
+        rule.onNodeWithTag("fptn_token_save").assertIsEnabled().performClick()
+        rule.onNodeWithText("Missing token").assertIsDisplayed()
+        assertEquals("", saved)
+        field.performTextReplacement("corrected")
+        rule.onNodeWithTag("fptn_token_save").performClick()
+        rule.onNodeWithText("Missing token").assertDoesNotExist()
+        assertEquals("corrected", saved)
+    }
+
+    @Test
+    fun warpHeaderRemovesTheInfoActionWhenHelpIsUnavailable() {
+        var available by mutableStateOf(true)
+        var opened = 0
+        rule.setContent {
+            OzeroTheme {
+                WarpHeader("WARP", "Back", "Info", {}, if (available) ({ opened++ }) else null)
+            }
+        }
+        rule.onNodeWithTag("warp_info_button").assertIsDisplayed().performClick()
+        rule.runOnIdle { available = false }
+        rule.onNodeWithTag("warp_info_button").assertDoesNotExist()
+        assertEquals(1, opened)
+    }
+
+    @Test
+    fun exhaustedBalanceRetainsAllThreeLegendsAfterTheLastByteIsUsed() {
+        var remaining by mutableStateOf(1L)
+        rule.setContent {
+            OzeroTheme {
+                UrnetworkTrafficProgressBar(8L - remaining, 2L, remaining, 10L, "Used", "Pending", "Left $remaining")
+            }
+        }
+        rule.onNodeWithText("Left 1").assertIsDisplayed()
+        rule.runOnIdle { remaining = 0L }
+        rule.onNodeWithText("Used").assertIsDisplayed()
+        rule.onNodeWithText("Pending").assertIsDisplayed()
+        rule.onNodeWithText("Left 0").assertIsDisplayed()
+    }
 }

@@ -459,6 +459,34 @@ class MainViewModelTest {
     }
 
     @Test
+    fun pendingTransportLookupCannotOverwriteASecondSelection() = runTest {
+        settingsRepository.emit(SettingsModel.DEFAULT.copy(warpTransport = EngineId.MASQUE))
+        viewModel.onManualEngineSelect(EngineId.WARP)
+        viewModel.onManualEngineSelect(EngineId.OPERA)
+        advanceUntilIdle()
+
+        assertEquals(listOf<EngineId?>(EngineId.OPERA), settingsRepository.manualEngineUpdates)
+        assertNull(tunnelController.switching.value)
+    }
+
+    @Test
+    fun bothTransportEntryPointsRespectTheAppliedTransport() = runTest {
+        tunnelController.onProbing(EngineId.FPTN)
+        tunnelController.onConnecting(EngineId.FPTN)
+        settingsRepository.emit(SettingsModel.DEFAULT.copy(warpTransport = EngineId.MASQUE))
+        viewModel.onManualEngineSelect(EngineId.WARP)
+        advanceUntilIdle()
+        assertEquals(EngineId.FPTN, tunnelController.switching.value?.from)
+        assertEquals(EngineId.MASQUE, tunnelController.switching.value?.to)
+
+        settingsRepository.emit(SettingsModel.DEFAULT.copy(warpTransport = EngineId.WARP))
+        viewModel.onManualEngineSelect(EngineId.MASQUE)
+        advanceUntilIdle()
+        assertEquals(listOf<EngineId?>(EngineId.MASQUE, EngineId.WARP), settingsRepository.manualEngineUpdates)
+        assertEquals(EngineId.WARP, tunnelController.switching.value?.to)
+    }
+
+    @Test
     fun onManualEngineSelectMarksSwitchingDuringConnecting() = runTest {
         tunnelController.onProbing(EngineId.URNETWORK)
         tunnelController.onConnecting(EngineId.URNETWORK)
