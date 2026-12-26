@@ -58,17 +58,21 @@ class BundledSingboxRealityLifecycleTest {
             MockWebServer().use { target ->
                 target.useHttps(createLocalTls().socketFactory, false)
                 target.start(loopback, 0)
-                MockWebServer().use { http ->
-                    http.start(loopback, 0)
-                    LoopbackDnsResponder().use { dns ->
-                        exercisePeer(runtime.executable, keys, unrelated.publicKey, target.port, http, dns)
-                    }
-                }
+                exerciseLocalServices(runtime.executable, keys, unrelated.publicKey, target.port)
             }
         }
         assertFalse(Files.exists(runtime.runtimeDirectory))
         assertDirectoryEmpty(peerDir)
         assertDirectoryEmpty(clientDir)
+    }
+
+    private fun exerciseLocalServices(executable: Path, keys: RealityKeys, wrongKey: String, targetPort: Int) {
+        MockWebServer().use { http ->
+            http.start(loopback, 0)
+            LoopbackDnsResponder().use { dns ->
+                exercisePeer(executable, keys, wrongKey, targetPort, http, dns)
+            }
+        }
     }
 
     private fun exercisePeer(
