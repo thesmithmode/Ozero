@@ -94,9 +94,13 @@ internal class DesktopRoutingEditorState(
 
     fun setDnsProvider(provider: DnsProvider): Boolean = commit { config.copy(dnsProvider = provider) }
 
-    fun applyRussiaPreset(): Boolean = commit(keepDraftOnFailure = false) { RoutingPresets.russia().copy(dnsProvider = config.dnsProvider) }
+    fun applyRussiaPreset(): Boolean = commit(keepDraftOnFailure = false) {
+        RoutingPresets.russia().copy(dnsProvider = config.dnsProvider)
+    }
 
-    fun applyFullTunnelPreset(): Boolean = commit(keepDraftOnFailure = false) { RoutingPresets.fullTunnel().copy(dnsProvider = config.dnsProvider) }
+    fun applyFullTunnelPreset(): Boolean = commit(keepDraftOnFailure = false) {
+        RoutingPresets.fullTunnel().copy(dnsProvider = config.dnsProvider)
+    }
 
     fun showMessage(message: String?) {
         actionError = message

@@ -119,8 +119,12 @@ class WindowsDirectPolicyConfigTest {
                     .getJSONObject("route").getJSONArray("rules")
             }
             val normal = rules(RoutingConfig(groups = listOf(block, direct), privateDirect = false))
-            val blockIndex = (0 until normal.length()).single { normal.getJSONObject(it).optString("outbound") == "block" }
-            val directIndex = (0 until normal.length()).single { normal.getJSONObject(it).optString("outbound") == "direct" }
+            val blockIndex = (0 until normal.length()).single {
+                normal.getJSONObject(it).optString("outbound") == "block"
+            }
+            val directIndex = (0 until normal.length()).single {
+                normal.getJSONObject(it).optString("outbound") == "direct"
+            }
             assertTrue(blockIndex < directIndex - 1)
             val resolve = normal.getJSONObject(directIndex - 1)
             assertEquals("resolve", resolve.getString("action"))
