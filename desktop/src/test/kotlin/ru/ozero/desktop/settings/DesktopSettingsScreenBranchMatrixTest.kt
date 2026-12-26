@@ -12,6 +12,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
@@ -209,7 +210,7 @@ class DesktopSettingsScreenBranchMatrixTest {
         busyGroupId = null
         selectedProfileId = "main-profile"
         waitForIdle()
-        singboxText("Сервер из подписки").assertExists()
+        singboxText("Main profile").assertIsSelected().assertIsNotEnabled()
         singboxText("Узел 1").assertExists()
         onNodeWithText("Выбор сохранён").assertDoesNotExist()
         singboxText("Сохранить выбранный профиль").assertIsEnabled()

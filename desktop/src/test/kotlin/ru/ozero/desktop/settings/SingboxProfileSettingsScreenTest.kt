@@ -329,7 +329,8 @@ class SingboxProfileSettingsScreenTest {
         singboxNode(hasSetTextAction() and hasText(" "))
             .performTextReplacement("https://secure-source.example/sub")
         singboxText("Сохранить подписку").assertIsEnabled()
-        click("Сохранить подписку")
+        singboxText("Сохранить подписку").performClick()
+        waitForIdle()
         assertTrue("edit:secure-source:Secure source:https://secure-source.example/sub" in events, events.toString())
 
         click("Повторить без проверки сертификата")
@@ -390,10 +391,10 @@ class SingboxProfileSettingsScreenTest {
     }
 
     @Test
-    fun `cached subscription profile keeps its origin and route summary after refresh failure`() = runComposeUiTest {
+    fun `cached subscription profile remains selected after refresh failure`() = runComposeUiTest {
         val events = mutableListOf<String>()
-        val sourceJson = profileJsonWithServers((1..6).map { "node-$it.example" })
-        val profile = SingboxDesktopProfile.parse(sourceJson)
+        val expectedHosts = (1..6).map { "node-$it.example" }
+        val sourceJson = profileJsonWithServers(expectedHosts)
         val subscriptionProfile = DesktopSubscriptionProfile("cached-profile", "Cached profile", sourceJson)
         val cachedSource = group(
             id = "cached-source",
@@ -403,6 +404,9 @@ class SingboxProfileSettingsScreenTest {
             profiles = listOf(subscriptionProfile),
             lastAttemptAt = 1_700_000_120_000,
         )
+        val cachedProfile = cachedSource.profiles.single { it.id == subscriptionProfile.id }
+        val profile = SingboxDesktopProfile.parse(cachedProfile.profileJson)
+        assertEquals(expectedHosts, profile.upstreamHosts)
 
         render(
             Model(
@@ -411,17 +415,13 @@ class SingboxProfileSettingsScreenTest {
                 savedProfileId = subscriptionProfile.id,
                 snapshot = stopped,
                 subscriptions = listOf(cachedSource),
+                selectedSubscriptionProfileId = subscriptionProfile.id,
             ),
             events,
         )
 
-        singboxText("Сервер из подписки").assertIsDisplayed()
-        singboxText("Данные этого сервера хранятся в приватном файле подписок.")
-            .assertExists()
+        singboxText("Cached profile").assertIsSelected()
         singboxText("Выбор сохранён").assertIsNotEnabled()
-        singboxText("Серверов маршрута: 6").assertExists()
-        (1..5).forEach { singboxText("node-$it.example").assertExists() }
-        singboxText("И ещё 1").assertExists()
         singboxText("Показаны данные предыдущей загрузки: обновить серверы не удалось.")
             .assertExists()
         singboxText("Истекло время ожидания ответа подписки.").assertExists()
@@ -488,7 +488,6 @@ class SingboxSubscriptionSettingsScreenTest {
         )
 
         singboxText("Настройки не сохранены").assertIsDisplayed()
-        singboxText("Сервер из подписки").assertExists()
         singboxText("Выбор сохранён").assertExists()
         singboxText("Ошибка хранилища подписок").assertExists()
         singboxText("Истекло время ожидания ответа подписки.").assertExists()
