@@ -24,7 +24,10 @@ internal sealed interface LinuxPolicyProbeResult {
 
     data class Failed(val message: String) : LinuxPolicyProbeResult
     enum class UnavailableKind {
-        CHECKER_UNAVAILABLE, TUNNEL_TRAFFIC_CONFIRMED, PROBE_ENDPOINTS_UNREACHABLE, REGIONAL_RULE_AMBIGUOUS,
+        CHECKER_UNAVAILABLE,
+        TUNNEL_TRAFFIC_CONFIRMED,
+        PROBE_ENDPOINTS_UNREACHABLE,
+        REGIONAL_RULE_AMBIGUOUS,
     }
 
     data class Unavailable(
