@@ -1,4 +1,5 @@
 import runpy
+import socket
 from pathlib import Path
 import unittest
 
@@ -35,6 +36,18 @@ class ByeDpiHttpsLabTests(unittest.TestCase):
         self.assertFalse(parse('header\n' + tcp_row(state='02'), {'12345'}))
         self.assertFalse(parse('header\n' + tcp_row(remote='147100CB:0050'), {'12345'}))
         self.assertFalse(parse('header\n' + tcp_row(remote='157100CB:01BB'), {'12345'}))
+        mapped = '0000000000000000FFFF0000147100CB:01BB'
+        self.assertTrue(parse('header\n' + tcp_row(remote=mapped), {'12345'}, socket.AF_INET6))
+        for remote, state, owned in (
+            (mapped, '01', {'99999'}),
+            (mapped, '02', {'12345'}),
+            (mapped.replace(':01BB', ':0050'), '01', {'12345'}),
+            (mapped.replace('147100CB', '157100CB'), '01', {'12345'}),
+            (mapped.replace('FFFF0000', '00000000'), '01', {'12345'}),
+        ):
+            with self.subTest(remote=remote, state=state, owned=owned):
+                self.assertFalse(parse('header\n' + tcp_row(remote=remote, state=state), owned, socket.AF_INET6))
+        self.assertFalse(parse('header\n' + tcp_row(remote=mapped), {'12345'}, socket.AF_INET))
 
     def test_firewall_requires_mark_and_retains_independent_unmarked_drop(self):
         rules = smoke['rules'](438)

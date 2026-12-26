@@ -246,8 +246,15 @@ def lease_identity(uid, client):
     return process['uuid'], process['pid'], process['startTicks'], tun[0]['uuid']
 
 
-def peer_socket_owned(tcp_table, owned):
-    remote = socket.inet_aton(DESTINATION)[::-1].hex().upper() + ':01BB'
+def peer_socket_owned(tcp_table, owned, family=socket.AF_INET):
+    if family == socket.AF_INET:
+        address = socket.inet_aton(DESTINATION)[::-1]
+    elif family == socket.AF_INET6:
+        mapped = socket.inet_pton(socket.AF_INET6, '::ffff:' + DESTINATION)
+        address = b''.join(mapped[index:index + 4][::-1] for index in range(0, 16, 4))
+    else:
+        raise ValueError('Unsupported socket family')
+    remote = address.hex().upper() + ':01BB'
     for line in tcp_table.splitlines()[1:]:
         fields = line.split()
         if len(fields) > 9 and fields[2] == remote and fields[3] == '01' and fields[9] in owned:
@@ -259,8 +266,10 @@ def require_owned_peer_socket(identity):
     """Match the active ByeDPI process fd to the established local peer TCP socket."""
     pid = identity[1]
     process = Path('/proc') / str(pid)
+    helper = runpy.run_path(lab.deb.HELPER)
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
+        require(helper['proc_start_ticks'](pid) == identity[2], 'ByeDPI process identity changed')
         owned = set()
         for descriptor in (process / 'fd').iterdir():
             try:
@@ -269,7 +278,11 @@ def require_owned_peer_socket(identity):
                 continue
             if target.startswith('socket:[') and target.endswith(']'):
                 owned.add(target[8:-1])
-        if peer_socket_owned((process / 'net/tcp').read_text(encoding='ascii'), owned):
+        tables = ((process / 'net/tcp', socket.AF_INET), (process / 'net/tcp6', socket.AF_INET6))
+        matched = any(peer_socket_owned(path.read_text(encoding='ascii'), owned, family)
+                      for path, family in tables)
+        require(helper['proc_start_ticks'](pid) == identity[2], 'ByeDPI process identity changed')
+        if matched:
             return
         time.sleep(.05)
     raise RuntimeError('The active ByeDPI process did not own the peer connection')
