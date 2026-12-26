@@ -222,6 +222,26 @@ class PolkitFixtureTest(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     lab.verify_lifecycle_agent("123", launcher)
 
+    def test_saved_grant_requires_an_unattended_new_broker_for_the_same_uid(self):
+        frames = b'{"event":"authorized","version":1,"uid":1001}\n{"event":"ready","version":1,"uid":1001}\n'
+        with patch.object(lab.os, "getuid", return_value=1001), patch.object(lab, "stage") as stage, \
+             patch.object(lab.time, "sleep") as delay, patch.object(lab.subprocess, "run", side_effect=[
+                 SimpleNamespace(returncode=127, stdout=b""), SimpleNamespace(returncode=0, stdout=frames),
+             ]) as run:
+            lab.verify_saved_authorization()
+            stage.assert_called_once_with("OZERO_POLKIT_SAVED_AUTHORIZATION_VERIFIED")
+            delay.assert_called_once_with(.25)
+            self.assertEqual(2, run.call_count)
+            for invocation in run.call_args_list:
+                self.assertEqual(invocation.args[0], ["/usr/bin/pkexec", "--disable-internal-agent",
+                                                     "/usr/libexec/ozero/ozero-net-helper", "session"])
+                self.assertEqual(invocation.kwargs["stdin"], lab.subprocess.DEVNULL)
+        for code, output in ((127, b""), (127, frames), (1, b""), (0, b""), (0, frames.replace(b"1001", b"1002"))):
+            with self.subTest(code=code, output=output), patch.object(lab.os, "getuid", return_value=1001), \
+                 patch.object(lab.time, "monotonic", side_effect=[1, 10]), patch.object(lab.subprocess, "run",
+                    return_value=SimpleNamespace(returncode=code, stdout=output)), self.assertRaises(RuntimeError):
+                lab.verify_saved_authorization()
+
     def test_success_requires_saved_authorization_and_complete_lifecycle(self):
         mode = "OZERO_INSTALLED_LINUX_VPN_STAGE=real-polkit-agent-required"
         complete = "OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_OK"

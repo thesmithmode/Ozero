@@ -393,9 +393,30 @@ def read_protocol(process):
         data += chunk
         if len(data) > 4096:
             raise RuntimeError("Unexpected authentication protocol output")
+    verify_broker_frames(data)
+
+
+def verify_broker_frames(data):
     expected = [{"event": event, "version": 1, "uid": os.getuid()} for event in ("authorized", "ready")]
     if [json.loads(line) for line in data.splitlines()] != expected:
         raise RuntimeError("The real helper did not confirm the exact synthetic caller identity")
+
+
+def verify_saved_authorization():
+    # Polkit watches rules.d asynchronously. A probe must never supply a
+    # password, trigger a terminal agent, or leave a rejected challenge open.
+    command = ["/usr/bin/pkexec", "--disable-internal-agent", "/usr/libexec/ozero/ozero-net-helper", "session"]
+    deadline = time.monotonic() + 8
+    while True:
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, timeout=10)
+        if result.returncode == 0:
+            verify_broker_frames(result.stdout)
+            stage("OZERO_POLKIT_SAVED_AUTHORIZATION_VERIFIED")
+            return
+        if result.returncode != 127 or result.stdout or time.monotonic() >= deadline:
+            raise RuntimeError("Saved authorization did not reopen an unattended broker")
+        time.sleep(.25)
 
 
 def focus_window(window):
@@ -552,6 +573,9 @@ def run_lifecycle(launcher, password, namespace):
                             raise RuntimeError("The real app authentication attempt was rejected")
                         if pid not in submitted:
                             submitted[pid] = window
+                            # Reject and retire this verified prompt on the failure path too.
+                            focus_window(window)
+                            run(["xdotool", "key", "Escape"])
                             raise RuntimeError("Stored authorization unexpectedly prompted again")
                     time.sleep(.1)
                 result = application.returncode
@@ -606,6 +630,7 @@ def probe(service, namespace, launcher):
         require_active_session()
         check_prompt(None, service=False, cancel=True)
         check_prompt(password, service=False)
+        verify_saved_authorization()
         run_lifecycle(launcher, password, namespace)
 
 
@@ -929,6 +954,8 @@ if __name__ == "__main__":
                 "Authorized helper exited before readiness": "BROKER_EXIT_BEFORE_READY",
                 "The real helper did not confirm the exact synthetic caller identity": "BROKER_IDENTITY_FAILED",
                 "The visible authentication window is not the app's exact child": "WINDOW_OWNER_MISMATCH",
+                "Saved authorization did not reopen an unattended broker": "SAVED_AUTHORIZATION_MISSING",
+                "Stored authorization unexpectedly prompted again": "REPEATED_CHALLENGE",
                 "The real app authentication attempt was rejected": "LIFECYCLE_PASSWORD_REJECTED",
                 "The installed VPN did not establish and clean up through actual Polkit": "LIFECYCLE_EVIDENCE_MISSING",
                 "Ordinary menu launch did not paint inside the active local session": "MENU_LAUNCH_FAILED",
