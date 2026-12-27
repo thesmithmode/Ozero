@@ -2666,8 +2666,12 @@ jobs:
         run: |
           set -Eeuo pipefail
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
-          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
-            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --single-vmess
+          log="$RUNNER_TEMP/installed-linux-gfvpn-vmess-https-smoke.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --single-vmess 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_GFVPN_SINGLE_VMESS_HTTPS_FIXTURE_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=gfvpn-single-vmess' >> "$log"
       - name: Verify installed single gfVPN Trojan TLS fixture policy HTTPS
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
@@ -2679,9 +2683,11 @@ jobs:
           set -Eeuo pipefail
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
           log="$RUNNER_TEMP/installed-linux-gfvpn-trojan-https-smoke.log"
-          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --single-trojan 2>&1 | tee "$log"
           grep -Fqx 'OZERO_GFVPN_SINGLE_TROJAN_HTTPS_FIXTURE_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=gfvpn-single-trojan' >> "$log"
       - name: Verify installed single gfVPN Hysteria2 TLS fixture policy HTTPS
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
@@ -2693,9 +2699,11 @@ jobs:
           set -Eeuo pipefail
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
           log="$RUNNER_TEMP/installed-linux-gfvpn-hysteria-https-smoke.log"
-          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --single-hysteria 2>&1 | tee "$log"
           grep -Fqx 'OZERO_GFVPN_SINGLE_HYSTERIA2_HTTPS_FIXTURE_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=gfvpn-single-hysteria' >> "$log"
       - name: Verify synthetic VPN handover and single gfVPN VMess policy HTTPS
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (

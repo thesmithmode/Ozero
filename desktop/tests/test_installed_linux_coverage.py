@@ -24,6 +24,15 @@ def exec_data(session, class_id, name, probes=True):
 
 
 class InstalledLinuxCoverageTest(unittest.TestCase):
+    def test_gfvpn_scenarios_are_distinct_and_do_not_reuse_handover_receipts(self):
+        self.assertEqual("gfvpn-fixture", cov.gfvpn_scenario(False, False, False, False, False))
+        self.assertEqual("gfvpn-handover", cov.gfvpn_scenario(False, True, False, False, False))
+        self.assertEqual("gfvpn-single-vmess", cov.gfvpn_scenario(True, False, True, False, False))
+        self.assertEqual("gfvpn-single-trojan", cov.gfvpn_scenario(True, False, False, True, False))
+        self.assertEqual("gfvpn-single-hysteria", cov.gfvpn_scenario(True, False, False, False, True))
+        self.assertIsNone(cov.gfvpn_scenario(True, True, True, False, False))
+        self.assertIsNone(cov.gfvpn_scenario(True, False, False, False, False))
+
     def test_extended_scenarios_match_the_workflow_scope_and_require_ordered_handover(self):
         with patch.dict(os.environ, {}, clear=True):
             self.assertEqual(set(cov.required_scenarios()), cov.BASE_SCENARIOS)

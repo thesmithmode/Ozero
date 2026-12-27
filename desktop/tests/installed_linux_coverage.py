@@ -56,6 +56,12 @@ SCENARIOS = {
                       "OZERO_GFVPN_HTTPS_TUN_VLESS_OK", "InstalledLinuxGfVpnPolicySmoke"),
     "gfvpn-handover": ("handover-installed-linux-gfvpn-https-smoke.log",
                        "OZERO_GFVPN_HTTPS_TUN_VLESS_OK", "InstalledLinuxFixtureHandoverSmoke"),
+    "gfvpn-single-vmess": ("installed-linux-gfvpn-vmess-https-smoke.log",
+                           "OZERO_GFVPN_SINGLE_VMESS_HTTPS_FIXTURE_OK", "InstalledLinuxGfVpnPolicySmoke"),
+    "gfvpn-single-trojan": ("installed-linux-gfvpn-trojan-https-smoke.log",
+                            "OZERO_GFVPN_SINGLE_TROJAN_HTTPS_FIXTURE_OK", "InstalledLinuxGfVpnPolicySmoke"),
+    "gfvpn-single-hysteria": ("installed-linux-gfvpn-hysteria-https-smoke.log",
+                              "OZERO_GFVPN_SINGLE_HYSTERIA2_HTTPS_FIXTURE_OK", "InstalledLinuxGfVpnPolicySmoke"),
     "byedpi-fixture": ("installed-linux-bye-https-smoke.log",
                        "OZERO_INSTALLED_BYEDPI_POLICY_TUN_HTTPS_OK", "InstalledLinuxByeDpiPolicySmoke"),
     "byedpi-handover": ("handover-installed-linux-bye-https-smoke.log",
@@ -68,6 +74,17 @@ SCENARIOS = {
 
 
 BASE_SCENARIOS = frozenset({"policy-ordinary", "policy-groups", "policy-direct-nft", "policy-gfvpn", "fptn", "ipv6-block"})
+
+
+def gfvpn_scenario(tls_fixture, handover_fixture, single_vmess, single_trojan, single_hysteria):
+    if not handover_fixture:
+        if single_hysteria:
+            return "gfvpn-single-hysteria"
+        if single_trojan:
+            return "gfvpn-single-trojan"
+        if single_vmess:
+            return "gfvpn-single-vmess"
+    return None if tls_fixture else "gfvpn-handover" if handover_fixture else "gfvpn-fixture"
 
 
 def required_scenarios():
