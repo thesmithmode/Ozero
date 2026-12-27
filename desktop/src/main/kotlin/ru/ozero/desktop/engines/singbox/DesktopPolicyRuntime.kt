@@ -175,6 +175,9 @@ internal class DesktopPolicyRuntime(
                     onRecovered = {
                         verified = false
                         errorMessage = null
+                        // Recovery supersedes a cancelled startup probe, so the new
+                        // network generation must be eligible for a fresh proof.
+                        session.proof.started = true
                         session.networkProof.changed(PolicyTime.now())
                         session.networkRecovery = PolicyNetworkRecovery.RECOVERING
                         session.evidence = PolicySession.Evidence(

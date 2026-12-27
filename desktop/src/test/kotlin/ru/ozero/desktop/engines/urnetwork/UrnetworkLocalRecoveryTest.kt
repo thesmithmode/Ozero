@@ -367,13 +367,19 @@ class UrnetworkLocalRecoveryTest {
     fun `chosen location alone cannot start traffic until a provider is connected`() {
         val states = ArrayDeque(listOf("DESTINATION_SET", "CONNECTING", "CONNECTED"))
         val observed = mutableListOf<String>()
+        val providerConnected = java.util.concurrent.atomic.AtomicBoolean(false)
+        connected = { if (providerConnected.get()) 1 else 0 }
+        providerReady = { if (providerConnected.get()) 1 else 0 }
         auth.connectionStatus = {
-            val status = states.removeFirstOrNull() ?: "CONNECTED"
-            if (observed.size < 3) {
-                assertTrue(sent.isEmpty(), "packet sent before provider confirmation")
-                observed += status
+            synchronized(states) {
+                val status = states.removeFirstOrNull() ?: "CONNECTED"
+                if (observed.size < 3) {
+                    assertTrue(sent.isEmpty(), "packet sent before provider confirmation")
+                    observed += status
+                }
+                if (status == "CONNECTED") providerConnected.set(true)
+                status
             }
-            status
         }
         val packet = byteArrayOf(0x45, 0, 0, 20)
         outbound.add(packet)
