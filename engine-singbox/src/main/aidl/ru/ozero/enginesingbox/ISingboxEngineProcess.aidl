@@ -14,5 +14,5 @@ interface ISingboxEngineProcess {
     int processId();
     SingboxStats getStats();
     String[] getRouteEvents();
-    void clearRouteEvents();
+    void clearRouteEventsBefore(long cutoffNanos);
 }

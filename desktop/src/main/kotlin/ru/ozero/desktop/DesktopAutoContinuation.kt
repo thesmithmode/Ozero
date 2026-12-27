@@ -153,6 +153,7 @@ internal class DesktopAutoRecovery(
         routes: () -> Set<DesktopVpnRouteOwner>? = DesktopVpnRoutes::snapshot,
     ): DesktopEngineSwitch.Session {
         var pending = true
+        var transfer: java.util.concurrent.CompletableFuture<Boolean>? = null
         return DesktopEngineSwitch.Session(
             readState = { if (pending) State.FAILED else State.STOPPED },
             cancelStart = {},
@@ -165,10 +166,21 @@ internal class DesktopAutoRecovery(
                     return@stop
                 }
                 if (!permitted || !current() || runtime.confirmedAutoLoss(previous.session) != loss) return@stop
-                val transfer = attempt.whileActive { runtime.disconnectForAutoLoss(previous.session) }
-                pending = transfer?.await() == false
+                transfer = attempt.whileActive { runtime.disconnectForAutoLoss(previous.session) }
+                pending = transfer?.copy()?.await() == false
             },
-        )
+        ).also { cleanupSession ->
+            cleanupSession.cancelCleanup = {
+                val started = transfer
+                if (started == null) {
+                    true
+                } else {
+                    val cleanup = started.handle { _, _ -> Unit }
+                        .thenCompose { runtime.disconnectForAutoLoss(previous.session, cancelled = true) }
+                    withTimeoutOrNull(3_000) { cleanup.copy().await() } == true
+                }
+            }
+        }
     }
 }
 

@@ -57,6 +57,23 @@ fun SingboxEngineSettingsScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val byeDpiChain by chainViewModel.state.collectAsStateWithLifecycle()
+    val importFile = rememberSingboxFileImporter(viewModel)
+
+    val mainState = singboxMainState(state).copy(
+        byeDpiChainEnabled = byeDpiChain.enabled,
+        byeDpiChainAvailable = byeDpiChain.available,
+        byeDpiChainEditable = byeDpiChain.idle,
+    )
+    val labels = singboxMainLabels()
+    SingboxMainScreen(
+        state = mainState,
+        labels = labels,
+        actions = singboxMainActions(state, viewModel, chainViewModel, onBack, onOpenAdvanced, importFile),
+    )
+}
+
+@Composable
+private fun rememberSingboxFileImporter(viewModel: SingboxEngineSettingsViewModel): () -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var importJob by remember { mutableStateOf<Job?>(null) }
@@ -100,66 +117,66 @@ fun SingboxEngineSettingsScreen(
         )
     }
 
-    val mainState = singboxMainState(state).copy(
-        byeDpiChainEnabled = byeDpiChain.enabled,
-        byeDpiChainAvailable = byeDpiChain.available,
-        byeDpiChainEditable = byeDpiChain.idle,
-    )
-    val labels = singboxMainLabels()
-    SingboxMainScreen(
-        state = mainState,
-        labels = labels,
-        actions = SingboxMainActions(
-            back = onBack,
-            openAdvanced = onOpenAdvanced,
-            selectAuto = { viewModel.onSetAutoSelect(true) },
-            selectProfile = { id ->
+    return { filePickerLauncher.launch(arrayOf("text/*", "application/octet-stream")) }
+}
+
+private fun singboxMainActions(
+    state: SingboxSettingsUiState,
+    viewModel: SingboxEngineSettingsViewModel,
+    chainViewModel: ByeDpiChainViewModel,
+    onBack: () -> Unit,
+    onOpenAdvanced: () -> Unit,
+    importFile: () -> Unit,
+): SingboxMainActions {
+    return SingboxMainActions(
+        back = onBack,
+        openAdvanced = onOpenAdvanced,
+        selectAuto = { viewModel.onSetAutoSelect(true) },
+        selectProfile = { id ->
+            state.groupProfiles.values.asSequence().flatten()
+                .firstOrNull { it.id.toString() == id }?.let(viewModel::onProfileSelect)
+        },
+        selectAutoGroup = { viewModel.onSelectAutoGroup(it.toLong()) },
+        setExcludedCountries = { group, countries ->
+            viewModel.onSetExcludedCountries(group.toLong(), countries)
+        },
+        pinProfile = { id, pinned ->
+            val profileId = id.toLong()
+            if (pinned) {
                 state.groupProfiles.values.asSequence().flatten()
-                    .firstOrNull { it.id.toString() == id }?.let(viewModel::onProfileSelect)
-            },
-            selectAutoGroup = { viewModel.onSelectAutoGroup(it.toLong()) },
-            setExcludedCountries = { group, countries ->
-                viewModel.onSetExcludedCountries(group.toLong(), countries)
-            },
-            pinProfile = { id, pinned ->
-                val profileId = id.toLong()
-                if (pinned) {
-                    state.groupProfiles.values.asSequence().flatten()
-                        .firstOrNull { it.id == profileId }?.let(viewModel::onPinProfile)
-                } else {
-                    viewModel.onUnpinProfile(profileId)
-                }
-            },
-            toggleGroup = { viewModel.onGroupExpand(it.toLong()) },
-            refreshGroup = { viewModel.onRefresh(it.toLong()) },
-            pingGroup = { viewModel.onPing(it.toLong()) },
-            deleteGroup = { id -> state.groups.firstOrNull { it.id.toString() == id }?.let(viewModel::onDeleteGroup) },
-            cancelRefresh = { viewModel.onCancel(refresh = true) },
-            cancelPing = { viewModel.onCancel(ping = true) },
-            refreshAll = { viewModel.onRefresh() },
-            pingAll = { viewModel.onPing() },
-            chainAdd = { id ->
-                state.allProfiles.firstOrNull { it.id.toString() == id }?.let(viewModel::onChainProfileAdd)
-            },
-            chainRemove = { viewModel.onChainProfileRemove(it.toLong()) },
-            chainMove = { id, delta -> viewModel.onChainProfileMove(id.toLong(), delta) },
-            byeDpiChainChange = chainViewModel::setEnabled,
-            showAddMenu = viewModel::onShowAddMenu,
-            showAddGroup = viewModel::onAddGroupDialog,
-            addGroupName = { viewModel.onAddGroupFieldChanged(name = it) },
-            addGroupUrl = { viewModel.onAddGroupFieldChanged(url = it) },
-            confirmAddGroup = viewModel::onAddGroupConfirm,
-            showManualLinks = viewModel::onShowAddManualLinksDialog,
-            manualInput = { viewModel.onManualLinksFieldChanged(input = it) },
-            manualGroupName = { viewModel.onManualLinksFieldChanged(groupName = it) },
-            confirmManual = { viewModel.onConfirmManualLinks() },
-            importFile = { filePickerLauncher.launch(arrayOf("text/*", "application/octet-stream")) },
-            confirmInsecure = viewModel::onConfirmInsecureRefresh,
-        ),
+                    .firstOrNull { it.id == profileId }?.let(viewModel::onPinProfile)
+            } else {
+                viewModel.onUnpinProfile(profileId)
+            }
+        },
+        toggleGroup = { viewModel.onGroupExpand(it.toLong()) },
+        refreshGroup = { viewModel.onRefresh(it.toLong()) },
+        pingGroup = { viewModel.onPing(it.toLong()) },
+        deleteGroup = { id -> state.groups.firstOrNull { it.id.toString() == id }?.let(viewModel::onDeleteGroup) },
+        cancelRefresh = { viewModel.onCancel(refresh = true) },
+        cancelPing = { viewModel.onCancel(ping = true) },
+        refreshAll = { viewModel.onRefresh() },
+        pingAll = { viewModel.onPing() },
+        chainAdd = { id ->
+            state.allProfiles.firstOrNull { it.id.toString() == id }?.let(viewModel::onChainProfileAdd)
+        },
+        chainRemove = { viewModel.onChainProfileRemove(it.toLong()) },
+        chainMove = { id, delta -> viewModel.onChainProfileMove(id.toLong(), delta) },
+        byeDpiChainChange = chainViewModel::setEnabled,
+        showAddMenu = viewModel::onShowAddMenu,
+        showAddGroup = viewModel::onAddGroupDialog,
+        addGroupName = { viewModel.onAddGroupFieldChanged(name = it) },
+        addGroupUrl = { viewModel.onAddGroupFieldChanged(url = it) },
+        confirmAddGroup = viewModel::onAddGroupConfirm,
+        showManualLinks = viewModel::onShowAddManualLinksDialog,
+        manualInput = { viewModel.onManualLinksFieldChanged(input = it) },
+        manualGroupName = { viewModel.onManualLinksFieldChanged(groupName = it) },
+        confirmManual = { viewModel.onConfirmManualLinks() },
+        importFile = importFile,
+        confirmInsecure = viewModel::onConfirmInsecureRefresh,
     )
 }
 
-@Suppress("CyclomaticComplexMethod", "CognitiveComplexMethod", "NestedBlockDepth")
 @Composable
 private fun singboxMainState(state: SingboxSettingsUiState): SingboxMainState {
     val profiles = state.allProfiles.associateByTo(mutableMapOf()) { it.id }
@@ -167,44 +184,9 @@ private fun singboxMainState(state: SingboxSettingsUiState): SingboxMainState {
     state.pinnedProfile?.let { profiles[it.id] = it }
     val chainPresentation = singboxChainPresentation(
         state.allProfiles, { it.id }, state.selectedProfileId, state.chainProfileIds,
-    )
+    ).withEligibleAndroidAdditions()
     return SingboxMainState(
-        groups = state.groups.map { group ->
-            val error = state.groupRefreshErrors[group.id] ?: group.lastRefreshErrorCode
-            SingboxMainGroup(
-                id = group.id.toString(), title = group.name, status = subscriptionGroupStatusText(group),
-                menuTag = "singbox-group-menu-${group.id}",
-                expanded = state.expandedGroupId == group.id, failed = group.lastRefreshErrorCode != null,
-                refreshing = group.id in state.isRefreshing, pinging = group.id in state.isPinging,
-                hasRefreshSource = group.hasRefreshSource,
-                countryCodes = ru.ozero.singboxfmt.singboxCountryChoices(
-                    (state.groupProfiles[group.id] ?: emptyList()).map { it.name },
-                    state.excludedCountriesByGroup[group.id].orEmpty(),
-                ),
-                excludedCountries = state.excludedCountriesByGroup[group.id].orEmpty(),
-                autoSelected = state.isAutoSelectMode && state.autoGroupId == group.id,
-                error = error?.let { stringResource(R.string.singbox_refresh_error, singboxRefreshErrorText(it)) },
-                profiles = (state.groupProfiles[group.id] ?: emptyList()).map { profile ->
-                    val display = profile.name.toSingboxProfileDisplay()
-                    val status = when {
-                        profile.latencyMs >= 0 -> singboxLatencyText(profile.latencyMs.toLong())
-                        profile.latencyMs == SingboxProbeService.LATENCY_FAILED ->
-                            singboxProbeErrorText(profile.probeError)
-                        else -> stringResource(R.string.singbox_latency_untested)
-                    }
-                    SingboxMainProfile(
-                        profile.id.toString(), display.title, display.subtitle,
-                        selected = profile.id == state.selectedProfileId &&
-                            (profile.id != state.pinnedProfileId || profile.id == state.pinnedProfile?.id),
-                        pinned = profile.id == state.pinnedProfile?.id,
-                        testing = profile.id in state.testingProfileIds,
-                        pending = profile.id in state.pendingProfileIds,
-                        status = status, latencyMs = profile.latencyMs.takeIf { it >= 0 }?.toLong(),
-                        probeFailed = profile.latencyMs == SingboxProbeService.LATENCY_FAILED,
-                    )
-                },
-            )
-        },
+        groups = singboxMainGroups(state),
         autoSelected = state.isAutoSelectMode && state.autoGroupId == null,
         missingPinnedProfileId = state.pinnedProfileId?.takeIf { it !in profiles }?.toString(),
         currentServer = if (state.isAutoSelectMode) {
@@ -252,6 +234,51 @@ private fun singboxMainState(state: SingboxSettingsUiState): SingboxMainState {
         },
         savingManual = state.savingManualLinks, showInsecureConfirmation = state.pendingInsecureRefreshGroupId != null,
     )
+}
+
+@Composable
+private fun singboxMainGroups(state: SingboxSettingsUiState): List<SingboxMainGroup> {
+    return state.groups.map { group ->
+        val error = state.groupRefreshErrors[group.id] ?: group.lastRefreshErrorCode
+        SingboxMainGroup(
+            id = group.id.toString(), title = group.name, status = subscriptionGroupStatusText(group),
+            menuTag = "singbox-group-menu-${group.id}",
+            expanded = state.expandedGroupId == group.id, failed = group.lastRefreshErrorCode != null,
+            refreshing = group.id in state.isRefreshing, pinging = group.id in state.isPinging,
+            hasRefreshSource = group.hasRefreshSource,
+            countryCodes = ru.ozero.singboxfmt.singboxCountryChoices(
+                (state.groupProfiles[group.id] ?: emptyList()).map { it.name },
+                state.excludedCountriesByGroup[group.id].orEmpty(),
+            ),
+            excludedCountries = state.excludedCountriesByGroup[group.id].orEmpty(),
+            autoSelected = state.isAutoSelectMode && state.autoGroupId == group.id,
+            error = error?.let { stringResource(R.string.singbox_refresh_error, singboxRefreshErrorText(it)) },
+            profiles = singboxGroupProfiles(state, group),
+        )
+    }
+}
+
+@Composable
+private fun singboxGroupProfiles(state: SingboxSettingsUiState, group: SubscriptionGroup): List<SingboxMainProfile> {
+    return (state.groupProfiles[group.id] ?: emptyList()).map { profile ->
+        val display = profile.name.toSingboxProfileDisplay()
+        val status = when {
+            profile.latencyMs >= 0 -> singboxLatencyText(profile.latencyMs.toLong())
+            profile.latencyMs == SingboxProbeService.LATENCY_FAILED ->
+                singboxProbeErrorText(profile.probeError)
+            else -> stringResource(R.string.singbox_latency_untested)
+        }
+        SingboxMainProfile(
+            profile.id.toString(), display.title, display.subtitle,
+            selected = profile.id == state.selectedProfileId &&
+                (profile.id != state.pinnedProfileId || profile.id == state.pinnedProfile?.id),
+            pinned = profile.id == state.pinnedProfile?.id,
+            testing = profile.id in state.testingProfileIds,
+            pending = profile.id in state.pendingProfileIds,
+            status = status, latencyMs = profile.latencyMs.takeIf { it >= 0 }?.toLong(),
+            probeFailed = profile.latencyMs == SingboxProbeService.LATENCY_FAILED,
+        )
+    }
 }
 
 @Composable

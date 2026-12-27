@@ -14,11 +14,12 @@ WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.y
 
 
 class CoverageGateContractTest(unittest.TestCase):
-    def test_rollup_depends_on_every_other_ci_job_and_fails_closed(self):
+    def test_rollup_depends_on_every_build_job_and_fails_closed(self):
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         jobs = workflow["jobs"]
         gate = jobs["coverage-gate"]
-        expected = set(jobs) - {"coverage-gate"}
+        # compare-ui is an independent workflow_dispatch mode, skipped in builds.
+        expected = set(jobs) - {"coverage-gate", "compare-ui"}
 
         self.assertEqual(expected, set(gate["needs"]))
         self.assertIn("always()", gate["if"])
@@ -40,19 +41,36 @@ class CoverageGateContractTest(unittest.TestCase):
         passed = run_gate()
         self.assertEqual(0, passed.returncode, passed.stderr)
         for job in sorted(expected):
-            with self.subTest(job=job):
-                results[job]["result"] = "failure"
-                failed = run_gate()
-                self.assertNotEqual(0, failed.returncode)
-                self.assertIn(f"::error::{job} returned failure", failed.stdout)
-                results[job]["result"] = "success"
+            for result in ("failure", "skipped", "cancelled", "missing"):
+                with self.subTest(job=job, result=result):
+                    results[job] = {} if result == "missing" else {"result": result}
+                    failed = run_gate()
+                    self.assertNotEqual(0, failed.returncode)
+                    self.assertIn(f"::error::{job} returned {result}", failed.stdout)
+                    results[job] = {"result": "success"}
 
-        results["test-app"]["result"] = "skipped"
-        results["assemble-debug"]["result"] = "cancelled"
-        failed = run_gate()
-        self.assertNotEqual(0, failed.returncode)
-        self.assertIn("::error::test-app returned skipped", failed.stdout)
-        self.assertIn("::error::assemble-debug returned cancelled", failed.stdout)
+        results.clear()
+        self.assertNotEqual(0, run_gate().returncode)
+
+    def test_ui_comparison_is_a_separate_dispatch_mode(self):
+        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        compare = jobs["compare-ui"]
+        self.assertEqual(
+            "github.event_name == 'workflow_dispatch' && "
+            "(inputs.compare_android_run != '' || inputs.compare_desktop_run != '')",
+            compare["if"],
+        )
+        self.assertEqual("./.github/workflows/compare-ui.yml", compare["uses"])
+        self.assertEqual(
+            {"android-run": "${{ inputs.compare_android_run }}",
+             "desktop-run": "${{ inputs.compare_desktop_run }}"},
+            compare["with"],
+        )
+        self.assertEqual(
+            "github.event_name != 'workflow_dispatch' || "
+            "(inputs.compare_android_run == '' && inputs.compare_desktop_run == '')",
+            jobs["detect-open-pr-for-same-sha"]["if"],
+        )
 
     def test_android_jobs_produce_fresh_coverage_once(self):
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))

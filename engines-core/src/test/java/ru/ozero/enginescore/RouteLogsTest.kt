@@ -24,6 +24,25 @@ class RouteLogsTest {
     }
 
     @Test
+    fun `delayed clear removes only routes recorded before cutoff`() {
+        var now = 10L
+        val buffer = RouteLogBuffer(clock = { now })
+        buffer.record(RouteNetwork.TCP, RoutePath.DIRECT)
+        now = 30L
+        buffer.record(RouteNetwork.UDP, RoutePath.PROXY)
+        buffer.clearBefore(20L)
+        assertEquals(listOf(2L), buffer.events.value.map { it.sequence })
+    }
+
+    @Test
+    fun `clear preserves routes with the same clock reading as the cutoff`() {
+        val buffer = RouteLogBuffer(clock = { 20L })
+        buffer.record(RouteNetwork.TCP, RoutePath.DIRECT)
+        buffer.clearBefore(20L)
+        assertEquals(listOf(1L), buffer.events.value.map { it.sequence })
+    }
+
+    @Test
     fun `recorded route retains network path and outbound`() {
         val buffer = RouteLogBuffer()
         buffer.record(RouteNetwork.UDP, RoutePath.PROXY, RouteOutbound.HYSTERIA2)

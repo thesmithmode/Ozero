@@ -126,11 +126,31 @@ def target_config(target, ndk):
     return {'GOOS': 'android', 'GOARCH': 'arm64' if target == 'arm64-v8a' else 'amd64', 'CGO_ENABLED': '1', 'CC': str(cc)}, False
 
 
+def prepare_dependencies(source, env):
+    # Downloading the complete graph adds sums even with -mod=readonly. Keep
+    # those sums in a separate modfile; Go authenticates missing sums via sumdb.
+    original_mod = (source / 'go.mod').read_bytes()
+    original_sum = (source / 'go.sum').read_bytes()
+    build_mod = source.parent / 'ozero-build.mod'
+    build_sum = source.parent / 'ozero-build.sum'
+    build_mod.write_bytes(original_mod)
+    build_sum.write_bytes(original_sum)
+    env.update({'GOFLAGS': '-mod=readonly -modfile=../ozero-build.mod',
+                'GOSUMDB': 'sum.golang.org', 'GONOSUMDB': '', 'GOPRIVATE': ''})
+    command(['go', 'mod', 'download', 'all'], source, env=env)
+    command(['go', 'mod', 'verify'], source, env=env)
+    if (source / 'go.mod').read_bytes() != original_mod or build_mod.read_bytes() != original_mod:
+        raise RuntimeError('Dependency module definition changed')
+    if ((source / 'go.sum').read_bytes() != original_sum or
+            not set(original_sum.splitlines()).issubset(set(build_sum.read_bytes().splitlines()))):
+        raise RuntimeError('Dependency checksums changed')
+
+
 def stage(target, ndk, source_bundle=None):
     target_env, windows = target_config(target, ndk)
     env = os.environ.copy()
     env.update(target_env)
-    env.update({'GOTOOLCHAIN': 'local', 'GOWORK': 'off', 'GOFLAGS': '-mod=readonly'})
+    env.update({'GOTOOLCHAIN': 'local', 'GOWORK': 'off'})
     with tempfile.TemporaryDirectory(prefix='ozero-psiphon-build-') as tmp:
         source = Path(tmp) / 'source'
         source.mkdir()
@@ -147,11 +167,7 @@ def stage(target, ndk, source_bundle=None):
         app.mkdir()
         for file in (ROOT / 'scripts/psiphon').glob('*.go'):
             shutil.copyfile(file, app / file.name)
-        original_sum = (source / 'go.sum').read_bytes()
-        command(['go', 'mod', 'download', 'all'], source, env=env)
-        command(['go', 'mod', 'verify'], source, env=env)
-        if (source / 'go.sum').read_bytes() != original_sum:
-            raise RuntimeError('Dependency checksums changed')
+        prepare_dependencies(source, env)
         # Tests run on the runner before cross compilation.
         test_env = env.copy()
         for key in ('GOOS', 'GOARCH', 'CC'):

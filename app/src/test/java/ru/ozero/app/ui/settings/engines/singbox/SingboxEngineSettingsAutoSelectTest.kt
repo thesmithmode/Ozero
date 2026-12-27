@@ -59,95 +59,96 @@ class SingboxEngineSettingsAutoSelectTest {
         Dispatchers.resetMain()
     }
 
-    private fun buildViewModel(): SingboxEngineSettingsViewModel {
-        val groupDao = object : SubscriptionGroupDao {
-            override fun getAllFlow(): Flow<List<SubscriptionGroup>> = groupsFlow
-            override suspend fun getAll(): List<SubscriptionGroup> = groupsFlow.value
+    private fun groupDao(): SubscriptionGroupDao = object : SubscriptionGroupDao {
+        override fun getAllFlow(): Flow<List<SubscriptionGroup>> = groupsFlow
+        override suspend fun getAll(): List<SubscriptionGroup> = groupsFlow.value
 
-            override suspend fun getAllForRefresh(): List<SubscriptionGroup> = groupsFlow.value
-            override suspend fun getById(id: Long): SubscriptionGroup? = groupsFlow.value.find { it.id == id }
-            override suspend fun getByUrl(url: String): SubscriptionGroup? = null
-            override suspend fun getBuiltins(): List<SubscriptionGroup> = emptyList()
-            override suspend fun getProfileIdsByGroupId(groupId: Long): List<Long> = emptyList()
-            override suspend fun count(): Int = groupsFlow.value.size
-            override suspend fun insert(group: SubscriptionGroup): Long = group.id
-            override suspend fun update(group: SubscriptionGroup) {}
-            override suspend fun updateAllowInsecureTls(id: Long, enabled: Boolean) {}
+        override suspend fun getAllForRefresh(): List<SubscriptionGroup> = groupsFlow.value
+        override suspend fun getById(id: Long): SubscriptionGroup? = groupsFlow.value.find { it.id == id }
+        override suspend fun getByUrl(url: String): SubscriptionGroup? = null
+        override suspend fun getBuiltins(): List<SubscriptionGroup> = emptyList()
+        override suspend fun getProfileIdsByGroupId(groupId: Long): List<Long> = emptyList()
+        override suspend fun count(): Int = groupsFlow.value.size
+        override suspend fun insert(group: SubscriptionGroup): Long = group.id
+        override suspend fun update(group: SubscriptionGroup) {}
+        override suspend fun updateAllowInsecureTls(id: Long, enabled: Boolean) {}
 
-            override suspend fun tryBeginRefresh(id: Long, expectedGeneration: Long, attemptAt: Long): Int = 0
+        override suspend fun tryBeginRefresh(id: Long, expectedGeneration: Long, attemptAt: Long): Int = 0
 
-            override suspend fun commitRefresh(
-                id: Long,
-                refreshGeneration: Long,
-                lastUpdated: Long,
-                lastAttemptAt: Long,
-                lastRefreshErrorCode: String?,
-                lastServerCount: Int,
-                bytesUsed: Long,
-                bytesRemaining: Long,
-                expiryDate: Long,
-            ): Int = 0
-            override suspend fun delete(group: SubscriptionGroup) {}
+        override suspend fun commitRefresh(
+            id: Long,
+            refreshGeneration: Long,
+            lastUpdated: Long,
+            lastAttemptAt: Long,
+            lastRefreshErrorCode: String?,
+            lastServerCount: Int,
+            bytesUsed: Long,
+            bytesRemaining: Long,
+            expiryDate: Long,
+        ): Int = 0
+        override suspend fun delete(group: SubscriptionGroup) {}
+    }
+
+    private fun profileDao(): ProxyProfileDao = object : ProxyProfileDao {
+        override fun getAllFlow(): Flow<List<ProxyProfile>> = MutableStateFlow(emptyList())
+        override fun getAllLimitedFlow(limit: Int): Flow<List<ProxyProfile>> = MutableStateFlow(emptyList())
+        override fun getAutoCandidatesFlow(limit: Int): Flow<List<ProxyProfile>> = MutableStateFlow(emptyList())
+        override fun getByGroupIdFlow(groupId: Long): Flow<List<ProxyProfile>> = MutableStateFlow(emptyList())
+        override fun getByGroupIdLimitedFlow(groupId: Long, limit: Int): Flow<List<ProxyProfile>> =
+            MutableStateFlow(emptyList())
+        override suspend fun getByGroupId(groupId: Long): List<ProxyProfile> = emptyList()
+        override suspend fun getByGroupIdLimited(groupId: Long, limit: Int): List<ProxyProfile> = emptyList()
+        override suspend fun getAutoCandidatesByGroupId(groupId: Long, limit: Int): List<ProxyProfile> =
+            emptyList()
+        override suspend fun getById(id: Long): ProxyProfile? = null
+        override fun getByIdFlow(id: Long): Flow<ProxyProfile?> = MutableStateFlow(null)
+        override suspend fun insert(profile: ProxyProfile): Long = profile.id
+        override suspend fun insertAll(profiles: List<ProxyProfile>) {}
+        override suspend fun insertAllIgnoringConflicts(profiles: List<ProxyProfile>): List<Long> =
+            profiles.map { it.id.takeIf { id -> id != 0L } ?: 1L }
+        override suspend fun deleteByGroupId(groupId: Long) {}
+        override suspend fun getIdsByGroupId(groupId: Long): List<Long> = emptyList()
+        override suspend fun deleteByIds(ids: List<Long>) {}
+        override suspend fun updateProbeResult(id: Long, latency: Int, probeError: String?, lastProbeAt: Long) {}
+        override suspend fun updateProbeResultIfCurrent(
+            id: Long,
+            protocolType: Int,
+            beanBlob: ByteArray,
+            latency: Int,
+            probeError: String?,
+            lastProbeAt: Long,
+        ): Int = 0
+        override suspend fun countByGroupId(groupId: Long): Int = 0
+        override suspend fun update(profile: ProxyProfile) {}
+        override suspend fun delete(profile: ProxyProfile) {}
+    }
+
+    private fun proxyChainDao(): ProxyChainDao = object : ProxyChainDao {
+        private val chainStepsFlow = MutableStateFlow(emptyList<ProxyChainStep>())
+
+        override fun getAllFlow(): Flow<List<ProxyChainStep>> = chainStepsFlow
+        override suspend fun getAll(): List<ProxyChainStep> = chainStepsFlow.value
+        override suspend fun clear() {
+            chainStepsFlow.value = emptyList()
         }
-        val profileDao = object : ProxyProfileDao {
-            override fun getAllFlow(): Flow<List<ProxyProfile>> = MutableStateFlow(emptyList())
-            override fun getAllLimitedFlow(limit: Int): Flow<List<ProxyProfile>> = MutableStateFlow(emptyList())
-            override fun getAutoCandidatesFlow(limit: Int): Flow<List<ProxyProfile>> = MutableStateFlow(emptyList())
-            override fun getByGroupIdFlow(groupId: Long): Flow<List<ProxyProfile>> = MutableStateFlow(emptyList())
-            override fun getByGroupIdLimitedFlow(groupId: Long, limit: Int): Flow<List<ProxyProfile>> =
-                MutableStateFlow(emptyList())
-            override suspend fun getByGroupId(groupId: Long): List<ProxyProfile> = emptyList()
-            override suspend fun getByGroupIdLimited(groupId: Long, limit: Int): List<ProxyProfile> = emptyList()
-            override suspend fun getAutoCandidatesByGroupId(groupId: Long, limit: Int): List<ProxyProfile> =
-                emptyList()
-            override suspend fun getById(id: Long): ProxyProfile? = null
-            override fun getByIdFlow(id: Long): Flow<ProxyProfile?> = MutableStateFlow(null)
-            override suspend fun insert(profile: ProxyProfile): Long = profile.id
-            override suspend fun insertAll(profiles: List<ProxyProfile>) {}
-            override suspend fun insertAllIgnoringConflicts(profiles: List<ProxyProfile>): List<Long> =
-                profiles.map { it.id.takeIf { id -> id != 0L } ?: 1L }
-            override suspend fun deleteByGroupId(groupId: Long) {}
-            override suspend fun getIdsByGroupId(groupId: Long): List<Long> = emptyList()
-            override suspend fun deleteByIds(ids: List<Long>) {}
-            override suspend fun updateProbeResult(id: Long, latency: Int, probeError: String?, lastProbeAt: Long) {}
-            override suspend fun updateProbeResultIfCurrent(
-                id: Long,
-                protocolType: Int,
-                beanBlob: ByteArray,
-                latency: Int,
-                probeError: String?,
-                lastProbeAt: Long,
-            ): Int = 0
-            override suspend fun countByGroupId(groupId: Long): Int = 0
-            override suspend fun update(profile: ProxyProfile) {}
-            override suspend fun delete(profile: ProxyProfile) {}
+        override suspend fun deleteByProfileIds(profileIds: Set<Long>) {
+            chainStepsFlow.value = chainStepsFlow.value.filterNot { it.profileId in profileIds }
         }
-        val proxyChainDao = object : ProxyChainDao {
-            private val chainStepsFlow = MutableStateFlow(emptyList<ProxyChainStep>())
+        override suspend fun insertAll(steps: List<ProxyChainStep>) {
+            chainStepsFlow.value = steps
+        }
+    }
 
-            override fun getAllFlow(): Flow<List<ProxyChainStep>> = chainStepsFlow
-            override suspend fun getAll(): List<ProxyChainStep> = chainStepsFlow.value
-            override suspend fun clear() {
-                chainStepsFlow.value = emptyList()
-            }
-            override suspend fun deleteByProfileIds(profileIds: Set<Long>) {
-                chainStepsFlow.value = chainStepsFlow.value.filterNot { it.profileId in profileIds }
-            }
-            override suspend fun insertAll(steps: List<ProxyChainStep>) {
-                chainStepsFlow.value = steps
-            }
-        }
-        return SingboxEngineSettingsViewModel(
+    private fun buildViewModel(): SingboxEngineSettingsViewModel = SingboxEngineSettingsViewModel(
             appContext = mockk(relaxed = true),
             dataStore = dataStore,
-            groupDao = groupDao,
-            profileDao = profileDao,
-            proxyChainDao = proxyChainDao,
+            groupDao = groupDao(),
+            profileDao = profileDao(),
+            proxyChainDao = proxyChainDao(),
             rawUpdater = mockk(relaxed = true),
             groupSeeder = mockk(relaxed = true),
             probeService = mockk(relaxed = true),
         )
-    }
 
     @Test
     fun `onSetAutoSelect true stores selectedProfileId as -1L in DataStore`() = runTest {

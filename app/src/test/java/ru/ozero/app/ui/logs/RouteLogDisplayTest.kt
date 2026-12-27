@@ -16,13 +16,13 @@ class RouteLogDisplayTest {
         val oldEvent = RouteLogEvent(1, RouteNetwork.TCP, RoutePath.DIRECT, 0)
         val oldGeneration = state.generation
         state.update(oldGeneration, listOf(oldEvent))
-        state.beginClear()
+        state.beginClear(20L)
         assertEquals(emptyList<RouteLogEvent>(), state.events.value)
         state.update(oldGeneration, listOf(oldEvent))
         state.update(state.generation, listOf(oldEvent))
         assertEquals(emptyList<RouteLogEvent>(), state.events.value)
         val duringClear = state.generation
-        state.finishClear()
+        state.finishClear(20L)
         state.update(oldGeneration, listOf(oldEvent))
         state.update(duringClear, listOf(oldEvent))
         assertEquals(emptyList<RouteLogEvent>(), state.events.value)

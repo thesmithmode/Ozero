@@ -71,8 +71,8 @@ class SingboxBinderRoundTripTest {
         assertEquals(3000L, endpoint.timeout)
         assertEquals(SingboxStats(true, 11, 12, 13, 14, 15), client.stats)
         client.stop(9)
-        client.clearRouteEvents()
-        assertTrue(endpoint.routesCleared)
+        client.clearRouteEventsBefore(42L)
+        assertEquals(42L, endpoint.clearBefore)
         assertFalse(client.runtimeRunning())
         assertEquals(request.recycles, response.recycles)
         assertEquals(16, request.recycles)
@@ -171,7 +171,7 @@ class SingboxBinderRoundTripTest {
         var owner: Long? = null
         var timeout = 0L
         val configs = mutableListOf<String>()
-        var routesCleared = false
+        var clearBefore: Long? = null
 
         override fun startWithConfig(id: Long, fd: ParcelFileDescriptor?, config: String, guard: ISingboxProtector) {
             assertNull(fd)
@@ -207,8 +207,8 @@ class SingboxBinderRoundTripTest {
         override fun runtimeRunning() = owner != null
         override fun processId() = 271
         override fun getRouteEvents(): Array<String> = emptyArray()
-        override fun clearRouteEvents() {
-            routesCleared = true
+        override fun clearRouteEventsBefore(cutoffNanos: Long) {
+            clearBefore = cutoffNanos
         }
         override fun getStats() = if (runtimeRunning()) SingboxStats(true, 11, 12, 13, 14, 15) else null
     }

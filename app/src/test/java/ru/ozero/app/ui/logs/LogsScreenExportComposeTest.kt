@@ -18,9 +18,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -112,12 +111,10 @@ class LogsScreenExportComposeTest {
         compose.runOnUiThread {
             model = LogsViewModel(buffer, reader).also { it.ioContext = Dispatchers.Main.immediate }
         }
-        var routes by mutableStateOf(listOf(RouteLogEvent(1, RouteNetwork.TCP, RoutePath.DIRECT, 0)))
+        val routes = mutableStateOf(listOf(RouteLogEvent(1, RouteNetwork.TCP, RoutePath.DIRECT, 0)))
         compose.setContent {
-            OzeroTheme {
-                LogsScreenWithRouteEvents(onBack = {}, viewModel = model, routeEvents = routes) {
-                    routes = emptyList()
-                }
+            CompositionLocalProvider(LocalRouteEventOverride provides (routes to { routes.value = emptyList() })) {
+                OzeroTheme { LogsScreen(onBack = {}, viewModel = model) }
             }
         }
         compose.waitForIdle()

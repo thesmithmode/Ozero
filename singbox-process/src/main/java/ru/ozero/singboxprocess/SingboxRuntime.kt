@@ -239,7 +239,9 @@ internal object SingboxRuntime {
                 org.json.JSONObject(runtimeConfig).optJSONObject("experimental")?.optJSONObject("clash_api") != null
             }.getOrDefault(false)
         ) {
-            routeObservation = RouteObservation(ru.ozero.enginescore.SingboxRoutes(runtimeConfig)).also { it.start() }
+            routeObservation = RouteObservation(
+                ru.ozero.enginescore.SingboxRoutes(runtimeConfig), android.os.SystemClock::elapsedRealtimeNanos,
+            ).also { it.start() }
         }
         persistCheckpoint("runtime-started role=$runtimeRole owner=$ownerId fd=$tunFd")
         PersistentLoggers.info(TAG, "runtime started role=$runtimeRole owner=$ownerId fd=$tunFd")

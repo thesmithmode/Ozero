@@ -30,38 +30,51 @@ data class RouteLogEvent(
     val via: List<RouteOutbound> = emptyList(),
 )
 
-class RouteLogBuffer(private val capacity: Int = 100) {
+class RouteLogBuffer(private val capacity: Int = 100, private val clock: () -> Long = System::nanoTime) {
     init {
         require(capacity > 0)
     }
 
     private var sequence = 0L
+    private var timedEvents = emptyList<Pair<Long, RouteLogEvent>>()
     private val mutableEvents = MutableStateFlow<List<RouteLogEvent>>(emptyList())
     val events: StateFlow<List<RouteLogEvent>> = mutableEvents.asStateFlow()
 
     fun record(network: RouteNetwork, path: RoutePath, outbound: RouteOutbound? = null) {
-        append(network, path, outbound, emptyList())
+        append(network, path, outbound, emptyList(), clock)
     }
 
-    fun record(network: RouteNetwork, route: SingboxRoutes.Hop) {
+    fun record(network: RouteNetwork, route: SingboxRoutes.Hop, clock: () -> Long = this.clock) {
         val via = generateSequence(route.upstream) { it.upstream }.map { it.outbound }.toList()
-        append(network, route.path, route.outbound, via)
+        append(network, route.path, route.outbound, via, clock)
     }
 
     @Synchronized
-    private fun append(network: RouteNetwork, path: RoutePath, outbound: RouteOutbound?, via: List<RouteOutbound>) {
+    private fun append(
+        network: RouteNetwork, path: RoutePath, outbound: RouteOutbound?, via: List<RouteOutbound>,
+        clock: () -> Long,
+    ) {
         val event = RouteLogEvent(++sequence, network, path, outbound = outbound, via = via)
-        mutableEvents.value = (mutableEvents.value + event).takeLast(capacity)
+        timedEvents = (timedEvents + (clock() to event)).takeLast(capacity)
+        mutableEvents.value = timedEvents.map { it.second }
     }
 
     @Synchronized
     fun clear() {
+        timedEvents = emptyList()
         mutableEvents.value = emptyList()
+    }
+
+    @Synchronized
+    fun clearBefore(cutoffNanos: Long) {
+        timedEvents = timedEvents.filter { it.first >= cutoffNanos }
+        mutableEvents.value = timedEvents.map { it.second }
     }
 
     @Synchronized
     fun reset() {
         sequence = 0L
+        timedEvents = emptyList()
         mutableEvents.value = emptyList()
     }
 }

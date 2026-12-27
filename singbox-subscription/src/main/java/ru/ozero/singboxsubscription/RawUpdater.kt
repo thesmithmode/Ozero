@@ -83,7 +83,6 @@ class RawUpdater(
         }
     }
 
-    @Suppress("LongMethod", "CyclomaticComplexMethod", "CognitiveComplexMethod")
     private suspend fun downloadAndCommit(
         group: SubscriptionGroup,
         allowInsecureRetry: Boolean,
@@ -110,57 +109,8 @@ class RawUpdater(
             )
             val subInfo = SubscriptionInfoParser.parse(response.userInfo)
 
-            var rejectedModern = 0
-            val parsedBeans = Base64BundleParser.parse(body) { rejectedModern++ }
-                .ifEmpty { RawShareLinksParser.parseSubscription(body) { rejectedModern++ } }
-            if (rejectedModern > 0) {
-                Log.w(TAG, "subscription rejected unsupported modern profiles count=$rejectedModern")
-            }
-            if (parsedBeans.isEmpty()) throw SubscriptionNoProfilesException()
-            val parsedWindow = parsedBeans.take(MAX_PROFILES_PER_GROUP)
-            logSupportDiagnostics(group.id, parsedWindow)
-            val beans = parsedWindow.filter { ConfigBuilder.supportDecision(it) is BeanSupportDecision.Supported }
-            if (beans.isEmpty()) throw SubscriptionNoProfilesException()
-
-            val profiles = beans.mapIndexed { idx, bean ->
-                ProxyProfile(
-                    groupId = group.id,
-                    name = bean.name.ifBlank { "Server ${idx + 1}" },
-                    beanBlob = KryoSerializer.serialize(bean),
-                    protocolType = protocolTypeOf(bean),
-                    userOrder = idx,
-                )
-            }.distinctBy { it.stableFullIdentityKey() }
-            val existingProfiles = profileDao.getAutoCandidatesByGroupId(group.id, MAX_PROFILES_PER_GROUP)
-            val incomingBaseKeyCounts = profiles
-                .groupingBy { it.stableBaseIdentityKey() }
-                .eachCount()
-            val existingByBaseIdentity = existingProfiles
-                .groupBy { it.stableBaseIdentityKey() }
-                .mapValues { (_, matches) -> matches.toMutableList() }
-            val existingByFullIdentity = existingProfiles
-                .groupBy { it.stableFullIdentityKey() }
-                .mapValues { (_, matches) -> matches.toMutableList() }
-            val profilesWithStableIds = profiles.map { profile ->
-                val baseKey = profile.stableBaseIdentityKey()
-                val useFullKey = (incomingBaseKeyCounts[baseKey] ?: 0) > 1 ||
-                    ((existingByBaseIdentity[baseKey]?.size ?: 0) > 1)
-                val matched = if (useFullKey) {
-                    existingByFullIdentity[profile.stableFullIdentityKey()]?.removeFirstOrNull()
-                } else {
-                    existingByBaseIdentity[baseKey]?.removeFirstOrNull()
-                }
-                if (matched != null) {
-                    profile.copy(
-                        id = matched.id,
-                        latencyMs = matched.latencyMs,
-                        probeError = matched.probeError,
-                        lastProbeAt = matched.lastProbeAt,
-                    )
-                } else {
-                    profile
-                }
-            }
+            val profiles = parseProfiles(group.id, body)
+            val profilesWithStableIds = retainStableIds(group.id, profiles)
             val currentGroup = groupDao.getById(group.id)
                 ?: group.copy(lastAttemptAt = lastAttemptAt, refreshGeneration = refreshGeneration)
             val usedBytes = subInfo?.let { it.uploadBytes + it.downloadBytes } ?: currentGroup.bytesUsed
@@ -176,50 +126,7 @@ class RawUpdater(
                 bytesRemaining = remainingBytes,
                 expiryDate = subInfo?.expiryTimestamp ?: currentGroup.expiryDate,
             )
-            val committed = if (database != null) {
-                var didCommit = false
-                database.withTransaction {
-                    val current = groupDao.getById(group.id)
-                    if (current?.refreshGeneration == refreshGeneration) {
-                        profileDao.replaceForGroup(
-                            group.id,
-                            profilesWithStableIds,
-                        )
-                        didCommit = groupDao.commitRefresh(
-                            id = group.id,
-                            refreshGeneration = refreshGeneration,
-                            lastUpdated = updatedGroup.lastUpdated,
-                            lastAttemptAt = updatedGroup.lastAttemptAt,
-                            lastRefreshErrorCode = updatedGroup.lastRefreshErrorCode,
-                            lastServerCount = updatedGroup.lastServerCount,
-                            bytesUsed = updatedGroup.bytesUsed,
-                            bytesRemaining = updatedGroup.bytesRemaining,
-                            expiryDate = updatedGroup.expiryDate,
-                        ) == 1
-                    }
-                }
-                didCommit
-            } else {
-                if (groupDao.getById(group.id)?.refreshGeneration != refreshGeneration) {
-                    false
-                } else {
-                    profileDao.replaceForGroup(
-                        group.id,
-                        profilesWithStableIds,
-                    )
-                    groupDao.commitRefresh(
-                        id = group.id,
-                        refreshGeneration = refreshGeneration,
-                        lastUpdated = updatedGroup.lastUpdated,
-                        lastAttemptAt = updatedGroup.lastAttemptAt,
-                        lastRefreshErrorCode = updatedGroup.lastRefreshErrorCode,
-                        lastServerCount = updatedGroup.lastServerCount,
-                        bytesUsed = updatedGroup.bytesUsed,
-                        bytesRemaining = updatedGroup.bytesRemaining,
-                        expiryDate = updatedGroup.expiryDate,
-                    ) == 1
-                }
-            }
+            val committed = commitProfiles(group.id, refreshGeneration, profilesWithStableIds, updatedGroup)
             if (!committed) {
                 Log.i(TAG, "refresh superseded groupId=${group.id} generation=$refreshGeneration")
                 return@runCatching 0
@@ -243,6 +150,115 @@ class RawUpdater(
             return reconcileSelections().map { result.getOrThrow() }
         }
         return result
+    }
+
+    private fun parseProfiles(groupId: Long, body: String): List<ProxyProfile> {
+        var rejectedModern = 0
+        val parsedBeans = Base64BundleParser.parse(body) { rejectedModern++ }
+            .ifEmpty { RawShareLinksParser.parseSubscription(body) { rejectedModern++ } }
+        if (rejectedModern > 0) {
+            Log.w(TAG, "subscription rejected unsupported modern profiles count=$rejectedModern")
+        }
+        if (parsedBeans.isEmpty()) throw SubscriptionNoProfilesException()
+        val parsedWindow = parsedBeans.take(MAX_PROFILES_PER_GROUP)
+        logSupportDiagnostics(groupId, parsedWindow)
+        val beans = parsedWindow.filter { ConfigBuilder.supportDecision(it) is BeanSupportDecision.Supported }
+        if (beans.isEmpty()) throw SubscriptionNoProfilesException()
+
+        return beans.mapIndexed { idx, bean ->
+            ProxyProfile(
+                groupId = groupId,
+                name = bean.name.ifBlank { "Server ${idx + 1}" },
+                beanBlob = KryoSerializer.serialize(bean),
+                protocolType = protocolTypeOf(bean),
+                userOrder = idx,
+            )
+        }.distinctBy { it.stableFullIdentityKey() }
+    }
+
+    private suspend fun retainStableIds(groupId: Long, profiles: List<ProxyProfile>): List<ProxyProfile> {
+        val existingProfiles = profileDao.getAutoCandidatesByGroupId(groupId, MAX_PROFILES_PER_GROUP)
+        val incomingBaseKeyCounts = profiles
+            .groupingBy { it.stableBaseIdentityKey() }
+            .eachCount()
+        val existingByBaseIdentity = existingProfiles
+            .groupBy { it.stableBaseIdentityKey() }
+            .mapValues { (_, matches) -> matches.toMutableList() }
+        val existingByFullIdentity = existingProfiles
+            .groupBy { it.stableFullIdentityKey() }
+            .mapValues { (_, matches) -> matches.toMutableList() }
+        return profiles.map { profile ->
+            val baseKey = profile.stableBaseIdentityKey()
+            val useFullKey = (incomingBaseKeyCounts[baseKey] ?: 0) > 1 ||
+                ((existingByBaseIdentity[baseKey]?.size ?: 0) > 1)
+            val matched = if (useFullKey) {
+                existingByFullIdentity[profile.stableFullIdentityKey()]?.removeFirstOrNull()
+            } else {
+                existingByBaseIdentity[baseKey]?.removeFirstOrNull()
+            }
+            if (matched != null) {
+                profile.copy(
+                    id = matched.id,
+                    latencyMs = matched.latencyMs,
+                    probeError = matched.probeError,
+                    lastProbeAt = matched.lastProbeAt,
+                )
+            } else {
+                profile
+            }
+        }
+    }
+
+    private suspend fun commitProfiles(
+        groupId: Long,
+        refreshGeneration: Long,
+        profilesWithStableIds: List<ProxyProfile>,
+        updatedGroup: SubscriptionGroup,
+    ): Boolean {
+        return if (database != null) {
+            var didCommit = false
+            database.withTransaction {
+                val current = groupDao.getById(groupId)
+                if (current?.refreshGeneration == refreshGeneration) {
+                    profileDao.replaceForGroup(
+                        groupId,
+                        profilesWithStableIds,
+                    )
+                    didCommit = groupDao.commitRefresh(
+                        id = groupId,
+                        refreshGeneration = refreshGeneration,
+                        lastUpdated = updatedGroup.lastUpdated,
+                        lastAttemptAt = updatedGroup.lastAttemptAt,
+                        lastRefreshErrorCode = updatedGroup.lastRefreshErrorCode,
+                        lastServerCount = updatedGroup.lastServerCount,
+                        bytesUsed = updatedGroup.bytesUsed,
+                        bytesRemaining = updatedGroup.bytesRemaining,
+                        expiryDate = updatedGroup.expiryDate,
+                    ) == 1
+                }
+            }
+            didCommit
+        } else {
+            if (groupDao.getById(groupId)?.refreshGeneration != refreshGeneration) {
+                false
+            } else {
+                profileDao.replaceForGroup(
+                    groupId,
+                    profilesWithStableIds,
+                )
+                groupDao.commitRefresh(
+                    id = groupId,
+                    refreshGeneration = refreshGeneration,
+                    lastUpdated = updatedGroup.lastUpdated,
+                    lastAttemptAt = updatedGroup.lastAttemptAt,
+                    lastRefreshErrorCode = updatedGroup.lastRefreshErrorCode,
+                    lastServerCount = updatedGroup.lastServerCount,
+                    bytesUsed = updatedGroup.bytesUsed,
+                    bytesRemaining = updatedGroup.bytesRemaining,
+                    expiryDate = updatedGroup.expiryDate,
+                ) == 1
+            }
+        }
     }
 
     private suspend fun reconcileSelections(): Result<Unit> = try {

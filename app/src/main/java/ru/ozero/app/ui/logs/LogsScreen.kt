@@ -18,7 +18,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.FileProvider
@@ -27,7 +26,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ru.ozero.app.R
 import ru.ozero.app.logging.LogEntry
@@ -42,16 +40,6 @@ import java.io.File
 fun LogsScreen(onBack: () -> Unit, viewModel: LogsViewModel = hiltViewModel()) {
     val (routeEventState, clearRouteEvents) = rememberRouteEvents()
     val routeEvents by routeEventState
-    LogsScreenWithRouteEvents(onBack, viewModel, routeEvents, clearRouteEvents)
-}
-
-@Composable
-internal fun LogsScreenWithRouteEvents(
-    onBack: () -> Unit,
-    viewModel: LogsViewModel,
-    routeEvents: List<RouteLogEvent>,
-    clearRouteEvents: () -> Unit,
-) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     BackHandler(onBack = onBack)
     LogsScreenContent(
@@ -197,22 +185,25 @@ object LogsScreenTestTags {
 
 @Composable
 private fun rememberRouteEvents(): Pair<androidx.compose.runtime.State<List<RouteLogEvent>>, () -> Unit> {
+    LocalRouteEventOverride.current?.let { return it }
     val context = LocalContext.current.applicationContext
     val remote = remember { mutableStateOf<ISingboxEngineProcess?>(null) }
-    val scope = rememberCoroutineScope()
-    val snapshots = remember(context) { RouteEventSnapshots() }
+    val snapshots = routeEventSnapshots
     LaunchedEffect(context) {
         var bound = false
         var bindingDied = false
         val connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                snapshots.invalidate()
                 remote.value = ISingboxEngineProcess.Stub.asInterface(binder)
             }
             override fun onServiceDisconnected(name: ComponentName?) {
                 remote.value = null
+                snapshots.invalidate()
             }
             override fun onBindingDied(name: ComponentName?) {
                 remote.value = null
+                snapshots.invalidate()
                 bindingDied = true
             }
         }
@@ -226,32 +217,27 @@ private fun rememberRouteEvents(): Pair<androidx.compose.runtime.State<List<Rout
                 if (!bound) {
                     bound = context.bindService(Intent(context, SingboxEngineService::class.java), connection, 0)
                 }
-                val version = snapshots.generation
                 val current = remote.value
-                val snapshot = if (current == null) {
-                    emptyList()
-                } else {
-                    withContext(Dispatchers.IO) {
-                        runCatching { current.routeEvents.mapNotNull(::decodeRouteLogEvent) }.getOrDefault(emptyList())
+                val source = current?.let { process ->
+                    object : RouteEventSource {
+                        override suspend fun clearBefore(cutoffNanos: Long) = withContext(Dispatchers.IO) {
+                            process.clearRouteEventsBefore(cutoffNanos)
+                        }
+                        override suspend fun read(): List<RouteLogEvent> = withContext(Dispatchers.IO) {
+                            process.routeEvents.mapNotNull(::decodeRouteLogEvent)
+                        }
                     }
                 }
-                snapshots.update(version, snapshot)
+                snapshots.refresh(source)
                 delay(1_000)
             }
         } finally {
             if (bound) context.unbindService(connection)
             remote.value = null
+            snapshots.invalidate()
         }
     }
     return snapshots.events to {
-        val current = remote.value
-        snapshots.beginClear()
-        scope.launch {
-            try {
-                withContext(Dispatchers.IO) { runCatching { current?.clearRouteEvents() } }
-            } finally {
-                snapshots.finishClear()
-            }
-        }
+        snapshots.beginClear(android.os.SystemClock.elapsedRealtimeNanos())
     }
 }

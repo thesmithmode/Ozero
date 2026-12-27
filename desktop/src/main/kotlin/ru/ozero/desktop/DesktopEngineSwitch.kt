@@ -1,6 +1,9 @@
 package ru.ozero.desktop
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import ru.ozero.desktop.engines.singbox.ProtectedAutoStart
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
@@ -14,7 +17,9 @@ internal class DesktopEngineSwitch(
         val readState: () -> State,
         val cancelStart: () -> Unit,
         val stop: suspend () -> Unit,
-    )
+    ) {
+        var cancelCleanup: suspend () -> Boolean = { true }
+    }
 
     private val lock = Any()
 
@@ -187,7 +192,17 @@ internal class DesktopEngineSwitch(
             if (!allowReplacement && hasNewActiveSession(sessions, retryGuard)) {
                 return DesktopEngineStartOutcome.Rejected
             }
-            cleanupAndStart(attempt, admission.predecessor, sessions, start)
+            val result = cleanupAndStart(attempt, admission.predecessor, sessions, start)
+            if ((attempt.isCancelled || result != DesktopEngineStartOutcome.Started) &&
+                !cleanupCancelledSessions(sessions)
+            ) {
+                DesktopEngineStartOutcome.Failed(false, "Не удалось очистить отменённое подключение.")
+            } else {
+                result
+            }
+        } catch (cancelled: CancellationException) {
+            withContext(NonCancellable) { cleanupCancelledSessions(sessions) }
+            throw cancelled
         } finally {
             synchronized(lock) {
                 if (active === attempt) active = null
@@ -261,6 +276,9 @@ internal class DesktopEngineSwitch(
             if (result is DesktopEngineStartOutcome.Failed) attempt.fail()
         }
     }
+
+    private suspend fun cleanupCancelledSessions(sessions: List<Session>): Boolean =
+        sessions.map { it.cancelCleanup() }.all { it }
 
     suspend fun disconnectSessions(sessions: List<Session>): Boolean =
         withTimeoutOrNull(timeoutMillis) { sessions.all { stop(it) == State.STOPPED } } ?: false

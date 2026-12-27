@@ -12,6 +12,54 @@ SPEC.loader.exec_module(staging)
 
 
 class StagingTest(unittest.TestCase):
+    def test_download_preserves_pinned_files_and_accepts_verified_additional_sums(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            source.mkdir()
+            (source / 'go.mod').write_bytes(b'module example.org/sdk\n')
+            original = b'example.org/one v1 h1:original\n'
+            (source / 'go.sum').write_bytes(original)
+            calls = []
+
+            def go(args, cwd, env=None, capture=False):
+                calls.append(args)
+                self.assertEqual(env['GOSUMDB'], 'sum.golang.org')
+                self.assertEqual(env['GONOSUMDB'], '')
+                self.assertEqual(env['GOPRIVATE'], '')
+                self.assertIn('-modfile=../ozero-build.mod', env['GOFLAGS'])
+                if args == ['go', 'mod', 'download', 'all']:
+                    (root / 'ozero-build.sum').write_bytes(original + b'example.org/two v1 h1:verified\n')
+
+            env = {'GOSUMDB': 'off', 'GONOSUMDB': '*', 'GOPRIVATE': '*'}
+            with patch.object(staging, 'command', side_effect=go):
+                staging.prepare_dependencies(source, env)
+            self.assertEqual((source / 'go.sum').read_bytes(), original)
+            self.assertEqual((source / 'go.mod').read_bytes(), b'module example.org/sdk\n')
+            self.assertEqual(calls, [['go', 'mod', 'download', 'all'], ['go', 'mod', 'verify']])
+
+    def test_download_rejects_changed_pinned_sums_or_module(self):
+        for changed in ('sum', 'mod', 'original'):
+            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                source = root / 'source'
+                source.mkdir()
+                (source / 'go.mod').write_bytes(b'module example.org/sdk\n')
+                (source / 'go.sum').write_bytes(b'example.org/one v1 h1:original\n')
+
+                def go(args, cwd, env=None, capture=False):
+                    if args == ['go', 'mod', 'download', 'all']:
+                        if changed == 'sum':
+                            (root / 'ozero-build.sum').write_bytes(b'example.org/one v1 h1:changed\n')
+                        elif changed == 'mod':
+                            (root / 'ozero-build.mod').write_bytes(b'module changed\n')
+                        else:
+                            (source / 'go.sum').write_bytes(b'changed\n')
+
+                with patch.object(staging, 'command', side_effect=go):
+                    with self.assertRaises(RuntimeError):
+                        staging.prepare_dependencies(source, {})
+
     def test_native_smoke_rejects_invalid_input_silently(self):
         result = unittest.mock.Mock(returncode=1, stdout=b'', stderr=b'')
         with patch.object(staging.subprocess, 'run', return_value=result) as run:

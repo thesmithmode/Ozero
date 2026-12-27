@@ -10,32 +10,47 @@ import kotlinx.coroutines.launch
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 
-/** Called by the local connection monitor. Traffic probes require changed evidence or a network event. */
+/** Called by the local connection monitor. */
 internal fun DesktopAppState.scheduleDesktopPolicyRecheck() {
     scheduleDesktopAutoContinuation()
     val probe = policyProbe ?: return
-    policyRuntime.schedulePolicyRecheck(probe, coroutineScope, onResult = { recordLinuxProbeReason(it) })
+    val owner = autoContinuation.get()
+    fun currentAuto(session: DesktopPolicyRuntime.PolicySession): Boolean = owner != null &&
+        autoContinuation.get() === owner && owner.session === session && owner.history.isCurrent() &&
+        !autoConnectPending && userPreferences.effectiveManualEngineId() == null &&
+        engineSwitch.isLatestAttempt(owner.owner)
+    policyRuntime.schedulePolicyRecheck(
+        probe, coroutineScope, onResult = { recordLinuxProbeReason(it) },
+        periodicOwner = ::currentAuto,
+        periodicNetwork = { network -> owner?.history?.matchesKnownNetwork(network) == true },
+    )
 }
 
 internal fun DesktopPolicyRuntime.schedulePolicyRecheck(
     probe: DesktopPolicyProbe,
     scope: CoroutineScope,
     onResult: (LinuxPolicyProbeResult) -> Unit = {},
+    periodicOwner: (DesktopPolicyRuntime.PolicySession) -> Boolean = { false },
+    periodicNetwork: (List<String>?) -> Boolean = { false },
     physicalNetwork: () -> List<String>? = { DesktopPhysicalNetworkFingerprint.currentForPolicy() },
 ): Job? {
     val session = currentPolicySession ?: return null
-    if (!recheck(session)) return null
+    val periodic = periodicOwner(session)
+    if (!recheck(session, periodicAuto = periodic)) return null
     lateinit var task: Job
     task = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+        val periodicClaim = isPeriodicProbe(session, task)
         val result = try {
             val before = physicalNetwork()
             currentCoroutineContext().ensureActive()
+            if (periodicClaim && (!periodicOwner(session) || !periodicNetwork(before))) return@launch
             if (before.isNullOrEmpty()) {
                 LinuxPolicyProbeResult.Unavailable("Не удалось определить физическую сеть для повторной проверки.")
             } else {
                 val evidence = probe.verify(session)
                 val after = physicalNetwork()
                 currentCoroutineContext().ensureActive()
+                if (periodicClaim && (!periodicOwner(session) || !periodicNetwork(after))) return@launch
                 if (after.isNullOrEmpty() || before != after) {
                     LinuxPolicyProbeResult.Unavailable("Физическая сеть изменилась во время проверки.")
                 } else {
@@ -47,10 +62,11 @@ internal fun DesktopPolicyRuntime.schedulePolicyRecheck(
             LinuxPolicyProbeResult.Unavailable("Не удалось повторно проверить соединение.")
         }
         currentCoroutineContext().ensureActive()
+        if (periodicClaim && !periodicOwner(session)) return@launch
         completeRecheck(session, task, result)
         if (currentPolicySession === session) onResult(result)
     }
-    if (!recheck(session, task)) {
+    if (!recheck(session, task, periodicAuto = periodic && periodicOwner(session))) {
         task.cancel()
         return null
     }

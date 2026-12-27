@@ -47,6 +47,7 @@ internal fun classifyRoute(network: String, outboundType: String): Pair<RouteNet
 /** Uses the existing libbox command socket. Pending entries hold only a native ID and typed hops. */
 internal class RouteObservation(
     private val catalog: SingboxRoutes,
+    private val clock: () -> Long = System::nanoTime,
     private val findClass: (String) -> Class<*> = { Class.forName(it) },
 ) {
     private data class Pending(val network: RouteNetwork, val route: SingboxRoutes.Hop)
@@ -125,7 +126,7 @@ internal class RouteObservation(
                 val connection = event.read("getConnection") ?: return
                 val attempt = identify(connection) ?: return
                 if (connection.hasReply()) {
-                    RouteLogs.buffer.record(attempt.network, attempt.route)
+                    RouteLogs.buffer.record(attempt.network, attempt.route, clock)
                 } else if (connection.read("getClosedAt") == 0L) {
                     if (pending.size >= MAX_PENDING) pending.remove(pending.keys.first())
                     pending[id] = attempt
@@ -133,14 +134,14 @@ internal class RouteObservation(
             }
             UPDATE -> {
                 if ((event.read("getDownlinkDelta") as? Long ?: 0L) > 0) {
-                    pending.remove(id)?.let { RouteLogs.buffer.record(it.network, it.route) }
+                    pending.remove(id)?.let { RouteLogs.buffer.record(it.network, it.route, clock) }
                 }
             }
             CLOSED -> {
                 val attempt = pending.remove(id) ?: return
                 val connection = event.read("getConnection") ?: return
                 if (connection.hasReply() && identify(connection) == attempt) {
-                    RouteLogs.buffer.record(attempt.network, attempt.route)
+                    RouteLogs.buffer.record(attempt.network, attempt.route, clock)
                 }
             }
             else -> pending.remove(id)

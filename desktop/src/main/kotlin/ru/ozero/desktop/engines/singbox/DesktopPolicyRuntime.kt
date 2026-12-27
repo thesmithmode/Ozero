@@ -82,12 +82,14 @@ internal class DesktopPolicyRuntime(
         internal var probe: Job? = null
         internal var everVerified = false
         internal val networkProof = PolicyNetworkProof()
+        internal val autoWatch = PolicyAutoWatch()
 
         @Volatile internal var networkRecovery = PolicyNetworkRecovery.NONE
         internal var probeNetworkGeneration = 0L
         internal var probeNetworkClaimed = false
     }
 
+    private var autoLossOwner: PolicySession? = null
     private var operationPending = false
     private var startupCommitted = false
     private var disconnecting = false
@@ -149,6 +151,7 @@ internal class DesktopPolicyRuntime(
         val inactive = runner?.state() != SingboxPolicyTunRunner.State.Active
         if (shutdown.closed || disconnecting || inactive) return@synchronized
         session.networkProof.changed(PolicyTime.now())
+        session.autoWatch.invalidate()
         session.networkRecovery = PolicyNetworkRecovery.RECOVERING
         val evidence = if (verified) {
             LinuxPolicyProbeResult.Unavailable("Соединение требует повторной проверки.")
@@ -160,7 +163,9 @@ internal class DesktopPolicyRuntime(
     }
 
     /** Check for stale evidence and optionally claim the next bounded probe. */
-    fun recheck(session: PolicySession, job: Job? = null): Boolean {
+    fun recheck(
+        session: PolicySession, job: Job? = null, periodicAuto: Boolean = false, now: PolicyTime = PolicyTime.now(),
+    ): Boolean {
         val revisions = session.proof.revisions()
         return synchronized(lock) {
             if (policySession !== session) return@synchronized false
@@ -191,6 +196,7 @@ internal class DesktopPolicyRuntime(
                         verified = false
                         errorMessage = null
                         session.networkProof.changed(PolicyTime.now())
+                        session.autoWatch.invalidate()
                         session.networkRecovery = PolicyNetworkRecovery.RECOVERING
                         session.evidence = PolicySession.Evidence(
                             ++proofGeneration,
@@ -201,6 +207,7 @@ internal class DesktopPolicyRuntime(
             ) {
                 return@synchronized false
             }
+            if (!session.proof.matches(revisions)) session.autoWatch.invalidate()
             if (verified && !session.proof.matches(revisions)) {
                 verified = false
                 session.evidence = PolicySession.Evidence(
@@ -208,11 +215,17 @@ internal class DesktopPolicyRuntime(
                     LinuxPolicyProbeResult.Unavailable("Соединение требует повторной проверки."),
                 )
             }
-            if (verified || operationPending) return@synchronized false
+            val periodicDue = session.periodicAutoDue(periodicAuto, autoProtection.held, verified, revisions, now)
+            if (verified && !periodicDue || operationPending) return@synchronized false
             if (disconnecting || shutdown.closed) return@synchronized false
             if (runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized false
-            val claimed = session.claimRecheck(revisions, job)
-            val recovery = session.networkProof.recovery(PolicyTime.now())
+            if (periodicDue && job == null) return@synchronized true
+            if (periodicDue) {
+                session.startPeriodicAuto(now)
+                verified = false
+            }
+            val claimed = session.claimRecheck(revisions, job, now)
+            val recovery = session.networkProof.recovery(now)
             if (session.networkRecovery != recovery) {
                 session.networkRecovery = recovery
                 session.evidence = PolicySession.Evidence(++proofGeneration, session.probeResult)
@@ -221,14 +234,19 @@ internal class DesktopPolicyRuntime(
         }
     }
 
-    fun completeRecheck(session: PolicySession, job: Job, result: LinuxPolicyProbeResult) {
+    fun isPeriodicProbe(session: PolicySession, job: Job): Boolean = synchronized(lock) {
+        policySession === session && session.probe === job && session.autoWatch.active
+    }
+
+    fun completeRecheck(
+        session: PolicySession, job: Job, result: LinuxPolicyProbeResult, now: PolicyTime = PolicyTime.now(),
+    ) {
         val revisions = session.proof.revisions()
         synchronized(lock) {
             if (policySession !== session || session.probe !== job || job.isCancelled) return@synchronized
             if (operationPending || disconnecting) return@synchronized
             if (runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized
             if (!session.proof.matches(revisions)) return@synchronized
-            val now = PolicyTime.now()
             if (!session.networkProof.current(session.probeNetworkGeneration, now, session.probeNetworkClaimed)) {
                 return@synchronized
             }
@@ -240,9 +258,13 @@ internal class DesktopPolicyRuntime(
                 )
             }
             session.networkRecovery = session.networkProof.recovery(now)
-            session.evidence = PolicySession.Evidence(++proofGeneration, result)
+            val evidence = session.autoWatch.record(result)
+            session.evidence = PolicySession.Evidence(++proofGeneration, evidence)
             verified = result is LinuxPolicyProbeResult.Verified
-            if (verified) session.everVerified = true
+            if (verified) {
+                session.everVerified = true
+                session.autoWatch.verified(now.nano)
+            }
             classifierRecovery.recordProofValidity(verified)
         }
     }
@@ -250,6 +272,7 @@ internal class DesktopPolicyRuntime(
     fun markVerified(
         expected: PolicySession? = null,
         result: LinuxPolicyProbeResult? = null,
+        now: PolicyTime = PolicyTime.now(),
     ): Boolean {
         val revisions = expected?.proof?.revisions().orEmpty()
         return synchronized(lock) {
@@ -264,7 +287,7 @@ internal class DesktopPolicyRuntime(
             if (expected != null) {
                 expected.proof.started = true
                 val current = expected.proof.startupCurrent(revisions) &&
-                    expected.networkProof.current(expected.probeNetworkGeneration, PolicyTime.now(), false)
+                    expected.networkProof.current(expected.probeNetworkGeneration, now, false)
                 verified = current && isConfirmedPolicyProof(result, expected.proof.hasReaders())
                 val proofResult = if (current && (result != null || !expected.proof.hasReaders())) {
                     result
@@ -275,7 +298,10 @@ internal class DesktopPolicyRuntime(
             } else {
                 verified = true
             }
-            if (verified && result is LinuxPolicyProbeResult.Verified) expected?.everVerified = true
+            if (verified && result is LinuxPolicyProbeResult.Verified && expected != null) {
+                expected.everVerified = true
+                expected.autoWatch.verified(now.nano)
+            }
             classifierRecovery.recordProofValidity(
                 verified && expected != null && result is LinuxPolicyProbeResult.Verified
             )
@@ -328,6 +354,7 @@ internal class DesktopPolicyRuntime(
                 outcome.complete(DesktopProxyConnection.StartOutcome.Rejected)
                 return outcome
             }
+            autoLossOwner = null
             operationPending = true
             operations.track(outcome)
             startupCommitted = false
@@ -570,8 +597,9 @@ internal class DesktopPolicyRuntime(
     fun disconnectSession(expected: PolicySession?): CompletableFuture<Boolean> =
         checkNotNull(beginDisconnect(expected, null))
 
-    fun disconnectForAutoLoss(expected: PolicySession): CompletableFuture<Boolean> =
-        checkNotNull(beginDisconnect(expected, null, transfer = true))
+    fun disconnectForAutoLoss(expected: PolicySession, cancelled: Boolean = false): CompletableFuture<Boolean> =
+        if (cancelled) checkNotNull(beginDisconnect(null, null, cancelledTransfer = expected))
+        else checkNotNull(beginDisconnect(expected, null, transfer = true))
 
     /** Claims this exact session before marking its leases for takeover. The callback must not perform IO. */
     fun disconnectSessionForTakeover(
@@ -588,6 +616,7 @@ internal class DesktopPolicyRuntime(
         owner: String?,
         prepareTakeover: (() -> Boolean)? = null,
         transfer: Boolean = false,
+        cancelledTransfer: PolicySession? = null,
     ): CompletableFuture<Boolean>? {
         val result = CompletableFuture<Boolean>()
         val pendingProbe: Job?
@@ -595,12 +624,15 @@ internal class DesktopPolicyRuntime(
         val retainGuard: Boolean
         synchronized(lock) {
             if (owner != null && engineId != owner) return null
+            if (cancelledTransfer != null && autoLossOwner !== cancelledTransfer) {
+                return CompletableFuture.completedFuture(true)
+            }
             if (operationPending || (expected != null && expected !== policySession)) {
                 if (prepareTakeover != null) return null
                 result.complete(false)
                 return result
             }
-            if (transfer && (expected == null || confirmedAutoLoss(expected) == null)) {
+            if (!autoLossTransferAllowed(transfer, expected, ::confirmedAutoLoss)) {
                 return CompletableFuture.completedFuture(false)
             }
             retainGuard = transfer || (expected != null && prepareTakeover == null && autoProtection.continuing)
@@ -617,6 +649,7 @@ internal class DesktopPolicyRuntime(
             }
             if (prepareTakeover != null && runner?.state() != SingboxPolicyTunRunner.State.Active) return null
             if (prepareTakeover != null && !runCatching(prepareTakeover).getOrDefault(false)) return null
+            autoLossOwner = if (transfer) expected else null
             pendingProbe = policySession?.probe
             cancelRecovery = classifierRecovery.inFlight
             policySession = null
@@ -722,6 +755,12 @@ private fun policyEvidenceMatches(
     return session.engineId == expected && engineId == expected && session.probeResult === result
 }
 
+private fun autoLossTransferAllowed(
+    transfer: Boolean,
+    expected: DesktopPolicyRuntime.PolicySession?,
+    confirmedLoss: (DesktopPolicyRuntime.PolicySession) -> AutoPolicyLoss?,
+): Boolean = !transfer || (expected != null && confirmedLoss(expected) != null)
+
 internal typealias EvidenceCheck = (DesktopPolicyRuntime.PolicySession?, String?, LinuxPolicyProbeResult?) -> Boolean
 
 private typealias PolicyStartOutcome = CompletableFuture<DesktopProxyConnection.StartOutcome>
@@ -795,10 +834,11 @@ private fun policyRuntimeSnapshot(
 }
 
 /** Session-local proof state; callers serialize decisions with the runtime lock. */
-private fun DesktopPolicyRuntime.PolicySession.claimRecheck(revisions: List<String?>, job: Job?): Boolean {
+private fun DesktopPolicyRuntime.PolicySession.claimRecheck(
+    revisions: List<String?>, job: Job?, networkNow: PolicyTime,
+): Boolean {
     if (probe?.isCompleted == false) return false
-    val now = System.nanoTime()
-    val networkNow = PolicyTime.now()
+    val now = networkNow.nano
     val revisionClaimable = proof.claimable(now, revisions)
     val networkClaimable = (proof.startupCurrent(revisions) || revisionClaimable) &&
         networkProof.claimable(networkNow)

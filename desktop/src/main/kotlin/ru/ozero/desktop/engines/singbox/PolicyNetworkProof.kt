@@ -59,8 +59,12 @@ internal class PolicyNetworkProof {
             pending = false
             return false
         }
+        return (failedAt?.let { now.elapsedSince(it) >= retryDelay } ?: true) && hasCapacity(now)
+    }
+
+    fun hasCapacity(now: PolicyTime): Boolean {
         while (claims.isNotEmpty() && now.elapsedSince(claims.first()) >= EVIDENCE_TTL) claims.removeFirst()
-        return (failedAt?.let { now.elapsedSince(it) >= retryDelay } ?: true) && claims.size < MAX_ATTEMPTS
+        return claims.size < MAX_ATTEMPTS
     }
 
     fun claim(now: PolicyTime) {

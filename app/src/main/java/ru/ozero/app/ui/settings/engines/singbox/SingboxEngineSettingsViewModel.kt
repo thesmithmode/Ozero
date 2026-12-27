@@ -30,8 +30,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import ru.ozero.app.di.bundledSingboxGroups
 import ru.ozero.enginewarp.DnsPresets
@@ -44,10 +42,8 @@ import ru.ozero.enginesingbox.matchesSingboxPin
 import ru.ozero.enginesingbox.singboxPinIdentity
 import ru.ozero.enginesingbox.singboxExcludedCountriesKey
 import ru.ozero.enginesingbox.SingboxPrefs
-import ru.ozero.enginesingbox.prioritizeSingboxAutoProfiles
 import ru.ozero.singboxconfig.BeanSupportDecision
 import ru.ozero.singboxconfig.ConfigBuilder
-import ru.ozero.singboxconfig.PersistedProtocol
 import ru.ozero.singboxfmt.KryoSerializer
 import ru.ozero.singboxroom.dao.ProxyChainDao
 import ru.ozero.singboxroom.dao.ProxyProfileDao
@@ -56,13 +52,8 @@ import ru.ozero.singboxroom.entity.ProxyProfile
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 import ru.ozero.singboxsubscription.GroupSeeder
 import ru.ozero.singboxsubscription.RawUpdater
-import ru.ozero.singboxsubscription.SubscriptionRefreshErrorCode
 import ru.ozero.singboxsubscription.isSupportedSubscriptionUrl
 import ru.ozero.singboxsubscription.parser.RawShareLinksParser
-import java.util.ArrayDeque
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
 enum class SortOrder {
@@ -119,33 +110,6 @@ private fun MutablePreferences.clearPin() {
     remove(SINGBOX_PIN_IDENTITY_KEY)
 }
 
-private class GroupProbeCompletionTracker(
-    profiles: List<ProxyProfile>,
-    private val uiState: MutableStateFlow<SingboxSettingsUiState>,
-    private val isCurrentGeneration: () -> Boolean,
-) {
-    private val profileGroupIds = profiles.associate { it.id to it.groupId }
-    private val pendingByGroup = profiles
-        .groupingBy { it.groupId }
-        .eachCount()
-        .mapValues { AtomicInteger(it.value) }
-    private val completedProfiles = ConcurrentHashMap.newKeySet<Long>()
-
-    val groupIds: Set<Long> = pendingByGroup.keys
-
-    fun complete(profileId: Long) {
-        if (!isCurrentGeneration() || !completedProfiles.add(profileId)) return
-        val groupId = profileGroupIds[profileId] ?: return
-        val groupCompleted = pendingByGroup[groupId]?.decrementAndGet() == 0
-        uiState.update { state ->
-            state.copy(
-                isPinging = if (groupCompleted) state.isPinging - groupId else state.isPinging,
-                pendingProfileIds = state.pendingProfileIds - profileId,
-            )
-        }
-    }
-}
-
 @Suppress("LargeClass", "TooManyFunctions")
 @HiltViewModel
 class SingboxEngineSettingsViewModel @Inject constructor(
@@ -160,19 +124,14 @@ class SingboxEngineSettingsViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SingboxSettingsUiState())
-    private val testingProfileCounts = ConcurrentHashMap<Long, AtomicInteger>()
-    private val pendingInsecureRefreshes = ArrayDeque<InsecureRefreshConsent>()
-    private val confirmedInsecureRefreshes = ArrayDeque<InsecureRefreshConsent>()
-    private val pendingInsecureRefreshLock = Any()
-    private val secureRefreshGenerations = mutableMapOf<Long, Long>()
-    private val probeGeneration = AtomicLong()
-    private val probeMutex = Mutex()
+    private val probes = SingboxSettingsProbes(viewModelScope, _uiState, groupDao, profileDao, probeService)
+    private val insecureRetry = InsecureSubscriptionRetry(viewModelScope, _uiState) {
+        refreshGroupInternal(it, allowInsecureRetry = true)
+    }
     private var manualImportJob: Job? = null
-    private var pingJob: Job? = null
     private var expandedGroupProfilesJob: Job? = null
     private val refreshingGroups = mutableSetOf<Long>()
     private var refreshJob: Job? = null
-    private var insecureRetryJob: Job? = null
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val preferencesWithPin = dataStore.data.flatMapLatest { prefs ->
@@ -344,9 +303,7 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     }
 
     fun onChainProfileAdd(profile: ProxyProfile) {
-        if (profile.protocolType == PersistedProtocol.LOCAL_PROXY.id ||
-            profile.protocolType == PersistedProtocol.ENTERPRISE_VPN.id
-        ) return
+        if (!profile.isChainEligible()) return
         viewModelScope.launch {
             val current = proxyChainDao.getAll().map { it.profileId }
             if (profile.id !in current) {
@@ -410,163 +367,25 @@ class SingboxEngineSettingsViewModel @Inject constructor(
         }
     }
 
-    fun onConfirmInsecureRefresh(confirmed: Boolean) {
-        val consent = consumePendingInsecureRefresh() ?: return
-        if (!confirmed) return
-        enqueueConfirmedInsecureRefresh(consent)
-    }
+    fun onConfirmInsecureRefresh(confirmed: Boolean) = insecureRetry.confirm(confirmed)
 
     fun onCancel(ping: Boolean = false, refresh: Boolean = false) {
-        if (ping) {
-            probeGeneration.incrementAndGet()
-            pingJob?.cancel()
-            testingProfileCounts.clear()
-            _uiState.update {
-                it.copy(
-                    isPinging = emptySet(),
-                    testingProfileIds = emptySet(),
-                    pendingProfileIds = emptySet(),
-                    isAutoSelecting = false,
-                )
-            }
-        }
+        if (ping) probes.cancel()
         if (refresh) {
             refreshJob?.cancel()
-            insecureRetryJob?.cancel()
-            clearInsecureRefreshQueues()
+            insecureRetry.cancel()
             _uiState.update { it.copy(isRefreshing = emptySet()) }
         }
     }
 
-    private fun launchProbe(block: suspend () -> Unit) {
-        pingJob?.cancel()
-        pingJob = viewModelScope.launch {
-            probeMutex.withLock { block() }
-        }
-    }
+    fun onPing(groupId: Long? = null) = probes.onPing(groupId)
 
-    fun onPing(groupId: Long? = null) {
-        launchProbe {
-            val generation = probeGeneration.incrementAndGet()
-            testingProfileCounts.clear()
-            _uiState.update {
-                it.copy(
-                    isPinging = emptySet(),
-                    testingProfileIds = emptySet(),
-                    pendingProfileIds = emptySet(),
-                    isAutoSelecting = false,
-                )
-            }
-            val groupIds = if (groupId != null) {
-                listOf(groupId)
-            } else {
-                groupDao.getAll().map { it.id }
-            }
-            var probeProfiles = emptyList<ProxyProfile>()
-            try {
-                probeProfiles = groupIds.flatMap { id -> profileDao.getByGroupId(id) }
-                val completionTracker = GroupProbeCompletionTracker(
-                    profiles = probeProfiles,
-                    uiState = _uiState,
-                    isCurrentGeneration = { generation == probeGeneration.get() },
-                )
-                _uiState.update { state ->
-                    state.copy(
-                        isPinging = state.isPinging + completionTracker.groupIds,
-                        pendingProfileIds = state.pendingProfileIds + probeProfiles.map { it.id },
-                    )
-                }
-                probeService.probeAndAutoSelect(
-                    profiles = probeProfiles,
-                    onProfileTestingChanged = { profileId, isTesting ->
-                        onProfileTestingChanged(generation, profileId, isTesting)
-                    },
-                    onProfileCompleted = completionTracker::complete,
-                    updateManualSelection = false,
-                )
-            } finally {
-                if (generation != probeGeneration.get()) return@launchProbe
-                val refreshed = groupIds.associateWith { id ->
-                    profileDao.getByGroupIdLimited(id, MAX_VISIBLE_PROFILES)
-                }
-                _uiState.update {
-                    it.copy(
-                        isPinging = it.isPinging - groupIds.toSet(),
-                        testingProfileIds = it.testingProfileIds -
-                            probeProfiles.map { profile -> profile.id }.toSet(),
-                        pendingProfileIds = it.pendingProfileIds -
-                            probeProfiles.map { profile -> profile.id }.toSet(),
-                        groupProfiles = it.groupProfiles + refreshed,
-                    )
-                }
-            }
-        }
-    }
-
-    fun onAutoSelectBest() {
-        launchProbe {
-            val generation = probeGeneration.incrementAndGet()
-            testingProfileCounts.clear()
-            _uiState.update {
-                it.copy(
-                    isAutoSelecting = true,
-                    isPinging = emptySet(),
-                    testingProfileIds = emptySet(),
-                    pendingProfileIds = emptySet(),
-                )
-            }
-            var probeProfiles = emptyList<ProxyProfile>()
-            try {
-                probeProfiles = prioritizeSingboxAutoProfiles(
-                    groupDao.getAll().flatMap { profileDao.getAutoCandidatesByGroupId(it.id, MAX_PROFILE_SCAN) },
-                    MAX_PROFILE_SCAN,
-                )
-                if (probeProfiles.isNotEmpty()) {
-                    val completionTracker = GroupProbeCompletionTracker(
-                        profiles = probeProfiles,
-                        uiState = _uiState,
-                        isCurrentGeneration = { generation == probeGeneration.get() },
-                    )
-                    _uiState.update { state ->
-                        state.copy(
-                            isPinging = state.isPinging + completionTracker.groupIds,
-                            pendingProfileIds = state.pendingProfileIds + probeProfiles.map { it.id },
-                        )
-                    }
-                    probeService.probeAndAutoSelect(
-                        profiles = probeProfiles,
-                        onProfileTestingChanged = { profileId, isTesting ->
-                            onProfileTestingChanged(generation, profileId, isTesting)
-                        },
-                        onProfileCompleted = completionTracker::complete,
-                    )
-                    val groupIds = _uiState.value.groupProfiles.keys
-                    val refreshed = groupIds.associateWith { gid ->
-                        profileDao.getByGroupIdLimited(gid, MAX_VISIBLE_PROFILES)
-                    }
-                    _uiState.update { it.copy(groupProfiles = it.groupProfiles + refreshed) }
-                }
-            } finally {
-                if (generation == probeGeneration.get()) {
-                    val profileIds = probeProfiles.map { it.id }.toSet()
-                    val groupIds = probeProfiles.map { it.groupId }.toSet()
-                    _uiState.update { state ->
-                        state.copy(
-                            isAutoSelecting = false,
-                            isPinging = state.isPinging - groupIds,
-                            testingProfileIds = state.testingProfileIds - profileIds,
-                            pendingProfileIds = state.pendingProfileIds - profileIds,
-                        )
-                    }
-                }
-            }
-        }
-    }
+    fun onAutoSelectBest() = probes.onAutoSelectBest()
 
     private suspend fun refreshGroupInternal(groupId: Long, allowInsecureRetry: Boolean = false) {
         val group = groupDao.getById(groupId) ?: return
         if (!group.hasRefreshSource) return
-        val secureRefreshGeneration = if (allowInsecureRetry) null else beginSecureRefresh(groupId)
+        val secureRefreshGeneration = if (allowInsecureRetry) null else insecureRetry.beginSecureRefresh(groupId)
         _uiState.update {
             it.copy(
                 isRefreshing = it.isRefreshing + groupId,
@@ -580,14 +399,14 @@ class SingboxEngineSettingsViewModel @Inject constructor(
                 groupDao.getById(groupId)?.lastRefreshErrorCode ?: failure.message ?: "refresh failed"
             }
             if (secureRefreshGeneration != null) {
-                updateInsecureRefreshEligibility(group, code, secureRefreshGeneration)
+                insecureRetry.updateInsecureRefreshEligibility(group, code, secureRefreshGeneration)
             }
             errorMsg = code
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
             if (secureRefreshGeneration != null) {
-                removeInsecureRefreshIfCurrent(groupId, secureRefreshGeneration)
+                insecureRetry.removeInsecureRefreshIfCurrent(groupId, secureRefreshGeneration)
             }
             errorMsg = t.message ?: "refresh failed"
         } finally {
@@ -603,109 +422,6 @@ class SingboxEngineSettingsViewModel @Inject constructor(
                     },
                 )
             }
-        }
-    }
-
-    private fun beginSecureRefresh(groupId: Long): Long = synchronized(pendingInsecureRefreshLock) {
-        val generation = (secureRefreshGenerations[groupId] ?: 0L) + 1L
-        secureRefreshGenerations[groupId] = generation
-        removeInsecureRefreshGroupLocked(groupId)
-        generation
-    }
-
-    private fun updateInsecureRefreshEligibility(
-        group: SubscriptionGroup,
-        errorCode: String?,
-        generation: Long,
-    ) = synchronized(pendingInsecureRefreshLock) {
-        if (secureRefreshGenerations[group.id] != generation) return@synchronized
-        if (!group.isBuiltin && errorCode == SubscriptionRefreshErrorCode.TLS_CERTIFICATE) {
-            enqueuePendingInsecureRefreshLocked(InsecureRefreshConsent(group.id, generation))
-        } else {
-            removeInsecureRefreshGroupLocked(group.id)
-        }
-    }
-
-    private fun removeInsecureRefreshIfCurrent(groupId: Long, generation: Long) {
-        synchronized(pendingInsecureRefreshLock) {
-            if (secureRefreshGenerations[groupId] == generation) {
-                removeInsecureRefreshGroupLocked(groupId)
-            }
-        }
-    }
-
-    private fun enqueuePendingInsecureRefreshLocked(consent: InsecureRefreshConsent) {
-        if (pendingInsecureRefreshes.none { it.groupId == consent.groupId }) {
-            pendingInsecureRefreshes.addLast(consent)
-        }
-        if (_uiState.value.pendingInsecureRefreshGroupId == null) {
-            _uiState.update {
-                it.copy(pendingInsecureRefreshGroupId = pendingInsecureRefreshes.peekFirst()?.groupId)
-            }
-        }
-    }
-
-    private fun consumePendingInsecureRefresh(): InsecureRefreshConsent? = synchronized(pendingInsecureRefreshLock) {
-        val current = _uiState.value.pendingInsecureRefreshGroupId ?: return@synchronized null
-        val consent = pendingInsecureRefreshes.firstOrNull { it.groupId == current }
-            ?: return@synchronized null
-        pendingInsecureRefreshes.removeFirstOccurrence(consent)
-        _uiState.update {
-            it.copy(pendingInsecureRefreshGroupId = pendingInsecureRefreshes.peekFirst()?.groupId)
-        }
-        consent
-    }
-
-    private fun enqueueConfirmedInsecureRefresh(consent: InsecureRefreshConsent) {
-        synchronized(pendingInsecureRefreshLock) {
-            if (secureRefreshGenerations[consent.groupId] != consent.secureGeneration) return
-            if (confirmedInsecureRefreshes.none { it.groupId == consent.groupId }) {
-                confirmedInsecureRefreshes.addLast(consent)
-            }
-            if (insecureRetryJob?.isActive == true) return
-            insecureRetryJob = viewModelScope.launch {
-                while (true) {
-                    val nextConsent = pollConfirmedInsecureRefresh() ?: return@launch
-                    refreshGroupInternal(nextConsent.groupId, allowInsecureRetry = true)
-                }
-            }
-        }
-    }
-
-    private fun pollConfirmedInsecureRefresh(): InsecureRefreshConsent? = synchronized(pendingInsecureRefreshLock) {
-        while (true) {
-            val next = confirmedInsecureRefreshes.pollFirst()
-            if (next == null) {
-                insecureRetryJob = null
-                return@synchronized null
-            }
-            if (secureRefreshGenerations[next.groupId] == next.secureGeneration) {
-                return@synchronized next
-            }
-        }
-        @Suppress("UNREACHABLE_CODE")
-        null
-    }
-
-    private fun removeInsecureRefreshGroupLocked(groupId: Long) {
-        pendingInsecureRefreshes.firstOrNull { it.groupId == groupId }?.let {
-            pendingInsecureRefreshes.removeFirstOccurrence(it)
-        }
-        confirmedInsecureRefreshes.firstOrNull { it.groupId == groupId }?.let {
-            confirmedInsecureRefreshes.removeFirstOccurrence(it)
-        }
-        if (_uiState.value.pendingInsecureRefreshGroupId == groupId) {
-            _uiState.update {
-                it.copy(pendingInsecureRefreshGroupId = pendingInsecureRefreshes.peekFirst()?.groupId)
-            }
-        }
-    }
-
-    private fun clearInsecureRefreshQueues() {
-        synchronized(pendingInsecureRefreshLock) {
-            pendingInsecureRefreshes.clear()
-            confirmedInsecureRefreshes.clear()
-            _uiState.update { it.copy(pendingInsecureRefreshGroupId = null) }
         }
     }
 
@@ -923,38 +639,7 @@ class SingboxEngineSettingsViewModel @Inject constructor(
         private const val MAX_VISIBLE_PROFILES = MAX_PROFILE_SCAN
     }
 
-    private fun onProfileTestingChanged(generation: Long, profileId: Long, isTesting: Boolean) {
-        if (generation != probeGeneration.get()) return
-        if (isTesting) {
-            val count = testingProfileCounts.compute(profileId) { _, current ->
-                (current ?: AtomicInteger(0)).apply { incrementAndGet() }
-            }?.get() ?: 0
-            if (count <= 0) return
-            _uiState.update {
-                it.copy(
-                    testingProfileIds = it.testingProfileIds + profileId,
-                    pendingProfileIds = it.pendingProfileIds - profileId,
-                )
-            }
-            return
-        }
-        val remaining = testingProfileCounts.computeIfPresent(profileId) { _, current ->
-            if (current.decrementAndGet() <= 0) null else current
-        }
-        if (remaining != null) return
-        _uiState.update {
-            it.copy(
-                testingProfileIds = it.testingProfileIds - profileId,
-                pendingProfileIds = it.pendingProfileIds - profileId,
-            )
-        }
-    }
-
     private suspend fun nextGroupOrder(): Int =
         (groupDao.getAll().maxOfOrNull { it.userOrder } ?: -1) + 1
 
-    private data class InsecureRefreshConsent(
-        val groupId: Long,
-        val secureGeneration: Long,
-    )
 }

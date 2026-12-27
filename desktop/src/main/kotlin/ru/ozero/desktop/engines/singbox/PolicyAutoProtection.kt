@@ -90,6 +90,7 @@ internal class PolicyAutoProtection {
 internal fun PolicySession.confirmedLoss(runner: SingboxPolicyTunRunner): AutoPolicyLoss? {
     if (!everVerified) return null
     if (runner.primaryTargetExited()) return AutoPolicyLoss.TARGET_EXIT
+    if (!autoWatch.allowsLoss()) return null
     val failed = probeResult as? LinuxPolicyProbeResult.Failed ?: return null
     if (runner.state() != SingboxPolicyTunRunner.State.Active ||
         networkRecovery != PolicyNetworkRecovery.EXHAUSTED

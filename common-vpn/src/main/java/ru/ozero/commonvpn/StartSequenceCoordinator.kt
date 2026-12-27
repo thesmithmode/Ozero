@@ -387,37 +387,37 @@ class StartSequenceCoordinator(
         if (round.engine != engineId || state.stopping.get()) return null
         val connected = deps.tunnelController.state.value as? TunnelState.Connected
         if (connected?.engineId != engineId || !autoRound.compareAndSet(round, null)) return null
-        return retry@{
-            currentCoroutineContext().ensureActive()
-            if (state.stopping.get()) return@retry
-            val network = round.network ?: return@retry
-            if (!canRetryAuto(round.settings, network, round.revision)) {
-                if (state.stopping.get()) return@retry
-                deps.engineWatchdog.handleEngineFailure(engineId, "automatic retry interrupted")
-                return@retry
-            }
-            chainRuntime.retireFailedSession()
-            currentCoroutineContext().ensureActive()
-            if (state.stopping.get()) return@retry
-            val preserveTun = round.mode == TrafficMode.TUN && round.killswitch
-            if (!chainRuntime.resetAfterAutoCandidateFailure(engineId, preserveTun)) {
-                if (!state.stopping.get()) deps.engineWatchdog.handleEngineFailure(engineId, "automatic cleanup failed")
-                return@retry
-            }
-            currentCoroutineContext().ensureActive()
-            if (state.stopping.get()) return@retry
-            if (!canRetryAuto(round.settings, network, round.revision)) {
-                if (state.stopping.get()) return@retry
-                deps.tunnelController.onProbing(engineId)
-                deps.engineWatchdog.handleEngineFailure(engineId, "automatic retry interrupted")
-                return@retry
-            }
-            attemptHistory?.failed(network, engineId)
-            startCandidates(
-                round.remaining, null, round.settings, round.split, round.mode,
-                round.killswitch, round.network, round.revision,
-            )
+        return { retryConfirmedFailure(engineId, round) }
+    }
+
+    private suspend fun retryConfirmedFailure(engineId: EngineId, round: AutoRound) {
+        currentCoroutineContext().ensureActive()
+        if (state.stopping.get()) return
+        val network = round.network ?: return
+        if (!retryAllowed(engineId, round, network, cleaned = false)) return
+        chainRuntime.retireFailedSession()
+        currentCoroutineContext().ensureActive()
+        if (state.stopping.get()) return
+        val preserveTun = round.mode == TrafficMode.TUN && round.killswitch
+        if (!chainRuntime.resetAfterAutoCandidateFailure(engineId, preserveTun)) {
+            if (!state.stopping.get()) deps.engineWatchdog.handleEngineFailure(engineId, "automatic cleanup failed")
+            return
         }
+        currentCoroutineContext().ensureActive()
+        if (state.stopping.get()) return
+        if (!retryAllowed(engineId, round, network, cleaned = true)) return
+        attemptHistory?.failed(network, engineId)
+        startCandidates(
+            round.remaining, null, round.settings, round.split, round.mode, round.killswitch, round.network, round.revision,
+        )
+    }
+
+    private suspend fun retryAllowed(engineId: EngineId, round: AutoRound, network: Any, cleaned: Boolean): Boolean {
+        if (canRetryAuto(round.settings, network, round.revision)) return true
+        if (state.stopping.get()) return false
+        if (cleaned) deps.tunnelController.onProbing(engineId)
+        deps.engineWatchdog.handleEngineFailure(engineId, "automatic retry interrupted")
+        return false
     }
 
     private suspend fun startSingleEngineCandidate(
