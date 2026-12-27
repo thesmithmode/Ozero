@@ -495,6 +495,7 @@ internal fun DesktopAppState.AppSettingsWarp(modifier: Modifier, transportContro
 @Composable
 private fun DesktopAppState.AppSettingsAutoMode(modifier: Modifier) {
     DesktopAutoModeSettingsScreen(
+        onBack = navigationState::back,
         modifier = modifier,
         priority = userPreferences.engineAutoPriority,
         manualEngineId = userPreferences.manualEngineId,

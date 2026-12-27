@@ -2,12 +2,9 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -20,8 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import ru.ozero.app.ui.settings.AutoModeWarning
-import ru.ozero.app.ui.settings.AutoPriorityRows
+import ru.ozero.app.ui.settings.SharedAutoModeScreen
 
 /** Desktop port of Android AutoModeSettingsScreen and AutoPriorityContent. */
 @Composable
@@ -35,40 +31,34 @@ fun DesktopAutoModeSettingsScreen(
     urNetworkTermsAccepted: Boolean = false,
     onEnableUrNetworkAuto: (() -> Boolean)? = null,
     saveError: String? = null,
+    onBack: () -> Unit = {},
 ) {
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(vertical = 8.dp),
-    ) {
-        if (saveError != null) {
-            item {
+    val urIndex = priority.indexOf(DesktopEngineOption.URNETWORK.name)
+    val warpIndex = priority.indexOf(DesktopEngineOption.WARP.name)
+    SharedAutoModeScreen(
+        title = desktopString("auto_mode_screen_title"),
+        backDescription = desktopString("settings_back"),
+        onBack = onBack,
+        priority = priority.filter { it in DESKTOP_SELECTABLE_ENGINE_IDS }.distinctBy(::desktopVisibleEngineId),
+        id = { it },
+        name = { DesktopEngineOption.valueOf(desktopVisibleEngineId(it) ?: it).displayName },
+        onMove = onMove,
+        warning = if (manualEngineId != null) desktopString("auto_mode_inactive_warning") else null,
+        summary = desktopString("settings_auto_priority_summary"),
+        up = desktopString("settings_auto_priority_move_up"),
+        down = desktopString("settings_auto_priority_move_down"),
+        modifier = modifier,
+        before = {
+            if (saveError != null) {
                 Text(
                     text = saveError,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
-        }
-        if (manualEngineId != null) {
-            item { AutoModeWarning(desktopString("auto_mode_inactive_warning")) }
-        }
-        item {
-            AutoPriorityRows(
-                items = priority.filter { it in DESKTOP_SELECTABLE_ENGINE_IDS }.distinctBy(::desktopVisibleEngineId),
-                visible = { it in DESKTOP_SELECTABLE_ENGINE_IDS },
-                id = { it },
-                name = { DesktopEngineOption.valueOf(desktopVisibleEngineId(it) ?: it).displayName },
-                onMove = onMove,
-                header = null,
-                summary = desktopString("settings_auto_priority_summary"),
-                up = desktopString("settings_auto_priority_move_up"),
-                down = desktopString("settings_auto_priority_move_down"),
-            )
-        }
-        val urIndex = priority.indexOf(DesktopEngineOption.URNETWORK.name)
-        val warpIndex = priority.indexOf(DesktopEngineOption.WARP.name)
-        if (warpIndex >= 0 && onEnableUrNetworkAuto != null) {
-            item {
+        },
+        after = {
+            if (warpIndex >= 0 && onEnableUrNetworkAuto != null) {
                 UrnetworkAutoFallback(
                     inPriority = urIndex >= 0,
                     afterWarp = urIndex > warpIndex,
@@ -77,8 +67,6 @@ fun DesktopAutoModeSettingsScreen(
                     enableAuto = onEnableUrNetworkAuto,
                 )
             }
-        }
-        item {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -96,8 +84,8 @@ fun DesktopAutoModeSettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable

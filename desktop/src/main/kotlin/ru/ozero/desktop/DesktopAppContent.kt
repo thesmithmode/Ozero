@@ -542,6 +542,7 @@ private fun DesktopAppState.DesktopHomeSessionContent(
                 SettingsDestination.About,
                 SettingsDestination.Backup,
                 SettingsDestination.Logs,
+                SettingsDestination.AutoMode,
             )
             if (selectedTab != DesktopTab.Home && !warpPage && !sharedHeaderPage) {
                 DesktopHeader(
