@@ -40,6 +40,15 @@ import kotlin.test.assertTrue
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class RuntimeConfigRestartCoordinatorTest {
+    @org.junit.Test
+    fun historyConfigurationIgnoresPresentationAndEngineSelectionButTracksNetworkChanges() {
+        val base = ru.ozero.enginescore.settings.SettingsModel()
+        org.junit.Assert.assertEquals(historyConfiguration(base), historyConfiguration(base.copy(
+            uiLocaleTag = "en", manualEngine = ru.ozero.enginescore.EngineId.BYEDPI,
+            engineAutoPriority = listOf(ru.ozero.enginescore.EngineId.BYEDPI))))
+        org.junit.Assert.assertNotEquals(historyConfiguration(base), historyConfiguration(base.copy(ipv6Enabled = !base.ipv6Enabled)))
+    }
+
 
     @Test
     fun `settings restart restores manual and auto connections in both traffic modes`() = runTest {

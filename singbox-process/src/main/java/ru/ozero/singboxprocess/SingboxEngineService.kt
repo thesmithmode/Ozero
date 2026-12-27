@@ -12,6 +12,8 @@ import ru.ozero.enginesingbox.ISingboxProtector
 import ru.ozero.enginesingbox.SingboxStats
 import ru.ozero.enginesingbox.singboxConfigFingerprint
 import ru.ozero.enginescore.PersistentLoggers
+import ru.ozero.enginescore.RouteLogs
+import ru.ozero.enginescore.encodeRouteLogEvent
 import ru.ozero.singboxcore.Libsingboxgojni
 
 open class SingboxEngineService : Service() {
@@ -222,6 +224,8 @@ open class SingboxEngineService : Service() {
         }
 
         override fun getStats(): SingboxStats = SingboxStats(available = false)
+
+        override fun getRouteEvents(): Array<String> = RouteLogs.buffer.events.value.map(::encodeRouteLogEvent).toTypedArray()
     }
 
     override fun onCreate() {

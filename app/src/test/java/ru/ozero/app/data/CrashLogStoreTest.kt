@@ -69,6 +69,16 @@ class CrashLogStoreTest {
     }
 
     @Test
+    fun `sanitize redacts new proxy links including query secrets`() {
+        val store = CrashLogStore(tmp)
+        listOf("hy2", "anytls").forEach { scheme ->
+            val out = store.sanitize("failed $scheme://pass@example.org:443?obfs-password=mask")
+            assertTrue(!out.contains("example.org"))
+            assertTrue(!out.contains("mask"))
+        }
+    }
+
+    @Test
     fun `sanitize redacts user-info in https URI`() {
         val store = CrashLogStore(tmp)
         val raw = "url https://user:p@ssw0rd@host.example/path"

@@ -205,7 +205,7 @@ internal class AndroidConnectionBackupTest {
         assertFalse(local.autoUpdate)
         assertEquals(2, local.profiles.size)
         val selected = remote.profiles.single { it.name == "Profile 60" }
-        assertEquals("sb-${selected.id}", data.preferences.selectedServerId)
+        assertEquals("sb-${selected.id}", data.preferences.singboxSelectionId)
         assertEquals(selected.profileJson, data.singboxProfileJson)
         assertEquals(
             listOf(remote.profiles.single { it.name == "Profile 59" }.id, local.profiles.first().id),
@@ -232,6 +232,7 @@ internal class AndroidConnectionBackupTest {
         val restored = DesktopBackupArchive.decrypt(desktopArchive, "fixture-password".toCharArray())
         assertEquals(data.subscriptionGroups, restored.subscriptionGroups)
         assertEquals(data.preferences.selectedServerId, restored.preferences.selectedServerId)
+        assertEquals(data.preferences.singboxSelectionId, restored.preferences.singboxSelectionId)
     }
 
     @Test
@@ -797,7 +798,7 @@ internal class MainAndroidConnectionTransferTest : MainDesktopActionFixture() {
             val selectedName = "Profile ${if (selected == 49L) 1 else selected}"
             val selectedRow = stored.profiles.single { it.name == selectedName }
             val preferences = preferencesStore.load()
-            assertEquals(SINGBOX_PROFILE_ID_PREFIX + selectedRow.id, preferences.selectedServerId)
+            assertEquals(SINGBOX_PROFILE_ID_PREFIX + selectedRow.id, preferences.singboxSelectionId)
             assertEquals(
                 chain.map { id -> stored.profiles.single { it.name == "Profile ${if (id == 49) 1 else id}" }.id },
                 preferences.singboxChainProfileIds,
@@ -834,7 +835,7 @@ internal class MainAndroidConnectionTransferTest : MainDesktopActionFixture() {
             assertEquals(2, subscriptionGroups.size)
             val remote = subscriptionGroups.first()
             val chosen = remote.profiles.single { it.name == "Profile 60" }
-            assertEquals("sb-${chosen.id}", userPreferences.selectedServerId)
+            assertEquals("sb-${chosen.id}", userPreferences.singboxSelectionId)
             assertEquals(subscriptionGroups, subscriptionStore.load())
             assertEquals(androidBackupSettings.fptnToken, fptnTokenStore.load()?.rawToken)
             assertEquals(byeDpiSettings, byeDpiSettingsStore.load())

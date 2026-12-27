@@ -50,7 +50,7 @@ internal class DesktopSingboxProfileImportResponsivenessTest : MainDesktopAction
                     assertEquals("Дождитесь завершения импорта sing-box перед восстановлением.", desktopBackupMessage)
                     when (change) {
                         "draft", "stale-error" -> profile = draft
-                        "selection" -> userPreferences = userPreferences.copy(selectedServerId = "other")
+                        "selection" -> userPreferences = userPreferences.copy(singboxSelectionId = "other")
                         "engine" -> userPreferences = userPreferences.copy(lastEngineId = "another-engine")
                         "operation" -> desktopBackupRestoring = true
                         else -> Unit

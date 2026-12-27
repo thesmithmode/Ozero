@@ -76,6 +76,7 @@ class DesktopAutoModeSettingsScreenTest {
         onNodeWithText("Ozero пробует движки в этом порядке. Первый рабочий — активен.").assertIsDisplayed()
         onNodeWithText("Запуск при входе в систему").assertDoesNotExist()
         onNodeWithText("Цепочка ByeDPI → Sing-box").assertDoesNotExist()
+        onNodeWithText("Sing-box → ByeDPI").assertDoesNotExist()
         onNodeWithText("По умолчанию ByeDPI работает отдельно.", substring = true).assertDoesNotExist()
         onNode(isToggleable()).assertDoesNotExist()
     }

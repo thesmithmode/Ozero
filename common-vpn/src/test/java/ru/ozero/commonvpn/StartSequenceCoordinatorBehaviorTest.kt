@@ -21,6 +21,7 @@ import ru.ozero.enginescore.ChainOrchestrator
 import ru.ozero.enginescore.EngineCapabilities
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.EngineId
+import ru.ozero.enginescore.EngineAttemptHistory
 import ru.ozero.enginescore.EnginePlugin
 import ru.ozero.enginescore.EnginePreflight
 import ru.ozero.enginescore.EngineStats
@@ -46,6 +47,59 @@ import kotlin.test.assertTrue
 
 @Suppress("LargeClass", "TooManyFunctions")
 class StartSequenceCoordinatorBehaviorTest {
+
+    @Test
+    fun `confirmed failure after connection tries the next auto engine once`() = runTest {
+        val first = FakeEnginePlugin(EngineId.BYEDPI, 2080, capabilities = standaloneProxyCapabilities())
+        val second = FakeEnginePlugin(EngineId.WARP, 2081, capabilities = standaloneProxyCapabilities())
+        val fixture = startFixture(first, second, settings = SettingsModel(
+            trafficMode = TrafficMode.PROXY, manualEngine = null,
+            engineAutoPriority = listOf(first.id, second.id),
+        ), network = { 1 })
+        fixture.coordinator.run()
+        val retry = fixture.coordinator.claimConfirmedFailure(first.id)
+        assertTrue(retry != null)
+        assertEquals(null, fixture.coordinator.claimConfirmedFailure(first.id))
+        retry()
+        assertEquals(1, first.stopCalls)
+        assertEquals(1, second.startedConfigs.size)
+    }
+
+    @Test
+    fun `confirmed failure cannot retry after network changes or stop`() = runTest {
+        val first = FakeEnginePlugin(EngineId.BYEDPI, 2080, capabilities = standaloneProxyCapabilities())
+        val second = FakeEnginePlugin(EngineId.WARP, 2081, capabilities = standaloneProxyCapabilities())
+        var network = 1
+        val fixture = startFixture(first, second, settings = SettingsModel(
+            trafficMode = TrafficMode.PROXY, manualEngine = null,
+            engineAutoPriority = listOf(first.id, second.id),
+        ), network = { network })
+        fixture.coordinator.run()
+        val retry = fixture.coordinator.claimConfirmedFailure(first.id)
+        assertTrue(retry != null)
+        network = 2
+        fixture.state.stopping.set(true)
+        retry()
+        assertEquals(0, second.startedConfigs.size)
+    }
+
+    @Test
+    fun `failed HEV cleanup prevents starting the next engine`() = runTest {
+        val first = FakeEnginePlugin(EngineId.BYEDPI, 2080, capabilities = tunnelCapabilities())
+        val second = FakeEnginePlugin(EngineId.WARP, 2081, capabilities = tunnelCapabilities())
+        val fixture = startFixture(first, second, settings = SettingsModel(
+            trafficMode = TrafficMode.TUN, manualEngine = null,
+            engineAutoPriority = listOf(first.id, second.id),
+        ), network = { 1 })
+        fixture.establishedTunFd()
+        every { fixture.tunnelGateway.start(any()) } returns 0
+        every { fixture.tunnelGateway.stop() } throws IllegalStateException("stop failed")
+        fixture.coordinator.run()
+        val retry = fixture.coordinator.claimConfirmedFailure(first.id)
+        assertTrue(retry != null)
+        retry()
+        assertEquals(0, second.startedConfigs.size)
+    }
 
     @Test
     fun `MASQUE proxy and VPN use routed watchdog`() = runTest {
@@ -1510,6 +1564,157 @@ class StartSequenceCoordinatorBehaviorTest {
         every { establish() } returns original
     }
 
+    @Test
+    fun `auto does not repeat a duplicated engine after a startup failure`() = runTest {
+        val first = FakeEnginePlugin(
+            EngineId.BYEDPI, capabilities = tunnelCapabilities(),
+            startResult = StartResult.Failure("failed"),
+        )
+        val second = FakeEnginePlugin(EngineId.WARP, capabilities = tunnelCapabilities())
+        val fixture = startFixture(first, second, settings = SettingsModel(
+            trafficMode = TrafficMode.TUN, manualEngine = null,
+            engineAutoPriority = listOf(first.id, first.id, second.id),
+        ))
+        fixture.establishedTunFd()
+        every { fixture.tunnelGateway.start(any()) } returns 0
+
+        fixture.coordinator.run()
+
+        assertEquals(1, first.startedConfigs.size)
+        assertEquals(1, second.startedConfigs.size)
+    }
+
+    @Test
+    fun `auto stops retrying when the user changes to manual during a failed start`() = runTest {
+        val initial = SettingsModel(trafficMode = TrafficMode.TUN, manualEngine = null,
+            engineAutoPriority = listOf(EngineId.BYEDPI, EngineId.WARP))
+        val settings = MutableStateFlow(initial)
+        val first = FakeEnginePlugin(EngineId.BYEDPI, capabilities = tunnelCapabilities(),
+            startResult = StartResult.Failure("failed"),
+            onStart = { settings.value = initial.copy(manualEngine = EngineId.WARP) })
+        val second = FakeEnginePlugin(EngineId.WARP, capabilities = tunnelCapabilities())
+        val fixture = startFixture(first, second, settings = initial, settingsFlow = settings)
+
+        fixture.coordinator.run()
+
+        assertEquals(1, first.startedConfigs.size)
+        assertEquals(0, second.startedConfigs.size)
+    }
+
+    @Test
+    fun `revocation during failed start prevents the next candidate`() = runTest {
+        lateinit var fixture: StartFixture
+        val first = FakeEnginePlugin(EngineId.BYEDPI, capabilities = tunnelCapabilities(),
+            startResult = StartResult.Failure("failed"), onStart = { fixture.state.stopping.set(true) })
+        val second = FakeEnginePlugin(EngineId.WARP, capabilities = tunnelCapabilities())
+        fixture = startFixture(first, second, settings = SettingsModel(
+            manualEngine = null, engineAutoPriority = listOf(first.id, second.id)))
+        fixture.coordinator.run()
+        assertEquals(0, second.startedConfigs.size)
+    }
+
+    @Test
+    fun `failed TUN establishment is terminal even when kill switch blocks traffic`() = runTest {
+        val first = FakeEnginePlugin(EngineId.BYEDPI, capabilities = tunnelCapabilities())
+        val second = FakeEnginePlugin(EngineId.WARP, capabilities = tunnelCapabilities())
+        val fixture = startFixture(first, second, settings = SettingsModel(
+            trafficMode = TrafficMode.TUN, killswitchEnabled = true, manualEngine = null,
+            engineAutoPriority = listOf(first.id, second.id)))
+        val lockdown = mockk<ParcelFileDescriptor>(relaxed = true)
+        val lockdownBuilder = mockk<VpnService.Builder> { every { establish() } returns lockdown }
+        val failedBuilder = mockk<VpnService.Builder> { every { establish() } returns null }
+        every { fixture.tunBuilderHelper.buildTunBuilder(any(), any(), any(), any()) } returns lockdownBuilder
+        every { fixture.tunBuilderHelper.buildTunBuilder(any(), any(), any()) } returns failedBuilder
+        every { fixture.engineWatchdog.handleEngineFailure(any(), any()) } returns true
+        fixture.coordinator.run()
+        assertEquals(0, second.startedConfigs.size)
+        assertEquals(lockdown, fixture.state.lockdownStartupFdRef.get())
+        verify(exactly = 0) { lockdown.close() }
+    }
+
+    @Test
+    fun `explicit singbox pair starts byedpi then singbox through its SOCKS port`() = runTest {
+        val first = FakeEnginePlugin(EngineId.BYEDPI, 3101, capabilities = standaloneProxyCapabilities())
+        val second = FakeEnginePlugin(EngineId.SINGBOX, 3102,
+            capabilities = standaloneProxyCapabilities().copy(supportsUpstreamSocks = true))
+        val fixture = startFixture(first, second, settings = SettingsModel(
+            trafficMode = TrafficMode.TUN, manualEngine = EngineId.SINGBOX,
+            singboxUseByeDpiUpstream = true))
+        fixture.establishedTunFd()
+        every { fixture.tunnelGateway.start(any()) } returns 0
+        fixture.coordinator.run()
+        assertEquals(1, first.startedConfigs.size)
+        assertEquals(1, second.startedConfigs.size)
+        assertEquals(Upstream.Socks5("127.0.0.1", 3101), second.startedUpstreams.single())
+        verify(exactly = 1) { fixture.tunnelGateway.start(match { it.socksPort == 3102 }) }
+        assertIs<TunnelState.Connected>(fixture.tunnelController.state.value)
+    }
+
+    @Test
+    fun `explicit singbox pair fails closed when byedpi is unavailable`() = runTest {
+        val singbox = FakeEnginePlugin(EngineId.SINGBOX,
+            capabilities = standaloneProxyCapabilities().copy(supportsUpstreamSocks = true))
+        val fixture = startFixture(singbox, settings = SettingsModel(
+            trafficMode = TrafficMode.PROXY, manualEngine = EngineId.SINGBOX,
+            singboxUseByeDpiUpstream = true))
+        fixture.coordinator.run()
+        assertEquals(0, singbox.startedConfigs.size)
+    }
+
+    @Test
+    fun `manual byedpi remains single engine when singbox pair is enabled`() = runTest {
+        val byedpi = FakeEnginePlugin(EngineId.BYEDPI, capabilities = standaloneProxyCapabilities())
+        val singbox = FakeEnginePlugin(EngineId.SINGBOX,
+            capabilities = standaloneProxyCapabilities().copy(supportsUpstreamSocks = true))
+        val fixture = startFixture(byedpi, singbox, settings = SettingsModel(
+            trafficMode = TrafficMode.PROXY, manualEngine = EngineId.BYEDPI,
+            singboxUseByeDpiUpstream = true))
+        fixture.coordinator.run()
+        assertEquals(1, byedpi.startedConfigs.size)
+        assertEquals(0, singbox.startedConfigs.size)
+    }
+
+    @Test
+    fun `auto history skips same-network failed engines without changing order`() = runTest {
+        val history = EngineAttemptHistory { 0L }
+        history.failed(1, EngineId.BYEDPI)
+        val first = FakeEnginePlugin(EngineId.BYEDPI, capabilities = standaloneProxyCapabilities())
+        val second = FakeEnginePlugin(EngineId.WARP, capabilities = standaloneProxyCapabilities())
+        val fixture = startFixture(first, second, settings = SettingsModel(trafficMode = TrafficMode.PROXY,
+            engineAutoPriority = listOf(first.id, second.id)), history = history, network = { 1 })
+        fixture.coordinator.run()
+        assertEquals(0, first.startedConfigs.size)
+        assertEquals(0, first.configBuilds)
+        assertEquals(0, first.preflightCalls)
+        assertEquals(1, second.startedConfigs.size)
+        assertEquals(EngineId.WARP, history.lastSucceeded(1))
+    }
+
+    @Test
+    fun `changed network during failed start does not try another engine or cache the failure`() = runTest {
+        var network = 1
+        val history = EngineAttemptHistory { 0L }
+        val first = FakeEnginePlugin(EngineId.BYEDPI, capabilities = tunnelCapabilities(),
+            startResult = StartResult.Failure("failed"), onStart = { network = 2 })
+        val second = FakeEnginePlugin(EngineId.WARP, capabilities = tunnelCapabilities())
+        val fixture = startFixture(first, second, settings = SettingsModel(manualEngine = null,
+            engineAutoPriority = listOf(first.id, second.id)), history = history, network = { network })
+        fixture.coordinator.run()
+        assertEquals(0, second.startedConfigs.size)
+        assertEquals(listOf(first.id), history.candidates(1, listOf(first.id)))
+    }
+
+    @Test
+    fun `manual success clears the prior failure on its network`() = runTest {
+        val history = EngineAttemptHistory { 0L }
+        history.failed(1, EngineId.BYEDPI)
+        val first = FakeEnginePlugin(EngineId.BYEDPI, capabilities = standaloneProxyCapabilities())
+        val fixture = startFixture(first, settings = SettingsModel(trafficMode = TrafficMode.PROXY,
+            manualEngine = first.id), history = history, network = { 1 })
+        fixture.coordinator.run()
+        assertEquals(listOf(first.id), history.candidates(1, listOf(first.id)))
+    }
+
     private fun startFixture(
         vararg engines: EnginePlugin,
         settings: SettingsModel,
@@ -1517,6 +1722,8 @@ class StartSequenceCoordinatorBehaviorTest {
         stopping: Boolean = false,
         splitTunnelRulesProvider: SplitTunnelRulesProvider = SplitTunnelRulesProvider.NoOp,
         chainOrchestrator: ChainOrchestrator = ChainOrchestrator(engines.toSet()),
+        history: EngineAttemptHistory? = null,
+        network: () -> Any? = { null },
     ): StartFixture {
         val tunnelController = TunnelController()
         val healthMonitor = mockk<HealthMonitor>(relaxed = true)
@@ -1565,6 +1772,8 @@ class StartSequenceCoordinatorBehaviorTest {
             state = state,
             killswitchSetter = { killswitchValues += it },
             stopVpnRequest = { stopRequested.set(true) },
+            attemptHistory = history,
+            physicalNetwork = network,
         )
         return StartFixture(
             coordinator = coordinator,
@@ -1645,10 +1854,14 @@ class StartSequenceCoordinatorBehaviorTest {
         private val onStop: () -> Unit = {},
     ) : EnginePlugin {
         val startedConfigs = mutableListOf<EngineConfig>()
+        val startedUpstreams = mutableListOf<Upstream>()
         var stopCalls = 0
+        var configBuilds = 0
+        var preflightCalls = 0
 
         override suspend fun start(config: EngineConfig, upstream: Upstream): StartResult {
             onStart()
+            startedUpstreams += upstream
             startedConfigs += config
             return startResult
         }
@@ -1662,10 +1875,10 @@ class StartSequenceCoordinatorBehaviorTest {
         override fun stats(): Flow<EngineStats> = emptyFlow()
         override suspend fun awaitReady(): EnginePlugin.ReadyResult = readyResult
         override fun buildManualConfig(settings: SettingsModel?): EngineConfig? = engineConfig()
-        override fun buildProxyConfig(settings: SettingsModel?): EngineConfig? = engineConfig()
-        override fun preflight(): EnginePreflight? = preflightResult?.let { result ->
+        override fun buildProxyConfig(settings: SettingsModel?): EngineConfig? { configBuilds++; return engineConfig() }
+        override fun preflight(): EnginePreflight? { preflightCalls++; return preflightResult?.let { result ->
             EnginePreflight { _ -> result }
-        }
+        } }
 
         private fun engineConfig(): EngineConfig = when (id) {
             EngineId.BYEDPI -> EngineConfig.ByeDpi(socksPort = socksPort)

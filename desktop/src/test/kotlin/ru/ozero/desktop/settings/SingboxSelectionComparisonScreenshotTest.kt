@@ -90,6 +90,7 @@ class SingboxSelectionComparisonScreenshotTest {
 
     @Test
     fun actualDesktopScreenWithChainAt360Dp() = runComposeUiTest {
+        val chainEnabled = mutableStateOf(false)
         val group = DesktopSubscriptionGroup(
             id = "fixture",
             name = "Fixture subscription",
@@ -122,6 +123,9 @@ class SingboxSelectionComparisonScreenshotTest {
                         selection = SingboxSubscriptionSelection(
                             selectedSubscriptionProfileId = "primary",
                             chainProfileIds = listOf("berlin", "tokyo"),
+                            byeDpiChainEnabled = chainEnabled.value,
+                            byeDpiChainAvailable = true,
+                            onByeDpiChainChange = { chainEnabled.value = it },
                         ),
                         onImport = {},
                         onSaveSelection = {},
@@ -131,12 +135,16 @@ class SingboxSelectionComparisonScreenshotTest {
         }
         val viewport = onNodeWithTag("singbox_desktop_screen").assertIsDisplayed()
         onNodeWithText("Sing-box").assertIsDisplayed()
+        onNodeWithText("Sing-box → ByeDPI").assertIsDisplayed()
         onNodeWithText("Fixture subscription").assertIsDisplayed()
         onAllNodesWithText("Berlin").assertCountEquals(2)
         onAllNodesWithText("Berlin")[0].assertIsDisplayed()
         onAllNodesWithText("Berlin")[1].assertIsDisplayed()
         onNodeWithTag("desktop-singbox-chain-berlin-down").assertIsDisplayed()
         saveComparisonScreenshot(viewport, "singbox-screen-360.png")
+        onNodeWithTag("singbox_bye_dpi_chain").performClick()
+        assertEquals(true, chainEnabled.value)
+        saveComparisonScreenshot(viewport, "singbox-chain-enabled-360.png")
     }
 
     @Test

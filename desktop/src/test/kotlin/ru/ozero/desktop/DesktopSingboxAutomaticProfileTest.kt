@@ -51,6 +51,23 @@ private fun autoSubscription(hosts: List<String>, order: Int = 0): DesktopSubscr
 
 internal class DesktopSingboxAutomaticProfileTest {
     @Test
+    fun `group policy filters excluded countries before building URLTest`() {
+        val first = autoSubscription("first.example", "second.example")
+        val selected = first.copy(profiles = listOf(
+            first.profiles[0].copy(name = "🇩🇪 Germany"),
+            first.profiles[1].copy(name = "🇫🇷 France"),
+        ))
+        val other = autoSubscription("third.example")
+        val plan = createDesktopSingboxAutomaticPlan(listOf(other, selected), emptyList(), false, selected.id, setOf("DE"))
+        assertEquals(1, plan.candidateCount)
+        val outbounds = JSONObject(plan.profile.sourceJson).getJSONArray("outbounds")
+        assertEquals("second.example", outbounds.getJSONObject(1).getString("server"))
+        assertThrows(IllegalArgumentException::class.java) {
+            createDesktopSingboxAutomaticPlan(listOf(other), emptyList(), false, selected.id, emptySet())
+        }
+    }
+
+    @Test
     fun `uses the same URLTest as Android with deduplication and ordered wrappers`() {
         val group = autoSubscription("first.example", "second.example", "third.example")
         val duplicate = autoSubscription("first.example", "third.example", "fourth.example", order = 1)
@@ -447,7 +464,7 @@ internal class MainSingboxAutomaticSelectionTest : MainDesktopActionFixture() {
             assertTrue(singboxAutomaticSelected)
             assertTrue(singboxConfiguredForStart)
             assertNull(profile)
-            assertEquals("sb-auto", preferencesStore.load().selectedServerId)
+            assertEquals("sb-auto", preferencesStore.load().singboxSelectionId)
             assertTrue(preferencesStore.load().singboxAutoSelect)
             assertEquals(2, singboxAutomaticPlan.getOrThrow().candidateCount)
             userPreferences = userPreferences.copy(lastEngineId = "warp", selectedServerId = "warp-profile-other")

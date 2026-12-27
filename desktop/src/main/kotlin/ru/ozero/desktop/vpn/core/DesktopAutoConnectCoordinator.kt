@@ -87,6 +87,8 @@ internal class DesktopAutoConnectCoordinator(
         noEligibleEngineMessage: String = NO_CONFIGURED_ENGINE,
         start: (String) -> CompletableFuture<DesktopEngineStartOutcome>,
         cancelEngine: (String) -> Boolean = { false },
+        selectionCurrent: () -> Boolean = { true },
+        onOutcome: (String, DesktopEngineStartOutcome) -> Unit = { _, _ -> },
     ): CompletableFuture<Result> {
         val attempt = Attempt(cancelEngine)
         synchronized(lock) {
@@ -104,7 +106,7 @@ internal class DesktopAutoConnectCoordinator(
                     attempt.workerStarted = true
                 }
                 val result = try {
-                    runAttempt(attempt, priority, eligible, allowFallback, noEligibleEngineMessage, start)
+                    runAttempt(attempt, priority, eligible, allowFallback, noEligibleEngineMessage, start, selectionCurrent, onOutcome)
                 } catch (failure: Throwable) {
                     if (isCancellationRequested(attempt)) {
                         Result.Cancelled
@@ -180,6 +182,8 @@ internal class DesktopAutoConnectCoordinator(
         allowFallback: Boolean,
         noEligibleEngineMessage: String,
         start: (String) -> CompletableFuture<DesktopEngineStartOutcome>,
+        selectionCurrent: () -> Boolean,
+        onOutcome: (String, DesktopEngineStartOutcome) -> Unit,
     ): Result {
         val candidates = priority.distinct().filter(eligible)
         if (isCancellationRequested(attempt)) return Result.Cancelled
@@ -187,8 +191,11 @@ internal class DesktopAutoConnectCoordinator(
 
         var lastFailure = ENGINE_DID_NOT_START
         for ((index, engineId) in candidates.withIndex()) {
+            if (!selectionCurrent()) return Result.Cancelled
             val isLastCandidate = index == candidates.lastIndex
-            when (val decision = attemptEngine(attempt, engineId, start, allowFallback, isLastCandidate)) {
+            when (val decision = attemptEngine(
+                attempt, engineId, start, allowFallback, isLastCandidate, selectionCurrent, onOutcome,
+            )) {
                 is EngineDecision.Finished -> return decision.result
                 is EngineDecision.Retry -> lastFailure = decision.failureMessage
             }
@@ -202,6 +209,8 @@ internal class DesktopAutoConnectCoordinator(
         start: (String) -> CompletableFuture<DesktopEngineStartOutcome>,
         allowFallback: Boolean,
         isLastCandidate: Boolean,
+        selectionCurrent: () -> Boolean,
+        onOutcome: (String, DesktopEngineStartOutcome) -> Unit,
     ): EngineDecision = when (
         val preparation = prepareEngineStart(attempt, engineId, start)
     ) {
@@ -215,6 +224,8 @@ internal class DesktopAutoConnectCoordinator(
             preparation.future,
             allowFallback,
             isLastCandidate,
+            selectionCurrent,
+            onOutcome,
         )
     }
 
@@ -240,6 +251,8 @@ internal class DesktopAutoConnectCoordinator(
         startFuture: CompletableFuture<DesktopEngineStartOutcome>,
         allowFallback: Boolean,
         isLastCandidate: Boolean,
+        selectionCurrent: () -> Boolean,
+        onOutcome: (String, DesktopEngineStartOutcome) -> Unit,
     ): EngineDecision {
         val outcome = try {
             startFuture.join()
@@ -249,6 +262,23 @@ internal class DesktopAutoConnectCoordinator(
             }
             val cause = (failure as? CompletionException)?.cause ?: failure
             return EngineDecision.Finished(unknownStartResult(engineId, cause))
+        }
+        if (!selectionCurrent() || isCancellationRequested(attempt)) {
+            if (outcome == DesktopEngineStartOutcome.Started) {
+                // The committed owner cannot be safely stopped by a stale attempt. Keep the
+                // session and its protection in place, but do not publish it as the new selection.
+                return EngineDecision.Finished(
+                    Result.Blocked(engineId, "Протокол не запустился: состояние сеанса изменилось."),
+                )
+            }
+            if (outcome != DesktopEngineStartOutcome.Started &&
+                (outcome !is DesktopEngineStartOutcome.Failed || outcome.cleanupComplete)
+            ) return EngineDecision.Finished(Result.Cancelled)
+        } else if (outcome == DesktopEngineStartOutcome.Started ||
+            (outcome is DesktopEngineStartOutcome.Failed && outcome.cleanupComplete &&
+                outcome.errorCode !in NON_RETRYABLE_START_ERROR_CODES)
+        ) {
+            onOutcome(engineId, outcome)
         }
         return handleEngineOutcome(attempt, engineId, outcome, allowFallback, isLastCandidate)
     }

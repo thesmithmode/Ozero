@@ -7,8 +7,10 @@ import org.json.JSONObject
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.desktop.settings.DESKTOP_SUBSCRIPTION_SOCKS_PORT
+import ru.ozero.singboxsubscription.parser.RawShareLinksParser
 import ru.ozero.singboxconfig.ConfigBuilder
 import ru.ozero.singboxfmt.normalizeSingboxUtlsFingerprint
+import ru.ozero.singboxfmt.filterSingboxAutomaticProfiles
 
 internal data class DesktopSingboxAutomaticPlan(
     val profile: SingboxDesktopProfile,
@@ -21,6 +23,8 @@ internal class DesktopSingboxAutomaticCatalog {
         val groups: List<DesktopSubscriptionGroup>,
         val wrapperIds: List<String>,
         val ipv6Enabled: Boolean,
+        val groupId: String?,
+        val excludedCountries: Set<String>,
         val result: Result<DesktopSingboxAutomaticPlan>,
     )
 
@@ -30,12 +34,15 @@ internal class DesktopSingboxAutomaticCatalog {
         groups: List<DesktopSubscriptionGroup>,
         wrapperIds: List<String>,
         ipv6Enabled: Boolean,
+        groupId: String? = null,
+        excludedCountries: Set<String> = emptySet(),
     ): Result<DesktopSingboxAutomaticPlan> {
         snapshot?.takeIf {
-            it.groups === groups && it.wrapperIds == wrapperIds && it.ipv6Enabled == ipv6Enabled
+            it.groups === groups && it.wrapperIds == wrapperIds && it.ipv6Enabled == ipv6Enabled &&
+                it.groupId == groupId && it.excludedCountries == excludedCountries
         }?.let { return it.result }
-        val result = runCatching { createDesktopSingboxAutomaticPlan(groups, wrapperIds, ipv6Enabled) }
-        snapshot = Snapshot(groups, wrapperIds, ipv6Enabled, result)
+        val result = runCatching { createDesktopSingboxAutomaticPlan(groups, wrapperIds, ipv6Enabled, groupId, excludedCountries) }
+        snapshot = Snapshot(groups, wrapperIds, ipv6Enabled, groupId, excludedCountries, result)
         return result
     }
 }
@@ -44,6 +51,8 @@ internal fun createDesktopSingboxAutomaticPlan(
     groups: List<DesktopSubscriptionGroup>,
     wrapperIds: List<String>,
     ipv6Enabled: Boolean,
+    groupId: String? = null,
+    excludedCountries: Set<String> = emptySet(),
 ): DesktopSingboxAutomaticPlan {
     val profiles = groups.sortedBy(DesktopSubscriptionGroup::userOrder)
         .flatMap(DesktopSubscriptionGroup::profiles)
@@ -59,7 +68,12 @@ internal fun createDesktopSingboxAutomaticPlan(
     }
     val budgets = ConfigBuilder.cachedAutoProxyCandidateBudgets(wrappers, DESKTOP_SUBSCRIPTION_SOCKS_PORT, ipv6Enabled)
     require(budgets[1] > 0) { "Цепочка sing-box слишком велика для автоматического выбора." }
-    val candidates = boundedAutomaticCandidates(profiles, wrapperIds, wrapperKeys, wrappers.size, budgets, ipv6Enabled)
+    val eligible = groups.sortedBy(DesktopSubscriptionGroup::userOrder)
+        .asSequence().filter { groupId == null || it.id == groupId }.flatMap { it.profiles.asSequence() }.toList()
+    val filtered = filterSingboxAutomaticProfiles(
+        eligible, null as String?, excludedCountries, Int.MAX_VALUE, { "" }, DesktopSubscriptionProfile::name,
+    )
+    val candidates = boundedAutomaticCandidates(filtered, wrapperIds, wrapperKeys, wrappers.size, budgets, ipv6Enabled)
     require(candidates.isNotEmpty()) { "Нет доступных серверов подписок для авто-выбора sing-box." }
     val config = ConfigBuilder.buildCachedAutoProxyConfig(
         candidates,
@@ -118,13 +132,19 @@ internal fun cachedAutomaticOutbound(profile: DesktopSubscriptionProfile, ipv6En
     val type = proxy.optString("type")
     val protocolFields = requireNotNull(AUTOMATIC_PROTOCOL_FIELDS[type])
     require(proxy.keys().asSequence().all { it in AUTOMATIC_COMMON_FIELDS || it in protocolFields })
-    val port = requireNotNull(proxy.opt("server_port") as? Number).exactSingboxInt()
-    require(port in 1..65535)
+    if (type != "hysteria2" || !proxy.has("server_ports")) {
+        val port = requireNotNull(proxy.opt("server_port") as? Number).exactSingboxInt()
+        require(port in 1..65535)
+    }
     val server = proxy.optString("server")
     require(server.isNotBlank() && (ipv6Enabled || ':' !in server)) {
         "Узел цепочки sing-box требует IPv6."
     }
-    validateAutomaticProtocol(proxy, type)
+    if (type in setOf("hysteria2", "tuic", "anytls")) {
+        val root = JSONObject().put("outbounds", JSONArray().put(proxy))
+        val bean = requireNotNull(RawShareLinksParser.parse(root.toString()).singleOrNull())
+        require(ConfigBuilder.supportedCanonicalBean(bean) != null)
+    } else validateAutomaticProtocol(proxy, type)
     if (proxy.has("tls")) validateAutomaticTls(proxy.getJSONObject("tls"))
     if (proxy.has("transport")) validateAutomaticTransport(proxy.getJSONObject("transport"))
     return proxy
@@ -269,6 +289,9 @@ private val AUTOMATIC_PROTOCOL_FIELDS = mapOf(
     "vmess" to setOf("uuid", "alter_id", "security", "transport", "tls", "packet_encoding"),
     "trojan" to setOf("password", "transport", "tls"),
     "shadowsocks" to setOf("password", "method"),
+    "hysteria2" to setOf("password", "server_ports", "hop_interval", "up_mbps", "down_mbps", "obfs", "network", "tls"),
+    "tuic" to setOf("password", "uuid", "congestion_control", "udp_relay_mode", "udp_over_stream", "zero_rtt_handshake", "heartbeat", "network", "tls"),
+    "anytls" to setOf("password", "idle_session_check_interval", "idle_session_timeout", "min_idle_session", "tls"),
 )
 
 private val SHADOWSOCKS_METHODS = setOf(

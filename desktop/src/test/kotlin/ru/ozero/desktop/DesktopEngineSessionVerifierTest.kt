@@ -106,11 +106,11 @@ class DesktopEngineSessionVerifierTest {
     }
 
     @Test
-    fun `ByeDPI chain and standalone start verify their own runtime`() {
+    fun `sing-box chain and standalone ByeDPI verify their own runtime`() {
         val calls = mutableListOf<String>()
 
         val chainVerified = DesktopEngineSessionVerifier.markVerified(
-            attemptedEngineId = "BYEDPI",
+            attemptedEngineId = "SINGBOX",
             activePolicyEngineId = "byedpi-singbox",
             expectedPolicyEngineId = "byedpi-singbox",
             markPolicyRuntime = {

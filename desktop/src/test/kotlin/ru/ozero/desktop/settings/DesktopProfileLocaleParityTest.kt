@@ -95,5 +95,6 @@ internal class DesktopProfileLocaleParityTest : WarpProfileSettingsScreenTestFix
         onNodeWithText(heading).assertDoesNotExist()
         onNodeWithText(addLabel).assertDoesNotExist()
         onNodeWithText(chainHeading).assertDoesNotExist()
+        onNodeWithText("Sing-box → ByeDPI").assertDoesNotExist()
     }
 }

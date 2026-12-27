@@ -15,6 +15,55 @@ import java.nio.file.StandardOpenOption
 import java.util.Properties
 
 class DesktopPreferencesStoreTest {
+    @org.junit.jupiter.api.Test
+    fun `singbox group policy survives preferences reload`() {
+        val path = java.nio.file.Files.createTempDirectory("singbox-policy").resolve("prefs")
+        val preferences = DesktopUserPreferences(
+            singboxAutoSelect = true,
+            singboxAutoGroupId = "group-1",
+            singboxExcludedCountriesByGroup = mapOf("group-1" to setOf("DE", "GB")),
+            singboxPinnedProfileId = "profile-1",
+        )
+        DesktopPreferencesStore(path).save(preferences)
+        kotlin.test.assertEquals(preferences, DesktopPreferencesStore(path).load())
+    }
+
+    @Test
+    fun `legacy singbox choice migrates and remains independent from warp choice`() {
+        val file = temporaryDirectory.resolve("selection.properties")
+        Files.writeString(file, "lastEngineId=singbox\nselectedServerId=sb-old\n")
+        val store = DesktopPreferencesStore(file)
+        val legacy = store.load()
+        assertEquals("sb-old", legacy.singboxSelectionId)
+        val both = legacy.copy(lastEngineId = "WARP", selectedServerId = "warp-slot")
+        store.save(both)
+        val restored = store.load()
+        assertEquals("warp-slot", restored.selectedServerId)
+        assertEquals("sb-old", restored.singboxSelectionId)
+        store.save(restored.copy(singboxSelectionId = "sb-new"))
+        assertEquals("warp-slot", store.load().selectedServerId)
+        assertEquals("sb-new", store.load().singboxSelectionId)
+    }
+
+    @Test
+    fun `explicit singbox reset cannot revive legacy choice`() {
+        val store = DesktopPreferencesStore(temporaryDirectory.resolve("reset.properties"))
+        store.save(DesktopUserPreferences(lastEngineId = "singbox", selectedServerId = "sb-old", singboxSelectionId = null))
+        assertEquals(null, store.load().singboxSelectionId)
+    }
+
+    @Test
+    fun `preferences backup preserves independent selection and group policy`() {
+        val store = DesktopPreferencesStore(temporaryDirectory.resolve("prefs.properties"))
+        val expected = DesktopUserPreferences(lastEngineId = "WARP", selectedServerId = "warp-slot",
+            singboxSelectionId = "sb-profile", singboxAutoSelect = true, singboxAutoGroupId = "group-1",
+            singboxExcludedCountriesByGroup = mapOf("group-1" to setOf("DE")), singboxPinnedProfileId = "profile")
+        val backup = temporaryDirectory.resolve("backup.properties")
+        store.exportBackup(backup, expected)
+        val restored = store.importBackup(backup)
+        assertEquals(expected, restored)
+    }
+
     @TempDir
     lateinit var temporaryDirectory: Path
 

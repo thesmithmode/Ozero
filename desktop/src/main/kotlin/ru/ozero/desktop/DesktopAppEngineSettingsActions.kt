@@ -374,7 +374,7 @@ internal fun DesktopAppState.cacheInitialGfVpnRefresh(
             false
         }
         else -> {
-            gfVpnSettings = refresh.settings
+            publishInitialGfVpnSettings(refresh.settings)
             gfVpnLatencies = emptyMap()
             gfVpnError = refresh.errors.takeIf { it.isNotEmpty() }?.joinToString(separator = "; ")
             true

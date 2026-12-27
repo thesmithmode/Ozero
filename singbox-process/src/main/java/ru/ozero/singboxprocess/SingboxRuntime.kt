@@ -49,6 +49,8 @@ internal object SingboxRuntime {
     @Volatile
     private var commandServer: CommandServer? = null
 
+    private var routeObservation: RouteObservation? = null
+
     @Volatile
     private var platformInterface: OzeroPlatformInterface? = null
 
@@ -98,6 +100,8 @@ internal object SingboxRuntime {
                         "start: already running — graceful restart role=${activeRuntimeRole ?: "unknown"} " +
                             "owner=${activeOwnerId ?: "none"}",
                     )
+                    routeObservation?.close()
+                    routeObservation = null
                     val closeFailure = closeCommandServer(oldServer, closeService = true)
                     if (closeFailure != null) {
                         throw IllegalStateException("previous sing-box runtime teardown failed", closeFailure)
@@ -196,8 +200,11 @@ internal object SingboxRuntime {
         }
         recordCheckpoint("post-start socket-ready")
 
+        val runtimeConfig = if (runtimeRole == SingboxRuntimeRole.PROBE) singboxJsonConfig else
+            runCatching { enableRouteObservation(singboxJsonConfig) }.getOrDefault(singboxJsonConfig)
+
         try {
-            server.checkConfig(singboxJsonConfig)
+            server.checkConfig(runtimeConfig)
             recordCheckpoint("checkConfig-passed")
         } catch (e: Exception) {
             PersistentLoggers.error(
@@ -212,7 +219,7 @@ internal object SingboxRuntime {
 
         try {
             // Go код дёргает options.AutoRedirect без nil-check → SIGABRT при null
-            server.startOrReloadService(singboxJsonConfig, OverrideOptions())
+            server.startOrReloadService(runtimeConfig, OverrideOptions())
             recordCheckpoint("post-startOrReloadService box-running")
         } catch (e: Exception) {
             PersistentLoggers.error(
@@ -227,6 +234,11 @@ internal object SingboxRuntime {
         commandServer = server
         activeOwnerId = ownerId
         activeRuntimeRole = runtimeRole
+        if (runtimeRole != SingboxRuntimeRole.PROBE &&
+            runCatching { org.json.JSONObject(runtimeConfig).has("outbounds") }.getOrDefault(false)
+        ) {
+            routeObservation = RouteObservation().also { it.start() }
+        }
         persistCheckpoint("runtime-started role=$runtimeRole owner=$ownerId fd=$tunFd")
         PersistentLoggers.info(TAG, "runtime started role=$runtimeRole owner=$ownerId fd=$tunFd")
     }
@@ -241,6 +253,8 @@ internal object SingboxRuntime {
                 )
                 return@withLock
             }
+            routeObservation?.close()
+            routeObservation = null
             val stoppedRole = activeRuntimeRole
             val stoppedOwner = activeOwnerId
             val server = commandServer

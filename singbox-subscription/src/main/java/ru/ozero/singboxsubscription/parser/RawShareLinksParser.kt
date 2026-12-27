@@ -2,6 +2,7 @@ package ru.ozero.singboxsubscription.parser
 
 import org.json.JSONObject
 import ru.ozero.singboxfmt.AbstractBean
+import ru.ozero.singboxfmt.ModernTlsBean
 import ru.ozero.singboxfmt.ShadowsocksBean
 import ru.ozero.singboxfmt.StandardV2RayBean
 import ru.ozero.singboxfmt.TrojanBean
@@ -10,39 +11,46 @@ import ru.ozero.singboxfmt.VLESSBean
 import ru.ozero.singboxfmt.VMessBean
 import ru.ozero.singboxfmt.canonicalBeanOrThrow
 import ru.ozero.singboxfmt.hasRequiredOutboundCredentials
+import ru.ozero.singboxfmt.hasSupportedModernOptions
 import ru.ozero.singboxfmt.normalizeSingboxTransport
 
 object RawShareLinksParser {
     private const val MIN_PORT = 1
     private const val MAX_PORT = 65_535
 
-    fun parse(text: String): List<AbstractBean> {
-        val links = parseShareLinks(text)
-        return links.ifEmpty { parseSingboxJson(text) }
-            .ifEmpty { ClashYamlParser.parse(text) }
+    fun parse(text: String, onRejectedModern: () -> Unit = {}): List<AbstractBean> {
+        val links = parseShareLinks(text, onRejectedModern)
+        return links.ifEmpty { parseSingboxJson(text, onRejectedModern) }
+            .ifEmpty { ClashYamlParser.parse(text, onRejectedModern) }
             .map { it.canonicalBeanOrThrow() }
     }
 
-    private fun parseShareLinks(text: String): List<AbstractBean> =
-        text.lines()
+    private fun parseShareLinks(text: String, onRejectedModern: () -> Unit): List<AbstractBean> {
+        val tokens = text.lines()
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.startsWith("#") }
             .flatMap(::extractShareLinks)
             .map { it.trim() }
             .filter { it.isNotEmpty() }
-            .mapNotNull { token ->
-                runCatching {
-                    when {
-                        token.startsWith("vless://") -> V2RayFmt.parseVLESS(token)
-                        token.startsWith("vmess://") -> V2RayFmt.parseVMess(token)
-                        token.startsWith("trojan://") -> V2RayFmt.parseTrojan(token)
-                        token.startsWith("ss://") -> V2RayFmt.parseShadowsocks(token)
-                        else -> null
-                    }
-                }.getOrNull()
-            }
-            .filter { it.hasValidPort() }
-            .map { it.canonicalBeanOrThrow() }
+        val result = mutableListOf<AbstractBean>()
+        for (token in tokens) {
+            val modern = token.startsWith("hy2://") || token.startsWith("hysteria2://") ||
+                token.startsWith("tuic://") || token.startsWith("anytls://")
+            val bean = runCatching {
+                when {
+                    modern -> ModernProtocolParser.uri(token)
+                    token.startsWith("vless://") -> V2RayFmt.parseVLESS(token)
+                    token.startsWith("vmess://") -> V2RayFmt.parseVMess(token)
+                    token.startsWith("trojan://") -> V2RayFmt.parseTrojan(token)
+                    token.startsWith("ss://") -> V2RayFmt.parseShadowsocks(token)
+                    else -> null
+                }
+            }.getOrNull()?.takeIf { it.hasValidPort() && (it !is ModernTlsBean || it.hasSupportedModernOptions()) }
+            if (modern && bean == null) onRejectedModern()
+            if (bean != null) result.add(bean.canonicalBeanOrThrow())
+        }
+        return result
+    }
 
     private fun extractShareLinks(line: String): List<String> {
         val starts = SHARE_LINK_START.findAll(line)
@@ -58,7 +66,7 @@ object RawShareLinksParser {
         }
     }
 
-    private val SHARE_LINK_START = Regex("""(?:^|\s)(?:vless|vmess|trojan|ss)://""")
+    private val SHARE_LINK_START = Regex("""(?:^|\s)(?:vless|vmess|trojan|ss|hy2|hysteria2|tuic|anytls)://""")
 
     private fun linkTokenEnd(line: String, start: Int, limit: Int): Int {
         var inFragment = false
@@ -70,19 +78,23 @@ object RawShareLinksParser {
         return limit
     }
 
-    private fun parseSingboxJson(text: String): List<AbstractBean> = runCatching {
+    private fun parseSingboxJson(text: String, onRejectedModern: () -> Unit): List<AbstractBean> = runCatching {
         val root = JSONObject(text)
         val outbounds = root.optJSONArray("outbounds") ?: return@runCatching emptyList()
         buildList {
             for (i in 0 until outbounds.length()) {
                 val outbound = outbounds.optJSONObject(i) ?: continue
-                parseOutbound(outbound)?.let(::add)
+                val modern = outbound.optString("type") in setOf("hysteria2", "tuic", "anytls")
+                val bean = runCatching { parseOutbound(outbound) }.getOrNull()
+                if (modern && bean == null) onRejectedModern()
+                if (bean != null) add(bean)
             }
         }
     }.getOrDefault(emptyList())
 
     private fun parseOutbound(outbound: JSONObject): AbstractBean? =
         when (outbound.optString("type")) {
+            "hysteria2", "tuic", "anytls" -> requireNotNull(ModernProtocolParser.json(outbound))
             "vless" -> VLESSBean().apply {
                 applyCommon(outbound)
                 uuid = outbound.optString("uuid")
@@ -118,10 +130,11 @@ object RawShareLinksParser {
             else -> null
         }?.takeIf {
             outbound.has("server") &&
-                outbound.has("server_port") &&
+                (outbound.has("server_port") || outbound.has("server_ports")) &&
                 it.serverAddress.isNotBlank() &&
                 it.hasValidPort() &&
-                it.hasRequiredOutboundCredentials()
+                it.hasRequiredOutboundCredentials() &&
+                (it !is ModernTlsBean || it.hasSupportedModernOptions())
         }
 
     private fun AbstractBean.hasValidPort(): Boolean = serverPort in MIN_PORT..MAX_PORT

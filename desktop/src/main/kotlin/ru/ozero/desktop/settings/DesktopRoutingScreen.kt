@@ -1,5 +1,6 @@
 package ru.ozero.desktop.settings
 
+import ru.ozero.app.ui.settings.engines.SINGBOX_BYEDPI_CHAIN_LABEL
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
@@ -118,7 +119,7 @@ internal fun desktopEngineLabel(id: String): String = when (id) {
     "fptn" -> "FPTN"
     "urnetwork" -> "URnetwork"
     "byedpi" -> "ByeDPI"
-    "byedpi-singbox" -> "ByeDPI → Sing-box"
+    "byedpi-singbox" -> SINGBOX_BYEDPI_CHAIN_LABEL
     else -> id
 }
 

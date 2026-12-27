@@ -5,6 +5,7 @@ import org.yaml.snakeyaml.Yaml
 import org.yaml.snakeyaml.constructor.SafeConstructor
 import org.yaml.snakeyaml.error.YAMLException
 import ru.ozero.singboxfmt.AbstractBean
+import ru.ozero.singboxfmt.ModernTlsBean
 import ru.ozero.singboxfmt.ShadowsocksBean
 import ru.ozero.singboxfmt.StandardV2RayBean
 import ru.ozero.singboxfmt.TrojanBean
@@ -12,6 +13,7 @@ import ru.ozero.singboxfmt.VLESSBean
 import ru.ozero.singboxfmt.VMessBean
 import ru.ozero.singboxfmt.canonicalBeanOrThrow
 import ru.ozero.singboxfmt.hasRequiredOutboundCredentials
+import ru.ozero.singboxfmt.hasSupportedModernOptions
 import ru.ozero.singboxfmt.normalizeSingboxTransport
 
 object ClashYamlParser {
@@ -20,7 +22,7 @@ object ClashYamlParser {
     private const val MAX_PORT = 65_535
     private val proxiesKeyPattern = Regex("""(?m)^\s*proxies\s*:""")
 
-    fun parse(text: String): List<AbstractBean> {
+    fun parse(text: String, onRejectedModern: () -> Unit = {}): List<AbstractBean> {
         if (!proxiesKeyPattern.containsMatchIn(text)) return emptyList()
         val root = try {
             val loaderOptions = LoaderOptions().apply {
@@ -37,15 +39,20 @@ object ClashYamlParser {
             is List<*> -> value
             else -> return emptyList()
         }
-        return proxies.mapNotNull { item ->
-            when (item) {
-                is Map<*, *> -> parseProxy(item.toStringKeyMap())
-                else -> null
+        val beans = mutableListOf<AbstractBean>()
+        for (item in proxies) {
+            val fields = (item as? Map<*, *>)?.toStringKeyMap() ?: continue
+            val bean = parseProxy(fields)
+            if (fields.string("type").lowercase() in setOf("hy2", "hysteria2", "tuic", "anytls") && bean == null) {
+                onRejectedModern()
             }
-        }.map { it.canonicalBeanOrThrow() }
+            if (bean != null) beans.add(bean.canonicalBeanOrThrow())
+        }
+        return beans
     }
 
     private fun parseProxy(fields: Map<String, Any?>): AbstractBean? = when (fields.string("type").lowercase()) {
+        "hy2", "hysteria2", "tuic", "anytls" -> runCatching { ModernProtocolParser.yaml(fields) }.getOrNull()
         "vless" -> VLESSBean().apply {
             applyCommon(fields)
             uuid = fields.string("uuid")
@@ -76,7 +83,8 @@ object ClashYamlParser {
     }?.takeIf {
         it.serverAddress.isNotBlank() &&
             it.serverPort in MIN_PORT..MAX_PORT &&
-            it.hasRequiredOutboundCredentials()
+            it.hasRequiredOutboundCredentials() &&
+            (it !is ModernTlsBean || it.hasSupportedModernOptions())
     }
 
     private fun AbstractBean.applyCommon(fields: Map<String, Any?>) {

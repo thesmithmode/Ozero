@@ -8,22 +8,37 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import ru.ozero.app.logging.AppLogger
 import ru.ozero.commonvpn.EngineStartupBudget
+import ru.ozero.commonvpn.AndroidEngineAttemptHistory
 import ru.ozero.commonvpn.OzeroVpnService
 import ru.ozero.commonvpn.StartSequenceCoordinator
 import ru.ozero.commonvpn.TunnelController
 import ru.ozero.commonvpn.TunnelState
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.settings.SettingsRepository
+import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.TrafficMode
 import javax.inject.Inject
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Singleton
+
+internal fun historyConfiguration(settings: SettingsModel): SettingsModel = settings.copy(
+    manualEngine = null,
+    engineAutoPriority = emptyList(),
+    autoStart = false,
+    uiLocaleTag = null,
+    appMode = SettingsModel.DEFAULT_APP_MODE,
+    alwaysOnBannerDismissed = false,
+    engineConfirmationRequired = false,
+)
 
 @Singleton
 class RuntimeConfigRestartCoordinator @Inject constructor(
@@ -44,6 +59,11 @@ class RuntimeConfigRestartCoordinator @Inject constructor(
         if (!started.compareAndSet(false, true)) return
         val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
             AppLogger.e(TAG, "VPN restart observer failed", throwable)
+        }
+        scope.launch(exceptionHandler, start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            settingsRepository.settings.map(::historyConfiguration).distinctUntilChanged().drop(1).collect {
+                AndroidEngineAttemptHistory.invalidate()
+            }
         }
         observer.start(
             scope = scope,

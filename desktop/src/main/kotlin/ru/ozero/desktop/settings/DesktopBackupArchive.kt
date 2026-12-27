@@ -118,6 +118,11 @@ internal object DesktopBackupArchive {
             ROUTING_VERSION.takeIf { selected.routingConfig != null },
             GFVPN_VERSION.takeIf { BackupCategory.GFVPN in selected.categories },
             AUTOMATIC_SELECTION_VERSION.takeIf { selected.preferences.singboxAutoSelect },
+            SINGBOX_POLICY_VERSION.takeIf {
+                val p = selected.preferences
+                p.singboxSelectionId != null || p.singboxAutoGroupId != null || p.singboxPinnedProfileId != null ||
+                    p.singboxExcludedCountriesByGroup.isNotEmpty() || (p.lastEngineId == "singbox" && p.singboxSelectionId == null)
+            },
             FPTN_SETTINGS_VERSION.takeIf {
                 val p = selected.preferences
                 p.fptnBypassMethod != FptnBypassMethod.DEFAULT ||
@@ -367,6 +372,14 @@ internal object DesktopBackupArchive {
             .put(
                 "preferences",
                 encodePreferences(data.preferences).apply {
+                    if (version >= SINGBOX_POLICY_VERSION) {
+                        put("singboxSelectionId", data.preferences.singboxSelectionId.orEmpty())
+                        data.preferences.singboxAutoGroupId?.let { put("singboxAutoGroupId", it) }
+                        data.preferences.singboxPinnedProfileId?.let { put("singboxPinnedProfileId", it) }
+                        if (data.preferences.singboxExcludedCountriesByGroup.isNotEmpty()) {
+                            put("singboxExcludedCountries", encodeSingboxCountryExclusions(data.preferences.singboxExcludedCountriesByGroup))
+                        }
+                    }
                     if (version >= WARP_TRANSPORT_CHOICE_VERSION) {
                         put("warpTransportId", data.preferences.warpTransportId)
                     }
@@ -423,6 +436,11 @@ internal object DesktopBackupArchive {
             throw IOException("Backup preferences contain unsupported fields")
         }
         if (version < URNETWORK_PROVIDE_NETWORK_VERSION && preferencesJson.has("urNetworkProvideNetwork")) {
+            throw IOException("Backup preferences contain unsupported fields")
+        }
+        val policyFields = setOf("singboxSelectionId", "singboxAutoGroupId", "singboxPinnedProfileId", "singboxExcludedCountries")
+        if ((version < SINGBOX_POLICY_VERSION && policyFields.any(preferencesJson::has)) ||
+            (version >= SINGBOX_POLICY_VERSION && !preferencesJson.has("singboxSelectionId"))) {
             throw IOException("Backup preferences contain unsupported fields")
         }
         if (version < AUTOMATIC_SELECTION_VERSION && preferencesJson.has("singboxAutoSelect")) {
@@ -504,6 +522,14 @@ internal object DesktopBackupArchive {
                 singboxSortByName = preferencesJson.optBoolean("singboxSortByName", false),
                 singboxProbeTimeoutSeconds = preferencesJson.optString("singboxProbeTimeoutSeconds", "3").toInt(),
                 singboxAutoSelect = preferencesJson.optBoolean("singboxAutoSelect", false),
+                singboxSelectionId = if (version >= SINGBOX_POLICY_VERSION) {
+                    preferencesJson.getString("singboxSelectionId").takeUnless { it.isEmpty() }
+                } else preferencesJson.optString("selectedServerId").takeIf {
+                    preferencesJson.optString("lastEngineId") == "singbox" && preferencesJson.has("selectedServerId")
+                },
+                singboxAutoGroupId = preferencesJson.optString("singboxAutoGroupId").takeIf { preferencesJson.has("singboxAutoGroupId") },
+                singboxPinnedProfileId = preferencesJson.optString("singboxPinnedProfileId").takeIf { preferencesJson.has("singboxPinnedProfileId") },
+                singboxExcludedCountriesByGroup = decodeSingboxCountryExclusions(preferencesJson.optString("singboxExcludedCountries", "{}")),
                 urNetworkTermsAccepted = preferencesJson.optBoolean("urNetworkTermsAccepted", false),
                 urNetworkPerformance = preferencesJson.optString("urNetworkPerformance").takeIf {
                     preferencesJson.has("urNetworkPerformance")
@@ -1015,6 +1041,7 @@ internal object DesktopBackupArchive {
     private const val URNETWORK_PROVIDE_NETWORK_VERSION = 19
     private const val FPTN_SETTINGS_VERSION = 20
     private const val BYEDPI_DNS_VERSION = 21
+    private const val SINGBOX_POLICY_VERSION = 22
     private const val SALT_BYTES = 16
     private const val NONCE_BYTES = 12
     private const val TAG_BYTES = 16
@@ -1071,6 +1098,7 @@ internal object DesktopBackupArchive {
             URNETWORK_PROVIDE_NETWORK_VERSION to setOf(gfVpn),
             FPTN_SETTINGS_VERSION to setOf(gfVpn),
             BYEDPI_DNS_VERSION to setOf(gfVpn),
+            SINGBOX_POLICY_VERSION to setOf(gfVpn),
         )
     }
     private val BYEDPI_SETTINGS_FIELDS = setOf("args", "hostsMode", "hosts")
@@ -1094,6 +1122,7 @@ internal object DesktopBackupArchive {
         "desktopProxyChainEnabled", "operaRegion", "operaSelection", "operaServerAddress",
         "singboxSortByName", "urNetworkTermsAccepted", "colorMode", "singboxAutoSelect", "singboxProbeTimeoutSeconds",
         "urNetworkPerformance", "urNetworkLocation", "urNetworkProvideNetwork", "warpTransportId",
+        "singboxSelectionId", "singboxAutoGroupId", "singboxPinnedProfileId", "singboxExcludedCountries",
     )
     private val BOOLEAN_PREFERENCE_FIELDS = setOf(
         "autoConnect", "ipv6Enabled", "desktopProxyChainEnabled", "singboxSortByName", "urNetworkTermsAccepted",

@@ -59,6 +59,7 @@ import ru.ozero.singboxfmt.VMessBean
 import ru.ozero.singboxfmt.protocolLabel
 import ru.ozero.singboxroom.dao.ProxyChainDao
 import ru.ozero.singboxroom.dao.ProxyProfileDao
+import ru.ozero.singboxfmt.filterSingboxAutomaticProfiles
 import ru.ozero.singboxroom.entity.ProxyProfile
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -728,14 +729,20 @@ class SingboxEngine @Inject constructor(
             activeSocksPort = 0
             val p = proxy
             if (p != null) {
-                runCatching {
+                val stopped = runCatching {
                     val stopped = p.stopAndWait(runtimeOwnerId, REMOTE_STOP_TIMEOUT_MS)
                     if (!stopped) PersistentLoggers.warn(TAG, "proxy.stopAndWait() timed out")
-                }.onFailure { logConfigException("proxy stop", it) }
+                    stopped
+                }.onFailure { logConfigException("proxy stop", it) }.getOrDefault(false)
+                retryStopConfirmed = stopped
+                if (!stopped) return@withLock
             }
             close()
         }
     }
+
+    @Volatile private var retryStopConfirmed = true
+    override fun isStoppedForRetry(): Boolean = retryStopConfirmed
 
     override fun stopTimeoutMs(): Long = ENGINE_STOP_TIMEOUT_MS
 
@@ -946,7 +953,7 @@ class SingboxEngine @Inject constructor(
                 addAll(initialChainIds)
             }
             val profiles = if (selectedProfileId == SELECTED_AUTO) {
-                profileDao.getAutoCandidatesFlow(MAX_AUTO_PROFILE_SCAN).first()
+                loadAutomaticCandidates(initialPrefs)
             } else {
                 requestedIds.mapNotNull { profileDao.getById(it) }
             }
@@ -957,7 +964,7 @@ class SingboxEngine @Inject constructor(
             }
             val finalPrefs = dataStore.data.first()
             val confirmedProfiles = if (selectedProfileId == SELECTED_AUTO) {
-                profileDao.getAutoCandidatesFlow(MAX_AUTO_PROFILE_SCAN).first()
+                loadAutomaticCandidates(initialPrefs)
             } else {
                 requestedIds.mapNotNull { profileDao.getById(it) }
             }
@@ -991,6 +998,16 @@ class SingboxEngine @Inject constructor(
             )
         }
         return null
+    }
+
+    private suspend fun loadAutomaticCandidates(prefs: Preferences): List<ProxyProfile> {
+        val group = prefs[SINGBOX_AUTO_GROUP_KEY]
+        if (group == null) return profileDao.getAutoCandidatesFlow(MAX_AUTO_PROFILE_SCAN).first()
+        val profiles = profileDao.getByGroupIdFlow(group).first()
+        return filterSingboxAutomaticProfiles(
+            profiles, group, prefs[singboxExcludedCountriesKey(group)].orEmpty(), MAX_AUTO_PROFILE_SCAN,
+            ProxyProfile::groupId, ProxyProfile::name,
+        )
     }
 
     private fun List<ProxyProfile>.sameRuntimeInputs(other: List<ProxyProfile>): Boolean =

@@ -95,11 +95,11 @@ internal class DesktopBackupRecoveryJournalTest {
             DesktopBackupRecoveryJournal().recoverIfPresent()
             assertEquals(local.sourceJson, store.load()?.sourceJson)
             assertEquals(original, preferences.load())
-            val auto = original.copy(selectedServerId = "sb-auto", singboxAutoSelect = true)
+            val auto = original.copy(singboxSelectionId = "sb-auto", singboxAutoSelect = true)
             persistDesktopSingboxSelection(store, preferences, null) { preferences.save(auto) }
             assertEquals(null, store.load())
             assertEquals(auto, preferences.load())
-            val cached = auto.copy(selectedServerId = "sb-cache", singboxAutoSelect = false)
+            val cached = auto.copy(singboxSelectionId = "sb-cache", singboxAutoSelect = false)
             persistDesktopSingboxSelection(store, preferences, null) {
                 assertFalse(Files.exists(journal)) // no multi-store write for cached-to-cached.
                 preferences.save(cached)

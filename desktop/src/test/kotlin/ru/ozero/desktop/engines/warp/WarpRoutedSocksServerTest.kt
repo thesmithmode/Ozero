@@ -729,6 +729,7 @@ class WarpRoutedSocksServerTest {
     fun `TCP CONNECT fails closed when secure hostname resolution fails`() {
         var lookupCount = 0
         var policyCheckCount = 0
+        val confirmed = java.util.concurrent.atomic.AtomicInteger()
         val server = WarpRoutedSocksServer(
             { true },
             hostnameResolver = {
@@ -739,6 +740,7 @@ class WarpRoutedSocksServerTest {
                 policyCheckCount++
                 true
             },
+            onConfirmedWarpTcp = { confirmed.incrementAndGet() },
         )
         val endpoint = server.start()
         try {
@@ -755,6 +757,7 @@ class WarpRoutedSocksServerTest {
             }
             assertEquals(1, lookupCount)
             assertEquals(0, policyCheckCount)
+            assertEquals(0, confirmed.get())
         } finally {
             server.close()
         }

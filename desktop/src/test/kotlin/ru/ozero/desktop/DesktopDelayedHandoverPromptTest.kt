@@ -67,7 +67,34 @@ internal class DesktopDelayedHandoverPromptTest : MainDesktopActionFixture() {
         assertFalse(stopped)
     }
 
-    private fun queueCompletedConflict() {
+    @Test
+    fun `a changed selection suppresses a queued route conflict`() {
+        val valid = java.util.concurrent.atomic.AtomicBoolean(true)
+        SwingUtilities.invokeAndWait {
+            queueCompletedConflict(valid::get)
+            valid.set(false)
+        }
+        SwingUtilities.invokeAndWait { assertNull(desktop.handoverPrompt) }
+    }
+
+    @Test
+    fun `a displayed prompt cannot retry after its selection changes`() {
+        val valid = java.util.concurrent.atomic.AtomicBoolean(true)
+        SwingUtilities.invokeAndWait { queueCompletedConflict(valid::get) }
+        SwingUtilities.invokeAndWait { assertEquals(prompt, desktop.handoverPrompt) }
+        valid.set(false)
+        assertEquals(DesktopEngineStartOutcome.Rejected, desktop.retryDesktopManualHandover(prompt).join())
+    }
+
+    @Test
+    fun `a replaced prompt cannot retry using a newer selection guard`() {
+        SwingUtilities.invokeAndWait { queueCompletedConflict() }
+        SwingUtilities.invokeAndWait { assertEquals(prompt, desktop.handoverPrompt) }
+        desktop.handoverSelectionCurrent = prompt.copy(engineId = "WARP") to { true }
+        assertEquals(DesktopEngineStartOutcome.Rejected, desktop.retryDesktopManualHandover(prompt).join())
+    }
+
+    private fun queueCompletedConflict(current: () -> Boolean = { true }) {
         val switch = desktop.engineSwitch
         val old = checkNotNull(switch.registerCancellation(prompt.engineId))
         runBlocking {
@@ -76,6 +103,6 @@ internal class DesktopDelayedHandoverPromptTest : MainDesktopActionFixture() {
             }
         }
         switch.releaseCancellation(old)
-        desktop.queueDesktopHandoverPrompt(old, prompt)
+        desktop.queueDesktopHandoverPrompt(old, prompt, selectionCurrent = current)
     }
 }

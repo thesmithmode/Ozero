@@ -16,5 +16,7 @@ fun AbstractBean.hasRequiredOutboundCredentials(): Boolean = when (this) {
     is VMessBean -> uuid.isNotBlank()
     is TrojanBean -> password.isNotBlank()
     is ShadowsocksBean -> method.isNotBlank() && password.isNotBlank()
+    is TuicBean -> uuid.isNotBlank() && password.isNotBlank()
+    is ModernTlsBean -> password.isNotBlank()
     else -> true
 }

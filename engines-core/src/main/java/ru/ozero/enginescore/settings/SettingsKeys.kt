@@ -15,6 +15,7 @@ object SettingsKeys {
     val MANUAL_ENGINE = stringPreferencesKey("manual_engine")
     val WARP_TRANSPORT = stringPreferencesKey("warp_transport")
     val ENGINE_AUTO_PRIORITY = stringPreferencesKey("engine_auto_priority")
+    val SINGBOX_USE_BYEDPI_UPSTREAM = booleanPreferencesKey("singbox_use_byedpi_upstream")
     val OPERA_AUTO_ENABLED = booleanPreferencesKey("opera_auto_enabled")
     val OPERA_REGION = stringPreferencesKey("opera_region")
     val OPERA_SELECTION = stringPreferencesKey("opera_selection")

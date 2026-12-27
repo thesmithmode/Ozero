@@ -18,7 +18,7 @@ internal class MainByeDpiChainSelectionTest : MainDesktopActionFixture() {
     }
 
     @Test
-    fun `direct ByeDPI selection composes the same subscription wrappers as sing-box`() {
+    fun `sing-box selection composes the same subscription wrappers as sing-box`() {
         requireLinux()
         val group = cachedSource("Chain")
         val servers = group.profiles.mapIndexed { index, server ->
@@ -46,7 +46,7 @@ internal class MainByeDpiChainSelectionTest : MainDesktopActionFixture() {
             assertEquals("node1.example", outbounds.getJSONObject(0).getString("server"))
             assertEquals("proxy", outbounds.getJSONObject(1).getString("tag"))
             assertEquals("ozero-chain-0", outbounds.getJSONObject(1).getString("detour"))
-            assertNull(karingStartupSetupFailure("BYEDPI"))
+            assertNull(karingStartupSetupFailure("SINGBOX"))
         }
     }
 
@@ -72,10 +72,10 @@ internal class MainByeDpiChainSelectionTest : MainDesktopActionFixture() {
                 desktopProxyChainEnabled = true,
             )
             val message = "Обновите подписку: один из узлов цепочки больше недоступен."
-            assertEquals(message, karingStartupSetupFailure("BYEDPI"))
+            assertEquals(message, karingStartupSetupFailure("SINGBOX"))
             assertEquals(
                 DesktopEngineStartOutcome.Failed(true, message),
-                startIdleDesktopEngine("BYEDPI", false, null).get(5, TimeUnit.SECONDS),
+                startIdleDesktopEngine("SINGBOX", false, null).get(5, TimeUnit.SECONDS),
             )
             val handover = KaringHandover(
                 linuxPreflight = { owner },
@@ -90,11 +90,23 @@ internal class MainByeDpiChainSelectionTest : MainDesktopActionFixture() {
             val result = handover.start(
                 consent = true,
                 systemVpn = true,
-                validateBeforeHandover = { karingStartupSetupFailure("BYEDPI") },
+                validateBeforeHandover = { karingStartupSetupFailure("SINGBOX") },
             ) { error("Invalid chain must not start") }
             assertEquals(DesktopEngineStartOutcome.Failed(true, message), result)
             assertTrue(commands.isEmpty())
             assertNull(policyRuntime.currentPolicySession)
+        }
+    }
+
+    @Test
+    fun `manual ByeDPI stays independent of enabled sing-box chain on Linux`() {
+        requireLinux()
+        with(desktop) {
+            userPreferences = userPreferences.copy(desktopProxyChainEnabled = true, manualEngineId = "BYEDPI")
+            profile = null
+            assertTrue(desktopPolicyEngineIdForAttempt("BYEDPI") != "byedpi-singbox")
+            assertTrue(karingStartupSetupFailure("BYEDPI") != "Импортируйте профиль sing-box в настройках движка.")
+            assertTrue(desktopRoutingSetupFailure("BYEDPI") != "Импортируйте профиль sing-box в настройках движка.")
         }
     }
 
@@ -105,11 +117,10 @@ internal class MainByeDpiChainSelectionTest : MainDesktopActionFixture() {
             userPreferences = userPreferences.copy(desktopProxyChainEnabled = true)
             profile = null
             val missing = "Импортируйте профиль sing-box в настройках движка."
-            assertEquals(missing, desktopRoutingSetupFailure("BYEDPI"))
-            assertEquals(missing, karingStartupSetupFailure("BYEDPI"))
+            assertEquals(missing, karingStartupSetupFailure("SINGBOX"))
             assertEquals(
                 DesktopEngineStartOutcome.Failed(true, missing),
-                startIdleDesktopEngine("BYEDPI", false, null).get(5, TimeUnit.SECONDS),
+                startIdleDesktopEngine("SINGBOX", false, null).get(5, TimeUnit.SECONDS),
             )
             profile = SingboxDesktopProfile.parse(
                 """{"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],
@@ -117,10 +128,10 @@ internal class MainByeDpiChainSelectionTest : MainDesktopActionFixture() {
                    "route":{"final":"direct"}}""",
             )
             val invalid = "Не удалось собрать цепочку sing-box из выбранных профилей."
-            assertEquals(invalid, karingStartupSetupFailure("BYEDPI"))
+            assertEquals(invalid, karingStartupSetupFailure("SINGBOX"))
             assertEquals(
                 DesktopEngineStartOutcome.Failed(true, invalid),
-                startIdleDesktopEngine("BYEDPI", false, null).get(5, TimeUnit.SECONDS),
+                startIdleDesktopEngine("SINGBOX", false, null).get(5, TimeUnit.SECONDS),
             )
         }
     }

@@ -110,7 +110,7 @@ class DesktopPolicyEnginePlanTest {
             )
         }
         assertEquals(
-            "The standalone Sing-box profile and ByeDPI → Sing-box chain share a fixed local SOCKS port " +
+            "The standalone Sing-box profile and Sing-box → ByeDPI chain share a fixed local SOCKS port " +
                 "and cannot run together.",
             conflict.message,
         )

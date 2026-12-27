@@ -311,11 +311,9 @@ class StartSequenceCoordinatorContractTest {
         val preserveBody = source.substringAfter("private fun shouldPreserveTunOnAutoRetry(")
             .substringBefore("private suspend fun autoCandidates(")
         assertTrue(
-            preserveBody.contains("manualEngine == null") &&
-                preserveBody.contains("!isLast") &&
-                preserveBody.contains("trafficMode == TrafficMode.TUN") &&
+            preserveBody.contains("trafficMode == TrafficMode.TUN") &&
                 preserveBody.contains("killswitch"),
-            "preserveTunOnFailure должен включаться только для non-final auto TUN killswitch retry.",
+            "TUN kill switch должен сохраняться и после окончательного отказа до явного Stop.",
         )
         assertTrue(
             runBody.contains("preserveTunOnFailure = preserveTunOnFailure"),

@@ -788,8 +788,8 @@ private fun DesktopAppState.MonitorDesktopBackgroundTasks() {
             }
         }
     }
-    LaunchedEffect(subscriptionGroups, userPreferences.lastEngineId, userPreferences.selectedServerId) {
-        if (profile == null && !singboxAutomaticSelected && userPreferences.lastEngineId == SINGBOX_ENGINE_ID) {
+    LaunchedEffect(subscriptionGroups, userPreferences.singboxSelectionId) {
+        if (profile == null && !singboxAutomaticSelected && userPreferences.singboxSelectionId != null) {
             val selectedId = selectedSubscriptionProfileId
             val saved = selectedId?.let { id ->
                 subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }.firstOrNull { it.id == id }

@@ -30,8 +30,9 @@ internal object DesktopSingboxShareLinkImporter {
             throw DesktopSingboxShareImportException(ERROR_TOO_LARGE, "Текст профиля превышает допустимый размер.")
         }
 
+        var rejectedModern = 0
         val beans = try {
-            Base64BundleParser.parse(text).ifEmpty { RawShareLinksParser.parse(text) }
+            Base64BundleParser.parse(text) { rejectedModern++ }.ifEmpty { RawShareLinksParser.parse(text) { rejectedModern++ } }
         } catch (failure: Exception) {
             DesktopApplicationExceptionLogging.recordCaught("sing-box", "Parse sing-box share link", failure)
             throw DesktopSingboxShareImportException(ERROR_INVALID, "Не удалось разобрать текст профиля.")
@@ -56,7 +57,7 @@ internal object DesktopSingboxShareLinkImporter {
         val supportedBeans = beans.mapNotNull { bean ->
             ConfigBuilder.supportedCanonicalBean(bean)?.let { bean to it }
         }
-        val skippedUnsupportedCount = beans.size - supportedBeans.size
+        val skippedUnsupportedCount = rejectedModern + beans.size - supportedBeans.size
         val profiles = try {
             supportedBeans.asSequence()
                 .map { (bean, canonical) ->
@@ -111,4 +112,31 @@ internal object DesktopSingboxShareLinkImporter {
     private const val ERROR_UNSUPPORTED = "unsupported"
     private const val ERROR_TOO_MANY = "too_many"
     private const val ERROR_INSECURE_TLS = "insecure_tls"
+}
+
+/** Parse and validate the entire group before atomically replacing the subscription store. */
+internal fun importDesktopManualSingboxGroup(
+    store: DesktopSubscriptionStore,
+    groups: List<DesktopSubscriptionGroup>,
+    name: String,
+    links: String,
+): List<DesktopSubscriptionGroup> {
+    val profiles = DesktopSingboxShareLinkImporter.parse(links).profiles
+    val id = DesktopSubscriptionStore.newGroupId()
+    val group = DesktopSubscriptionGroup(
+        id = id,
+        name = name.trim().ifEmpty { "Ozero-${groups.size + 1}" },
+        url = "",
+        autoUpdate = false,
+        userOrder = groups.size,
+        serverCount = profiles.size,
+        profiles = profiles.map { profile ->
+            DesktopSubscriptionProfile(
+                id = DesktopSubscriptionStore.profileId(id, profile.profile.sourceJson),
+                name = profile.name,
+                profileJson = profile.profile.sourceJson,
+            )
+        },
+    )
+    return (groups + group).also(store::save)
 }

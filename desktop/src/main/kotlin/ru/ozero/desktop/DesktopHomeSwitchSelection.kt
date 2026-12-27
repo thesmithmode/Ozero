@@ -7,6 +7,9 @@ import ru.ozero.enginescore.EngineId
 
 internal data class DesktopHomeSwitchSelection(val engineId: String?, val from: String?)
 
+internal fun shouldReplacePendingAutoSelection(previous: String?, selection: String?, pending: Boolean): Boolean =
+    pending && previous == null && selection != null
+
 internal fun homeSwitchTarget(
     previousSelection: String?,
     selection: String?,

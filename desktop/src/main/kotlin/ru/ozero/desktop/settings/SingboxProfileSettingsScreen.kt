@@ -48,6 +48,7 @@ internal data class SingboxSubscriptionState(
     val subscriptionStoreAvailable: Boolean = true,
     val refreshingSubscriptionId: String? = null,
     val subscriptionError: String? = null,
+    val manualImportError: String? = null,
     val anotherSessionActive: Boolean = false,
     val probe: SingboxProbePresentation = SingboxProbePresentation(),
     val tunStatusKey: String? = null,
@@ -64,6 +65,8 @@ internal data class SingboxProbePresentation(
 )
 
 internal data class SingboxSubscriptionActions(
+    val onImportManualLinks: (String, String) -> Boolean = { _, _ -> false },
+    val onClearManualImportError: () -> Unit = {},
     val onAddSubscription: (String, String) -> Boolean = { _, _ -> false },
     val onEditSubscription: (String, String, String) -> Boolean = { _, _, _ -> false },
     val onRefreshSubscription: (String) -> Unit = {},
@@ -79,6 +82,9 @@ internal data class SingboxSubscriptionActions(
 )
 
 internal data class SingboxSubscriptionSelection(
+    val byeDpiChainEnabled: Boolean = false,
+    val byeDpiChainAvailable: Boolean = true,
+    val onByeDpiChainChange: (Boolean) -> Unit = {},
     val selectedSubscriptionProfileId: String? = null,
     val chainProfileIds: List<String> = emptyList(),
     val onChainProfileToggle: (String, Boolean) -> Unit = { _, _ -> },
@@ -87,6 +93,12 @@ internal data class SingboxSubscriptionSelection(
     val sortSubscriptionProfilesByName: Boolean = false,
     val onSubscriptionProfileSortChanged: (Boolean) -> Unit = {},
     val onSelectSubscriptionProfile: (DesktopSubscriptionProfile) -> Unit = {},
+    val autoGroupId: String? = null,
+    val excludedCountriesByGroup: Map<String, Set<String>> = emptyMap(),
+    val pinnedProfileId: String? = null,
+    val onSelectAutoGroup: (String) -> Unit = {},
+    val onSetCountryExcluded: (String, String, Boolean) -> Unit = { _, _, _ -> },
+    val onPinProfile: (DesktopSubscriptionProfile, Boolean) -> Unit = { _, _ -> },
     val automaticSelected: Boolean = false,
     val automaticUnavailable: Boolean = false,
     val onSelectAutomatic: () -> Unit = {},
@@ -129,8 +141,9 @@ internal fun canToggleChainProfile(
 
 internal class DesktopSingboxDialogsState {
     val editor = SubscriptionEditor()
-    val shareEditor = ShareLinkEditor()
     var manualDialog by mutableStateOf(false)
+    var manualName by mutableStateOf("")
+    var manualInput by mutableStateOf("")
     var detailsId by mutableStateOf<String?>(null)
     var profileDialog by mutableStateOf(false)
     var statusDialog by mutableStateOf(false)
@@ -239,30 +252,12 @@ private fun DesktopSingboxDialogs(
     actions: DesktopSingboxMainActions,
 ) {
     val editor = dialogs.editor
-    val shareEditor = dialogs.shareEditor
     val state = inputs.subscriptions
     val access = inputs.access
     val groups = state.subscriptions.sortedBy(DesktopSubscriptionGroup::userOrder)
     DesktopSingboxProfileDialog(dialogs, inputs, actions)
     DesktopSingboxStatusDialog(dialogs, inputs)
     SingboxEditorDialog(editor, state, actions.subscriptions, access)
-    if (dialogs.manualDialog) {
-        AlertDialog(
-            onDismissRequest = { dialogs.manualDialog = false },
-            title = { Text(desktopSingboxText("Ссылки серверов", "Server links")) },
-            text = {
-                DesktopSingboxShareLinkImportSection(shareEditor, access.canImport) {
-                    actions.selectImported(it)
-                    dialogs.manualDialog = false
-                    dialogs.profileDialog = true
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { dialogs.manualDialog = false }) { Text(desktopString("singbox_cancel")) }
-            },
-        )
-    }
     dialogs.detailsId?.let { id ->
         groups.firstOrNull { it.id == id }?.let { group ->
             AlertDialog(
@@ -494,113 +489,6 @@ internal const val DESKTOP_SUBSCRIPTIONS_HEADER_TEST_TAG = "desktop-subscription
 internal const val DESKTOP_SUBSCRIPTION_GROUP_TEST_TAG_PREFIX = "desktop-subscription-group-"
 internal const val DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX = "desktop-subscription-profile-"
 internal const val DESKTOP_SUBSCRIPTION_REMOVE_TEST_TAG_PREFIX = "desktop-subscription-remove-"
-
-internal class ShareLinkEditor {
-    var text by mutableStateOf("")
-    var profiles by mutableStateOf(emptyList<DesktopImportedSingboxProfile>())
-    var skippedUnsupportedCount by mutableStateOf(0)
-    var error by mutableStateOf<String?>(null)
-}
-
-@Composable
-internal fun DesktopSingboxShareLinkImportSection(
-    editor: ShareLinkEditor,
-    enabled: Boolean,
-    onSelectProfile: (SingboxDesktopProfile) -> Unit,
-) = with(editor) {
-    val languageTag = LocalDesktopLanguageTag.current
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            desktopSingboxText("Или вставьте ссылки серверов", "Or paste server links"),
-            style = MaterialTheme.typography.titleMedium,
-        )
-        OutlinedTextField(
-            value = text,
-            onValueChange = {
-                text = it.take(MAX_SHARE_IMPORT_CHARACTERS)
-                profiles = emptyList()
-                skippedUnsupportedCount = 0
-                error = null
-            },
-            enabled = enabled,
-            label = { Text(desktopSingboxText("Ссылки серверов", "Server links")) },
-            minLines = 3,
-            maxLines = 8,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Button(
-            onClick = {
-                try {
-                    val result = DesktopSingboxShareLinkImporter.parse(text)
-                    profiles = result.profiles
-                    skippedUnsupportedCount = result.skippedUnsupportedCount
-                    text = ""
-                    error = null
-                } catch (failure: DesktopSingboxShareImportException) {
-                    profiles = emptyList()
-                    skippedUnsupportedCount = 0
-                    error = singboxImportFailureMessage(failure, languageTag)
-                }
-            },
-            enabled = enabled && text.isNotBlank(),
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-        ) {
-            Text(desktopSingboxText("Разобрать ссылки", "Parse links"))
-        }
-        error?.let { ProfileMessageCard(it) }
-        if (skippedUnsupportedCount > 0) {
-            ProfileMessageCard(
-                desktopSingboxText(
-                    "Пропущено серверов, не поддерживаемых desktop-версией sing-box: $skippedUnsupportedCount.",
-                    "Servers unsupported by desktop sing-box were skipped: $skippedUnsupportedCount.",
-                ),
-            )
-        }
-        profiles.forEach { imported ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(imported.name, style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        imported.profile.upstreamHosts.joinToString(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = OzeroDesktopPalette.Text2,
-                    )
-                }
-                TextButton(
-                    onClick = {
-                        onSelectProfile(imported.profile)
-                        profiles = emptyList()
-                    },
-                    enabled = enabled,
-                    colors = desktopSurfaceTextButtonColors(),
-                ) {
-                    Text(desktopSingboxText("Выбрать", "Select"))
-                }
-            }
-        }
-    }
-}
-
-private fun singboxImportFailureMessage(failure: DesktopSingboxShareImportException, languageTag: String): String {
-    if (languageTag.startsWith("ru", ignoreCase = true)) return failure.message.orEmpty()
-    val resource = when (failure.errorCode) {
-        "empty" -> "singbox_manual_links_error_empty"
-        "invalid" -> "singbox_manual_links_error_parse"
-        "unsupported" -> "singbox_manual_links_error_unsupported"
-        else -> null
-    }
-    if (resource != null) return DesktopStrings.get(resource, languageTag)
-    return when (failure.errorCode) {
-        "too_large" -> "The profile text is too large."
-        "too_many" -> "At most 50 servers can be imported at once."
-        "insecure_tls" -> "This link disables TLS certificate verification and was not imported."
-        else -> "Could not import the server links."
-    }
-}
 
 internal class SubscriptionEditor {
     var name by mutableStateOf("")
@@ -835,5 +723,3 @@ internal fun ProfileMessageCard(message: String) {
         )
     }
 }
-
-private const val MAX_SHARE_IMPORT_CHARACTERS = 256 * 1024

@@ -6,6 +6,7 @@ import java.nio.file.Path
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.Base64
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -16,6 +17,13 @@ import org.junit.jupiter.api.io.TempDir
 class DesktopLogStoreTest {
     @TempDir
     lateinit var directory: Path
+
+    @Test
+    fun `new proxy links are redacted including query secrets`() {
+        val out = DesktopLogStore.sanitizeForDisplay("failed anytls://pass@example.org:443?obfs-password=mask")
+        assertFalse(out.contains("example.org"))
+        assertFalse(out.contains("mask"))
+    }
 
     @Test
     fun `user facing failures are translated while raw details remain available for the log`() {
@@ -124,6 +132,9 @@ class DesktopLogStoreTest {
 
     @Test
     fun `append redacts cookie client jwt bearer and jwt credentials`() {
+        val emptyJson = "{               }"
+        val encodedJson = Base64.getUrlEncoder().withoutPadding().encodeToString(emptyJson.toByteArray())
+        val syntheticJwt = "$encodedJson.$encodedJson.fixture-signature"
         val logFile = directory.resolve("desktop.log")
         val store = DesktopLogStore(logFile, fixedClock())
         val secrets = listOf(
@@ -131,9 +142,9 @@ class DesktopLogStoreTest {
             "client-jwt-secret-value",
             "standalone-bearer-secret",
             "authorization-secret",
-            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.signature-value-12345",
+            syntheticJwt,
             "quoted-password-value",
-            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.signature-value-12345",
+            syntheticJwt,
         )
         store.append(
             DesktopLogStore.Level.ERROR,

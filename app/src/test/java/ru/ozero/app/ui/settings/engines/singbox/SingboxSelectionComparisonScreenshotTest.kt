@@ -23,6 +23,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -139,22 +140,31 @@ class SingboxSelectionComparisonScreenshotTest {
         )
         val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
         every { model.state } returns MutableStateFlow(state)
+        val chainModel = mockk<ByeDpiChainViewModel>(relaxed = true)
+        val chainState = MutableStateFlow(ByeDpiChainState(available = true, idle = true))
+        every { chainModel.state } returns chainState
         compose.setContent {
             view = LocalView.current
             OzeroTheme {
                 Box(Modifier.size(360.dp, 720.dp).testTag("singbox_android_screen")) {
-                    SingboxEngineSettingsScreen(onBack = {}, viewModel = model)
+                    SingboxEngineSettingsScreen(onBack = {}, viewModel = model, chainViewModel = chainModel)
                 }
             }
         }
         val viewport = compose.onNodeWithTag("singbox_android_screen").assertIsDisplayed()
         compose.onNodeWithText("Sing-box").assertIsDisplayed()
+        compose.onNodeWithText("Sing-box → ByeDPI").assertIsDisplayed()
         compose.onNodeWithText("Fixture subscription").assertIsDisplayed()
         compose.onAllNodesWithText("Berlin").assertCountEquals(2)
         compose.onAllNodesWithText("Berlin")[0].assertIsDisplayed()
         compose.onAllNodesWithText("Berlin")[1].assertIsDisplayed()
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
         compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-screen-360.png") }
+        compose.onNodeWithTag("singbox_bye_dpi_chain").performClick()
+        verify(exactly = 1) { chainModel.setEnabled(true) }
+        chainState.value = chainState.value.copy(enabled = true)
+        compose.waitForIdle()
+        compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-chain-enabled-360.png") }
     }
 
     @Test

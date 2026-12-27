@@ -7,8 +7,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import ru.ozero.commonvpn.TunnelState
+import ru.ozero.commonvpn.AndroidEngineAttemptHistory
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.EngineRuntimeConfigProvider
 import ru.ozero.enginescore.PersistentLoggers
@@ -35,6 +37,7 @@ class EngineRuntimeConfigRestartObserver @Inject constructor(
                 exceptionHandler = exceptionHandler,
                 state = state,
                 restart = restart,
+                onConfigChanged = AndroidEngineAttemptHistory::invalidate,
             )
         }
     }
@@ -50,10 +53,15 @@ class EngineRuntimeConfigRestartObserver @Inject constructor(
         exceptionHandler: CoroutineExceptionHandler = CoroutineExceptionHandler { _, _ -> },
         state: Flow<TunnelState>,
         restart: suspend (String) -> Boolean,
+        onConfigChanged: () -> Unit = {},
     ) {
         scope.launch(exceptionHandler, start = CoroutineStart.UNDISPATCHED) {
             val observerState = ObserveState()
+            var initial = true
             changes.distinctUntilChanged()
+                .onEach {
+                    if (initial) initial = false else onConfigChanged()
+                }
                 .combine(state.distinctUntilChanged()) { change, tunnelState -> change to tunnelState }
                 .collect { (current, tunnelState) ->
                     if (observerState.handlePendingRestart(

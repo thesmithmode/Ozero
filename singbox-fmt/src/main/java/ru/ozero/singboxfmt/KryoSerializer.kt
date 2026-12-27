@@ -6,9 +6,9 @@ import com.esotericsoftware.kryo.io.ByteBufferInput
 import com.esotericsoftware.kryo.io.ByteBufferOutput
 import com.esotericsoftware.kryo.util.Pool
 import java.io.ByteArrayOutputStream
+import java.lang.reflect.Modifier
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
 
 object KryoSerializer {
@@ -25,6 +25,10 @@ object KryoSerializer {
             register(ShadowsocksBean::class.java)
             register(StandardV2RayBean::class.java)
             register(AbstractBean::class.java)
+            register(Hysteria2Bean::class.java)
+            register(TuicBean::class.java)
+            register(AnyTlsBean::class.java)
+            register(ModernTlsBean::class.java)
         }
     }
 
@@ -106,7 +110,7 @@ object KryoSerializer {
     }.getOrNull()
 
     private fun requireAllowedPersistedBean(bean: AbstractBean) =
-        require(bean is VLESSBean || bean is VMessBean || bean is TrojanBean || bean is ShadowsocksBean)
+        require(bean is VLESSBean || bean is VMessBean || bean is TrojanBean || bean is ShadowsocksBean || bean is Hysteria2Bean || bean is TuicBean || bean is AnyTlsBean)
 
     private val semanticFields = ConcurrentHashMap<Class<*>, List<java.lang.reflect.Field>>()
 
@@ -185,6 +189,9 @@ object KryoSerializer {
         is VMessBean -> 1
         is TrojanBean -> 2
         is ShadowsocksBean -> 3
+        is Hysteria2Bean -> 4
+        is TuicBean -> 5
+        is AnyTlsBean -> 6
         else -> throw KryoException("Unsupported persisted bean protocol")
     }
 }

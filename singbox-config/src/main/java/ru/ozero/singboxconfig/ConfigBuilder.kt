@@ -4,18 +4,25 @@ package ru.ozero.singboxconfig
 
 import java.net.URI
 import java.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.WireGuardOutboundConfig
 import ru.ozero.singboxfmt.AbstractBean
+import ru.ozero.singboxfmt.AnyTlsBean
+import ru.ozero.singboxfmt.BeanCanonicalizer
+import ru.ozero.singboxfmt.CanonicalizationResult
+import ru.ozero.singboxfmt.Hysteria2Bean
+import ru.ozero.singboxfmt.ModernTlsBean
 import ru.ozero.singboxfmt.ShadowsocksBean
 import ru.ozero.singboxfmt.StandardV2RayBean
 import ru.ozero.singboxfmt.TrojanBean
+import ru.ozero.singboxfmt.TuicBean
 import ru.ozero.singboxfmt.VLESSBean
 import ru.ozero.singboxfmt.VMessBean
-import ru.ozero.singboxfmt.BeanCanonicalizer
-import ru.ozero.singboxfmt.CanonicalizationResult
 import ru.ozero.singboxfmt.canonicalBeanOrThrow
 import ru.ozero.singboxfmt.hasRequiredOutboundCredentials
+import ru.ozero.singboxfmt.hasSupportedModernOptions
 
 private const val VLESS_FLOW_XTLS_VISION = "xtls-rprx-vision"
 private const val REALITY_PUBLIC_KEY_BYTES = 32
@@ -166,6 +173,7 @@ object ConfigBuilder {
             is VMessBean -> supportDecision(bean)
             is TrojanBean -> supportDecision(bean)
             is ShadowsocksBean -> supportDecision(bean)
+            is ModernTlsBean -> if (bean.hasSupportedModernOptions()) BeanSupportDecision.Supported else unsupported(BeanSupportError.UNSUPPORTED_CORE_FEATURE)
             else -> unsupported(BeanSupportError.UNSUPPORTED_BEAN_TYPE)
         }
     }
@@ -462,7 +470,51 @@ object ConfigBuilder {
         is VMessBean -> vmessOutbound(bean, tag, detour)
         is TrojanBean -> trojanOutbound(bean, tag, detour)
         is ShadowsocksBean -> shadowsocksOutbound(bean, tag, detour)
+        is ModernTlsBean -> modernOutbound(bean, tag, detour)
         else -> error("Unsupported bean type: ${bean::class.simpleName}")
+    }
+
+    private fun modernOutbound(bean: ModernTlsBean, tag: String, detour: String?): String {
+        val type = when (bean) {
+            is Hysteria2Bean -> "hysteria2"
+            is TuicBean -> "tuic"
+            is AnyTlsBean -> "anytls"
+            else -> error("Unsupported bean type")
+        }
+        val out = JSONObject().put("type", type).put("tag", tag).put("server", bean.serverAddress)
+            .put("password", bean.password)
+        if (bean is Hysteria2Bean && bean.serverPorts.isNotEmpty()) {
+            out.put("server_ports", JSONArray(bean.serverPorts.split(',').map { it.replace('-', ':') }))
+        } else out.put("server_port", bean.serverPort)
+        if (detour != null) out.put("detour", detour)
+        val tls = JSONObject().put("enabled", true)
+        if (bean.sni.isNotEmpty()) tls.put("server_name", bean.sni)
+        if (bean.alpn.isNotEmpty()) tls.put("alpn", JSONArray(bean.alpn.split(',')))
+        out.put("tls", tls)
+        when (bean) {
+            is Hysteria2Bean -> {
+                if (bean.hopInterval.isNotEmpty()) out.put("hop_interval", bean.hopInterval)
+                if (bean.upMbps != 0) out.put("up_mbps", bean.upMbps)
+                if (bean.downMbps != 0) out.put("down_mbps", bean.downMbps)
+                if (bean.obfs.isNotEmpty()) out.put("obfs", JSONObject().put("type", bean.obfs).put("password", bean.obfsPassword))
+                if (bean.network.isNotEmpty()) out.put("network", bean.network)
+            }
+            is TuicBean -> {
+                out.put("uuid", bean.uuid)
+                if (bean.congestionControl.isNotEmpty()) out.put("congestion_control", bean.congestionControl)
+                if (bean.udpRelayMode.isNotEmpty()) out.put("udp_relay_mode", bean.udpRelayMode)
+                if (bean.udpOverStream) out.put("udp_over_stream", true)
+                if (bean.zeroRttHandshake) out.put("zero_rtt_handshake", true)
+                if (bean.heartbeat.isNotEmpty()) out.put("heartbeat", bean.heartbeat)
+                if (bean.network.isNotEmpty()) out.put("network", bean.network)
+            }
+            is AnyTlsBean -> {
+                if (bean.idleSessionCheckInterval.isNotEmpty()) out.put("idle_session_check_interval", bean.idleSessionCheckInterval)
+                if (bean.idleSessionTimeout.isNotEmpty()) out.put("idle_session_timeout", bean.idleSessionTimeout)
+                if (bean.minIdleSession != 0) out.put("min_idle_session", bean.minIdleSession)
+            }
+        }
+        return out.toString()
     }
 
     private fun buildFullConfig(

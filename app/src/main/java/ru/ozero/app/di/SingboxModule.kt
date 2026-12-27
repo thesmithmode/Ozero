@@ -23,6 +23,7 @@ import ru.ozero.app.vpn.singboxRuntimeFingerprint
 import ru.ozero.app.vpn.routing.AndroidSingboxRoutingAdapter
 import ru.ozero.commonvpn.RuntimeFailureRouter
 import ru.ozero.commonvpn.TunnelController
+import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
 import ru.ozero.enginesingbox.SingboxEngine
 import ru.ozero.enginesingbox.SingboxPrefs
 import ru.ozero.enginescore.EngineId
@@ -94,7 +95,9 @@ object SingboxModule {
         dataStore.edit { prefs ->
             val selectedProfileId = prefs[SingboxProbeService.SELECTED_PROFILE_KEY]
             if (selectedProfileId != null && selectedProfileId in deletedProfileIds) {
-                prefs.remove(SingboxProbeService.SELECTED_PROFILE_KEY)
+                if (prefs[SINGBOX_PINNED_PROFILE_KEY] != selectedProfileId) {
+                    prefs.remove(SingboxProbeService.SELECTED_PROFILE_KEY)
+                }
                 prefs.remove(SingboxProbeService.BEAN_KEY)
             }
         }

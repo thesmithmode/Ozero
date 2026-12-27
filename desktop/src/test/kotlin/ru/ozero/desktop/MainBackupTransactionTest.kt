@@ -323,14 +323,66 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
                 }
                 val actual = DesktopPreferencesStore().load()
                 assertEquals(engine, actual.lastEngineId)
-                if (selected == cached) {
-                    assertEquals(cached, actual.selectedServerId)
+                if (engine == "singbox") {
+                    assertEquals(cached.takeIf { selected == cached }, actual.singboxSelectionId)
+                    assertEquals(cached.takeIf { selected == cached }, actual.selectedServerId)
                 } else {
                     assertNull(actual.selectedServerId)
                 }
             }
         }
         assertEquals(cases.size, dialogs.passwords.size)
+    }
+
+    @Test
+    fun `restore retains a missing pinned singbox selection independently of a valid WARP slot`() {
+        val target = home.resolve("pinned-selection.ozbk")
+        val dialogs = Dialogs(target)
+        val slot = localWarpSlot("Saved")
+        val preferences = DesktopUserPreferences(
+            lastEngineId = "warp",
+            selectedServerId = "warp-profile-${slot.id}",
+            singboxSelectionId = "sb-missing",
+            singboxPinnedProfileId = "missing",
+        )
+        val data = DesktopBackupData(preferences = preferences, warpProfiles = listOf(slot))
+        DesktopBackupArchive.write(target, data, PASSWORD.toCharArray())
+        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
+            confirmBackupImport()
+            awaitState {
+                dialogs.passwords.last().all { it == '\u0000' } &&
+                    onAllNodesWithText(RESTORED).fetchSemanticsNodes().isNotEmpty()
+            }
+            val restored = DesktopPreferencesStore().load()
+            assertEquals(preferences.selectedServerId, restored.selectedServerId)
+            assertEquals(preferences.singboxSelectionId, restored.singboxSelectionId)
+            assertEquals(preferences.singboxPinnedProfileId, restored.singboxPinnedProfileId)
+        }
+    }
+
+    @Test
+    fun `restore clears an unpinned missing singbox selection while retaining a valid WARP slot`() {
+        val target = home.resolve("missing-selection.ozbk")
+        val dialogs = Dialogs(target)
+        val slot = localWarpSlot("Saved")
+        val preferences = DesktopUserPreferences(
+            lastEngineId = "warp",
+            selectedServerId = "warp-profile-${slot.id}",
+            singboxSelectionId = "sb-missing",
+        )
+        DesktopBackupArchive.write(
+            target, DesktopBackupData(preferences = preferences, warpProfiles = listOf(slot)), PASSWORD.toCharArray(),
+        )
+        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
+            confirmBackupImport()
+            awaitState {
+                dialogs.passwords.last().all { it == '\u0000' } &&
+                    onAllNodesWithText(RESTORED).fetchSemanticsNodes().isNotEmpty()
+            }
+            val restored = DesktopPreferencesStore().load()
+            assertEquals(preferences.selectedServerId, restored.selectedServerId)
+            assertNull(restored.singboxSelectionId)
+        }
     }
 
     @Test
@@ -550,6 +602,7 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
             awaitMessage(RESTORED)
         }
         assertNull(DesktopSingboxProfileStore().load())
+        assertEquals(selected, DesktopPreferencesStore().load().singboxSelectionId)
         assertEquals(selected, DesktopPreferencesStore().load().selectedServerId)
         DesktopAppTestFixture(home).use { fixture ->
             assertEquals(group.profiles.first().profileJson, fixture.contentState().profile?.sourceJson)
@@ -581,8 +634,9 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
             assertEquals(json, DesktopSingboxProfileStore().load()?.sourceJson)
             click(singboxText("Сохранить выбранный профиль"))
             assertEquals(json, state.profile?.sourceJson)
-            assertEquals(saved.desktopSelectionId(), state.userPreferences.selectedServerId)
-            assertEquals("singbox", state.userPreferences.lastEngineId)
+            assertEquals(saved.desktopSelectionId(), state.userPreferences.singboxSelectionId)
+            assertEquals(warp.selectedServerId, state.userPreferences.selectedServerId)
+            assertEquals(warp.lastEngineId, state.userPreferences.lastEngineId)
             singboxText("Выбор сохранён").assertIsNotEnabled()
         }
         DesktopAppTestFixture(home).use { fixture -> assertEquals(json, fixture.contentState().profile?.sourceJson) }

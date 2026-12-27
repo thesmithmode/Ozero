@@ -90,6 +90,7 @@ internal class WarpRoutedSocksServer(
     private val destinationAllowed: (InetAddress) -> Boolean = ::isPublicUnicast,
     private val ipv4Only: Boolean = false,
     private val createOwnedHostnameResolver: () -> OwnedHostnameResolver = { secureHostnameResolver(ipv4Only) },
+    private val onConfirmedWarpTcp: () -> Unit = {},
 ) : Closeable {
     internal class OwnedHostnameResolver(
         val lookup: (String) -> Array<InetAddress>,
@@ -328,6 +329,7 @@ internal class WarpRoutedSocksServer(
             connected.soTimeout = ROUTE_POLL_TIMEOUT_MS
             client.soTimeout = ROUTE_POLL_TIMEOUT_MS
             reply(output, SOCKS_OK)
+            if (warpTargetSocketConnector != null) runCatching { onConfirmedWarpTcp() }
             val down = startTrackedThread("ozero-warp-socks-down") {
                 try {
                     copy(connected, client)

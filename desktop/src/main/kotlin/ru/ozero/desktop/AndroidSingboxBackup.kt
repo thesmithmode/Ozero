@@ -20,13 +20,20 @@ internal class AndroidSingboxBackup private constructor(
     private val selectionId: String?,
     private val automatic: Boolean,
     private val chain: List<String>,
+    private val autoGroup: String?,
+    private val pinnedProfile: String?,
+    private val excludedCountries: Map<String, Set<String>>,
+    private val byeDpiUpstream: Boolean,
     val pausedConnectedOnlyRefresh: Boolean,
     val omittedProfiles: Int,
 ) {
     fun preferences(base: DesktopUserPreferences): DesktopUserPreferences = base.copy(
-        lastEngineId = if (selectionId == null) base.lastEngineId else SINGBOX_ENGINE_ID,
-        selectedServerId = selectionId ?: base.selectedServerId.takeUnless { base.lastEngineId == SINGBOX_ENGINE_ID },
+        singboxSelectionId = selectionId,
         singboxAutoSelect = automatic,
+        singboxAutoGroupId = autoGroup,
+        singboxPinnedProfileId = pinnedProfile,
+        singboxExcludedCountriesByGroup = excludedCountries,
+        desktopProxyChainEnabled = byeDpiUpstream,
         singboxChainProfileIds = chain,
     )
 
@@ -37,14 +44,21 @@ internal class AndroidSingboxBackup private constructor(
             require(groupsJson.length() <= DesktopSubscriptionStore.MAX_GROUPS)
             val selected = if (root.has("selected")) profileId(root.get("selected")) else null
             require(selected == null || selected == -1L || selected > 0)
+            val pinned = if (root.has("pinnedProfile") && !root.isNull("pinnedProfile")) profileId(root.get("pinnedProfile")) else null
+            require(pinned == null || pinned > 0 && pinned == selected)
             val chainIds = oldChainIds(root.getJSONArray("chain"))
-            val protected = (chainIds + listOfNotNull(selected?.takeIf { it > 0 })).toSet()
+            val protected = (chainIds + listOfNotNull(selected?.takeIf { it > 0 }, pinned)).toSet()
             val idMap = mutableMapOf<Long, DesktopSubscriptionProfile>()
             val seenIds = mutableSetOf<Long>()
+            val groupIds = mutableMapOf<String, String>()
             var paused = false
             val groups = (0 until groupsJson.length()).map { index ->
                 val source = groupsJson.getJSONObject(index)
                 val group = restoreGroup(source, index, protected, seenIds, idMap)
+                if (source.has("id")) {
+                    val oldId = source.get("id").toString()
+                    require(oldId.isNotBlank() && groupIds.put(oldId, group.id) == null)
+                }
                 if (source.getBoolean("autoUpdate") && source.getBoolean("whenConnected") && !group.local) {
                     paused = true
                 }
@@ -69,8 +83,25 @@ internal class AndroidSingboxBackup private constructor(
                 standalone?.desktopSelectionId() ?: picked?.let { SINGBOX_PROFILE_ID_PREFIX + it.id }
             }
             val omitted = groups.sumOf { it.serverCount - it.profiles.size }
+            val autoGroup = if (root.has("autoGroup") && !root.isNull("autoGroup")) {
+                requireNotNull(groupIds[root.get("autoGroup").toString()]) { "Missing Android Sing-box group" }
+            } else null
+            val excluded = if (root.has("autoExcludedCountries")) {
+                val json = root.getJSONObject("autoExcludedCountries")
+                json.keys().asSequence().associate { oldId ->
+                    val id = requireNotNull(groupIds[oldId]) { "Missing Android Sing-box group" }
+                    val values = json.getJSONArray(oldId)
+                    require(values.length() <= 250)
+                    val codes = (0 until values.length()).map { values.getString(it) }.toSet()
+                    require(codes.size == values.length() && codes.all { ru.ozero.singboxfmt.normalizeSingboxCountry(it) == it })
+                    id to codes
+                }
+            } else emptyMap()
+            val pinnedProfile = pinned?.let { requireNotNull(idMap[it]) { "Missing Android pinned profile" }.id }
+            val byeDpi = if (root.has("byeDpiUpstream")) root.getBoolean("byeDpiUpstream") else false
             return AndroidSingboxBackup(
-                groups, standalone, active, selectionId, selected == -1L, chain, paused, omitted,
+                groups, standalone, active, selectionId, selected == -1L, chain,
+                autoGroup, pinnedProfile, excluded, byeDpi, paused, omitted,
             )
         }
 

@@ -81,7 +81,7 @@ class ChainOrchestratorTest {
         assertEquals(1, r.failedAtIndex)
         assertEquals("fptn no candidates", r.reason)
         assertEquals(1, byedpi.stopCalls)
-        assertEquals(0, fptn.stopCalls)
+        assertEquals(1, fptn.stopCalls)
     }
 
     @Test

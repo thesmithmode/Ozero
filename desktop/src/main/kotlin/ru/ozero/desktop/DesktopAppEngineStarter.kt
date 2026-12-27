@@ -4,7 +4,6 @@ import java.util.concurrent.CompletableFuture
 import javax.swing.SwingUtilities
 import ru.ozero.desktop.engines.byedpi.BundledByeDpiRuntime
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopArguments
-import ru.ozero.desktop.engines.byedpi.shouldUseByeDpiSingboxChain
 import ru.ozero.desktop.engines.byedpi.startStandaloneByeDpi
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
@@ -52,7 +51,6 @@ internal fun requiresStandaloneByeDpiPolicy(config: RoutingConfig): Boolean =
 internal fun DesktopAppState.usesLinuxStandaloneByeDpiPolicy(): Boolean =
     System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
         byeDpiCapabilities.availableForFullTunnel &&
-        !userPreferences.desktopProxyChainEnabled &&
         preferStandaloneByeDpiPolicy(routingEditor.config, runCatching { byeDpiSettings.effectiveArgs() }.getOrNull())
 
 internal fun standaloneByeDpiPolicyFailure(
@@ -88,18 +86,11 @@ internal fun DesktopAppState.desktopRoutingSetupFailure(
     ) {
         return LAN_BYPASS_CONFLICT
     }
-    val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
     val primary = desktopPolicyEngineIdForAttempt(engineId) ?: engineId.lowercase()
     if (primary == "tgwss" || "tgwss" in requiredPolicyEngineIds(primary)) {
         return DesktopStrings.get("desktop_removed_engine", DesktopStrings.resolveTag(userPreferences.languageTag))
     }
-    val missingChainProfile = userPreferences.desktopProxyChainEnabled && !singboxConfiguredForStart
-    if (engineId == DesktopEngineOption.BYEDPI.name && linux && missingChainProfile) {
-        return SINGBOX_SETUP
-    }
-    val chained = linux &&
-        shouldUseByeDpiSingboxChain(singboxConfiguredForStart, userPreferences.desktopProxyChainEnabled)
-    val byeDpiFailure = if (engineId != DesktopEngineOption.BYEDPI.name || chained) {
+    val byeDpiFailure = if (engineId != DesktopEngineOption.BYEDPI.name) {
         null
     } else if (usesLinuxStandaloneByeDpiPolicy()) {
         markedByeDpiPolicySetupFailure(
@@ -141,14 +132,12 @@ internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String
         }
     DesktopEngineOption.SINGBOX.name -> resolveConfiguredSingbox().exceptionOrNull()?.let {
         it.message ?: SINGBOX_SETUP
-    }
+    } ?: if (userPreferences.desktopProxyChainEnabled) {
+        if (!byeDpiCapabilities.availableForFullTunnel) byeDpiCapabilities.reason
+        else runCatching { byeDpiSettings.runtimeConfig() }.exceptionOrNull()?.let { BYEDPI_CONFIG }
+    } else null
     DesktopEngineOption.BYEDPI.name -> {
-        val chainRequested = System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
-            userPreferences.desktopProxyChainEnabled
-        if (chainRequested) {
-            resolveConfiguredSingbox().exceptionOrNull()?.let { it.message ?: SINGBOX_SETUP }
-                ?: runCatching { byeDpiSettings.runtimeConfig() }.exceptionOrNull()?.let { BYEDPI_CONFIG }
-        } else if (!byeDpiCapabilities.availableForFullTunnel) {
+        if (!byeDpiCapabilities.availableForFullTunnel) {
             byeDpiCapabilities.reason
         } else {
             runCatching { byeDpiSettings.runtimeConfig() }.exceptionOrNull()?.let { BYEDPI_CONFIG }
@@ -225,9 +214,6 @@ internal fun DesktopAppState.desktopPolicyEngineIdForAttempt(engineId: String): 
         attemptedEngineId = engineId,
         singboxUsesByeDpiChain = engineId == DesktopEngineOption.SINGBOX.name &&
             userPreferences.desktopProxyChainEnabled,
-        byeDpiUsesSingboxChain = engineId == DesktopEngineOption.BYEDPI.name &&
-            System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
-            shouldUseByeDpiSingboxChain(singboxConfiguredForStart, userPreferences.desktopProxyChainEnabled),
         standaloneByeDpiPolicySupported = engineId == DesktopEngineOption.BYEDPI.name &&
             usesLinuxStandaloneByeDpiPolicy(),
     ).takeUnless { isWindowsStandaloneWarpAttempt(engineId) }
@@ -278,14 +264,7 @@ private fun DesktopAppState.startSingleDesktopEngine(
     DesktopEngineOption.WARP.name ->
         startWarpEngine(consentHandover, warpProfileForAttempt, cancellation, handoverRoute)
     DesktopEngineOption.BYEDPI.name -> {
-        if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
-            userPreferences.desktopProxyChainEnabled
-        ) {
-            resolveConfiguredSingbox().fold(
-                onSuccess = { startConfiguredByeDpiChain(it, consentHandover, handoverRoute, cancellation) },
-                onFailure = { failedBeforeStart(it.message ?: SINGBOX_SETUP) },
-            )
-        } else if (usesLinuxStandaloneByeDpiPolicy()) {
+        if (usesLinuxStandaloneByeDpiPolicy()) {
             startMarkedByeDpiPolicy(consentHandover, cancellation)
         } else {
             startStandaloneByeDpi(
@@ -713,7 +692,7 @@ internal fun desktopLinuxHandoverIdentity(route: DesktopVpnRouteOwner): LinuxRou
 internal val DesktopAppState.activeEngineId get() = when {
     proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED ->
         proxyConnectionSnapshot.engineId?.uppercase()?.let { id ->
-            if (id == "BYEDPI-SINGBOX") DesktopEngineOption.BYEDPI.name else id
+            if (id == "BYEDPI-SINGBOX") DesktopEngineOption.SINGBOX.name else id
         }
     connectionSnapshot.state != DesktopVpnController.State.STOPPED -> DesktopEngineOption.SINGBOX.name
     warpSessionBusy -> DesktopEngineOption.WARP.name

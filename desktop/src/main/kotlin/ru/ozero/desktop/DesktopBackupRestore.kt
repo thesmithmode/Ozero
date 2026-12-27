@@ -76,11 +76,11 @@ private fun DesktopBackupData.singboxSelection(): RestoredSingbox {
     val explicit = localSingboxProfileJson?.let { SingboxDesktopProfile.parse(it) }
     val candidate = explicit ?: singboxProfileJson?.let { SingboxDesktopProfile.parse(it) }
     val selectedLocal = candidate?.takeIf {
-        preferences.isLocalSingboxSelection() && preferences.selectedServerId == it.desktopSelectionId()
+        preferences.isLocalSingboxSelection() && preferences.singboxSelectionId == it.desktopSelectionId()
     }
     val local = if (preferences.lastEngineId != SINGBOX_ENGINE_ID) explicit ?: selectedLocal else selectedLocal
     val subscriptionId = preferences.selectedSingboxSubscriptionId()
-    val selectedSubscription = if (preferences.lastEngineId == SINGBOX_ENGINE_ID && subscriptionId != null) {
+    val selectedSubscription = if (subscriptionId != null) {
         subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }
             .firstOrNull { it.id == subscriptionId }?.let { SingboxDesktopProfile.parse(it.profileJson) }
     } else {
@@ -110,6 +110,11 @@ private fun DesktopAppState.restoredPreferences(
         autoConnect = !onboardingImport && source.autoConnect,
         urNetworkTermsAccepted = !onboardingImport && source.urNetworkTermsAccepted,
         selectedServerId = source.selectedServerId.takeIf { selected },
+        singboxSelectionId = source.singboxSelectionId.takeIf {
+            source.singboxAutoSelect || selectedSingbox != null ||
+                (source.singboxPinnedProfileId != null &&
+                    source.singboxPinnedProfileId == source.selectedSingboxSubscriptionId())
+        },
         fptnSniDomain = if (backup.containsFptnTokenSection) source.fptnSniDomain else userPreferences.fptnSniDomain,
         fptnBypassMethod = if (backup.containsFptnTokenSection) {
             source.fptnBypassMethod

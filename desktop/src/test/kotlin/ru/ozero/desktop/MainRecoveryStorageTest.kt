@@ -73,12 +73,12 @@ internal class MainRecoveryStorageTest : MainOrchestrationFixture() {
             singboxText("Сохранить выбранный профиль").assertIsEnabled()
             click(singboxText("Сохранить выбранный профиль"))
             singboxText("Выбор сохранён").assertIsNotEnabled()
-            val selected = checkNotNull(store.load().selectedServerId)
+            val selected = checkNotNull(store.load().singboxSelectionId)
             assertTrue(selected.matches(Regex("sb-[a-f0-9]{48}")))
             val savedProfile = checkNotNull(DesktopSingboxProfileStore().load())
             assertTrue(address in savedProfile.sourceJson)
             assertEquals(savedProfile.desktopSelectionId(), selected)
-            assertEquals(before.copy(lastEngineId = "singbox", selectedServerId = selected), store.load())
+            assertEquals(before.copy(singboxSelectionId = selected), store.load())
             val contents = Files.readString(DesktopPaths.current.preferences())
             assertFalse(address in contents || id in contents)
         }
@@ -87,7 +87,7 @@ internal class MainRecoveryStorageTest : MainOrchestrationFixture() {
             onNodeWithText("Экспортировать JSON-профиль").assertIsEnabled()
             val savedProfile = checkNotNull(DesktopSingboxProfileStore().load())
             assertTrue(address in savedProfile.sourceJson)
-            assertEquals(savedProfile.desktopSelectionId(), store.load().selectedServerId)
+            assertEquals(savedProfile.desktopSelectionId(), store.load().singboxSelectionId)
             singboxText("Выбор сохранён").assertIsNotEnabled()
         }
     }

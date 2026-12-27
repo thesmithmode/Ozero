@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import java.util.concurrent.CompletableFuture
+import ru.ozero.app.ui.settings.engines.SINGBOX_BYEDPI_CHAIN_LABEL
 import ru.ozero.desktop.engines.byedpi.BundledByeDpiRuntime
 import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
@@ -31,7 +32,7 @@ internal fun startByeDpiSingboxChainWithOutcome(
         return CompletableFuture.completedFuture(
             DesktopEngineStartOutcome.Failed(
                 true,
-                failure.message ?: "Не удалось подготовить цепочку ByeDPI → Sing-box."
+                failure.message ?: "Не удалось подготовить цепочку $SINGBOX_BYEDPI_CHAIN_LABEL."
             ),
         )
     }

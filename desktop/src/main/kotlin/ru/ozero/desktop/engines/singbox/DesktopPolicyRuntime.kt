@@ -35,12 +35,17 @@ internal class DesktopPolicyRuntime(
         LinuxHelperSessionBroker.cancelPendingStartsAsync(it)
     },
     private val runnerFactory: () -> SingboxPolicyTunRunner = SingboxPolicyTunRunner::extractBundled,
+    private val resetRouteEvents: () -> Unit = { ru.ozero.enginescore.RouteLogs.buffer.reset() },
 ) : AutoCloseable {
     constructor(
         policyStore: DesktopRoutingPolicyStore,
         cancelPendingStarts: (Set<String>) -> Unit = { LinuxHelperSessionBroker.cancelPendingStartsAsync(it) },
         runnerFactory: () -> SingboxPolicyTunRunner = SingboxPolicyTunRunner::extractBundled,
-    ) : this(policyStore, DesktopRuleSetStore(DesktopPaths.current.ruleSets()), cancelPendingStarts, runnerFactory)
+        resetRouteEvents: () -> Unit = { ru.ozero.enginescore.RouteLogs.buffer.reset() },
+    ) : this(
+        policyStore, DesktopRuleSetStore(DesktopPaths.current.ruleSets()), cancelPendingStarts, runnerFactory,
+        resetRouteEvents,
+    )
 
     private val lock = Any()
     private val executor = Executors.newSingleThreadExecutor { task ->
@@ -618,6 +623,7 @@ internal class DesktopPolicyRuntime(
                 }
             } finally {
                 synchronized(lock) {
+                    if (stopped) runCatching { resetRouteEvents() }
                     operationPending = false
                     disconnecting = false
                 }

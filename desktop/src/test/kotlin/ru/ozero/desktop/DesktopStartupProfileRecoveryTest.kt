@@ -33,7 +33,7 @@ internal class DesktopStartupProfileRecoveryTest : MainDesktopActionFixture() {
         val local = SingboxDesktopProfile.parse(group.profiles.first().profileJson)
         val localSelection =
             DesktopUserPreferences(lastEngineId = "singbox", selectedServerId = local.desktopSelectionId())
-        val subscriptionSelection = localSelection.copy(selectedServerId = "sb-${group.profiles.first().id}")
+        val subscriptionSelection = localSelection.copy(singboxSelectionId = "sb-${group.profiles.first().id}")
         val path = DesktopPaths.current.singboxProfile()
         Files.createDirectories(path.parent)
         Files.writeString(path, "{broken")

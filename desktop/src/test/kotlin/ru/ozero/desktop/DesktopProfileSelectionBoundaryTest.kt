@@ -19,17 +19,17 @@ internal class DesktopProfileSelectionBoundaryTest : MainDesktopActionFixture() 
             assertFalse(hasSelectedSingboxSubscription)
             assertTrue(canPreviewSavedSingbox(local))
 
-            userPreferences = userPreferences.copy(selectedServerId = local.desktopSelectionId())
+            userPreferences = userPreferences.copy(singboxSelectionId = local.desktopSelectionId())
             assertFalse(hasSelectedSingboxSubscription)
             assertTrue(canPreviewSavedSingbox(local))
 
-            userPreferences = userPreferences.copy(selectedServerId = "sb-${group.profiles.first().id}")
+            userPreferences = userPreferences.copy(singboxSelectionId = "sb-${group.profiles.first().id}")
             assertTrue(hasSelectedSingboxSubscription)
             assertFalse(canPreviewSavedSingbox(local))
 
             userPreferences = userPreferences.copy(lastEngineId = "warp", selectedServerId = "warp-profile-other")
-            assertFalse(hasSelectedSingboxSubscription)
-            assertTrue(canPreviewSavedSingbox(local))
+            assertTrue(hasSelectedSingboxSubscription)
+            assertFalse(canPreviewSavedSingbox(local))
         }
     }
 

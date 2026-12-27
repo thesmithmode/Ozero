@@ -36,6 +36,7 @@ dependencies {
     implementation(libs.bundles.coroutines)
 
     testImplementation(libs.junit4)
+    testImplementation(libs.json)
     testImplementation(libs.robolectric)
     testRuntimeOnly(libs.junit.vintage.engine)
     robolectricPlatform24("org.robolectric:android-all-instrumented:7.0.0_r1-robolectric-r1-i6")

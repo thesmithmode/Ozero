@@ -80,8 +80,10 @@ class DesktopPolicyRuntimeTest {
         val stopCause = IllegalArgumentException("adapter secret=adapter-secret")
         val stopFailure = IllegalStateException("route cleanup path=/private/routes", stopCause)
         val cleanupAttempts = AtomicInteger()
+        val routeResets = AtomicInteger()
         val runtime = DesktopPolicyRuntime(
             policyStore = desktopPolicyTestStore(directory.resolve("routing.json")),
+            resetRouteEvents = { routeResets.incrementAndGet() },
             runnerFactory = {
                 SingboxPolicyTunRunner(
                     process = DesktopPolicyRuntimeFakeProcess(events),
@@ -112,6 +114,7 @@ class DesktopPolicyRuntimeTest {
                 ).get(5, TimeUnit.SECONDS),
             )
             assertFalse(runtime.disconnect().get(5, TimeUnit.SECONDS))
+            assertEquals(0, routeResets.get())
 
             val snapshot = runtime.snapshot()
             assertSame(stopFailure, snapshot.diagnosticFailure)
@@ -125,6 +128,7 @@ class DesktopPolicyRuntimeTest {
             assertFalse(snapshot.errorMessage.orEmpty().contains("adapter-secret"))
 
             assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
+            assertEquals(1, routeResets.get())
             assertSame(stopFailure, runtime.snapshot().diagnosticFailure)
         } finally {
             runtime.close()

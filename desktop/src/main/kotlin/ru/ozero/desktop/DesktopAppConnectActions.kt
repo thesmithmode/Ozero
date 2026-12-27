@@ -127,6 +127,7 @@ private class DesktopSelection(
     val retryGuard: DesktopEngineSwitch.RetryGuard? = null,
     val operaGuard: OperaAttemptGuard? = null,
     val allowVerifiedKaring: Boolean = false,
+    val current: () -> Boolean = { true },
 )
 
 private fun handoverRouteChanged(autoPriority: List<String>?) = DesktopEngineStartOutcome.Failed(
@@ -676,7 +677,7 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
         val failedOutcome = result as? DesktopEngineStartOutcome.Failed
         if (failedOutcome != null) {
             desktopObservedHandoverPrompt(engineId, failedOutcome, initialRoute.get(), autoPriority)?.let {
-                queueDesktopHandoverPrompt(cancellation, it, selection.operaGuard ?: operaGuard)
+                queueDesktopHandoverPrompt(cancellation, it, selection.operaGuard ?: operaGuard, selection.current)
             }
         }
     }
@@ -686,9 +687,12 @@ internal fun DesktopAppState.queueDesktopHandoverPrompt(
     owner: DesktopEngineSwitch.Cancellation,
     prompt: DesktopRouteConflictPrompt,
     operaGuard: OperaAttemptGuard? = null,
+    selectionCurrent: () -> Boolean = { true },
 ) {
     SwingUtilities.invokeLater {
         engineSwitch.ifLatestAttempt(owner) {
+            if (!selectionCurrent()) return@ifLatestAttempt
+            handoverSelectionCurrent = prompt to selectionCurrent
             handoverRetryGuard = prompt to engineSwitch.retryGuard(owner, switchSessions)
             handoverOperaGuard = operaGuard?.let { prompt to it }
             handoverPrompt = prompt
@@ -718,6 +722,10 @@ private fun DesktopAppState.retryDesktopSelection(
     confirmedRoute: DesktopVpnRouteOwner?,
     control: DesktopHandoverRetryControl?,
 ): CompletableFuture<DesktopEngineStartOutcome> {
+    val currentSelection = handoverSelectionCurrent
+    if (currentSelection != null && (currentSelection.first !== prompt || !currentSelection.second())) {
+        return CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
+    }
     val guard = handoverRetryGuard?.takeIf { it.first == prompt }?.second
     val operaGuard = handoverOperaGuard?.takeIf { it.first === prompt }?.second
     if (operaGuard != null && operaUsedByAttempt(prompt.engineId) && operaAttemptChanged(operaGuard)) {
@@ -921,17 +929,31 @@ private fun DesktopAppState.startDesktopSelection(
     onCoordinatorAttempt: (CompletableFuture<DesktopAutoConnectCoordinator.Result>) -> Unit = {},
 ): CompletableFuture<DesktopAutoConnectCoordinator.Result> {
     val operaGuard = retryOperaGuard ?: captureOperaAttempt()
+    val expectedPriority = userPreferences.engineAutoPriority.toList()
+    val configurationRevision = autoHistory.revision()
+    val selectionCurrent = {
+        autoHistory.isCurrent(configurationRevision) && if (manualEngineId == null) {
+            userPreferences.effectiveManualEngineId() == null &&
+                userPreferences.engineAutoPriority == expectedPriority
+        } else {
+            userPreferences.effectiveManualEngineId() == manualEngineId
+        }
+    }
     val selection = DesktopSelection(
         priority.takeIf { manualEngineId == null }, retryPrompt != null, retryGuard, operaGuard,
-        allowVerifiedKaring,
+        allowVerifiedKaring, selectionCurrent,
     )
     val owner = AtomicReference<DesktopEngineSwitch.Cancellation?>()
+    val autoHistorySelection = lazy {
+        autoHistory.selection(DesktopPhysicalNetworkFingerprint.currentForPolicy(), priority)
+    }
     autoConnectPending = true
     profileError = null
     val attempt = autoConnectCoordinator.connect(
         priority = priority,
         eligible = { candidate ->
-            desktopEngineAvailable(candidate) &&
+            (manualEngineId != null || candidate in autoHistorySelection.value.candidates) &&
+                desktopEngineAvailable(candidate) &&
                 !(
                     candidate == DesktopEngineOption.WARP.name &&
                         System.getProperty("os.name").startsWith("Windows", ignoreCase = true) &&
@@ -939,6 +961,15 @@ private fun DesktopAppState.startDesktopSelection(
                     )
         },
         allowFallback = selection.autoPriority != null,
+        selectionCurrent = {
+            selectionCurrent() && autoHistorySelection.value.isCurrent() &&
+                autoHistorySelection.value.sameNetwork(DesktopPhysicalNetworkFingerprint.currentForPolicy())
+        },
+        onOutcome = { engine, outcome ->
+            if (manualEngineId == null || outcome == DesktopEngineStartOutcome.Started) {
+                autoHistorySelection.value.record(engine, outcome)
+            }
+        },
         noEligibleEngineMessage = DesktopAutoConnectCoordinator.noEligibleEngineMessage(
             priority = priority,
             manualEngineId = manualEngineId,

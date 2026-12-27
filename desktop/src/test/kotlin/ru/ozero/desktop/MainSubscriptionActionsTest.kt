@@ -277,7 +277,7 @@ internal class MainSubscriptionActionsTest : MainDesktopActionFixture() {
             awaitUi { singboxProfileImportJob?.isCompleted == true }
             assertEquals(after.profileJson, profile?.sourceJson)
             saveSingboxProfileSelection()
-            assertEquals(profileId, preferencesStore.load().selectedServerId)
+            assertEquals(profileId, preferencesStore.load().singboxSelectionId)
         }
     }
 

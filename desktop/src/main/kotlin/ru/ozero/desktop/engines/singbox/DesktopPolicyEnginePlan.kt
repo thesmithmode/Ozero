@@ -1,5 +1,6 @@
 package ru.ozero.desktop.engines.singbox
 
+import ru.ozero.app.ui.settings.engines.SINGBOX_BYEDPI_CHAIN_LABEL
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 
@@ -42,12 +43,12 @@ internal object DesktopPolicyEnginePlan {
                 !("singbox" in required && "byedpi-singbox" in alreadyPrepared) &&
                 !("byedpi-singbox" in required && "singbox" in alreadyPrepared)
         ) {
-            "The standalone Sing-box profile and ByeDPI → Sing-box chain share a fixed local SOCKS port " +
+            "The standalone Sing-box profile and $SINGBOX_BYEDPI_CHAIN_LABEL chain share a fixed local SOCKS port " +
                 "and cannot run together."
         }
         val combined = required + alreadyPrepared
         require(!("byedpi" in combined && "byedpi-singbox" in combined)) {
-            "Standalone ByeDPI and the ByeDPI → Sing-box chain cannot share a single marked helper lease."
+            "Standalone ByeDPI and the $SINGBOX_BYEDPI_CHAIN_LABEL chain cannot share a single marked helper lease."
         }
         val needed = required - alreadyPrepared
         val missing = needed - configured.toSet()

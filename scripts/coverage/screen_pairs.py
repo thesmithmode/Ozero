@@ -38,6 +38,7 @@ EXPECTED_PAIRS = (
     ('masque-preview-production-360.png', 360, 640, 'ru.ozero.desktop.settings.WarpMasqueSettingsScreenshotTest'),
     ('warp-masque-settings-360.png', 360, 720, 'ru.ozero.desktop.settings.WarpMasqueSettingsScreenshotTest'),
     ('singbox-screen-360.png', 360, 720, 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest'),
+    ('singbox-chain-enabled-360.png', 360, 720, 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest'),
     ('servers-empty-360.png', 360, 640, 'ru.ozero.desktop.settings.ServersComparisonScreenshotTest'),
     ('servers-selected-360.png', 360, 640, 'ru.ozero.desktop.settings.ServersComparisonScreenshotTest'),
     ('logs-shared-360.png', 360, 500, 'ru.ozero.desktop.LogComparisonScreenshotTest'),

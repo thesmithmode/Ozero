@@ -576,7 +576,7 @@ class DesktopRoutingScreenActionsTest {
                 "WARP",
                 "FPTN",
                 "URnetwork",
-                "ByeDPI → Sing-box",
+                "Sing-box → ByeDPI",
                 "custom",
             ),
             listOf(

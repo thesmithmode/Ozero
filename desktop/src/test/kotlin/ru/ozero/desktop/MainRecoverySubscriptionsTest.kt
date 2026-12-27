@@ -103,7 +103,7 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
             assertEquals(listOf("Replacement"), fresh.profiles.map { it.name })
             assertEquals(second.profiles, failed.profiles)
             assertEquals("http", failed.lastRefreshErrorCode)
-            assertEquals(if (retain) before else before.copy(selectedServerId = null), preferences.load())
+            assertEquals(if (retain) before else before.copy(singboxSelectionId = null), preferences.load())
             assertEquals(4, requests.get())
         }
     }
@@ -124,7 +124,7 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
             assertEquals("Replacement", store.load().single().profiles.single().name)
             val fresh = store.load().single()
             click(profileAction(fresh, fresh.profiles.single(), "Выбрать"))
-            assertEquals("sb-${store.load().single().profiles.single().id}", preferences.load().selectedServerId)
+            assertEquals("sb-${store.load().single().profiles.single().id}", preferences.load().singboxSelectionId)
         }
     }
 
@@ -143,13 +143,13 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
             val saved = store.load().last()
             profileAction(saved, saved.profiles.single(), "Replacement").assertExists()
             click(profileAction(saved, saved.profiles.single(), "Выбрать"))
-            assertEquals("sb-${saved.profiles.single().id}", preferences.load().selectedServerId)
+            assertEquals("sb-${saved.profiles.single().id}", preferences.load().singboxSelectionId)
             click(groupAction(saved, "Изменить"))
             locateSingbox(hasSetTextAction() and hasText("$base/fresh")).performTextReplacement("$base/changed")
             settle()
             click(singboxText("Сохранить подписку"))
             awaitState { requests.get() == 2 && store.load().last().profiles.isNotEmpty() }
-            assertNull(preferences.load().selectedServerId)
+            assertNull(preferences.load().singboxSelectionId)
             val (unchanged, edited) = store.load()
             assertEquals(cached, unchanged)
             assertEquals(saved.id, edited.id)
@@ -176,7 +176,7 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
             val fresh = store.load().first()
             profileAction(fresh, fresh.profiles.single(), "Replacement").assertExists()
             assertEquals(unrelated, store.load().last())
-            assertEquals(before.copy(selectedServerId = null), preferences.load())
+            assertEquals(before.copy(singboxSelectionId = null), preferences.load())
             assertEquals(2, requests.get())
         }
     }

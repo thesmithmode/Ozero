@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test
 
 class DesktopEngineSessionVerifierBoundaryTest {
     @Test
-    fun `maps every policy backed engine and both ByeDPI chain forms`() {
+    fun `maps every policy backed engine and the sing-box chain`() {
         val cases = listOf(
             "BYEDPI" to null,
             "WARP" to "warp",
@@ -26,10 +26,6 @@ class DesktopEngineSessionVerifierBoundaryTest {
         }
         assertEquals(
             "byedpi-singbox",
-            DesktopEngineSessionVerifier.policyEngineIdForAttempt("BYEDPI", byeDpiUsesSingboxChain = true),
-        )
-        assertEquals(
-            "byedpi-singbox",
             DesktopEngineSessionVerifier.policyEngineIdForAttempt("SINGBOX", singboxUsesByeDpiChain = true),
         )
         assertNull(DesktopEngineSessionVerifier.policyEngineIdForAttempt("unknown"))
@@ -42,6 +38,7 @@ class DesktopEngineSessionVerifierBoundaryTest {
         assertTrue(DesktopEngineSessionVerifier.ownsCurrentSession("BYEDPI", null, null))
         assertFalse(DesktopEngineSessionVerifier.ownsCurrentSession("BYEDPI", "warp", null))
         assertFalse(DesktopEngineSessionVerifier.ownsCurrentSession("SINGBOX", null, null))
+        assertFalse(DesktopEngineSessionVerifier.ownsCurrentSession("BYEDPI", "byedpi-singbox", "byedpi-singbox"))
     }
 
     @Test
@@ -116,7 +113,7 @@ class DesktopEngineSessionVerifierBoundaryTest {
             Triple("OPERA", "opera", listOf("policy")),
             Triple("MASQUE", "masque", listOf("policy")),
             Triple("GFVPN", "gfvpn", listOf("policy")),
-            Triple("BYEDPI", "byedpi-singbox", listOf("policy")),
+            Triple("SINGBOX", "byedpi-singbox", listOf("policy")),
             Triple("BYEDPI", null, listOf("byedpi")),
         )
 

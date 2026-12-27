@@ -36,8 +36,7 @@ internal class AndroidPortableSelectionRegressionTest {
         assertEquals("node-17.example", server(selected.sourceJson))
         assertEquals(
             base.copy(
-                lastEngineId = SINGBOX_ENGINE_ID,
-                selectedServerId = selected.desktopSelectionId(),
+                singboxSelectionId = selected.desktopSelectionId(),
                 singboxAutoSelect = false,
                 singboxChainProfileIds = emptyList(),
             ),
@@ -65,7 +64,7 @@ internal class AndroidPortableSelectionRegressionTest {
         assertEquals(1, restored.omittedProfiles)
         assertEquals(retained.profileJson, restored.selectedProfile?.sourceJson)
         val prefs = restored.preferences(DesktopUserPreferences())
-        assertEquals("sb-${retained.id}", prefs.selectedServerId)
+        assertEquals("sb-${retained.id}", prefs.singboxSelectionId)
         assertEquals(listOf(local.profiles.single().id), prefs.singboxChainProfileIds)
         assertTrue(remote.autoUpdate)
         assertFalse(local.autoUpdate)
@@ -99,9 +98,28 @@ internal class AndroidPortableSelectionRegressionTest {
         assertNull(restored.localProfile)
         assertNull(restored.selectedProfile)
         assertEquals(
-            base.copy(selectedServerId = null, singboxAutoSelect = false, singboxChainProfileIds = emptyList()),
+            base.copy(singboxSelectionId = null, singboxAutoSelect = false, singboxChainProfileIds = emptyList()),
             restored.preferences(base),
         )
+    }
+
+    @Test
+    fun `imported groups discard policy references to old desktop groups`() {
+        val base = DesktopUserPreferences(
+            lastEngineId = "warp",
+            selectedServerId = "warp-profile-existing",
+            singboxAutoGroupId = "old-group",
+            singboxPinnedProfileId = "old-profile",
+            singboxExcludedCountriesByGroup = mapOf("old-group" to setOf("US")),
+        )
+        val imported = AndroidSingboxBackup.parse(
+            subscription(listOf(group("New", "", listOf(row(1)))), emptyList()).put("selected", -1),
+        ).preferences(base)
+        assertEquals("warp", imported.lastEngineId)
+        assertEquals("warp-profile-existing", imported.selectedServerId)
+        assertNull(imported.singboxAutoGroupId)
+        assertNull(imported.singboxPinnedProfileId)
+        assertTrue(imported.singboxExcludedCountriesByGroup.isEmpty())
     }
 
     @Test

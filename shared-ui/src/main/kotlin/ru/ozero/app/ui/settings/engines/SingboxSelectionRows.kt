@@ -56,6 +56,7 @@ internal fun SingboxProfileSelectionRow(
     subtitle: String,
     modifier: Modifier = Modifier,
     status: @Composable () -> Unit,
+    trailing: @Composable () -> Unit = {},
 ) {
     Row(
         modifier = modifier.semantics { this.selected = selected }.fillMaxWidth().heightIn(min = 56.dp)
@@ -81,5 +82,6 @@ internal fun SingboxProfileSelectionRow(
         }
         Spacer(Modifier.width(8.dp))
         Box(modifier = Modifier.width(76.dp), contentAlignment = Alignment.CenterEnd) { status() }
+        trailing()
     }
 }

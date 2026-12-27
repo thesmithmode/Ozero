@@ -1,9 +1,9 @@
 package ru.ozero.singboxfmt
 
-import org.json.JSONObject
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
+import org.json.JSONObject
 
 /**
  * Portable backup values, never executable class names or serialized objects from a file.
@@ -19,6 +19,9 @@ object PortableProfileJson {
             is VMessBean -> "vmess"
             is TrojanBean -> "trojan"
             is ShadowsocksBean -> "shadowsocks"
+            is Hysteria2Bean -> "hysteria2"
+            is TuicBean -> "tuic"
+            is AnyTlsBean -> "anytls"
             else -> throw IllegalArgumentException("Unsupported local profile type")
         }
         val defaults = newBean(kind)
@@ -65,6 +68,9 @@ object PortableProfileJson {
         "vmess" -> VMessBean()
         "trojan" -> TrojanBean()
         "shadowsocks" -> ShadowsocksBean()
+        "hysteria2" -> Hysteria2Bean()
+        "tuic" -> TuicBean()
+        "anytls" -> AnyTlsBean()
         else -> throw IllegalArgumentException("Unsupported local profile type")
     }
 

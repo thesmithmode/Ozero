@@ -17,6 +17,7 @@ import ru.ozero.enginescore.PersistentLoggers
 import ru.ozero.enginescore.ProbeResult
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicLong
 
 class EngineWatchdogCoordinator(
     private val scope: CoroutineScope,
@@ -33,7 +34,9 @@ class EngineWatchdogCoordinator(
     private val starting: AtomicBoolean,
     private val killswitchProvider: () -> Boolean,
     private val stopVpnRequest: () -> Unit,
+    private val retryConfirmedFailure: (EngineId) -> Boolean = { false },
 ) {
+    private val watcherGeneration = AtomicLong()
 
     private val healthWatchJobRef = AtomicReference<Job?>(null)
     private val peerWatchJobRef = AtomicReference<Job?>(null)
@@ -69,6 +72,7 @@ class EngineWatchdogCoordinator(
     }
 
     fun startPeerWatchdog(engineId: EngineId) {
+        val generation = watcherGeneration.get()
         peerWatchJobRef.getAndSet(null)?.cancel()
         val plugin = enginePlugins.firstOrNull { it.id == engineId } ?: return
         val peerWatchdogPolicy = plugin.peerWatchdogPolicy()
@@ -95,8 +99,10 @@ class EngineWatchdogCoordinator(
                         "peer watchdog: 0 peers ${timeoutMs / 1000}s → recover",
                     )
                     val result = runCatching { plugin.recover() }.getOrElse { t ->
+                        if (t is CancellationException) throw t
                         EnginePlugin.RecoverResult.Failed("recover threw: ${t.message}")
                     }
+                    ensureActive()
                     when (result) {
                         EnginePlugin.RecoverResult.Success -> {
                             zeroPeersPolls = 0
@@ -118,7 +124,10 @@ class EngineWatchdogCoordinator(
                                     "($consecutiveRecoverFailures/$PEER_WATCHDOG_MAX_FAILED_RECOVERS)",
                             )
                             if (consecutiveRecoverFailures >= PEER_WATCHDOG_MAX_FAILED_RECOVERS) {
-                                handleEngineFailure(engineId, "peer watchdog recover failed: ${result.reason}")
+                                if (generation != watcherGeneration.get() || stopping.get()) return@launch
+                                if (!retryConfirmedFailure(engineId)) {
+                                    handleEngineFailure(engineId, "peer watchdog recover failed: ${result.reason}")
+                                }
                                 return@launch
                             }
                             zeroPeersPolls = 0
@@ -136,6 +145,7 @@ class EngineWatchdogCoordinator(
     }
 
     fun startRoutedProbeWatchdog(engineId: EngineId, probeEngineId: EngineId = engineId) {
+        val generation = watcherGeneration.get()
         routedProbeWatchJobRef.getAndSet(null)?.cancel()
         val plugin = enginePlugins.firstOrNull { it.id == probeEngineId } ?: return
         val job = scope.launch {
@@ -158,7 +168,10 @@ class EngineWatchdogCoordinator(
                                     "($consecutiveFailures/$ROUTED_PROBE_WATCHDOG_MAX_FAILURES): ${result.reason}",
                             )
                             if (consecutiveFailures >= ROUTED_PROBE_WATCHDOG_MAX_FAILURES) {
-                                handleEngineFailure(engineId, "routed probe failed: ${result.reason}")
+                                if (generation != watcherGeneration.get() || stopping.get()) return@launch
+                                if (!retryConfirmedFailure(engineId)) {
+                                    handleEngineFailure(engineId, "routed probe failed: ${result.reason}")
+                                }
                                 return@launch
                             }
                         }
@@ -215,6 +228,7 @@ class EngineWatchdogCoordinator(
     }
 
     fun cancelWatchers() {
+        watcherGeneration.incrementAndGet()
         healthWatchJobRef.getAndSet(null)?.cancel()
         peerWatchJobRef.getAndSet(null)?.cancel()
         routedProbeWatchJobRef.getAndSet(null)?.cancel()

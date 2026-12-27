@@ -10,6 +10,30 @@ import ru.ozero.desktop.engines.singbox.runtimeJson
 
 class DesktopSingboxShareLinkImporterTest {
     @Test
+    fun `blank group name receives the same default as Android`() {
+        val store = DesktopSubscriptionStore(java.nio.file.Files.createTempDirectory("manual-default").resolve("subscriptions.json"))
+        val groups = importDesktopManualSingboxGroup(store, emptyList(), "  ", vlessLink("one.example", "One"))
+        assertEquals("Ozero-1", groups.single().name)
+    }
+
+    @Test
+    fun `manual links are saved together as one local group and invalid input leaves it unchanged`() {
+        val file = java.nio.file.Files.createTempDirectory("manual-group").resolve("subscriptions.json")
+        val store = DesktopSubscriptionStore(file)
+        val links = listOf(vlessLink("one.example", "One"), vlessLink("two.example", "Two")).joinToString("\n")
+        val groups = importDesktopManualSingboxGroup(store, emptyList(), "Local", links)
+        assertEquals(groups, store.load())
+        val group = groups.single()
+        assertTrue(group.local)
+        assertFalse(group.autoUpdate)
+        assertEquals(listOf("One", "Two"), group.profiles.map { it.name })
+        assertThrows(DesktopSingboxShareImportException::class.java) {
+            importDesktopManualSingboxGroup(store, groups, "Invalid", "not a link")
+        }
+        assertEquals(groups, store.load())
+    }
+
+    @Test
     fun androidRealityFieldsSurviveShareImportAndIpv4OnlyRuntimeConversion() {
         val publicKey = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"
         val link = "vless://00000000-0000-4000-8000-000000000000@192.0.2.7:443?type=tcp&security=reality" +

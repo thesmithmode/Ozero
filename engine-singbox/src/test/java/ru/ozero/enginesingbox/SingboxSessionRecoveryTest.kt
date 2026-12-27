@@ -56,6 +56,17 @@ class SingboxSessionRecoveryTest {
     private val engine = SingboxEngine(context, store, profiles, chain)
     private val selected = longPreferencesKey("singbox_selected_profile_id")
 
+    @Test
+    fun `remote stop timeout does not report cleanup complete`() = runTest {
+        assertIs<StartResult.Success>(engine.start(config(proxy = true), Upstream.None))
+        every { process.stopAndWait(any(), any()) } returns false
+        engine.stop()
+        assertFalse(engine.isStoppedForRetry())
+        every { process.stopAndWait(any(), any()) } returns true
+        engine.stop()
+        assertTrue(engine.isStoppedForRetry())
+    }
+
     init {
         every { binder.queryLocalInterface(any()) } returns process
         every { binder.linkToDeath(capture(deaths), 0) } returns Unit

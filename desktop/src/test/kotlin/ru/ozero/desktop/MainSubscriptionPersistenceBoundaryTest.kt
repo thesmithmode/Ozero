@@ -135,7 +135,7 @@ internal class MainSubscriptionPersistenceBoundaryTest : MainDesktopActionFixtur
                 saveSingboxProfileSelection()
                 val original = userPreferences
                 assertEquals(local.sourceJson, singboxProfileStore.load()?.sourceJson)
-                assertEquals(local.desktopSelectionId(), original.selectedServerId)
+                assertEquals(local.desktopSelectionId(), original.singboxSelectionId)
                 subscriptionStoreAvailable = false
                 selectAutomaticSingbox()
                 subscriptionStoreAvailable = true
@@ -151,13 +151,27 @@ internal class MainSubscriptionPersistenceBoundaryTest : MainDesktopActionFixtur
                 assertEquals(original, preferencesStore.load())
                 selectAutomaticSingbox()
                 assertTrue(userPreferences.singboxAutoSelect)
-                assertEquals(SINGBOX_AUTOMATIC_SELECTION_ID, userPreferences.selectedServerId)
+                assertEquals(SINGBOX_AUTOMATIC_SELECTION_ID, userPreferences.singboxSelectionId)
                 assertEquals(userPreferences, preferencesStore.load())
                 assertNull(profile)
                 assertNull(singboxProfileStore.load())
                 assertTrue(singboxConfiguredForStart)
             }
             assertEquals(0, requests.get())
+        }
+    }
+
+    @Test
+    fun `selecting a local profile clears the previous automatic pin`() {
+        with(desktop) {
+            val local = SingboxDesktopProfile.parse(source("local.example").profiles.single().profileJson)
+            SwingUtilities.invokeAndWait {
+                profile = local
+                userPreferences = userPreferences.copy(singboxPinnedProfileId = "old-profile")
+                saveSingboxProfileSelection()
+                assertEquals(local.desktopSelectionId(), preferencesStore.load().singboxSelectionId)
+                assertNull(preferencesStore.load().singboxPinnedProfileId)
+            }
         }
     }
 
@@ -192,7 +206,7 @@ internal class MainSubscriptionPersistenceBoundaryTest : MainDesktopActionFixtur
                 profile = null
                 userPreferences = userPreferences.copy(
                     lastEngineId = SINGBOX_ENGINE_ID,
-                    selectedServerId = SINGBOX_AUTOMATIC_SELECTION_ID,
+                    singboxSelectionId = SINGBOX_AUTOMATIC_SELECTION_ID,
                     singboxAutoSelect = true,
                 )
                 preferencesStore.save(userPreferences)
@@ -208,13 +222,13 @@ internal class MainSubscriptionPersistenceBoundaryTest : MainDesktopActionFixtur
                 assertEquals(before, preferencesStore.load())
                 assertEquals(local.sourceJson, singboxProfileStore.load()?.sourceJson)
 
-                userPreferences = before.copy(selectedServerId = local.desktopSelectionId(), singboxAutoSelect = false)
+                userPreferences = before.copy(singboxSelectionId = local.desktopSelectionId(), singboxAutoSelect = false)
                 preferencesStore.save(userPreferences)
                 assertFalse(hasSelectedSingboxSubscription)
                 assertTrue(canPreviewSavedSingbox(local))
                 saveSavedSingboxPreview(local)
                 assertEquals(local.sourceJson, profile?.sourceJson)
-                assertEquals(local.desktopSelectionId(), preferencesStore.load().selectedServerId)
+                assertEquals(local.desktopSelectionId(), preferencesStore.load().singboxSelectionId)
             }
         }
     }

@@ -65,7 +65,7 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
             }
             assertEquals(initial, preferences.load())
             click(profileAction(group, first, "Выбрать"))
-            assertEquals("sb-${first.id}", preferences.load().selectedServerId)
+            assertEquals("sb-${first.id}", preferences.load().singboxSelectionId)
             profileAction(group, first, "Выбран").assertIsNotEnabled()
             blockWrites(DesktopPaths.current.preferences()) {
                 click(profileAction(group, second, "Добавить в цепочку"))
@@ -79,8 +79,8 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
             click(profileAction(group, second, "Добавить в цепочку"))
             click(profileAction(group, second, "Выбрать"))
             val promoted = preferences.load()
-            assertEquals("singbox", promoted.lastEngineId)
-            assertEquals("sb-${second.id}", promoted.selectedServerId)
+            assertEquals(initial.lastEngineId, promoted.lastEngineId)
+            assertEquals("sb-${second.id}", promoted.singboxSelectionId)
             assertTrue(promoted.singboxChainProfileIds.isEmpty())
             click(profileAction(group, first, "Добавить в цепочку"))
             assertEquals(listOf(first.id), preferences.load().singboxChainProfileIds)
@@ -95,7 +95,7 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
             assertEquals(listOf(group), store.load())
             removeSource(group)
             assertTrue(store.load().isEmpty())
-            assertNull(preferences.load().selectedServerId)
+            assertNull(preferences.load().singboxSelectionId)
             assertTrue(preferences.load().singboxChainProfileIds.isEmpty())
             assertEquals("SINGBOX", preferences.load().manualEngineId)
         }
@@ -121,7 +121,7 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
             assertEquals(listOf(group), store.load())
             group.profiles.forEach { profileAction(group, it, "Выбрать").assertExists() }
             click(profileAction(group, group.profiles.first(), "Выбрать"))
-            assertEquals("sb-${group.profiles.first().id}", preferences.load().selectedServerId)
+            assertEquals("sb-${group.profiles.first().id}", preferences.load().singboxSelectionId)
             profileAction(group, group.profiles.first(), "Выбран").assertIsNotEnabled()
             locateSingbox(hasTestTag("singbox_auto_mode_item")).assertIsNotSelected()
             assertFalse(preferences.load().singboxAutoSelect)

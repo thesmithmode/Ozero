@@ -1,5 +1,6 @@
 package ru.ozero.app.ui.settings.engines.singbox
 
+import ru.ozero.app.ui.settings.engines.singboxMoveChain
 import android.content.Context
 import android.database.sqlite.SQLiteException
 import androidx.datastore.core.DataStore
@@ -32,16 +33,14 @@ import ru.ozero.app.di.bundledSingboxGroups
 import ru.ozero.enginewarp.DnsPresets
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.PersistentLoggers
+import ru.ozero.enginesingbox.SINGBOX_AUTO_GROUP_KEY
+import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
+import ru.ozero.enginesingbox.singboxExcludedCountriesKey
 import ru.ozero.enginesingbox.SingboxPrefs
 import ru.ozero.enginesingbox.prioritizeSingboxAutoProfiles
 import ru.ozero.singboxconfig.BeanSupportDecision
 import ru.ozero.singboxconfig.ConfigBuilder
-import ru.ozero.singboxfmt.AbstractBean
 import ru.ozero.singboxfmt.KryoSerializer
-import ru.ozero.singboxfmt.ShadowsocksBean
-import ru.ozero.singboxfmt.TrojanBean
-import ru.ozero.singboxfmt.VLESSBean
-import ru.ozero.singboxfmt.VMessBean
 import ru.ozero.singboxroom.dao.ProxyChainDao
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
@@ -74,6 +73,9 @@ data class SingboxSettingsUiState(
     val expandedGroupId: Long? = null,
     val groupProfiles: Map<Long, List<ProxyProfile>> = emptyMap(),
     val selectedProfileId: Long? = null,
+    val autoGroupId: Long? = null,
+    val pinnedProfileId: Long? = null,
+    val excludedCountriesByGroup: Map<Long, Set<String>> = emptyMap(),
     val chainProfileIds: List<Long> = emptyList(),
     val isRefreshing: Set<Long> = emptySet(),
     val isPinging: Set<Long> = emptySet(),
@@ -207,6 +209,9 @@ class SingboxEngineSettingsViewModel @Inject constructor(
             groups = groups.sortedBy { it.userOrder },
             allProfiles = profiles,
             selectedProfileId = prefs[SingboxProbeService.SELECTED_PROFILE_KEY],
+            autoGroupId = prefs[SINGBOX_AUTO_GROUP_KEY],
+            pinnedProfileId = prefs[SINGBOX_PINNED_PROFILE_KEY],
+            excludedCountriesByGroup = groups.associate { it.id to prefs[singboxExcludedCountriesKey(it.id)].orEmpty() },
             isAutoSelectMode = prefs[SingboxProbeService.SELECTED_PROFILE_KEY] == -1L,
             chainProfileIds = chainSteps.map { it.profileId },
             groupProfiles = sortedProfiles,
@@ -253,9 +258,50 @@ class SingboxEngineSettingsViewModel @Inject constructor(
         viewModelScope.launch {
             dataStore.edit { prefs ->
                 prefs[SingboxProbeService.SELECTED_PROFILE_KEY] = profile.id
+                prefs.remove(SINGBOX_PINNED_PROFILE_KEY)
                 prefs[SingboxProbeService.BEAN_KEY] = profile.beanBlob
             }
             PersistentLoggers.info(TAG, "manual selection persisted profileId=${profile.id}")
+        }
+    }
+
+    fun onPinProfile(profile: ProxyProfile) {
+        viewModelScope.launch {
+            dataStore.edit { prefs ->
+                prefs[SingboxProbeService.SELECTED_PROFILE_KEY] = profile.id
+                prefs[SINGBOX_PINNED_PROFILE_KEY] = profile.id
+                prefs[SingboxProbeService.BEAN_KEY] = profile.beanBlob
+            }
+        }
+    }
+
+    fun onUnpinProfile(profileId: Long) {
+        viewModelScope.launch {
+            dataStore.edit { prefs ->
+                if (prefs[SINGBOX_PINNED_PROFILE_KEY] == profileId) prefs.remove(SINGBOX_PINNED_PROFILE_KEY)
+            }
+        }
+    }
+
+    fun onSelectAutoGroup(groupId: Long) {
+        viewModelScope.launch {
+            dataStore.edit { prefs ->
+                prefs[SINGBOX_AUTO_GROUP_KEY] = groupId
+                prefs.remove(SINGBOX_PINNED_PROFILE_KEY)
+                prefs[SingboxProbeService.SELECTED_PROFILE_KEY] = -1L
+                prefs.remove(SingboxProbeService.BEAN_KEY)
+            }
+        }
+    }
+
+    fun onSetCountryExcluded(groupId: Long, country: String, excluded: Boolean) {
+        val code = ru.ozero.singboxfmt.normalizeSingboxCountry(country) ?: return
+        viewModelScope.launch {
+            dataStore.edit { prefs ->
+                val key = singboxExcludedCountriesKey(groupId)
+                val current = prefs[key].orEmpty()
+                prefs[key] = if (excluded) current + code else current - code
+            }
         }
     }
 
@@ -276,15 +322,13 @@ class SingboxEngineSettingsViewModel @Inject constructor(
 
     fun onChainProfileMove(profileId: Long, delta: Int) {
         viewModelScope.launch {
-            val current = proxyChainDao.getAll().map { it.profileId }.toMutableList()
-            val from = current.indexOf(profileId)
-            if (from < 0) return@launch
-            val to = (from + delta).coerceIn(0, current.lastIndex)
-            if (from != to) {
-                current.removeAt(from)
-                current.add(to, profileId)
-                proxyChainDao.replace(current)
-            }
+            val current = proxyChainDao.getAll().map { it.profileId }
+            val snapshot = state.value
+            val reordered = singboxMoveChain(
+                current, snapshot.chainProfileIds, snapshot.allProfiles, { it.id },
+                snapshot.selectedProfileId, profileId, delta,
+            ) ?: return@launch
+            proxyChainDao.replace(reordered)
         }
     }
 
@@ -305,6 +349,8 @@ class SingboxEngineSettingsViewModel @Inject constructor(
         viewModelScope.launch {
             dataStore.edit { prefs ->
                 prefs[SingboxProbeService.SELECTED_PROFILE_KEY] = -1L
+                prefs.remove(SINGBOX_AUTO_GROUP_KEY)
+                prefs.remove(SINGBOX_PINNED_PROFILE_KEY)
                 prefs.remove(SingboxProbeService.BEAN_KEY)
             }
         }
@@ -666,7 +712,9 @@ class SingboxEngineSettingsViewModel @Inject constructor(
             dataStore.edit { prefs ->
                 val selectedProfileId = prefs[SingboxProbeService.SELECTED_PROFILE_KEY]
                 if (selectedProfileId != null && selectedProfileId in profileIds) {
-                    prefs.remove(SingboxProbeService.SELECTED_PROFILE_KEY)
+                    if (prefs[SINGBOX_PINNED_PROFILE_KEY] != selectedProfileId) {
+                        prefs.remove(SingboxProbeService.SELECTED_PROFILE_KEY)
+                    }
                     prefs.remove(SingboxProbeService.BEAN_KEY)
                 }
             }
@@ -756,7 +804,7 @@ class SingboxEngineSettingsViewModel @Inject constructor(
                     groupId = 0L,
                     name = bean.name.ifBlank { "Server ${index + 1}" },
                     beanBlob = KryoSerializer.serialize(bean),
-                    protocolType = protocolTypeOf(bean),
+                    protocolType = RawUpdater.protocolTypeOf(bean),
                     userOrder = index,
                 )
             }.toList()
@@ -866,12 +914,4 @@ class SingboxEngineSettingsViewModel @Inject constructor(
         val groupId: Long,
         val secureGeneration: Long,
     )
-}
-
-private fun protocolTypeOf(bean: AbstractBean): Int = when (bean) {
-    is VLESSBean -> 0
-    is VMessBean -> 1
-    is TrojanBean -> 2
-    is ShadowsocksBean -> 3
-    else -> 0
 }

@@ -2,6 +2,16 @@ package ru.ozero.singboxsubscription
 
 import android.util.Log
 import androidx.room.withTransaction
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.security.cert.CertPathValidatorException
+import java.security.cert.CertificateException
+import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -17,16 +27,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody
-import java.io.ByteArrayOutputStream
-import java.io.IOException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
-import java.security.cert.CertPathValidatorException
-import java.security.cert.CertificateException
-import java.util.concurrent.ConcurrentHashMap
-import javax.net.ssl.SSLException
-import javax.net.ssl.SSLHandshakeException
-import javax.net.ssl.SSLPeerUnverifiedException
 import ru.ozero.singboxconfig.BeanSupportDecision
 import ru.ozero.singboxconfig.BeanSupportError
 import ru.ozero.singboxconfig.ConfigBuilder
@@ -36,8 +36,8 @@ import ru.ozero.singboxfmt.KryoSerializer
 import ru.ozero.singboxfmt.ShadowsocksBean
 import ru.ozero.singboxfmt.StandardV2RayBean
 import ru.ozero.singboxfmt.TrojanBean
-import ru.ozero.singboxfmt.VMessBean
 import ru.ozero.singboxfmt.VLESSBean
+import ru.ozero.singboxfmt.VMessBean
 import ru.ozero.singboxfmt.normalizeSingboxTransport
 import ru.ozero.singboxfmt.protocolLabel
 import ru.ozero.singboxroom.SingboxDatabase
@@ -95,8 +95,10 @@ class RawUpdater(
             )
             val subInfo = SubscriptionInfoParser.parse(response.userInfo)
 
-            val parsedBeans = Base64BundleParser.parse(body)
-                .ifEmpty { RawShareLinksParser.parse(body) }
+            var rejectedModern = 0
+            val parsedBeans = Base64BundleParser.parse(body) { rejectedModern++ }
+                .ifEmpty { RawShareLinksParser.parse(body) { rejectedModern++ } }
+            if (rejectedModern > 0) Log.w(TAG, "subscription rejected unsupported modern profiles count=$rejectedModern")
             if (parsedBeans.isEmpty()) throw SubscriptionNoProfilesException()
             val parsedWindow = parsedBeans.take(MAX_PROFILES_PER_GROUP)
             logSupportDiagnostics(group.id, parsedWindow)
@@ -339,6 +341,9 @@ class RawUpdater(
         const val PROTOCOL_VMESS = 1
         const val PROTOCOL_TROJAN = 2
         const val PROTOCOL_SHADOWSOCKS = 3
+        const val PROTOCOL_HYSTERIA2 = 4
+        const val PROTOCOL_TUIC = 5
+        const val PROTOCOL_ANYTLS = 6
 
         private const val USER_AGENT = "mihomo/1.19.23"
         private const val MAX_PROFILES_PER_GROUP = 2_000
@@ -466,6 +471,9 @@ class RawUpdater(
             is VMessBean -> PROTOCOL_VMESS
             is TrojanBean -> PROTOCOL_TROJAN
             is ShadowsocksBean -> PROTOCOL_SHADOWSOCKS
+            is ru.ozero.singboxfmt.Hysteria2Bean -> PROTOCOL_HYSTERIA2
+            is ru.ozero.singboxfmt.TuicBean -> PROTOCOL_TUIC
+            is ru.ozero.singboxfmt.AnyTlsBean -> PROTOCOL_ANYTLS
             else -> PROTOCOL_VLESS
         }
     }
@@ -578,6 +586,8 @@ private fun AbstractBean.stableCredentialKey(): String = when (this) {
     is VMessBean -> "uuid=${uuid.trim()}"
     is TrojanBean -> "password=${password.trim()}"
     is ShadowsocksBean -> "method=${method.trim()}|password=${password.trim()}"
+    is ru.ozero.singboxfmt.TuicBean -> "uuid=$uuid|password=$password"
+    is ru.ozero.singboxfmt.ModernTlsBean -> "password=$password"
     is StandardV2RayBean -> "uuid=${uuid.trim()}"
     else -> "blob=${listOf(serverAddress.trim(), serverPort, name.trim()).hashCode()}"
 }
@@ -586,6 +596,9 @@ private fun ProxyProfile.recoveredIdentityBean(): AbstractBean? =
     PersistedProfileRecovery.recoverIdentity(beanBlob, protocolType)
 
 private fun AbstractBean.stableRuntimeKey(): String = when (this) {
+    is ru.ozero.singboxfmt.ModernTlsBean -> ru.ozero.singboxfmt.PortableProfileJson.encode(this).getJSONObject("values").apply {
+        remove("name"); remove("serverAddress"); remove("serverPort"); remove("password"); remove("uuid")
+    }.toString()
     is VLESSBean -> listOf(
         standardV2RayRuntimeKey(),
         "flow=${flow.trim()}",

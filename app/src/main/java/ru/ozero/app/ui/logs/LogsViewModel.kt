@@ -157,3 +157,14 @@ class LogsViewModel @Inject constructor(
         const val POLL_INTERVAL_MS = 500L
     }
 }
+
+internal fun LogsUiState.withRouteEvents(events: List<ru.ozero.enginescore.RouteLogEvent>): LogsUiState =
+    copy(entries = entries + events.map { event ->
+        LogEntry(
+            timestampMs = event.timestampMs,
+            level = LogLevel.INFO,
+            tag = "route",
+            pid = 0,
+            message = "#${event.sequence} ${event.network} ${event.path}${event.outbound?.let { " $it" }.orEmpty()}",
+        )
+    })

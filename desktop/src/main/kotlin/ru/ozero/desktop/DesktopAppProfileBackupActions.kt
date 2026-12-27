@@ -322,7 +322,7 @@ private fun DesktopAppState.readCoreBackupSources(): DesktopBackupData {
     val localProfile = readBackupSource("сохранённый профиль sing-box", singboxProfileStore::load)
     val selected = preferences.selectedSingboxSubscriptionId()
     val selectedProfile = if (preferences.isLocalSingboxSelection()) {
-        localProfile?.takeIf { it.desktopSelectionId() == preferences.selectedServerId }?.sourceJson
+        localProfile?.takeIf { it.desktopSelectionId() == preferences.singboxSelectionId }?.sourceJson
     } else {
         selected?.let { id -> groups.asSequence().flatMap { it.profiles.asSequence() }.firstOrNull { it.id == id } }
             ?.profileJson

@@ -56,7 +56,10 @@ class WindowsDirectSocksServerTest {
     @Test
     fun `numeric tcp is authenticated and uses service framing with half close`() {
         val calls = CopyOnWriteArrayList<Pair<DirectIdentity, DirectDestination>>()
-        val server = server()
+        val confirmed = CountDownLatch(1)
+        val server = WindowsDirectSocksServer(
+            ownsPair = { _, _, _, _ -> true }, ownsUdp = { _, _ -> true }, onConfirmedTcp = { confirmed.countDown() },
+        )
         val endpoint = server.start()
         server.activate(123) { identity, destination ->
             calls += identity to destination
@@ -71,6 +74,7 @@ class WindowsDirectSocksServerTest {
                 output.write(byteArrayOf(5, 1, 0, 1, 8, 8, 8, 8, 1, -69))
                 output.flush()
                 assertReply(input)
+                assertTrue(confirmed.await(3, TimeUnit.SECONDS))
                 output.write(byteArrayOf(10, 11, 12))
                 output.flush()
                 socket.shutdownOutput()
@@ -399,7 +403,10 @@ class WindowsDirectSocksServerTest {
         val requested = CountDownLatch(1)
         val mayClose = AtomicBoolean(false)
         val closed = AtomicBoolean(false)
-        val server = WindowsDirectSocksServer(ownsPair = { _, _, _, _ -> true })
+        val confirmed = AtomicBoolean(false)
+        val server = WindowsDirectSocksServer(
+            ownsPair = { _, _, _, _ -> true }, onConfirmedTcp = { confirmed.set(true) },
+        )
         val endpoint = server.start()
         server.activate(123) { _, _ ->
             requested.countDown()
@@ -424,6 +431,7 @@ class WindowsDirectSocksServerTest {
         }
         assertThrows(IOException::class.java) { server.close() }
         assertFalse(closed.get())
+        assertFalse(confirmed.get())
         mayClose.set(true)
         server.close()
         assertTrue(closed.get())

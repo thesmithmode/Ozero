@@ -2,16 +2,20 @@ package ru.ozero.app.ui.logs
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.ServiceConnection
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
 import android.os.PersistableBundle
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.FileProvider
@@ -20,15 +24,24 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.R
 import ru.ozero.app.logging.LogEntry
 import ru.ozero.app.logging.LogLevel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import ru.ozero.enginescore.LogSanitizer
+import ru.ozero.enginescore.RouteLogEvent
+import ru.ozero.enginescore.decodeRouteLogEvent
+import ru.ozero.enginesingbox.ISingboxEngineProcess
+import ru.ozero.singboxprocess.SingboxEngineService
 import java.io.File
 
 @Composable
 fun LogsScreen(onBack: () -> Unit, viewModel: LogsViewModel = hiltViewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val routeEvents by rememberRouteEvents()
     BackHandler(onBack = onBack)
     LogsScreenContent(
-        state, onBack, viewModel::clear, viewModel::copyAll, viewModel::copyFiltered,
+        state.withRouteEvents(routeEvents), onBack, viewModel::clear, viewModel::copyAll, viewModel::copyFiltered,
         viewModel::createFilteredFile, viewModel::onTagFilter, viewModel::onLevelFilter,
     )
 }
@@ -160,4 +173,40 @@ object LogsScreenTestTags {
 
     fun logRow(entry: LogEntry): String =
         ROW_PREFIX + "${entry.timestampMs}_${entry.tag}_${entry.message.take(20)}"
+}
+
+@Composable
+private fun rememberRouteEvents(): androidx.compose.runtime.State<List<RouteLogEvent>> {
+    val context = LocalContext.current.applicationContext
+    return produceState<List<RouteLogEvent>>(emptyList(), context) {
+        var remote: ISingboxEngineProcess? = null
+        var bound = false
+        var bindingDied = false
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                remote = ISingboxEngineProcess.Stub.asInterface(binder)
+            }
+            override fun onServiceDisconnected(name: ComponentName?) { remote = null }
+            override fun onBindingDied(name: ComponentName?) { remote = null; bindingDied = true }
+        }
+        try {
+            while (isActive) {
+                if (bindingDied && bound) {
+                    context.unbindService(connection)
+                    bound = false
+                    bindingDied = false
+                }
+                if (!bound) {
+                    bound = context.bindService(Intent(context, SingboxEngineService::class.java), connection, 0)
+                }
+                val current = remote
+                value = if (current == null) emptyList() else withContext(Dispatchers.IO) {
+                    runCatching { current.routeEvents.mapNotNull(::decodeRouteLogEvent) }.getOrDefault(emptyList())
+                }
+                delay(1_000)
+            }
+        } finally {
+            if (bound) context.unbindService(connection)
+        }
+    }
 }

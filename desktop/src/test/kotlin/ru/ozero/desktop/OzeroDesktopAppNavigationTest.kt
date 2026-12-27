@@ -484,13 +484,12 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
         }
 
         val savedPreferences = DesktopPreferencesStore().load()
-        assertEquals("singbox", savedPreferences.lastEngineId)
-        assertTrue(savedPreferences.selectedServerId.orEmpty().startsWith("sb-"))
-        assertTrue(savedPreferences.selectedServerId.orEmpty().length > "sb-".length)
-        assertTrue("trojan.example" !in savedPreferences.selectedServerId.orEmpty())
+        assertTrue(savedPreferences.singboxSelectionId.orEmpty().startsWith("sb-"))
+        assertTrue(savedPreferences.singboxSelectionId.orEmpty().length > "sb-".length)
+        assertTrue("trojan.example" !in savedPreferences.singboxSelectionId.orEmpty())
         val savedProfile = checkNotNull(DesktopSingboxProfileStore().load())
         assertTrue("trojan.example" in savedProfile.sourceJson)
-        assertEquals(savedProfile.desktopSelectionId(), savedPreferences.selectedServerId)
+        assertEquals(savedProfile.desktopSelectionId(), savedPreferences.singboxSelectionId)
 
         val reopenedScroll = LazyListState()
         withApp(singboxSettingsScrollState = reopenedScroll) {

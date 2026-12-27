@@ -4,6 +4,7 @@ import unittest
 from test_shared_routes import (
     ANDROID, DESKTOP, SHARED, body_span, read, require_call, require_desktop_routes,
     require_no_copy, require_root_renderer, require_android_routes, require_adapter_call,
+    require_call_mutations, require_owner,
 )
 
 
@@ -13,6 +14,22 @@ def replace_body(source, name, transform):
 
 
 class RouteGuards(unittest.TestCase):
+    def test_singbox_chain_presentation_is_shared_by_both_routes(self):
+        owner = SHARED + 'settings/engines/SingboxChainPresentation.kt'
+        sources = {owner: read(owner)}
+        for path, function in (
+            (ANDROID + 'settings/engines/singbox/SingboxEngineSettingsScreen.kt', 'singboxMainState'),
+            (DESKTOP + 'settings/DesktopSingboxMainAdapter.kt', 'DesktopSingboxMain'),
+        ):
+            source = read(path)
+            sources[path] = source
+            require_call(source, function, 'singboxChainPresentation')
+            require_call_mutations(source, function, 'singboxChainPresentation')
+            changed = source + '\nfun singboxChainPresentation() {}\n'
+            with self.subTest(path=path), self.assertRaises(AssertionError):
+                require_owner({owner: sources[owner], path: changed}, 'singboxChainPresentation', owner)
+        require_owner(sources, 'singboxChainPresentation', owner)
+
     def test_string_and_model_setup_are_not_additional_renderers(self):
         source = '''fun Adapter() {
             val labels = Labels(title = "Screen()")

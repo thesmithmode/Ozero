@@ -10,8 +10,9 @@ class DesktopSubscriptionSelectionTest {
     fun `refresh resolves only the selected sing-box profile and strips one prefix`() {
         val preferences = DesktopUserPreferences(lastEngineId = "singbox", selectedServerId = "sb-sb-1")
         assertEquals("sb-1", preferences.selectedSingboxSubscriptionId())
-        assertNull(preferences.copy(selectedServerId = null).selectedSingboxSubscriptionId())
-        assertNull(preferences.copy(selectedServerId = "warp-profile-1").selectedSingboxSubscriptionId())
-        assertNull(preferences.copy(lastEngineId = "warp").selectedSingboxSubscriptionId())
+        assertNull(preferences.copy(singboxSelectionId = null).selectedSingboxSubscriptionId())
+        assertNull(preferences.copy(singboxSelectionId = "warp-profile-1").selectedSingboxSubscriptionId())
+        assertEquals("sb-1", preferences.copy(lastEngineId = "warp", selectedServerId = "warp-profile-1")
+            .selectedSingboxSubscriptionId())
     }
 }

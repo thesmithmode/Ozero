@@ -109,7 +109,7 @@ internal class DesktopConnectionEvidence(
     }
 
     private fun matchesEngine(policyEngineId: String): Boolean = when (engineId) {
-        "BYEDPI" -> policyEngineId in setOf("byedpi", "byedpi-singbox")
+        "BYEDPI" -> policyEngineId == "byedpi"
         "SINGBOX" -> policyEngineId in setOf("singbox", "byedpi-singbox")
         "WARP", "FPTN", "URNETWORK", "OPERA", "MASQUE", "GFVPN" ->
             policyEngineId.equals(engineId, ignoreCase = true)

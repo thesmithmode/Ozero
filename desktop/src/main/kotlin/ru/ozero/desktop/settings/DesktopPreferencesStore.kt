@@ -38,6 +38,25 @@ private val LANGUAGE_TAG = Regex("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*")
 private fun isIdentifier(value: String): Boolean =
     value.length <= MAX_IDENTIFIER_LENGTH && IDENTIFIER.matches(value)
 
+internal fun encodeSingboxCountryExclusions(value: Map<String, Set<String>>): String = JSONObject().apply {
+    value.toSortedMap().forEach { (id, countries) -> put(id, countries.sorted().joinToString(",")) }
+}.toString()
+
+internal fun decodeSingboxCountryExclusions(value: String): Map<String, Set<String>> {
+    val json = JSONObject(value)
+    val keys = json.keys().asSequence().toList()
+    require(keys.size <= 1000 && keys.all(::isIdentifier))
+    return keys.associateWith { key ->
+        val raw = json.get(key)
+        require(raw is String)
+        val values = if (raw.isEmpty()) emptyList() else raw.split(',')
+        require(values.size <= 250 && values.distinct().size == values.size && values.all {
+            ru.ozero.singboxfmt.normalizeSingboxCountry(it) == it
+        })
+        values.toSet()
+    }
+}
+
 private fun isFptnServerId(value: String): Boolean = FPTN_SERVER_ID.matches(value)
 
 private fun isLanguageTag(value: String): Boolean =
@@ -75,11 +94,15 @@ data class DesktopUserPreferences(
     val urNetworkTermsAccepted: Boolean = false,
     val colorMode: DesktopColorMode = DesktopColorMode.DARK,
     val singboxAutoSelect: Boolean = false,
+    val singboxAutoGroupId: String? = null,
+    val singboxExcludedCountriesByGroup: Map<String, Set<String>> = emptyMap(),
+    val singboxPinnedProfileId: String? = null,
     val singboxProbeTimeoutSeconds: Int = 3,
     val urNetworkPerformance: UrnetworkDesktopPerformanceSettings? = null,
     val urNetworkLocation: UrnetworkDesktopLocationChoice? = null,
     val urNetworkProvideNetwork: UrnetworkDesktopProvideNetwork = UrnetworkDesktopProvideNetwork.WIFI,
     val warpTransportId: String = if (manualEngineId == "MASQUE") "MASQUE" else "WARP",
+    val singboxSelectionId: String? = selectedServerId.takeIf { lastEngineId == "singbox" },
 ) {
     init {
         require(fptnMaxReconnectAttempts in 1..10 && fptnReconnectPauseSeconds in 1..10)
@@ -93,6 +116,12 @@ data class DesktopUserPreferences(
         require(selectedServerId == null || isIdentifier(selectedServerId)) {
             "selectedServerId must be a bounded identifier"
         }
+        require(singboxSelectionId == null || isIdentifier(singboxSelectionId))
+        require(singboxAutoGroupId == null || isIdentifier(singboxAutoGroupId))
+        require(singboxPinnedProfileId == null || isIdentifier(singboxPinnedProfileId))
+        require(singboxExcludedCountriesByGroup.size <= 1000 && singboxExcludedCountriesByGroup.all { (id, countries) ->
+            isIdentifier(id) && countries.size <= 250 && countries.all { ru.ozero.singboxfmt.normalizeSingboxCountry(it) == it }
+        })
         require(warpTransportId == "WARP" || warpTransportId == "MASQUE")
         require(manualEngineId == null || manualEngineId in DESKTOP_SELECTABLE_ENGINE_IDS) {
             "manualEngineId must match a desktop engine identifier"
@@ -144,6 +173,10 @@ data class DesktopUserPreferences(
 class DesktopPreferencesStore(
     file: Path = DesktopPaths.current.preferences(),
 ) {
+    private fun readSingboxCountryExclusions(properties: Properties): Map<String, Set<String>> =
+        runCatching { decodeSingboxCountryExclusions(properties.getProperty(KEY_SINGBOX_EXCLUDED_COUNTRIES) ?: "{}") }
+            .getOrDefault(emptyMap())
+
     private val settingsFile = file.toAbsolutePath().normalize()
     private val directory = settingsFile.parent
         ?: throw IllegalArgumentException("Settings file must have a parent directory")
@@ -264,6 +297,11 @@ class DesktopPreferencesStore(
             selectedServerId = properties.getProperty(KEY_SELECTED_SERVER_ID)?.takeIf {
                 !removedLast && isIdentifier(it)
             },
+            singboxSelectionId = if (properties.containsKey(KEY_SINGBOX_SELECTION_ID)) {
+                properties.getProperty(KEY_SINGBOX_SELECTION_ID)?.takeIf(::isIdentifier)
+            } else {
+                properties.getProperty(KEY_SELECTED_SERVER_ID)?.takeIf { properties.getProperty(KEY_LAST_ENGINE_ID) == "singbox" && isIdentifier(it) }
+            },
             autoConnect = allowAutoConnect && properties.getProperty(KEY_AUTO_CONNECT) == "true",
             splitTunnelMode = properties.getProperty(KEY_SPLIT_TUNNEL_MODE)
                 ?.let { runCatching { DesktopSplitTunnelMode.valueOf(it) }.getOrNull() }
@@ -309,6 +347,9 @@ class DesktopPreferencesStore(
             singboxProbeTimeoutSeconds = properties.getProperty(KEY_SINGBOX_PROBE_TIMEOUT_SECONDS)
                 ?.toIntOrNull()?.takeIf { it in 1..10 } ?: 3,
             singboxAutoSelect = properties.getProperty(KEY_SINGBOX_AUTO_SELECT) == "true",
+            singboxAutoGroupId = properties.getProperty(KEY_SINGBOX_AUTO_GROUP_ID)?.takeIf(::isIdentifier),
+            singboxPinnedProfileId = properties.getProperty(KEY_SINGBOX_PINNED_PROFILE_ID)?.takeIf(::isIdentifier),
+            singboxExcludedCountriesByGroup = readSingboxCountryExclusions(properties),
             urNetworkTermsAccepted = properties.getProperty(KEY_URNETWORK_TERMS_ACCEPTED) == "true",
             urNetworkPerformance = properties.getProperty(KEY_URNETWORK_PERFORMANCE)?.let {
                 runCatching { UrnetworkDesktopPerformanceSettings.decode(it) }.getOrNull()
@@ -342,6 +383,9 @@ class DesktopPreferencesStore(
             preferences.lastTabId?.let { setProperty(KEY_LAST_TAB_ID, it) }
             preferences.lastEngineId?.let { setProperty(KEY_LAST_ENGINE_ID, it) }
             preferences.selectedServerId?.let { setProperty(KEY_SELECTED_SERVER_ID, it) }
+            if (preferences.singboxSelectionId != null || preferences.lastEngineId == "singbox") {
+                setProperty(KEY_SINGBOX_SELECTION_ID, preferences.singboxSelectionId.orEmpty())
+            }
             setProperty(KEY_AUTO_CONNECT, preferences.autoConnect.toString())
             setProperty(KEY_SPLIT_TUNNEL_MODE, preferences.splitTunnelMode.name)
             setProperty(KEY_IPV6_ENABLED, preferences.ipv6Enabled.toString())
@@ -367,6 +411,15 @@ class DesktopPreferencesStore(
             setProperty(KEY_SINGBOX_SORT_BY_NAME, preferences.singboxSortByName.toString())
             setProperty(KEY_SINGBOX_PROBE_TIMEOUT_SECONDS, preferences.singboxProbeTimeoutSeconds.toString())
             if (preferences.singboxAutoSelect) setProperty(KEY_SINGBOX_AUTO_SELECT, "true")
+            preferences.singboxAutoGroupId?.let { setProperty(KEY_SINGBOX_AUTO_GROUP_ID, it) }
+            preferences.singboxPinnedProfileId?.let { setProperty(KEY_SINGBOX_PINNED_PROFILE_ID, it) }
+            if (preferences.singboxExcludedCountriesByGroup.isNotEmpty()) {
+                val json = JSONObject()
+                preferences.singboxExcludedCountriesByGroup.toSortedMap().forEach { (id, countries) ->
+                    json.put(id, countries.sorted().joinToString(","))
+                }
+                setProperty(KEY_SINGBOX_EXCLUDED_COUNTRIES, json.toString())
+            }
             setProperty(KEY_URNETWORK_TERMS_ACCEPTED, preferences.urNetworkTermsAccepted.toString())
             preferences.urNetworkPerformance?.let { setProperty(KEY_URNETWORK_PERFORMANCE, it.encode()) }
             preferences.urNetworkLocation?.let { setProperty(KEY_URNETWORK_LOCATION, it.encode()) }
@@ -449,9 +502,24 @@ class DesktopPreferencesStore(
         }
 
         val properties = Properties().apply {
-            val version = if (preferences.singboxAutoSelect) AUTOMATIC_BACKUP_SCHEMA_VERSION else BACKUP_SCHEMA_VERSION
+            val hasPolicy = preferences.singboxSelectionId != null || preferences.singboxAutoGroupId != null ||
+                preferences.singboxPinnedProfileId != null || preferences.singboxExcludedCountriesByGroup.isNotEmpty() ||
+                (preferences.lastEngineId == "singbox" && preferences.singboxSelectionId == null)
+            val version = if (hasPolicy) POLICY_BACKUP_SCHEMA_VERSION else if (preferences.singboxAutoSelect) AUTOMATIC_BACKUP_SCHEMA_VERSION else BACKUP_SCHEMA_VERSION
             setProperty(KEY_BACKUP_SCHEMA_VERSION, version)
-            if (preferences.singboxAutoSelect) setProperty(KEY_SINGBOX_AUTO_SELECT, "true")
+            if (version == POLICY_BACKUP_SCHEMA_VERSION) {
+                setProperty(KEY_SINGBOX_AUTO_SELECT, preferences.singboxAutoSelect.toString())
+                setProperty(KEY_SINGBOX_SELECTION_ID, preferences.singboxSelectionId.orEmpty())
+                preferences.singboxAutoGroupId?.let { setProperty(KEY_SINGBOX_AUTO_GROUP_ID, it) }
+                preferences.singboxPinnedProfileId?.let { setProperty(KEY_SINGBOX_PINNED_PROFILE_ID, it) }
+                if (preferences.singboxExcludedCountriesByGroup.isNotEmpty()) {
+                    val json = JSONObject()
+                    preferences.singboxExcludedCountriesByGroup.toSortedMap().forEach { (id, countries) ->
+                        json.put(id, countries.sorted().joinToString(","))
+                    }
+                    setProperty(KEY_SINGBOX_EXCLUDED_COUNTRIES, json.toString())
+                }
+            } else if (preferences.singboxAutoSelect) setProperty(KEY_SINGBOX_AUTO_SELECT, "true")
             preferences.languageTag?.let { setProperty(KEY_LANGUAGE_TAG, it) }
             preferences.lastTabId?.let { setProperty(KEY_LAST_TAB_ID, it) }
             preferences.lastEngineId?.let { setProperty(KEY_LAST_ENGINE_ID, it) }
@@ -529,6 +597,7 @@ class DesktopPreferencesStore(
             KEY_URNETWORK_TERMS_ACCEPTED,
             KEY_COLOR_MODE,
             KEY_SINGBOX_AUTO_SELECT,
+            KEY_SINGBOX_SELECTION_ID, KEY_SINGBOX_AUTO_GROUP_ID, KEY_SINGBOX_PINNED_PROFILE_ID, KEY_SINGBOX_EXCLUDED_COUNTRIES,
             KEY_APP_MODE,
         )
         if (properties.stringPropertyNames().any { it !in allowedKeys }) {
@@ -541,10 +610,17 @@ class DesktopPreferencesStore(
         if (backupVersion == PREVIOUS_BACKUP_SCHEMA_VERSION && !properties.containsKey(KEY_APP_MODE)) {
             throw IOException("Desktop preferences backup version is unsupported")
         }
-        if (backupVersion in setOf(BACKUP_SCHEMA_VERSION, AUTOMATIC_BACKUP_SCHEMA_VERSION) &&
+        if (backupVersion in setOf(BACKUP_SCHEMA_VERSION, AUTOMATIC_BACKUP_SCHEMA_VERSION, POLICY_BACKUP_SCHEMA_VERSION) &&
             properties.containsKey(KEY_APP_MODE)
         ) {
             throw IOException("Desktop preferences backup contains unsupported fields")
+        }
+        val policyKeys = setOf(KEY_SINGBOX_SELECTION_ID, KEY_SINGBOX_AUTO_GROUP_ID, KEY_SINGBOX_PINNED_PROFILE_ID, KEY_SINGBOX_EXCLUDED_COUNTRIES)
+        if (backupVersion != POLICY_BACKUP_SCHEMA_VERSION && policyKeys.any(properties::containsKey)) {
+            throw IOException("Desktop preferences backup contains unsupported fields")
+        }
+        if (backupVersion == POLICY_BACKUP_SCHEMA_VERSION && !properties.containsKey(KEY_SINGBOX_SELECTION_ID)) {
+            throw IOException("Desktop preferences backup has an invalid sing-box selection")
         }
         val singboxAutoSelect = readBackupAutomaticSelection(properties, backupVersion)
         val legacyMode = properties.getProperty(KEY_APP_MODE)
@@ -603,8 +679,14 @@ class DesktopPreferencesStore(
                 urNetworkTermsAccepted = urNetworkTermsAccepted,
                 colorMode = colorMode,
                 singboxAutoSelect = singboxAutoSelect,
+                singboxSelectionId = if (backupVersion == POLICY_BACKUP_SCHEMA_VERSION) {
+                    properties.getProperty(KEY_SINGBOX_SELECTION_ID).takeUnless { it.isEmpty() }
+                } else properties.getProperty(KEY_SELECTED_SERVER_ID).takeIf { properties.getProperty(KEY_LAST_ENGINE_ID) == "singbox" },
+                singboxAutoGroupId = properties.getProperty(KEY_SINGBOX_AUTO_GROUP_ID),
+                singboxPinnedProfileId = properties.getProperty(KEY_SINGBOX_PINNED_PROFILE_ID),
+                singboxExcludedCountriesByGroup = decodeSingboxCountryExclusions(properties.getProperty(KEY_SINGBOX_EXCLUDED_COUNTRIES) ?: "{}"),
             )
-        } catch (invalid: IllegalArgumentException) {
+        } catch (invalid: Exception) {
             throw IOException("Desktop preferences backup contains invalid values", invalid)
         }
         save(preferences)
@@ -612,7 +694,7 @@ class DesktopPreferencesStore(
     }
 
     private fun readBackupAutomaticSelection(properties: Properties, backupVersion: String?): Boolean =
-        if (backupVersion == AUTOMATIC_BACKUP_SCHEMA_VERSION) {
+        if (backupVersion == AUTOMATIC_BACKUP_SCHEMA_VERSION || backupVersion == POLICY_BACKUP_SCHEMA_VERSION) {
             when (properties.getProperty(KEY_SINGBOX_AUTO_SELECT)) {
                 "true" -> true
                 "false" -> false
@@ -662,6 +744,7 @@ class DesktopPreferencesStore(
         private const val KEY_LAST_TAB_ID = "lastTabId"
         private const val KEY_LAST_ENGINE_ID = "lastEngineId"
         private const val KEY_SELECTED_SERVER_ID = "selectedServerId"
+        private const val KEY_SINGBOX_SELECTION_ID = "singboxSelectionId"
         private const val KEY_AUTO_CONNECT = "autoConnect"
         private const val KEY_SPLIT_TUNNEL_MODE = "splitTunnelMode"
         private const val KEY_IPV6_ENABLED = "ipv6Enabled"
@@ -671,11 +754,13 @@ class DesktopPreferencesStore(
         private const val PREVIOUS_BACKUP_SCHEMA_VERSION = "2"
         private const val BACKUP_SCHEMA_VERSION = "3"
         private const val AUTOMATIC_BACKUP_SCHEMA_VERSION = "4"
+        private const val POLICY_BACKUP_SCHEMA_VERSION = "5"
         private val SUPPORTED_BACKUP_SCHEMA_VERSIONS = setOf(
             LEGACY_BACKUP_SCHEMA_VERSION,
             PREVIOUS_BACKUP_SCHEMA_VERSION,
             BACKUP_SCHEMA_VERSION,
             AUTOMATIC_BACKUP_SCHEMA_VERSION,
+            POLICY_BACKUP_SCHEMA_VERSION,
         )
         private const val KEY_MANUAL_ENGINE_ID = "manualEngineId"
         private const val KEY_WARP_TRANSPORT_ID = "warpTransportId"
@@ -691,6 +776,9 @@ class DesktopPreferencesStore(
         private const val KEY_SINGBOX_SORT_BY_NAME = "singboxSortByName"
         private const val KEY_SINGBOX_PROBE_TIMEOUT_SECONDS = "singboxProbeTimeoutSeconds"
         private const val KEY_SINGBOX_AUTO_SELECT = "singboxAutoSelect"
+        private const val KEY_SINGBOX_AUTO_GROUP_ID = "singboxAutoGroupId"
+        private const val KEY_SINGBOX_PINNED_PROFILE_ID = "singboxPinnedProfileId"
+        private const val KEY_SINGBOX_EXCLUDED_COUNTRIES = "singboxExcludedCountries"
         private const val KEY_URNETWORK_TERMS_ACCEPTED = "urNetworkTermsAccepted"
         private const val KEY_URNETWORK_PERFORMANCE = "urNetworkPerformance"
         private const val KEY_URNETWORK_LOCATION = "urNetworkLocation"

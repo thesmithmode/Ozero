@@ -280,6 +280,8 @@ class ByeDpiEngine(
         }
     }
 
+    override fun isStoppedForRetry(): Boolean = !nativeMayBeWedged.get()
+
     override suspend fun probe(): ProbeResult {
         val port = activeSocksPort
         if (port == 0) {

@@ -156,6 +156,7 @@ class WarpScopedFullFallbackTest {
 
     @Test
     fun `full scoped TCP resolves through WARP and preserves a request half-close`() {
+        val confirmed = java.util.concurrent.atomic.AtomicInteger()
         ServerSocket(0, 1, loopback).use { peer ->
             val connector = object : WarpTargetSocketConnector {
                 override val supportsFullFallback = true
@@ -176,6 +177,7 @@ class WarpScopedFullFallbackTest {
                 routeActive = { true },
                 hostnameResolver = { error("Physical hostname resolution is prohibited") },
                 warpTargetSocketConnector = connector,
+                onConfirmedWarpTcp = { confirmed.incrementAndGet() },
             ).use { server ->
                 val endpoint = server.start()
                 Socket(loopback, endpoint.port).use { client ->
@@ -191,6 +193,7 @@ class WarpScopedFullFallbackTest {
                     assertEquals("request-reply", input.readAllBytes().toString(Charsets.US_ASCII))
                 }
                 worker.get(3, TimeUnit.SECONDS)
+                assertEquals(1, confirmed.get())
             }
         }
     }

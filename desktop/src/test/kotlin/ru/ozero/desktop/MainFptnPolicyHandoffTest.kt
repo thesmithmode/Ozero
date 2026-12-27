@@ -102,7 +102,7 @@ internal class MainFptnPolicyHandoffTest : MainOrchestrationFixture() {
     fun `conflicting profiles sharing a local port release FPTN before opening either proxy`() {
         savePolicy("singbox", "byedpi-singbox")
         verifyFailure(
-            "The standalone Sing-box profile and ByeDPI → Sing-box chain share a fixed local SOCKS port " +
+            "The standalone Sing-box profile and Sing-box → ByeDPI chain share a fixed local SOCKS port " +
                 "and cannot run together.",
         )
     }

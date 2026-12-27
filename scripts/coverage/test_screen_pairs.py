@@ -96,6 +96,12 @@ class ScreenPairTest(unittest.TestCase):
 
 
 class ProductionScreenPairsTest(unittest.TestCase):
+    def test_singbox_enabled_chain_requires_both_route_screenshots(self):
+        self.assert_route_pairs(720, {
+            'singbox-screen-360.png': 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest',
+            'singbox-chain-enabled-360.png': 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest',
+        })
+
     def test_russian_settings_warp_and_masque_keep_the_english_masque_pair(self):
         warp_owner = 'ru.ozero.desktop.settings.WarpMasqueSettingsScreenshotTest'
         self.assert_route_pairs(640, {

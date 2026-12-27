@@ -188,6 +188,7 @@ internal class MainEngineModePersistenceTest : MainOrchestrationFixture() {
         store.save(initial)
         app(SettingsDestination.AutoMode) {
             onNodeWithText("Цепочка ByeDPI → Sing-box").assertDoesNotExist()
+            onNodeWithText("Sing-box → ByeDPI").assertDoesNotExist()
             click(onNodeWithTag("auto_priority_up_MASQUE"))
             assertEquals(initial.copy(engineAutoPriority = listOf("WARP", "MASQUE", "SINGBOX")), store.load())
             click(onNodeWithContentDescription("Назад"))

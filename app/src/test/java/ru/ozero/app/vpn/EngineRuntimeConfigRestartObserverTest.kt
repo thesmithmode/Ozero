@@ -51,6 +51,23 @@ import kotlin.test.assertTrue
 @Suppress("LargeClass")
 class EngineRuntimeConfigRestartObserverTest {
 
+    @Test
+    fun `runtime edits invalidate attempt history even while idle`() = runTest(dispatcher) {
+        val changes = MutableStateFlow<Any?>("initial")
+        val state = MutableStateFlow<TunnelState>(TunnelState.Idle)
+        var invalidations = 0
+        newObserver().observeFlow(
+            scope = observerScope(), changes = changes, engineId = EngineId.WARP,
+            reason = "changed", state = state, restart = { true },
+            onConfigChanged = { invalidations++ },
+        )
+        runCurrent()
+        assertEquals(0, invalidations)
+        changes.value = "changed"
+        runCurrent()
+        assertEquals(1, invalidations)
+    }
+
     private val dispatcher = StandardTestDispatcher()
     private val singboxSelectedProfileKey = longPreferencesKey("singbox_selected_profile_id")
     private val singboxBeanKey = byteArrayPreferencesKey("singbox_vless_bean")

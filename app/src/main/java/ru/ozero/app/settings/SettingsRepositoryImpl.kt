@@ -149,6 +149,10 @@ class SettingsRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun setSingboxUseByeDpiUpstream(enabled: Boolean) {
+        dataStore.edit { it[SettingsKeys.SINGBOX_USE_BYEDPI_UPSTREAM] = enabled }
+    }
+
     override suspend fun setEngineAutoPriority(priority: List<EngineId>) {
         dataStore.edit { prefs ->
             val operaEnabled = prefs[SettingsKeys.OPERA_AUTO_ENABLED] == true
@@ -283,6 +287,7 @@ class SettingsRepositoryImpl @Inject constructor(
         gfVpnOptions = GfVpnOptions.decode(this[SettingsKeys.GFVPN_OPTIONS]),
         routingConfigJson = this[SettingsKeys.ROUTING_CONFIG_JSON],
         engineAutoPriority = readEngineAutoPriority(),
+        singboxUseByeDpiUpstream = this[SettingsKeys.SINGBOX_USE_BYEDPI_UPSTREAM] ?: false,
         urnetworkEnabled = this[SettingsKeys.URNETWORK_ENABLED] ?: SettingsModel.DEFAULT_URNETWORK_ENABLED,
         urnetworkJwt = this[SettingsKeys.URNETWORK_JWT],
         urnetworkCountryCode = readUrnetworkCountryCode(),

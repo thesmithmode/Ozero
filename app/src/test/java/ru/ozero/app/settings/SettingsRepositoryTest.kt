@@ -92,6 +92,17 @@ class SettingsRepositoryTest {
     }
 
     @Test
+    fun `singbox ByeDPI upstream persists independently of manual engine`() = runTest {
+        assertFalse(repository.settings.first().singboxUseByeDpiUpstream)
+        repository.setManualEngine(EngineId.SINGBOX)
+        repository.setSingboxUseByeDpiUpstream(true)
+        assertTrue(repository.settings.first().singboxUseByeDpiUpstream)
+        assertEquals(EngineId.SINGBOX, repository.settings.first().manualEngine)
+        repository.setSingboxUseByeDpiUpstream(false)
+        assertFalse(repository.settings.first().singboxUseByeDpiUpstream)
+    }
+
+    @Test
     fun `setSplitMode persists and emits new value`() = runTest {
         repository.setSplitMode(SplitTunnelMode.BYPASS_LAN)
 

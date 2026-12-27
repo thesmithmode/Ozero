@@ -4,6 +4,9 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import ru.ozero.app.ui.settings.engines.singbox.SingboxProbeService
 import ru.ozero.enginesingbox.SingboxEngine
+import ru.ozero.enginesingbox.SINGBOX_AUTO_GROUP_KEY
+import ru.ozero.enginesingbox.singboxExcludedCountriesKey
+import ru.ozero.singboxfmt.filterSingboxAutomaticProfiles
 import ru.ozero.enginesingbox.prioritizeSingboxAutoProfiles
 import ru.ozero.singboxconfig.BeanSupportDecision
 import ru.ozero.singboxconfig.ConfigBuilder
@@ -19,6 +22,8 @@ internal data class SingboxRuntimeFingerprint(
     val chainProfiles: List<RuntimeChainPayload>,
     val dnsServers: List<String>,
     val ipv6Enabled: Boolean,
+    val autoGroupId: Long? = null,
+    val autoExcludedCountries: Set<String> = emptySet(),
 )
 
 internal data class RuntimeProfilePayload(
@@ -47,8 +52,14 @@ internal fun singboxRuntimeFingerprint(
         SingboxEngine.SELECTED_AUTO -> null
         else -> profilesById[selectedProfileId]?.toRuntimePayload()
     }
+    val autoGroupId = prefs[SINGBOX_AUTO_GROUP_KEY].takeIf { selectedProfileId == SingboxEngine.SELECTED_AUTO }
+    val excludedCountries = autoGroupId?.let { prefs[singboxExcludedCountriesKey(it)] }.orEmpty()
     val autoSelectProfiles = if (selectedProfileId == SingboxEngine.SELECTED_AUTO) {
-        autoProfiles
+        val candidates = if (autoGroupId == null) autoProfiles else filterSingboxAutomaticProfiles(
+            profiles, autoGroupId, excludedCountries, MAX_AUTO_SELECT_FINGERPRINT_SCAN,
+            ProxyProfile::groupId, ProxyProfile::name,
+        )
+        candidates
             .asSequence()
             .take(MAX_AUTO_SELECT_FINGERPRINT_SCAN)
             .filter(::isSupportedRoutableProfile)
@@ -75,6 +86,8 @@ internal fun singboxRuntimeFingerprint(
         chainProfiles = chainProfiles,
         dnsServers = dnsServers,
         ipv6Enabled = ipv6Enabled,
+        autoGroupId = autoGroupId,
+        autoExcludedCountries = excludedCountries,
     )
 }
 
@@ -136,5 +149,7 @@ internal suspend fun singboxRuntimeFingerprint(
     val fingerprint = singboxRuntimeFingerprint(prefs, resolvedProfiles, chainSteps, autoProfiles, ipv6Enabled)
     val hasIncompleteSelection = selectedProfileId != null && fingerprint.selectedProfile == null
     val hasIncompleteChain = fingerprint.chainProfiles.any { it.profile == null }
-    return fingerprint.takeUnless { hasIncompleteSelection || hasIncompleteChain }
+    val pinnedMissing = hasIncompleteSelection && selectedProfileId != null &&
+        prefs[ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY] == selectedProfileId
+    return fingerprint.takeUnless { (hasIncompleteSelection || hasIncompleteChain) && !pinnedMissing }
 }

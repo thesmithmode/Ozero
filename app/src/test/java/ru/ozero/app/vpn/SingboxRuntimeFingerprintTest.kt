@@ -13,9 +13,27 @@ import ru.ozero.singboxroom.entity.ProxyChainStep
 import ru.ozero.singboxroom.entity.ProxyProfile
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 class SingboxRuntimeFingerprintTest {
+
+    @Test
+    fun `automatic group and country policy participate in fingerprint`() {
+        val selected = androidx.datastore.preferences.core.longPreferencesKey("singbox_selected_profile_id")
+        val group = androidx.datastore.preferences.core.longPreferencesKey("singbox_auto_group_id")
+        val excluded = stringSetPreferencesKey("singbox_auto_excluded_countries_7")
+        val first = profile(1, validBlob(1), name = "🇩🇪 Germany").copy(groupId = 7)
+        val second = profile(2, validBlob(2), name = "🇫🇷 France").copy(groupId = 7)
+        val other = profile(3, validBlob(3), name = "🇳🇱 Netherlands").copy(groupId = 8)
+        val base = mutablePreferencesOf(selected to SingboxEngine.SELECTED_AUTO, group to 7L)
+        val filtered = mutablePreferencesOf(selected to SingboxEngine.SELECTED_AUTO, group to 7L, excluded to setOf("DE"))
+        val before = singboxRuntimeFingerprint(base, listOf(first, second, other), emptyList())
+        val after = singboxRuntimeFingerprint(filtered, listOf(first, second, other), emptyList())
+        assertEquals(listOf(1L, 2L), before.autoSelectProfiles.map { it.id })
+        assertEquals(listOf(2L), after.autoSelectProfiles.map { it.id })
+        assertNotEquals(before, after)
+    }
 
     @Test
     fun `selected auto fingerprints bounded stable runtime candidate payloads`() {
@@ -200,6 +218,31 @@ class SingboxRuntimeFingerprintTest {
 
         assertNull(fingerprint)
         assertEquals(listOf(10L), lookups)
+    }
+
+    @Test
+    fun `missing pinned selection publishes a fingerprint without replacement`() = runTest {
+        val selected = prefs(selected = 10, bean = byteArrayOf(8)).toMutablePreferences().apply {
+            this[ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY] = 10L
+        }
+        val fingerprint = singboxRuntimeFingerprint(
+            prefs = selected, profiles = emptyList(), chainSteps = emptyList(), resolveProfileById = { null },
+        )
+        assertEquals(10L, fingerprint?.selectedProfileId)
+        assertNull(fingerprint?.selectedProfile)
+    }
+
+    @Test
+    fun `missing pinned selection still publishes when a chain member also disappears`() = runTest {
+        val selected = prefs(selected = 10, bean = byteArrayOf(8)).toMutablePreferences().apply {
+            this[ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY] = 10L
+        }
+        val fingerprint = singboxRuntimeFingerprint(
+            prefs = selected, profiles = emptyList(), chainSteps = listOf(chainStep(20, 0)),
+            resolveProfileById = { null },
+        )
+        assertNotNull(fingerprint)
+        assertNull(fingerprint?.selectedProfile)
     }
 
     @Test

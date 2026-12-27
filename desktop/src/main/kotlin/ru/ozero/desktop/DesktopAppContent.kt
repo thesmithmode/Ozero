@@ -132,6 +132,9 @@ internal fun DesktopAppState.homeOtherSession(): DesktopHomeOtherSession {
             session("URnetwork", urNetworkSnapshot.state.toVpnControllerState())
         fptnSnapshot.state != DesktopVpnController.State.STOPPED || fptnSnapshot.operationPending ->
             session("FPTN", fptnSnapshot.state)
+        proxy.engineId == "byedpi-singbox" &&
+            (proxy.operationPending || proxy.state != DesktopVpnController.State.STOPPED) ->
+            session("byedpi-singbox", proxy.state)
         byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending ->
             session("ByeDPI", byeDpiState)
         proxy.operationPending || proxy.state != DesktopVpnController.State.STOPPED ->
@@ -233,7 +236,7 @@ private fun DesktopAppState.requestHomeSelectionSwitch(
     target: String?,
     startSwitch: () -> Unit,
 ) {
-    if (target == null) {
+    if (target == null && !shouldReplacePendingAutoSelection(previous, engineId, autoConnectPending)) {
         cancelHomeSwitch()
         return
     }

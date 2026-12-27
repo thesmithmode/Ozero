@@ -23,6 +23,17 @@ import ru.ozero.shared.routingui.RoutingConfig
 
 @Suppress("LargeClass")
 class DesktopBackupArchiveTest {
+    @Test
+    fun `archive preserves separate singbox selection and group policy`() {
+        val preferences = DesktopUserPreferences(lastEngineId = "WARP", selectedServerId = "warp-slot",
+            singboxSelectionId = "sb-profile", singboxAutoSelect = true, singboxAutoGroupId = "group-1",
+            singboxExcludedCountriesByGroup = mapOf("group-1" to setOf("DE")), singboxPinnedProfileId = "profile")
+        val password = "test-password".toCharArray()
+        val archive = DesktopBackupArchive.encrypt(DesktopBackupData(preferences, emptyList()), password)
+        val restored = DesktopBackupArchive.decrypt(archive, password).preferences
+        assertEquals(preferences, restored)
+    }
+
     @TempDir
     lateinit var directory: Path
 

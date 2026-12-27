@@ -155,7 +155,7 @@ class DesktopLogStore(
             """(?<!$EMAIL_LOCAL_CHAR)$EMAIL_LOCAL_CHAR++@[\p{L}\p{N}-]++(?:\.[\p{L}\p{N}-]++)+""",
         )
         private val PROXY_URI = Regex(
-            """(?i)\b(?:vless|vmess|trojan|ss|hysteria2?|hy2|tuic|naive\+https?|wireguard|wg|awg)://""" +
+            """(?i)\b(?:vless|vmess|trojan|ss|hysteria2?|hy2|tuic|anytls|naive\+https?|wireguard|wg|awg)://""" +
                 """[^\s"<>]++""",
         )
 

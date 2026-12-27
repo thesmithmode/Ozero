@@ -116,7 +116,7 @@ class DesktopAppSubscriptionRemovalTest {
                 settle()
 
                 assertEquals("singbox", preferencesStore.load().lastEngineId)
-                assertEquals(null, preferencesStore.load().selectedServerId)
+                assertEquals(null, preferencesStore.load().singboxSelectionId)
                 assertEquals(emptyList<DesktopSubscriptionGroup>(), DesktopSubscriptionStore().load())
 
                 onNodeWithTag("singbox_back_button").performClick()

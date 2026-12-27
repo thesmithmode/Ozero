@@ -165,7 +165,7 @@ class DesktopAppSubscriptionRefreshRecoveryTest {
                     assertNotEquals(cachedProfile.id, updatedGroup.profiles.single().id)
                     assertEquals(null, updatedGroup.lastRefreshErrorCode)
                     assertEquals("singbox", preferencesStore.load().lastEngineId)
-                    assertEquals(null, preferencesStore.load().selectedServerId)
+                    assertEquals(null, preferencesStore.load().singboxSelectionId)
                     assertEquals(1, requests.get())
                 }
             }

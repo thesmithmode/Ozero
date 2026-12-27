@@ -70,7 +70,7 @@ class CrashLogStore(
         )
 
         private val PROXY_URI = Regex(
-            "(?i)\\b(vless|vmess|trojan|ss|hysteria2?|tuic|naive\\+https?|wireguard|awg)://\\S+",
+            "(?i)\\b(vless|vmess|trojan|ss|hysteria2?|hy2|tuic|anytls|naive\\+https?|wireguard|awg)://\\S+",
         )
 
         private val LONG_TOKEN = Regex(

@@ -114,6 +114,7 @@ class ByeDpiEngineProxyLaneTest {
             try {
                 assertIs<StartResult.Success>(eng.start(EngineConfig.ByeDpi(socksPort = 1080)))
                 eng.stop()
+                assertTrue(!eng.isStoppedForRetry())
                 assertIs<StartResult.Failure>(eng.start(EngineConfig.ByeDpi(socksPort = 1081)))
             } finally {
                 firstNativeExit.countDown()

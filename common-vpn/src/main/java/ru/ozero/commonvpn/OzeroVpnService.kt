@@ -10,6 +10,7 @@ import android.os.PowerManager
 import android.os.Process
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -54,6 +55,7 @@ class OzeroVpnService : android.net.VpnService() {
     @Inject lateinit var runtimeFailureRouter: RuntimeFailureRouter
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val attemptHistory = AndroidEngineAttemptHistory.instance
     private val ownershipLock = Any()
     private val destroyed = AtomicBoolean(false)
     private val ownsRuntime = AtomicBoolean(false)
@@ -106,6 +108,9 @@ class OzeroVpnService : android.net.VpnService() {
             state = startSequenceState,
             killswitchSetter = { killswitchCached = it },
             stopVpnRequest = { stopVpn() },
+            attemptHistory = attemptHistory,
+            physicalNetwork = ::physicalNetwork,
+            configRevision = AndroidEngineAttemptHistory::revision,
         )
     }
     private val engineWatchdog: EngineWatchdogCoordinator by lazy {
@@ -124,7 +129,29 @@ class OzeroVpnService : android.net.VpnService() {
             starting = starting,
             killswitchProvider = { killswitchCached },
             stopVpnRequest = { stopVpn() },
+            retryConfirmedFailure = ::retryConfirmedFailure,
         )
+    }
+
+    private fun retryConfirmedFailure(engineId: ru.ozero.enginescore.EngineId): Boolean {
+        if (stopping.get() || !starting.compareAndSet(false, true)) return false
+        val retry = startSequence.claimConfirmedFailure(engineId)
+        if (retry == null) {
+            starting.set(false)
+            return false
+        }
+        val job = serviceScope.launch(start = CoroutineStart.LAZY) { retry() }
+        val previous = startJobRef.get()
+        if ((previous != null && !previous.isCompleted) || !startJobRef.compareAndSet(previous, job)) {
+            starting.set(false)
+            job.cancel()
+            return false
+        }
+        job.invokeOnCompletion {
+            if (startJobRef.compareAndSet(job, null)) starting.set(false)
+        }
+        if (stopping.get()) job.cancel() else job.start()
+        return true
     }
     private val shutdownCoord: ShutdownCoordinator by lazy {
         ShutdownCoordinator(
@@ -412,6 +439,18 @@ class OzeroVpnService : android.net.VpnService() {
             }
         }
     }
+
+    /** Only a single validated non-VPN network is an unambiguous cache key. */
+    private fun physicalNetwork(): Any? = runCatching {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+            ?: return@runCatching null
+        cm.allNetworks.filter { network ->
+            val caps = cm.getNetworkCapabilities(network) ?: return@filter false
+            !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) &&
+                caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }.singleOrNull()
+    }.getOrNull()
 
     private fun logActiveExternalVpn(): Boolean {
         return runCatching {

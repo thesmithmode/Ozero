@@ -152,7 +152,7 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
             } else {
                 refresh()
                 assertNull(profileSaveError)
-                assertEquals(original.copy(selectedServerId = null), userPreferences)
+                assertEquals(original.copy(singboxSelectionId = null), userPreferences)
             }
             assertEquals(userPreferences, preferencesStore.load())
             assertEquals(listOf(source.url), requests.toList())
@@ -183,7 +183,7 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
             } else {
                 edit()
                 assertNull(profileSaveError)
-                assertNull(userPreferences.selectedServerId)
+                assertNull(userPreferences.singboxSelectionId)
             }
             val updated = subscriptionStore.load().first()
             assertEquals("http", updated.lastRefreshErrorCode)
@@ -288,11 +288,11 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
                 if (action == "refresh" || action == "batch") profile = draft
             }
             awaitUi { refreshingSubscriptionId == null }
-            assertNull(userPreferences.selectedServerId)
+            assertNull(userPreferences.singboxSelectionId)
             assertSame(draft, profile)
             assertNull(singboxProfileStore.load())
             saveSingboxProfileSelection()
-            assertEquals(draft.desktopSelectionId(), preferencesStore.load().selectedServerId)
+            assertEquals(draft.desktopSelectionId(), preferencesStore.load().singboxSelectionId)
             assertEquals(draft.sourceJson, singboxProfileStore.load()?.sourceJson)
         }
     }
@@ -320,6 +320,21 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
             assertEquals(original, subscriptionStore.load())
             assertSame(active, profile)
             assertEquals(before, preferencesStore.load())
+        }
+    }
+
+    @Test
+    fun `missing pinned server remains selected and cannot be replaced after refresh`() {
+        with(desktop) {
+            val pinned = source.profiles.first()
+            SwingUtilities.invokeAndWait { pinSingboxProfile(pinned, true) }
+            assertEquals(pinned.id, preferencesStore.load().singboxPinnedProfileId)
+            refreshSubscription(source.id, null)
+            awaitUi { refreshingSubscriptionId == null }
+            assertEquals(pinned.id, preferencesStore.load().singboxPinnedProfileId)
+            assertEquals("sb-" + pinned.id, preferencesStore.load().singboxSelectionId)
+            assertNull(profile)
+            assertTrue(resolveConfiguredSingbox().isFailure)
         }
     }
 

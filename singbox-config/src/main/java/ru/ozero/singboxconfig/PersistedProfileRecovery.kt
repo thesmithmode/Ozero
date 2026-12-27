@@ -2,11 +2,14 @@ package ru.ozero.singboxconfig
 
 import org.json.JSONObject
 import ru.ozero.singboxfmt.AbstractBean
+import ru.ozero.singboxfmt.AnyTlsBean
 import ru.ozero.singboxfmt.BeanBlobSchema
 import ru.ozero.singboxfmt.DecodedCandidate
+import ru.ozero.singboxfmt.Hysteria2Bean
 import ru.ozero.singboxfmt.KryoSerializer
 import ru.ozero.singboxfmt.ShadowsocksBean
 import ru.ozero.singboxfmt.TrojanBean
+import ru.ozero.singboxfmt.TuicBean
 import ru.ozero.singboxfmt.VLESSBean
 import ru.ozero.singboxfmt.VMessBean
 
@@ -15,6 +18,9 @@ enum class PersistedProtocol(val id: Int, val label: String) {
     VMESS(1, "VMess"),
     TROJAN(2, "Trojan"),
     SHADOWSOCKS(3, "Shadowsocks"),
+    HYSTERIA2(4, "Hysteria 2"),
+    TUIC(5, "TUIC"),
+    ANYTLS(6, "AnyTLS"),
     ;
 
     fun matches(bean: AbstractBean): Boolean = when (this) {
@@ -22,6 +28,9 @@ enum class PersistedProtocol(val id: Int, val label: String) {
         VMESS -> bean is VMessBean
         TROJAN -> bean is TrojanBean
         SHADOWSOCKS -> bean is ShadowsocksBean
+        HYSTERIA2 -> bean is Hysteria2Bean
+        TUIC -> bean is TuicBean
+        ANYTLS -> bean is AnyTlsBean
     }
 
     companion object {

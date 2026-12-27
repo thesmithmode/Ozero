@@ -6,7 +6,7 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 internal fun policyTrafficHistoryEngineId(engineId: String?): String {
     val normalized = engineId?.lowercase(Locale.ROOT) ?: return "PROXY"
-    return if (normalized == "byedpi-singbox") "BYEDPI" else normalized.uppercase(Locale.ROOT)
+    return normalized.uppercase(Locale.ROOT)
 }
 
 internal data class PolicyTrafficHistoryDecision(

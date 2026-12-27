@@ -8,6 +8,8 @@ interface EnginePlugin {
     val capabilities: EngineCapabilities
     suspend fun start(config: EngineConfig, upstream: Upstream = Upstream.None): StartResult
     suspend fun stop()
+    /** False when stop returned but an owned runtime may still be alive. */
+    fun isStoppedForRetry(): Boolean = true
     suspend fun probe(): ProbeResult
     fun stats(): Flow<EngineStats>
     suspend fun tunSpec(): TunSpec? = null

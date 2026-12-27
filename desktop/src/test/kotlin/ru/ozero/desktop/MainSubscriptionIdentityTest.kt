@@ -27,7 +27,7 @@ internal class MainSubscriptionIdentityTest : MainOrchestrationFixture() {
         val prefs = DesktopPreferencesStore()
         app(SettingsDestination.Singbox) {
             click(profileAction(second, selected, "Выбрать"))
-            assertEquals("sb-${selected.id}", prefs.load().selectedServerId)
+            assertEquals("sb-${selected.id}", prefs.load().singboxSelectionId)
             profileAction(second, selected, "Выбран").assertIsNotEnabled()
             click(groupAction(second, "↑"))
             profileAction(second, selected, "Выбран").assertIsNotEnabled()
@@ -36,7 +36,7 @@ internal class MainSubscriptionIdentityTest : MainOrchestrationFixture() {
         }
         app(SettingsDestination.Singbox) {
             profileAction(second, selected, "Выбран").assertIsNotEnabled()
-            assertEquals("sb-${selected.id}", prefs.load().selectedServerId)
+            assertEquals("sb-${selected.id}", prefs.load().singboxSelectionId)
         }
     }
 
@@ -72,7 +72,7 @@ internal class MainSubscriptionIdentityTest : MainOrchestrationFixture() {
         }
         app(SettingsDestination.Singbox) {
             singboxText("Выбор сохранён").assertIsNotEnabled()
-            assertEquals(updated.desktopSelectionId(), preferences.load().selectedServerId)
+            assertEquals(updated.desktopSelectionId(), preferences.load().singboxSelectionId)
             assertEquals(changed, store.load()?.sourceJson)
         }
     }
@@ -100,11 +100,11 @@ internal class MainSubscriptionIdentityTest : MainOrchestrationFixture() {
             val groups = listOf(source.copy(profiles = listOf(replacement, source.profiles.last())))
             assertThrows(IllegalArgumentException::class.java) { store.save(groups) }
             assertArrayEquals(previous, path.readBytes())
-            assertEquals("sb-${selected.id}", prefs.load().selectedServerId)
+            assertEquals("sb-${selected.id}", prefs.load().singboxSelectionId)
         }
         app(SettingsDestination.Singbox) {
             assertEquals(listOf(source), store.load())
-            assertEquals("sb-${selected.id}", prefs.load().selectedServerId)
+            assertEquals("sb-${selected.id}", prefs.load().singboxSelectionId)
             profileAction(source, selected, "Выбран").assertIsNotEnabled()
             singboxText(selected.name).assertExists()
         }

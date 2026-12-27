@@ -488,6 +488,32 @@ class SingboxProfileSettingsScreenTest {
 @OptIn(ExperimentalTestApi::class)
 class SingboxSubscriptionSettingsScreenTest {
     @Test
+    fun `chain pair switch sends both choices and is disabled during an active session`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val initial = Model(snapshot = stopped)
+        val update = render(initial, events)
+        singboxNode(hasTestTag("singbox_bye_dpi_chain")).assertIsEnabled().performClick()
+        assertEquals(listOf("engine-chain:true"), events)
+        update(initial.copy(engineChain = true))
+        singboxNode(hasTestTag("singbox_bye_dpi_chain")).performClick()
+        assertEquals(listOf("engine-chain:true", "engine-chain:false"), events)
+        update(initial.copy(engineChain = true, anotherSession = true))
+        singboxNode(hasTestTag("singbox_bye_dpi_chain")).assertIsNotEnabled()
+    }
+
+    @Test
+    fun `unavailable pair stays visible only when saved and can be turned off`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val initial = Model(snapshot = stopped, engineChainAvailable = false)
+        val update = render(initial, events)
+        onNodeWithTag("singbox_bye_dpi_chain").assertDoesNotExist()
+        update(initial.copy(engineChain = true))
+        singboxText("Sing-box → ByeDPI").assertExists()
+        singboxNode(hasTestTag("singbox_bye_dpi_chain")).assertIsEnabled().performClick()
+        assertEquals(listOf("engine-chain:false"), events)
+    }
+
+    @Test
     fun `advanced ping remains disabled during probe and cleanup while main can cancel`() = runComposeUiTest {
         val events = mutableListOf<String>()
         val initial = Model(
@@ -549,6 +575,25 @@ class SingboxSubscriptionSettingsScreenTest {
         onNodeWithTag("singbox_advanced_settings_button").performClick()
         onNodeWithTag("singbox_advanced_back").performClick()
         assertEquals(listOf("open", "back"), events)
+    }
+
+    @Test
+    fun `group policy controls automatic selection exclusions and pin`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val source = group("source", "Source", 0, profiles = listOf(
+            DesktopSubscriptionProfile("node", "🇩🇪 Berlin", profileJson("node.example")),
+        ))
+        render(Model(snapshot = stopped, subscriptions = listOf(source)), events)
+        singboxNode(hasTestTag("singbox-group-menu-source")).performClick()
+        onNodeWithText("Авто").performClick()
+        assertTrue("groupAuto:source" in events)
+        singboxNode(hasTestTag("singbox-group-menu-source")).performClick()
+        onNodeWithText("Исключено").performClick()
+        onNodeWithTag("singbox-country-DE").performClick()
+        onNodeWithText("Сохранить").performClick()
+        assertTrue("country:source:DE:true" in events)
+        onNodeWithTag("singbox-pin-node").performClick()
+        assertTrue("pin:node:true" in events)
     }
 
     @Test
@@ -707,6 +752,18 @@ class SingboxSubscriptionSettingsScreenTest {
     }
 
     @Test
+    fun `manual import uses shared dialog and submits group and links once`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        render(Model(snapshot = stopped), events)
+        addAction("Добавить ссылки вручную").performClick()
+        onNodeWithText("Разобрать ссылки").assertDoesNotExist()
+        onNodeWithTag("singbox_manual_name").performTextReplacement("Local")
+        onNodeWithTag("singbox_manual_input").performTextReplacement("trojan://p@edge.example:443#First")
+        onNodeWithTag("singbox_manual_save").performClick()
+        assertEquals(listOf("manual:Local:trojan://p@edge.example:443#First"), events)
+    }
+
+    @Test
     fun `manual profile states and share-link import are rendered`() = runComposeUiTest {
         val events = mutableListOf<String>()
         val manual = SingboxDesktopProfile.parse(profileJson("manual.example", port = 10820))
@@ -719,17 +776,11 @@ class SingboxSubscriptionSettingsScreenTest {
         dismissMenu()
         addAction("Добавить ссылки вручную").performClick()
 
-        singboxNode(hasSetTextAction() and hasText("Ссылки серверов")).performTextReplacement("not a link")
-        click("Разобрать ссылки")
-        onAllNodesWithText("Выбрать").assertCountEquals(0)
-
-        singboxNode(hasSetTextAction() and hasText("Ссылки серверов")).performTextReplacement(
-            "trojan://p@trojan.example:443#Trojan",
-        )
-        click("Разобрать ссылки")
-        singboxText("Trojan").assertExists()
-        click("Выбрать")
-        assertEquals(1, events.count { it.startsWith("imported:") })
+        onNodeWithTag("singbox_manual_name").performTextReplacement("Local")
+        onNodeWithTag("singbox_manual_input").performTextReplacement("trojan://p@trojan.example:443#Trojan")
+        onNodeWithTag("singbox_manual_save").performClick()
+        assertEquals(1, events.count { it.startsWith("manual:") })
+        openLocalProfile()
 
         update(Model(profile = manual, profileId = "manual", importError = "Неверный JSON", snapshot = stopped))
         onNodeWithText("Внутренний вход TUN · SOCKS5").assertDoesNotExist()
@@ -771,16 +822,16 @@ class SingboxSubscriptionSettingsScreenTest {
         update(Model(snapshot = stopped.copy(state = DesktopVpnController.State.STOPPING, disconnecting = true)))
 
         onNodeWithTag("singbox_add_button").assertIsNotEnabled()
-        singboxNode(hasSetTextAction() and hasText("Ссылки серверов")).assertIsNotEnabled()
-        singboxText("Разобрать ссылки").assertIsNotEnabled()
+        onNodeWithTag("singbox_manual_input").assertIsNotEnabled()
+        onNodeWithTag("singbox_manual_save").assertIsNotEnabled()
         assertTrue(events.isEmpty(), events.toString())
 
         update(Model(snapshot = stopped.copy(disconnecting = true)))
         onNodeWithTag("singbox_add_button").assertIsNotEnabled()
-        singboxNode(hasSetTextAction() and hasText("Ссылки серверов")).assertIsNotEnabled()
+        onNodeWithTag("singbox_manual_input").assertIsNotEnabled()
 
         update(Model(snapshot = stopped))
-        singboxNode(hasSetTextAction() and hasText("Ссылки серверов")).assertIsEnabled()
+        onNodeWithTag("singbox_manual_input").assertIsEnabled()
         onNodeWithText("Отмена").performClick()
         openAddMenu()
         onNodeWithText("Загрузить из файла").assertIsEnabled()
@@ -806,7 +857,7 @@ class SingboxSubscriptionSettingsScreenTest {
         update(Model(snapshot = stopped.copy(operationPending = true), subscriptions = errorGroups))
 
         onNodeWithTag("singbox_add_button").assertIsNotEnabled()
-        singboxText("Разобрать ссылки").assertIsNotEnabled()
+        onNodeWithTag("singbox_manual_save").assertIsNotEnabled()
         onNodeWithText("Отмена").performClick()
         singboxText("Не удалось найти сервер подписки.").assertExists()
         singboxText("Сервер подписки вернул ошибку HTTP.").assertExists()
@@ -828,39 +879,20 @@ class SingboxSubscriptionSettingsScreenTest {
     }
 
     @Test
-    fun `mixed import removes stale choices on failure and recovers after correction`() = runComposeUiTest {
+    fun `manual import retains input after failure and recovers after correction`() = runComposeUiTest {
         val events = mutableListOf<String>()
-        val update = render(Model(snapshot = stopped), events)
+        val update = render(Model(snapshot = stopped, manualSaveFailure = true), events)
         addAction("Добавить ссылки вручную").performClick()
-        val link = "trojan://p@edge.example:443#Primary"
-        val unsupported = "vless://00000000-0000-4000-8000-000000000000@other.example:443?" +
-            "encryption=none&security=tls&sni=other.example&type=splithttp#Other"
-        fun parse(text: String) {
-            singboxNode(hasSetTextAction() and hasText("Ссылки серверов")).performTextReplacement(text)
-            click("Разобрать ссылки")
-        }
-
-        parse("$link\n$unsupported")
-        singboxText("Primary").assertExists()
-        singboxText("Пропущено серверов, не поддерживаемых desktop-версией sing-box: 1.").assertExists()
-        singboxText("Разобрать ссылки").assertIsNotEnabled()
-        update(Model(snapshot = stopped, anotherSession = true))
-        singboxText("Выбрать").assertIsNotEnabled()
+        onNodeWithTag("singbox_manual_input").performTextReplacement("not a link")
+        onNodeWithTag("singbox_manual_save").performClick()
+        update(Model(snapshot = stopped, manualSaveFailure = true, manualImportError = "Import failed"))
+        singboxText("Import failed").assertExists()
+        onNodeWithTag("singbox_manual_input").performTextReplacement("trojan://p@edge.example:443#Primary")
+        onNodeWithText("Import failed").assertDoesNotExist()
         update(Model(snapshot = stopped))
-        singboxNode(hasSetTextAction() and hasText("Ссылки серверов")).performTextReplacement(unsupported)
-        onNodeWithText("Primary").assertDoesNotExist()
-        onNodeWithText("Выбрать").assertDoesNotExist()
-        onNodeWithText("Пропущено серверов", substring = true).assertDoesNotExist()
-        click("Разобрать ссылки")
-        singboxText("Не найдены серверы, поддерживаемые desktop-версией sing-box.").assertExists()
-        onNodeWithText("Пропущено серверов", substring = true).assertDoesNotExist()
-        onNodeWithText("Primary").assertDoesNotExist()
-        onNodeWithText("Выбрать").assertDoesNotExist()
-        parse(link)
-        onNodeWithText("Не найдены серверы", substring = true).assertDoesNotExist()
-        click("Выбрать")
-        onNodeWithText("Primary").assertDoesNotExist()
-        assertTrue(events.single().startsWith("imported:"))
+        onNodeWithTag("singbox_manual_save").performClick()
+        assertEquals(listOf("manual::not a link", "manual::trojan://p@edge.example:443#Primary"), events)
+        onNodeWithTag("singbox_manual_input").assertDoesNotExist()
     }
 
     @Test
@@ -967,7 +999,7 @@ class SingboxSubscriptionSettingsScreenTest {
         update(selected)
         singboxText("Beta").assertIsSelected().assertIsNotEnabled()
         onNodeWithTag("singbox_chain_add").assertIsEnabled().performClick()
-        onAllNodesWithText("Beta").let { it[it.fetchSemanticsNodes().lastIndex].assertIsNotEnabled() }
+        onAllNodesWithText("Beta").assertCountEquals(1)
         onAllNodesWithText("Gamma").let { it[it.fetchSemanticsNodes().lastIndex].assertIsEnabled().performClick() }
         val chained = selected.copy(chain = listOf("Gamma", "Alpha"))
         update(chained)
@@ -992,6 +1024,29 @@ class SingboxSubscriptionSettingsScreenTest {
         update(chained)
         onNodeWithTag("desktop-singbox-chain-Alpha-remove").performClick()
         assertEquals(listOf("select:Beta", "chain:Gamma:true", "chain:Alpha:false"), events)
+    }
+
+    @Test
+    fun `chain exposes blocking missing nodes and hides selected nodes`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val profiles = listOf("Alpha", "Beta", "Gamma").map { name ->
+            DesktopSubscriptionProfile(name, name, profileJson("${name.lowercase()}.example"))
+        }
+        val initial = Model(
+            snapshot = stopped,
+            subscriptions = listOf(group("source", "Servers", 0, profiles = profiles)),
+            selectedSubscriptionProfileId = "Beta",
+            chain = listOf("missing", "Beta", "Gamma"),
+        )
+        val update = render(initial, events)
+        update(initial.copy(storeAvailable = false))
+        onNodeWithTag("desktop-singbox-chain-missing-remove").assertDoesNotExist()
+        update(initial)
+        onNodeWithText("Недоступный узел 1").assertExists()
+        onNodeWithTag("desktop-singbox-chain-missing-remove").assertIsEnabled().performClick()
+        onNodeWithTag("desktop-singbox-chain-Beta-remove").assertDoesNotExist()
+        onNodeWithTag("desktop-singbox-chain-Gamma-remove").assertIsEnabled().performClick()
+        assertEquals(listOf("missing:missing", "chain:Gamma:false"), events)
     }
 
     @Test
@@ -1109,10 +1164,14 @@ private data class Model(
     val storeAvailable: Boolean = true,
     val refreshing: String? = null,
     val subscriptionError: String? = null,
+    val manualImportError: String? = null,
     val anotherSession: Boolean = false,
     val tunStatusKey: String? = null,
     val selectedSubscriptionProfileId: String? = null,
     val chain: List<String> = emptyList(),
+    val engineChain: Boolean = false,
+    val engineChainAvailable: Boolean = true,
+    val manualSaveFailure: Boolean = false,
     val sortByName: Boolean = false,
     val advanced: Boolean = false,
     val probe: SingboxProbePresentation = SingboxProbePresentation(),
@@ -1192,11 +1251,17 @@ private fun ComposeUiTest.render(
                         subscriptionStoreAvailable = model.storeAvailable,
                         refreshingSubscriptionId = model.refreshing,
                         subscriptionError = model.subscriptionError,
+                        manualImportError = model.manualImportError,
                         anotherSessionActive = model.anotherSession,
                         tunStatusKey = model.tunStatusKey,
                         probe = model.probe,
                     ),
                     subscriptionActions = SingboxSubscriptionActions(
+                        onClearManualImportError = { model = model.copy(manualImportError = null) },
+                        onImportManualLinks = { name, links ->
+                            events.add("manual:$name:$links")
+                            !model.manualSaveFailure
+                        },
                         onAddSubscription = { name, url -> events.add("add:$name:$url") },
                         onEditSubscription = { id, name, url -> events.add("edit:$id:$name:$url") },
                         onRefreshSubscription = { events += "refresh:$it" },
@@ -1212,10 +1277,17 @@ private fun ComposeUiTest.render(
                     selection = SingboxSubscriptionSelection(
                         selectedSubscriptionProfileId = model.selectedSubscriptionProfileId,
                         chainProfileIds = model.chain,
+                        byeDpiChainEnabled = model.engineChain,
+                        byeDpiChainAvailable = model.engineChainAvailable,
+                        onByeDpiChainChange = { events += "engine-chain:$it" },
                         onChainProfileToggle = { id, value -> events += "chain:$id:$value" },
+                        onRemoveMissingChainProfile = { events += "missing:$it" },
                         sortSubscriptionProfilesByName = model.sortByName,
                         onSubscriptionProfileSortChanged = { events += "sort:$it" },
                         onSelectSubscriptionProfile = { events += "select:${it.id}" },
+                        onSelectAutoGroup = { events += "groupAuto:$it" },
+                        onSetCountryExcluded = { group, code, enabled -> events += "country:$group:$code:$enabled" },
+                        onPinProfile = { profile, enabled -> events += "pin:${profile.id}:$enabled" },
                         automaticSelected = model.automaticSelected,
                         automaticUnavailable = model.automaticUnavailable,
                     ),

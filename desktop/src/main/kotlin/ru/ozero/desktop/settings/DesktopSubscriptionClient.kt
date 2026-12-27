@@ -159,14 +159,19 @@ class DesktopSubscriptionClient(
     }
 
     private fun parseBeans(responseBody: String): List<AbstractBean> {
+        var rejectedModern = 0
         val beans = try {
-            Base64BundleParser.parse(responseBody).ifEmpty { RawShareLinksParser.parse(responseBody) }
+            Base64BundleParser.parse(responseBody) { rejectedModern++ }
+                .ifEmpty { RawShareLinksParser.parse(responseBody) { rejectedModern++ } }
         } catch (failure: Exception) {
             throw DesktopSubscriptionRefreshException(
                 ERROR_NO_PROFILES,
                 "Subscription response could not be parsed.",
                 failure,
             )
+        }
+        if (rejectedModern > 0) {
+            runCatching { DesktopLogStore().append(DesktopLogStore.Level.WARN, "sing-box", "Subscription rejected unsupported modern profiles: $rejectedModern") }
         }
         if (beans.isEmpty()) {
             throw DesktopSubscriptionRefreshException(ERROR_NO_PROFILES, "Subscription contains no servers.")

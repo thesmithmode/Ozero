@@ -18,16 +18,16 @@ internal class MainProfileIdentityPreflightTest : MainDesktopActionFixture() {
         with(desktop) {
             subscriptionGroups = listOf(north, south)
             profile = SingboxDesktopProfile.parse(second.profileJson)
-            userPreferences = userPreferences.copy(lastEngineId = "singbox", selectedServerId = "sb-${second.id}")
+            userPreferences = userPreferences.copy(singboxSelectionId = "sb-${second.id}")
             assertEquals("sb-${second.id}", savedProfileId)
             assertEquals(second.id, selectedSubscriptionProfileId)
             assertEquals("sb-${second.id}", profileId)
 
-            userPreferences = userPreferences.copy(selectedServerId = "sb-stale")
+            userPreferences = userPreferences.copy(singboxSelectionId = "sb-stale")
             assertEquals("sb-${first.id}", profileId)
-            userPreferences = userPreferences.copy(lastEngineId = "warp", selectedServerId = "sb-${second.id}")
-            assertNull(savedProfileId)
-            assertNull(selectedSubscriptionProfileId)
+            userPreferences = userPreferences.copy(lastEngineId = "warp", selectedServerId = "warp-profile-1")
+            assertEquals("sb-stale", savedProfileId)
+            assertEquals("stale", selectedSubscriptionProfileId)
             assertEquals("sb-${first.id}", profileId)
 
             subscriptionGroups = emptyList()

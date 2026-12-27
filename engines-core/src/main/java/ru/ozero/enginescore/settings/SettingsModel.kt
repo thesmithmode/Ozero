@@ -30,6 +30,7 @@ data class SettingsModel(
     val routingConfigJson: String? = null,
     val engineConfirmationRequired: Boolean = false,
     val warpTransport: EngineId = if (manualEngine == EngineId.MASQUE) EngineId.MASQUE else EngineId.WARP,
+    val singboxUseByeDpiUpstream: Boolean = false,
 ) {
     fun withSelectedWarpTransport(): SettingsModel =
         if (manualEngine == EngineId.WARP || manualEngine == EngineId.MASQUE) {

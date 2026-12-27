@@ -113,9 +113,7 @@ internal val DesktopAppState.cancelWarpConnect: () -> Boolean get() = {
 internal val DesktopAppState.savedProfileId get() = if (userPreferences.singboxAutoSelect) {
     SINGBOX_AUTOMATIC_SELECTION_ID
 } else {
-    userPreferences.selectedServerId?.takeIf {
-        userPreferences.lastEngineId == SINGBOX_ENGINE_ID && it.startsWith(SINGBOX_PROFILE_ID_PREFIX)
-    }
+    userPreferences.singboxSelectionId?.takeIf { it.startsWith(SINGBOX_PROFILE_ID_PREFIX) }
 }
 
 internal val DesktopAppState.selectedSubscriptionProfileId get() = savedProfileId?.removePrefix(
@@ -450,14 +448,14 @@ internal fun DesktopAppState.startSingboxProfileImport(
     val file = ui.chooseSingboxProfileFile() ?: return
     if (singboxProfileImportJob?.isActive == true || singboxProfileChangeBlocked()) return
     val originalProfile = profile
-    val originalSelection = userPreferences.selectedServerId
+    val originalSelection = userPreferences.singboxSelectionId
     val originalEngine = userPreferences.lastEngineId
     singboxImportError = null
     profileSaveError = null
     singboxProfileImportJob = coroutineScope.launch(Dispatchers.Main) {
         val result = readDesktopProfileFile(file, read)
         // The rest of the application stays interactive while the selected file is read.
-        if (profile !== originalProfile || userPreferences.selectedServerId != originalSelection) return@launch
+        if (profile !== originalProfile || userPreferences.singboxSelectionId != originalSelection) return@launch
         if (userPreferences.lastEngineId != originalEngine || singboxProfileChangeBlocked()) return@launch
         result.fold(
             onSuccess = { profile = it },

@@ -11,11 +11,15 @@ class ChainOrchestrator(
     private val engines: Set<EnginePlugin>,
 ) {
     private val started = mutableListOf<EnginePlugin>()
+    private val pendingCleanup = mutableListOf<EnginePlugin>()
     private val mutex = Mutex()
 
     suspend fun start(steps: List<ChainStep>): ChainResult = mutex.withLock {
         require(steps.isNotEmpty()) { "ChainOrchestrator.start: steps empty — single-engine = chain of 1" }
 
+        if (synchronized(started) { started.isNotEmpty() || pendingCleanup.isNotEmpty() }) {
+            return@withLock ChainResult.Failure(0, "previous chain still requires cleanup", 0)
+        }
         var upstream: Upstream = Upstream.None
         var lastSocksPort = 0
 
@@ -41,6 +45,8 @@ class ChainOrchestrator(
                 PersistentLoggers.warn(TAG, "step $idx ${step.engineId} has no local SOCKS capability")
                 return@withLock rollback(idx, "engine ${step.engineId} has no local SOCKS port for chain")
             }
+            // A failed or cancelled start may already have acquired resources.
+            synchronized(started) { pendingCleanup.add(plugin) }
             val r = try {
                 PersistentLoggers.debug(TAG, "step[$idx] ${step.engineId} start upstream=$upstream")
                 plugin.start(step.config, upstream)
@@ -58,7 +64,10 @@ class ChainOrchestrator(
                     return@withLock rollback(idx, r.reason)
                 }
                 is StartResult.Success -> {
-                    synchronized(started) { started.add(plugin) }
+                    synchronized(started) {
+                        pendingCleanup.remove(plugin)
+                        started.add(plugin)
+                    }
                     if (steps.size > 1 && r.socksPort <= 0) {
                         PersistentLoggers.warn(TAG, "step $idx ${step.engineId} has no local SOCKS port for chain")
                         return@withLock rollback(
@@ -75,7 +84,13 @@ class ChainOrchestrator(
         ChainResult.Success(finalSocksPort = lastSocksPort)
     }
 
-    suspend fun stop() = mutex.withLock {
+    suspend fun stop() {
+        mutex.withLock { stopInternal() }
+    }
+
+    /** A retry may proceed only when every owned chain element was stopped successfully. */
+    suspend fun stopForRetry(): Boolean = mutex.withLock {
+        if (pendingCleanup.isNotEmpty()) return@withLock false
         stopInternal()
     }
 
@@ -87,18 +102,25 @@ class ChainOrchestrator(
         return ChainResult.Failure(failedAtIndex = failedAt, reason = reason, rolledBack = rolledBack)
     }
 
-    private suspend fun stopInternal() {
+    private suspend fun stopInternal(): Boolean {
         val snapshot = synchronized(started) {
-            started.toList().asReversed().also { started.clear() }
+            pendingCleanup.addAll(started.asReversed())
+            started.clear()
+            pendingCleanup.toList()
         }
         snapshot.forEach { plugin ->
             try {
                 val timeoutMs = plugin.stopTimeoutMs()
-                val completed = withTimeoutOrNull(timeoutMs) { plugin.stop() }
-                if (completed == null) {
+                val completed = withTimeoutOrNull(timeoutMs) {
+                    plugin.stop()
+                    plugin.isStoppedForRetry()
+                } ?: false
+                if (completed) {
+                    synchronized(started) { pendingCleanup.remove(plugin) }
+                } else {
                     PersistentLoggers.warn(
                         TAG,
-                        "stop ${plugin.id} timed out after ${timeoutMs}ms — mutex освобождён",
+                        "stop ${plugin.id} not confirmed within ${timeoutMs}ms — retry blocked",
                     )
                 }
             } catch (ce: CancellationException) {
@@ -107,6 +129,7 @@ class ChainOrchestrator(
                 PersistentLoggers.warn(TAG, "stop ${plugin.id} threw: ${t.javaClass.simpleName}")
             }
         }
+        return synchronized(started) { pendingCleanup.isEmpty() }
     }
 
     private companion object {

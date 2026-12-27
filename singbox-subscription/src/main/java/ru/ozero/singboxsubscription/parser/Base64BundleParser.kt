@@ -1,13 +1,13 @@
 package ru.ozero.singboxsubscription.parser
 
-import ru.ozero.singboxfmt.AbstractBean
 import java.util.Base64
+import ru.ozero.singboxfmt.AbstractBean
 
 object Base64BundleParser {
-    fun parse(encoded: String): List<AbstractBean> {
+    fun parse(encoded: String, onRejectedModern: () -> Unit = {}): List<AbstractBean> {
         val cleaned = encoded.trim()
         val decoded = decodeVariants(cleaned) ?: return emptyList()
-        return RawShareLinksParser.parse(decoded)
+        return RawShareLinksParser.parse(decoded, onRejectedModern)
     }
 
     private fun decodeVariants(text: String): String? {

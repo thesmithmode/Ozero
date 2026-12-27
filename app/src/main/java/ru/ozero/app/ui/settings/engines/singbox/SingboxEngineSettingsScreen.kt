@@ -38,6 +38,7 @@ import ru.ozero.app.ui.settings.engines.SingboxMainLabels
 import ru.ozero.app.ui.settings.engines.SingboxMainProfile
 import ru.ozero.app.ui.settings.engines.SingboxMainScreen
 import ru.ozero.app.ui.settings.engines.SingboxMainState
+import ru.ozero.app.ui.settings.engines.singboxChainPresentation
 import ru.ozero.app.ui.settings.engines.singboxCurrentServer
 import ru.ozero.app.ui.settings.engines.singboxLatencyText
 import ru.ozero.app.ui.settings.engines.toSingboxProfileDisplay
@@ -52,8 +53,10 @@ fun SingboxEngineSettingsScreen(
     onBack: () -> Unit,
     onOpenAdvanced: () -> Unit = {},
     viewModel: SingboxEngineSettingsViewModel = hiltViewModel(),
+    chainViewModel: ByeDpiChainViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val byeDpiChain by chainViewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var importJob by remember { mutableStateOf<Job?>(null) }
@@ -97,7 +100,11 @@ fun SingboxEngineSettingsScreen(
         )
     }
 
-    val mainState = singboxMainState(state)
+    val mainState = singboxMainState(state).copy(
+        byeDpiChainEnabled = byeDpiChain.enabled,
+        byeDpiChainAvailable = byeDpiChain.available,
+        byeDpiChainEditable = byeDpiChain.idle,
+    )
     val labels = singboxMainLabels()
     SingboxMainScreen(
         state = mainState,
@@ -109,6 +116,15 @@ fun SingboxEngineSettingsScreen(
             selectProfile = { id ->
                 state.groupProfiles.values.asSequence().flatten()
                     .firstOrNull { it.id.toString() == id }?.let(viewModel::onProfileSelect)
+            },
+            selectAutoGroup = { viewModel.onSelectAutoGroup(it.toLong()) },
+            setCountryExcluded = { group, country, excluded ->
+                viewModel.onSetCountryExcluded(group.toLong(), country, excluded)
+            },
+            pinProfile = { id, pinned ->
+                val profileId = id.toLong()
+                if (pinned) state.allProfiles.firstOrNull { it.id == profileId }?.let(viewModel::onPinProfile)
+                else viewModel.onUnpinProfile(profileId)
             },
             toggleGroup = { viewModel.onGroupExpand(it.toLong()) },
             refreshGroup = { viewModel.onRefresh(it.toLong()) },
@@ -123,6 +139,7 @@ fun SingboxEngineSettingsScreen(
             },
             chainRemove = { viewModel.onChainProfileRemove(it.toLong()) },
             chainMove = { id, delta -> viewModel.onChainProfileMove(id.toLong(), delta) },
+            byeDpiChainChange = chainViewModel::setEnabled,
             showAddMenu = viewModel::onShowAddMenu,
             showAddGroup = viewModel::onAddGroupDialog,
             addGroupName = { viewModel.onAddGroupFieldChanged(name = it) },
@@ -142,8 +159,9 @@ fun SingboxEngineSettingsScreen(
 @Composable
 private fun singboxMainState(state: SingboxSettingsUiState): SingboxMainState {
     val profiles = state.allProfiles.associateBy { it.id }
-    val chain = state.chainProfileIds.mapNotNull(profiles::get).filterNot { it.id == state.selectedProfileId }
-    val addable = state.allProfiles.filter { it.id != state.selectedProfileId && it.id !in state.chainProfileIds }
+    val chainPresentation = singboxChainPresentation(
+        state.allProfiles, { it.id }, state.selectedProfileId, state.chainProfileIds,
+    )
     return SingboxMainState(
         groups = state.groups.map { group ->
             val error = state.groupRefreshErrors[group.id] ?: group.lastRefreshErrorCode
@@ -152,6 +170,12 @@ private fun singboxMainState(state: SingboxSettingsUiState): SingboxMainState {
                 expanded = state.expandedGroupId == group.id, failed = group.lastRefreshErrorCode != null,
                 refreshing = group.id in state.isRefreshing, pinging = group.id in state.isPinging,
                 hasRefreshSource = group.hasRefreshSource,
+                countryCodes = ru.ozero.singboxfmt.singboxCountryChoices(
+                    (state.groupProfiles[group.id] ?: emptyList()).map { it.name },
+                    state.excludedCountriesByGroup[group.id].orEmpty(),
+                ),
+                excludedCountries = state.excludedCountriesByGroup[group.id].orEmpty(),
+                autoSelected = state.isAutoSelectMode && state.autoGroupId == group.id,
                 error = error?.let { stringResource(R.string.singbox_refresh_error, singboxRefreshErrorText(it)) },
                 profiles = (state.groupProfiles[group.id] ?: emptyList()).map { profile ->
                     val display = profile.name.toSingboxProfileDisplay()
@@ -164,6 +188,7 @@ private fun singboxMainState(state: SingboxSettingsUiState): SingboxMainState {
                     SingboxMainProfile(
                         profile.id.toString(), display.title, display.subtitle,
                         selected = profile.id == state.selectedProfileId,
+                        pinned = profile.id == state.pinnedProfileId,
                         testing = profile.id in state.testingProfileIds,
                         pending = profile.id in state.pendingProfileIds,
                         status = status, latencyMs = profile.latencyMs.takeIf { it >= 0 }?.toLong(),
@@ -172,7 +197,7 @@ private fun singboxMainState(state: SingboxSettingsUiState): SingboxMainState {
                 },
             )
         },
-        autoSelected = state.isAutoSelectMode,
+        autoSelected = state.isAutoSelectMode && state.autoGroupId == null,
         currentServer = if (state.isAutoSelectMode) {
             null
         } else {
@@ -180,12 +205,15 @@ private fun singboxMainState(state: SingboxSettingsUiState): SingboxMainState {
                 singboxCurrentServer(it.name, stringResource(R.string.singbox_current_server, "%s"))
             }
         },
-        chain = chain.mapIndexed { index, profile ->
+        chain = chainPresentation.chain.mapIndexed { index, item ->
             SingboxMainChainEntry(
-                profile.id.toString(), profile.name, stringResource(R.string.singbox_chain_step, index + 1),
+                item.id.toString(), requireNotNull(item.profile).name,
+                stringResource(R.string.singbox_chain_step, index + 1),
+                enabled = chainPresentation.canReorder,
+                removeEnabled = true,
             )
         },
-        chainAddable = addable.map { SingboxMainChainEntry(it.id.toString(), it.name) },
+        chainAddable = chainPresentation.addable.map { SingboxMainChainEntry(it.id.toString(), it.name) },
         showChain = state.allProfiles.isNotEmpty(), pinging = state.isPinging.isNotEmpty(),
         refreshing = state.isRefreshing.isNotEmpty(),
         canRefreshAll = state.groups.any(SubscriptionGroup::hasRefreshSource),
@@ -253,6 +281,10 @@ private fun singboxMainLabels(): SingboxMainLabels {
         groupUrl = stringResource(R.string.singbox_group_url_hint),
         groupNamePlaceholder = stringResource(R.string.singbox_group_name_auto_hint),
         manualName = stringResource(R.string.singbox_manual_links_name_hint),
+        groupAuto = stringResource(R.string.engine_chip_auto),
+        excluded = stringResource(R.string.split_tunnel_short_blocklist),
+        pin = stringResource(R.string.saved_strategy_pin),
+        unpin = stringResource(R.string.saved_strategy_unpin),
     )
 }
 

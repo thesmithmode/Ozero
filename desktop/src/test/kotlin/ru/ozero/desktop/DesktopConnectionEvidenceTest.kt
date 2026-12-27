@@ -66,12 +66,12 @@ internal class DesktopConnectionEvidenceTest {
 
     @Test
     fun `chain remains distinguishable from independent engine runs`() {
-        for (engine in listOf("BYEDPI", "SINGBOX")) {
+        for ((engine, status) in listOf("BYEDPI" to "engine_mismatch", "SINGBOX" to "confirmed")) {
             val events = mutableListOf<String>()
             val evidence = DesktopConnectionEvidence(engine, 1, "run1") { events.add(it) }
             evidence.policyEngine("byedpi-singbox")
             evidence.internetResult(true, "byedpi-singbox", true, verified)
-            val expected = "policyEngine=byedpi-singbox path=chain subject=https status=confirmed"
+            val expected = "policyEngine=byedpi-singbox path=chain subject=https status=$status"
             assertTrue(events.single().contains(expected))
         }
     }

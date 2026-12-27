@@ -24,6 +24,15 @@ class DesktopHomeEngineSelectionTest {
     }
 
     @Test
+    fun `selecting a manual engine during auto invalidates even a matching or unavailable target`() {
+        assertEquals(true, shouldReplacePendingAutoSelection(null, "WARP", true))
+        assertEquals(true, shouldReplacePendingAutoSelection(null, "OPERA", true))
+        assertEquals(false, shouldReplacePendingAutoSelection(null, "WARP", false))
+        assertEquals(false, shouldReplacePendingAutoSelection("WARP", "OPERA", true))
+        assertEquals(false, shouldReplacePendingAutoSelection(null, null, true))
+    }
+
+    @Test
     fun `dock follows the same engine as the home selection`() {
         fun destination(manual: String?, runtime: String?, state: State): SettingsDestination? {
             val selected = desktopHomeSelectedEngine(manual, runtime, state)

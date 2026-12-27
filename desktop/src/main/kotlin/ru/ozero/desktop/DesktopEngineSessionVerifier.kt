@@ -4,11 +4,9 @@ internal object DesktopEngineSessionVerifier {
     fun policyEngineIdForAttempt(
         attemptedEngineId: String,
         singboxUsesByeDpiChain: Boolean = false,
-        byeDpiUsesSingboxChain: Boolean = false,
         standaloneByeDpiPolicySupported: Boolean = false,
     ): String? = when (attemptedEngineId.uppercase()) {
         "BYEDPI" -> when {
-            byeDpiUsesSingboxChain -> "byedpi-singbox"
             standaloneByeDpiPolicySupported -> "byedpi"
             else -> null
         }
@@ -22,6 +20,7 @@ internal object DesktopEngineSessionVerifier {
         else -> null
     }
 
+    // This identifies a component for cleanup and duplicate accounting, not the selected owner.
     fun isPolicyByeDpiEngine(engineId: String?): Boolean =
         engineId == "byedpi" || engineId == "byedpi-singbox"
 
@@ -30,6 +29,8 @@ internal object DesktopEngineSessionVerifier {
         activePolicyEngineId: String?,
         expectedPolicyEngineId: String?,
     ): Boolean = when {
+        expectedPolicyEngineId.equals("byedpi-singbox", ignoreCase = true) &&
+            !attemptedEngineId.equals("SINGBOX", ignoreCase = true) -> false
         expectedPolicyEngineId != null -> activePolicyEngineId.equals(expectedPolicyEngineId, ignoreCase = true)
         attemptedEngineId.equals("WARP", ignoreCase = true) -> activePolicyEngineId == null
         attemptedEngineId.equals("BYEDPI", ignoreCase = true) -> activePolicyEngineId == null

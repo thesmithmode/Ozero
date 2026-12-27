@@ -226,7 +226,7 @@ internal fun DesktopProxyConnection.Snapshot.isStoppingPolicyFor(label: String):
 
 private fun homePolicyEngineMatches(policyEngineId: String, homeEngineId: String): Boolean {
     val chained = policyEngineId.equals("byedpi-singbox", ignoreCase = true)
-    return policyEngineId.equals(homeEngineId, ignoreCase = true) || (chained && homeEngineId.equals("BYEDPI", true))
+    return policyEngineId.equals(homeEngineId, ignoreCase = true) || (chained && homeEngineId.equals("SINGBOX", true))
 }
 
 internal fun DesktopAppState.homeShowsCancel(access: DesktopHomeAccess): Boolean {

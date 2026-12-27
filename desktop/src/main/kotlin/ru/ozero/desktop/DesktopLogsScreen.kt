@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -22,6 +23,8 @@ import ru.ozero.app.ui.logs.formatLogTime
 import ru.ozero.desktop.settings.DesktopLogExport
 import ru.ozero.desktop.settings.DesktopLogFilter
 import ru.ozero.desktop.settings.desktopString
+import ru.ozero.enginescore.RouteLogEvent
+import ru.ozero.enginescore.RouteLogs
 
 @Composable
 internal fun DesktopLogsScreen(
@@ -38,10 +41,12 @@ internal fun DesktopLogsScreen(
 ) {
     var selectedComponent by remember { mutableStateOf(DesktopLogFilter.ALL) }
     var selectedLevel by remember { mutableStateOf(DesktopLogFilter.ALL) }
-    val components = remember(entries) { DesktopLogFilter.components(entries) }
+    val routeEvents by RouteLogs.buffer.events.collectAsState()
+    val displayEntries = remember(entries, routeEvents) { entries + routeLogLines(routeEvents) }
+    val components = remember(displayEntries) { DesktopLogFilter.components(displayEntries) }
     if (selectedComponent !in components) selectedComponent = DesktopLogFilter.ALL
-    val filtered = remember(entries, selectedComponent, selectedLevel) {
-        DesktopLogFilter.filter(entries, selectedComponent, selectedLevel)
+    val filtered = remember(displayEntries, selectedComponent, selectedLevel) {
+        DesktopLogFilter.filter(displayEntries, selectedComponent, selectedLevel)
     }
     val refresh by rememberUpdatedState(onRefresh)
     LaunchedEffect(logLocation) {
@@ -55,7 +60,7 @@ internal fun DesktopLogsScreen(
             title = desktopString("logs_title"), back = desktopString("logs_back_cd"),
             copy = desktopString("logs_copy"), share = desktopString("logs_share_cd"),
             clear = desktopString("logs_clear_cd"), export = desktopString("logs_export"),
-            count = desktopString("logs_footer_fmt", filtered.size, entries.size),
+            count = desktopString("logs_footer_fmt", filtered.size, displayEntries.size),
         ),
         onBack = onBack,
         state = SharedLogsState(
@@ -93,4 +98,8 @@ private fun exportLogs(entries: List<String>, level: String, trailingNewline: Bo
     }
     val result = lines.joinToString("\n")
     return DesktopLogExport.sanitize(if (trailingNewline && result.isNotEmpty()) "$result\n" else result)
+}
+
+internal fun routeLogLines(events: List<RouteLogEvent>): List<String> = events.map {
+    "${Instant.ofEpochMilli(it.timestampMs)} INFO [route] #${it.sequence} ${it.network} ${it.path}${it.outbound?.let { outbound -> " $outbound" }.orEmpty()}"
 }

@@ -13,4 +13,5 @@ interface ISingboxEngineProcess {
     boolean runtimeRunning();
     int processId();
     SingboxStats getStats();
+    String[] getRouteEvents();
 }

@@ -192,7 +192,7 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
             proxyConnectionSnapshot = proxyConnectionSnapshot.copy(state = State.VERIFIED, engineId = null)
             assertNull(activeEngineId)
             proxyConnectionSnapshot = proxyConnectionSnapshot.copy(engineId = "byedpi-singbox")
-            assertEquals("BYEDPI", activeEngineId)
+            assertEquals("SINGBOX", activeEngineId)
         }
     }
 }

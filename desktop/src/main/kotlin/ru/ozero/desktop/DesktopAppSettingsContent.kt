@@ -252,11 +252,11 @@ private fun DesktopAppState.AppSettingsSingbox(
     var savedPreview by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
     val hasSubscriptionSelection = hasSelectedSingboxSubscription
     LaunchedEffect(
-        profile, userPreferences.lastEngineId, userPreferences.selectedServerId, hasSubscriptionSelection,
+        profile, userPreferences.singboxSelectionId, hasSubscriptionSelection,
     ) {
         savedPreview = if (
             profile == null &&
-            userPreferences.lastEngineId != SINGBOX_ENGINE_ID &&
+            userPreferences.singboxSelectionId == null &&
             !hasSubscriptionSelection
         ) {
             runCatching { singboxProfileStore.load()?.takeIf { canPreviewSavedSingbox(it) } }
@@ -294,6 +294,7 @@ private fun DesktopAppState.AppSettingsSingbox(
             subscriptionStoreAvailable = subscriptionStoreAvailable,
             refreshingSubscriptionId = refreshingSubscriptionId,
             subscriptionError = subscriptionError,
+            manualImportError = manualImportError,
             anotherSessionActive = cachedSingboxSelectionBlocked(includeLive = false),
             tunStatusKey = singboxTunStatusKey(
                 proxyConnectionSnapshot.engineId,
@@ -316,6 +317,8 @@ private fun DesktopAppState.AppSettingsSingbox(
             ),
         ),
         subscriptionActions = SingboxSubscriptionActions(
+            onImportManualLinks = importManualSingboxLinks,
+            onClearManualImportError = { manualImportError = null },
             onAddSubscription = addSubscription,
             onEditSubscription = editSubscription,
             onRefreshSubscription = { id -> refreshSubscription(id, null) },
@@ -330,6 +333,18 @@ private fun DesktopAppState.AppSettingsSingbox(
             onProbeTimeout = ::saveSingboxProbeTimeout,
         ),
         selection = SingboxSubscriptionSelection(
+            byeDpiChainEnabled = userPreferences.desktopProxyChainEnabled,
+            byeDpiChainAvailable = byeDpiCapabilities.availableForFullTunnel,
+            onByeDpiChainChange = { enabled ->
+                if (!cachedSingboxSelectionBlocked(includeLive = true) &&
+                    !desktopProbeBlocksConnection && (!enabled || byeDpiCapabilities.availableForFullTunnel)
+                ) {
+                    savePreferenceChange(
+                        userPreferences.copy(desktopProxyChainEnabled = enabled),
+                        desktopString("desktop_onboarding_save_failed"),
+                    )
+                }
+            },
             selectedSubscriptionProfileId = selectedSubscriptionProfileId,
             chainProfileIds = userPreferences.singboxChainProfileIds,
             onChainProfileToggle = { id, enabled -> changeSingboxChainMember(id, enabled) },
@@ -338,6 +353,12 @@ private fun DesktopAppState.AppSettingsSingbox(
             sortSubscriptionProfilesByName = userPreferences.singboxSortByName,
             onSubscriptionProfileSortChanged = setSubscriptionProfileSortByName,
             onSelectSubscriptionProfile = { selectSubscriptionProfile(it) },
+            autoGroupId = userPreferences.singboxAutoGroupId,
+            excludedCountriesByGroup = userPreferences.singboxExcludedCountriesByGroup,
+            pinnedProfileId = userPreferences.singboxPinnedProfileId,
+            onSelectAutoGroup = { selectAutomaticSingbox(it) },
+            onSetCountryExcluded = ::setSingboxCountryExcluded,
+            onPinProfile = ::pinSingboxProfile,
             automaticSelected = singboxAutomaticSelected,
             automaticUnavailable = autoPlan?.isFailure == true,
             onSelectAutomatic = { selectAutomaticSingbox() },

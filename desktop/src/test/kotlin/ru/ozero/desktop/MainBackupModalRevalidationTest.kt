@@ -205,7 +205,7 @@ internal class MainBackupModalRevalidationTest : MainDesktopActionFixture() {
             } finally {
                 subscriptionCatalogCommitting = false
             }
-            val stable = originalSelection.copy(selectedServerId = "sb-${replacement.profiles.first().id}")
+            val stable = originalSelection.copy(singboxSelectionId = "sb-${replacement.profiles.first().id}")
             preferencesStore.save(stable)
             userPreferences = stable
             val retryPassword = "synthetic-backup-password".toCharArray()
@@ -216,7 +216,7 @@ internal class MainBackupModalRevalidationTest : MainDesktopActionFixture() {
             SwingUtilities.invokeAndWait { exportDesktopBackup(setOf(BackupCategory.CORE)) }
             awaitUi { !desktopBackupBusy }
             val restored = DesktopBackupArchive.read(target, "synthetic-backup-password".toCharArray())
-            assertEquals(stable.selectedServerId, restored.preferences.selectedServerId)
+            assertEquals(stable.singboxSelectionId, restored.preferences.singboxSelectionId)
             assertEquals(listOf(replacement), restored.subscriptionGroups)
             assertArrayEquals(CharArray(retryPassword.size), retryPassword)
         }

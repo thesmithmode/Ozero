@@ -83,6 +83,33 @@ internal class DesktopAppHomeProjectionTest : MainDesktopActionFixture() {
     }
 
     @Test
+    fun `changing engine configuration invalidates pending automatic attempts`() {
+        with(desktop) {
+            var selection = autoHistory.selection(listOf("link"), listOf("BYEDPI"))
+            byeDpiSettings = byeDpiSettings.copy(args = byeDpiSettings.args + " ")
+            assertFalse(selection.isCurrent())
+            selection = autoHistory.selection(listOf("link"), listOf("FPTN"))
+            fptnRawToken = "changed"
+            assertFalse(selection.isCurrent())
+            selection = autoHistory.selection(listOf("link"), listOf("GFVPN"))
+            gfVpnSettings = gfVpnSettings.copy(manualLinks = "changed")
+            assertFalse(selection.isCurrent())
+            selection = autoHistory.selection(listOf("link"), listOf("MASQUE"))
+            masqueSettings = masqueSettings.copy(transport = ru.ozero.desktop.engines.masque.MasqueTransport.entries.first { it != masqueSettings.transport })
+            assertFalse(selection.isCurrent())
+        }
+    }
+
+    @Test
+    fun `home identifies the chain when both its components are active`() {
+        with(desktop) {
+            byeDpiState = State.VERIFIED
+            proxyConnectionSnapshot = proxyConnectionSnapshot.copy(state = State.VERIFIED, engineId = "byedpi-singbox")
+            assertEquals("byedpi-singbox", homeOtherSession().label)
+        }
+    }
+
+    @Test
     fun `home projects the highest priority session and preserves pending state`() {
         with(desktop) {
             assertFalse(homeOtherSession().active)

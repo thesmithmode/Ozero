@@ -395,7 +395,7 @@ private fun LazyListScope.gfVpnAdvancedItems(content: GfVpnAdvancedContent) {
             }
             SettingsToggle(
                 desktopString("desktop_gfvpn_auto_toggle"), autoEnabled,
-                editingEnabled && (runtimeSupported || autoEnabled), callbacks.onAutoEnabled,
+                editingEnabled && (runtimeSupported || autoEnabled), onChange = callbacks.onAutoEnabled,
             )
         }
     }

@@ -105,34 +105,7 @@ data class GfVpnNode(
 
 /** Resolves ISO country codes from typical node names ("🇩🇪 Frankfurt", "[NL] Amsterdam", "DE-1"). */
 object GfVpnCountries {
-    private const val REGIONAL_INDICATOR_A = 0x1F1E6
-    private const val REGIONAL_INDICATOR_Z = 0x1F1FF
-    private val TOKEN = Regex("(?<![A-Za-z])([A-Z]{2})(?![A-Za-z])")
-    private val KNOWN: Set<String> = Locale.getISOCountries().toSet() + setOf("UK")
+    fun fromName(name: String): String? = ru.ozero.singboxfmt.singboxCountryFromName(name, allowAmbiguousTokens = true)
 
-    fun fromName(name: String): String? {
-        val codePoints = name.codePoints().toArray()
-        for (index in 0 until codePoints.size - 1) {
-            val first = codePoints[index]
-            val second = codePoints[index + 1]
-            if (first in REGIONAL_INDICATOR_A..REGIONAL_INDICATOR_Z &&
-                second in REGIONAL_INDICATOR_A..REGIONAL_INDICATOR_Z
-            ) {
-                return normalize(
-                    String(charArrayOf('A' + (first - REGIONAL_INDICATOR_A), 'A' + (second - REGIONAL_INDICATOR_A))),
-                )
-            }
-        }
-        return TOKEN
-            .findAll(name)
-            .map { it.groupValues[1] }
-            .firstOrNull { it in KNOWN }
-            ?.let(::normalize)
-    }
-
-    fun normalize(code: String): String? {
-        val upper = code.trim().uppercase(Locale.ROOT)
-        val mapped = if (upper == "UK") "GB" else upper
-        return mapped.takeIf { it.length == 2 && it in KNOWN }
-    }
+    fun normalize(code: String): String? = ru.ozero.singboxfmt.normalizeSingboxCountry(code)
 }

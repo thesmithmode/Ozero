@@ -38,6 +38,13 @@ internal class WindowsDirectSocksServer(
     private val ownsPair: (Int, Long, Int, Long) -> Boolean = WindowsPolicySocksSocketOwnership::isOwnedPair,
     private val ownsUdp: (Int, Long) -> Boolean = WindowsPolicySocksSocketOwnership::ownsUdpPort,
     private val closeTimeoutMillis: Long = CLOSE_TIMEOUT_MS,
+    private val onConfirmedTcp: () -> Unit = {
+        ru.ozero.enginescore.RouteLogs.buffer.record(
+            ru.ozero.enginescore.RouteNetwork.TCP,
+            ru.ozero.enginescore.RoutePath.DIRECT,
+            ru.ozero.enginescore.RouteOutbound.DIRECT,
+        )
+    },
 ) : Closeable {
     init {
         require(closeTimeoutMillis in 1..CLOSE_TIMEOUT_MS)
@@ -249,6 +256,7 @@ internal class WindowsDirectSocksServer(
         }
         try {
             reply(output, LOOPBACK, socket.localPort)
+            runCatching { onConfirmedTcp() }
             socket.soTimeout = 0
             val reverse = spawnThread("ozero-direct-socks-tcp-return") {
                 try {

@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import ru.ozero.app.ui.settings.engines.singbox.SingboxProbeService
+import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
 import ru.ozero.enginesingbox.SingboxEngine
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
@@ -97,6 +98,23 @@ class SubscriptionSelectionReconcilerTest {
             assertContentEquals(byteArrayOf(1, 2), prefs[SingboxProbeService.BEAN_KEY])
         }
         coVerify(exactly = 1) { profiles.getById(any()) }
+    }
+
+    @Test
+    fun `missing explicitly pinned selection is retained without a cached bean`() = runBlocking {
+        val data = ImmediateStore()
+        val profiles = mockk<ProxyProfileDao>()
+        coEvery { profiles.getById(42L) } returns null
+        data.edit {
+            it[SingboxProbeService.SELECTED_PROFILE_KEY] = 42L
+            it[SINGBOX_PINNED_PROFILE_KEY] = 42L
+            it[SingboxProbeService.BEAN_KEY] = byteArrayOf(1, 2)
+        }
+        reconcileSubscriptionSelection(data, profiles)
+        val prefs = data.data.first()
+        assertEquals(42L, prefs[SingboxProbeService.SELECTED_PROFILE_KEY])
+        assertEquals(42L, prefs[SINGBOX_PINNED_PROFILE_KEY])
+        assertNull(prefs[SingboxProbeService.BEAN_KEY])
     }
 
     private class ImmediateStore : DataStore<Preferences> {

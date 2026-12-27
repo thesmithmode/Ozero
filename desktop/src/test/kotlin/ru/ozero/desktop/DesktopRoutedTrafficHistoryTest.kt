@@ -18,7 +18,7 @@ class DesktopRoutedTrafficHistoryTest {
     fun `uses routed policy engine names for one measurable history row`() {
         assertEquals("FPTN", policyTrafficHistoryEngineId("fptn"))
         assertEquals("URNETWORK", policyTrafficHistoryEngineId("urnetwork"))
-        assertEquals("BYEDPI", policyTrafficHistoryEngineId("byedpi-singbox"))
+        assertEquals("BYEDPI-SINGBOX", policyTrafficHistoryEngineId("byedpi-singbox"))
     }
 
     @Test
@@ -130,7 +130,7 @@ class DesktopRoutedTrafficHistoryTest {
         )
 
         val session = store.load().single()
-        assertEquals("BYEDPI", session.engineId)
+        assertEquals("BYEDPI-SINGBOX", session.engineId)
         assertEquals(120L, session.rxBytes)
         assertEquals(45L, session.txBytes)
     }

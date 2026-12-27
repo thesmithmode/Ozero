@@ -47,6 +47,20 @@ class SingboxPolicyTunConfigBundledCheckTest {
         assertBundledCheckAccepts(json)
     }
 
+    @Tag("native")
+    @Test
+    fun `bundled sing-box checks generated modern subscription profiles`() {
+        val links = listOf(
+            "hy2://secret@hy.example:443?sni=cert.example&obfs=salamander&obfs-password=mask",
+            "tuic://12345678-1234-1234-1234-123456789abc:secret@tuic.example:443?congestion_control=bbr",
+            "anytls://secret@any.example:443?sni=cert.example",
+        )
+        for (link in links) {
+            val bean = ru.ozero.singboxsubscription.parser.RawShareLinksParser.parse(link).single()
+            assertBundledCheckAccepts(ru.ozero.singboxconfig.ConfigBuilder.buildSingboxConfig(bean))
+        }
+    }
+
     private fun assertBundledCheckAccepts(json: String) {
         assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
         val missingRuntime = listOf(

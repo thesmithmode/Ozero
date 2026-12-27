@@ -150,6 +150,17 @@ internal class DesktopAppState(
     val routingBackupBoundary = run { DesktopRoutingBackupBoundary(routingPolicyStore) }
     var onboarding by run { mutableStateOf(initialOnboarding) }
     val preferencesStore = run { DesktopPreferencesStore() }
+    val autoHistory = DesktopAutoHistory()
+    private fun <T> invalidatingConfigState(initial: T): kotlin.properties.ReadWriteProperty<Any?, T> {
+        val state = mutableStateOf(initial)
+        return object : kotlin.properties.ReadWriteProperty<Any?, T> {
+            override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>): T = state.value
+            override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: T) {
+                if (state.value != value) autoHistory.configurationChanged()
+                state.value = value
+            }
+        }
+    }
     val gfVpnHomeInputRevision = AtomicLong()
     val progressOwner = AtomicReference<Pair<DesktopEngineSwitch.Cancellation, DesktopConnectProgress>?>(null)
     val operaAttemptGeneration = AtomicLong()
@@ -165,6 +176,7 @@ internal class DesktopAppState(
             synchronized(operaAttemptLock) {
                 val old = userPreferencesState.value
                 if (old != value) gfVpnHomeInputRevision.incrementAndGet()
+                if (desktopAutoConfigurationChanged(old, value)) autoHistory.configurationChanged()
                 if (old.operaAttemptInputs() != value.operaAttemptInputs()) operaAttemptGeneration.incrementAndGet()
                 userPreferencesState.value = value
             }
@@ -181,6 +193,7 @@ internal class DesktopAppState(
     var handoverActiveControl: DesktopHandoverRetryControl? = null
 
     var handoverRetryGuard: Pair<DesktopRouteConflictPrompt, DesktopEngineSwitch.RetryGuard>? = null
+    var handoverSelectionCurrent: Pair<DesktopRouteConflictPrompt, () -> Boolean>? = null
     var handoverOperaGuard: Pair<DesktopRouteConflictPrompt, OperaAttemptGuard>? = null
     var handoverRetryInProgress by run { mutableStateOf(false) }
     var handoverRetryError by run { mutableStateOf<String?>(null) }
@@ -192,12 +205,12 @@ internal class DesktopAppState(
     }
     var subscriptionStoreAvailable by run { mutableStateOf(loadedSubscriptionGroups.isSuccess) }
     var subscriptionGroups by run {
-        mutableStateOf(loadedSubscriptionGroups.getOrDefault(emptyList()))
+        invalidatingConfigState(loadedSubscriptionGroups.getOrDefault(emptyList()))
     }
     var profile by run {
         val selected = if (userPreferences.isLocalSingboxSelection()) {
             try {
-                singboxProfileStore.load()?.takeIf { userPreferences.selectedServerId == it.desktopSelectionId() }
+                singboxProfileStore.load()?.takeIf { userPreferences.singboxSelectionId == it.desktopSelectionId() }
             } catch (_: Exception) {
                 singboxImportError = "Не удалось загрузить сохранённый профиль sing-box."
                 null
@@ -208,7 +221,7 @@ internal class DesktopAppState(
                 .firstOrNull { it.id == id }
                 ?.let { runCatching { SingboxDesktopProfile.parse(it.profileJson) }.getOrNull() }
         }
-        mutableStateOf(selected)
+        invalidatingConfigState(selected)
     }
 
     // Endpoint-based selection IDs survive edits; Save must reflect the committed config, not just the endpoint.
@@ -218,6 +231,7 @@ internal class DesktopAppState(
     var subscriptionError by run {
         mutableStateOf(if (loadedSubscriptionGroups.isFailure) "Не удалось загрузить подписки sing-box." else null)
     }
+    var manualImportError by mutableStateOf<String?>(null)
     val subscriptionClient = run { factories.subscriptionClient() }
     var singboxProbeJob: Job? = null
     var singboxProbeReservation: AutoCloseable? = null
@@ -242,12 +256,12 @@ internal class DesktopAppState(
     val loadedWarpProfiles = run { runCatching { warpProfileStore.load() } }
     var warpProfileStoreAvailable by mutableStateOf(loadedWarpProfiles.isSuccess)
     var warpProfiles by run {
-        mutableStateOf(loadedWarpProfiles.getOrDefault(emptyList()))
+        invalidatingConfigState(loadedWarpProfiles.getOrDefault(emptyList()))
     }
     val masqueProfileStore = run { DesktopMasqueProfileStore() }
     val loadedMasqueSettings = run { runCatching { masqueProfileStore.load() } }
     var masqueSettings by run {
-        mutableStateOf(loadedMasqueSettings.getOrDefault(DesktopMasqueSettings()))
+        invalidatingConfigState(loadedMasqueSettings.getOrDefault(DesktopMasqueSettings()))
     }
     var masqueBusy by run { mutableStateOf(false) }
     var masqueError by run {
@@ -256,16 +270,25 @@ internal class DesktopAppState(
     val fptnTokenStore = run { DesktopFptnTokenStore() }
     val loadedFptnToken = run { runCatching { fptnTokenStore.load() } }
     var fptnRawToken by run {
-        mutableStateOf(loadedFptnToken.getOrNull()?.rawToken)
+        invalidatingConfigState(loadedFptnToken.getOrNull()?.rawToken)
     }
     val gfVpnSettingsStore = run { DesktopGfVpnSettingsStore() }
     val gfVpnController = run { factories.gfVpnController(gfVpnSettingsStore) }
     val loadedGfVpnSettings = run { gfVpnController.load() }
     private val gfVpnSettingsState = mutableStateOf(loadedGfVpnSettings.getOrDefault(GfVpnV2Settings()))
+    private var publishingInitialGfVpnRefresh = false
+    fun publishInitialGfVpnSettings(value: GfVpnV2Settings) {
+        publishingInitialGfVpnRefresh = true
+        try { gfVpnSettings = value } finally { publishingInitialGfVpnRefresh = false }
+    }
     var gfVpnSettings: GfVpnV2Settings
         get() = gfVpnSettingsState.value
         set(value) {
-            if (gfVpnSettingsState.value != value) gfVpnHomeInputRevision.incrementAndGet()
+            if (gfVpnSettingsState.value != value) {
+                gfVpnHomeInputRevision.incrementAndGet()
+                if (publishingInitialGfVpnRefresh) autoHistory.clearFailures()
+                else autoHistory.configurationChanged()
+            }
             gfVpnSettingsState.value = value
         }
     val gfVpnStartGeneration = AtomicLong()
@@ -322,7 +345,7 @@ internal class DesktopAppState(
     val byeDpiSettingsStore = run { DesktopByeDpiSettingsStore() }
     val loadedByeDpiSettings = run { runCatching { byeDpiSettingsStore.load() } }
     var byeDpiSettings by run {
-        mutableStateOf(loadedByeDpiSettings.getOrDefault(DesktopByeDpiSettings()))
+        invalidatingConfigState(loadedByeDpiSettings.getOrDefault(DesktopByeDpiSettings()))
     }
     var byeDpiSettingsError by run {
         mutableStateOf(if (loadedByeDpiSettings.isFailure) "Не удалось загрузить параметры ByeDPI." else null)
@@ -483,9 +506,9 @@ internal const val SINGBOX_PROFILE_ID_PREFIX = "sb-"
 internal const val SINGBOX_AUTOMATIC_SELECTION_ID = "sb-auto"
 internal const val WARP_PROFILE_ID_PREFIX = "warp-profile-"
 
-internal fun DesktopUserPreferences.selectedSingboxSubscriptionId(): String? = selectedServerId
+internal fun DesktopUserPreferences.selectedSingboxSubscriptionId(): String? = singboxSelectionId
     ?.takeUnless { singboxAutoSelect || it == SINGBOX_AUTOMATIC_SELECTION_ID }
-    ?.takeIf { lastEngineId == SINGBOX_ENGINE_ID && it.startsWith(SINGBOX_PROFILE_ID_PREFIX) }
+    ?.takeIf { it.startsWith(SINGBOX_PROFILE_ID_PREFIX) }
     ?.removePrefix(SINGBOX_PROFILE_ID_PREFIX)
 
 internal fun DesktopUserPreferences.isLocalSingboxSelection(): Boolean {

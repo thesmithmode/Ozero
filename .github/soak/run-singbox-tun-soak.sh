@@ -43,6 +43,10 @@ pull_metrics() {
 ensure_adb
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell am instrument -w -e class ru.ozero.app.soak.ModernLibboxConfigCheckTest \
+  ru.ozero.app.test/androidx.test.runner.AndroidJUnitRunner > "$RUNNER_TEMP/modern-libbox-check.txt" 2>&1
+cat "$RUNNER_TEMP/modern-libbox-check.txt"
+grep -Fq 'OK (2 tests)' "$RUNNER_TEMP/modern-libbox-check.txt"
 adb shell am instrument -w -e class ru.ozero.app.soak.MasqueNativeSmokeTest \
   ru.ozero.app.test/androidx.test.runner.AndroidJUnitRunner > "$RUNNER_TEMP/masque-native-smoke.txt" 2>&1
 cat "$RUNNER_TEMP/masque-native-smoke.txt"
