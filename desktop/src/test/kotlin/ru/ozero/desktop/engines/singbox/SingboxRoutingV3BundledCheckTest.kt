@@ -14,6 +14,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.parallel.ResourceLock
 import org.junit.jupiter.api.parallel.Resources
 import ru.ozero.desktop.vpn.core.SocksCredentials
+import ru.ozero.desktop.vpn.core.DesktopProxyEngine
+import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.vpn.routing.AvailableRoutingRuleSetFiles
 import ru.ozero.desktop.vpn.routing.RoutingRuleSetFiles
 import ru.ozero.shared.routingui.DnsProvider
@@ -39,26 +41,41 @@ class SingboxRoutingV3BundledCheckTest {
     @Test
     fun `bundled sing-box accepts the Windows Direct classifier configuration`() {
         withRuntime { executable, directory ->
-            val target = socksTarget()
+            val target = PolicyTunTargetProxy.start(
+                engine = object : DesktopProxyEngine {
+                    override val id = "singbox"
+                    override fun start(configJson: String) = ProxyEngineSession("127.0.0.1", 9) {}
+                },
+                configJson = "{}",
+                upstreamHosts = listOf("8.8.8.8"),
+            )
             val credentials = SocksCredentials("fixture-user", "fixture-password")
             lateinit var config: String
-            withRoutingHost("Windows 11") {
-                val policy = RoutingConfig(
-                    groups = listOf(
-                        RoutingGroup(
-                            "direct-ci", "Direct", true, RoutingGroupAction.Direct,
-                            RoutingGroupSources(domains = listOf("github.com")), dnsMode = RoutingDnsMode.DIRECT,
+            try {
+                withRoutingHost("Windows 11") {
+                    val policy = RoutingConfig(
+                        groups = listOf(
+                            RoutingGroup(
+                                "direct-ci", "Direct", true, RoutingGroupAction.Direct,
+                                RoutingGroupSources(domains = listOf("github.com")), dnsMode = RoutingDnsMode.DIRECT,
+                            ),
                         ),
-                    ),
-                    privateDirect = false,
-                )
-                val source = SingboxPolicyTunConfig.build(
-                    policy, target, ipv6Enabled = false, directDnsAddress = "1.1.1.1", allowWindowsDirect = true,
-                )
-                val parsed = SingboxPolicyTunConfig.parse(source, target, allowWindowsDirect = true)
-                config = parsed.windowsHevSourceJson(22000, credentials, WindowsDirectSocksEndpoint(22001, credentials))
+                        privateDirect = false,
+                    )
+                    val source = SingboxPolicyTunConfig.build(
+                        policy, target, ipv6Enabled = false, directDnsAddress = "1.1.1.1", allowWindowsDirect = true,
+                    )
+                    val parsed = SingboxPolicyTunConfig.parse(
+                        source, target, ipv6Enabled = false, allowWindowsDirect = true,
+                    )
+                    config = parsed.windowsHevSourceJson(
+                        22000, credentials, WindowsDirectSocksEndpoint(22001, credentials),
+                    )
+                }
+                assertCheck(executable, directory, config)
+            } finally {
+                target.close()
             }
-            assertCheck(executable, directory, config)
         }
     }
 
