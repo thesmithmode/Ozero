@@ -20,6 +20,7 @@ import ru.ozero.app.ui.logs.SharedLogsLabels
 import ru.ozero.app.ui.logs.SharedLogsScreen
 import ru.ozero.app.ui.logs.SharedLogsState
 import ru.ozero.app.ui.logs.formatLogTime
+import kotlinx.coroutines.flow.StateFlow
 import ru.ozero.desktop.settings.DesktopLogExport
 import ru.ozero.desktop.settings.DesktopLogFilter
 import ru.ozero.desktop.settings.desktopString
@@ -39,10 +40,11 @@ internal fun DesktopLogsScreen(
     onCopy: (String) -> Unit,
     onExport: (String) -> Unit,
     onBack: () -> Unit = {},
+    routeEventFlow: StateFlow<List<RouteLogEvent>> = RouteLogs.buffer.events,
 ) {
     var selectedComponent by remember { mutableStateOf(DesktopLogFilter.ALL) }
     var selectedLevel by remember { mutableStateOf(DesktopLogFilter.ALL) }
-    val routeEvents by RouteLogs.buffer.events.collectAsState()
+    val routeEvents by routeEventFlow.collectAsState()
     val displayEntries = remember(entries, routeEvents) { entries + routeLogLines(routeEvents) }
     val components = remember(displayEntries) { DesktopLogFilter.components(displayEntries) }
     if (selectedComponent !in components) selectedComponent = DesktopLogFilter.ALL

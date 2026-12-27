@@ -32,6 +32,7 @@ class WarpScopedFullFallbackTest {
         val allocated = AtomicInteger()
         val owner = object : ScopedWarpUdpOwner {
             override fun isActive(): Boolean = error("No lease can be consulted")
+            override fun onConfirmedReply() = error("No remote reply was received")
             override fun acquire(): WarpScopedDatagramAssociation = error("No remote association can be acquired")
             override fun trackLocal(socket: DatagramSocket) = error("No downstream can be tracked")
             override fun releaseLocal(socket: DatagramSocket) = error("No downstream was acquired")
@@ -80,6 +81,7 @@ class WarpScopedFullFallbackTest {
         source: DatagramChannel,
     ) {
         val resolverCalls = AtomicInteger()
+        val confirmed = AtomicInteger()
         val connector = object : WarpTargetSocketConnector {
             override val supportsFullFallback = true
             override fun resolveHostnameOverWarp(host: String): Array<InetAddress> {
@@ -105,6 +107,7 @@ class WarpScopedFullFallbackTest {
                 frame,
             )
             val response = byteArrayOf(0, 0, 0, 1, 1, 1, 1, 1, 0, 53) + "answer".toByteArray()
+            assertEquals(0, confirmed.get())
             helper.send(DatagramPacket(response, response.size, packet.socketAddress))
             helper.soTimeout = 300
             assertThrows(SocketTimeoutException::class.java) { helper.receive(packet) }
@@ -113,11 +116,13 @@ class WarpScopedFullFallbackTest {
             routeActive = { true },
             hostnameResolver = { error("Physical hostname resolution is prohibited") },
             warpTargetSocketConnector = connector,
+            onConfirmedWarpUdp = { confirmed.incrementAndGet() },
         ).use { server ->
             val endpoint = server.start()
             verifyScopedUdpClient(endpoint, resolverCalls, worker)
             worker.get(3, TimeUnit.SECONDS)
         }
+        assertEquals(1, confirmed.get())
     }
 
     private fun verifyScopedUdpClient(

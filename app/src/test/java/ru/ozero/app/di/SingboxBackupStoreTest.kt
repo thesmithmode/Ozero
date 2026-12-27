@@ -34,6 +34,7 @@ import ru.ozero.app.ui.settings.engines.singbox.SingboxProbeService
 import ru.ozero.corebackup.BackupSingbox
 import ru.ozero.enginesingbox.SINGBOX_AUTO_GROUP_KEY
 import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
+import ru.ozero.enginesingbox.SINGBOX_PIN_IDENTITY_KEY
 import ru.ozero.enginesingbox.singboxExcludedCountriesKey
 import ru.ozero.singboxfmt.KryoSerializer
 import ru.ozero.singboxfmt.ShadowsocksBean
@@ -141,6 +142,78 @@ class SingboxBackupStoreTest {
         assertEquals("synthetic-fixture", KryoSerializer.deserialize<TrojanBean>(active).password)
         assertEquals("A", KryoSerializer.deserialize<TrojanBean>(active).name)
         assertEquals(listOf(newB.id, newA.id), destination.proxyChainDao().getAll().map { it.profileId })
+    }
+
+    @Test
+    fun pinnedServerReturnsOnlyWithinItsGroupWithItsOriginalCredentials() = runBlocking {
+        val db = database()
+        val groups = db.subscriptionGroupDao()
+        val profiles = db.proxyProfileDao()
+        val group = groups.insert(SubscriptionGroup(name = "First"))
+        val other = groups.insert(SubscriptionGroup(name = "Second"))
+        val original = row(group, "Berlin")
+        val id = profiles.insert(original)
+        val prefs = Prefs()
+        prefs.edit {
+            it[SingboxProbeService.SELECTED_PROFILE_KEY] = id
+            it[SINGBOX_PINNED_PROFILE_KEY] = id
+            it[SingboxProbeService.BEAN_KEY] = original.beanBlob
+        }
+        reconcileSubscriptionSelection(prefs, profiles)
+        val replacement = KryoSerializer.deserialize<TrojanBean>(original.beanBlob).apply {
+            password = "different-password"
+        }
+        profiles.replaceForGroup(group, listOf(original.copy(beanBlob = KryoSerializer.serialize(replacement))))
+        profiles.insert(row(other, "Berlin"))
+        reconcileSubscriptionSelection(prefs, profiles)
+        val missing = prefs.data.first()
+        assertEquals(id, missing[SingboxProbeService.SELECTED_PROFILE_KEY])
+        assertEquals(id, missing[SINGBOX_PINNED_PROFILE_KEY])
+        assertNull(missing[SingboxProbeService.BEAN_KEY])
+
+        val returned = row(group, "Renamed")
+        profiles.replaceForGroup(group, listOf(returned))
+        val newId = profiles.getByGroupId(group).single().id
+        assertNotEquals(id, newId)
+        reconcileSubscriptionSelection(prefs, profiles)
+        val restored = prefs.data.first()
+        assertEquals(newId, restored[SingboxProbeService.SELECTED_PROFILE_KEY])
+        assertEquals(newId, restored[SINGBOX_PINNED_PROFILE_KEY])
+        assertTrue(returned.beanBlob.contentEquals(restored[SingboxProbeService.BEAN_KEY]))
+    }
+
+    @Test
+    fun missingPinExportsWithoutCredentialsAndRestoresWithoutSelectingAnotherRow() = runBlocking {
+        val db = database()
+        val group = db.subscriptionGroupDao().insert(SubscriptionGroup(name = "Group"))
+        val profiles = db.proxyProfileDao()
+        val id = profiles.insert(row(group, "Removed"))
+        val prefs = Prefs()
+        prefs.edit {
+            it[SingboxProbeService.SELECTED_PROFILE_KEY] = id
+            it[SINGBOX_PINNED_PROFILE_KEY] = id
+        }
+        reconcileSubscriptionSelection(prefs, profiles)
+        profiles.deleteByGroupId(group)
+        reconcileSubscriptionSelection(prefs, profiles)
+        val archive = requireNotNull(SingboxBackupStore(db, prefs, context).export())
+        assertFalse(archive.json.contains(requireNotNull(prefs.data.first()[SINGBOX_PIN_IDENTITY_KEY])))
+        assertFalse(archive.json.contains("synthetic-fixture"))
+        assertFalse(archive.json.contains("fixture.invalid"))
+        val destination = database()
+        val restored = Prefs()
+        val store = SingboxBackupStore(destination, restored, context)
+        val conflict = BackupSingbox(JSONObject(archive.json).put("selected", -1L).toString())
+        assertTrue(runCatching { store.restore(conflict) }.exceptionOrNull() is IllegalArgumentException)
+        store.restore(archive)
+        val values = restored.data.first()
+        val pinned = requireNotNull(values[SINGBOX_PINNED_PROFILE_KEY])
+        assertEquals(pinned, values[SingboxProbeService.SELECTED_PROFILE_KEY])
+        assertNotEquals(-1L, pinned)
+        assertNull(values[SingboxProbeService.BEAN_KEY])
+        val newGroup = destination.subscriptionGroupDao().getAll().single().id
+        val replacement = destination.proxyProfileDao().insert(row(newGroup, "Replacement"))
+        assertNotEquals(replacement, pinned)
     }
 
     @Test

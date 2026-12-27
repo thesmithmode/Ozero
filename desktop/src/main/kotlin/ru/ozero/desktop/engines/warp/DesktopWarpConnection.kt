@@ -341,6 +341,13 @@ class DesktopWarpConnection internal constructor(
                 WarpRoutedSocksServer(
                     ::isRoutedSocksLeaseActive,
                     warpTargetSocketConnector = targetConnector,
+                    onConfirmedWarpUdp = {
+                        ru.ozero.enginescore.RouteLogs.buffer.record(
+                            ru.ozero.enginescore.RouteNetwork.UDP,
+                            ru.ozero.enginescore.RoutePath.PROXY,
+                            ru.ozero.enginescore.RouteOutbound.WARP,
+                        )
+                    },
                     onConfirmedWarpTcp = {
                         ru.ozero.enginescore.RouteLogs.buffer.record(
                             ru.ozero.enginescore.RouteNetwork.TCP,

@@ -10,15 +10,16 @@ internal const val REALITY_VERIFICATION_FAILURE =
     "sing-box не смог подтвердить подлинность сервера REALITY. " +
         "Обновите подписку или проверьте имя сервера (SNI), открытый ключ и Short ID."
 
-/** The run copy always emits warnings to the owned pipe. Imported log files must never receive raw traffic. */
-internal fun singboxConfigWithPrivateLogging(config: String): String {
+/** Only the owned SOCKS child can emit connection frames, exclusively into the private pipe. */
+internal fun singboxConfigWithPrivateLogging(config: String, observeRoutes: Boolean = false): String {
     val root = try {
         JSONObject(config)
     } catch (_: JSONException) {
         throw IllegalArgumentException("Invalid sing-box JSON")
     }
     requireCanonicalSingboxFields(root, "log")
-    return root.put("log", JSONObject().put("level", "warn")).toString()
+    val level = if (observeRoutes) "debug" else "warn"
+    return root.put("log", JSONObject().put("level", level)).toString()
 }
 
 private val ansiColor = Regex("""\x1B\[[0-9;]*m""")
@@ -27,9 +28,16 @@ private val realityRejection = Regex(
     RegexOption.IGNORE_CASE,
 )
 
+internal fun stripSingboxColors(line: String): String = if ('\u001b' in line) ansiColor.replace(line, "") else line
+
+private fun isTrafficLine(line: String): Boolean =
+    line.startsWith("INFO") || line.startsWith("DEBUG") || line.startsWith("TRACE")
+
 /** Accept only an explicit error from a VLESS outbound, never a generic TLS timeout or a cancelled probe. */
-internal fun isSingboxRealityRejection(line: String): Boolean =
-    realityRejection.containsMatchIn(ansiColor.replace(line, "").trim())
+internal fun isSingboxRealityRejection(line: String): Boolean {
+    val plain = stripSingboxColors(line).trim()
+    return !isTrafficLine(plain) && realityRejection.containsMatchIn(plain)
+}
 
 /** No native text, including tags and endpoint addresses, reaches persistent storage. */
 private fun safeSingboxDiagnostic(line: String): String? {
@@ -57,8 +65,10 @@ internal fun drainSingboxOutput(
 ): Thread {
     val recorded = mutableSetOf<String>()
     return DesktopEngineOutputLogger("sing-box").drainProtocol(input, onFinished = {}) { line ->
-        onLine(line)
-        val diagnostic = safeSingboxDiagnostic(line)
+        val plain = stripSingboxColors(line).trim()
+        onLine(plain)
+        if (isTrafficLine(plain)) return@drainProtocol
+        val diagnostic = safeSingboxDiagnostic(plain)
         if (diagnostic != null && recorded.add(diagnostic)) record(diagnostic)
     }
 }

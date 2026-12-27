@@ -16,29 +16,39 @@ private const val MAX_PARALLEL_SUBSCRIPTION_HOSTS = 3
 internal suspend fun refreshDesktopSubscriptionBatch(
     groups: List<DesktopSubscriptionGroup>,
     attemptedAt: Long,
+    prioritizeEmpty: Boolean = false,
     refresh: suspend (DesktopSubscriptionGroup, Long) -> DesktopSubscriptionGroup,
-): List<DesktopSubscriptionGroup> = coroutineScope {
+): List<DesktopSubscriptionGroup> {
     val ordered = groups.sortedBy(DesktopSubscriptionGroup::userOrder)
-    val lanes = ordered.withIndex().groupBy { (_, group) ->
+    val hosts = ordered.map { group ->
         group.url.toHttpUrlOrNull()?.takeIf { it.isHttps && !group.allowInsecureTls }?.host?.removeSuffix(".")
     }
-    if (null in lanes) {
-        // Preserve the serial path for legacy sources: only verified HTTPS batches get parallelism.
-        return@coroutineScope ordered.map {
-            currentCoroutineContext().ensureActive()
-            refreshOne(it, attemptedAt, refresh)
-        }
+    val phases = if (prioritizeEmpty) {
+        ordered.withIndex().partition { it.value.profiles.isEmpty() }.toList()
+    } else {
+        listOf(ordered.withIndex().toList())
     }
-    // Same provider shares one lane across paths, ports, and alternate spellings of its host.
+    return phases.flatMap { phase ->
+        // A single legacy source keeps the entire batch serial, including the other phase.
+        val lanes = if (null in hosts) listOf(phase) else phase.groupBy { hosts[it.index] }.values
+        refreshPhase(lanes, attemptedAt, refresh)
+    }.sortedBy { it.first }.map { it.second }
+}
+
+private suspend fun refreshPhase(
+    lanes: Collection<List<IndexedValue<DesktopSubscriptionGroup>>>,
+    attemptedAt: Long,
+    refresh: suspend (DesktopSubscriptionGroup, Long) -> DesktopSubscriptionGroup,
+): List<Pair<Int, DesktopSubscriptionGroup>> = coroutineScope {
     val permits = Semaphore(MAX_PARALLEL_SUBSCRIPTION_HOSTS)
-    lanes.values.map { lane ->
+    lanes.map { lane ->
         async {
             lane.map { (index, group) ->
                 currentCoroutineContext().ensureActive()
                 index to permits.withPermit { refreshOne(group, attemptedAt, refresh) }
             }
         }
-    }.awaitAll().flatten().sortedBy { it.first }.map { it.second }
+    }.awaitAll().flatten()
 }
 
 private suspend fun refreshOne(
@@ -123,14 +133,16 @@ internal fun sortDesktopSubscriptionProfiles(
 internal fun dueDesktopSubscriptions(
     groups: List<DesktopSubscriptionGroup>,
     now: Long,
-): List<DesktopSubscriptionGroup> = groups.sortedBy(DesktopSubscriptionGroup::userOrder).filter { group ->
+    unpersistedAttempts: Map<String, Long> = emptyMap(),
+): List<DesktopSubscriptionGroup> = groups.filter { group ->
     val updateInterval = group.autoUpdateDelayMinutes.toLong()
         .coerceIn(MIN_UPDATE_DELAY_MINUTES, MAX_UPDATE_DELAY_MINUTES) * MILLIS_PER_MINUTE
+    val lastAttempt = unpersistedAttempts[group.id] ?: group.lastAttemptAt
     !group.local &&
         group.autoUpdate &&
         hasElapsed(now, group.lastUpdated, updateInterval) &&
-        hasElapsed(now, group.lastAttemptAt, FAILURE_RETRY_DELAY_MINUTES * MILLIS_PER_MINUTE)
-}
+        hasElapsed(now, lastAttempt, FAILURE_RETRY_DELAY_MINUTES * MILLIS_PER_MINUTE)
+}.sortedWith(compareBy({ it.profiles.isNotEmpty() }, { it.userOrder }))
 
 internal fun updateDesktopSubscriptionSource(
     groups: List<DesktopSubscriptionGroup>,

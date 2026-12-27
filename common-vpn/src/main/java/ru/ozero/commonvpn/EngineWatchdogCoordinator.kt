@@ -37,6 +37,7 @@ class EngineWatchdogCoordinator(
     private val retryConfirmedFailure: (EngineId) -> Boolean = { false },
 ) {
     private val watcherGeneration = AtomicLong()
+    private var retryingConnection: TunnelState.Connected? = null
 
     private val healthWatchJobRef = AtomicReference<Job?>(null)
     private val peerWatchJobRef = AtomicReference<Job?>(null)
@@ -141,9 +142,9 @@ class EngineWatchdogCoordinator(
         peerWatchJobRef.set(job)
     }
 
-    private suspend fun handleFinalPeerFailure(engineId: EngineId, generation: Long, reason: String) {
+    private fun handleFinalPeerFailure(engineId: EngineId, generation: Long, reason: String) {
         if (generation != watcherGeneration.get() || stopping.get()) return
-        if (!retryConfirmedFailure(engineId)) {
+        if (!retryOnce(engineId)) {
             handleEngineFailure(engineId, "peer watchdog recover failed: $reason")
         }
     }
@@ -173,7 +174,7 @@ class EngineWatchdogCoordinator(
                             )
                             if (consecutiveFailures >= ROUTED_PROBE_WATCHDOG_MAX_FAILURES) {
                                 if (generation != watcherGeneration.get() || stopping.get()) return@launch
-                                if (!retryConfirmedFailure(engineId)) {
+                                if (!retryOnce(engineId)) {
                                     handleEngineFailure(engineId, "routed probe failed: ${result.reason}")
                                 }
                                 return@launch
@@ -241,6 +242,7 @@ class EngineWatchdogCoordinator(
 
     fun handleEngineFailure(engineId: EngineId, reason: String): Boolean {
         if (stopping.get()) return false
+        if (engineId == EngineId.SINGBOX && reason == "binder-died" && retryOnce(engineId)) return true
         if (!isActiveEngine(engineId)) {
             PersistentLoggers.warn(TAG, "ignore inactive engine failure: engine=$engineId reason=$reason")
             return false
@@ -253,6 +255,18 @@ class EngineWatchdogCoordinator(
             stopVpnRequest()
             return false
         }
+    }
+
+    @Synchronized
+    private fun retryOnce(engineId: EngineId): Boolean {
+        val connected = tunnelController.state.value as? TunnelState.Connected ?: return false
+        if (connected.engineId != engineId || stopping.get()) return false
+        // Binder death and a watchdog can report the same connection before cleanup changes its state.
+        if (retryingConnection === connected) return true
+        if (killswitchProvider() && !hasBlockingTunForKillswitch()) return false
+        if (!retryConfirmedFailure(engineId)) return false
+        retryingConnection = connected
+        return true
     }
 
     private fun hasBlockingTun(): Boolean =

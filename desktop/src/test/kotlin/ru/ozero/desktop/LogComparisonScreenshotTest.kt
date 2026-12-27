@@ -18,12 +18,17 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.app.ui.logs.checkRouteFilter
+import ru.ozero.app.ui.logs.checkRouteFilterReset
+import ru.ozero.app.ui.logs.comparisonRouteEvents
 import ru.ozero.app.ui.logs.logComparisonInput
 import ru.ozero.desktop.settings.DesktopLogFilter
+import ru.ozero.enginescore.RouteLogEvent
 
 @OptIn(ExperimentalTestApi::class)
 class LogComparisonScreenshotTest {
@@ -37,14 +42,16 @@ class LogComparisonScreenshotTest {
         assertFalse(safe.contains("secret"))
         assertTrue(safe.contains("<redacted-uri>"))
         var visibleEntries by mutableStateOf(entries)
+        val routes = MutableStateFlow(emptyList<RouteLogEvent>())
         var backs = 0
         var cleared = 0
         var copied = ""
         var exported = ""
         setContent {
-            OzeroDesktopTheme {
+            OzeroDesktopTheme(languageTag = "ru") {
                 DesktopLogsScreen(
                     modifier = Modifier.size(360.dp, 500.dp).testTag("logs_comparison_viewport"),
+                    routeEventFlow = routes,
                     entries = visibleEntries, error = null, actionMessage = null, logLocation = "logs/app.log",
                     onRefresh = {}, onClear = {
                         cleared++
@@ -62,6 +69,11 @@ class LogComparisonScreenshotTest {
         assertTrue(message.left >= bounds.left && message.right <= bounds.right)
         assertTrue(message.bottom - message.top > 0.dp && message.bottom - message.top <= 40.dp)
         saveComparisonScreenshot(viewport, "logs-shared-360.png")
+        routes.value = comparisonRouteEvents
+        checkRouteFilter()
+        saveComparisonScreenshot(viewport, "logs-route-360.png")
+        routes.value = emptyList()
+        checkRouteFilterReset()
         onNodeWithText("Копировать").performClick()
         onNodeWithText("+ warn, error").assertIsDisplayed()
         onNodeWithTag("logs_copy_level_WARN").performClick()

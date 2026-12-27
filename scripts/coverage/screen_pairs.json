@@ -156,6 +156,12 @@
     "desktop_class": "ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest"
   },
   {
+    "file": "singbox-group-auto-360.png",
+    "width": 360,
+    "height": 720,
+    "desktop_class": "ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest"
+  },
+  {
     "file": "servers-empty-360.png",
     "width": 360,
     "height": 640,
@@ -169,6 +175,12 @@
   },
   {
     "file": "logs-shared-360.png",
+    "width": 360,
+    "height": 500,
+    "desktop_class": "ru.ozero.desktop.LogComparisonScreenshotTest"
+  },
+  {
+    "file": "logs-route-360.png",
     "width": 360,
     "height": 500,
     "desktop_class": "ru.ozero.desktop.LogComparisonScreenshotTest"

@@ -22,6 +22,7 @@ internal data class WarpSocksUdpRequest(
 
 internal interface ScopedWarpUdpOwner {
     fun isActive(): Boolean
+    fun onConfirmedReply()
     fun acquire(): WarpScopedDatagramAssociation
     fun trackLocal(socket: DatagramSocket)
     fun releaseLocal(socket: DatagramSocket)
@@ -89,6 +90,7 @@ internal fun relayScopedWarpUdpAssociation(
             isActive = { owner.isActive() && !controlClosed.get() && !childClosed.get() },
             decode = owner::decode,
             resolve = owner::resolve,
+            onConfirmedReply = owner::onConfirmedReply,
         ).run()
     } catch (_: Exception) {
         if (!replied) {
@@ -131,6 +133,7 @@ internal class ScopedWarpUdpRelay(
     private val isActive: () -> Boolean,
     private val decode: (ByteArray) -> WarpSocksUdpRequest?,
     private val resolve: (String, Int) -> List<InetSocketAddress>,
+    private val onConfirmedReply: () -> Unit,
 ) {
     private var client: InetSocketAddress? = null
     private val mappings = WarpUdpMappings(MAX_DESTINATIONS)
@@ -200,7 +203,10 @@ internal class ScopedWarpUdpRelay(
         val remote = InetSocketAddress(InetAddress.getByAddress(bytes), decoded.port)
         val original = mappings.replyAddress(remote) ?: return
         val frame = byteArrayOf(0, 0, 0) + original + decoded.payload
-        if (frame.size <= MAX_FRAME && isActive()) downstream.send(ByteBuffer.wrap(frame), destination)
+        if (frame.size > MAX_FRAME || !isActive()) return
+        if (downstream.send(ByteBuffer.wrap(frame), destination) == frame.size && mappings.markDelivered(remote)) {
+            runCatching { onConfirmedReply() }
+        }
     }
 
     private companion object {

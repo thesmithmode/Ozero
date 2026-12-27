@@ -14,17 +14,37 @@ on:
       - synchronize
       - reopened
   workflow_dispatch:
+    inputs:
+      compare_android_run:
+        description: Completed Android CI run ID for a comparison only
+        type: string
+        required: false
+      compare_desktop_run:
+        description: Completed Desktop CI run ID for the same commit
+        type: string
+        required: false
   workflow_call:
 
 env:
   GH_TOKEN: ${{ github.token }}
 
 concurrency:
-  group: android-ci-${{ github.ref }}-${{ github.event_name }}
+  group: android-ci-${{ github.ref }}-${{ github.event_name }}-${{ (inputs.compare_android_run != '' || inputs.compare_desktop_run != '') && 'ui-comparison' || 'build' }}
   cancel-in-progress: true
 
 jobs:
+  compare-ui:
+    if: github.event_name == 'workflow_dispatch' && (inputs.compare_android_run != '' || inputs.compare_desktop_run != '')
+    uses: ./.github/workflows/compare-ui.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      android-run: ${{ inputs.compare_android_run }}
+      desktop-run: ${{ inputs.compare_desktop_run }}
+
   detect-open-pr-for-same-sha:
+    if: github.event_name != 'workflow_dispatch' || (inputs.compare_android_run == '' && inputs.compare_desktop_run == '')
     name: Detect open PR with same SHA
     runs-on: ubuntu-latest
     timeout-minutes: 10

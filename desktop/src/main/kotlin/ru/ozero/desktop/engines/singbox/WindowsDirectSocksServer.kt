@@ -38,6 +38,13 @@ internal class WindowsDirectSocksServer(
     private val ownsPair: (Int, Long, Int, Long) -> Boolean = WindowsPolicySocksSocketOwnership::isOwnedPair,
     private val ownsUdp: (Int, Long) -> Boolean = WindowsPolicySocksSocketOwnership::ownsUdpPort,
     private val closeTimeoutMillis: Long = CLOSE_TIMEOUT_MS,
+    private val onConfirmedUdp: () -> Unit = {
+        ru.ozero.enginescore.RouteLogs.buffer.record(
+            ru.ozero.enginescore.RouteNetwork.UDP,
+            ru.ozero.enginescore.RoutePath.DIRECT,
+            ru.ozero.enginescore.RouteOutbound.DIRECT,
+        )
+    },
     private val onConfirmedTcp: () -> Unit = {
         ru.ozero.enginescore.RouteLogs.buffer.record(
             ru.ozero.enginescore.RouteNetwork.TCP,
@@ -439,6 +446,7 @@ internal class WindowsDirectSocksServer(
         val identity = association.identity
         val active = association.active
         val thread = spawnThread("ozero-direct-socks-udp-return") {
+            var confirmed = false
             try {
                 while (active.get()) {
                     val length = flow.input.readUnsignedShort()
@@ -453,6 +461,10 @@ internal class WindowsDirectSocksServer(
                         break
                     }
                     socket.send(DatagramPacket(response, response.size, peer))
+                    if (!confirmed) {
+                        confirmed = true
+                        runCatching { onConfirmedUdp() }
+                    }
                 }
             } catch (_: Exception) {
                 // End this destination without disclosing network data.

@@ -38,6 +38,9 @@ import ru.ozero.app.ui.settings.engines.SingboxChainComparisonFixture
 import ru.ozero.app.ui.settings.engines.SingboxConfirmDialog
 import ru.ozero.app.ui.settings.engines.SingboxSelectionComparisonFixture
 import ru.ozero.app.ui.settings.engines.SingboxSubscriptionFieldsComparisonFixture
+import ru.ozero.app.ui.settings.engines.checkAutomaticGroup
+import ru.ozero.app.ui.settings.engines.checkSingboxToolbar
+import ru.ozero.app.ui.settings.engines.selectAutomaticGroup
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.singboxroom.entity.ProxyProfile
 import ru.ozero.singboxroom.entity.SubscriptionGroup
@@ -139,7 +142,8 @@ class SingboxSelectionComparisonScreenshotTest {
             chainProfileIds = listOf(2, 3),
         )
         val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
-        every { model.state } returns MutableStateFlow(state)
+        val screenState = MutableStateFlow(state)
+        every { model.state } returns screenState
         val chainModel = mockk<ByeDpiChainViewModel>(relaxed = true)
         val chainState = MutableStateFlow(ByeDpiChainState(available = true, idle = true))
         every { chainModel.state } returns chainState
@@ -159,12 +163,25 @@ class SingboxSelectionComparisonScreenshotTest {
         compose.onAllNodesWithText("Berlin")[0].assertIsDisplayed()
         compose.onAllNodesWithText("Berlin")[1].assertIsDisplayed()
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
+        compose.checkSingboxToolbar()
         compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-screen-360.png") }
         compose.onNodeWithTag("singbox_bye_dpi_chain").performClick()
         verify(exactly = 1) { chainModel.setEnabled(true) }
         chainState.value = chainState.value.copy(enabled = true)
         compose.waitForIdle()
         compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-chain-enabled-360.png") }
+        compose.selectAutomaticGroup(group.id.toString())
+        verify(exactly = 1) { model.onPinProfile(profiles.first()) }
+        verify(exactly = 1) { model.onSelectAutoGroup(group.id) }
+        verify(exactly = 0) { model.onProfileSelect(any()) }
+        screenState.value = state.copy(selectedProfileId = -1L, autoGroupId = group.id, isAutoSelectMode = true)
+        compose.checkAutomaticGroup(group.id.toString())
+        compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-group-auto-360.png") }
+        screenState.value = SingboxSettingsUiState(isAutoSelectMode = true)
+        compose.onNodeWithTag("singbox_auto_mode_item").assertIsSelected().assertIsDisplayed()
+        compose.onNodeWithTag("singbox_more_button").performClick()
+        compose.onNodeWithTag("singbox-menu-auto").performClick()
+        verify(exactly = 1) { model.onSetAutoSelect(true) }
     }
 
     @Test

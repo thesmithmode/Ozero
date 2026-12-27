@@ -29,6 +29,9 @@ class FakeSubscriptionGroupDao : SubscriptionGroupDao {
 
     override suspend fun getAll(): List<SubscriptionGroup> = groups.toList()
 
+    override suspend fun getAllForRefresh(): List<SubscriptionGroup> =
+        groups.sortedWith(compareBy({ it.id in profileGroupIds }, { it.userOrder }, { it.id }))
+
     override suspend fun getByUrl(url: String): SubscriptionGroup? =
         groups.firstOrNull { it.subscriptionUrl == url }
 

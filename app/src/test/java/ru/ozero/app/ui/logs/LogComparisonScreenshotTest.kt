@@ -33,6 +33,7 @@ import ru.ozero.app.logging.LogLevel
 import ru.ozero.app.ui.saveComparisonScreenshot
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.enginescore.LogSanitizer
+import ru.ozero.enginescore.RouteLogEvent
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "ru-w360dp-h800dp-mdpi")
@@ -51,6 +52,7 @@ class LogComparisonScreenshotTest {
             LogEntry(1000L, LogLevel.ERROR, "Desktop", 1, safe),
         )
         var state by mutableStateOf(LogsUiState(entries = entries))
+        var routes by mutableStateOf(emptyList<RouteLogEvent>())
         var backs = 0
         var clears = 0
         compose.setContent {
@@ -58,7 +60,7 @@ class LogComparisonScreenshotTest {
             OzeroTheme {
                 Box(Modifier.size(360.dp, 500.dp).testTag("logs_comparison_viewport")) {
                     LogsScreenContent(
-                        state = state,
+                        state = state.withRouteEvents(routes),
                         onBack = { backs++ },
                         onClear = {
                             clears++
@@ -81,6 +83,11 @@ class LogComparisonScreenshotTest {
         assertTrue(message.left >= size.left && message.right <= size.right)
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
         compose.runOnIdle { saveComparisonScreenshot(view, bounds, "logs-shared-360.png") }
+        routes = comparisonRouteEvents
+        compose.checkRouteFilter()
+        compose.runOnIdle { saveComparisonScreenshot(view, bounds, "logs-route-360.png") }
+        routes = emptyList()
+        compose.checkRouteFilterReset()
         compose.onNodeWithTag(LogsScreenTestTags.filterChip("ERROR")).performScrollTo().performClick()
         compose.onNodeWithText("comparison info").assertDoesNotExist()
         compose.onNodeWithText(safe).assertIsDisplayed()

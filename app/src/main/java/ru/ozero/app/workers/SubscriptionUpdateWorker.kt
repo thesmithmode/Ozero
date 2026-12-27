@@ -15,9 +15,11 @@ import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
-import ru.ozero.singboxroom.entity.SubscriptionGroup
 import ru.ozero.singboxsubscription.RawUpdater
+import ru.ozero.singboxsubscription.SubscriptionRefreshSchedule.FAILURE_RETRY_DELAY_MINUTES
+import ru.ozero.singboxsubscription.SubscriptionRefreshSchedule.MIN_UPDATE_DELAY_MINUTES
 import ru.ozero.singboxsubscription.isTransientSubscriptionRefreshFailure
+import ru.ozero.singboxsubscription.shouldRunSingboxSubscriptionUpdate
 import java.util.concurrent.TimeUnit
 
 @HiltWorker
@@ -30,12 +32,12 @@ class SubscriptionUpdateWorker @AssistedInject constructor(
 
     override suspend fun doWork(): Result {
         val now = System.currentTimeMillis()
-        val groups = groupDao.getAll().filter { group ->
+        val groups = groupDao.getAllForRefresh().filter { group ->
             group.shouldRunSingboxSubscriptionUpdate(now)
         }
         if (groups.isEmpty()) return Result.success()
         val results = groups.map { group ->
-            rawUpdater.refresh(group)
+            rawUpdater.refreshIfDue(group)
         }
         return if (
             results.any { result ->
@@ -51,9 +53,6 @@ class SubscriptionUpdateWorker @AssistedInject constructor(
     companion object {
         private const val PERIODIC_WORK_NAME = "singbox_subscription_update"
         private const val IMMEDIATE_WORK_NAME = "singbox_subscription_update_immediate"
-        internal const val MIN_UPDATE_DELAY_MINUTES = 15L
-        internal const val MAX_UPDATE_DELAY_MINUTES = 7L * 24 * 60
-        internal const val FAILURE_RETRY_DELAY_MINUTES = 15L
 
         fun schedule(workManager: WorkManager) {
             val constraints = Constraints.Builder()
@@ -87,24 +86,3 @@ class SubscriptionUpdateWorker @AssistedInject constructor(
         }
     }
 }
-
-internal fun SubscriptionGroup.shouldRunSingboxSubscriptionUpdate(now: Long): Boolean =
-    autoUpdate &&
-        subscriptionUrl.isNotBlank() &&
-        hasElapsed(now, lastUpdated, singboxSubscriptionUpdateIntervalMs()) &&
-        hasElapsed(
-            now,
-            lastAttemptAt,
-            TimeUnit.MINUTES.toMillis(SubscriptionUpdateWorker.FAILURE_RETRY_DELAY_MINUTES),
-        )
-
-internal fun SubscriptionGroup.singboxSubscriptionUpdateIntervalMs(): Long =
-    TimeUnit.MINUTES.toMillis(
-        autoUpdateDelay.toLong().coerceIn(
-            SubscriptionUpdateWorker.MIN_UPDATE_DELAY_MINUTES,
-            SubscriptionUpdateWorker.MAX_UPDATE_DELAY_MINUTES,
-        ),
-    )
-
-private fun hasElapsed(now: Long, timestamp: Long, delayMs: Long): Boolean =
-    timestamp <= 0L || now < timestamp || now - timestamp >= delayMs

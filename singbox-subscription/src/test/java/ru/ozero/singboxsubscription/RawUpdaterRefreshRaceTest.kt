@@ -6,7 +6,10 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -51,6 +54,69 @@ class RawUpdaterRefreshRaceTest {
         val client = mockk<OkHttpClient>()
         every { client.newCall(any()) } returns call
         return client
+    }
+
+    @Test
+    fun `overlapping automatic refreshes share the failure cooldown but manual retry still downloads`() = runBlocking {
+        val pending = CompletableDeferred<Pair<Call, Callback>>()
+        val transport = client { call, callback ->
+            if (!pending.complete(call to callback)) callback.onResponse(call, response())
+        }
+        val updater = RawUpdater(transport, groups, profiles)
+        val first = async { updater.refreshIfDue(group) }
+        val (call, callback) = withTimeout(5_000) { pending.await() }
+        val second = async(start = CoroutineStart.UNDISPATCHED) { updater.refreshIfDue(group) }
+        callback.onFailure(call, IOException("offline"))
+
+        assertTrue(first.await().isFailure)
+        assertEquals(0, second.await().getOrThrow())
+        val failed = groups.groups.single()
+        assertEquals(1L, failed.refreshGeneration)
+        assertTrue(failed.lastAttemptAt > 0)
+        assertTrue(profiles.profiles.isEmpty())
+        assertEquals(1, updater.refresh(group).getOrThrow())
+        assertEquals(2L, groups.groups.single().refreshGeneration)
+        assertNull(groups.groups.single().lastRefreshErrorCode)
+    }
+
+    @Test
+    fun `scheduled refresh respects edits and successful updates made since the worker snapshot`() = runBlocking {
+        val updater = RawUpdater(client { _, _ -> error("unexpected download") }, groups, profiles)
+        val now = System.currentTimeMillis()
+        val changes = listOf(
+            group.copy(autoUpdate = false),
+            group.copy(subscriptionUrl = ""),
+            group.copy(lastUpdated = now, lastAttemptAt = now - 60 * 60_000L),
+        )
+        for (current in changes) {
+            groups.update(current)
+            assertEquals(0, updater.refreshIfDue(group).getOrThrow())
+            assertEquals(current, groups.groups.single())
+        }
+    }
+
+    @Test
+    fun `scheduled refresh uses the current source URL after an edit`() = runBlocking {
+        val edited = group.copy(subscriptionUrl = "https://updated.example/list")
+        groups.update(edited)
+        val transport = client { call, callback -> callback.onResponse(call, response()) }
+        val updater = RawUpdater(transport, groups, profiles)
+
+        assertEquals(1, updater.refreshIfDue(group).getOrThrow())
+        verify(exactly = 1) { transport.newCall(match { it.url.toString() == edited.subscriptionUrl }) }
+    }
+
+    @Test
+    fun `losing a generation race rechecks the winning attempt before requesting again`() = runBlocking {
+        val competing = object : SubscriptionGroupDao by groups {
+            override suspend fun tryBeginRefresh(id: Long, expectedGeneration: Long, attemptAt: Long): Int {
+                if (expectedGeneration == 0L) groups.tryBeginRefresh(id, expectedGeneration, attemptAt)
+                return groups.tryBeginRefresh(id, expectedGeneration, attemptAt)
+            }
+        }
+        val updater = RawUpdater(client { _, _ -> error("unexpected download") }, competing, profiles)
+        assertEquals(0, updater.refreshIfDue(group).getOrThrow())
+        assertEquals(1L, groups.groups.single().refreshGeneration)
     }
 
     @Test

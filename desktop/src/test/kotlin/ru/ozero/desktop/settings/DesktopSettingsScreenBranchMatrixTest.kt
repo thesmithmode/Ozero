@@ -209,7 +209,7 @@ class DesktopSettingsScreenBranchMatrixTest {
         busyGroupId = null
         selectedProfileId = "main-profile"
         waitForIdle()
-        singboxText("Main profile").assertIsSelected().assertIsNotEnabled()
+        singboxText("Main profile").assertIsSelected().assertIsEnabled()
         singboxText("Звено 1").assertExists()
         onNodeWithTag("singbox_more_button").performClick()
         onNodeWithText("Локальный профиль").performClick()

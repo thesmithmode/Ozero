@@ -285,7 +285,7 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                                         selectedProfile = {
                                             resolveDesktopWarpProfile(warpProfiles, preferredWarpProfileId)
                                         },
-                                        saveProfile = ::persistRegisteredWarpProfile,
+                                        saveProfile = { persistRegisteredWarpProfile(it, selection.current) },
                                     ) { progress -> updateWarpRegistration(progress) }
                                 }
                                 warpRegistrationJob = registration
@@ -326,7 +326,9 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                         warpProfiles,
                         preferredWarpProfileId,
                     )
-                    if (latest?.id != warpProfileForAttempt?.id) return@connect DesktopEngineStartOutcome.Cancelled
+                    if (latest?.id != warpProfileForAttempt?.id || !selection.current()) {
+                        return@connect DesktopEngineStartOutcome.Cancelled
+                    }
                     latest
                 } else {
                     null

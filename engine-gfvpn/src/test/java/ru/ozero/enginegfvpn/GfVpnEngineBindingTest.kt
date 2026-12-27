@@ -36,7 +36,12 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowBuild
+import ru.ozero.enginescore.ChainOrchestrator
+import ru.ozero.enginescore.ChainResult
+import ru.ozero.enginescore.ChainStep
 import ru.ozero.enginescore.EngineConfig
+import ru.ozero.enginescore.EngineId
+import ru.ozero.enginescore.EnginePlugin
 import ru.ozero.enginescore.ProbeResult
 import ru.ozero.enginescore.StartResult
 import ru.ozero.enginescore.TunAttachResult
@@ -109,6 +114,32 @@ class GfVpnEngineBindingTest {
     }
 
     @Test
+    fun `settings error before SDK startup permits cleanup and a different manual engine`() = runTest {
+        val repository = Proxy.newProxyInstance(
+            SettingsRepository::class.java.classLoader,
+            arrayOf(SettingsRepository::class.java),
+        ) { _, method, _ ->
+            check(method.name == "getSettings")
+            flow<SettingsModel> { throw java.io.IOException() }
+        } as SettingsRepository
+        val engine = GfVpnEngine(context, repository)
+        val manual = object : EnginePlugin by engine {
+            override val id = EngineId.WARP
+            override suspend fun start(config: EngineConfig, upstream: Upstream) = StartResult.Success(0)
+        }
+        val chain = ChainOrchestrator(setOf(engine, manual))
+        val failed = chain.start(listOf(ChainStep(engine.id, EngineConfig.GfVpn)))
+        assertEquals(ChainResult.Failure(0, "gfVPN startup failed: IOException", 0), failed)
+        main.idle()
+        assertTrue(operations.isEmpty())
+        assertTrue(chain.stopForRetry())
+        chain.stop()
+        assertEquals(ChainResult.Success(0), chain.start(listOf(ChainStep(manual.id, EngineConfig.Warp))))
+        assertEquals(listOf(manual), chain.activeEngines())
+        chain.stop()
+    }
+
+    @Test
     fun `settings timeout and repository failures leave no worker and allow retry`() = runTest {
         var settings = flow<SettingsModel> { kotlinx.coroutines.awaitCancellation() }
         val repository = Proxy.newProxyInstance(
@@ -124,8 +155,17 @@ class GfVpnEngineBindingTest {
             assertEquals("gfVPN startup failed: $detail", result.reason)
             main.idle()
             assertTrue(starts.isEmpty())
+            assertTrue(engine.isStoppedForRetry())
             assertEquals(ProbeResult.Failure("gfVPN not started"), engine.probe())
         }
+        val reading = async(start = CoroutineStart.UNDISPATCHED) { engine.start(EngineConfig.GfVpn, Upstream.None) }
+        val stopping = async(start = CoroutineStart.UNDISPATCHED) { engine.stop() }
+        reading.cancelAndJoin()
+        stopping.await()
+        main.idle()
+        assertTrue(engine.isStoppedForRetry())
+        assertTrue(operations.isEmpty())
+
         expectFailure("gfVPN settings unavailable")
         for (message in listOf(null, "private repository path", "gfVPN: profile unavailable")) {
             settings = flow { throw java.io.IOException(message) }
@@ -179,7 +219,12 @@ class GfVpnEngineBindingTest {
         assertTrue((result as StartResult.Failure).reason.startsWith("gfVPN startup failed: "))
         assertEquals(1, unbinds)
         assertEquals(ProbeResult.Failure("gfVPN not started"), engine.probe())
+        assertFalse(engine.isStoppedForRetry())
         reject = false
+        denyBind = true
+        assertTrue(start(engine) is StartResult.Failure)
+        assertFalse(engine.isStoppedForRetry())
+        denyBind = false
         assertEquals(StartResult.Success(0), start(engine))
         assertEquals(GfVpnOptions.DEFAULT.encode(), starts.last().getString("options"))
         drain { engine.stop() }
@@ -196,6 +241,8 @@ class GfVpnEngineBindingTest {
         assertEquals(ProbeResult.Failure("gfVPN not started"), engine.probe())
         assertTrue(starts.isEmpty())
         assertEquals(0, unbinds)
+        engine.stop()
+        assertTrue(engine.isStoppedForRetry())
     }
 
     @Test
@@ -210,6 +257,8 @@ class GfVpnEngineBindingTest {
         pending.cancelAndJoin()
         main.idle()
         assertTrue(pending.isCancelled)
+        engine.stop()
+        assertFalse(engine.isStoppedForRetry())
         assertEquals(1, unbinds)
         assertEquals(ProbeResult.Failure("gfVPN not started"), engine.probe())
         hold = false

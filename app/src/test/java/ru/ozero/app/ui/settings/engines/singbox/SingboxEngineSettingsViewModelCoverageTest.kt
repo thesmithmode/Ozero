@@ -27,6 +27,10 @@ import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import ru.ozero.enginesingbox.SINGBOX_AUTO_GROUP_KEY
+import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
+import ru.ozero.enginesingbox.SINGBOX_PIN_IDENTITY_KEY
+import ru.ozero.enginesingbox.singboxExcludedCountriesKey
 import ru.ozero.singboxroom.dao.ProxyChainDao
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
@@ -508,6 +512,73 @@ class SingboxEngineSettingsViewModelCoverageTest {
         assertEquals(listOf(2L, 1L, 3L), harness.chainDao.lastReplace())
         assertEquals(1, harness.chainDao.replaceCalls.size)
         assertEquals(listOf(2L, 1L, 3L), harness.viewModel.state.value.chainProfileIds)
+    }
+
+    @Test
+    fun `pin outside the global window follows the row and unpin clears a missing selection`() = runTest {
+        val first = profile(1, 1, "First", 0)
+        val window = (1L..2_000L).map { first.copy(id = it) }
+        val target = profile(2_001, 2, "Target", 0)
+        val harness = Harness(initialProfiles = window + target)
+        harness.startStateCollection(backgroundScope)
+        advanceUntilIdle()
+        harness.viewModel.onPinProfile(target)
+        advanceUntilIdle()
+        assertTrue(harness.viewModel.state.value.allProfiles.none { it.id == target.id })
+        assertEquals(target.id, harness.viewModel.state.value.pinnedProfile?.id)
+        assertEquals(target.id, harness.prefsFlow.value[SINGBOX_PINNED_PROFILE_KEY])
+        harness.profilesFlow.value = window
+        advanceUntilIdle()
+        assertNull(harness.viewModel.state.value.pinnedProfile)
+        assertEquals(target.id, harness.viewModel.state.value.pinnedProfileId)
+        harness.viewModel.onUnpinProfile(target.id)
+        advanceUntilIdle()
+        val prefs = harness.prefsFlow.value
+        assertNull(prefs[SINGBOX_PINNED_PROFILE_KEY])
+        assertNull(prefs[SINGBOX_PIN_IDENTITY_KEY])
+        assertNull(prefs[SingboxProbeService.SELECTED_PROFILE_KEY])
+        assertNull(prefs[SingboxProbeService.BEAN_KEY])
+    }
+
+    @Test
+    fun `unpin keeps an existing selection and never overrides a later manual choice`() = runTest {
+        val first = profile(1, 1, "First", 0)
+        val second = profile(2, 1, "Second", 1)
+        val harness = Harness(initialProfiles = listOf(first, second))
+        harness.viewModel.onPinProfile(first)
+        harness.viewModel.onUnpinProfile(first.id)
+        advanceUntilIdle()
+        assertNull(harness.prefsFlow.value[SINGBOX_PINNED_PROFILE_KEY])
+        assertEquals(first.id, harness.prefsFlow.value[SingboxProbeService.SELECTED_PROFILE_KEY])
+        harness.viewModel.onPinProfile(first)
+        harness.viewModel.onProfileSelect(second)
+        harness.viewModel.onUnpinProfile(first.id)
+        advanceUntilIdle()
+        val prefs = harness.prefsFlow.value
+        assertNull(prefs[SINGBOX_PIN_IDENTITY_KEY])
+        assertEquals(second.id, prefs[SingboxProbeService.SELECTED_PROFILE_KEY])
+        assertTrue(second.beanBlob.contentEquals(prefs[SingboxProbeService.BEAN_KEY]))
+    }
+
+    @Test
+    fun `deleting the old auto group clears its filters and preserves the manual server`() = runTest {
+        val selected = profile(2, 2, "Selected", 0)
+        val harness = Harness(
+            initialGroups = listOf(group(1, 0), group(2, 1)),
+            initialProfiles = listOf(selected),
+        )
+        harness.viewModel.onSelectAutoGroup(1)
+        harness.viewModel.onSetExcludedCountries(1, setOf("DE"))
+        harness.viewModel.onSetExcludedCountries(2, setOf("JP"))
+        harness.viewModel.onProfileSelect(selected)
+        advanceUntilIdle()
+        harness.viewModel.onDeleteGroup(group(1, 0))
+        advanceUntilIdle()
+        val prefs = harness.prefsFlow.value
+        assertNull(prefs[SINGBOX_AUTO_GROUP_KEY])
+        assertNull(prefs[singboxExcludedCountriesKey(1)])
+        assertEquals(setOf("JP"), prefs[singboxExcludedCountriesKey(2)])
+        assertEquals(selected.id, prefs[SingboxProbeService.SELECTED_PROFILE_KEY])
     }
 
     @Test
@@ -1362,6 +1433,8 @@ class SingboxEngineSettingsViewModelCoverageTest {
                 override fun getAllFlow(): Flow<List<SubscriptionGroup>> = groupsFlow
 
                 override suspend fun getAll(): List<SubscriptionGroup> = groupsFlow.value
+
+                override suspend fun getAllForRefresh(): List<SubscriptionGroup> = groupsFlow.value
 
                 override suspend fun getById(id: Long): SubscriptionGroup? = groupsFlow.value.find { it.id == id }
 

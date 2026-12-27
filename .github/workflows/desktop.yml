@@ -4031,6 +4031,19 @@ jobs:
           done
           exit "$failed"
 
+  compare-ui:
+    needs: [android-ci, desktop-kotlin-tests, windows-tests]
+    if: >-
+      always() && !cancelled() && github.event_name == 'push' && inputs.desktop-ref == '' &&
+      (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')
+    uses: ./.github/workflows/compare-ui.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      android-run: ${{ github.run_id }}
+      desktop-run: ${{ github.run_id }}
+
   desktop-final-gate:
     name: Require all PC Desktop validation and coverage
     if: >-
@@ -4045,6 +4058,7 @@ jobs:
       )
     needs:
       - android-ci
+      - compare-ui
       - repository-native-coverage
       - whole-repository-coverage
       - desktop-linux-helper-tests
@@ -4103,6 +4117,7 @@ jobs:
         if: always()
         env:
           ANDROID_RESULT: ${{ needs.android-ci.result }}
+          UI_COMPARISON_RESULT: ${{ needs.compare-ui.result }}
           REPOSITORY_NATIVE_RESULT: ${{ needs.repository-native-coverage.result }}
           WHOLE_REPOSITORY_RESULT: ${{ needs.whole-repository-coverage.result }}
           REPOSITORY_COVERAGE_REQUIRED: ${{ github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot') }}
@@ -4140,6 +4155,7 @@ jobs:
           set -euo pipefail
           failed=0
           for result in \
+            "UI comparison:$UI_COMPARISON_RESULT" \
             "Android CI:$ANDROID_RESULT" \
             "Repository native coverage:$REPOSITORY_NATIVE_RESULT" \
             "Whole-repository coverage:$WHOLE_REPOSITORY_RESULT"; do

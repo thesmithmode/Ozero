@@ -89,10 +89,10 @@ class StartSequenceCoordinatorDecisionCoverageTest {
             capabilities = proxyCapabilities(providesStandalone = true).copy(requiresRoutedProbe = true),
         )
         val coordinator = coordinator(existing, masque)
-        assertFalse(coordinator.callPrivate<Boolean>("needsRoutedProbe", EngineId.WARP))
-        assertFalse(coordinator.callPrivate<Boolean>("needsRoutedProbe", EngineId.FPTN))
-        assertTrue(coordinator.callPrivate<Boolean>("needsRoutedProbe", EngineId.MASQUE))
-        assertFalse(coordinator().callPrivate<Boolean>("needsRoutedProbe", EngineId.MASQUE))
+        assertFalse(coordinator.callPrivate<Boolean>("needsRoutedProbe", EngineId.WARP, false))
+        assertFalse(coordinator.callPrivate<Boolean>("needsRoutedProbe", EngineId.FPTN, false))
+        assertTrue(coordinator.callPrivate<Boolean>("needsRoutedProbe", EngineId.MASQUE, false))
+        assertFalse(coordinator().callPrivate<Boolean>("needsRoutedProbe", EngineId.MASQUE, false))
     }
 
     @Test
@@ -222,6 +222,7 @@ class StartSequenceCoordinatorDecisionCoverageTest {
         coordinator.reportEngineFailure(EngineId.BYEDPI, "candidate failed", notifyFailure = false)
         coordinator.reportEngineFailure(EngineId.BYEDPI, "terminal failed", notifyFailure = true)
 
+        io.mockk.verify(exactly = 0) { watchdog.handleEngineFailure(EngineId.BYEDPI, "candidate failed") }
         io.mockk.verify(exactly = 1) { watchdog.handleEngineFailure(EngineId.BYEDPI, "terminal failed") }
     }
 
@@ -282,7 +283,12 @@ class StartSequenceCoordinatorDecisionCoverageTest {
         reason: String,
         notifyFailure: Boolean,
     ) {
-        callPrivate<Unit>("reportEngineFailure", engineId, reason, notifyFailure)
+        val field = StartSequenceCoordinator::class.java.getDeclaredField("chainRuntime")
+        field.isAccessible = true
+        val runtime = field.get(this)
+        val report = runtime.javaClass.declaredMethods.single { it.name == "reportEngineFailure" }
+        report.isAccessible = true
+        report.invoke(runtime, engineId, reason, notifyFailure)
     }
 
     @Suppress("UNCHECKED_CAST")

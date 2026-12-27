@@ -3,7 +3,7 @@ package ru.ozero.app.ui.logs
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -90,7 +90,7 @@ private fun SharedLogFilterChip(
         modifier = Modifier
             .background(if (selected) colors.selectedBackground else Color.Transparent, shape)
             .then(border)
-            .clickable(onClick = onClick)
+            .selectable(selected = selected, onClick = onClick)
             .then(tag)
             .padding(horizontal = 10.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,

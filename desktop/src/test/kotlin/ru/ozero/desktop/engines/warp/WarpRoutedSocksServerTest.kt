@@ -833,6 +833,7 @@ class WarpRoutedSocksServerTest {
 
     @Test
     fun `UDP ASSOCIATE pins the client endpoint and relays a permitted datagram`() {
+        val confirmed = AtomicInteger()
         DatagramSocket(0, LOOPBACK).use { upstream ->
             upstream.soTimeout = 2_000
             val echoThread = Thread {
@@ -843,7 +844,11 @@ class WarpRoutedSocksServerTest {
                 isDaemon = true
                 start()
             }
-            val server = WarpRoutedSocksServer({ true }, destinationAllowed = { it.isLoopbackAddress })
+            val server = WarpRoutedSocksServer(
+                { true },
+                destinationAllowed = { it.isLoopbackAddress },
+                onConfirmedWarpUdp = { confirmed.incrementAndGet() },
+            )
             val endpoint = server.start()
             Socket(endpoint.host, endpoint.port).use { control ->
                 control.soTimeout = 2_000
@@ -891,6 +896,7 @@ class WarpRoutedSocksServerTest {
                 }
             }
             server.close()
+            assertEquals(0, confirmed.get())
             assertTrue(echoThread.joinResult())
         }
     }

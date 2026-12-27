@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Test
 import ru.ozero.enginescore.RouteLogs
 import ru.ozero.enginescore.RouteNetwork
 import ru.ozero.enginescore.RoutePath
+import ru.ozero.enginescore.SingboxRoutes
+import ru.ozero.enginescore.formatRouteLogEvent
 import ru.ozero.singboxprocess.fake.CommandClientHandler
 import ru.ozero.singboxprocess.fake.CommandClientOptions
 import ru.ozero.singboxprocess.fake.ConnectionEventIterator
@@ -61,11 +63,18 @@ class RouteObservationTest {
         assertNull(classifyRoute("tcp", "unknown"))
     }
 
-    @Test
-    fun `client records only known new connections and clears on close`() {
+    private fun startObservation(): RouteObservation {
         RouteLogs.buffer.reset()
         Libbox.connected = CountDownLatch(1)
-        val observation = RouteObservation { name ->
+        val catalog = SingboxRoutes(
+            """{"outbounds":[
+                {"tag":"direct","type":"direct"},
+                {"tag":"hysteria2","type":"hysteria2"},
+                {"tag":"private","type":"vless","detour":"internal"},
+                {"tag":"internal","type":"socks"}
+            ]}""",
+        )
+        val observation = RouteObservation(catalog) { name ->
             when (name) {
                 "io.nekohasekai.libbox.CommandClientHandler" -> CommandClientHandler::class.java
                 "io.nekohasekai.libbox.CommandClientOptions" -> CommandClientOptions::class.java
@@ -76,6 +85,57 @@ class RouteObservationTest {
         }
         observation.start()
         assertTrue(Libbox.connected.await(5, TimeUnit.SECONDS))
+        return observation
+    }
+
+    @Test
+    fun `pending attempts count once on a reply and never after failure or reset`() {
+        val observation = startObservation()
+        val handler = Libbox.client.handler
+        val attempt = FakeConnection("tcp", "vless", "private", downlinkTotal = 0)
+        try {
+            handler.writeConnectionEvents(
+                FakeEvents(
+                    listOf(
+                        FakeEvent(0, attempt, "ok"),
+                        FakeEvent(0, attempt, "failed"),
+                        FakeEvent(0, attempt, "mismatch"),
+                        FakeEvent(2, FakeConnection("tcp", "direct"), "mismatch"),
+                        FakeEvent(0, attempt, "stale"),
+                        FakeEvent(0, attempt, "short"),
+                        FakeEvent(0, FakeConnection("udp", "direct", downlinkTotal = 0, closedAt = 2), "old"),
+                        FakeEvent(1, null, "old", downlinkDelta = 1),
+                        FakeEvent(1, null, "ok", downlinkDelta = 0),
+                        FakeEvent(2, attempt, "failed"),
+                        FakeEvent(1, null, "failed", downlinkDelta = 42),
+                        FakeEvent(1, null, "missing", downlinkDelta = 42),
+                    ),
+                ),
+            )
+            assertTrue(RouteLogs.buffer.events.value.isEmpty())
+            handler.writeConnectionEvents(
+                FakeEvents(
+                    listOf(
+                        FakeEvent(1, null, "ok", downlinkDelta = 1),
+                        FakeEvent(1, null, "ok", downlinkDelta = 2),
+                        FakeEvent(2, FakeConnection("tcp", "vless", "private"), "ok"),
+                        FakeEvent(2, FakeConnection("tcp", "vless", "private"), "short"),
+                    ),
+                ),
+            )
+            handler.writeConnectionEvents(FakeEvents(listOf(FakeEvent(1, null, "stale", 42)), reset = true))
+            assertEquals(
+                listOf("#1 TCP CHAIN VLESS → SOCKS", "#2 TCP CHAIN VLESS → SOCKS"),
+                RouteLogs.buffer.events.value.map(::formatRouteLogEvent),
+            )
+        } finally {
+            observation.close()
+        }
+    }
+
+    @Test
+    fun `client records only known new connections and clears on close`() {
+        val observation = startObservation()
         val client = Libbox.client
         try {
             assertEquals(4, Libbox.lastCommand)

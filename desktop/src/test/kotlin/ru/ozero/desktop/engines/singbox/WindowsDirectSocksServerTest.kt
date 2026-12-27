@@ -18,6 +18,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -188,7 +189,12 @@ class WindowsDirectSocksServerTest {
     @Test
     fun `oversized udp frame closes only its own destination`() {
         val calls = CopyOnWriteArrayList<DirectDestination>()
-        val server = server()
+        val confirmed = AtomicInteger()
+        val server = WindowsDirectSocksServer(
+            ownsPair = { _, _, _, _ -> true },
+            ownsUdp = { _, _ -> true },
+            onConfirmedUdp = { confirmed.incrementAndGet() },
+        )
         val endpoint = server.start()
         server.activate(123) { _, destination ->
             calls += destination
@@ -215,17 +221,21 @@ class WindowsDirectSocksServerTest {
                     udp.soTimeout = 3_000
                     val first = byteArrayOf(0, 0, 0, 1, 8, 8, 4, 4, 0, 54, 42)
                     val second = byteArrayOf(0, 0, 0, 1, 8, 8, 4, 4, 0, 53, 43)
+                    assertEquals(0, confirmed.get())
                     udp.send(DatagramPacket(first, first.size, target))
-                    udp.send(DatagramPacket(second, second.size, target))
-                    val response = DatagramPacket(ByteArray(128), 128)
-                    udp.receive(response)
-                    assertArrayEquals(second, response.data.copyOf(response.length))
+                    repeat(2) {
+                        udp.send(DatagramPacket(second, second.size, target))
+                        val response = DatagramPacket(ByteArray(128), 128)
+                        udp.receive(response)
+                        assertArrayEquals(second, response.data.copyOf(response.length))
+                    }
                     assertEquals(2, calls.size)
                 }
             }
         } finally {
             server.close()
         }
+        assertEquals(1, confirmed.get())
     }
 
     @Test

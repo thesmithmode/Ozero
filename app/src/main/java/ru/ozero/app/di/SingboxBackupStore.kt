@@ -19,6 +19,9 @@ import ru.ozero.corebackup.SingboxBackupProvider
 import ru.ozero.enginesingbox.SingboxPrefs
 import ru.ozero.enginesingbox.SINGBOX_AUTO_GROUP_KEY
 import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
+import ru.ozero.enginesingbox.SINGBOX_UNAVAILABLE_PIN
+import ru.ozero.enginesingbox.matchesSingboxPin
+import ru.ozero.enginesingbox.singboxPinIdentity
 import ru.ozero.enginesingbox.singboxExcludedCountriesKey
 import ru.ozero.singboxconfig.PersistedProfileRecovery
 import ru.ozero.singboxfmt.AbstractBean
@@ -54,7 +57,7 @@ class SingboxBackupStore @Inject constructor(
         val selected = current[SingboxProbeService.SELECTED_PROFILE_KEY]
         val groups = groupDao.getAll()
         val legacy = current[SingboxProbeService.BEAN_KEY]?.takeIf { selected == null }
-        val autoGroup = current[SINGBOX_AUTO_GROUP_KEY]
+        val autoGroup = current[SINGBOX_AUTO_GROUP_KEY]?.takeIf { id -> groups.any { it.id == id } }
         val pinned = current[SINGBOX_PINNED_PROFILE_KEY]
         val hasSelection = selected != null || legacy != null
         val hasAutoPolicy = autoGroup != null || pinned != null
@@ -81,16 +84,9 @@ class SingboxBackupStore @Inject constructor(
                     .put("profiles", rows),
             )
         }
-        val chain = chainDao.getAll().map { it.profileId }
-        require(chain.all { it in ids } && (selected == null || selected == -1L || selected in ids)) {
-            "Sing-box selection or chain no longer matches the saved profiles"
-        }
-        val result = JSONObject().put("groups", groupArray).put("chain", JSONArray(chain))
-        require((autoGroup == null || groups.any { it.id == autoGroup }) && (pinned == null || pinned in ids)) {
-            "Sing-box automatic selection no longer matches saved profiles"
-        }
+        val result = JSONObject().put("groups", groupArray)
+        exportSelection(current, result, ids)
         autoGroup?.let { result.put("autoGroup", it) }
-        pinned?.let { result.put("pinnedProfile", it) }
         val excluded = JSONObject()
         groups.forEach { group ->
             current[singboxExcludedCountriesKey(group.id)]?.takeIf { it.isNotEmpty() }?.let {
@@ -98,9 +94,26 @@ class SingboxBackupStore @Inject constructor(
             }
         }
         result.put("autoExcludedCountries", excluded)
-        selected?.let { result.put("selected", it) }
         legacy?.let { result.put("standalone", encodeTrustedProfile(it)) }
         return BackupSingbox(result.toString())
+    }
+
+    private suspend fun exportSelection(current: Preferences, result: JSONObject, ids: Set<Long>) {
+        val chain = chainDao.getAll().map { it.profileId }
+        require(chain.all { it in ids }) { "Sing-box chain no longer matches the saved profiles" }
+        result.put("chain", JSONArray(chain))
+        val selected = current[SingboxProbeService.SELECTED_PROFILE_KEY]
+        val pinned = current[SINGBOX_PINNED_PROFILE_KEY]
+        if (pinned != null && !current.matchesSingboxPin(profileDao.getById(pinned))) {
+            require(selected == pinned) { "Invalid sing-box missing pin" }
+            result.put("missingPinnedProfile", true)
+            return
+        }
+        require(selected == null || selected == -1L || selected in ids) {
+            "Sing-box selection no longer matches the saved profiles"
+        }
+        pinned?.let { result.put("pinnedProfile", it) }
+        selected?.let { result.put("selected", it) }
     }
 
     override suspend fun restore(data: BackupSingbox) {
@@ -128,17 +141,19 @@ class SingboxBackupStore @Inject constructor(
                 }
                 chainDao.replace(snapshot.chain.map { mapping.getValue(it) })
                 val picked = snapshot.selected
-                val newId = picked?.let { if (it == -1L) it else mapping.getValue(it) }
+                val newId = picked?.let { if (it < 0) it else mapping.getValue(it) }
                 val blob = if (newId != null && newId > 0) {
                     requireNotNull(profileDao.getById(newId)).beanBlob
                 } else {
                     snapshot.standalone
                 }
                 val next = RestoredSelection(newId, blob)
+                val pinnedId = snapshot.pinned?.let { if (it == SINGBOX_UNAVAILABLE_PIN) it else mapping.getValue(it) }
                 val policy = RestoredAutoPolicy(
                     snapshot.autoGroup?.let(groupMapping::getValue),
-                    snapshot.pinned?.let(mapping::getValue),
+                    pinnedId,
                     snapshot.excluded.mapKeys { (id, _) -> groupMapping.getValue(id) },
+                    pinnedId?.let { profileDao.getById(it)?.singboxPinIdentity() },
                 )
                 db.restoreCommitDao().record(RestoreCommit(token))
                 prefs.edit { values ->
@@ -211,16 +226,7 @@ private class SingboxBackupSnapshot(
             require(groupIds.size == groupIds.distinct().size) { "Duplicate sing-box group reference" }
             val autoGroup = optionalId(root, "autoGroup")
             val pinned = optionalId(root, "pinnedProfile")
-            val excludedObj = if (root.has("autoExcludedCountries")) {
-                requireNotNull(root.optJSONObject("autoExcludedCountries")) { "Invalid sing-box exclusions" }
-            } else {
-                JSONObject()
-            }
-            val excluded = excludedObj.keys().asSequence().associate { key ->
-                val group = key.toLongOrNull() ?: throw IllegalArgumentException("Invalid sing-box group reference")
-                val countries = excludedObj.getJSONArray(key)
-                group to (0 until countries.length()).map { countries.getString(it) }.toSet()
-            }
+            val excluded = parseExclusions(root)
             require(
                 (autoGroup == null || autoGroup in groupIds) &&
                     (pinned == null || pinned in ids) &&
@@ -241,7 +247,28 @@ private class SingboxBackupSnapshot(
             } else {
                 null
             }
+            if (root.has("missingPinnedProfile")) {
+                require(root.get("missingPinnedProfile") == true && pinned == null && selected == null) {
+                    "Invalid sing-box missing pin"
+                }
+                require(standalone == null) { "Conflicting sing-box selection" }
+                return SingboxBackupSnapshot(
+                    groups, chain, SINGBOX_UNAVAILABLE_PIN, null, autoGroup, SINGBOX_UNAVAILABLE_PIN, excluded,
+                )
+            }
             return SingboxBackupSnapshot(groups, chain, selected, standalone, autoGroup, pinned, excluded)
+        }
+
+        private fun parseExclusions(root: JSONObject): Map<Long, Set<String>> {
+            if (!root.has("autoExcludedCountries")) return emptyMap()
+            val excluded = requireNotNull(root.optJSONObject("autoExcludedCountries")) {
+                "Invalid sing-box exclusions"
+            }
+            return excluded.keys().asSequence().associate { key ->
+                val group = key.toLongOrNull() ?: throw IllegalArgumentException("Invalid sing-box group reference")
+                val countries = excluded.getJSONArray(key)
+                group to (0 until countries.length()).map { countries.getString(it) }.toSet()
+            }
         }
 
         private fun parseGroup(json: JSONObject, ids: MutableSet<Long>): ImportedGroup {

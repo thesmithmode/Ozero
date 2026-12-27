@@ -14,9 +14,13 @@ import kotlinx.coroutines.flow.flow
 import org.junit.jupiter.api.Test
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.settings.SettingsModel
+import ru.ozero.singboxconfig.PersistedProtocol
+import ru.ozero.singboxfmt.AnyTlsBean
+import ru.ozero.singboxfmt.Hysteria2Bean
 import ru.ozero.singboxfmt.KryoSerializer
 import ru.ozero.singboxfmt.ShadowsocksBean
 import ru.ozero.singboxfmt.TrojanBean
+import ru.ozero.singboxfmt.TuicBean
 import ru.ozero.singboxfmt.VLESSBean
 import ru.ozero.singboxfmt.VMessBean
 import ru.ozero.singboxroom.dao.ProxyChainDao
@@ -259,6 +263,40 @@ class SingboxEngineAutoSelectTest {
             assertTrue(config.chainBeanBlobs.first().isEmpty())
             assertTrue(config.chainBeanBlobs.last().contentEquals(wrapper.beanBlob))
         }
+
+    @Test
+    fun `pinned selection rejects replacement under the same row id before reconciliation`() =
+        kotlinx.coroutines.test.runTest {
+            val selected = makeProfile(42L, 1L, "original.example.com", 443)
+            val prefs = mutablePreferencesOf(
+                selectedProfileKey to selected.id,
+                beanKey to selected.beanBlob,
+                SINGBOX_PINNED_PROFILE_KEY to selected.id,
+                SINGBOX_PIN_IDENTITY_KEY to requireNotNull(selected.singboxPinIdentity()),
+            )
+            val replacement = makeProfile(42L, 1L, "other.example.com", 443)
+            val engine = buildEngine(prefs = prefs, profilesByGroup = mapOf(1L to listOf(replacement)))
+            assertNull(engine.buildManualConfigAwaitingStorage(null))
+        }
+
+    @Test
+    fun `standalone restored modern profiles use their persisted protocol ids`() = kotlinx.coroutines.test.runTest {
+        val tuic = TuicBean().apply { uuid = "12345678-1234-1234-1234-123456789abc" }
+        val cases = listOf(
+            PersistedProtocol.HYSTERIA2 to Hysteria2Bean(),
+            PersistedProtocol.TUIC to tuic,
+            PersistedProtocol.ANYTLS to AnyTlsBean(),
+        )
+        for ((protocol, bean) in cases) {
+            bean.serverAddress = "server.example"
+            bean.serverPort = 443
+            bean.password = "fixture"
+            val engine = buildEngine(mutablePreferencesOf(beanKey to KryoSerializer.serialize(bean)))
+            val config = assertIs<EngineConfig.Singbox>(engine.buildManualConfigAwaitingStorage(null))
+            assertEquals(protocol.id, config.protocolType)
+            assertNull(config.profileId)
+        }
+    }
 
     @Test
     fun `first manual config reads selected profile from storage snapshot`() = kotlinx.coroutines.test.runTest {

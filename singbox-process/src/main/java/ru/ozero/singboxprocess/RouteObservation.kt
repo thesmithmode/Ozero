@@ -6,6 +6,8 @@ import ru.ozero.enginescore.RouteLogs
 import ru.ozero.enginescore.RouteNetwork
 import ru.ozero.enginescore.RouteOutbound
 import ru.ozero.enginescore.RoutePath
+import ru.ozero.enginescore.SingboxRoutes
+import ru.ozero.enginescore.singboxOutbound
 
 internal fun enableRouteObservation(config: String): String {
     val root = JSONObject(config)
@@ -37,18 +39,20 @@ internal fun classifyRoute(network: String, outboundType: String): Pair<RouteNet
         "udp" -> RouteNetwork.UDP
         else -> return null
     }
-    val path = when (outboundType.lowercase()) {
-        "direct" -> RoutePath.DIRECT
-        "vless", "vmess", "trojan", "shadowsocks", "hysteria2", "tuic", "anytls", "socks", "http", "wireguard" ->
-            RoutePath.PROXY
-        else -> return null
-    }
+    val type = singboxOutbound(outboundType) ?: return null
+    val path = if (type == RouteOutbound.DIRECT) RoutePath.DIRECT else RoutePath.PROXY
     return kind to path
 }
 
-/** Uses only the existing libbox Unix command socket. Native metadata is never retained. */
-internal class RouteObservation(private val findClass: (String) -> Class<*> = Class::forName) {
+/** Uses the existing libbox command socket. Pending entries hold only a native ID and typed hops. */
+internal class RouteObservation(
+    private val catalog: SingboxRoutes,
+    private val findClass: (String) -> Class<*> = { Class.forName(it) },
+) {
+    private data class Pending(val network: RouteNetwork, val route: SingboxRoutes.Hop)
+
     private val lock = Any()
+    private val pending = linkedMapOf<String, Pending>()
     private var closed = false
     private var client: Any? = null
 
@@ -57,8 +61,9 @@ internal class RouteObservation(private val findClass: (String) -> Class<*> = Cl
             runCatching {
                 val handlerType = findClass("io.nekohasekai.libbox.CommandClientHandler")
                 val handler = Proxy.newProxyInstance(handlerType.classLoader, arrayOf(handlerType)) { _, method, args ->
-                    if (method.name == "writeConnectionEvents") {
-                        args?.firstOrNull()?.let { writeEvents(it) }
+                    when (method.name) {
+                        "writeConnectionEvents" -> args?.firstOrNull()?.let { writeEvents(it) }
+                        "disconnected" -> synchronized(lock) { pending.clear() }
                     }
                     null
                 }
@@ -86,6 +91,7 @@ internal class RouteObservation(private val findClass: (String) -> Class<*> = Cl
     fun close() {
         val connection = synchronized(lock) {
             closed = true
+            pending.clear()
             val previous = client
             client = null
             RouteLogs.buffer.reset()
@@ -96,29 +102,67 @@ internal class RouteObservation(private val findClass: (String) -> Class<*> = Cl
 
     private fun writeEvents(events: Any) {
         runCatching {
+            if (events.read("getReset") == true) synchronized(lock) { pending.clear() }
             val iterator = events.javaClass.getMethod("iterator").invoke(events)
             val iteratorType = findClass("io.nekohasekai.libbox.ConnectionEventIterator")
             val hasNext = iteratorType.getMethod("hasNext")
             val next = iteratorType.getMethod("next")
             while (hasNext.invoke(iterator) == true) {
                 val event = next.invoke(iterator) ?: continue
-                if ((event.javaClass.getMethod("getType").invoke(event) as Number).toInt() != 0) continue
-                val connection = event.javaClass.getMethod("getConnection").invoke(event) ?: continue
-                val network = connection.javaClass.getMethod("getNetwork").invoke(connection) as? String ?: continue
-                val outbound =
-                    connection.javaClass.getMethod("getOutboundType").invoke(connection) as? String
-                        ?: continue
-                val (routeNetwork, path) = classifyRoute(network, outbound) ?: continue
                 synchronized(lock) {
-                    if (!closed) {
-                        RouteLogs.buffer.record(
-                            routeNetwork,
-                            path,
-                            RouteOutbound.entries.firstOrNull { it.name.equals(outbound, ignoreCase = true) },
-                        )
-                    }
+                    if (closed) return
+                    accept(event)
                 }
             }
+        }.onFailure { synchronized(lock) { pending.clear() } }
+    }
+
+    private fun accept(event: Any) {
+        val id = (event.read("getID") as? String)?.takeIf { it.length in 1..64 } ?: return
+        when ((event.read("getType") as? Number)?.toInt()) {
+            NEW -> {
+                pending.remove(id)
+                val connection = event.read("getConnection") ?: return
+                val attempt = identify(connection) ?: return
+                if (connection.hasReply()) {
+                    RouteLogs.buffer.record(attempt.network, attempt.route)
+                } else if (connection.read("getClosedAt") == 0L) {
+                    if (pending.size >= MAX_PENDING) pending.remove(pending.keys.first())
+                    pending[id] = attempt
+                }
+            }
+            UPDATE -> {
+                if ((event.read("getDownlinkDelta") as? Long ?: 0L) > 0) {
+                    pending.remove(id)?.let { RouteLogs.buffer.record(it.network, it.route) }
+                }
+            }
+            CLOSED -> {
+                val attempt = pending.remove(id) ?: return
+                val connection = event.read("getConnection") ?: return
+                if (connection.hasReply() && identify(connection) == attempt) {
+                    RouteLogs.buffer.record(attempt.network, attempt.route)
+                }
+            }
+            else -> pending.remove(id)
         }
+    }
+
+    private fun identify(connection: Any): Pending? {
+        val network = connection.read("getNetwork") as? String ?: return null
+        val type = connection.read("getOutboundType") as? String ?: return null
+        val tag = connection.read("getOutbound") as? String ?: return null
+        val kind = classifyRoute(network, type)?.first ?: return null
+        return Pending(kind, catalog.resolve(tag, type) ?: return null)
+    }
+
+    private fun Any.hasReply(): Boolean = (read("getDownlinkTotal") as? Long ?: 0L) > 0
+
+    private fun Any.read(getter: String): Any? = javaClass.getMethod(getter).invoke(this)
+
+    private companion object {
+        const val NEW = 0
+        const val UPDATE = 1
+        const val CLOSED = 2
+        const val MAX_PENDING = 1024
     }
 }

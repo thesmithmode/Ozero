@@ -18,6 +18,11 @@ internal class DesktopAutoHistory(private val history: EngineAttemptHistory = En
     }
 
     @Synchronized
+    fun selectionChanged() {
+        generation++
+    }
+
+    @Synchronized
     fun clearFailures() = history.clearAll()
 
     @Synchronized

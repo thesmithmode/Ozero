@@ -51,6 +51,71 @@ class RouteLogsTest {
 
 class RouteLogWireTest {
     @Test
+    fun `chain retains only typed hops in the bounded buffer and wire format`() {
+        val buffer = RouteLogBuffer()
+        val catalog = SingboxRoutes(
+            """{"outbounds":[
+                {"tag":"private","type":"vless","detour":"internal"},
+                {"tag":"internal","type":"socks","server":"secret.example"}
+            ]}""",
+        )
+        val route = checkNotNull(catalog.resolve("private", "vless"))
+        buffer.record(RouteNetwork.TCP, route)
+        val event = buffer.events.value.single()
+        assertEquals("#1 TCP CHAIN VLESS → SOCKS", formatRouteLogEvent(event))
+        val wire = encodeRouteLogEvent(event)
+        assertEquals("1|TCP|CHAIN|${event.timestampMs}|VLESS>SOCKS", wire)
+        assertEquals(event, decodeRouteLogEvent(wire))
+        assertNull(decodeRouteLogEvent("1|TCP|CHAIN|0|VLESS>secret.example"))
+        assertNull(decodeRouteLogEvent("1|TCP|DIRECT|0|VLESS>SOCKS"))
+    }
+
+    @Test
+    fun `ambiguous route fields and control characters disable observation`() {
+        val entries = listOf(
+            """{"type":"vless","tag":"private","Detour":"missing"}""",
+            """{"type":"vless","tag":"private","TAG":"other"}""",
+            """{"type":"vless","tag":"private\ninbound"}""",
+            """{"type":"vless","tag":"private"},{"type":"direct","tag":"private"}""",
+        )
+        entries.forEach { entriesJson ->
+            val catalog = SingboxRoutes("""{"outbounds":[$entriesJson]}""")
+            assertEquals(false, catalog.canObserve)
+            assertNull(catalog.resolve("private", "vless"))
+        }
+    }
+
+    @Test
+    fun `resolved suffixes never bypass the hop bound`() {
+        val outbounds = (1..16).joinToString(",") { index ->
+            """{"tag":"$index","type":"socks","detour":"${index - 1}"}"""
+        }
+        val catalog = SingboxRoutes("""{"outbounds":[{"type":"direct","tag":"0"},$outbounds]}""")
+        assertEquals(RoutePath.CHAIN, catalog.resolve("15", "socks")?.path)
+        assertNull(catalog.resolve("16", "socks"))
+    }
+
+    @Test
+    fun `unresolved detours and conflicting outbound observations cannot identify a route`() {
+        val catalog = SingboxRoutes(
+            """{"outbounds":[
+                {"tag":"loop","type":"vless","detour":"loop"},
+                {"tag":"broken","type":"socks","detour":"missing"},
+                {"tag":"dynamic","type":"vless","detour":"group"},
+                {"tag":"group","type":"selector","outbounds":["direct"]},
+                {"tag":"direct","type":"direct"}
+            ]}""",
+        )
+        assertNull(catalog.resolve("loop", "vless"))
+        assertNull(catalog.resolve("broken", "socks"))
+        assertNull(catalog.resolve("dynamic", "vless"))
+        assertNull(catalog.resolve("group", "selector"))
+        assertNull(catalog.resolve("direct", "socks"))
+        assertNull(catalog.resolve("missing", "direct"))
+        assertEquals(RoutePath.DIRECT, catalog.resolve("direct", "DIRECT")?.path)
+    }
+
+    @Test
     fun `display format contains only typed route fields`() {
         val event = RouteLogEvent(3, RouteNetwork.UDP, RoutePath.PROXY, 123, RouteOutbound.HYSTERIA2)
         assertEquals("#3 UDP PROXY HYSTERIA2", formatRouteLogEvent(event))

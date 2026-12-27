@@ -43,13 +43,13 @@ class SubscriptionUpdateWorkerBehaviorMatrixTest {
             val group = dueGroup(case.name)
             val dao = mockk<SubscriptionGroupDao>()
             val updater = mockk<RawUpdater>()
-            coEvery { dao.getAll() } returns listOf(group)
+            coEvery { dao.getAllForRefresh() } returns listOf(group)
             val refreshResult: Result<Int> = if (case.failure == null) {
                 Result.success(1)
             } else {
                 Result.failure(case.failure)
             }
-            coEvery { updater.refresh(group) } returns refreshResult
+            coEvery { updater.refreshIfDue(group) } returns refreshResult
 
             val result = worker(dao, updater).doWork()
 
@@ -58,7 +58,7 @@ class SubscriptionUpdateWorkerBehaviorMatrixTest {
                 result,
                 case.name,
             )
-            coVerify(exactly = 1) { updater.refresh(group) }
+            coVerify(exactly = 1) { updater.refreshIfDue(group) }
         }
     }
 
@@ -67,15 +67,15 @@ class SubscriptionUpdateWorkerBehaviorMatrixTest {
         val groups = listOf(dueGroup("permanent"), dueGroup("transient"), dueGroup("success"))
         val dao = mockk<SubscriptionGroupDao>()
         val updater = mockk<RawUpdater>()
-        coEvery { dao.getAll() } returns groups
-        coEvery { updater.refresh(groups[0]) } returns Result.failure(IllegalArgumentException("bad payload"))
-        coEvery { updater.refresh(groups[1]) } returns Result.failure(IOException("connection reset"))
-        coEvery { updater.refresh(groups[2]) } returns Result.success(4)
+        coEvery { dao.getAllForRefresh() } returns groups
+        coEvery { updater.refreshIfDue(groups[0]) } returns Result.failure(IllegalArgumentException("bad payload"))
+        coEvery { updater.refreshIfDue(groups[1]) } returns Result.failure(IOException("connection reset"))
+        coEvery { updater.refreshIfDue(groups[2]) } returns Result.success(4)
 
         val result = worker(dao, updater).doWork()
 
         assertEquals(ListenableWorker.Result.retry(), result)
-        groups.forEach { group -> coVerify(exactly = 1) { updater.refresh(group) } }
+        groups.forEach { group -> coVerify(exactly = 1) { updater.refreshIfDue(group) } }
     }
 
     @Test
@@ -89,12 +89,12 @@ class SubscriptionUpdateWorkerBehaviorMatrixTest {
         cases.forEach { groups ->
             val dao = mockk<SubscriptionGroupDao>()
             val updater = mockk<RawUpdater>()
-            coEvery { dao.getAll() } returns groups
+            coEvery { dao.getAllForRefresh() } returns groups
 
             val result = worker(dao, updater).doWork()
 
             assertEquals(ListenableWorker.Result.success(), result)
-            coVerify(exactly = 0) { updater.refresh(any()) }
+            coVerify(exactly = 0) { updater.refreshIfDue(any()) }
         }
     }
 
@@ -102,11 +102,11 @@ class SubscriptionUpdateWorkerBehaviorMatrixTest {
     fun `cancellation from group storage propagates and skips refresh`() = runTest {
         val dao = mockk<SubscriptionGroupDao>()
         val updater = mockk<RawUpdater>()
-        coEvery { dao.getAll() } throws CancellationException("worker stopped")
+        coEvery { dao.getAllForRefresh() } throws CancellationException("worker stopped")
 
         assertFailsWith<CancellationException> { worker(dao, updater).doWork() }
 
-        coVerify(exactly = 0) { updater.refresh(any()) }
+        coVerify(exactly = 0) { updater.refreshIfDue(any()) }
     }
 
     @Test
@@ -114,13 +114,13 @@ class SubscriptionUpdateWorkerBehaviorMatrixTest {
         val groups = listOf(dueGroup("cancel"), dueGroup("must-not-run"))
         val dao = mockk<SubscriptionGroupDao>()
         val updater = mockk<RawUpdater>()
-        coEvery { dao.getAll() } returns groups
-        coEvery { updater.refresh(groups[0]) } throws CancellationException("worker stopped")
+        coEvery { dao.getAllForRefresh() } returns groups
+        coEvery { updater.refreshIfDue(groups[0]) } throws CancellationException("worker stopped")
 
         assertFailsWith<CancellationException> { worker(dao, updater).doWork() }
 
-        coVerify(exactly = 1) { updater.refresh(groups[0]) }
-        coVerify(exactly = 0) { updater.refresh(groups[1]) }
+        coVerify(exactly = 1) { updater.refreshIfDue(groups[0]) }
+        coVerify(exactly = 0) { updater.refreshIfDue(groups[1]) }
     }
 
     private fun worker(dao: SubscriptionGroupDao, updater: RawUpdater): SubscriptionUpdateWorker {

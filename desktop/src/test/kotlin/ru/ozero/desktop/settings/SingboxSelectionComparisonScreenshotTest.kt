@@ -26,8 +26,13 @@ import ru.ozero.app.ui.settings.engines.SingboxChainComparisonFixture
 import ru.ozero.app.ui.settings.engines.SingboxConfirmDialog
 import ru.ozero.app.ui.settings.engines.SingboxSelectionComparisonFixture
 import ru.ozero.app.ui.settings.engines.SingboxSubscriptionFieldsComparisonFixture
+import ru.ozero.app.ui.settings.engines.checkAutomaticGroup
+import ru.ozero.app.ui.settings.engines.checkSingboxToolbar
+import ru.ozero.app.ui.settings.engines.selectAutomaticGroup
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.OzeroDesktopTheme
+import ru.ozero.desktop.SINGBOX_AUTOMATIC_SELECTION_ID
+import ru.ozero.desktop.SINGBOX_PROFILE_ID_PREFIX
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.saveComparisonScreenshot
@@ -91,6 +96,8 @@ class SingboxSelectionComparisonScreenshotTest {
     @Test
     fun actualDesktopScreenWithChainAt360Dp() = runComposeUiTest {
         val chainEnabled = mutableStateOf(false)
+        val automaticGroup = mutableStateOf<String?>(null)
+        val actions = mutableListOf<String>()
         val group = DesktopSubscriptionGroup(
             id = "fixture",
             name = "Fixture subscription",
@@ -121,7 +128,19 @@ class SingboxSelectionComparisonScreenshotTest {
                         ),
                         subscriptionState = SingboxSubscriptionState(subscriptions = listOf(group)),
                         selection = SingboxSubscriptionSelection(
-                            selectedSubscriptionProfileId = "primary",
+                            selectedSubscriptionProfileId = if (automaticGroup.value == null) {
+                                "primary"
+                            } else {
+                                SINGBOX_AUTOMATIC_SELECTION_ID.removePrefix(SINGBOX_PROFILE_ID_PREFIX)
+                            },
+                            automaticSelected = automaticGroup.value != null,
+                            autoGroupId = automaticGroup.value,
+                            onSelectAutoGroup = {
+                                actions += "auto:$it"
+                                automaticGroup.value = it
+                            },
+                            onPinProfile = { profile, enabled -> actions += "pin:${profile.id}:$enabled" },
+                            onSelectSubscriptionProfile = { actions += "manual:${it.id}" },
                             chainProfileIds = listOf("berlin", "tokyo"),
                             byeDpiChainEnabled = chainEnabled.value,
                             byeDpiChainAvailable = true,
@@ -141,10 +160,15 @@ class SingboxSelectionComparisonScreenshotTest {
         onAllNodesWithText("Berlin")[0].assertIsDisplayed()
         onAllNodesWithText("Berlin")[1].assertIsDisplayed()
         onNodeWithTag("desktop-singbox-chain-berlin-down").assertIsDisplayed()
+        checkSingboxToolbar()
         saveComparisonScreenshot(viewport, "singbox-screen-360.png")
         onNodeWithTag("singbox_bye_dpi_chain").performClick()
         assertEquals(true, chainEnabled.value)
         saveComparisonScreenshot(viewport, "singbox-chain-enabled-360.png")
+        selectAutomaticGroup(group.id)
+        assertEquals(listOf("pin:primary:true", "auto:fixture"), actions)
+        checkAutomaticGroup(group.id)
+        saveComparisonScreenshot(viewport, "singbox-group-auto-360.png")
     }
 
     @Test

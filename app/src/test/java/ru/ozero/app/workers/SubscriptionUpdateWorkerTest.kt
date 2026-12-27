@@ -15,6 +15,7 @@ import androidx.work.WorkerParameters
 import androidx.work.testing.TestListenableWorkerBuilder
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifySequence
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
@@ -27,6 +28,7 @@ import org.robolectric.RuntimeEnvironment
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 import ru.ozero.singboxsubscription.RawUpdater
+import ru.ozero.singboxsubscription.SubscriptionRefreshSchedule
 import ru.ozero.singboxsubscription.isTransientSubscriptionRefreshFailure
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -44,93 +46,6 @@ class SubscriptionUpdateWorkerTest {
         assertTrue(isTransientSubscriptionRefreshFailure(SocketTimeoutException("timeout")))
         assertTrue(isTransientSubscriptionRefreshFailure(IOException("connection reset")))
         assertFalse(isTransientSubscriptionRefreshFailure(IllegalArgumentException("unsupported")))
-    }
-
-    @Test
-    fun `auto update predicate skips local manual groups without subscription url`() {
-        val due = 24L * 60 * 60 * 1000
-        val group = SubscriptionGroup(
-            name = "Manual",
-            subscriptionUrl = "",
-            autoUpdate = true,
-            lastUpdated = 0,
-        )
-
-        assertFalse(group.shouldRunSingboxSubscriptionUpdate(now = due))
-    }
-
-    @Test
-    fun `auto update predicate accepts due remote subscription`() {
-        val due = 24L * 60 * 60 * 1000
-        val group = SubscriptionGroup(
-            name = "Remote",
-            subscriptionUrl = "https://example.com/sub",
-            lastUpdated = 0,
-        )
-
-        assertTrue(group.shouldRunSingboxSubscriptionUpdate(now = due))
-    }
-
-    @Test
-    fun `auto update predicate uses individual delay`() {
-        val group = SubscriptionGroup(
-            name = "Remote",
-            subscriptionUrl = "https://example.com/sub",
-            autoUpdateDelay = 60,
-            lastUpdated = 1L,
-            lastAttemptAt = 1L,
-        )
-
-        assertFalse(group.shouldRunSingboxSubscriptionUpdate(now = TimeUnit.MINUTES.toMillis(59)))
-        // Timestamps are milliseconds and lastUpdated is 1, so at exactly 60 minutes
-        // the interval has not quite elapsed.
-        assertFalse(group.shouldRunSingboxSubscriptionUpdate(now = TimeUnit.MINUTES.toMillis(60)))
-        assertTrue(group.shouldRunSingboxSubscriptionUpdate(now = TimeUnit.MINUTES.toMillis(60) + 1))
-    }
-
-    @Test
-    fun `auto update predicate treats future timestamps as elapsed after clock rollback`() {
-        val now = TimeUnit.HOURS.toMillis(1)
-        val group = SubscriptionGroup(
-            name = "Remote",
-            subscriptionUrl = "https://example.com/sub",
-            lastUpdated = now + TimeUnit.DAYS.toMillis(1),
-            lastAttemptAt = now + TimeUnit.DAYS.toMillis(1),
-        )
-
-        assertTrue(group.shouldRunSingboxSubscriptionUpdate(now))
-    }
-
-    @Test
-    fun `auto update interval clamps unsafe values`() {
-        val tooShort = SubscriptionGroup(name = "Short", autoUpdateDelay = Int.MIN_VALUE)
-        val tooLong = SubscriptionGroup(name = "Long", autoUpdateDelay = Int.MAX_VALUE)
-
-        assertEquals(
-            TimeUnit.MINUTES.toMillis(SubscriptionUpdateWorker.MIN_UPDATE_DELAY_MINUTES),
-            tooShort.singboxSubscriptionUpdateIntervalMs(),
-        )
-        assertEquals(
-            TimeUnit.MINUTES.toMillis(SubscriptionUpdateWorker.MAX_UPDATE_DELAY_MINUTES),
-            tooLong.singboxSubscriptionUpdateIntervalMs(),
-        )
-    }
-
-    @Test
-    fun `failed refresh is throttled until retry delay elapses`() {
-        val now = TimeUnit.HOURS.toMillis(1)
-        val group = SubscriptionGroup(
-            name = "Remote",
-            subscriptionUrl = "https://example.com/sub",
-            lastAttemptAt = now - TimeUnit.MINUTES.toMillis(14),
-        )
-
-        assertFalse(group.shouldRunSingboxSubscriptionUpdate(now))
-        assertTrue(
-            group.shouldRunSingboxSubscriptionUpdate(
-                now + TimeUnit.MINUTES.toMillis(1),
-            ),
-        )
     }
 
     @Test
@@ -160,15 +75,15 @@ class SubscriptionUpdateWorkerTest {
         assertEquals(BackoffPolicy.EXPONENTIAL, immediate.captured.workSpec.backoffPolicy)
         assertEquals(BackoffPolicy.EXPONENTIAL, periodic.captured.workSpec.backoffPolicy)
         assertEquals(
-            TimeUnit.MINUTES.toMillis(SubscriptionUpdateWorker.FAILURE_RETRY_DELAY_MINUTES),
+            TimeUnit.MINUTES.toMillis(SubscriptionRefreshSchedule.FAILURE_RETRY_DELAY_MINUTES),
             immediate.captured.workSpec.backoffDelayDuration,
         )
         assertEquals(
-            TimeUnit.MINUTES.toMillis(SubscriptionUpdateWorker.FAILURE_RETRY_DELAY_MINUTES),
+            TimeUnit.MINUTES.toMillis(SubscriptionRefreshSchedule.FAILURE_RETRY_DELAY_MINUTES),
             periodic.captured.workSpec.backoffDelayDuration,
         )
         assertEquals(
-            TimeUnit.MINUTES.toMillis(SubscriptionUpdateWorker.MIN_UPDATE_DELAY_MINUTES),
+            TimeUnit.MINUTES.toMillis(SubscriptionRefreshSchedule.MIN_UPDATE_DELAY_MINUTES),
             periodic.captured.workSpec.intervalDuration,
         )
     }
@@ -188,31 +103,33 @@ class SubscriptionUpdateWorkerTest {
         )
         val dao = mockk<SubscriptionGroupDao>()
         val updater = mockk<RawUpdater>()
-        coEvery { dao.getAll() } returns groups
+        coEvery { dao.getAllForRefresh() } returns groups
 
         val result = worker(dao, updater).doWork()
 
         assertEquals(ListenableWorker.Result.success(), result)
-        coVerify(exactly = 0) { updater.refresh(any()) }
+        coVerify(exactly = 0) { updater.refreshIfDue(any()) }
     }
 
     @Test
     fun `doWork refreshes only due subscriptions and retries transient failures`() = runTest {
         val due = listOf(
-            SubscriptionGroup(name = "first", subscriptionUrl = "https://example.com/a"),
-            SubscriptionGroup(name = "second", subscriptionUrl = "https://example.com/b"),
+            SubscriptionGroup(name = "empty", subscriptionUrl = "https://example.com/a", userOrder = 1),
+            SubscriptionGroup(name = "cached", subscriptionUrl = "https://example.com/b", userOrder = 0),
         )
         val dao = mockk<SubscriptionGroupDao>()
         val updater = mockk<RawUpdater>()
-        coEvery { dao.getAll() } returns due
-        coEvery { updater.refresh(due[0]) } returns Result.success(2)
-        coEvery { updater.refresh(due[1]) } returns Result.failure(IOException("connection reset"))
+        coEvery { dao.getAllForRefresh() } returns due
+        coEvery { updater.refreshIfDue(due[0]) } returns Result.success(2)
+        coEvery { updater.refreshIfDue(due[1]) } returns Result.failure(IOException("connection reset"))
 
         val result = worker(dao, updater).doWork()
 
         assertEquals(ListenableWorker.Result.retry(), result)
-        coVerify(exactly = 1) { updater.refresh(due[0]) }
-        coVerify(exactly = 1) { updater.refresh(due[1]) }
+        coVerifySequence {
+            updater.refreshIfDue(due[0])
+            updater.refreshIfDue(due[1])
+        }
     }
 
     @Test
@@ -220,13 +137,13 @@ class SubscriptionUpdateWorkerTest {
         val due = SubscriptionGroup(name = "invalid", subscriptionUrl = "https://example.com/a")
         val dao = mockk<SubscriptionGroupDao>()
         val updater = mockk<RawUpdater>()
-        coEvery { dao.getAll() } returns listOf(due)
-        coEvery { updater.refresh(due) } returns Result.failure(IllegalArgumentException("invalid payload"))
+        coEvery { dao.getAllForRefresh() } returns listOf(due)
+        coEvery { updater.refreshIfDue(due) } returns Result.failure(IllegalArgumentException("invalid payload"))
 
         val result = worker(dao, updater).doWork()
 
         assertEquals(ListenableWorker.Result.success(), result)
-        coVerify(exactly = 1) { updater.refresh(due) }
+        coVerify(exactly = 1) { updater.refreshIfDue(due) }
     }
 
     private fun worker(dao: SubscriptionGroupDao, updater: RawUpdater): SubscriptionUpdateWorker {

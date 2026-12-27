@@ -41,6 +41,8 @@ public final class GfVpnRuntime implements AutoCloseable {
     private boolean bound;
     private boolean closed;
     private boolean started;
+    private boolean startDispatched;
+    private volatile boolean releasedWithoutStart;
     private boolean manualVerificationSeen;
     private int sequence;
     private int pendingOperation;
@@ -199,6 +201,7 @@ public final class GfVpnRuntime implements AutoCloseable {
         message.arg1 = sequence;
         message.replyTo = replies;
         message.setData(pendingInput);
+        if (pendingOperation == GfVpnProcessService.START) startDispatched = true;
         try { remote.send(message); } catch (RemoteException failure) { fail(failure); }
         finally { closeInput(pendingInput); }
     }
@@ -288,8 +291,13 @@ public final class GfVpnRuntime implements AutoCloseable {
         }
         if (bound) {
             bound = false;
-            try { context.unbindService(connection); } catch (IllegalArgumentException ignored) { }
+            try { context.unbindService(connection); } catch (IllegalArgumentException ignored) { return; }
         }
+        releasedWithoutStart = !startDispatched;
+    }
+
+    boolean releasedWithoutStart() {
+        return releasedWithoutStart;
     }
 
     @Override public void close() {

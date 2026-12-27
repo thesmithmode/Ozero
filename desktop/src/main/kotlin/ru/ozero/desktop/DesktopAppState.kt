@@ -152,12 +152,15 @@ internal class DesktopAppState(
     var onboarding by run { mutableStateOf(initialOnboarding) }
     val preferencesStore = run { DesktopPreferencesStore() }
     val autoHistory = DesktopAutoHistory()
-    private fun <T> invalidatingConfigState(initial: T): kotlin.properties.ReadWriteProperty<Any?, T> {
+    private fun <T> invalidatingConfigState(
+        initial: T,
+        changed: (T, T) -> Boolean = { old, new -> old != new },
+    ): kotlin.properties.ReadWriteProperty<Any?, T> {
         val state = mutableStateOf(initial)
         return object : kotlin.properties.ReadWriteProperty<Any?, T> {
             override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>): T = state.value
             override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: T) {
-                if (state.value != value) autoHistory.configurationChanged()
+                if (changed(state.value, value)) autoHistory.configurationChanged()
                 state.value = value
             }
         }
@@ -174,14 +177,27 @@ internal class DesktopAppState(
     var userPreferences: DesktopUserPreferences
         get() = userPreferencesState.value
         set(value) {
-            synchronized(operaAttemptLock) {
-                val old = userPreferencesState.value
-                if (old != value) gfVpnHomeInputRevision.incrementAndGet()
-                if (desktopAutoConfigurationChanged(old, value)) autoHistory.configurationChanged()
-                if (old.operaAttemptInputs() != value.operaAttemptInputs()) operaAttemptGeneration.incrementAndGet()
-                userPreferencesState.value = value
-            }
+            publishUserPreferences(value)
         }
+
+    fun publishUserPreferences(value: DesktopUserPreferences, firstWarpProfileId: String? = null) {
+        synchronized(operaAttemptLock) {
+            val old = userPreferencesState.value
+            if (old != value) gfVpnHomeInputRevision.incrementAndGet()
+            // First connect commits its own slot. Any other input change must still invalidate the attempt.
+            val expected = firstWarpProfileId?.let {
+                old.copy(lastEngineId = WARP_ENGINE_ID, selectedServerId = WARP_PROFILE_ID_PREFIX + it)
+            } ?: old
+            if (desktopAutoConfigurationChanged(expected, value)) {
+                autoHistory.configurationChanged()
+            } else if (old.manualEngineId != value.manualEngineId || old.engineAutoPriority != value.engineAutoPriority) {
+                autoHistory.selectionChanged()
+            }
+            if (old.operaAttemptInputs() != value.operaAttemptInputs()) operaAttemptGeneration.incrementAndGet()
+            userPreferencesState.value = value
+        }
+    }
+
     var settingsDestination by navigationState.settingsDestinationState
     val singboxProfileStore = DesktopSingboxProfileStore()
     val singboxAutomaticCatalog = DesktopSingboxAutomaticCatalog()
@@ -206,7 +222,14 @@ internal class DesktopAppState(
     }
     var subscriptionStoreAvailable by run { mutableStateOf(loadedSubscriptionGroups.isSuccess) }
     var subscriptionGroups: List<DesktopSubscriptionGroup> by
-        invalidatingConfigState(loadedSubscriptionGroups.getOrDefault(emptyList()))
+        invalidatingConfigState(loadedSubscriptionGroups.getOrDefault(emptyList())) { old, updated ->
+            // Refresh timestamps, error codes and traffic counters do not affect the connection plan.
+            old.size != updated.size || old.indices.any { index ->
+                val before = old[index]
+                val after = updated[index]
+                before.id != after.id || before.userOrder != after.userOrder || before.profiles != after.profiles
+            }
+        }
     private val initialProfile: SingboxDesktopProfile? = run {
         if (userPreferences.isLocalSingboxSelection()) {
             try {
@@ -258,8 +281,19 @@ internal class DesktopAppState(
     val warpProfileStore = run { DesktopWarpProfileStore() }
     val loadedWarpProfiles = run { runCatching { warpProfileStore.load() } }
     var warpProfileStoreAvailable by mutableStateOf(loadedWarpProfiles.isSuccess)
-    var warpProfiles: List<DesktopWarpProfileSlot> by
-        invalidatingConfigState(loadedWarpProfiles.getOrDefault(emptyList()))
+    private val warpProfilesState = mutableStateOf(loadedWarpProfiles.getOrDefault(emptyList()))
+    var warpProfiles: List<DesktopWarpProfileSlot>
+        get() = warpProfilesState.value
+        set(value) {
+            if (warpProfilesState.value != value) autoHistory.configurationChanged()
+            warpProfilesState.value = value
+        }
+
+    fun publishFirstWarpProfile(slot: DesktopWarpProfileSlot) {
+        check(warpProfiles.isEmpty())
+        warpProfilesState.value = listOf(slot)
+    }
+
     val masqueProfileStore = run { DesktopMasqueProfileStore() }
     val loadedMasqueSettings = run { runCatching { masqueProfileStore.load() } }
     var masqueSettings: DesktopMasqueSettings by

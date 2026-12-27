@@ -8,7 +8,7 @@ internal class WarpUdpMappings(
     private val capacity: Int,
     private val now: () -> Long = System::nanoTime,
 ) {
-    private data class Mapping(val encodedAddress: ByteArray, val activeAt: Long)
+    private class Mapping(val encodedAddress: ByteArray, val activeAt: Long, var delivered: Boolean)
     private val recent = linkedMapOf<InetSocketAddress, Mapping>()
 
     init {
@@ -16,9 +16,18 @@ internal class WarpUdpMappings(
     }
 
     fun record(target: InetSocketAddress, encodedAddress: ByteArray) {
-        recent.remove(target)
+        val previous = recent.remove(target)
         if (recent.size == capacity) recent.remove(recent.keys.first())
-        recent[target] = Mapping(encodedAddress, now())
+        val time = now()
+        val delivered = previous != null && previous.delivered && time - previous.activeAt < IDLE_TIMEOUT_NANOS
+        recent[target] = Mapping(encodedAddress, time, delivered)
+    }
+
+    fun markDelivered(target: InetSocketAddress): Boolean {
+        val mapping = recent[target] ?: return false
+        if (mapping.delivered) return false
+        mapping.delivered = true
+        return true
     }
 
     fun replyAddress(target: InetSocketAddress): ByteArray? {

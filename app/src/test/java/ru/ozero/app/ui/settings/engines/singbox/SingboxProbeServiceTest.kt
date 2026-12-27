@@ -20,6 +20,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import ru.ozero.enginesingbox.RoutedProbeResult
 import ru.ozero.enginesingbox.SingboxEngine
+import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.VpnSocketProtector
@@ -159,6 +160,20 @@ class SingboxProbeServiceTest {
         val socket = mockk<ParcelFileDescriptor>(relaxed = true)
         every { socket.fd } returns fd
         return socket
+    }
+
+    @Test
+    fun `probe result never replaces a missing pinned server`() = runTest {
+        val prefsFlow = MutableStateFlow<Preferences>(
+            mutablePreferencesOf(selectedProfileKey to 42L, SINGBOX_PINNED_PROFILE_KEY to 42L),
+        )
+        val dao = FakeProxyProfileDao()
+        val candidate = makeProfile(7L, "probe.example", 443)
+        val probe = FakeProfileProbe(mapOf("probe.example:443" to 24))
+        SingboxProbeService(dao, flowDataStore(prefsFlow), probe).probeAndAutoSelect(listOf(candidate))
+        assertEquals(24, dao.latencies[7L])
+        assertEquals(42L, prefsFlow.value[selectedProfileKey])
+        assertNull(prefsFlow.value[beanKey])
     }
 
     @Test

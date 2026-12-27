@@ -115,6 +115,7 @@ class LogsViewModel @Inject constructor(
     }
 
     fun clear() {
+        if (_tagFilter.value == "route") _tagFilter.value = FILTER_ALL
         viewModelScope.launch(ioContext) {
             reader.clearAll()
             UnifiedLogger.clear()
@@ -160,6 +161,11 @@ class LogsViewModel @Inject constructor(
 
 internal fun LogsUiState.withRouteEvents(events: List<ru.ozero.enginescore.RouteLogEvent>): LogsUiState =
     copy(
+        tagFilter = if (tagFilter == "route" && events.isEmpty() && tagFilter !in availableTags) {
+            FILTER_ALL
+        } else {
+            tagFilter
+        },
         entries = entries + events.map { event ->
             LogEntry(
                 timestampMs = event.timestampMs,

@@ -51,11 +51,8 @@ import ru.ozero.singboxconfig.RecoveryFailureCategory
 import ru.ozero.singboxconfig.PersistedProtocol
 import ru.ozero.singboxfmt.AbstractBean
 import ru.ozero.singboxfmt.KryoSerializer
-import ru.ozero.singboxfmt.ShadowsocksBean
 import ru.ozero.singboxfmt.StandardV2RayBean
-import ru.ozero.singboxfmt.TrojanBean
 import ru.ozero.singboxfmt.VLESSBean
-import ru.ozero.singboxfmt.VMessBean
 import ru.ozero.singboxfmt.filterSingboxAutomaticProfilesByGroup
 import ru.ozero.singboxfmt.protocolLabel
 import ru.ozero.singboxroom.dao.ProxyChainDao
@@ -988,6 +985,11 @@ class SingboxEngine @Inject constructor(
                 )
                 return null
             }
+            val pinned = initialPrefs[SINGBOX_PINNED_PROFILE_KEY]
+            if (pinned != null && pinned == selectedProfileId) {
+                // Room can commit a refresh before its DataStore reconciliation has run.
+                if (!initialPrefs.matchesSingboxPin(profiles.firstOrNull { it.id == pinned })) return null
+            }
             val migratedProfiles = profiles.map { profile -> migrateProfileBlob(profile) }
             return SingboxStorageSnapshot(
                 selectedProfileId = selectedProfileId,
@@ -1201,13 +1203,8 @@ class SingboxEngine @Inject constructor(
         return profile.copy(beanBlob = KryoSerializer.serialize(recovered.bean))
     }
 
-    private fun protocolTypeOf(bean: AbstractBean): Int = when (bean) {
-        is VLESSBean -> PROTOCOL_VLESS
-        is VMessBean -> PROTOCOL_VMESS
-        is TrojanBean -> PROTOCOL_TROJAN
-        is ShadowsocksBean -> PROTOCOL_SHADOWSOCKS
-        else -> error("Unsupported Sing-box bean type: ${bean::class.java.simpleName}")
-    }
+    private fun protocolTypeOf(bean: AbstractBean): Int? =
+        PersistedProtocol.entries.singleOrNull { it.matches(bean) }?.id
 
     private fun recoverPersistedProfileWithoutProtocol(blob: ByteArray): RecoveryResult.Success? =
         PersistedProtocol.entries

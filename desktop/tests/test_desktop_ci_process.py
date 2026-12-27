@@ -27,6 +27,19 @@ class DesktopCiProcessTest(unittest.TestCase):
         end = match.end() + next_job.start() if next_job else len(self.desktop_workflow)
         return self.desktop_workflow[match.start() : end]
 
+    def test_screenshot_comparison_requires_finished_producers_and_is_a_desktop_gate(self):
+        comparison = self.job_block("compare-ui")
+        self.assertIn("needs: [android-ci, desktop-kotlin-tests, windows-tests]", comparison)
+        self.assertIn("uses: ./.github/workflows/compare-ui.yml", comparison)
+        gate = self.job_block("desktop-final-gate")
+        self.assertIn("- compare-ui", gate)
+        self.assertIn("needs.compare-ui.result", gate)
+        self.assertIn('"UI comparison:$UI_COMPARISON_RESULT"', gate)
+        self.assertIn("uses: ./.github/workflows/compare-ui.yml", self.ci_workflow)
+        for platform in ("android", "desktop"):
+            self.assertIn(f"compare_{platform}_run:", self.ci_workflow)
+            self.assertIn(f"inputs.compare_{platform}_run", self.ci_workflow)
+
     def test_child_branch_pushes_do_not_duplicate_pull_request_checks(self):
         for workflow in (self.desktop_workflow, self.wrapper_workflow, self.ci_workflow):
             self.assertNotIn("pc/**", self.branches_for(workflow, "push"))

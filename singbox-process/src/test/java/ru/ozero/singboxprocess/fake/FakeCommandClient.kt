@@ -18,7 +18,7 @@ interface ConnectionEventIterator {
     fun next(): FakeEvent?
 }
 
-class FakeEvents(private val events: List<FakeEvent?>) {
+class FakeEvents(private val events: List<FakeEvent?>, val reset: Boolean = false) {
     fun iterator(): ConnectionEventIterator = object : ConnectionEventIterator {
         private val iterator = events.iterator()
         override fun hasNext() = iterator.hasNext()
@@ -26,8 +26,22 @@ class FakeEvents(private val events: List<FakeEvent?>) {
     }
 }
 
-class FakeEvent(val type: Int, val connection: FakeConnection?)
-class FakeConnection(val network: String?, val outboundType: String?)
+class FakeEvent(
+    val type: Int,
+    val connection: FakeConnection?,
+    private val id: String = "default",
+    val downlinkDelta: Long = 0,
+) {
+    fun getID(): String = id
+}
+
+class FakeConnection(
+    val network: String?,
+    val outboundType: String?,
+    val outbound: String? = outboundType,
+    val downlinkTotal: Long = 1,
+    val closedAt: Long = 0,
+)
 
 class FakeClient(val handler: CommandClientHandler) {
     @Volatile var disconnected = false

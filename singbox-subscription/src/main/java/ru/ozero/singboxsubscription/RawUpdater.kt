@@ -62,19 +62,34 @@ class RawUpdater(
     private val refreshLocks = ConcurrentHashMap<Long, Mutex>()
 
     suspend fun refresh(group: SubscriptionGroup, allowInsecureRetry: Boolean = false): Result<Int> =
-        refreshLocks.computeIfAbsent(group.id) { Mutex() }.withLock {
-            refreshLocked(group, allowInsecureRetry)
+        refreshLocked(group, allowInsecureRetry, scheduled = false)
+
+    suspend fun refreshIfDue(group: SubscriptionGroup): Result<Int> =
+        refreshLocked(group, allowInsecureRetry = false, scheduled = true)
+
+    private suspend fun refreshLocked(
+        requested: SubscriptionGroup,
+        allowInsecureRetry: Boolean,
+        scheduled: Boolean,
+    ): Result<Int> = refreshLocks.computeIfAbsent(requested.id) { Mutex() }.withLock {
+        withContext(Dispatchers.IO) {
+            reconcileSelections().exceptionOrNull()?.let { return@withContext Result.failure(it) }
+            val group = beginRefresh(requested, scheduled)
+            when {
+                group != null -> downloadAndCommit(group, allowInsecureRetry)
+                scheduled -> Result.success(0)
+                else -> Result.failure(SubscriptionRefreshStaleException())
+            }
         }
+    }
 
     @Suppress("LongMethod", "CyclomaticComplexMethod", "CognitiveComplexMethod")
-    private suspend fun refreshLocked(
+    private suspend fun downloadAndCommit(
         group: SubscriptionGroup,
         allowInsecureRetry: Boolean,
-    ): Result<Int> = withContext(Dispatchers.IO) {
-        reconcileSelections().exceptionOrNull()?.let { return@withContext Result.failure(it) }
-        val lastAttemptAt = System.currentTimeMillis()
-        val refreshGeneration = beginRefresh(group.id, lastAttemptAt)
-            ?: return@withContext Result.failure(SubscriptionRefreshStaleException())
+    ): Result<Int> {
+        val lastAttemptAt = group.lastAttemptAt
+        val refreshGeneration = group.refreshGeneration
         Log.i(
             TAG,
             "refresh started groupId=${group.id} generation=$refreshGeneration " +
@@ -225,9 +240,9 @@ class RawUpdater(
             recordRefreshFailure(group.id, refreshGeneration, lastAttemptAt, failure)
         }
         if (result.isSuccess && result.getOrThrow() > 0) {
-            return@withContext reconcileSelections().map { result.getOrThrow() }
+            return reconcileSelections().map { result.getOrThrow() }
         }
-        result
+        return result
     }
 
     private suspend fun reconcileSelections(): Result<Unit> = try {
@@ -240,12 +255,17 @@ class RawUpdater(
         Result.failure(IOException("Subscription selection reconciliation pending", e))
     }
 
-    private suspend fun beginRefresh(groupId: Long, attemptAt: Long): Long? {
+    private suspend fun beginRefresh(
+        requested: SubscriptionGroup,
+        scheduled: Boolean,
+    ): SubscriptionGroup? {
         repeat(MAX_BEGIN_ATTEMPTS) {
-            val current = groupDao.getById(groupId) ?: return null
-            val nextGeneration = current.refreshGeneration + 1
-            if (groupDao.tryBeginRefresh(groupId, current.refreshGeneration, attemptAt) == 1) {
-                return nextGeneration
+            val current = groupDao.getById(requested.id) ?: return null
+            val attemptAt = System.currentTimeMillis()
+            if (scheduled && !current.shouldRunSingboxSubscriptionUpdate(attemptAt)) return null
+            if (groupDao.tryBeginRefresh(current.id, current.refreshGeneration, attemptAt) == 1) {
+                val source = if (scheduled) current else requested
+                return source.copy(lastAttemptAt = attemptAt, refreshGeneration = current.refreshGeneration + 1)
             }
         }
         return null

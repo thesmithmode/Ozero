@@ -140,7 +140,8 @@ internal fun persistDesktopSingboxSelection(
     }
 }
 
-internal val DesktopAppState.singboxAutomaticSelected: Boolean get() = userPreferences.singboxAutoSelect
+internal val DesktopAppState.singboxAutomaticSelected: Boolean
+    get() = userPreferences.singboxAutoSelect && userPreferences.singboxPinnedProfileId == null
 
 internal val DesktopAppState.singboxAutomaticPlan
     get() = singboxAutomaticCatalog.plan(
@@ -152,8 +153,19 @@ internal val DesktopAppState.singboxAutomaticPlan
         userPreferences.singboxExcludedCountriesByGroup,
     )
 
+// Import previews can outlive a refresh. Resolve a pin against the committed catalogue on every start.
+internal val DesktopAppState.manualSingboxProfileForStart: SingboxDesktopProfile?
+    get() {
+        val pinnedId = userPreferences.singboxPinnedProfileId ?: return profile
+        if (pinnedId != userPreferences.selectedSingboxSubscriptionId()) return null
+        val pinned = subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }
+            .firstOrNull { it.id == pinnedId } ?: return null
+        return profile?.takeIf { it.sourceJson == pinned.profileJson }
+            ?: runCatching { SingboxDesktopProfile.parse(pinned.profileJson) }.getOrNull()
+    }
+
 internal val DesktopAppState.singboxConfiguredForStart: Boolean
-    get() = if (singboxAutomaticSelected) singboxAutomaticPlan.isSuccess else profile != null
+    get() = if (singboxAutomaticSelected) singboxAutomaticPlan.isSuccess else manualSingboxProfileForStart != null
 
 internal fun DesktopAppState.selectAutomaticSingbox(groupId: String? = null) {
     if (!subscriptionStoreAvailable || singboxProfileChangeBlocked(cachedSelection = true)) return
@@ -395,7 +407,11 @@ internal val DesktopAppState.refreshSubscriptionBatch:
             try {
                 val attemptedAt = System.currentTimeMillis()
                 val refreshedGroups = withContext(Dispatchers.IO) {
-                    refreshDesktopSubscriptionBatch(groupsToRefresh, attemptedAt) { group, timestamp ->
+                    refreshDesktopSubscriptionBatch(
+                        groupsToRefresh,
+                        attemptedAt,
+                        prioritizeEmpty = busyId == AUTO_SUBSCRIPTIONS_REFRESH_ID,
+                    ) { group, timestamp ->
                         subscriptionClient.refreshCandidatePool(group, timestamp)
                     }
                 }
@@ -482,15 +498,8 @@ internal val DesktopAppState.refreshAllSubscriptions: () -> Unit get() = {
 
 internal val DesktopAppState.refreshDueSubscriptions: () -> Unit get() = {
     unpersistedSubscriptionAttempts.keys.retainAll(subscriptionGroups.map { it.id }.toSet())
-    val effectiveGroups = subscriptionGroups.map { group ->
-        val attempt = unpersistedSubscriptionAttempts[group.id]
-        if (attempt == null) group else group.copy(lastAttemptAt = attempt)
-    }
-    val dueIds = dueDesktopSubscriptions(effectiveGroups, System.currentTimeMillis()).map { it.id }.toSet()
-    refreshSubscriptionBatch(
-        subscriptionGroups.filter { it.id in dueIds },
-        AUTO_SUBSCRIPTIONS_REFRESH_ID,
-    )
+    val due = dueDesktopSubscriptions(subscriptionGroups, System.currentTimeMillis(), unpersistedSubscriptionAttempts)
+    refreshSubscriptionBatch(due, AUTO_SUBSCRIPTIONS_REFRESH_ID)
 }
 
 // Recheck action admission even when a dialog or callback was rendered before a refresh or restore.

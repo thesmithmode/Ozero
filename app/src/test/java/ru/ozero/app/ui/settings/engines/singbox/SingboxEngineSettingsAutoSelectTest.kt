@@ -63,6 +63,8 @@ class SingboxEngineSettingsAutoSelectTest {
         val groupDao = object : SubscriptionGroupDao {
             override fun getAllFlow(): Flow<List<SubscriptionGroup>> = groupsFlow
             override suspend fun getAll(): List<SubscriptionGroup> = groupsFlow.value
+
+            override suspend fun getAllForRefresh(): List<SubscriptionGroup> = groupsFlow.value
             override suspend fun getById(id: Long): SubscriptionGroup? = groupsFlow.value.find { it.id == id }
             override suspend fun getByUrl(url: String): SubscriptionGroup? = null
             override suspend fun getBuiltins(): List<SubscriptionGroup> = emptyList()

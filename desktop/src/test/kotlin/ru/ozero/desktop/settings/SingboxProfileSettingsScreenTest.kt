@@ -611,6 +611,10 @@ class SingboxSubscriptionPolicyScreenTest {
         singboxNode(hasTestTag("singbox-profile-menu-node")).performClick()
         onNodeWithText("Открепить").performClick()
         assertTrue("pin:node:false" in events)
+        update(initial.copy(anotherSession = true))
+        singboxNode(hasTestTag("singbox-group-auto-source")).assertIsNotEnabled()
+        singboxNode(hasTestTag("singbox-group-menu-source")).performClick()
+        onNodeWithText("Исключить страны").assertIsDisplayed().assertIsNotEnabled()
     }
 
     @Test
@@ -717,7 +721,7 @@ class SingboxSubscriptionSettingsScreenTest {
         singboxText("использовано 5 МБ", substring = true).assertExists()
         closeDetails()
         singboxText("Звено 1").assertExists()
-        singboxText("Zulu node").assertIsSelected().assertIsNotEnabled()
+        singboxText("Zulu node").assertIsSelected().assertIsEnabled()
         singboxText("Alpha node").assertIsNotSelected().assertIsEnabled()
 
         addAction("Загрузить из файла").performClick()
@@ -1035,7 +1039,8 @@ class SingboxSubscriptionSettingsScreenTest {
         click("Beta")
         val selected = initial.copy(selectedSubscriptionProfileId = "Beta")
         update(selected)
-        singboxText("Beta").assertIsSelected().assertIsNotEnabled()
+        singboxText("Beta").assertIsSelected().assertIsEnabled().performClick()
+        assertEquals(2, events.count { it == "select:Beta" })
         onNodeWithTag("singbox_chain_add").assertIsEnabled().performClick()
         onAllNodesWithText("Beta").assertCountEquals(1)
         onAllNodesWithText("Gamma").let { it[it.fetchSemanticsNodes().lastIndex].assertIsEnabled().performClick() }
@@ -1056,12 +1061,12 @@ class SingboxSubscriptionSettingsScreenTest {
         }
         update(chained.copy(refreshing = AUTO_SUBSCRIPTIONS_REFRESH_ID))
         singboxText("Alpha").assertIsEnabled()
-        singboxText("Beta").assertIsSelected().assertIsNotEnabled()
+        singboxText("Beta").assertIsSelected().assertIsEnabled()
         onNodeWithTag("desktop-singbox-chain-Gamma-remove").assertIsNotEnabled()
         onNodeWithTag("desktop-singbox-chain-Gamma-up").assertIsNotEnabled()
         update(chained)
         onNodeWithTag("desktop-singbox-chain-Alpha-remove").performClick()
-        assertEquals(listOf("select:Beta", "chain:Gamma:true", "chain:Alpha:false"), events)
+        assertEquals(listOf("select:Beta", "select:Beta", "chain:Gamma:true", "chain:Alpha:false"), events)
     }
 
     @Test

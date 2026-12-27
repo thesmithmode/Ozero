@@ -3,10 +3,30 @@ package ru.ozero.desktop.engines.warp
 import java.net.InetSocketAddress
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class WarpUdpMappingsTest {
+    @Test
+    fun `only the first delivered reply confirms each active destination`() {
+        var now = 0L
+        val mappings = WarpUdpMappings(2) { now }
+        val target = InetSocketAddress("127.0.0.1", 1001)
+        assertFalse(mappings.markDelivered(target))
+        mappings.record(target, byteArrayOf(1))
+        assertArrayEquals(byteArrayOf(1), mappings.replyAddress(target))
+        assertTrue(mappings.markDelivered(target))
+        mappings.record(target, byteArrayOf(1))
+        assertArrayEquals(byteArrayOf(1), mappings.replyAddress(target))
+        assertFalse(mappings.markDelivered(target))
+        now += TimeUnit.MINUTES.toNanos(2)
+        mappings.record(target, byteArrayOf(1))
+        assertArrayEquals(byteArrayOf(1), mappings.replyAddress(target))
+        assertTrue(mappings.markDelivered(target))
+    }
+
     @Test
     fun `bounded destination history admits new peers and expires idle responses`() {
         var now = 0L

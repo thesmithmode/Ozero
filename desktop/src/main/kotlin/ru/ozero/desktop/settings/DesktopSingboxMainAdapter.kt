@@ -125,7 +125,6 @@ internal fun DesktopSingboxMain(
             addSubscriptionEnabled = access.canEditSubscriptions,
             manualLinksEnabled = access.canEditSubscriptions,
             importFileEnabled = access.canImport,
-            showAuto = true,
             virtualizeProfiles = true,
             canCancelRefresh = false,
             listTag = DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG,
@@ -412,7 +411,7 @@ private fun desktopSingboxGroups(
                     status = singboxProbeLabel(profile.id, state.probe),
                     latencyMs = result?.latencyMs,
                     probeFailed = result != null && result.latencyMs == null,
-                    enabled = access.canSelectCached(group.id) && selection.selectedSubscriptionProfileId != profile.id,
+                    enabled = access.canSelectCached(group.id),
                     testTag = DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + group.id + ":" + profile.id,
                 )
             },

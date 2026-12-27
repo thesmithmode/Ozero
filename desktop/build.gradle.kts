@@ -139,6 +139,7 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileKotlin") {
             "../engines-core/src/main/java/ru/ozero/enginescore/EngineId.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/EngineAttemptHistory.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/RouteLogs.kt",
+            "../engines-core/src/main/java/ru/ozero/enginescore/SingboxRoutes.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/WireGuardOutboundConfig.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/settings/HostsMode.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/settings/LegacyEngineMigration.kt",

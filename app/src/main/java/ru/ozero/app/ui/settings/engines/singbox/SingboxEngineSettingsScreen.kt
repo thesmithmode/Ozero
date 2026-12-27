@@ -124,7 +124,8 @@ fun SingboxEngineSettingsScreen(
             pinProfile = { id, pinned ->
                 val profileId = id.toLong()
                 if (pinned) {
-                    state.allProfiles.firstOrNull { it.id == profileId }?.let(viewModel::onPinProfile)
+                    state.groupProfiles.values.asSequence().flatten()
+                        .firstOrNull { it.id == profileId }?.let(viewModel::onPinProfile)
                 } else {
                     viewModel.onUnpinProfile(profileId)
                 }
@@ -161,7 +162,9 @@ fun SingboxEngineSettingsScreen(
 @Suppress("CyclomaticComplexMethod", "CognitiveComplexMethod", "NestedBlockDepth")
 @Composable
 private fun singboxMainState(state: SingboxSettingsUiState): SingboxMainState {
-    val profiles = state.allProfiles.associateBy { it.id }
+    val profiles = state.allProfiles.associateByTo(mutableMapOf()) { it.id }
+    state.pinnedProfileId?.let { profiles.remove(it) }
+    state.pinnedProfile?.let { profiles[it.id] = it }
     val chainPresentation = singboxChainPresentation(
         state.allProfiles, { it.id }, state.selectedProfileId, state.chainProfileIds,
     )
@@ -191,8 +194,9 @@ private fun singboxMainState(state: SingboxSettingsUiState): SingboxMainState {
                     }
                     SingboxMainProfile(
                         profile.id.toString(), display.title, display.subtitle,
-                        selected = profile.id == state.selectedProfileId,
-                        pinned = profile.id == state.pinnedProfileId,
+                        selected = profile.id == state.selectedProfileId &&
+                            (profile.id != state.pinnedProfileId || profile.id == state.pinnedProfile?.id),
+                        pinned = profile.id == state.pinnedProfile?.id,
                         testing = profile.id in state.testingProfileIds,
                         pending = profile.id in state.pendingProfileIds,
                         status = status, latencyMs = profile.latencyMs.takeIf { it >= 0 }?.toLong(),

@@ -101,7 +101,7 @@ class GfVpnEngine(
         reset()
         val next = GfVpnRuntime(app)
         runtime = next
-        stopConfirmed = false
+        val previouslyStopped = stopConfirmed
         try {
             val prefs = app.getSharedPreferences("gfvpn-local", Context.MODE_PRIVATE)
             val identifier = prefs.getString("client-id", null) ?: UUID.randomUUID().toString().also {
@@ -111,12 +111,15 @@ class GfVpnEngine(
                 withTimeoutOrNull(2000L) { repository.settings.first().gfVpnOptions }
                     ?: throw IOException("gfVPN settings unavailable")
             } ?: GfVpnOptions.DEFAULT
+            // Settings may fail or be cancelled before the worker owns any resources.
+            stopConfirmed = false
             sdkSession = next.start("RU", identifier, options).awaitResult()
             StartResult.Success(0)
         } catch (cancelled: CancellationException) {
             reset()
             throw cancelled
         } catch (error: Exception) {
+            if (previouslyStopped && next.releasedWithoutStart()) stopConfirmed = true
             reset()
             val detail = diagnosticDetail(error)
             PersistentLoggers.warn("GfVpnEngine", "Startup failed: $detail")
@@ -211,7 +214,6 @@ class GfVpnEngine(
     override suspend fun stop() {
         // A blocked probe/network callback cannot prevent the remote process from being aborted.
         val owner = runtime
-        if (owner != null) stopConfirmed = false
         if (!mutex.tryLock()) {
             owner?.close()
             mutex.withLock { if (runtime === owner) reset() }

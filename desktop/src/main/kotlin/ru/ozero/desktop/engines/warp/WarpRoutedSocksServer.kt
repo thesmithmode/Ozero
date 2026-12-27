@@ -90,6 +90,7 @@ internal class WarpRoutedSocksServer(
     private val destinationAllowed: (InetAddress) -> Boolean = WarpPublicAddressPolicy::isPublicUnicast,
     private val ipv4Only: Boolean = false,
     private val createOwnedHostnameResolver: () -> OwnedHostnameResolver = { secureHostnameResolver(ipv4Only) },
+    private val onConfirmedWarpUdp: () -> Unit = {},
     private val onConfirmedWarpTcp: () -> Unit = {},
 ) : Closeable {
     internal class OwnedHostnameResolver(
@@ -411,6 +412,7 @@ internal class WarpRoutedSocksServer(
 
     private val scopedUdpOwner = object : ScopedWarpUdpOwner {
         override fun isActive() = isRouteActive()
+        override fun onConfirmedReply() = onConfirmedWarpUdp()
         override fun trackLocal(socket: DatagramSocket) {
             datagrams += socket
         }

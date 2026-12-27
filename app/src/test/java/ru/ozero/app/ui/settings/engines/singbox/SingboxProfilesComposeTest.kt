@@ -139,7 +139,7 @@ class SingboxProfilesComposeTest {
         compose.onNodeWithTag("singbox-profile-menu-${target.id}").performClick()
         text(R.string.saved_strategy_pin).performClick()
         verify(exactly = 1) { model.onPinProfile(target) }
-        update { copy(pinnedProfileId = target.id) }
+        update { copy(pinnedProfileId = target.id, pinnedProfile = target) }
         compose.onNodeWithTag("singbox-profile-menu-${target.id}").performClick()
         text(R.string.saved_strategy_unpin).performClick()
         verify(exactly = 1) { model.onUnpinProfile(target.id) }
@@ -161,6 +161,22 @@ class SingboxProfilesComposeTest {
         compose.onNode(hasScrollAction()).performScrollToNode(hasTestTag("singbox-profile-menu-${target.id}"))
         compose.onNodeWithText("Berlin").performClick()
         verify(exactly = 1) { model.onProfileSelect(target) }
+        compose.onNodeWithTag("singbox-profile-menu-${target.id}").performClick()
+        text(R.string.saved_strategy_pin).performClick()
+        verify(exactly = 1) { model.onPinProfile(target) }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h1100dp")
+    fun expandedGroupCanPinAProfileOutsideTheGlobalWindow() {
+        val target = profile(2001, "Berlin")
+        render(
+            state.value.copy(
+                expandedGroupId = group.id,
+                allProfiles = listOf(profile(1, "Elsewhere")),
+                groupProfiles = mapOf(group.id to listOf(target)),
+            ),
+        )
         compose.onNodeWithTag("singbox-profile-menu-${target.id}").performClick()
         text(R.string.saved_strategy_pin).performClick()
         verify(exactly = 1) { model.onPinProfile(target) }

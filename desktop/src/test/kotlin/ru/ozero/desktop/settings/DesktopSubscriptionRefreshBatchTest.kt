@@ -93,6 +93,54 @@ class DesktopSubscriptionRefreshBatchTest {
     }
 
     @Test
+    fun `automatic refresh finishes empty sources first and keeps catalogue order`() = runBlocking {
+        withTimeout(5_000) {
+            val cached = group("cached", 0).copy(profiles = listOf(profile("keep")))
+            val empty = group("empty", 1)
+            val failed = group("failed", 2)
+            val due = dueDesktopSubscriptions(listOf(failed, cached, empty), 2_000_000L)
+            assertEquals(listOf(empty, failed, cached), due)
+            val entered = Channel<String>(Channel.UNLIMITED)
+            val gate = CompletableDeferred<Unit>()
+            val result = async {
+                refreshDesktopSubscriptionBatch(due, 2_000_000L, prioritizeEmpty = true) { item, _ ->
+                    entered.send(item.id)
+                    if (item == failed) throw DesktopSubscriptionRefreshException("timeout", "failed")
+                    if (item == empty) gate.await()
+                    item
+                }
+            }
+            assertEquals(setOf("empty", "failed"), List(2) { entered.receive() }.toSet())
+            yield()
+            assertTrue(entered.tryReceive().isFailure)
+            gate.complete(Unit)
+            val updated = result.await()
+            assertEquals("cached", entered.receive())
+            assertEquals(listOf("cached", "empty", "failed"), updated.map { it.id })
+            assertEquals("timeout", updated.last().lastRefreshErrorCode)
+        }
+    }
+
+    @Test
+    fun `legacy automatic refresh prioritizes empty groups while manual refresh follows display order`() = runBlocking {
+        val cached = group("cached", 0).copy(profiles = listOf(profile("keep")))
+        val empty = group("empty", 1, url = "http://legacy.example/sub")
+        for (automatic in listOf(true, false)) {
+            val entered = mutableListOf<String>()
+            val updated = refreshDesktopSubscriptionBatch(
+                listOf(cached, empty),
+                7L,
+                prioritizeEmpty = automatic,
+            ) { item, _ ->
+                entered += item.id
+                item
+            }
+            assertEquals(if (automatic) listOf("empty", "cached") else listOf("cached", "empty"), entered)
+            assertEquals(listOf(cached, empty), updated)
+        }
+    }
+
+    @Test
     fun `legacy or invalid sources do not opt the batch into parallel requests`() = runBlocking {
         val legacySources = listOf(
             group("legacy", 1, url = "http://legacy.example/sub"),

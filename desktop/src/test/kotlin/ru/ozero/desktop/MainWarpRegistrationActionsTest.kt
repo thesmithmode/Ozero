@@ -29,6 +29,7 @@ import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.KaringHandover
 
@@ -135,6 +136,7 @@ internal class MainWarpRegistrationActionsTest : MainDesktopActionFixture() {
                 engineAutoPriority = listOf("WARP", "SINGBOX"),
                 lastEngineId = "singbox",
                 selectedServerId = "sb-${selected.id}",
+                singboxSelectionId = "sb-${selected.id}",
                 singboxChainProfileIds = listOf("missing-wrapper"),
             )
         }
@@ -273,6 +275,97 @@ internal class MainWarpRegistrationActionsTest : MainDesktopActionFixture() {
             assertTrue(warpProfileStore.load().isEmpty())
             assertReleased()
         }
+    }
+
+    @Test
+    fun `a successful first WARP connection remains valid after its own registration`() {
+        with(desktop) {
+            val selection = autoHistory.selection(listOf("network"), listOf("WARP"))
+            val result = autoConnectCoordinator.connect(
+                priority = selection.candidates,
+                eligible = { true },
+                allowFallback = false,
+                selectionCurrent = selection::isCurrent,
+                start = {
+                    runBlocking {
+                        persistRegisteredWarpProfile(localWarpSlot("First").profile, selection::isCurrent)
+                    }
+                    CompletableFuture.completedFuture(DesktopEngineStartOutcome.Started)
+                },
+            )
+            assertEquals(DesktopAutoConnectCoordinator.Result.Connected("WARP"), result.get(10, TimeUnit.SECONDS))
+            assertEquals(warpProfileStore.load().single().id, savedWarpProfileId)
+            saveWarpProfileSelection(null)
+            assertFalse(selection.isCurrent())
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `changing engine or priority and back still invalidates an in-flight selection`(manual: Boolean) {
+        with(desktop) {
+            val original = userPreferences.copy(manualEngineId = null, engineAutoPriority = listOf("WARP", "SINGBOX"))
+            userPreferences = original
+            val selection = autoHistory.selection(listOf("network"), original.engineAutoPriority)
+            userPreferences = if (manual) {
+                original.copy(manualEngineId = "WARP")
+            } else {
+                original.copy(engineAutoPriority = original.engineAutoPriority.reversed())
+            }
+            userPreferences = original
+            assertFalse(selection.isCurrent())
+        }
+    }
+
+    @Test
+    fun `first connect publishes the WARP profile without cancelling fallback after a clean failure`() {
+        configure { Result.success(offlineWarpIni) }
+        with(desktop) {
+            val selection = autoHistory.selection(listOf("network"), userPreferences.engineAutoPriority)
+            val generation = desktopIpMetadataRequestGeneration.get()
+            connectDesktopEngine()
+            awaitUi { !autoConnectPending }
+            assertEquals(warpProfileStore.load().single().id, savedWarpProfileId)
+            assertEquals(1, starts.get())
+            assertTrue(selection.isCurrent())
+            assertEquals(generation + 2, desktopIpMetadataRequestGeneration.get())
+            assertEquals(
+                "Не удалось подключиться: Обновите подписку: один из узлов цепочки больше недоступен.",
+                profileError,
+            )
+            warpProfiles = emptyList()
+            assertFalse(selection.isCurrent())
+        }
+    }
+
+    @Test
+    fun `a different engine selected during WARP registration prevents a stale save and startup`() {
+        val response = CompletableDeferred<Result<String>>()
+        configure { response.await() }
+        with(desktop) {
+            val generation = desktopIpMetadataRequestGeneration.get()
+            val changed = userPreferences.copy(manualEngineId = "SINGBOX")
+            try {
+                connectDesktopEngine()
+                awaitUi { warpRegistrationJob?.isActive == true }
+                SwingUtilities.invokeAndWait { userPreferences = changed }
+                response.complete(Result.success(offlineWarpIni))
+                awaitUi { !autoConnectPending }
+                assertEquals(changed, userPreferences)
+                assertTrue(warpProfileStore.load().isEmpty())
+                assertEquals(generation + 1, desktopIpMetadataRequestGeneration.get())
+                assertReleased()
+            } finally {
+                response.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun `a user generated WARP profile still invalidates a prior selection`() = runBlocking {
+        val selection = desktop.autoHistory.selection(listOf("network"), listOf("WARP"))
+        desktop.persistRegisteredWarpProfile(localWarpSlot("Manual").profile)
+        assertFalse(selection.isCurrent())
     }
 
     @Test

@@ -4,6 +4,8 @@ import ru.ozero.app.ui.settings.SettingsToggle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -141,7 +143,6 @@ internal data class SingboxMainState(
     val addSubscriptionEnabled: Boolean = true,
     val manualLinksEnabled: Boolean = true,
     val importFileEnabled: Boolean = true,
-    val showAuto: Boolean = groups.isNotEmpty(),
     val missingPinnedProfileId: String? = null,
     val unpinMissingEnabled: Boolean = true,
     val addGroupConfirmEnabled: Boolean = true,
@@ -345,7 +346,7 @@ internal fun SingboxMainScreen(
     }
     extraDialogs()
     Scaffold(modifier = modifier, topBar = {
-        TopAppBar(title = { Text(labels.title) }, navigationIcon = {
+        TopAppBar(title = { Text(labels.title, style = MaterialTheme.typography.titleMedium) }, navigationIcon = {
             IconButton(onClick = actions.back, modifier = Modifier.testTag("singbox_back_button")) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
             }
@@ -353,7 +354,7 @@ internal fun SingboxMainScreen(
             Box {
                 IconButton(
                     onClick = { actions.showAddMenu(true) }, enabled = state.addEnabled,
-                    modifier = Modifier.testTag("singbox_add_button"),
+                    modifier = Modifier.size(40.dp).testTag("singbox_add_button"),
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null)
                 }
@@ -375,7 +376,10 @@ internal fun SingboxMainScreen(
                 }
             }
             if (state.pinging) {
-                IconButton(onClick = actions.cancelPing, modifier = Modifier.testTag("singbox_cancel_ping_button")) {
+                IconButton(
+                    onClick = actions.cancelPing,
+                    modifier = Modifier.size(40.dp).testTag("singbox_cancel_ping_button"),
+                ) {
                     Icon(Icons.Default.Close, contentDescription = null)
                 }
             } else {
@@ -389,7 +393,8 @@ internal fun SingboxMainScreen(
             }
             if (state.refreshing && state.canCancelRefresh) {
                 IconButton(
-                    onClick = actions.cancelRefresh, modifier = Modifier.testTag("singbox_cancel_refresh_button"),
+                    onClick = actions.cancelRefresh,
+                    modifier = Modifier.size(40.dp).testTag("singbox_cancel_refresh_button"),
                 ) {
                     Icon(Icons.Default.Close, contentDescription = null)
                 }
@@ -398,39 +403,15 @@ internal fun SingboxMainScreen(
             } else {
                 IconButton(
                     onClick = actions.refreshAll, enabled = state.canRefreshAll,
-                    modifier = Modifier.testTag("singbox_refresh_all_button"),
+                    modifier = Modifier.size(40.dp).testTag("singbox_refresh_all_button"),
                 ) {
                     Icon(Icons.Default.Refresh, contentDescription = labels.refreshAll)
                 }
             }
-            if (state.menuActions.isNotEmpty() || state.missingPinnedProfileId != null) {
-                var menuOpen by remember { mutableStateOf(false) }
-                Box {
-                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.testTag("singbox_more_button")) {
-                        Icon(Icons.Default.MoreVert, contentDescription = labels.groupSettings)
-                    }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        state.missingPinnedProfileId?.let { id ->
-                            DropdownMenuItem(
-                                text = { Text(labels.unpin) },
-                                enabled = state.unpinMissingEnabled,
-                                onClick = {
-                                    menuOpen = false
-                                    actions.pinProfile(id, false)
-                                },
-                            )
-                        }
-                        state.menuActions.forEach { action ->
-                            DropdownMenuItem(text = { Text(action.label) }, enabled = action.enabled, onClick = {
-                                menuOpen = false
-                                actions.menuAction(action.id)
-                            })
-                        }
-                    }
-                }
-            }
+            SingboxMainMenu(state, labels, actions)
             IconButton(
-                onClick = actions.openAdvanced, modifier = Modifier.testTag("singbox_advanced_settings_button"),
+                onClick = actions.openAdvanced,
+                modifier = Modifier.size(40.dp).testTag("singbox_advanced_settings_button"),
             ) {
                 Icon(Icons.Default.Settings, contentDescription = null)
             }
@@ -442,23 +423,21 @@ internal fun SingboxMainScreen(
             listState = listState,
             leading = { Spacer(Modifier.height(8.dp)) },
             autoSelection = {
-                if (state.showAuto) {
-                    SingboxAutoSelectionRow(
-                        state.autoSelected, state.autoEnabled, labels.autoTitle, labels.autoDescription,
-                        modifier = Modifier.clickable(enabled = state.autoEnabled, onClick = actions.selectAuto)
-                            .testTag("singbox_auto_mode_item"),
+                SingboxAutoSelectionRow(
+                    state.autoSelected, state.autoEnabled, labels.autoTitle, labels.autoDescription,
+                    modifier = Modifier.clickable(enabled = state.autoEnabled, onClick = actions.selectAuto)
+                        .testTag("singbox_auto_mode_item"),
+                )
+                state.currentServer?.let {
+                    Text(
+                        it, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 12.dp, bottom = 4.dp),
                     )
-                    state.currentServer?.let {
-                        Text(
-                            it, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 12.dp, bottom = 4.dp),
-                        )
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    HorizontalDivider()
-                    Spacer(Modifier.height(8.dp))
                 }
+                Spacer(Modifier.height(4.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(8.dp))
             },
             chain = {
                 if (state.byeDpiChainAvailable || state.byeDpiChainEnabled) {
@@ -607,40 +586,37 @@ private fun SingboxMainGroupItem(
             ) {
                 Icon(Icons.Default.Delete, contentDescription = labels.delete)
             }
-            if (group.policyEnabled || group.extraActions.isNotEmpty()) {
-                var expanded by remember { mutableStateOf(false) }
-                Box {
-                    IconButton(
-                        onClick = { expanded = true },
-                        modifier = (group.menuTag?.let { Modifier.testTag(it) } ?: Modifier).size(36.dp),
-                    ) {
-                        Icon(Icons.Default.MoreVert, contentDescription = labels.groupSettings)
-                    }
-                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                        if (group.policyEnabled) {
-                            DropdownMenuItem(
-                                text = { Text(labels.excluded) },
-                                onClick = {
-                                    expanded = false
-                                    onCountries()
-                                },
-                            )
-                        }
-                        group.extraActions.forEach { action ->
-                            DropdownMenuItem(text = { Text(action.label) }, enabled = action.enabled, onClick = {
-                                expanded = false
-                                actions.groupExtra(group.id, action.id)
-                            })
-                        }
+            var expanded by remember { mutableStateOf(false) }
+            Box {
+                IconButton(
+                    onClick = { expanded = true },
+                    modifier = (group.menuTag?.let { Modifier.testTag(it) } ?: Modifier).size(36.dp),
+                ) {
+                    Icon(Icons.Default.MoreVert, contentDescription = labels.groupSettings)
+                }
+                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    DropdownMenuItem(
+                        text = { Text(labels.excluded) }, enabled = group.policyEnabled,
+                        onClick = {
+                            expanded = false
+                            onCountries()
+                        },
+                    )
+                    group.extraActions.forEach { action ->
+                        DropdownMenuItem(text = { Text(action.label) }, enabled = action.enabled, onClick = {
+                            expanded = false
+                            actions.groupExtra(group.id, action.id)
+                        })
                     }
                 }
             }
         }
         TextButton(
             onClick = { actions.selectAutoGroup(group.id) }, enabled = group.policyEnabled,
-            modifier = Modifier.padding(start = 28.dp).testTag("singbox-group-auto-${group.id}"),
+            modifier = Modifier.padding(start = 28.dp).testTag("singbox-group-auto-${group.id}")
+                .semantics { selected = group.autoSelected },
         ) {
-            RadioButton(selected = group.autoSelected, onClick = null)
+            RadioButton(selected = group.autoSelected, onClick = null, enabled = group.policyEnabled)
             Text(labels.groupAuto)
         }
         if (group.expanded) {
@@ -707,4 +683,44 @@ private fun SingboxMainProfileItem(
             }
         },
     )
+}
+
+@Composable
+private fun SingboxMainMenu(state: SingboxMainState, labels: SingboxMainLabels, actions: SingboxMainActions) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(40.dp).testTag("singbox_more_button")) {
+            Icon(Icons.Default.MoreVert, contentDescription = labels.groupSettings)
+        }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            val missing = state.missingPinnedProfileId
+            val profile = state.groups.asSequence().flatMap { it.profiles.asSequence() }.firstOrNull { it.selected }
+            val pinId = missing ?: profile?.id
+            if (pinId != null) {
+                val unpin = missing != null || profile?.pinned == true
+                DropdownMenuItem(
+                    text = { Text(if (unpin) labels.unpin else labels.pin) },
+                    enabled = if (missing != null) state.unpinMissingEnabled else profile?.pinEnabled == true,
+                    onClick = {
+                        menuOpen = false
+                        actions.pinProfile(pinId, !unpin)
+                    },
+                )
+            }
+            DropdownMenuItem(
+                modifier = Modifier.testTag("singbox-menu-auto"),
+                text = { Text(labels.autoTitle) }, enabled = state.autoEnabled,
+                onClick = {
+                    menuOpen = false
+                    actions.selectAuto()
+                },
+            )
+            state.menuActions.forEach { action ->
+                DropdownMenuItem(text = { Text(action.label) }, enabled = action.enabled, onClick = {
+                    menuOpen = false
+                    actions.menuAction(action.id)
+                })
+            }
+        }
+    }
 }

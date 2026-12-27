@@ -89,6 +89,16 @@ class ScreenPairTest(unittest.TestCase):
 
         self.assertTrue(validate_manifest([], 'not-a-windows-shard'))
 
+    def test_production_pairs_include_group_selection_and_filtered_route_events(self):
+        pairs = json.loads((HERE / "screen_pairs.json").read_text(encoding="utf-8"))
+        self.assertEqual([], validate_manifest(pairs))
+        for name, height, owner in (
+            ("singbox-group-auto-360.png", 720, "settings.SingboxSelectionComparisonScreenshotTest"),
+            ("logs-route-360.png", 500, "LogComparisonScreenshotTest"),
+        ):
+            self.assertIn(dict(file=name, width=360, height=height, desktop_class="ru.ozero.desktop." + owner), pairs)
+            self.assertTrue(validate_manifest([pair for pair in pairs if pair["file"] != name]))
+
     def test_servers_pairs_cannot_be_removed_or_reassigned(self):
         from scripts.coverage.screen_pairs import EXPECTED_PAIRS, validate_manifest
 

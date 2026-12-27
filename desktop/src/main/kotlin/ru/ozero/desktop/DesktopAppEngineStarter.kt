@@ -620,7 +620,7 @@ internal fun DesktopAppState.resolveConfiguredSingbox(
     requireChainConfig: Boolean = userPreferences.desktopProxyChainEnabled,
 ): Result<SingboxDesktopProfile> = runCatching {
     if (singboxAutomaticSelected) return@runCatching singboxAutomaticPlan.getOrThrow().profile
-    val selected = checkNotNull(profile) { SINGBOX_SETUP }
+    val selected = checkNotNull(manualSingboxProfileForStart) { SINGBOX_SETUP }
     val selectedId = selectedSubscriptionProfileId
     val wrapperIds = if (selectedId == null) {
         emptyList()

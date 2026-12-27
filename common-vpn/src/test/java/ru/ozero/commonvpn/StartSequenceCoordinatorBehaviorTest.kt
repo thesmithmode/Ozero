@@ -50,6 +50,146 @@ import kotlin.test.assertTrue
 class StartSequenceCoordinatorBehaviorTest {
 
     @Test
+    fun `live singbox binder death hands protected TUN to the next auto candidate once`() = runTest {
+        val first = FakeEnginePlugin(
+            EngineId.BYEDPI,
+            capabilities = tunnelCapabilities(),
+            startResult = StartResult.Failure("offline"),
+        )
+        val owner = CustomTunEngine(EngineId.SINGBOX, 0)
+        val events = mutableListOf<String>()
+        val live = object : EnginePlugin by owner, TunFdAcceptor by owner {
+            override suspend fun stop() {
+                events += "stop singbox"
+            }
+        }
+        val next = FakeEnginePlugin(
+            EngineId.WARP,
+            capabilities = tunnelCapabilities(),
+            onStart = { events += "start warp" },
+        )
+        val chain = ChainOrchestrator(setOf(first, live, next))
+        val fixture = startFixture(
+            first, live, next,
+            settings = SettingsModel(
+                trafficMode = TrafficMode.TUN,
+                killswitchEnabled = true,
+                manualEngine = null,
+                engineAutoPriority = listOf(first.id, live.id, next.id),
+            ),
+            chainOrchestrator = chain,
+            network = { 1 },
+        )
+        val startup = mockk<ParcelFileDescriptor>(relaxed = true)
+        val original = mockk<ParcelFileDescriptor>(relaxed = true)
+        val replacement = mockk<ParcelFileDescriptor>(relaxed = true)
+        val duplicate = mockk<ParcelFileDescriptor>()
+        every { original.dup() } returns duplicate
+        every { original.close() } answers { events += "close old TUN" }
+        every { duplicate.detachFd() } returns 3303
+        val custom = customTunBuilder(original)
+        every { fixture.tunBuilderHelper.applyEngineTunSpec(any(), any()) } returns custom
+        val standard = mockk<VpnService.Builder>()
+        var calls = 0
+        every { standard.establish() } answers {
+            if (++calls == 1) startup else {
+                assertTrue(fixture.state.tunFdRef.get() === original)
+                events += "establish new TUN"
+                replacement
+            }
+        }
+        every { fixture.tunBuilderHelper.buildTunBuilder(any(), any(), any(), any()) } returns standard
+        every { fixture.tunnelGateway.start(any()) } returns 0
+        val router = fixture.failureRouter(this, chain)
+
+        fixture.coordinator.run()
+        assertEquals(1, first.startedConfigs.size)
+        assertEquals(listOf(3303), owner.attachedFds)
+        assertEquals(live.id, assertIs<TunnelState.Connected>(fixture.tunnelController.state.value).engineId)
+        repeat(2) { router.handleEngineFailure(live.id, "binder-died") }
+        assertFalse(fixture.tunnelController.killswitchActive.value)
+        assertTrue(next.startedConfigs.isEmpty())
+        advanceUntilIdle()
+        router.handleEngineFailure(live.id, "binder-died")
+        advanceUntilIdle()
+
+        assertEquals(next.id, assertIs<TunnelState.Connected>(fixture.tunnelController.state.value).engineId)
+        assertEquals(listOf("stop singbox", "start warp", "establish new TUN", "close old TUN"), events)
+        assertEquals(1, next.startedConfigs.size)
+        assertFalse(fixture.stopRequested.get())
+        assertTrue(fixture.state.tunFdRef.get() === replacement)
+        verify(exactly = 1) { startup.close() }
+        verify(exactly = 0) { replacement.close() }
+    }
+
+    @Test
+    fun `singbox binder death cannot bypass manual selection or uncertain cleanup`() = runTest {
+        for (manual in listOf(true, false)) {
+            var cleanupAttempts = 0
+            val live = FakeEnginePlugin(
+                EngineId.SINGBOX,
+                capabilities = standaloneProxyCapabilities(),
+                onStop = {
+                    cleanupAttempts++
+                    error("unconfirmed stop")
+                },
+            )
+            val next = FakeEnginePlugin(EngineId.WARP, capabilities = standaloneProxyCapabilities())
+            val chain = ChainOrchestrator(setOf(live, next))
+            val fixture = startFixture(
+                live, next,
+                settings = SettingsModel(
+                    trafficMode = TrafficMode.PROXY,
+                    manualEngine = live.id.takeIf { manual },
+                    engineAutoPriority = listOf(live.id, next.id),
+                ),
+                chainOrchestrator = chain,
+                network = { 1 },
+            )
+            fixture.coordinator.run()
+            assertEquals(live.id, assertIs<TunnelState.Connected>(fixture.tunnelController.state.value).engineId)
+            fixture.failureRouter(this, chain).handleEngineFailure(live.id, "binder-died")
+            advanceUntilIdle()
+
+            assertEquals(if (manual) 0 else 1, cleanupAttempts)
+            assertTrue(next.startedConfigs.isEmpty())
+            assertTrue(fixture.stopRequested.get())
+            assertIs<TunnelState.Failed>(fixture.tunnelController.state.value)
+        }
+    }
+
+    private fun StartFixture.failureRouter(
+        scope: kotlinx.coroutines.CoroutineScope,
+        chain: ChainOrchestrator,
+    ): RuntimeFailureRouter {
+        val watchdog = EngineWatchdogCoordinator(
+            scope = scope,
+            healthMonitor = healthMonitor,
+            enginePlugins = emptySet(),
+            tunnelController = tunnelController,
+            chainOrchestrator = chain,
+            tunnelGateway = tunnelGateway,
+            notificationFactory = mockk(relaxed = true),
+            tunFdRef = state.tunFdRef,
+            lockdownStartupFdRef = state.lockdownStartupFdRef,
+            statsJobRef = AtomicReference(null),
+            stopping = state.stopping,
+            starting = AtomicBoolean(false),
+            killswitchProvider = { killswitchValues.last() },
+            stopVpnRequest = { stopRequested.set(true) },
+            retryConfirmedFailure = { id ->
+                val retry = coordinator.claimConfirmedFailure(id)
+                if (retry != null) scope.launch { retry() }
+                retry != null
+            },
+        )
+        every { engineWatchdog.handleEngineFailure(any(), any()) } answers {
+            watchdog.handleEngineFailure(firstArg(), secondArg())
+        }
+        return RuntimeFailureRouter().apply { bind { id, reason -> watchdog.handleEngineFailure(id, reason) } }
+    }
+
+    @Test
     fun `cancellation while establishing TUN does not retry`() = runTest {
         val first = FakeEnginePlugin(EngineId.BYEDPI, capabilities = tunnelCapabilities())
         val second = FakeEnginePlugin(EngineId.WARP, capabilities = tunnelCapabilities())
@@ -1952,6 +2092,123 @@ class StartSequenceCoordinatorBehaviorTest {
         assertEquals(listOf(first.id), history.candidates(1, listOf(first.id)))
     }
 
+    @Test
+    fun `explicit pair verifies the route through singbox and monitors it in both modes`() = runTest {
+        for (mode in listOf(TrafficMode.TUN, TrafficMode.PROXY)) {
+            val (fixture, singbox) = explicitPairFixture(mode, ProbeResult.Success(1L))
+            fixture.coordinator.run()
+            assertEquals(1, singbox.probeCalls)
+            assertEquals(Upstream.Socks5("127.0.0.1", 3101), singbox.startedUpstreams.single())
+            assertIs<TunnelState.Connected>(fixture.tunnelController.state.value)
+            verify(exactly = 1) {
+                fixture.engineWatchdog.startRoutedProbeWatchdog(EngineId.SINGBOX, EngineId.SINGBOX)
+            }
+        }
+    }
+
+    @Test
+    fun `local listeners alone cannot publish an explicit pair with a broken route`() = runTest {
+        for (mode in listOf(TrafficMode.TUN, TrafficMode.PROXY)) {
+            val (fixture, singbox) = explicitPairFixture(mode, ProbeResult.Failure("upstream unavailable"))
+            fixture.coordinator.run()
+            assertEquals(1, singbox.probeCalls)
+            assertEquals(1, singbox.stopCalls)
+            assertTrue(fixture.sessionRecorder.startedEngines.isEmpty())
+            assertFalse(fixture.tunnelController.state.value is TunnelState.Connected)
+            verify(exactly = 0) { fixture.engineWatchdog.startRoutedProbeWatchdog(any(), any()) }
+        }
+    }
+
+    private fun explicitPairFixture(mode: TrafficMode, result: ProbeResult): Pair<StartFixture, FakeEnginePlugin> {
+        val first = FakeEnginePlugin(EngineId.BYEDPI, 3101, capabilities = standaloneProxyCapabilities())
+        val second = FakeEnginePlugin(
+            EngineId.SINGBOX,
+            3102,
+            capabilities = standaloneProxyCapabilities().copy(supportsUpstreamSocks = true),
+        )
+        second.probeResult = result
+        val fixture = startFixture(
+            first, second,
+            settings = SettingsModel(
+                trafficMode = mode,
+                manualEngine = EngineId.SINGBOX,
+                singboxUseByeDpiUpstream = true,
+            ),
+        )
+        if (mode == TrafficMode.TUN) {
+            fixture.establishedTunFd()
+            every { fixture.tunnelGateway.start(any()) } returns 0
+        }
+        return fixture to second
+    }
+
+    @Test
+    fun `unconfirmed cleanup never excludes a candidate after timeout or connected failure`() = runTest {
+        for (connected in listOf(false, true)) {
+            val history = EngineAttemptHistory { 0L }
+            val first = FakeEnginePlugin(
+                EngineId.BYEDPI,
+                capabilities = standaloneProxyCapabilities(),
+                readyResult = if (connected) {
+                    EnginePlugin.ReadyResult.Ready
+                } else {
+                    EnginePlugin.ReadyResult.Timeout("down")
+                },
+                onStop = { error("cleanup unconfirmed") },
+            )
+            val second = FakeEnginePlugin(EngineId.WARP, capabilities = standaloneProxyCapabilities())
+            val fixture = startFixture(
+                first, second,
+                settings = SettingsModel(
+                    trafficMode = TrafficMode.PROXY,
+                    manualEngine = null,
+                    engineAutoPriority = listOf(first.id, second.id),
+                ),
+                network = { 1 },
+                history = history,
+            )
+            fixture.coordinator.run()
+            if (connected) checkNotNull(fixture.coordinator.claimConfirmedFailure(first.id)).invoke()
+            assertEquals(listOf(first.id), history.candidates(1, listOf(first.id)))
+            assertTrue(second.startedConfigs.isEmpty())
+        }
+    }
+
+    @Test
+    fun `auto closes the failed session with final counters before starting the next engine`() = runTest {
+        val history = EngineAttemptHistory { 0L }
+        lateinit var fixture: StartFixture
+        val first = FakeEnginePlugin(EngineId.BYEDPI, capabilities = standaloneProxyCapabilities())
+        val second = FakeEnginePlugin(
+            EngineId.WARP,
+            capabilities = standaloneProxyCapabilities(),
+            onStart = {
+                assertEquals(-1L, fixture.state.sessionIdRef.get())
+                assertEquals(1, fixture.sessionRecorder.ends.size)
+            },
+        )
+        fixture = startFixture(
+            first, second,
+            settings = SettingsModel(
+                trafficMode = TrafficMode.PROXY,
+                manualEngine = null,
+                engineAutoPriority = listOf(first.id, second.id),
+            ),
+            network = { 1 },
+            history = history,
+        )
+        fixture.coordinator.run()
+        fixture.tunnelController.updateStats(TunnelStats(1, 200, 1, 100, 1))
+        fixture.tunnelController.updateStats(TunnelStats(5, 720, 4, 380, 2))
+        val retry = checkNotNull(fixture.coordinator.claimConfirmedFailure(first.id))
+        assertEquals(null, fixture.coordinator.claimConfirmedFailure(first.id))
+        retry()
+        assertEquals(2L, fixture.state.sessionIdRef.get())
+        val expected = SessionEnd(1L, 280L, 520L, SessionStatsRecorder.Status.FAILED)
+        assertEquals(listOf(expected), fixture.sessionRecorder.ends)
+        assertTrue(history.candidates(1, listOf(first.id)).isEmpty())
+    }
+
     private fun startFixture(
         vararg engines: EnginePlugin,
         settings: SettingsModel,
@@ -2097,6 +2354,8 @@ class StartSequenceCoordinatorBehaviorTest {
         var stopCalls = 0
         var configBuilds = 0
         var preflightCalls = 0
+        var probeCalls = 0
+        var probeResult: ProbeResult = ProbeResult.Success(1L)
 
         override suspend fun start(config: EngineConfig, upstream: Upstream): StartResult {
             onStart()
@@ -2110,7 +2369,11 @@ class StartSequenceCoordinatorBehaviorTest {
             stopCalls++
         }
 
-        override suspend fun probe(): ProbeResult = ProbeResult.Success(1L)
+        override suspend fun probe(): ProbeResult {
+            probeCalls++
+            return probeResult
+        }
+
         override fun stats(): Flow<EngineStats> = emptyFlow()
         override suspend fun awaitReady(): EnginePlugin.ReadyResult = readyResult
         override fun buildManualConfig(settings: SettingsModel?): EngineConfig? = engineConfig()
@@ -2321,8 +2584,11 @@ class StartSequenceCoordinatorBehaviorTest {
         }
     }
 
+    private data class SessionEnd(val id: Long, val rx: Long, val tx: Long, val status: SessionStatsRecorder.Status)
+
     private class RecordingSessionStatsRecorder : SessionStatsRecorder {
         val startedEngines = mutableListOf<String>()
+        val ends = mutableListOf<SessionEnd>()
 
         override suspend fun startSession(engineId: String, startedAt: Long): Long {
             startedEngines += engineId
@@ -2336,6 +2602,8 @@ class StartSequenceCoordinatorBehaviorTest {
             txBytes: Long,
             durationMs: Long,
             status: SessionStatsRecorder.Status,
-        ) = Unit
+        ) {
+            ends += SessionEnd(id, rxBytes, txBytes, status)
+        }
     }
 }

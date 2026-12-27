@@ -10,6 +10,7 @@ import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -365,6 +366,45 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
     }
 
     @Test
+    fun `automatic refresh failure records the attempt without invalidating the current connection`() {
+        with(desktop) {
+            val due = source.copy(url = "https://source.example/fail", autoUpdate = true, lastUpdated = 0)
+            subscriptionGroups = listOf(due)
+            subscriptionStore.save(subscriptionGroups)
+            val attempt = autoHistory.selection(listOf("network"), listOf("WARP", "SINGBOX"))
+            SwingUtilities.invokeAndWait { refreshDueSubscriptions() }
+            awaitUi { refreshingSubscriptionId == null }
+            val saved = subscriptionStore.load().single()
+            assertEquals("http", saved.lastRefreshErrorCode)
+            assertTrue(saved.lastAttemptAt > 0)
+            assertEquals(due.profiles, saved.profiles)
+            assertTrue(attempt.isCurrent())
+
+            subscriptionGroups = listOf(saved.copy(profiles = saved.profiles.drop(1)))
+            assertFalse(attempt.isCurrent())
+        }
+    }
+
+    @Test
+    fun `automatic refresh loads an empty source before a cached one without rearranging saved groups`() {
+        with(desktop) {
+            val cached = source.copy(autoUpdate = true, lastUpdated = 0)
+            val empty = other.copy(autoUpdate = true, lastUpdated = 0, serverCount = 0, profiles = emptyList())
+            subscriptionGroups = listOf(cached, empty)
+            subscriptionStore.save(subscriptionGroups)
+            unpersistedSubscriptionAttempts[empty.id] = System.currentTimeMillis() - TimeUnit.MINUTES.toMillis(16)
+
+            SwingUtilities.invokeAndWait { refreshDueSubscriptions() }
+            awaitUi { refreshingSubscriptionId == null }
+
+            assertEquals(listOf(empty.url, cached.url), requests.toList())
+            assertEquals(listOf(cached.id, empty.id), subscriptionStore.load().map { it.id })
+            assertTrue(subscriptionGroups.all { it.profiles.single().name == "Replacement" })
+            assertTrue(unpersistedSubscriptionAttempts.isEmpty())
+        }
+    }
+
+    @Test
     fun `failed auto refresh store write does not retry on the next timer tick`() {
         with(desktop) {
             val due = source.copy(autoUpdate = true, lastUpdated = 0, lastAttemptAt = 0)
@@ -405,6 +445,57 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
             assertEquals(original, subscriptionStore.load())
             assertSame(active, profile)
             assertEquals(before, preferencesStore.load())
+        }
+    }
+
+    @Test
+    fun `an unsaved preview cannot override the pin even while the server is available`() {
+        with(desktop) {
+            val pinned = source.profiles.first()
+            val draft = SingboxDesktopProfile.parse(pinned.profileJson.replace("node0.example", "draft.example"))
+            SwingUtilities.invokeAndWait {
+                pinSingboxProfile(pinned, true)
+                profile = draft
+            }
+            assertTrue(singboxConfiguredForStart)
+            assertEquals(pinned.profileJson, resolveConfiguredSingbox().getOrThrow().sourceJson)
+            assertSame(draft, profile)
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `a missing pin blocks an unsaved preview until the pin returns or the draft is saved`(batch: Boolean) {
+        with(desktop) {
+            val pinned = source.profiles.first()
+            val draft = SingboxDesktopProfile.parse(pinned.profileJson.replace("node0.example", "draft.example"))
+            SwingUtilities.invokeAndWait {
+                pinSingboxProfile(pinned, true)
+                if (batch) {
+                    refreshSubscriptionBatch(listOf(source), "batch")
+                } else {
+                    refreshSubscription(source.id, null)
+                }
+                profile = draft
+            }
+            awaitUi { refreshingSubscriptionId == null }
+            assertEquals("Replacement", subscriptionGroups.first().profiles.single().name)
+            assertEquals(pinned.id, preferencesStore.load().singboxPinnedProfileId)
+            assertEquals("sb-" + pinned.id, preferencesStore.load().singboxSelectionId)
+            assertSame(draft, profile)
+            assertFalse(singboxConfiguredForStart)
+            assertTrue(resolveConfiguredSingbox().isFailure)
+            assertTrue(resolveConfiguredSingbox(requireChainConfig = true).isFailure)
+            if (batch) {
+                subscriptionGroups = listOf(source, other)
+                assertTrue(singboxConfiguredForStart)
+                assertEquals(pinned.profileJson, resolveConfiguredSingbox().getOrThrow().sourceJson)
+                assertSame(draft, profile)
+            } else {
+                SwingUtilities.invokeAndWait { saveSingboxProfileSelection() }
+                assertNull(preferencesStore.load().singboxPinnedProfileId)
+                assertEquals(draft.sourceJson, resolveConfiguredSingbox().getOrThrow().sourceJson)
+            }
         }
     }
 

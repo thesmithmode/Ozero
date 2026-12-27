@@ -10,6 +10,7 @@ import ru.ozero.app.ui.settings.engines.singbox.SingboxProbeService
 import ru.ozero.singboxroom.dao.RestoreCommitDao
 import ru.ozero.enginesingbox.SINGBOX_AUTO_GROUP_KEY
 import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
+import ru.ozero.enginesingbox.SINGBOX_PIN_IDENTITY_KEY
 import ru.ozero.enginesingbox.singboxExcludedCountriesKey
 import org.json.JSONObject
 import org.json.JSONArray
@@ -96,17 +97,28 @@ internal class RestoredSelection(private val id: Long?, private val blob: ByteAr
     }
 }
 
-internal data class RestoredAutoPolicy(val group: Long?, val pinned: Long?, val excluded: Map<Long, Set<String>>) {
+internal data class RestoredAutoPolicy(
+    val group: Long?,
+    val pinned: Long?,
+    val excluded: Map<Long, Set<String>>,
+    val pinIdentity: String? = null,
+) {
     fun write(values: MutablePreferences) {
         values.asMap().keys.filter { it.name.startsWith(PREFIX) }.forEach { values.remove(it) }
         if (group == null) values.remove(SINGBOX_AUTO_GROUP_KEY) else values[SINGBOX_AUTO_GROUP_KEY] = group
         if (pinned == null) values.remove(SINGBOX_PINNED_PROFILE_KEY) else values[SINGBOX_PINNED_PROFILE_KEY] = pinned
+        if (pinIdentity == null) {
+            values.remove(SINGBOX_PIN_IDENTITY_KEY)
+        } else {
+            values[SINGBOX_PIN_IDENTITY_KEY] = pinIdentity
+        }
         excluded.forEach { (id, countries) -> values[singboxExcludedCountriesKey(id)] = countries }
     }
     fun encode(): String {
         val root = JSONObject()
         group?.let { root.put("group", it) }
         pinned?.let { root.put("pinned", it) }
+        pinIdentity?.let { root.put("pinIdentity", it) }
         val items = JSONObject()
         excluded.forEach { (id, countries) -> items.put(id.toString(), JSONArray(countries.sorted())) }
         root.put("excluded", items)
@@ -120,7 +132,12 @@ internal data class RestoredAutoPolicy(val group: Long?, val pinned: Long?, val 
                 @Suppress("UNCHECKED_CAST")
                 if (id == null || value !is Set<*>) null else id to (value as Set<String>)
             }.toMap()
-            return RestoredAutoPolicy(values[SINGBOX_AUTO_GROUP_KEY], values[SINGBOX_PINNED_PROFILE_KEY], excluded)
+            return RestoredAutoPolicy(
+                values[SINGBOX_AUTO_GROUP_KEY],
+                values[SINGBOX_PINNED_PROFILE_KEY],
+                excluded,
+                values[SINGBOX_PIN_IDENTITY_KEY],
+            )
         }
         fun decode(text: String): RestoredAutoPolicy {
             val root = JSONObject(text)
@@ -133,6 +150,7 @@ internal data class RestoredAutoPolicy(val group: Long?, val pinned: Long?, val 
                 if (root.has("group")) root.getLong("group") else null,
                 if (root.has("pinned")) root.getLong("pinned") else null,
                 excluded,
+                if (root.has("pinIdentity")) root.getString("pinIdentity") else null,
             )
         }
     }

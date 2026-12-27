@@ -39,6 +39,7 @@ import ru.ozero.enginescore.settings.SettingsRepository
 import ru.ozero.enginesingbox.ISingboxEngineProcess
 import ru.ozero.enginesingbox.ISingboxProtector
 import ru.ozero.enginesingbox.RoutedProbeCancellation
+import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
 import ru.ozero.enginesingbox.SingboxHttp204RoutedProbe
 import ru.ozero.enginesingbox.SingboxPrefs
 import ru.ozero.enginesingbox.logAndroidRoutedProbe
@@ -148,6 +149,7 @@ class SingboxProbeService internal constructor(
             ?.takeIf { it.sameProbeIdentity(best) }
             ?: return
         dataStore.edit { prefs ->
+            if (prefs[SINGBOX_PINNED_PROFILE_KEY] != null) return@edit
             if (selectedProfileAtStart == SELECTED_AUTO || prefs[SELECTED_PROFILE_KEY] != selectedProfileAtStart) {
                 return@edit
             }

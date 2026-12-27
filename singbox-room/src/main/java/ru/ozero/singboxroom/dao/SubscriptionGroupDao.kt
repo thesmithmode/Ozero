@@ -29,6 +29,14 @@ interface SubscriptionGroupDao {
     @Query("SELECT * FROM subscription_groups ORDER BY userOrder ASC, id ASC")
     suspend fun getAll(): List<SubscriptionGroup>
 
+    @Query(
+        """
+        SELECT * FROM subscription_groups
+        ORDER BY EXISTS (SELECT 1 FROM proxy_profiles WHERE groupId = subscription_groups.id), userOrder, id
+        """,
+    )
+    suspend fun getAllForRefresh(): List<SubscriptionGroup>
+
     @Query("SELECT * FROM subscription_groups WHERE subscriptionUrl = :url LIMIT 1")
     suspend fun getByUrl(url: String): SubscriptionGroup?
 

@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import ru.ozero.desktop.settings.startParentBoundProcess
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
+import ru.ozero.enginescore.SingboxRoutes
 
 /**
  * Runs the external sing-box CLI and exposes its configured loopback SOCKS inbound.
@@ -32,6 +33,7 @@ class SingboxDesktopProxyEngine(
     }
 
     private var activeExitSignal: CompletionStage<Int>? = null
+    private var activeRoutes: DesktopSingboxRoutes? = null
 
     init {
         require(socksHost == "127.0.0.1") {
@@ -47,24 +49,33 @@ class SingboxDesktopProxyEngine(
         }
         // This callback belongs only to this run, never to check, a probe process, or a previous start.
         val rejectedReality = AtomicBoolean()
+        activeRoutes?.close()
+        val catalog = SingboxRoutes(configJson)
+        val routes = DesktopSingboxRoutes(catalog)
         val processState = runtime.start(
-            configJson = singboxConfigWithPrivateLogging(configJson),
+            configJson = singboxConfigWithPrivateLogging(configJson, observeRoutes = catalog.canObserve),
             privateDataDirectory = privateDataDirectory,
             readinessProbe = ::probeSocks,
             readinessTimeoutMillis = startupTimeoutMillis,
             onStartupOutput = { line ->
                 if (isSingboxRealityRejection(line)) rejectedReality.set(true)
+                routes.accept(line)
             },
         )
         check(processState is DesktopSingboxProcess.State.ProcessRunning) {
+            routes.close()
             "sing-box did not start: $processState"
         }
         val exitSignal = runtime.runningExitSignal()
         if (exitSignal == null || exitSignal.toCompletableFuture().isDone) {
+            routes.close()
             stopRuntime()
             error("sing-box exited before session publication")
         }
         activeExitSignal = exitSignal
+        activeRoutes = routes
+        routes.start()
+        exitSignal.whenComplete { _, _ -> routes.close() }
         return ProxyEngineSession(
             socksHost,
             socksPort,
@@ -83,6 +94,8 @@ class SingboxDesktopProxyEngine(
     }
 
     private fun stopRuntime() {
+        activeRoutes?.close()
+        activeRoutes = null
         val state = runtime.stop()
         check(state is DesktopSingboxProcess.State.Stopped) {
             "sing-box process did not stop cleanly."

@@ -308,7 +308,7 @@ internal val DesktopAppState.selectManualWarpProfile: (String) -> Unit get() = s
     saveWarpProfileSelection(id)
 }
 
-internal val DesktopAppState.saveWarpProfileSelection: (String?) -> Unit get() = { id ->
+internal fun DesktopAppState.saveWarpProfileSelection(id: String?, firstConnect: Boolean = false) {
     val updatedPreferences = userPreferences.copy(
         lastEngineId = WARP_ENGINE_ID,
         selectedServerId = id?.let { "$WARP_PROFILE_ID_PREFIX$it" },
@@ -316,7 +316,7 @@ internal val DesktopAppState.saveWarpProfileSelection: (String?) -> Unit get() =
     try {
         preferencesStore.save(updatedPreferences)
         preferredWarpProfileId = id
-        userPreferences = updatedPreferences
+        publishUserPreferences(updatedPreferences, firstWarpProfileId = id.takeIf { firstConnect })
         warpProfileError = null
     } catch (failure: Exception) {
         DesktopApplicationExceptionLogging.recordCaught("Desktop", "Save WARP profile selection", failure)
@@ -326,10 +326,18 @@ internal val DesktopAppState.saveWarpProfileSelection: (String?) -> Unit get() =
 
 internal suspend fun DesktopAppState.persistRegisteredWarpProfile(
     generatedProfile: DesktopWarpProfile,
+    firstConnectCurrent: (() -> Boolean)? = null,
 ): DesktopWarpProfileSlot {
-    currentCoroutineContext().ensureActive()
+    suspend fun ensureCurrent() {
+        currentCoroutineContext().ensureActive()
+        if (firstConnectCurrent?.invoke() == false) throw CancellationException("WARP selection changed")
+    }
+
+    ensureCurrent()
+    val firstConnect = firstConnectCurrent != null
     check(warpProfileStoreAvailable) { WARP_CATALOG_RECOVERY }
     val currentProfiles = warpProfiles
+    check(!firstConnect || currentProfiles.isEmpty())
     val existing = currentProfiles.firstOrNull {
         it.profile.runtimeConfig() == generatedProfile.runtimeConfig()
     }
@@ -345,12 +353,12 @@ internal suspend fun DesktopAppState.persistRegisteredWarpProfile(
             // A committed catalog must reach the UI even if the registration is cancelled on the way back.
             withContext(NonCancellable) {
                 withContext(Dispatchers.IO) { warpProfileStore.save(nextProfiles) }
-                warpProfiles = nextProfiles
+                if (firstConnect) publishFirstWarpProfile(created) else warpProfiles = nextProfiles
             }
-            currentCoroutineContext().ensureActive()
+            ensureCurrent()
         }
     }
-    saveWarpProfileSelection(slot.id)
+    saveWarpProfileSelection(slot.id, firstConnect)
     check(userPreferences.selectedServerId == "$WARP_PROFILE_ID_PREFIX${slot.id}") {
         "Не удалось сохранить выбранный WARP-профиль на устройстве."
     }
@@ -360,7 +368,7 @@ internal suspend fun DesktopAppState.persistRegisteredWarpProfile(
 internal suspend fun DesktopAppState.registerAndSaveWarpProfile(
     onProgress: ((String) -> Unit)? = null,
 ): DesktopWarpProfileSlot =
-    warpFirstConnect.register(::persistRegisteredWarpProfile, onProgress)
+    warpFirstConnect.register({ persistRegisteredWarpProfile(it) }, onProgress)
 
 internal fun DesktopAppState.beginWarpRegistration() {
     warpRegistrationInProgress = true

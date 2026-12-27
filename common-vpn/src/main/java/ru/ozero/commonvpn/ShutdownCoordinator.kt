@@ -190,26 +190,10 @@ class ShutdownCoordinator(
     }
 
     private fun recordSessionEnd(status: SessionStatsRecorder.Status) {
-        val id = state.sessionIdRef.getAndSet(-1L)
-        if (id < 0) return
-        val startMs = state.sessionStartMsRef.getAndSet(0L)
-        val nowMs = System.currentTimeMillis()
-        val durationMs = if (startMs > 0L) (nowMs - startMs).coerceAtLeast(0L) else 0L
-        val lastStats = deps.tunnelController.stats.value ?: deps.tunnelController.rawStats.value
-        val rxBytes = lastStats?.rxBytes ?: 0L
-        val txBytes = lastStats?.txBytes ?: 0L
-        scope.launch {
-            runCatching {
-                deps.sessionStatsRecorder.endSession(
-                    id = id,
-                    endedAt = nowMs,
-                    rxBytes = rxBytes,
-                    txBytes = txBytes,
-                    durationMs = durationMs,
-                    status = status,
-                )
-            }.onFailure { PersistentLoggers.warn(TAG, "endSession threw: ${it.message}") }
-        }
+        val record = deps.sessionStatsRecorder.claimSessionEnd(
+            state.sessionIdRef, state.sessionStartMsRef, deps.tunnelController, status,
+        ) ?: return
+        scope.launch { record() }
     }
 
     companion object {

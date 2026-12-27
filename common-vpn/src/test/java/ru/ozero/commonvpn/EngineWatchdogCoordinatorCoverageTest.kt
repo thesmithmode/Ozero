@@ -135,6 +135,56 @@ class EngineWatchdogCoordinatorCoverageTest {
     }
 
     @Test
+    fun `binder and routed probe failures claim a single retry per connected session`() = runTest {
+        val plugin = FakeWatchdogPlugin(
+            id = EngineId.SINGBOX,
+            probeResults = List(3) { ProbeResult.Failure("offline") },
+        )
+        val controller = connectedController(plugin.id)
+        val claims = mutableListOf<EngineId>()
+        val stops = AtomicReference(0)
+        val watchdog = watchdog(
+            plugins = setOf(plugin),
+            controller = controller,
+            tunFd = null,
+            killswitch = false,
+            stopCount = stops,
+            retry = { claims.add(it) },
+        )
+        watchdog.startRoutedProbeWatchdog(plugin.id)
+        assertTrue(watchdog.handleEngineFailure(plugin.id, "binder-died"))
+        advanceTimeBy(3 * EngineWatchdogCoordinator.ROUTED_PROBE_WATCHDOG_POLL_MS)
+        runCurrent()
+        assertEquals(3, plugin.probeCalls)
+        assertEquals(listOf(plugin.id), claims)
+        assertEquals(0, stops.get())
+
+        controller.reset()
+        controller.onProbing(plugin.id)
+        controller.onConnecting(plugin.id)
+        controller.onEngineStarted(plugin.id, socksPort = 1080)
+        assertTrue(watchdog.handleEngineFailure(plugin.id, "binder-died"))
+        assertEquals(listOf(plugin.id, plugin.id), claims)
+    }
+
+    @Test
+    fun `binder death cannot retry an unprotected killswitch connection`() = runTest {
+        val controller = connectedController(EngineId.SINGBOX)
+        val stops = AtomicReference(0)
+        val watchdog = watchdog(
+            controller = controller,
+            tunFd = null,
+            killswitch = true,
+            stopCount = stops,
+            retry = { error("must retain a blocking TUN before retry") },
+        )
+
+        assertFalse(watchdog.handleEngineFailure(EngineId.SINGBOX, "binder-died"))
+        assertEquals(1, stops.get())
+        assertIs<TunnelState.Failed>(controller.state.value)
+    }
+
+    @Test
     fun `routed probe watchdog enters killswitch after consecutive failures`() = runTest {
         val plugin = FakeWatchdogPlugin(
             id = EngineId.SINGBOX,
@@ -1315,6 +1365,7 @@ class EngineWatchdogCoordinatorCoverageTest {
         stopping: Boolean = false,
         stopCount: AtomicReference<Int> = AtomicReference(0),
         tunnelGateway: HevTunnelGateway = mockk(relaxed = true),
+        retry: (EngineId) -> Boolean = { false },
     ): EngineWatchdogCoordinator {
         coEvery { chain.stop() } returns Unit
         every { notificationFactory.notifyStats(any()) } returns Unit
@@ -1333,6 +1384,7 @@ class EngineWatchdogCoordinatorCoverageTest {
             starting = AtomicBoolean(true),
             killswitchProvider = { killswitch },
             stopVpnRequest = { stopCount.updateAndGet { it + 1 } },
+            retryConfirmedFailure = retry,
         )
     }
 

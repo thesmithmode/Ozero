@@ -99,6 +99,21 @@ class SubscriptionGroupDaoTest {
     }
 
     @Test
+    fun `refresh order prioritizes groups without stored profiles without reordering the catalogue`() = runBlocking {
+        val dao = db.subscriptionGroupDao()
+        val cached = dao.insert(SubscriptionGroup(name = "Cached", userOrder = 0))
+        val later = dao.insert(SubscriptionGroup(name = "Later", userOrder = 2))
+        val first = dao.insert(SubscriptionGroup(name = "First", userOrder = 1, lastServerCount = 8))
+        val tied = dao.insert(SubscriptionGroup(name = "Tied", userOrder = 1))
+        db.proxyProfileDao().insert(
+            ProxyProfile(groupId = cached, name = "Keep", beanBlob = byteArrayOf(1), protocolType = 2),
+        )
+
+        assertEquals(listOf(first, tied, later, cached), dao.getAllForRefresh().map { it.id })
+        assertEquals(listOf(cached, first, tied, later), dao.getAll().map { it.id })
+    }
+
+    @Test
     fun `should return null when url not found`() = runBlocking {
         val result = db.subscriptionGroupDao().getByUrl("https://notfound.example.com")
         assertNull(result)
