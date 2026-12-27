@@ -389,6 +389,35 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
     }
 
     @Test
+    fun `packet channel failure notifies egress owner and retains resources until disconnect`() {
+        val fixture = FakeRunnerFixture(includeEgressTarget = true)
+        val failure = CompletableFuture<Throwable>()
+        val connection = FptnDesktopConnection.forTesting(
+            tunInterfaceExists = { true },
+            runnerStarter = { _, _, _, _, _ -> fixture.session.copy(packetFailure = failure) },
+        )
+        connection.use {
+            assertEquals(
+                FptnDesktopConnection.StartAttemptResult.ACTIVE,
+                connection.connectEgressAsync(token, server, "example.org").get(3, TimeUnit.SECONDS),
+            )
+            val target = requireNotNull(connection.activeEgressTarget())
+            failure.complete(IOException("private runner details"))
+            awaitState(connection, DesktopVpnController.State.FAILED)
+            runCatching { target.exit.get(2, TimeUnit.SECONDS) }
+            assertTrue(target.exit.isCompletedExceptionally)
+            assertEquals("FPTN packet channel disconnected", connection.snapshot().errorMessage)
+            assertNull(connection.activeEgressTarget())
+            assertTrue(fixture.process.isAlive)
+            assertEquals(0, fixture.routeCloseCount.get())
+            assertEquals(0, fixture.tunCloseCount.get())
+            assertTrue(connection.disconnectAndWait())
+            assertEquals(1, fixture.routeCloseCount.get())
+            assertEquals(1, fixture.tunCloseCount.get())
+        }
+    }
+
+    @Test
     @EnabledOnOs(OS.LINUX)
     fun `egress interface loss signals policy failure without competing for parent cleanup`() {
         val fixture = FakeRunnerFixture(includeEgressTarget = true)
