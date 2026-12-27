@@ -77,63 +77,50 @@ fun GfVpnSettingsScreen(
             )
         },
     ) { padding ->
-        if (showAdvanced) {
-            Column(
-                modifier = Modifier
-                    .padding(padding)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                if (!editable) Text(stringResource(R.string.gfvpn_disconnect_to_edit))
-                GfVpnAdvancedOptions(model.gfVpnOptions, editable, viewModel::updateOptions)
-                Text(stringResource(R.string.gfvpn_trust_warning), style = MaterialTheme.typography.bodySmall)
-            }
-        } else {
-            val mainState = GfVpnMainState(
-                labels = GfVpnOverviewLabels(
-                    summary = stringResource(R.string.gfvpn_summary),
-                    availability = stringResource(if (available) R.string.gfvpn_installed else R.string.gfvpn_missing),
-                    editingWarning = stringResource(R.string.gfvpn_disconnect_to_edit).takeUnless { editable },
-                    splitTunnel = stringResource(R.string.settings_split_tunnel_title),
-                ),
-                editable = editable,
-                countryTitle = stringResource(R.string.gfvpn_country),
-                advancedTitle = stringResource(R.string.gfvpn_advanced_title),
+        val mainState = GfVpnMainState(
+            labels = GfVpnOverviewLabels(
+                summary = stringResource(R.string.gfvpn_summary),
+                availability = stringResource(if (available) R.string.gfvpn_installed else R.string.gfvpn_missing),
+                editingWarning = stringResource(R.string.gfvpn_disconnect_to_edit).takeUnless { editable },
+                splitTunnel = stringResource(R.string.settings_split_tunnel_title),
+            ),
+            editable = editable,
+            countryTitle = stringResource(R.string.gfvpn_country),
+            advancedTitle = stringResource(R.string.gfvpn_advanced_title),
+        )
+        val countries = remember {
+            gfVpnCountryItems(
+                GfVpnServerCatalog.countries.map { (code, groups) -> code to groups.map { it to it } },
             )
-            val countries = remember {
-                gfVpnCountryItems(
-                    GfVpnServerCatalog.countries.map { (code, groups) -> code to groups.map { it to it } },
-                )
+        }
+        val selectedCountry = GfVpnServerCatalog.countryFor(model.gfVpnOptions.serverSelection)
+        val serverLabel = stringResource(R.string.gfvpn_server)
+        val anyLabel = stringResource(R.string.gfvpn_any_server)
+        val countryStates = countries.map { country ->
+            val title = if (country.code.endsWith("0")) {
+                stringResource(R.string.gfvpn_proxy_country, country.name)
+            } else {
+                country.name
             }
-            val selectedCountry = GfVpnServerCatalog.countryFor(model.gfVpnOptions.serverSelection)
-            val serverLabel = stringResource(R.string.gfvpn_server)
-            val anyLabel = stringResource(R.string.gfvpn_any_server)
-            val countryStates = countries.map { country ->
-                val title = if (country.code.endsWith("0")) {
-                    stringResource(R.string.gfvpn_proxy_country, country.name)
-                } else {
-                    country.name
-                }
-                GfVpnCountrySelectionState(
-                    country = country,
-                    label = { stringResource(R.string.gfvpn_country_entry, country.flag, title, country.choices.size) },
-                    selected = country.code == selectedCountry,
-                    selection = model.gfVpnOptions.serverSelection,
-                    enabled = editable,
-                    serverLabel = { serverLabel },
-                    anyLabel = { anyLabel },
-                )
-            }
-            val select: (String) -> Unit = { value ->
-                viewModel.updateOptions { it.copy(serverSelection = value) }
-            }
-            val countryActions = GfVpnCountrySelectionActions(select, select)
-            LazyColumn(
-                modifier = Modifier.padding(padding),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
+            GfVpnCountrySelectionState(
+                country = country,
+                label = { stringResource(R.string.gfvpn_country_entry, country.flag, title, country.choices.size) },
+                selected = country.code == selectedCountry,
+                selection = model.gfVpnOptions.serverSelection,
+                enabled = editable,
+                serverLabel = { serverLabel },
+                anyLabel = { anyLabel },
+            )
+        }
+        val select: (String) -> Unit = { value ->
+            viewModel.updateOptions { it.copy(serverSelection = value) }
+        }
+        val countryActions = GfVpnCountrySelectionActions(select, select)
+
+        GfVpnSettingsContent(
+            advanced = showAdvanced,
+            modifier = Modifier.padding(padding),
+            main = {
                 gfVpnMainScreen(
                     state = mainState,
                     actions = GfVpnMainActions(onOpenSplitTunnel, { showAdvanced = true }),
@@ -141,8 +128,17 @@ fun GfVpnSettingsScreen(
                 ) {
                     countryStates.forEach { gfVpnCountrySelectionItems(it, countryActions) }
                 }
-            }
-        }
+            },
+            advancedContent = {
+                item("gfvpn-advanced") {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        if (!editable) Text(stringResource(R.string.gfvpn_disconnect_to_edit))
+                        GfVpnAdvancedOptions(model.gfVpnOptions, editable, viewModel::updateOptions)
+                        Text(stringResource(R.string.gfvpn_trust_warning), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+        )
     }
 }
 

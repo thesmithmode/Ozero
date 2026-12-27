@@ -44,6 +44,7 @@ import ru.ozero.app.ui.settings.engines.GfVpnCountrySelectionState
 import ru.ozero.app.ui.settings.engines.GfVpnMainActions
 import ru.ozero.app.ui.settings.engines.GfVpnMainState
 import ru.ozero.app.ui.settings.engines.GfVpnOverviewLabels
+import ru.ozero.app.ui.settings.engines.GfVpnSettingsContent
 import ru.ozero.app.ui.settings.engines.GfVpnSectionTitle
 import ru.ozero.app.ui.settings.engines.gfVpnCountryItems
 import ru.ozero.app.ui.settings.engines.gfVpnCountrySelectionItems
@@ -234,16 +235,16 @@ fun DesktopGfVpnSettingsScreen(
     val mainActions = GfVpnMainActions(callbacks.onOpenSplitTunnel) {
         setAdvanced(true)
     }
-    LazyColumn(
+    GfVpnSettingsContent(
+        advanced = showAdvanced,
         modifier = modifier.fillMaxWidth().testTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG),
-        state = scrollState,
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        gfVpnTitleItem(showTitle, showAdvanced, mainState.advancedTitle, mainActions.onOpenAdvanced) {
-            setAdvanced(false)
-        }
-        if (!showAdvanced) {
+        listState = scrollState,
+        header = {
+            gfVpnTitleItem(showTitle, showAdvanced, mainState.advancedTitle, mainActions.onOpenAdvanced) {
+                setAdvanced(false)
+            }
+        },
+        main = {
             gfVpnMainScreen(
                 state = mainState,
                 actions = mainActions,
@@ -267,7 +268,8 @@ fun DesktopGfVpnSettingsScreen(
                     onOpenSources = mainActions.onOpenAdvanced,
                 )
             }
-        } else {
+        },
+        advancedContent = {
             gfVpnAdvancedItems(
                 GfVpnAdvancedContent(
                     callbacks = callbacks, presentation = presentation, state = state, feedback = feedback,
@@ -289,8 +291,8 @@ fun DesktopGfVpnSettingsScreen(
                     onBack = { setAdvanced(false) },
                 ),
             )
-        }
-    }
+        },
+    )
     GfVpnCyberportalConsentOverlay(
         visible = consentCyberportalVisible,
         russian = russian,

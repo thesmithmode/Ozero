@@ -1,5 +1,10 @@
 package ru.ozero.app.ui.settings.engines
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
@@ -7,6 +12,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 
 data class GfVpnMainState(
     val labels: GfVpnOverviewLabels,
@@ -41,4 +48,25 @@ fun LazyListScope.gfVpnMainScreen(
     }
     item("gfvpn-country-title") { GfVpnSectionTitle(state.countryTitle) }
     countries()
+}
+
+/** Shared navigation and list structure for the main and advanced settings. */
+@Composable
+fun GfVpnSettingsContent(
+    advanced: Boolean,
+    modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
+    header: LazyListScope.() -> Unit = {},
+    main: LazyListScope.() -> Unit,
+    advancedContent: LazyListScope.() -> Unit,
+) {
+    LazyColumn(
+        modifier = modifier,
+        state = listState,
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        header()
+        if (advanced) advancedContent() else main()
+    }
 }
