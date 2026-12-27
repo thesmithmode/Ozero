@@ -31,6 +31,7 @@ internal object InstalledWindowsDirectSmoke {
             configJson = "{}",
             upstreamHosts = listOf("8.8.8.8"),
         )
+        reportStage("package:direct-extracting")
         val runner = SingboxPolicyTunRunner.extractWindowsDirectSmoke()
         val policy = RoutingConfig(
             groups = listOf(
@@ -42,14 +43,20 @@ internal object InstalledWindowsDirectSmoke {
             privateDirect = false,
         )
         val result = runCatching {
+            reportStage("package:direct-configuring")
             val config = SingboxPolicyTunConfig.build(
                 policy, target, ipv6Enabled = false, directDnsAddress = "1.1.1.1", allowWindowsDirect = true,
             )
-            check(runner.start(config, listOf(target), ipv6Enabled = false) == SingboxPolicyTunRunner.State.Active) {
-                "Windows Direct policy did not become active"
+            reportStage("package:direct-starting")
+            val state = runner.start(config, listOf(target), ipv6Enabled = false)
+            if (state != SingboxPolicyTunRunner.State.Active) {
+                val failure = state as? SingboxPolicyTunRunner.State.Failed
+                reportStage("package:direct-failed-" + failureCategory(failure))
+                throw IllegalStateException("Windows Direct policy did not become active")
             }
             reportStage("package:direct-policy-active")
             verifyDns()
+            reportStage("package:direct-dns-verified")
             val connection = URI("https://github.com/").toURL().openConnection(Proxy.NO_PROXY) as HttpsURLConnection
             try {
                 connection.connectTimeout = 15_000
@@ -84,6 +91,74 @@ internal object InstalledWindowsDirectSmoke {
         }
         stopped.getOrThrow()
         reportStage("package:direct-routes-restored")
+    }
+
+    // Keep the CI log restricted to fixed categories. Raw exception text may contain a path or endpoint.
+    internal fun failureCategory(state: SingboxPolicyTunRunner.State.Failed?): String {
+        val failure = state?.failure
+        // Broker failures cross the route configurator inside a typed wrapper.
+        val cause = generateSequence(failure) { it.cause }.take(8)
+        val category = cause.mapNotNull { stageForMessage(it.message) }.lastOrNull()
+        return category ?: stageForMessage(state?.message) ?: when (failure) {
+            is IllegalArgumentException -> "configuration"
+            is ru.ozero.desktop.vpn.routing.RouteConfigurationException -> "routes"
+            is java.io.IOException -> "io"
+            else -> "startup"
+        }
+    }
+
+    private fun stageForMessage(message: String?): String? = when (message) {
+        "sing-box validation timed out." -> "config-timeout"
+        "sing-box executable is not installed or bundled." -> "executable-unavailable"
+        "sing-box executable is not executable." -> "executable-not-executable"
+        "sing-box configuration is empty." -> "config-empty"
+        "Could not validate config (IOException; win32=5)." -> "validation-access-denied"
+        "Could not validate config (IOException; win32=2)." -> "validation-file-missing"
+        "Could not validate config (IOException; win32=3)." -> "validation-path-missing"
+        "Could not validate config (IOException; win32=193)." -> "validation-invalid-executable"
+        "Could not validate config (IOException; win32=740)." -> "validation-elevation-required"
+        "Could not validate config (IOException)." -> "validation-io"
+        "Could not validate config (SecurityException)." -> "validation-security"
+        "Could not validate config (IllegalStateException)." -> "validation-state"
+        "Could not validate config (IllegalArgumentException)." -> "validation-argument"
+        "Could not validate config (UnsupportedOperationException)." -> "validation-unsupported"
+        "Could not validate config (NullPointerException)." -> "validation-null"
+        "Could not validate config (UncheckedIOException)." -> "validation-unchecked-io"
+        "Could not validate config (AccessDeniedException)." -> "validation-path-denied"
+        "Could not validate config (NoSuchFileException)." -> "validation-file-absent"
+        "Could not validate config (FileSystemException)." -> "validation-filesystem"
+        "Could not validate config (IllegalThreadStateException)." -> "validation-thread-state"
+        "Could not validate config (CancellationException)." -> "validation-cancelled"
+        "Could not validate config (RejectedExecutionException)." -> "validation-executor"
+        "Sing-box validation failed (InterruptedException)." -> "validation-interrupted"
+        "Sing-box startup failed (InterruptedException)." -> "process-interrupted"
+        "sing-box did not start." -> "process-not-started"
+        "sing-box did not become ready before startup timed out." -> "process-timeout"
+        "An engine target exited before sing-box started." -> "target-before-start"
+        "An engine target exited before sing-box became active." -> "target-before-active"
+        "Classifier service request failed" -> "classifier-rpc"
+        "Classifier service request was rejected" -> "classifier-rejected"
+        "Classifier service preparation failed" -> "classifier-prepare"
+        "Classifier service preparation timed out" -> "classifier-timeout"
+        "Classifier service state is invalid" -> "classifier-state"
+        "Windows classifier preparation failed" -> "classifier-start"
+        "Windows classifier cleanup is incomplete" -> "classifier-cleanup"
+        "Windows network service could not start HEV" -> "hev-start"
+        "Windows broker is already in use" -> "broker-busy"
+        "The Windows policy SOCKS listener did not match the sing-box process." -> "listener"
+        "sing-box or an engine target exited before protected routes were installed." -> "early-exit"
+        else -> when {
+            message?.matches(Regex("sing-box config rejected \\(exit -?[0-9]+\\)\\.")) == true -> "config-rejected"
+            message?.matches(Regex("sing-box exited during startup \\(exit -?[0-9]+\\)\\.")) == true -> "process-exit"
+            message?.matches(Regex("Could not validate config \\([A-Za-z0-9_]+\\)\\.")) == true -> "validation-error"
+            message?.matches(Regex("Could not validate config \\(IOException; win32=[0-9]{1,5}\\)\\.")) == true ->
+                "validation-win32-other"
+            message?.matches(Regex("Could not create config \\([A-Za-z0-9_]+\\)\\.")) == true -> "config-create-error"
+            message?.matches(Regex("Could not start sing-box \\([A-Za-z0-9_]+\\)\\.")) == true -> "process-start-error"
+            message?.matches(Regex("Could not start sing-box \\(IOException; win32=[0-9]{1,5}\\)\\.")) == true ->
+                "process-start-error"
+            else -> null
+        }
     }
 
     private fun verifyDns() {

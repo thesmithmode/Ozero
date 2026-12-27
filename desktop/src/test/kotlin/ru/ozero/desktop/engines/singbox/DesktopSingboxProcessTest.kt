@@ -2,6 +2,7 @@ package ru.ozero.desktop.engines.singbox
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
@@ -18,6 +19,24 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
 class DesktopSingboxProcessTest {
+    @Test
+    fun `Windows startup errors retain only a bounded code and never the command path`(@TempDir directory: Path) {
+        val executable = Files.writeString(directory.resolve("sing-box"), "fixture")
+        executable.toFile().setExecutable(true)
+        val runtime = DesktopSingboxProcess(executable, processStarter = {
+            throw IOException("Cannot run program private-token: CreateProcess error=5, Access is denied")
+        })
+        val result = runtime.start("{}", directory) as DesktopSingboxProcess.State.Failed
+        assertEquals("Could not validate config (IOException; win32=5).", result.message)
+        assertEquals("IOException", safeProcessFailure(IOException("CreateProcess error=999999, private-token")))
+        assertEquals("IOException", safeProcessFailure(IOException("private-token")))
+        assertEquals(
+            "IllegalStateException",
+            safeProcessFailure(IllegalStateException("CreateProcess error=5, private")),
+        )
+        runtime.close()
+    }
+
     @Test
     fun `stop cancels validation without waiting for the startup lock`(@TempDir temporaryDirectory: Path) {
         val executable = Files.writeString(temporaryDirectory.resolve("sing-box"), "test binary")

@@ -61,7 +61,12 @@ class WindowsDirectClassifierRegistryTest {
     @Test
     fun `failed staging keeps partial cleanup until retry`() {
         var cleanupAttempts = 0
+        val diagnostics = mutableListOf<Pair<String, Throwable>>()
         val registry = WindowsDirectClassifierRegistry(
+            recordFailure = { category, failure ->
+                diagnostics += category to failure
+                error("journal unavailable")
+            },
             stage = { _, _ ->
                 throw WindowsDirectRuntimeStartFailure(
                     AutoCloseable {
@@ -76,6 +81,12 @@ class WindowsDirectClassifierRegistryTest {
         )
         registry.prepare(owner, id)
         awaitState(registry, WindowsDirectClassifierState.FAILED)
+        val (category, failure) = diagnostics.single()
+        assertEquals("CLASSIFIER_STAGE", category)
+        assertEquals(category, failure.message)
+        assertEquals(null, failure.cause)
+        assertTrue(failure.stackTrace.any { it.fileName == "WindowsDirectClassifierRegistryTest.kt" })
+        assertFalse(failure.stackTraceToString().contains("staging failed"))
         assertThrows(IOException::class.java) { registry.disconnect(owner) }
         assertThrows(IllegalStateException::class.java) { registry.prepare(owner, UUID.randomUUID()) }
         registry.disconnect(owner)
@@ -127,7 +138,9 @@ class WindowsDirectClassifierRegistryTest {
             closes++
             if (closes == 1) throw IOException("handle close failed")
         }
+        var diagnostic: String? = null
         val registry = WindowsDirectClassifierRegistry(
+            recordFailure = { category, _ -> diagnostic = category },
             stage = { _, _ -> WindowsStagedClassifierRuntime(executable, executable.parent) { removed++ } },
             register = { _, _, _ -> throw WindowsDirectProcessCleanupFailure(retained, IOException("invalid image")) },
             runtimeInUse = { false },
@@ -136,6 +149,7 @@ class WindowsDirectClassifierRegistryTest {
         awaitState(registry, WindowsDirectClassifierState.READY)
         registry.register(owner, id, 333)
         awaitState(registry, WindowsDirectClassifierState.FAILED)
+        assertEquals("CLASSIFIER_REGISTER", diagnostic)
         assertThrows(IOException::class.java) { registry.disconnect(owner) }
         assertEquals(0, removed)
         registry.disconnect(owner)
