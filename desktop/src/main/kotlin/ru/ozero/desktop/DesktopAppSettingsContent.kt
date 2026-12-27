@@ -56,6 +56,7 @@ import ru.ozero.desktop.settings.SingboxProfileSettingsScreen
 import ru.ozero.desktop.settings.SingboxSubscriptionActions
 import ru.ozero.desktop.settings.SingboxSubscriptionSelection
 import ru.ozero.desktop.settings.SingboxSubscriptionState
+import ru.ozero.desktop.settings.UrnetworkDesktopLocationQuery
 import ru.ozero.desktop.settings.UrnetworkDesktopSettingsScreen
 import ru.ozero.desktop.settings.WarpProfileActions
 import ru.ozero.desktop.settings.desktopWarpProfile
@@ -772,8 +773,7 @@ private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
         performanceEditable = !desktopBackupRestoring && !desktopBackupBusy && !desktopBackupRecoveryRequired,
         services = services,
         selectedLocation = userPreferences.urNetworkLocation,
-        locationQuery = query,
-        onLocationQueryChange = { query = it },
+        locationQuery = UrnetworkDesktopLocationQuery(query) { query = it },
         onLocationChange = { location ->
             if (desktopBackupRestoring || desktopBackupBusy || desktopBackupRecoveryRequired) {
                 false

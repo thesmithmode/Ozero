@@ -29,6 +29,11 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopServices
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopWindow
 import ru.ozero.desktop.engines.urnetwork.UrnetworkServiceLoad
 
+internal data class UrnetworkDesktopLocationQuery(
+    val value: String = "",
+    val onChange: (String) -> Unit = {},
+)
+
 @Composable
 internal fun UrnetworkDesktopSettingsScreen(
     connection: UrnetworkDesktopConnection.Snapshot,
@@ -42,8 +47,7 @@ internal fun UrnetworkDesktopSettingsScreen(
     onOpenSharedTraffic: () -> Unit = {},
     services: UrnetworkDesktopServices? = null,
     selectedLocation: UrnetworkDesktopLocationChoice? = null,
-    locationQuery: String = "",
-    onLocationQueryChange: (String) -> Unit = {},
+    locationQuery: UrnetworkDesktopLocationQuery = UrnetworkDesktopLocationQuery(),
     onLocationChange: (UrnetworkDesktopLocationChoice?) -> Boolean = { false },
     onBack: () -> Unit = {},
 ) {
@@ -78,8 +82,8 @@ internal fun UrnetworkDesktopSettingsScreen(
                 actions = settingsActions,
                 locations = if (locationAvailable) {
                     desktopLocationCatalog(
-                        visibleServices, selectedLocation, locationQuery, locationSaveError,
-                        onLocationQueryChange, choose,
+                        visibleServices, selectedLocation, locationQuery.value, locationSaveError,
+                        locationQuery.onChange, choose,
                     )
                 } else {
                     null

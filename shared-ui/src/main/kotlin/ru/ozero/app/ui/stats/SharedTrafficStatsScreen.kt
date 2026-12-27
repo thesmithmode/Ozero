@@ -168,7 +168,9 @@ fun <P : Enum<P>, S> SharedTrafficStatsScreen(
             }
             if (sessionsExpanded) {
                 items(sessions, key = { it.id }) { session ->
-                    TrafficSessionCard(session, labels.deleteDescription, deleteTagPrefix) { onDeleteSession(session.id) }
+                    TrafficSessionCard(session, labels.deleteDescription, deleteTagPrefix) {
+                        onDeleteSession(session.id)
+                    }
                 }
             }
             item { Spacer(Modifier.height(16.dp)) }

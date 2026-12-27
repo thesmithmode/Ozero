@@ -89,7 +89,9 @@ fun BackupScreenContent(
             Spacer(Modifier.height(8.dp))
         }
         if (busy) {
-            CircularProgressIndicator(modifier = Modifier.testTag("backup-progress").align(Alignment.CenterHorizontally))
+            CircularProgressIndicator(
+                modifier = Modifier.testTag("backup-progress").align(Alignment.CenterHorizontally),
+            )
         } else {
             if (!importOnly) {
                 Button(onClick = onExport, modifier = Modifier.fillMaxWidth(), enabled = enabled) {

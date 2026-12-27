@@ -522,13 +522,15 @@ private fun DesktopAppState.openBackup(
         }
         withContext(Dispatchers.Main) {
             // Keep the authenticated snapshot. The selected file may change while the dialog is open.
-            publish(DesktopBackupPreview(available) { selected ->
-                if (selected.isNotEmpty() && available.containsAll(selected) && canStartBackupImport()) {
-                    launchDesktopBackup(CharArray(0), restoring = true) {
-                        importOpenedBackup(opened, selected, context)
+            publish(
+                DesktopBackupPreview(available) { selected ->
+                    if (selected.isNotEmpty() && available.containsAll(selected) && canStartBackupImport()) {
+                        launchDesktopBackup(CharArray(0), restoring = true) {
+                            importOpenedBackup(opened, selected, context)
+                        }
                     }
-                }
-            })
+                },
+            )
         }
     }
 }

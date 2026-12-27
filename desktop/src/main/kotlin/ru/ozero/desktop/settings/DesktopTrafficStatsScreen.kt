@@ -95,7 +95,9 @@ internal fun DesktopTrafficStatsScreen(
     SharedTrafficStatsScreen(
         onBack = onBack,
         snackbarHostState = snackbar,
-        periodLabels = DesktopTrafficTimeframe.entries.associateWith { desktopString("stats_tf_" + it.name.lowercase()) },
+        periodLabels = DesktopTrafficTimeframe.entries.associateWith {
+            desktopString("stats_tf_" + it.name.lowercase())
+        },
         period = timeframe,
         onPeriod = {
             timeframe = it

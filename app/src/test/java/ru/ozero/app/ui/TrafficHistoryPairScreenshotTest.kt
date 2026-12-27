@@ -43,7 +43,9 @@ import ru.ozero.corestorage.entity.SessionStatsEntity
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class TrafficHistoryPairScreenshotTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
-    private val owner = object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() }
+    private val owner = object : ViewModelStoreOwner {
+        override val viewModelStore = ViewModelStore()
+    }
     private lateinit var oldLocale: Locale
     private lateinit var oldTimeZone: TimeZone
 
@@ -96,7 +98,8 @@ class TrafficHistoryPairScreenshotTest {
         rule.runOnIdle { assertEquals(TrafficTimeframe.WEEK, model.timeframe.value) }
         rule.onNodeWithTag("tf_all").performScrollTo().performClick()
         rule.waitUntil(10_000) {
-            model.sessions.value.size == 2 && model.summary.value.sessionCount == 2 &&
+            model.sessions.value.size == 2 &&
+                model.summary.value.sessionCount == 2 &&
                 model.chartData.value.buckets.size >= 2
         }
         rule.runOnIdle {

@@ -52,7 +52,11 @@ private fun settingsData(
     val allowDirect by settingsVm.allowDirect.collectAsStateWithLifecycle()
     val provideNetworkMode by settingsVm.provideNetworkMode.collectAsStateWithLifecycle()
     val balanceState by settingsVm.balanceState.collectAsStateWithLifecycle()
-    val sharedTrafficBytes = if (ready != null) settingsVm.sharedTrafficBytes.collectAsStateWithLifecycle().value else 0L
+    val sharedTrafficBytes = if (ready != null) {
+        settingsVm.sharedTrafficBytes.collectAsStateWithLifecycle().value
+    } else {
+        0L
+    }
     val (settingsState, settingsActions) = settingsModel(
         windowType, fixedIp, allowDirect, provideNetworkMode, sharedTrafficBytes,
         settingsVm::selectWindowType, settingsVm::toggleFixedIpSize,
