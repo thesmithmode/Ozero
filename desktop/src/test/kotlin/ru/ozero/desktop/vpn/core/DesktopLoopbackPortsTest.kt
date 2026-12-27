@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -96,6 +97,42 @@ class DesktopLoopbackPortsTest {
         assertFalse(DesktopLoopbackPorts.isTaken(port))
         ServerSocket(port, 1, InetAddress.getByName("127.0.0.1")).use {
             assertTrue(DesktopLoopbackPorts.isTaken(port))
+        }
+    }
+
+    @Test
+    fun `a UDP only listener counts as a port collision and remains owned by the original process`() {
+        val address = InetAddress.getByName("127.0.0.1")
+        DatagramSocket(0, address).use { listener ->
+            val port = listener.localPort
+            assertTrue(DesktopLoopbackPorts.isTaken(port))
+            val alternatives = ArrayDeque(listOf(port, DesktopLoopbackPorts.allocate()))
+            DesktopLoopbackPorts.withFreshPort(allocate = alternatives::removeFirst) {
+                DatagramSocket(it, address)
+            }.use { replacement -> assertTrue(replacement.localPort != port) }
+            assertTrue(alternatives.isEmpty())
+            assertFalse(listener.isClosed)
+        }
+    }
+
+    @Test
+    fun `interruption prevents the first allocation and child launch even if allocation sets the flag`() {
+        for (beforeAllocation in listOf(true, false)) {
+            var allocations = 0
+            try {
+                if (beforeAllocation) Thread.currentThread().interrupt()
+                assertThrows(InterruptedException::class.java) {
+                    DesktopLoopbackPorts.withFreshPort(allocate = {
+                        allocations++
+                        Thread.currentThread().interrupt()
+                        41_005
+                    }) { error("interrupted launch must not run") }
+                }
+                assertTrue(Thread.currentThread().isInterrupted)
+                assertEquals(if (beforeAllocation) 0 else 1, allocations)
+            } finally {
+                Thread.interrupted()
+            }
         }
     }
 

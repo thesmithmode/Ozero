@@ -8,6 +8,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import ru.ozero.desktop.vpn.core.DesktopInternetVerifier
+import ru.ozero.desktop.vpn.core.firstProbeResponse
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.core.allowsProbe
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
@@ -58,12 +59,9 @@ internal class WindowsTunnelProbe(private val environment: WindowsTunnelProbeEnv
         val before = environment.capture() ?: return unavailable()
         val dns = (before.first.dns.ipv4 + before.first.dns.ipv6).map { InetAddress.getByName(it) }
         if (dns.isEmpty()) return unavailable()
-        for (endpoint in endpoints) {
-            currentCoroutineContext().ensureActive()
-            val result = verifyEndpoint(endpoint, before, dns)
-            if (result != null) return result
-        }
-        return unavailable()
+        return firstProbeResponse(endpoints) { endpoint ->
+            verifyEndpoint(endpoint, before, dns)
+        } ?: unavailable()
     }
 
     private suspend fun verifyEndpoint(

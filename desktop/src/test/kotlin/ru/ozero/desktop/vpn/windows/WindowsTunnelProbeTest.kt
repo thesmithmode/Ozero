@@ -2,7 +2,9 @@ package ru.ozero.desktop.vpn.windows
 
 import java.net.Inet4Address
 import java.net.InetAddress
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -67,6 +69,8 @@ class WindowsTunnelProbeTest {
         var routeAllowed = true
         var answer: LinuxPolicyProbeResult? = verified
         var requests = 0
+        var stallFirst = false
+        var cancelled = false
         override fun capture(): Pair<WindowsProbePath, WindowsInterfaceCounters>? {
             captures++
             return if (captures == 1) {
@@ -83,6 +87,13 @@ class WindowsTunnelProbeTest {
         override suspend fun request(path: WindowsProbePath, host: String, address: InetAddress, endpoint: String):
             LinuxPolicyProbeResult? {
             requests++
+            if (stallFirst && requests == 1) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled = true
+                }
+            }
             return answer
         }
     }
@@ -120,6 +131,21 @@ class WindowsTunnelProbeTest {
         }
         assertEquals(verified, WindowsTunnelProbe(environment).verify(active, "warp"))
         assertEquals(2, environment.routed.count { it == InetAddress.getByName("2606:4700:4700::1111") })
+    }
+
+    @Test
+    fun `fallback cancels a stalled HTTPS request and still verifies the lease and counters`() = runBlocking {
+        for (valid in listOf(true, false)) {
+            val environment = Environment().apply {
+                stallFirst = true
+                if (!valid) secondPath = path.copy(interfaceLuid = 43)
+            }
+            val result = withTimeout(5_000) { WindowsTunnelProbe(environment).verify(active, "warp") }
+            if (valid) assertEquals(verified, result) else assertTrue(result is LinuxPolicyProbeResult.Unavailable)
+            assertTrue(environment.cancelled)
+            assertEquals(2, environment.requests)
+            assertEquals(2, environment.captures)
+        }
     }
 
     @Test

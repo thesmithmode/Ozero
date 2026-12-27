@@ -162,19 +162,39 @@ internal fun stopCancelledLaunch(process: Process, nanoTime: () -> Long = System
             destroyFailure = failure
         }
         if (!interrupted && destroyFailure == null) {
-            try {
-                if (process.waitFor(STOP_GRACE_MILLIS, TimeUnit.MILLISECONDS)) return
+            val stopped = try {
+                process.waitFor(STOP_GRACE_MILLIS, TimeUnit.MILLISECONDS)
             } catch (_: InterruptedException) {
                 interrupted = true
+                false
             }
+            if (stopped) return
         }
-        try {
-            process.destroyForcibly()
-        } catch (failure: RuntimeException) {
+        forceCancelledLaunchStop(process, destroyFailure, nanoTime)
+        if (process.isAlive) {
+            val failure = CancelledLaunchStillRunningException(process)
             destroyFailure?.let(failure::addSuppressed)
             throw failure
         }
-        val deadline = nanoTime() + TimeUnit.MILLISECONDS.toNanos(STOP_GRACE_MILLIS)
+        destroyFailure?.let { throw it }
+    } catch (failure: RuntimeException) {
+        if (process.isAlive) CancelledLaunchOwnership.retain(process)
+        throw failure
+    } finally {
+        if (interrupted) Thread.currentThread().interrupt()
+    }
+}
+
+private fun forceCancelledLaunchStop(process: Process, destroyFailure: RuntimeException?, nanoTime: () -> Long) {
+    try {
+        process.destroyForcibly()
+    } catch (failure: RuntimeException) {
+        destroyFailure?.let(failure::addSuppressed)
+        throw failure
+    }
+    val deadline = nanoTime() + TimeUnit.MILLISECONDS.toNanos(STOP_GRACE_MILLIS)
+    var interrupted = false
+    try {
         while (process.isAlive) {
             val remaining = deadline - nanoTime()
             if (remaining <= 0) break
@@ -185,15 +205,6 @@ internal fun stopCancelledLaunch(process: Process, nanoTime: () -> Long = System
                 interrupted = true
             }
         }
-        if (process.isAlive) {
-            val failure = CancelledLaunchStillRunningException(process)
-            destroyFailure?.let(failure::addSuppressed)
-            throw failure
-        }
-        destroyFailure?.let { throw it }
-    } catch (failure: RuntimeException) {
-        if (process.isAlive) CancelledLaunchOwnership.retain(process)
-        throw failure
     } finally {
         if (interrupted) Thread.currentThread().interrupt()
     }

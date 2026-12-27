@@ -80,7 +80,7 @@ internal class LinuxAuthPrompt internal constructor(
     private val completed = AtomicBoolean(false)
     fun submit(value: CharArray) {
         try {
-            if (!completed.compareAndSet(false, true)) return
+            if (value.isEmpty() || !completed.compareAndSet(false, true)) return
             val encoded = StandardCharsets.UTF_8.encode(CharBuffer.wrap(value))
             val bytes = ByteArray(encoded.remaining())
             encoded.get(bytes)

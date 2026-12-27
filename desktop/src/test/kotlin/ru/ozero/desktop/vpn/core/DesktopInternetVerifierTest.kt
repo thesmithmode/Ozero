@@ -1,6 +1,12 @@
 package ru.ozero.desktop.vpn.core
 
+import java.util.concurrent.CountDownLatch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import okhttp3.EventListener
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -95,6 +101,45 @@ class DesktopInternetVerifierTest {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         val result = withTimeout(5_000) { verifier("/hang", timeoutMillis = 300).verify(policy, "warp") }
         assertTrue(result is LinuxPolicyProbeResult.Unavailable)
+    }
+
+    private fun trackingClient(cancelled: CountDownLatch) = client.newBuilder()
+        .readTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(20, TimeUnit.SECONDS)
+        .eventListener(object : EventListener() {
+            override fun canceled(call: okhttp3.Call) {
+                cancelled.countDown()
+            }
+        })
+        .build()
+
+    @Test
+    fun `slow primary allows a verified fallback and its socket is cancelled before return`() = runBlocking {
+        val cancelled = CountDownLatch(1)
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        server.enqueue(MockResponse().setBody("""{"ip":"8.8.8.8"}"""))
+        val verifier = DesktopInternetVerifier(trackingClient(cancelled), listOf(url("/a"), url("/b"), url("/c")))
+        val result = withTimeout(5_000) { verifier.verify(policy, "warp") }
+        assertEquals(LinuxPolicyProbeResult.Verified(DesktopIpInfo("8.8.8.8", null, null, null)), result)
+        assertEquals(0L, cancelled.count)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun `owner cancellation stops both pending calls and never starts additional probes`() = runBlocking {
+        val cancelled = CountDownLatch(2)
+        repeat(2) { server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)) }
+        val verifier = DesktopInternetVerifier(trackingClient(cancelled), listOf(url("/a"), url("/b"), url("/c")))
+        val verification = launch { verifier.verify(policy, "warp") }
+        try {
+            withContext(Dispatchers.IO) {
+                repeat(2) { assertTrue(server.takeRequest(4, TimeUnit.SECONDS) != null) }
+            }
+        } finally {
+            withTimeout(4_000) { verification.cancelAndJoin() }
+        }
+        assertEquals(0L, cancelled.count)
+        assertEquals(2, server.requestCount)
     }
 
     @Test
