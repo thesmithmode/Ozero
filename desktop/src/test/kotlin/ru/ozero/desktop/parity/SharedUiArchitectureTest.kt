@@ -181,10 +181,12 @@ private class UiGuard(private val factory: KtPsiFactory) {
             function.name == host && children<KtCallExpression>(function).any { it.calleeExpression?.text == target }
         }
         val wrapperCallsSelector = calls("WarpMasqueSettingsContent", "WarpMasqueTransportSelector") ||
-            (calls("WarpTransportHeader", "WarpMasqueTransportSelector") &&
-                listOf("WarpProfileScreen", "MasqueScreenContent").all {
-                    calls("WarpMasqueSettingsContent", it) && calls(it, "WarpTransportHeader")
-                })
+            (
+                calls("WarpTransportHeader", "WarpMasqueTransportSelector") &&
+                    listOf("WarpProfileScreen", "MasqueScreenContent").all {
+                        calls("WarpMasqueSettingsContent", it) && calls(it, "WarpTransportHeader")
+                    }
+                )
         val homePackage = "ru.ozero.app.ui.components"
         val homeWrapper = "$homePackage.SharedHomeScreen"
         val homeLayouts = shared.values.filter { it.packageFqName.asString() == homePackage }
@@ -229,10 +231,9 @@ private class UiGuard(private val factory: KtPsiFactory) {
                 if (!shared && calls.any { it in layoutCalls || it == "WarpMasqueTransportSelector" }) {
                     errors += "platform renderer in ${function.name}"
                 }
-                if (function.name == "WarpMasqueTransportSelector" &&
-                    (calls.count { it == "ByeDpiModeSelector" } != 1 ||
-                        calls.any { it == "SegmentedButton" || it == "SingleChoiceSegmentedButtonRow" })
-                ) {
+                val usesWrongSelector = calls.count { it == "ByeDpiModeSelector" } != 1 ||
+                    calls.any { it == "SegmentedButton" || it == "SingleChoiceSegmentedButtonRow" }
+                if (function.name == "WarpMasqueTransportSelector" && usesWrongSelector) {
                     errors += "transport must use the original mode selector once"
                 }
             }
@@ -436,58 +437,58 @@ private class UiGuard(private val factory: KtPsiFactory) {
     }
 }
 
+private fun <T> withGuard(block: (UiGuard) -> T): T {
+    val disposable = Disposer.newDisposable()
+    return try {
+        val environment = KotlinCoreEnvironment.createForProduction(
+            disposable, CompilerConfiguration(), EnvironmentConfigFiles.JVM_CONFIG_FILES,
+        )
+        block(UiGuard(KtPsiFactory(environment.project, false)))
+    } finally {
+        Disposer.dispose(disposable)
+    }
+}
+
+private fun baseline(): Snapshot {
+    val process = ProcessBuilder(
+        "git", "archive", "--format=zip", BASELINE,
+        "desktop/src/main/kotlin", "shared-ui/src/main/kotlin",
+        "desktop/src/main/resources/desktop-ui_ru.properties",
+    ).directory(Path.of("..").toFile()).start()
+    val kotlin = mutableMapOf<String, String>()
+    val resources = mutableMapOf<String, String>()
+    ZipInputStream(process.inputStream).use { archive ->
+        while (true) {
+            val entry = archive.nextEntry ?: break
+            val name = entry.name
+            if (!entry.isDirectory && name.endsWith(".kt")) {
+                kotlin[name] = archive.readBytes().toString(Charsets.UTF_8)
+            } else if (!entry.isDirectory && name.endsWith(".properties")) {
+                resources[name] = archive.readBytes().toString(Charsets.UTF_8)
+            }
+            archive.closeEntry()
+        }
+        process.inputStream.transferTo(OutputStream.nullOutputStream())
+    }
+    val error = process.errorStream.bufferedReader(Charsets.UTF_8).readText()
+    check(process.waitFor() == 0) { "Could not read UI baseline $BASELINE: $error" }
+    return Snapshot(kotlin, resources)
+}
+
+private fun current(): Snapshot {
+    val root = Path.of("..").toAbsolutePath().normalize()
+    fun read(prefix: String, extension: String): Map<String, String> {
+        val directory = root.resolve(prefix)
+        if (!Files.exists(directory)) return emptyMap()
+        return Files.walk(directory).use { paths ->
+            paths.filter { Files.isRegularFile(it) && it.extension == extension }.toList()
+                .associate { root.relativize(it).toString().replace('\\', '/') to it.readText() }
+        }
+    }
+    return Snapshot(read(ANDROID, "kt") + read(DESKTOP, "kt") + read(SHARED, "kt"), read(RESOURCES, "properties"))
+}
+
 class SharedUiArchitectureTest {
-    private fun <T> withGuard(block: (UiGuard) -> T): T {
-        val disposable = Disposer.newDisposable()
-        return try {
-            val environment = KotlinCoreEnvironment.createForProduction(
-                disposable, CompilerConfiguration(), EnvironmentConfigFiles.JVM_CONFIG_FILES,
-            )
-            block(UiGuard(KtPsiFactory(environment.project, false)))
-        } finally {
-            Disposer.dispose(disposable)
-        }
-    }
-
-    private fun baseline(): Snapshot {
-        val process = ProcessBuilder(
-            "git", "archive", "--format=zip", BASELINE,
-            "desktop/src/main/kotlin", "shared-ui/src/main/kotlin",
-            "desktop/src/main/resources/desktop-ui_ru.properties",
-        ).directory(Path.of("..").toFile()).start()
-        val kotlin = mutableMapOf<String, String>()
-        val resources = mutableMapOf<String, String>()
-        ZipInputStream(process.inputStream).use { archive ->
-            while (true) {
-                val entry = archive.nextEntry ?: break
-                val name = entry.name
-                if (!entry.isDirectory && name.endsWith(".kt")) {
-                    kotlin[name] = archive.readBytes().toString(Charsets.UTF_8)
-                } else if (!entry.isDirectory && name.endsWith(".properties")) {
-                    resources[name] = archive.readBytes().toString(Charsets.UTF_8)
-                }
-                archive.closeEntry()
-            }
-            process.inputStream.transferTo(OutputStream.nullOutputStream())
-        }
-        val error = process.errorStream.bufferedReader(Charsets.UTF_8).readText()
-        check(process.waitFor() == 0) { "Could not read UI baseline $BASELINE: $error" }
-        return Snapshot(kotlin, resources)
-    }
-
-    private fun current(): Snapshot {
-        val root = Path.of("..").toAbsolutePath().normalize()
-        fun read(prefix: String, extension: String): Map<String, String> {
-            val directory = root.resolve(prefix)
-            if (!Files.exists(directory)) return emptyMap()
-            return Files.walk(directory).use { paths ->
-                paths.filter { Files.isRegularFile(it) && it.extension == extension }.toList()
-                    .associate { root.relativize(it).toString().replace('\\', '/') to it.readText() }
-            }
-        }
-        return Snapshot(read(ANDROID, "kt") + read(DESKTOP, "kt") + read(SHARED, "kt"), read(RESOURCES, "properties"))
-    }
-
     @Test
     fun `desktop ui stays within shared screen baseline`() = withGuard { guard ->
         val violations = guard.violations(baseline(), current())
@@ -623,9 +624,21 @@ class SharedUiArchitectureTest {
                 "UrnetworkDesktopSettingsScreen",
                 engines + "UrnetworkSettingsScreen",
             ),
-            s("settings/engines/UrnetworkSettingsScreen.kt", "UrnetworkSettingsScreen", engines + "UrnetworkReadyContent"),
-            s("settings/engines/UrnetworkSettingsScreen.kt", "UrnetworkSettingsScreen", engines + "UrnetworkDisconnectedContent"),
-            s("settings/engines/UrnetworkSettingsScreen.kt", "UrnetworkSettingsScreen", engines + "UrnetworkLoadingContent"),
+            s(
+                "settings/engines/UrnetworkSettingsScreen.kt",
+                "UrnetworkSettingsScreen",
+                engines + "UrnetworkReadyContent",
+            ),
+            s(
+                "settings/engines/UrnetworkSettingsScreen.kt",
+                "UrnetworkSettingsScreen",
+                engines + "UrnetworkDisconnectedContent",
+            ),
+            s(
+                "settings/engines/UrnetworkSettingsScreen.kt",
+                "UrnetworkSettingsScreen",
+                engines + "UrnetworkLoadingContent",
+            ),
             s("backup/BackupScreenContent.kt", "SharedBackupScreen", "ru.ozero.app.ui.backup.BackupScreenContent"),
             s("settings/LanguageScreenContent.kt", "SharedLanguageScreen", "ru.ozero.app.ui.settings.LanguageList"),
             s(
@@ -747,7 +760,9 @@ class SharedUiArchitectureTest {
             assertTrue(guard.missingRequiredRoutes(substituted, listOf(route)).isNotEmpty(), route.host)
         }
     }
+}
 
+class SharedUiScreenRouteTest {
     @Test
     fun `warp transports reject local screen replacements and detached profile bodies`() = withGuard { guard ->
         val engines = "ru.ozero.app.ui.settings.engines."
@@ -761,12 +776,28 @@ class SharedUiArchitectureTest {
                 "${DESKTOP}ru/ozero/desktop/DesktopWarpTransportSettings.kt",
                 "AppSettingsWarpTransports", engines + "WarpMasqueSettingsContent",
             ),
-            RequiredRoute(shared + "WarpMasqueSettingsContent.kt", "WarpMasqueSettingsContent", engines + "WarpProfileScreen"),
-            RequiredRoute(shared + "WarpMasqueSettingsContent.kt", "WarpMasqueSettingsContent", engines + "MasqueScreenContent"),
+            RequiredRoute(
+                shared + "WarpMasqueSettingsContent.kt",
+                "WarpMasqueSettingsContent",
+                engines + "WarpProfileScreen",
+            ),
+            RequiredRoute(
+                shared + "WarpMasqueSettingsContent.kt",
+                "WarpMasqueSettingsContent",
+                engines + "MasqueScreenContent",
+            ),
             RequiredRoute(shared + "WarpProfileScreen.kt", "WarpProfileScreen", engines + "WarpTransportHeader"),
             RequiredRoute(shared + "MasqueScreenContent.kt", "MasqueScreenContent", engines + "WarpTransportHeader"),
-            RequiredRoute(shared + "WarpMasqueSettingsContent.kt", "WarpTransportHeader", engines + "WarpMasqueTransportSelector"),
-            RequiredRoute(shared + "WarpMasqueTransportSelector.kt", "WarpMasqueTransportSelector", engines + "ByeDpiModeSelector"),
+            RequiredRoute(
+                shared + "WarpMasqueSettingsContent.kt",
+                "WarpTransportHeader",
+                engines + "WarpMasqueTransportSelector",
+            ),
+            RequiredRoute(
+                shared + "WarpMasqueTransportSelector.kt",
+                "WarpMasqueTransportSelector",
+                engines + "ByeDpiModeSelector",
+            ),
         )
         val paths = routes.map { it.path } + listOf(
             shared + "ByeDpiModeSelector.kt",
@@ -862,8 +893,10 @@ class SharedUiArchitectureTest {
         val routes = listOf(
             RequiredRoute("${ANDROID}ru/ozero/app/ui/backup/BackupScreen.kt", "BackupScreen", screen),
             RequiredRoute("${DESKTOP}ru/ozero/desktop/DesktopBackupScreen.kt", "DesktopBackupScreen", screen),
-            RequiredRoute("${SHARED}ru/ozero/app/ui/backup/BackupScreenContent.kt",
-                "SharedBackupScreen", "ru.ozero.app.ui.backup.BackupScreenContent"),
+            RequiredRoute(
+                "${SHARED}ru/ozero/app/ui/backup/BackupScreenContent.kt",
+                "SharedBackupScreen", "ru.ozero.app.ui.backup.BackupScreenContent",
+            ),
         )
         assertTrue(guard.missingRequiredRoutes(original, routes).isEmpty())
         routes.forEach { route ->
@@ -926,7 +959,9 @@ class SharedUiArchitectureTest {
                 assertTrue(guard.missingRequiredRoutes(mutated, fptnRoutes).isNotEmpty())
             }
         }
+}
 
+class SharedUiGuardMutationTest {
     @Test
     fun `required connection rejects missing wrong host and wrong import`() = withGuard { guard ->
         val route = RequiredRoute("${DESKTOP}Host.kt", "Host", "shared.Content")
