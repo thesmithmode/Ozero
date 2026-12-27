@@ -192,6 +192,20 @@ class SharedRoutes(unittest.TestCase):
         for build in ('app/build.gradle.kts', 'desktop/build.gradle.kts'):
             self.assertIn('../shared-ui/src/main/kotlin', read(build))
 
+    def test_warp_editor_is_shared(self):
+        android = read(ANDROID + 'settings/engines/WarpEngineSettingsScreen.kt')
+        desktop = read(DESKTOP + 'settings/WarpProfileSettingsScreen.kt')
+        shared = read(SHARED + 'settings/engines/WarpEditScreen.kt')
+        require_call(android, 'WarpEngineSettingsScreen', 'WarpEditScreen')
+        require_call(desktop, 'WarpProfileDialogContent', 'WarpEditScreen')
+        for callee in ('Scaffold', 'TopAppBar', 'WarpEditorFields', 'WarpDoHSection'):
+            require_call(shared, 'WarpEditScreen', callee)
+        for platform in (ANDROID, DESKTOP):
+            for source in (ROOT / platform).rglob('*.kt'):
+                code = clean(source.read_text(encoding='utf-8'))
+                self.assertNotRegex(code, r'\bfun\s+WarpEditScreen\s*\(')
+                self.assertNotRegex(code, r'(?<![\w.])WarpEditorFields\s*\(')
+
     def test_theme_entrypoints(self):
         android = body(read('app/src/main/java/ru/ozero/app/MainActivity.kt'), 'onCreate')
         self.assertRegex(android, r'\bOzeroTheme\s*\{')

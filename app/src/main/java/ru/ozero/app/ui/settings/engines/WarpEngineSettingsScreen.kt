@@ -82,6 +82,10 @@ fun WarpEngineSettingsScreen(
         BackHandler { viewModel.onEditCancel() }
         val resolvedError = state.errorMessageRes?.let { stringResource(it) } ?: state.errorMessage
         WarpEditScreen(
+            title = stringResource(R.string.warp_edit_title),
+            saveLabel = stringResource(R.string.warp_edit_save),
+            doHLabel = stringResource(R.string.warp_doh_section_label),
+            presentation = androidWarpEditorPresentation(),
             draft = state.editDraft!!,
             errorMessage = resolvedError,
             onDraftChange = viewModel::onEditDraftChange,
@@ -256,56 +260,6 @@ private const val IMPORT_OVERLAY_FADE_MS = 600
 private const val IMPORT_OVERLAY_SIZE_DP = 120
 private const val IMPORT_OVERLAY_ICON_DP = 96
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun WarpEditScreen(
-    draft: WarpEditDraft,
-    errorMessage: String?,
-    onDraftChange: (WarpEditDraft) -> Unit,
-    onSave: () -> Unit,
-    onCancel: () -> Unit,
-) {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.warp_edit_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onCancel) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-                    }
-                },
-                actions = {
-                    TextButton(onClick = onSave) {
-                        Text(stringResource(R.string.warp_edit_save))
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (errorMessage != null) {
-                Text(
-                    text = errorMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-            }
-            WarpEditorFields(draft, androidWarpEditorPresentation(), onDraftChange)
-            WarpDoHSection(
-                selected = draft.doHProvider,
-                onSelect = { onDraftChange(draft.copy(doHProvider = it)) },
-            )
-        }
-    }
-}
-
 @Composable
 private fun androidWarpEditorPresentation() = WarpEditorPresentation(
     labels = WarpEditorLabels(
@@ -327,49 +281,6 @@ private fun androidWarpEditorPresentation() = WarpEditorPresentation(
     ),
     color = OzeroPalette.Bg1,
 )
-
-@Composable
-private fun WarpDoHSection(
-    selected: ru.ozero.enginewarp.DoHProvider,
-    onSelect: (ru.ozero.enginewarp.DoHProvider) -> Unit,
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth().testTag("warp_doh_section"),
-        colors = CardDefaults.cardColors(
-            containerColor = OzeroPalette.Bg1,
-        ),
-    ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                text = stringResource(R.string.warp_doh_section_label),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            ru.ozero.enginewarp.DoHProvider.entries.forEach { provider ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .selectable(
-                            selected = selected == provider,
-                            onClick = { onSelect(provider) },
-                        )
-                        .testTag("warp_doh_${provider.name.lowercase()}"),
-                ) {
-                    RadioButton(
-                        selected = selected == provider,
-                        onClick = { onSelect(provider) },
-                    )
-                    Text(
-                        text = provider.displayName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(start = 4.dp),
-                    )
-                }
-            }
-        }
-    }
-}
 
 private fun formatCooldown(ms: Long): String {
     val s = ms / 1000

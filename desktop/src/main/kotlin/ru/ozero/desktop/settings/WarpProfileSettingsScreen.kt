@@ -45,7 +45,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import ru.ozero.app.ui.settings.engines.WarpEmptyActions
 import ru.ozero.app.ui.settings.engines.WarpEmptyCard
-import ru.ozero.app.ui.settings.engines.WarpEditorFields
+import ru.ozero.app.ui.settings.engines.WarpEditScreen
 import ru.ozero.app.ui.settings.engines.WarpEditorLabels
 import ru.ozero.app.ui.settings.engines.WarpEditorPresentation
 import ru.ozero.app.ui.settings.engines.WarpHeader
@@ -301,49 +301,28 @@ private fun WarpProfileDialogContent(
         ) {
             Surface(shape = RoundedCornerShape(20.dp)) {
                 Column(modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth().fillMaxHeight(0.96f)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        WarpActionIcon(desktopString("warp_rename_cancel"), Icons.AutoMirrored.Filled.ArrowBack, true) {
-                            dialogs.editDraft = null
-                        }
-                        Text(
-                            text = desktopString("warp_edit_title"),
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.titleLarge,
-                        )
-                        TextButton(
-                            enabled = canManageProfiles &&
-                                draft.name.isNotBlank() &&
-                                profiles.any { it == dialogs.editTarget },
-                            onClick = {
-                                if (actions.onEdit(draft)) {
-                                    dialogs.editDraft = null
-                                    dialogs.editError = null
-                                } else {
-                                    dialogs.editError = editFailed
-                                }
-                            },
-                        ) { Text(desktopString("warp_edit_save")) }
-                    }
-                    dialogs.editError?.let {
-                        Text(
-                            it,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(horizontal = 20.dp),
-                        )
-                    }
-                    if (profiles.none { it == dialogs.editTarget }) {
-                        Text(
-                            desktopString("desktop_warp_profile_changed"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(horizontal = 20.dp),
-                        )
-                    }
-                    WarpDraftFields(draft) { dialogs.editDraft = it }
+                    WarpEditScreen(
+                        title = desktopString("warp_edit_title"),
+                        saveLabel = desktopString("warp_edit_save"),
+                        doHLabel = null,
+                        presentation = desktopWarpEditorPresentation(),
+                        draft = draft,
+                        errorMessage = if (profiles.none { it == dialogs.editTarget }) {
+                            desktopString("desktop_warp_profile_changed")
+                        } else dialogs.editError,
+                        saveEnabled = canManageProfiles && draft.name.isNotBlank() &&
+                            profiles.any { it == dialogs.editTarget },
+                        onDraftChange = { dialogs.editDraft = it },
+                        onSave = {
+                            if (actions.onEdit(draft)) {
+                                dialogs.editDraft = null
+                                dialogs.editError = null
+                            } else {
+                                dialogs.editError = editFailed
+                            }
+                        },
+                        onCancel = { dialogs.editDraft = null },
+                    )
                 }
             }
         }
@@ -429,40 +408,29 @@ private fun WarpInfoLinksDialog(
 }
 
 @Composable
-private fun WarpDraftFields(draft: WarpEditDraft, onChange: (WarpEditDraft) -> Unit) {
-    val presentation = WarpEditorPresentation(
-        labels = WarpEditorLabels(
-            name = desktopString("warp_field_name"),
-            sectionInterface = desktopString("warp_section_interface"),
-            fieldPrivateKey = desktopString("warp_field_private_key"),
-            fieldPublicKey = desktopString("warp_field_public_key"),
-            fieldAddressV4 = desktopString("warp_field_address_v4"),
-            fieldAddressV6 = desktopString("warp_field_address_v6"),
-            fieldMtu = desktopString("warp_field_mtu"),
-            fieldDns = desktopString("warp_field_dns"),
-            tweaksEndpointSection = desktopString("warp_tweaks_endpoint_section"),
-            sectionPeer = desktopString("warp_section_peer"),
-            fieldEndpoint = desktopString("warp_field_endpoint"),
-            fieldPeerPublicKey = desktopString("warp_field_peer_public_key"),
-            fieldKeepalive = desktopString("warp_field_keepalive"),
-            tweaksAwgSection = desktopString("warp_tweaks_awg_section"),
-            sectionAwg = desktopString("warp_section_awg"),
-        ),
-        color = OzeroDesktopPalette.Bg1,
-        role = Role.RadioButton,
-        maskPrivateKey = true,
-        endpointNote = "На ПК нельзя выбрать отдельный DNS для адреса узла. Поле DNS выше относится к туннелю.",
-    )
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        WarpEditorFields(draft, presentation, onChange)
-    }
-}
+private fun desktopWarpEditorPresentation() = WarpEditorPresentation(
+    labels = WarpEditorLabels(
+        name = desktopString("warp_field_name"),
+        sectionInterface = desktopString("warp_section_interface"),
+        fieldPrivateKey = desktopString("warp_field_private_key"),
+        fieldPublicKey = desktopString("warp_field_public_key"),
+        fieldAddressV4 = desktopString("warp_field_address_v4"),
+        fieldAddressV6 = desktopString("warp_field_address_v6"),
+        fieldMtu = desktopString("warp_field_mtu"),
+        fieldDns = desktopString("warp_field_dns"),
+        tweaksEndpointSection = desktopString("warp_tweaks_endpoint_section"),
+        sectionPeer = desktopString("warp_section_peer"),
+        fieldEndpoint = desktopString("warp_field_endpoint"),
+        fieldPeerPublicKey = desktopString("warp_field_peer_public_key"),
+        fieldKeepalive = desktopString("warp_field_keepalive"),
+        tweaksAwgSection = desktopString("warp_tweaks_awg_section"),
+        sectionAwg = desktopString("warp_section_awg"),
+    ),
+    color = OzeroDesktopPalette.Bg1,
+    role = Role.RadioButton,
+    maskPrivateKey = true,
+    endpointNote = "На ПК нельзя выбрать отдельный DNS для адреса узла. Поле DNS выше относится к туннелю.",
+)
 
 @Composable
 private fun WarpRuntimeCard(
