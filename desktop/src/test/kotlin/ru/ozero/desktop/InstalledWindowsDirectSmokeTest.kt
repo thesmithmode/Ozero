@@ -12,11 +12,17 @@ class InstalledWindowsDirectSmokeTest {
     fun `classifier startup diagnostics distinguish fixed failures without exposing runtime text`() {
         val cases = mapOf(
             "sing-box validation timed out." to "config-timeout",
+            "sing-box executable is not installed or bundled." to "executable-unavailable",
+            "sing-box executable is not executable." to "executable-not-executable",
+            "sing-box configuration is empty." to "config-empty",
+            "Sing-box validation failed (InterruptedException)." to "validation-interrupted",
+            "Sing-box startup failed (InterruptedException)." to "process-interrupted",
             "sing-box config rejected (exit 1)." to "config-rejected",
             "sing-box did not start." to "process-not-started",
             "sing-box did not become ready before startup timed out." to "process-timeout",
             "sing-box exited during startup (exit -1)." to "process-exit",
             "Could not validate config (IOException)." to "validation-error",
+            "Could not create config (IOException)." to "config-create-error",
             "Could not start sing-box (IOException)." to "process-start-error",
             "An engine target exited before sing-box started." to "target-before-start",
             "An engine target exited before sing-box became active." to "target-before-active",

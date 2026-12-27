@@ -109,6 +109,11 @@ internal object InstalledWindowsDirectSmoke {
 
     private fun stageForMessage(message: String?): String? = when (message) {
         "sing-box validation timed out." -> "config-timeout"
+        "sing-box executable is not installed or bundled." -> "executable-unavailable"
+        "sing-box executable is not executable." -> "executable-not-executable"
+        "sing-box configuration is empty." -> "config-empty"
+        "Sing-box validation failed (InterruptedException)." -> "validation-interrupted"
+        "Sing-box startup failed (InterruptedException)." -> "process-interrupted"
         "sing-box did not start." -> "process-not-started"
         "sing-box did not become ready before startup timed out." -> "process-timeout"
         "An engine target exited before sing-box started." -> "target-before-start"
@@ -128,6 +133,7 @@ internal object InstalledWindowsDirectSmoke {
             message?.matches(Regex("sing-box config rejected \\(exit -?[0-9]+\\)\\.")) == true -> "config-rejected"
             message?.matches(Regex("sing-box exited during startup \\(exit -?[0-9]+\\)\\.")) == true -> "process-exit"
             message?.matches(Regex("Could not validate config \\([A-Za-z0-9_]+\\)\\.")) == true -> "validation-error"
+            message?.matches(Regex("Could not create config \\([A-Za-z0-9_]+\\)\\.")) == true -> "config-create-error"
             message?.matches(Regex("Could not start sing-box \\([A-Za-z0-9_]+\\)\\.")) == true -> "process-start-error"
             else -> null
         }
