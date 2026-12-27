@@ -14,6 +14,28 @@ import org.junit.jupiter.api.Test
 
 class WindowsDirectSocketTest {
     @Test
+    fun `setup failures close only resources that were acquired`() {
+        val expected = mapOf(
+            "startup" to listOf("startup"),
+            "socket" to listOf("startup", "socket", "cleanup"),
+            "exclusive" to listOf("startup", "socket", "exclusive", "socket-close", "cleanup"),
+            "interface" to listOf("startup", "socket", "exclusive", "interface", "socket-close", "cleanup"),
+            "nonblocking" to listOf(
+                "startup", "socket", "exclusive", "interface", "nonblocking", "socket-close", "cleanup",
+            ),
+        )
+        for ((stage, events) in expected) {
+            val api = FakeWinsock().apply { failureAt = stage }
+            assertThrows(IOException::class.java) {
+                WindowsDirectSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8", 443) {
+                    error("No traffic may be authorized after setup failure")
+                }
+            }
+            assertEquals(events, api.events, stage)
+        }
+    }
+
+    @Test
     fun `unconnected Winsock shutdown uses the saved native error and still releases the socket`() {
         val api = FakeWinsock().apply { shutdownError = 10057 }
         val socket = WindowsDirectSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8", 443) {}
@@ -210,6 +232,7 @@ class WindowsDirectSocketTest {
         private var boundAddress = byteArrayOf()
         var reportedInterface = 42
         var bindFailure = false
+        var failureAt: String? = null
         var closeFailure = false
         var cleanupFailure = false
         var pendingConnect = false
@@ -223,16 +246,16 @@ class WindowsDirectSocketTest {
         private val socket = Pointer.createConstant(1234)
         override fun wsaStartup(version: Int, data: Pointer): Int {
             events += "startup"
-            return 0
+            return if (failureAt == "startup") 10091 else 0
         }
         override fun wsaCleanup(): Int {
             events += "cleanup"
             return if (cleanupFailure) -1 else 0
         }
-        override fun socket(family: Int, type: Int, protocol: Int): Pointer {
+        override fun socket(family: Int, type: Int, protocol: Int): Pointer? {
             events += "socket"
             this.family = family
-            return socket
+            return if (failureAt == "socket") null else socket
         }
         override fun setsockopt(socket: Pointer, level: Int, option: Int, value: Pointer, length: Int): Int {
             if (level == 0 || level == 41) {
@@ -242,7 +265,7 @@ class WindowsDirectSocketTest {
             } else {
                 events += "exclusive"
             }
-            return 0
+            return if (failureAt == events.last()) -1 else 0
         }
         override fun getsockopt(socket: Pointer, level: Int, option: Int, value: Pointer, length: IntByReference): Int {
             if (level == 0 || level == 41) {
@@ -256,7 +279,7 @@ class WindowsDirectSocketTest {
         }
         override fun ioctlsocket(socket: Pointer, command: Int, value: IntByReference): Int {
             events += "nonblocking"
-            return 0
+            return if (failureAt == "nonblocking") -1 else 0
         }
         override fun bind(socket: Pointer, address: Pointer, length: Int): Int {
             events += "bind"
