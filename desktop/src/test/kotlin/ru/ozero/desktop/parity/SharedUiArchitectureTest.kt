@@ -283,6 +283,8 @@ class SharedUiArchitectureTest {
         val engines = "ru.ozero.app.ui.settings.engines."
         fun a(path: String, host: String, target: String) = RequiredRoute(android + path, host, target)
         fun d(path: String, host: String, target: String) = RequiredRoute(desktop + path, host, target)
+        fun s(path: String, host: String, target: String) =
+            RequiredRoute("${SHARED}ru/ozero/app/ui/" + path, host, target)
         val routes = listOf(
             a("settings/engines/GfVpnSettingsScreen.kt", "GfVpnSettingsScreen", engines + "gfVpnMainScreen"),
             d("settings/DesktopGfVpnSettingsScreen.kt", "DesktopGfVpnSettingsScreen", engines + "gfVpnMainScreen"),
@@ -296,18 +298,13 @@ class SharedUiArchitectureTest {
                 "SingboxProfileSettingsScreen",
                 engines + "SingboxSettingsContent",
             ),
-            a(
-                "settings/engines/WarpEngineSettingsScreen.kt",
-                "AndroidWarpScreenContent",
-                engines + "WarpScreenContent",
-            ),
-            d("settings/WarpProfileSettingsScreen.kt", "WarpProfileList", engines + "WarpScreenContent"),
-            a(
-                "settings/engines/WarpEngineSettingsScreen.kt",
-                "AndroidWarpScreenContent",
-                engines + "WarpProfileListContent",
-            ),
-            d("settings/WarpProfileSettingsScreen.kt", "WarpProfileList", engines + "WarpProfileListContent"),
+            a("settings/engines/WarpEngineSettingsScreen.kt", "WarpEngineSettingsScreen", engines + "WarpProfileScreen"),
+            d("settings/WarpProfileSettingsScreen.kt", "WarpProfileSettingsScreen", engines + "WarpProfileScreen"),
+            s("settings/engines/WarpProfileScreen.kt", "WarpProfileScreen", engines + "WarpScreenContent"),
+            s("settings/engines/WarpProfileScreen.kt", "WarpProfileScreen", engines + "WarpProfileListContent"),
+            a("settings/engines/WarpEngineSettingsScreen.kt", "WarpEngineSettingsScreen", engines + "WarpEditScreen"),
+            d("settings/WarpProfileSettingsScreen.kt", "WarpProfileDialogContent", engines + "WarpEditScreen"),
+            s("settings/engines/WarpEditScreen.kt", "WarpEditScreen", engines + "WarpEditorFields"),
             a(
                 "settings/engines/WarpMasqueSettingsScreen.kt",
                 "WarpMasqueSettingsScreen",
