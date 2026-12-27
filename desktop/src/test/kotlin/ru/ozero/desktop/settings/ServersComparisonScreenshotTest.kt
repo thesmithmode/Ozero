@@ -46,12 +46,15 @@ class ServersComparisonScreenshotTest {
     @Test
     fun selectionSaveAndClearAt360Dp() = runComposeUiTest {
         val file = directory.resolve("servers.json")
-        Files.writeString(file, """
+        Files.writeString(
+            file,
+            """
             {"servers":[
               {"id":"a","country":"A","role":"entry","protocol":"vless","uri":"uri-a","port":1,"priority":10,"isAlive":true,"lastCheckedAt":0,"pairId":null},
               {"id":"b","country":"B","role":"exit","protocol":"vless","uri":"uri-b","port":2,"priority":10,"isAlive":true,"lastCheckedAt":0,"pairId":null}
             ]}
-        """.trimIndent())
+            """.trimIndent(),
+        )
         DesktopPrivateFiles.secureOwnedFile(file)
         val store = DesktopServersStore(file)
         var backs = 0

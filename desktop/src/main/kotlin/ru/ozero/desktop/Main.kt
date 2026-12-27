@@ -389,8 +389,10 @@ private fun createUrnetworkRelay(
             val fptn = fptnConnection.snapshot()
             val singboxConnected = connected(singbox.state) && !singbox.operationPending && !singbox.disconnecting
             val warpConnected =
-                (warp.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED ||
-                    warp.state == DesktopWarpConnection.State.VERIFIED) && !warp.operationPending
+                (
+                    warp.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED ||
+                        warp.state == DesktopWarpConnection.State.VERIFIED
+                ) && !warp.operationPending
             val proxyConnected = connected(proxy.state) && !proxy.operationPending && !proxy.disconnecting
             val fptnConnected = connected(fptn.state) && !fptn.operationPending
             val coreConnected = singboxConnected || warpConnected || proxyConnected

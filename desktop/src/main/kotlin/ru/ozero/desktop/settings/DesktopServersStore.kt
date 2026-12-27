@@ -56,13 +56,7 @@ internal class DesktopServersStore(file: Path = DesktopPaths.current.servers()) 
             }
         } else {
             if (entry.protocol != "vless" || exit.protocol != "vless") return@synchronized
-            for (server in listOf(entry, exit)) {
-                val oldId = server.pairId ?: continue
-                if (oldId == entryId || oldId == exitId) continue
-                servers.replaceAll { old ->
-                    if (old.id == oldId && old.pairId == server.id) old.copy(pairId = null) else old
-                }
-            }
+            clearPreviousPairs(servers, entry, exit, entryId, exitId)
             servers.replaceAll { server ->
                 when (server.id) {
                     entryId -> entry.copy(role = "entry", pairId = exitId)
@@ -100,5 +94,21 @@ internal class DesktopServersStore(file: Path = DesktopPaths.current.servers()) 
 
     private companion object {
         val lock = Any()
+    }
+}
+
+private fun clearPreviousPairs(
+    servers: MutableList<DesktopServer>,
+    entry: DesktopServer,
+    exit: DesktopServer,
+    entryId: String,
+    exitId: String,
+) {
+    for (server in listOf(entry, exit)) {
+        val oldId = server.pairId ?: continue
+        if (oldId == entryId || oldId == exitId) continue
+        servers.replaceAll { old ->
+            if (old.id == oldId && old.pairId == server.id) old.copy(pairId = null) else old
+        }
     }
 }

@@ -15,7 +15,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -40,16 +39,12 @@ internal data class SingboxAdvancedLabels(
     val actions: String, val ping: String, val refresh: String,
     val subscriptions: String, val restoreHint: String, val restore: String,
     val restoreTitle: String, val restoreConfirm: String, val cancel: String,
-    val stop: String, val retryStop: String,
 )
 
 internal data class SingboxAdvancedState(
     val sortByName: Boolean, val dnsPresetId: String, val dnsOptions: List<Pair<String, String>>,
     val timeoutSeconds: Int, val canEdit: Boolean, val canPing: Boolean, val canRefresh: Boolean,
-    val restoring: Boolean = false, val probeRunning: Boolean = false,
-    val probeCleanupPending: Boolean = false, val probeTotal: Int = 0,
-    val probePending: Int = 0, val probeError: String? = null,
-    val canStopProbe: Boolean = false, val commitTimeoutOnRelease: Boolean = false,
+    val restoring: Boolean = false, val commitTimeoutOnRelease: Boolean = false,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -62,7 +57,6 @@ internal fun SingboxAdvancedScreen(
     onDns: (String) -> Unit,
     onTimeout: (Int) -> Unit,
     onPing: () -> Unit,
-    onStopProbe: () -> Unit,
     onRefresh: () -> Unit,
     onRestore: () -> Unit,
     modifier: Modifier = Modifier,
@@ -131,31 +125,11 @@ internal fun SingboxAdvancedScreen(
             actions = {
                 Text(labels.actions, style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(8.dp))
-                val stopping = state.canStopProbe && (state.probeRunning || state.probeCleanupPending)
                 Button(
-                    onClick = { if (stopping) onStopProbe() else onPing() },
-                    enabled = stopping || state.canPing,
+                    onClick = onPing,
+                    enabled = state.canPing,
                     modifier = Modifier.fillMaxWidth().testTag("singbox_adv_ping_all"),
-                ) {
-                    Text(
-                        if (state.probeCleanupPending && stopping) {
-                            labels.retryStop
-                        } else if (stopping) {
-                            labels.stop
-                        } else {
-                            labels.ping
-                        },
-                    )
-                }
-                if (state.canStopProbe && state.probeRunning && state.probeTotal > 0) {
-                    val completed = (state.probeTotal - state.probePending).coerceIn(0, state.probeTotal)
-                    LinearProgressIndicator(
-                        progress = { completed.toFloat() / state.probeTotal },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text("$completed / ${state.probeTotal}", style = MaterialTheme.typography.bodySmall)
-                }
-                state.probeError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                ) { Text(labels.ping) }
                 Spacer(Modifier.height(8.dp))
                 Button(
                     onClick = onRefresh, enabled = state.canRefresh,

@@ -328,7 +328,8 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
     @ValueSource(
         strings = [
             "consent", "manual-retry", "manual-engine", "cancel", "cleanup-pending", "restore-start", "restore-probe",
-            "changed-route", "new-owner", "second-conflict", "last-candidate", "restore-unknown", "auto-karing-fallback",
+            "changed-route", "new-owner", "second-conflict", "last-candidate", "restore-unknown",
+            "auto-karing-fallback",
             "manual-karing-unreachable", "manual-karing-verified", "manual-karing-ambiguous",
             "manual-karing-partial", "manual-karing-cancel", "manual-karing-cleanup", "manual-karing-prompt-replaced",
         ],
@@ -385,7 +386,10 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
                     probeEntered.set(true)
                     withContext(NonCancellable) { probeRelease.await() }
                 }
-                if (session.engineId == "fptn" && scenario in setOf("restore-start", "restore-probe", "restore-unknown")) {
+                if (
+                    session.engineId == "fptn" &&
+                    scenario in setOf("restore-start", "restore-probe", "restore-unknown")
+                ) {
                     LinuxPolicyProbeResult.Unavailable(
                         "FPTN unreachable", LinuxPolicyProbeResult.UnavailableKind.PROBE_ENDPOINTS_UNREACHABLE,
                     )
@@ -560,7 +564,9 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
     private fun conflictingWarp(scenario: String, events: MutableList<String>): DesktopWarpConnection {
         val attempts = AtomicInteger()
         val cleanupAttempts = AtomicInteger()
-        val karing = scenario.startsWith("restore-") || scenario.startsWith("manual-karing-") || scenario == "auto-karing-fallback"
+        val karing =
+            scenario.startsWith("restore-") || scenario.startsWith("manual-karing-") ||
+                scenario == "auto-karing-fallback"
         val conflict = LinuxHelperBrokerException(
             "Conflict",
             errorCode = "ROUTE_CONFLICT",
@@ -601,7 +607,9 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
     private fun assertHandoverResult(state: DesktopAppState, events: List<String>, scenario: String) {
         val runtime = state.policyRuntime
         val probes = events.filter { it.startsWith("probe:") }
-        val karing = scenario.startsWith("restore-") || scenario.startsWith("manual-karing-") || scenario == "auto-karing-fallback"
+        val karing =
+            scenario.startsWith("restore-") || scenario.startsWith("manual-karing-") ||
+                scenario == "auto-karing-fallback"
         val helperConsent = scenario != "manual-retry" && !karing
         val blocked = scenario == "changed-route" || scenario == "new-owner"
         assertEquals(

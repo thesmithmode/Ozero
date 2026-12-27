@@ -66,7 +66,10 @@ fun FptnDesktopSettingsScreen(
     onBack: (() -> Unit)? = null,
     advanced: FptnAdvancedSettings = FptnAdvancedSettings(),
 ) {
-    val (bypassMethod, onBypassMethodChange, preferences, onExperimentalSave) = advanced
+    val bypassMethod = advanced.bypassMethod
+    val onBypassMethodChange = advanced.onBypassMethodChange
+    val preferences = advanced.preferences
+    val onExperimentalSave = advanced.onExperimentalSave
     val sharedPolicy = tokenActions.sharedPolicy
     val canSelectServer = !sharedPolicy && canSelectFptnServer(state, operationPending)
     val snackbar = remember { SnackbarHostState() }
@@ -134,36 +137,7 @@ fun FptnDesktopSettingsScreen(
             },
             onAutoSelect = tokenActions.selectAuto,
         ),
-        categories = FptnCategories(
-            options = listOf(
-                FptnOption(
-                    desktopString("fptn_bypass_sni_label"), bypassMethod == FptnBypassMethod.SNI,
-                    "fptn_bypass_sni",
-                ) { onBypassMethodChange(FptnBypassMethod.SNI) },
-                FptnOption(
-                    desktopString("fptn_bypass_obfuscation_label"), bypassMethod == FptnBypassMethod.OBFUSCATION,
-                    "fptn_bypass_obfuscation",
-                ) { onBypassMethodChange(FptnBypassMethod.OBFUSCATION) },
-                FptnOption(
-                    desktopString("fptn_bypass_reality_label"), bypassMethod.isReality,
-                    "fptn_bypass_reality",
-                ) {
-                    if (!bypassMethod.isReality) onBypassMethodChange(FptnBypassMethod.DEFAULT_REALITY)
-                },
-            ),
-            variantTitle = if (bypassMethod.isReality) desktopString("fptn_bypass_reality_variant") else null,
-            variants = if (bypassMethod.isReality) {
-                FptnBypassMethod.REALITY_METHODS.map { method ->
-                    FptnOption(
-                        method.displayName, bypassMethod == method,
-                        "fptn_bypass_reality_${method.name.lowercase()}",
-                    ) { onBypassMethodChange(method) }
-                }
-            } else {
-                emptyList()
-            },
-            warning = if (bypassMethod.isReality) desktopString("fptn_bypass_reality_warning") else null,
-        ),
+        categories = fptnCategories(bypassMethod, onBypassMethodChange),
         sni = if (bypassMethod.usesSni) {
             FptnSniEditor(
                 state = FptnSniContentState(
@@ -177,8 +151,8 @@ fun FptnDesktopSettingsScreen(
                     resetEnabled = sniEditorState.saved != DEFAULT_FPTN_SNI_DOMAIN ||
                         sniEditorState.draft != DEFAULT_FPTN_SNI_DOMAIN,
                     saveEnabled = sniEditorState.draft != sniEditorState.saved,
-                    supportingText = sniEditorState.error ?:
-                        desktopString("desktop_fptn_saved_value", sniEditorState.saved),
+                    supportingText = sniEditorState.error
+                        ?: desktopString("desktop_fptn_saved_value", sniEditorState.saved),
                     error = sniEditorState.error != null,
                 ),
                 change = sniEditorActions.onChange, reset = sniEditorActions.onReset, save = sniEditorActions.onSave,
@@ -207,3 +181,38 @@ fun FptnDesktopSettingsScreen(
         ),
     )
 }
+
+@Composable
+private fun fptnCategories(
+    bypassMethod: FptnBypassMethod,
+    onBypassMethodChange: (FptnBypassMethod) -> Unit,
+): FptnCategories = FptnCategories(
+    options = listOf(
+        FptnOption(
+            desktopString("fptn_bypass_sni_label"), bypassMethod == FptnBypassMethod.SNI,
+            "fptn_bypass_sni",
+        ) { onBypassMethodChange(FptnBypassMethod.SNI) },
+        FptnOption(
+            desktopString("fptn_bypass_obfuscation_label"), bypassMethod == FptnBypassMethod.OBFUSCATION,
+            "fptn_bypass_obfuscation",
+        ) { onBypassMethodChange(FptnBypassMethod.OBFUSCATION) },
+        FptnOption(
+            desktopString("fptn_bypass_reality_label"), bypassMethod.isReality,
+            "fptn_bypass_reality",
+        ) {
+            if (!bypassMethod.isReality) onBypassMethodChange(FptnBypassMethod.DEFAULT_REALITY)
+        },
+    ),
+    variantTitle = if (bypassMethod.isReality) desktopString("fptn_bypass_reality_variant") else null,
+    variants = if (bypassMethod.isReality) {
+        FptnBypassMethod.REALITY_METHODS.map { method ->
+            FptnOption(
+                method.displayName, bypassMethod == method,
+                "fptn_bypass_reality_${method.name.lowercase()}",
+            ) { onBypassMethodChange(method) }
+        }
+    } else {
+        emptyList()
+    },
+    warning = if (bypassMethod.isReality) desktopString("fptn_bypass_reality_warning") else null,
+)

@@ -386,7 +386,7 @@ class FptnPrePublicationCleanupTest {
             """{"event":"AUTHENTICATED"}
 {"event":"READY","interfaceName":"ozero-fptn","mtu":1420,"addresses":["10.7.0.2/32"],"tunnelRoutes":["0.0.0.0/1","128.0.0.0/1"],"bypassRoutes":["192.0.2.1/32"],"dnsServers":["1.1.1.1","8.8.8.8"]}
 """
-        ).byteInputStream()
+            ).byteInputStream()
         val winner = ExitingHost(
             eventStream = object : InputStream() {
                 override fun read(): Int {

@@ -33,9 +33,13 @@ internal fun DesktopServers(
     var exitId by remember(store) { mutableStateOf<String?>(null) }
     LaunchedEffect(controller) { servers = controller.load() }
     val state = servers?.let { current ->
-        if (current.isEmpty()) SharedServersState.Empty else SharedServersState.Content(
-            current.map { SharedServer(it.id, it.country, it.role, it.protocol) }, entryId, exitId,
-        )
+        if (current.isEmpty()) {
+            SharedServersState.Empty
+        } else {
+            SharedServersState.Content(
+                current.map { SharedServer(it.id, it.country, it.role, it.protocol) }, entryId, exitId,
+            )
+        }
     } ?: SharedServersState.Loading
     val language = LocalDesktopLanguageTag.current
     val labels = ServersLabels(

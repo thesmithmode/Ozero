@@ -69,7 +69,7 @@ class UrnetworkRelayDeviceFactoryTest {
         val config = (
             UrnetworkDesktopSessionConfig.validate(payload.toString()) as
                 UrnetworkDesktopSessionConfig.Validation.Ready
-        ).config
+            ).config
         return UrnetworkRelayDeviceFactory(
             storage, "1.2.3", { UrnetworkNativeLibrary.Loaded(native.api, "test") },
             { _, _, _ -> UrnetworkDesktopAuthBootstrapper.BootstrapResult(1L, 2L, config) },

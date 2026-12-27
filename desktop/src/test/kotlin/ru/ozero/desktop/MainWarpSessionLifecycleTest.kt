@@ -1,8 +1,10 @@
 package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -26,6 +28,7 @@ import ru.ozero.desktop.settings.DesktopSessionStatus
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
+import ru.ozero.desktop.settings.warpProfileAction
 
 internal fun localWarpSlot(name: String): DesktopWarpProfileSlot {
     val parsed = DesktopWarpProfile.parse(
@@ -118,21 +121,28 @@ internal class MainWarpSessionLifecycleTest : MainOrchestrationFixture() {
     }
 
     @Test
-    fun `copy retries after storage failure and rename preserves the selected copy identity`() {
+    fun `import retries after storage failure and rename preserves selected profile identity`() {
         val store = DesktopWarpProfileStore()
         val original = localWarpSlot("Ozero-1")
         store.save(listOf(original))
-        app(SettingsDestination.Warp) {
+        val file = home.resolve(".conf").toFile().apply { writeText(original.profile.render()) }
+        app(SettingsDestination.Warp) { fixture ->
+            fixture.warpProfileFile = file
             blockWrites(DesktopPaths.current.warpProfiles()) {
-                click("Создать копию")
-                onNodeWithText("Не удалось сохранить профиль WARP на устройстве.").assertExists()
+                click("Импорт из файла .conf")
+                awaitMessage("Не удалось сохранить профиль WARP на устройстве.")
             }
             assertEquals(original.id, store.load().single().id)
-            click("Создать копию")
+            click("Импорт из файла .conf")
+            awaitState { store.load().size == 2 }
             val copy = store.load().single { it.id != original.id }
             assertEquals("Ozero-2", copy.name)
             assertEquals("warp-profile-${copy.id}", DesktopPreferencesStore().load().selectedServerId)
-            click(onAllNodesWithText("Изменить")[1])
+            click(onAllNodesWithText("Ozero-1").filterToOne(isSelectable()))
+            assertEquals("warp-profile-${original.id}", DesktopPreferencesStore().load().selectedServerId)
+            click(onAllNodesWithText("Ozero-2").filterToOne(isSelectable()))
+            assertEquals("warp-profile-${copy.id}", DesktopPreferencesStore().load().selectedServerId)
+            click(warpProfileAction("Ozero-2", edit = true))
             onNode(hasSetTextAction() and hasText("Ozero-2")).performTextReplacement("  Secondary  ")
             settle()
             click("Сохранить")
@@ -145,14 +155,16 @@ internal class MainWarpSessionLifecycleTest : MainOrchestrationFixture() {
     }
 
     @Test
-    fun `profile limit rejects copying without changing selection or persisted order`() {
+    fun `profile limit rejects import without changing selection or persisted order`() {
         val original = localWarpSlot("Ozero-1")
         val slots = (1..50).map { DesktopWarpProfileSlot(name = "Ozero-$it", profile = original.profile) }
         val store = DesktopWarpProfileStore()
         store.save(slots)
-        app(SettingsDestination.Warp) {
-            click("Создать копию")
-            onNodeWithText("Достигнут лимит сохранённых WARP-профилей.").assertExists()
+        val file = home.resolve("limit.conf").toFile().apply { writeText(original.profile.render()) }
+        app(SettingsDestination.Warp) { fixture ->
+            fixture.warpProfileFile = file
+            click("Импорт из файла .conf")
+            awaitMessage("Достигнут лимит сохранённых WARP-профилей.")
             assertEquals(slots.map { it.id }, store.load().map { it.id })
             assertEquals(null, DesktopPreferencesStore().load().selectedServerId)
         }

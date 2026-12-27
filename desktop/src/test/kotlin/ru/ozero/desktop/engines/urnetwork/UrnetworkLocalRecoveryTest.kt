@@ -40,6 +40,7 @@ class UrnetworkLocalRecoveryTest {
     private var routeBusy = false
     private var tunnelBusy = false
     private val provideCalls = LinkedBlockingQueue<Byte>()
+
     @Volatile
     private var provideResult: (Byte) -> Byte = { 1 }
     private lateinit var callback: UrnetworkNativeApi.PacketBatchCallback

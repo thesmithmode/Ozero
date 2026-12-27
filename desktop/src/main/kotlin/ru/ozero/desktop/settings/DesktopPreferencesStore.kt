@@ -237,10 +237,6 @@ class DesktopPreferencesStore(
         if (bytes > MAX_FILE_SIZE_BYTES) throw IOException("Desktop preferences file exceeds the size limit")
     }
 
-    private fun checkBackupSize(bytes: Long) {
-        if (bytes > MAX_FILE_SIZE_BYTES) throw IOException("Desktop preferences backup exceeds the size limit")
-    }
-
     private fun readUrnetworkLocation(properties: Properties): UrnetworkDesktopLocationChoice? =
         properties.getProperty(KEY_URNETWORK_LOCATION)?.let {
             runCatching { UrnetworkDesktopLocationChoice.decode(it) }.getOrNull()
@@ -704,7 +700,6 @@ class DesktopPreferencesStore(
         private const val LEGACY_PREFERENCES_NODE = "ru/ozero/desktop"
         private const val LEGACY_APP_MODE_KEY = "app_mode"
 
-        private const val MAX_FILE_SIZE_BYTES = 16 * 1024L
         private const val TEMP_FILE_PREFIX = ".ozero-preferences-"
         private const val TEMP_FILE_SUFFIX = ".tmp"
     }
@@ -713,3 +708,9 @@ class DesktopPreferencesStore(
 private fun localPreferencesBytes(properties: Properties): ByteArray = ByteArrayOutputStream().also {
     properties.store(it, "Ozero desktop user preferences; non-secret allowlisted values only")
 }.toByteArray()
+
+private const val MAX_FILE_SIZE_BYTES = 16 * 1024L
+
+private fun checkBackupSize(bytes: Long) {
+    if (bytes > MAX_FILE_SIZE_BYTES) throw IOException("Desktop preferences backup exceeds the size limit")
+}

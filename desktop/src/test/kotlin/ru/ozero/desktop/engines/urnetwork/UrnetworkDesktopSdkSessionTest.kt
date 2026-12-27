@@ -265,7 +265,7 @@ class UrnetworkDesktopSdkSessionTest {
                 100L,
                 15_000L,
             ) as UrnetworkDesktopSdkSession
-        ).also { it.startMonitoring() }
+            ).also { it.startMonitoring() }
     }
 
     private fun nativeApi(

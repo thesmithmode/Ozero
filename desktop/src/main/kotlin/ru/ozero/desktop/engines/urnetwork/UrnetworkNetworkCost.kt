@@ -52,7 +52,9 @@ internal class LinuxNetworkCost(
             if (!device.name.matches(Regex("[A-Za-z0-9_.-]{1,15}")) ||
                 device.name == "." ||
                 device.name == ".."
-            ) return false
+            ) {
+                return false
+            }
             deviceUnmetered(device.name)
         }
     }

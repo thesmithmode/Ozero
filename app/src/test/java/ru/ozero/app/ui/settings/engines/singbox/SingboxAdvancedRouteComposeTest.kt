@@ -21,6 +21,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -70,6 +71,23 @@ class SingboxAdvancedRouteComposeTest {
             rule.activity.application, store, groups, profiles, chain, updater, seeder, mockk(),
         )
         rule.setContent { OzeroTheme { SingboxAdvancedSettingsScreen(onBack = { backs++ }, viewModel = model) } }
+    }
+
+    @Test
+    fun pingKeepsItsLabelAndIsDisabledWhileChecking() {
+        val viewModel = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
+        val state = MutableStateFlow(SingboxSettingsUiState(groups = listOf(group)))
+        every { viewModel.state } returns state
+        rule.setContent { OzeroTheme { SingboxAdvancedSettingsScreen(onBack = {}, viewModel = viewModel) } }
+        val ping = rule.onNodeWithTag("singbox_adv_ping_all")
+        ping.performScrollTo().assertIsEnabled().performClick()
+        verify(exactly = 1) { viewModel.onPing() }
+        rule.runOnIdle { state.value = state.value.copy(isPinging = setOf(group.id)) }
+        ping.assertIsNotEnabled()
+        rule.onNodeWithText(rule.activity.getString(R.string.singbox_ping_all_button)).assertExists()
+        rule.runOnIdle { state.value = state.value.copy(isPinging = emptySet()) }
+        ping.assertIsEnabled().performClick()
+        verify(exactly = 2) { viewModel.onPing() }
     }
 
     @Test

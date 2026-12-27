@@ -489,7 +489,7 @@ class SingboxProfilesComposeTest {
         verify(exactly = 0) { model.onDeleteGroup(any()) }
         update { copy(groups = listOf(group)) }
         confirm.assertIsEnabled().performClick()
-        verify(exactly = 1) { model.onDeleteGroup(group.id) }
+        verify(exactly = 1) { model.onDeleteGroup(group) }
         text(R.string.singbox_group_delete_confirm_title).assertDoesNotExist()
     }
 

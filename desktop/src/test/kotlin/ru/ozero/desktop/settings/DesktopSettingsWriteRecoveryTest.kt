@@ -32,11 +32,8 @@ import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.fptn.FptnDesktopServer
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
-import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
-import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
-import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 @OptIn(ExperimentalTestApi::class)
@@ -121,18 +118,11 @@ class DesktopSettingsWriteRecoveryTest {
         val original = slot()
         DesktopWarpProfileStore(file).save(listOf(original))
         var profiles by mutableStateOf(DesktopWarpProfileStore(file).load())
-        val runtime = DesktopWarpRuntimeSupport(
-            state = DesktopWarpRuntimeState.CONNECT_READY,
-            platform = DesktopWarpPlatform.WINDOWS_X64,
-            missingRequirements = emptyList(),
-            connectionUnavailableReason = "",
-        )
         setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f, 1.35f)) {
                 OzeroDesktopTheme(DesktopColorMode.LIGHT) {
                     Box(Modifier.size(460.dp, 740.dp)) {
                         WarpProfileSettingsScreen(
-                            runtimeSupport = runtime,
                             profiles = profiles, selectedProfileId = original.id, importError = null,
                             connectionSnapshot = DesktopWarpConnection.Snapshot(
                                 state = DesktopWarpConnection.State.STOPPED, operationPending = false,
@@ -143,7 +133,7 @@ class DesktopSettingsWriteRecoveryTest {
                             registrationCurrent = 0, registrationTotal = 0, cooldownRemainingMs = 0,
                             actions = WarpProfileActions(
                                 onGenerate = {}, onCancelGenerate = {}, onImport = {},
-                                onCreateCopy = {}, onSelect = {},
+                                onSelect = {},
                                 onEdit = { draft ->
                                     val next = editDesktopWarpProfile(profiles.single(), draft)
                                     if (next != null) {

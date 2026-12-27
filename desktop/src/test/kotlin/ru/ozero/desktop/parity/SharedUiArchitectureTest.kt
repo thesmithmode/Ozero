@@ -84,8 +84,8 @@ private class UiGuard(private val factory: KtPsiFactory) {
                     val isDialogHelper =
                         path == "${DESKTOP}ru/ozero/desktop/settings/SingboxProfileSettingsScreen.kt" &&
                             function.name in setOf(
-                            "DesktopSingboxDialogs", "DesktopSingboxProfileDialog", "DesktopSingboxStatusDialog",
-                        )
+                                "DesktopSingboxDialogs", "DesktopSingboxProfileDialog", "DesktopSingboxStatusDialog",
+                            )
                     val inDialog = generateSequence(call.parent) { it.parent }.takeWhile { it != function }
                         .filterIsInstance<KtCallExpression>()
                         .any { it.calleeExpression?.text == "AlertDialog" }
@@ -580,17 +580,37 @@ class SharedUiArchitectureTest {
             ),
             s("backup/BackupScreenContent.kt", "SharedBackupScreen", "ru.ozero.app.ui.backup.BackupScreenContent"),
             s("settings/LanguageScreenContent.kt", "SharedLanguageScreen", "ru.ozero.app.ui.settings.LanguageList"),
-            s("stats/SharedTrafficStatsScreen.kt", "SharedTrafficStatsScreen", "ru.ozero.app.ui.stats.TrafficStatsList"),
-            a("onboarding/OnboardingScreen.kt", "OnboardingContentInternal", "ru.ozero.app.ui.onboarding.SharedOnboardingScreen"),
-            d("DesktopOnboardingScreen.kt", "DesktopOnboardingScreen", "ru.ozero.app.ui.onboarding.SharedOnboardingScreen"),
+            s(
+                "stats/SharedTrafficStatsScreen.kt",
+                "SharedTrafficStatsScreen",
+                "ru.ozero.app.ui.stats.TrafficStatsList",
+            ),
+            a(
+                "onboarding/OnboardingScreen.kt",
+                "OnboardingContentInternal",
+                "ru.ozero.app.ui.onboarding.SharedOnboardingScreen",
+            ),
+            d(
+                "DesktopOnboardingScreen.kt",
+                "DesktopOnboardingScreen",
+                "ru.ozero.app.ui.onboarding.SharedOnboardingScreen",
+            ),
             s("onboarding/OnboardingPages.kt", "OnboardingBackup", "ru.ozero.app.ui.backup.SharedBackupScreen"),
             a("backup/BackupScreen.kt", "BackupScreen", "ru.ozero.app.ui.backup.SharedBackupScreen"),
             d("DesktopBackupScreen.kt", "DesktopBackupScreen", "ru.ozero.app.ui.backup.SharedBackupScreen"),
             a("settings/LanguageScreen.kt", "LanguageScreenContent", "ru.ozero.app.ui.settings.SharedLanguageScreen"),
-            d("settings/DesktopLanguageScreen.kt", "DesktopLanguageScreen", "ru.ozero.app.ui.settings.SharedLanguageScreen"),
+            d(
+                "settings/DesktopLanguageScreen.kt",
+                "DesktopLanguageScreen",
+                "ru.ozero.app.ui.settings.SharedLanguageScreen",
+            ),
             a("logs/LogsScreen.kt", "LogsBody", "ru.ozero.app.ui.logs.SharedLogsScreen"),
             d("DesktopLogsScreen.kt", "DesktopLogsScreen", "ru.ozero.app.ui.logs.SharedLogsScreen"),
-            a("stats/TrafficStatsScreen.kt", "TrafficStatsScreenContent", "ru.ozero.app.ui.stats.SharedTrafficStatsScreen"),
+            a(
+                "stats/TrafficStatsScreen.kt",
+                "TrafficStatsScreenContent",
+                "ru.ozero.app.ui.stats.SharedTrafficStatsScreen",
+            ),
             d(
                 "settings/DesktopTrafficStatsScreen.kt",
                 "DesktopTrafficStatsScreen",
@@ -615,10 +635,14 @@ class SharedUiArchitectureTest {
     fun `servers adapters reject a platform screen substituted for the shared screen`() = withGuard { guard ->
         val snapshot = current()
         val routes = listOf(
-            RequiredRoute("${ANDROID}ru/ozero/app/ui/servers/ServersScreen.kt",
-                "ServersScreenContent", "ru.ozero.app.ui.servers.SharedServersScreen"),
-            RequiredRoute("${DESKTOP}ru/ozero/desktop/settings/DesktopServersAdapter.kt",
-                "DesktopServers", "ru.ozero.app.ui.servers.SharedServersScreen"),
+            RequiredRoute(
+                "${ANDROID}ru/ozero/app/ui/servers/ServersScreen.kt",
+                "ServersScreenContent", "ru.ozero.app.ui.servers.SharedServersScreen",
+            ),
+            RequiredRoute(
+                "${DESKTOP}ru/ozero/desktop/settings/DesktopServersAdapter.kt",
+                "DesktopServers", "ru.ozero.app.ui.servers.SharedServersScreen",
+            ),
         )
         assertTrue(guard.missingRequiredRoutes(snapshot, routes).isEmpty())
         routes.forEach { route ->
@@ -626,35 +650,37 @@ class SharedUiArchitectureTest {
             val substituted = source.replace("SharedServersScreen(", "PlatformServersScreen(") +
                 "\nfun PlatformServersScreen() {}\n"
             assertTrue(source != substituted)
-            assertTrue(guard.missingRequiredRoutes(
-                snapshot.copy(kotlin = snapshot.kotlin + (route.path to substituted)), listOf(route),
-            ).isNotEmpty())
+            assertTrue(
+                guard.missingRequiredRoutes(
+                    snapshot.copy(kotlin = snapshot.kotlin + (route.path to substituted)), listOf(route),
+                ).isNotEmpty(),
+            )
         }
     }
 
     @Test
-    fun `fptn routes reject missing and substituted calls on both platforms and in shared screen`() = withGuard { guard ->
-        val original = current()
-        assertTrue(guard.missingRequiredRoutes(original, fptnRoutes).isEmpty())
-        fptnRoutes.forEach { route ->
-            val source = original.kotlin.getValue(route.path)
-            val target = route.target.substringAfterLast('.')
-            val substitute = if (target == "FptnSharedScreen") "FptnSettingsContent" else "FptnTokenCard"
-            listOf("MissingFptnCall", substitute).forEach { replacement ->
-                val changed = source.replace("$target(", "$replacement(")
-                assertTrue(changed != source)
-                val mutated = original.copy(kotlin = original.kotlin + (route.path to changed))
+    fun `fptn routes reject missing and substituted calls on both platforms and in shared screen`() =
+        withGuard { guard ->
+            val original = current()
+            assertTrue(guard.missingRequiredRoutes(original, fptnRoutes).isEmpty())
+            fptnRoutes.forEach { route ->
+                val source = original.kotlin.getValue(route.path)
+                val target = route.target.substringAfterLast('.')
+                val substitute = if (target == "FptnSharedScreen") "FptnSettingsContent" else "FptnTokenCard"
+                listOf("MissingFptnCall", substitute).forEach { replacement ->
+                    val changed = source.replace("$target(", "$replacement(")
+                    assertTrue(changed != source)
+                    val mutated = original.copy(kotlin = original.kotlin + (route.path to changed))
+                    assertTrue(guard.missingRequiredRoutes(mutated, fptnRoutes).isNotEmpty())
+                }
+            }
+            fptnRoutes.take(2).forEach { route ->
+                val source = original.kotlin.getValue(route.path)
+                val substitute = source + "\nfun FptnSharedScreen() {}\n"
+                val mutated = original.copy(kotlin = original.kotlin + (route.path to substitute))
                 assertTrue(guard.missingRequiredRoutes(mutated, fptnRoutes).isNotEmpty())
             }
         }
-        fptnRoutes.take(2).forEach { route ->
-            val source = original.kotlin.getValue(route.path)
-            val substitute = source + "\nfun FptnSharedScreen() {}\n"
-            val mutated = original.copy(kotlin = original.kotlin + (route.path to substitute))
-            assertTrue(guard.missingRequiredRoutes(mutated, fptnRoutes).isNotEmpty())
-        }
-    }
-
     @Test
     fun `required connection rejects missing wrong host and wrong import`() = withGuard { guard ->
         val route = RequiredRoute("${DESKTOP}Host.kt", "Host", "shared.Content")
@@ -693,7 +719,7 @@ class SharedUiArchitectureTest {
         val substitute = valid.copy(
             kotlin = valid.kotlin + (
                 platformPath to "import shared.Frame\nfun Frame() {}\nfun Renderer() { Frame() }"
-            ),
+                ),
         )
         assertTrue(guard.missingRequiredRoutes(substitute, listOf(platformRoute)).isNotEmpty())
     }

@@ -655,7 +655,6 @@ private fun FptnDesktopConnection.watchLinuxTun(active: FptnRunnerSession) {
     )
 }
 
-
 private val NO_ROUTE_LEASE = AutoCloseable {}
 
 private fun FptnDesktopConnection.activateRunner(

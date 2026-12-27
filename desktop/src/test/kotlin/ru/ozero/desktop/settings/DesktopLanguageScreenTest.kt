@@ -46,7 +46,7 @@ class DesktopLanguageScreenTest {
         val order = DesktopStrings.SUPPORTED_TAGS.map { it.ifEmpty { null } }
         order.forEachIndexed { index, tag ->
             onNode(hasScrollToIndexAction() and hasAnyAncestor(hasTestTag(DesktopLanguageScreenTestTags.SCREEN)))
-            .performScrollToIndex(index)
+                .performScrollToIndex(index)
             onNodeWithTag(DesktopLanguageScreenTestTags.rowTag(tag)).assertIsDisplayed()
         }
         onNode(hasScrollToIndexAction() and hasAnyAncestor(hasTestTag(DesktopLanguageScreenTestTags.SCREEN)))

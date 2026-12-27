@@ -29,14 +29,14 @@ internal class DesktopPaths(
     private val homeConfig = home.resolve(".config")
     private val homeState = home.resolve(".local/state")
     val configHome = if (windows) {
-        absoluteEnv("APPDATA") ?: home.resolve("AppData/Roaming")
+        absoluteEnv(environment, "APPDATA") ?: home.resolve("AppData/Roaming")
     } else {
-        absoluteEnv("XDG_CONFIG_HOME") ?: homeConfig
+        absoluteEnv(environment, "XDG_CONFIG_HOME") ?: homeConfig
     }
     private val stateHome = if (windows) {
-        absoluteEnv("LOCALAPPDATA") ?: home.resolve("AppData/Local")
+        absoluteEnv(environment, "LOCALAPPDATA") ?: home.resolve("AppData/Local")
     } else {
-        absoluteEnv("XDG_STATE_HOME") ?: homeState
+        absoluteEnv(environment, "XDG_STATE_HOME") ?: homeState
     }
     private val config = configHome.resolve(if (windows) "Ozero" else "ozero")
     private val state = stateHome.resolve(if (windows) "Ozero" else "ozero")
@@ -59,17 +59,18 @@ internal class DesktopPaths(
 
     fun subscriptions(): Path {
         val name = "desktop-subscriptions.json"
-        val legacy = if (windows) absoluteEnv("APPDATA") ?: home else homeConfig
+        val legacy = if (windows) absoluteEnv(environment, "APPDATA") ?: home else homeConfig
         return configFile(name, legacy.resolve(if (windows) "OzeroVPN" else "ozero-vpn").resolve(name))
     }
 
     fun urNetwork(): Path {
-        val legacy = absoluteEnv("APPDATA") ?: homeConfig
+        val legacy = absoluteEnv(environment, "APPDATA") ?: homeConfig
         return migrate(config.resolve("urnetwork"), listOf(legacy.resolve("Ozero/urnetwork")), directory = true)
     }
 
     /** Executable runtime staging must not depend on the mount flags of java.io.tmpdir. */
-    fun runtimeCache(): Path = (absoluteEnv("XDG_CACHE_HOME") ?: home.resolve(".cache")).resolve("ozero/runtime")
+    fun runtimeCache(): Path =
+        (absoluteEnv(environment, "XDG_CACHE_HOME") ?: home.resolve(".cache")).resolve("ozero/runtime")
 
     fun trafficHistory(): Path = stateFile("traffic-history.json")
     fun byeDpiStrategyHistory(): Path = stateFile("byedpi-strategy-history.json")
@@ -96,12 +97,6 @@ internal class DesktopPaths(
             fallback.resolve("ozero/$relative"),
         )
         return migrate(state.resolve(relative), previous)
-    }
-
-    private fun absoluteEnv(name: String): Path? = try {
-        environment[name]?.let(Path::of)?.takeIf(Path::isAbsolute)?.normalize()
-    } catch (_: InvalidPathException) {
-        null
     }
 
     companion object {
@@ -235,4 +230,10 @@ internal class DesktopPaths(
 
         private fun hasPosix(path: Path): Boolean = "posix" in path.fileSystem.supportedFileAttributeViews()
     }
+}
+
+private fun absoluteEnv(environment: Map<String, String>, name: String): Path? = try {
+    environment[name]?.let(Path::of)?.takeIf(Path::isAbsolute)?.normalize()
+} catch (_: InvalidPathException) {
+    null
 }

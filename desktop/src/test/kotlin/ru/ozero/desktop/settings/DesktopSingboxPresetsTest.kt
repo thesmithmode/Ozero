@@ -79,9 +79,9 @@ class DesktopSingboxPresetsTest {
                         restore = desktopString("singbox_restore_defaults_button"),
                         restoreTitle = desktopString("singbox_restore_defaults_title"),
                         restoreConfirm = desktopString("singbox_restore_defaults_confirm"),
-                        cancel = desktopString("singbox_cancel"), stop = "", retryStop = "",
+                        cancel = desktopString("singbox_cancel"),
                     ),
-                    onBack = {}, onSort = {}, onDns = {}, onTimeout = {}, onPing = {}, onStopProbe = {}, onRefresh = {},
+                    onBack = {}, onSort = {}, onDns = {}, onTimeout = {}, onPing = {}, onRefresh = {},
                     onRestore = {
                         DesktopSingboxPresets.missing(existing, presets).forEach { added += it.name to it.url }
                     },

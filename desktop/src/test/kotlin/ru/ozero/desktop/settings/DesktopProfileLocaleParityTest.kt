@@ -7,6 +7,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -48,9 +49,9 @@ internal class DesktopProfileLocaleParityTest : WarpProfileSettingsScreenTestFix
 
         val profile = slot("sample", "Example", ipv6 = false)
         update(initial.copy(profiles = listOf(profile), selected = profile.id))
-        onNodeWithText(heading).performScrollTo().assertIsDisplayed()
-        onNodeWithText(copyLabel).performScrollTo().assertIsDisplayed()
-        click(DesktopStrings.get("desktop_route_edit", language))
+        onNodeWithText(heading).assertDoesNotExist()
+        onNodeWithText(copyLabel).assertDoesNotExist()
+        warpProfileAction("Example", edit = true).performClick()
         onNodeWithText(DesktopStrings.get("warp_edit_title", language)).assertIsDisplayed()
         onNodeWithText(DesktopStrings.get("warp_edit_save", language)).assertIsDisplayed()
         onNodeWithTag("warp_edit_name").assertIsDisplayed()

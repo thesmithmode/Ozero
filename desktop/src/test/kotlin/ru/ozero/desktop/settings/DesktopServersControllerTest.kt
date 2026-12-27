@@ -39,7 +39,8 @@ class DesktopServersControllerTest {
     fun `missing file remains a real empty list`() = runBlocking {
         val dispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
         try {
-            val controller = DesktopServersController(DesktopServersStore(directory.resolve("missing.json")), dispatcher)
+            val controller =
+                DesktopServersController(DesktopServersStore(directory.resolve("missing.json")), dispatcher)
             assertEquals(emptyList<DesktopServer>(), controller.load())
         } finally {
             dispatcher.close()
@@ -57,7 +58,8 @@ class DesktopServersControllerTest {
             }
         }
         try {
-            val controller = DesktopServersController(DesktopServersStore(directory.resolve("missing.json")), dispatcher)
+            val controller =
+                DesktopServersController(DesktopServersStore(directory.resolve("missing.json")), dispatcher)
             assertEquals(emptyList<DesktopServer>(), controller.load())
             assertEquals(emptyList<DesktopServer>(), controller.update("a", "b", clear = false))
             assertTrue(dispatches.get() >= 2)

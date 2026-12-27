@@ -92,7 +92,10 @@ fun LazyListScope.urnetworkLocationGroups(groups: List<UrnetworkLocationGroupSta
                         onClick = { onSelect(row.key) },
                     )
                     row.error?.let {
-                        androidx.compose.material3.Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.error)
+                        androidx.compose.material3.Text(
+                            it,
+                            color = androidx.compose.material3.MaterialTheme.colorScheme.error,
+                        )
                     }
                 }
             }

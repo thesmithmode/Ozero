@@ -28,27 +28,34 @@ class DesktopServersStoreTest {
             DesktopServer("c", "C", "exit", "vless", "uri-c", 3, pairId = "a"),
             DesktopServer("d", "D", "exit", "trojan", "uri-d", 4),
         )
-        Files.writeString(file, """
+        Files.writeString(
+            file,
+            """
             {"servers":[
               {"id":"a","country":"A","role":"entry","protocol":"vless","uri":"uri-a","port":1,"priority":10,"isAlive":true,"lastCheckedAt":0,"pairId":"c"},
               {"id":"b","country":"B","role":"exit","protocol":"vless","uri":"uri-b","port":2,"priority":10,"isAlive":true,"lastCheckedAt":0,"pairId":null},
               {"id":"c","country":"C","role":"exit","protocol":"vless","uri":"uri-c","port":3,"priority":10,"isAlive":true,"lastCheckedAt":0,"pairId":"a"},
               {"id":"d","country":"D","role":"exit","protocol":"trojan","uri":"uri-d","port":4,"priority":10,"isAlive":true,"lastCheckedAt":0,"pairId":null}
             ]}
-        """.trimIndent())
+            """.trimIndent(),
+        )
         DesktopPrivateFiles.secureOwnedFile(file)
         val store = DesktopServersStore(file)
         store.updatePair("a", "d", clear = false)
         store.updatePair("a", "a", clear = false)
         assertEquals(initial, store.load())
         store.updatePair("a", "b", clear = false)
-        val saved = listOf(initial[0].copy(pairId = "b"), initial[1].copy(pairId = "a"),
-            initial[2].copy(pairId = null), initial[3])
+        val saved = listOf(
+            initial[0].copy(pairId = "b"), initial[1].copy(pairId = "a"),
+            initial[2].copy(pairId = null), initial[3],
+        )
         assertEquals(saved, DesktopServersStore(file).load())
         store.updatePair("a", "c", clear = true)
         assertEquals(saved, store.load())
         store.updatePair("a", "b", clear = true)
-        assertEquals(saved.map { if (it.id == "a" || it.id == "b") it.copy(pairId = null) else it },
-            DesktopServersStore(file).load())
+        assertEquals(
+            saved.map { if (it.id == "a" || it.id == "b") it.copy(pairId = null) else it },
+            DesktopServersStore(file).load(),
+        )
     }
 }

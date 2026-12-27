@@ -22,9 +22,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
-import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
-import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
-import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 
 @OptIn(ExperimentalTestApi::class)
 internal class WarpProfileSettingsDraftAndRuntimeTest : WarpProfileSettingsScreenTestFixture() {
@@ -72,8 +69,8 @@ internal class WarpProfileSettingsDraftAndRuntimeTest : WarpProfileSettingsScree
         onNodeWithText("Не удалось остановить интерфейс").assertIsDisplayed()
         onNodeWithText("Подключить").assertDoesNotExist()
         onNodeWithText("Отключить").assertDoesNotExist()
-        onNodeWithText("Изменить").assertIsNotEnabled()
-        onNodeWithText("Создать копию").assertIsNotEnabled()
+        warpProfileAction(profile.name, edit = true).assertIsNotEnabled()
+        onNodeWithText("Создать копию").assertDoesNotExist()
         assertEquals(emptyList<String>(), calls.events)
     }
 
@@ -103,12 +100,12 @@ internal class WarpProfileSettingsDraftAndRuntimeTest : WarpProfileSettingsScree
         val calls = Calls()
         val initial = State(listOf(slot("a", "Travel", ipv6 = false)), "a", stopped)
         val update = render(initial, calls)
-        click("Изменить")
+        warpProfileAction("Travel", edit = true).performClick()
         onNode(hasSetTextAction() and hasText("Travel")).performTextReplacement("   ")
         onNodeWithText("Сохранить").assertIsNotEnabled()
         onNodeWithText("Отмена").performClick()
         waitForIdle()
-        click("Изменить")
+        warpProfileAction("Travel", edit = true).performClick()
         val fields = mapOf(
             "name" to "Mobile", "priv" to "private", "pub" to "public", "addr4" to "192.0.2.1/32",
             "addr6" to "2001:db8::1/128", "dns" to "192.0.2.53", "endpoint" to "192.0.2.2:443",
@@ -140,20 +137,13 @@ internal class WarpProfileSettingsDraftAndRuntimeTest : WarpProfileSettingsScree
     }
 
     @Test
-    fun `unavailable runtime omits connection status and tunnel profile`() = runComposeUiTest {
+    fun `connection changes do not add status or tunnel profile controls to settings`() = runComposeUiTest {
         val calls = Calls()
-        val runtime = DesktopWarpRuntimeSupport(
-            DesktopWarpRuntimeState.CHECKING,
-            DesktopWarpPlatform.LINUX_X64,
-            emptyList(),
-            "Проверка компонентов",
-        )
         val profile = slot("only", "Only WARP", ipv6 = false)
-        val initial = State(listOf(profile), "only", stopped, runtime = runtime)
+        val initial = State(listOf(profile), "only", stopped)
         val update = render(initial, calls)
-        onNodeWithText("Проверка компонентов").assertExists()
         onNodeWithText("Состояние: отключён").assertDoesNotExist()
-        onNodeWithText("Состояние: требуется очистка").assertDoesNotExist()
+        warpProfileAction(profile.name, edit = true).assertIsEnabled()
         update(
             initial.copy(
                 snapshot = stopped.copy(
@@ -166,18 +156,13 @@ internal class WarpProfileSettingsDraftAndRuntimeTest : WarpProfileSettingsScree
         )
         onNodeWithText("Состояние:", substring = true).assertDoesNotExist()
         onNodeWithText("Профиль туннеля:", substring = true).assertDoesNotExist()
+        warpProfileAction(profile.name, edit = true).assertIsNotEnabled()
         assertEquals(emptyList<String>(), calls.events)
     }
 
     @Test
-    fun `unavailable runtime retains cleanup warning and connection error`() = runComposeUiTest {
+    fun `failed session preserves connection error and unlocks editing after cleanup`() = runComposeUiTest {
         val calls = Calls()
-        val runtime = DesktopWarpRuntimeSupport(
-            DesktopWarpRuntimeState.PROFILE_IMPORT_ONLY,
-            DesktopWarpPlatform.LINUX_X64,
-            listOf("Компонент недоступен"),
-            "Компонент недоступен",
-        )
         val profile = slot("only", "Only WARP", ipv6 = false)
         val initial = State(
             listOf(profile),
@@ -188,50 +173,30 @@ internal class WarpProfileSettingsDraftAndRuntimeTest : WarpProfileSettingsScree
                 activeProfileName = "Only WARP",
                 errorMessage = "Не удалось остановить интерфейс",
             ),
-            runtime = runtime,
         )
         val update = render(initial, calls)
-        onNodeWithText("Состояние: требуется очистка").assertExists()
-        onNodeWithText("Не удалось остановить интерфейс").assertExists()
-        onNodeWithText("• Компонент недоступен").assertExists()
-        onNodeWithText("Профиль туннеля:", substring = true).assertDoesNotExist()
-        onNodeWithText("Изменить").assertIsNotEnabled()
-        update(initial.copy(snapshot = initial.snapshot.copy(sessionPresent = false)))
         onNodeWithText("Состояние: требуется очистка").assertDoesNotExist()
         onNodeWithText("Не удалось остановить интерфейс").assertExists()
+        onNodeWithText("Профиль туннеля:", substring = true).assertDoesNotExist()
+        warpProfileAction(profile.name, edit = true).assertIsNotEnabled()
+        update(initial.copy(snapshot = initial.snapshot.copy(sessionPresent = false)))
+        onNodeWithText("Не удалось остановить интерфейс").assertExists()
+        warpProfileAction(profile.name, edit = true).assertIsEnabled()
         assertEquals(emptyList<String>(), calls.events)
     }
 
     @Test
-    fun `runtime discovery changes connection availability without blocking file import`() = runComposeUiTest {
+    fun `pending connection locks file import until operation completes`() = runComposeUiTest {
         val calls = Calls()
-        val runtime = DesktopWarpRuntimeSupport(
-            DesktopWarpRuntimeState.CHECKING,
-            DesktopWarpPlatform.LINUX_X64,
-            emptyList(),
-            "Проверка компонентов",
-        )
-        val initial = State(listOf(slot("a", "Travel", false)), "missing", stopped, runtime = runtime)
+        val initial = State(listOf(slot("a", "Travel", false)), "missing", stopped)
         val update = render(initial, calls)
-        onNodeWithText("Проверка компонентов").assertExists()
-        onNodeWithText("Платформа: Linux x64").assertExists()
         onNodeWithText("Подключить").assertDoesNotExist()
         onNodeWithTag("warp_import_button").assertIsEnabled()
-        val unsupported = runtime.copy(
-            state = DesktopWarpRuntimeState.PROFILE_IMPORT_ONLY,
-            platform = DesktopWarpPlatform.UNSUPPORTED,
-            missingRequirements = listOf("Компонент недоступен", "Нужна другая платформа"),
-        )
-        update(initial.copy(runtime = unsupported))
-        onNodeWithText("Проверка компонентов").assertDoesNotExist()
-        onNodeWithText("Платформа: неподдерживаемая платформа").assertExists()
-        unsupported.missingRequirements.forEach { onNodeWithText("• $it").assertExists() }
-        onNodeWithText("Подключить").assertDoesNotExist()
+        update(initial.copy(snapshot = stopped.copy(operationPending = true)))
+        onNodeWithTag("warp_import_button").assertIsNotEnabled()
+        assertEquals(emptyList<String>(), calls.events)
+        update(initial)
         click("Импорт из файла .conf")
-        val ready = runtime.copy(state = DesktopWarpRuntimeState.CONNECT_READY)
-        update(initial.copy(runtime = ready))
-        onNodeWithText("Что потребуется для подключения:").assertDoesNotExist()
-        onNodeWithText("Подключить").assertDoesNotExist()
         assertEquals(listOf("import"), calls.events)
     }
 
@@ -240,14 +205,14 @@ internal class WarpProfileSettingsDraftAndRuntimeTest : WarpProfileSettingsScree
         val calls = Calls()
         val profiles = listOf(slot("a", "Home", false), slot("b", "Travel", true))
         render(State(profiles, "a", stopped), calls)
-        click("Изменить")
+        warpProfileAction("Home", edit = true).performClick()
         onNodeWithTag("warp_edit_name").performTextReplacement("Unsaved")
         onNodeWithText("Сохранить").performClick()
         val message = "Проверьте значения и сохранение профиля."
         onNodeWithText(message).assertExists()
         onNodeWithText("Отмена").performClick()
         waitForIdle()
-        click("Изменить", 1)
+        warpProfileAction("Travel", edit = true).performClick()
         onNodeWithText(message).assertDoesNotExist()
         onNode(hasSetTextAction() and hasText("Travel")).assertExists()
         calls.acceptEdit = true

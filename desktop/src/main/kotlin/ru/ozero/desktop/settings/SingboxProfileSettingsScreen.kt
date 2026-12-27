@@ -108,6 +108,8 @@ internal data class SingboxSettingsAccess(
         fun from(snapshot: SingboxDesktopConnection.Snapshot, state: SingboxSubscriptionState): SingboxSettingsAccess =
             SingboxSettingsAccess(
                 !state.anotherSessionActive &&
+                    !state.probe.running &&
+                    !state.probe.cleanupPending &&
                     snapshot.state == DesktopVpnController.State.STOPPED &&
                     !snapshot.operationPending &&
                     !snapshot.disconnecting,
@@ -174,12 +176,6 @@ internal fun SingboxProfileSettingsScreen(
                 canEdit = access.canEditSubscriptions,
                 canPing = access.canEditSubscriptions && subscriptionState.subscriptions.isNotEmpty(),
                 canRefresh = access.canEditSubscriptions && subscriptionState.subscriptions.any { !it.local },
-                probeRunning = subscriptionState.probe.running,
-                probeCleanupPending = subscriptionState.probe.cleanupPending,
-                probeTotal = subscriptionState.probe.total,
-                probePending = subscriptionState.probe.pending.size,
-                probeError = subscriptionState.probe.error,
-                canStopProbe = true,
                 commitTimeoutOnRelease = true,
             ),
             labels = SingboxAdvancedLabels(
@@ -201,15 +197,12 @@ internal fun SingboxProfileSettingsScreen(
                 restoreTitle = desktopString("singbox_restore_defaults_title"),
                 restoreConfirm = desktopString("singbox_restore_defaults_confirm"),
                 cancel = desktopString("singbox_cancel"),
-                stop = desktopSingboxText("Отменить тест", "Cancel test"),
-                retryStop = desktopSingboxText("Повторить остановку", "Retry stopping"),
             ),
             onBack = navigation.onAdvancedBack,
             onSort = selection.onSubscriptionProfileSortChanged,
             onDns = dns.onPresetSelected,
             onTimeout = subscriptionActions.onProbeTimeout,
             onPing = { subscriptionActions.onProbe(null) },
-            onStopProbe = subscriptionActions.onStopProbe,
             onRefresh = subscriptionActions.onRefreshAllSubscriptions,
             onRestore = {
                 if (access.canEditSubscriptions) {
@@ -403,6 +396,7 @@ private fun DesktopSingboxStatusDialog(
                         Text(message)
                     }
                     state.subscriptionError?.let { ProfileMessageCard(it) }
+                    state.probe.error?.let { ProfileMessageCard(it) }
                     state.tunStatusKey?.let { Text(desktopString(it)) }
                 }
             },

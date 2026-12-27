@@ -488,6 +488,40 @@ class SingboxProfileSettingsScreenTest {
 @OptIn(ExperimentalTestApi::class)
 class SingboxSubscriptionSettingsScreenTest {
     @Test
+    fun `advanced ping remains disabled during probe and cleanup while main can cancel`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val initial = Model(
+            snapshot = stopped, advanced = true, subscriptions = listOf(group("one", "One", 0)),
+            probe = SingboxProbePresentation(running = true, total = 3, pending = setOf("node"), error = "failure"),
+        )
+        val update = render(initial, events)
+        onNodeWithTag("singbox_adv_ping_all").performScrollTo().assertIsNotEnabled()
+        onNodeWithText(desktopString("singbox_ping_all_button")).assertExists()
+        onNodeWithText("failure").assertDoesNotExist()
+        onNodeWithText("2 / 3").assertDoesNotExist()
+        onNodeWithTag("singbox-sort-name").performScrollTo().assertIsNotEnabled()
+        onNodeWithTag("singbox_adv_refresh_all").performScrollTo().assertIsNotEnabled()
+        onNodeWithTag("singbox_restore_defaults_button").performScrollTo().assertIsNotEnabled()
+        onNodeWithTag("singbox_advanced_back").performClick()
+        onNodeWithTag("singbox_cancel_ping_button").performClick()
+        onNodeWithTag("singbox_more_button").performClick()
+        onNodeWithText("Состояние").performClick()
+        onNodeWithText("failure").assertExists()
+        onNodeWithText("Отмена").performClick()
+        onNodeWithTag("singbox_advanced_settings_button").assertExists()
+        update(initial.copy(advanced = false, probe = initial.probe.copy(running = false, cleanupPending = true)))
+        onNodeWithTag("singbox_cancel_ping_button").performClick()
+        onNodeWithTag("singbox_advanced_settings_button").performClick()
+        onNodeWithTag("singbox_adv_ping_all").performScrollTo().assertIsNotEnabled()
+        onNodeWithTag("singbox-sort-name").performScrollTo().assertIsNotEnabled()
+        onNodeWithTag("singbox_adv_refresh_all").performScrollTo().assertIsNotEnabled()
+        onNodeWithTag("singbox_restore_defaults_button").performScrollTo().assertIsNotEnabled()
+        update(initial.copy(probe = SingboxProbePresentation()))
+        onNodeWithTag("singbox_adv_ping_all").performScrollTo().assertIsEnabled().performClick()
+        assertEquals(listOf("stop", "stop", "probe:null"), events)
+    }
+
+    @Test
     fun `advanced navigation invokes the current callbacks`() = runComposeUiTest {
         val events = mutableListOf<String>()
         var advanced by mutableStateOf(false)
@@ -1081,6 +1115,7 @@ private data class Model(
     val chain: List<String> = emptyList(),
     val sortByName: Boolean = false,
     val advanced: Boolean = false,
+    val probe: SingboxProbePresentation = SingboxProbePresentation(),
     val automaticSelected: Boolean = false,
     val automaticUnavailable: Boolean = false,
 )
@@ -1105,6 +1140,7 @@ private fun ComposeUiTest.verifyAddAndRemoveSubscriptions(events: List<String>) 
     assertTrue(events.any { it.startsWith("remove:") }, events.toString())
 }
 
+@OptIn(ExperimentalTestApi::class)
 private fun ComposeUiTest.verifyTlsRetryAndEditing(events: List<String>) {
     openDetails("second")
     click("Повторить без проверки сертификата")
@@ -1139,6 +1175,10 @@ private fun ComposeUiTest.render(
             OzeroDesktopTheme {
                 SingboxProfileSettingsScreen(
                     advanced = model.advanced,
+                    navigation = SingboxNavigationActions(
+                        onAdvancedBack = { model = model.copy(advanced = false) },
+                        onOpenAdvanced = { model = model.copy(advanced = true) },
+                    ),
                     importInputs = SingboxImportInputs(
                         profile = model.profile,
                         profileId = model.profileId,
@@ -1154,6 +1194,7 @@ private fun ComposeUiTest.render(
                         subscriptionError = model.subscriptionError,
                         anotherSessionActive = model.anotherSession,
                         tunStatusKey = model.tunStatusKey,
+                        probe = model.probe,
                     ),
                     subscriptionActions = SingboxSubscriptionActions(
                         onAddSubscription = { name, url -> events.add("add:$name:$url") },
@@ -1165,6 +1206,8 @@ private fun ComposeUiTest.render(
                         onAllowInsecureTlsRetry = { events += "insecure:${it.id}" },
                         onDisableInsecureTls = { events += "secure:$it" },
                         onToggleAutoUpdate = { id, value -> events += "auto:$id:$value" },
+                        onProbe = { events += "probe:$it" },
+                        onStopProbe = { events += "stop" },
                     ),
                     selection = SingboxSubscriptionSelection(
                         selectedSubscriptionProfileId = model.selectedSubscriptionProfileId,
