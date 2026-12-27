@@ -11,6 +11,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.parallel.ResourceLock
+import org.junit.jupiter.api.parallel.Resources
+import ru.ozero.desktop.vpn.core.SocksCredentials
 import ru.ozero.desktop.vpn.routing.AvailableRoutingRuleSetFiles
 import ru.ozero.desktop.vpn.routing.RoutingRuleSetFiles
 import ru.ozero.shared.routingui.DnsProvider
@@ -18,6 +21,7 @@ import ru.ozero.shared.routingui.RemoteRuleSet
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
+import ru.ozero.shared.routingui.RoutingDnsMode
 import ru.ozero.shared.routingui.RoutingGroupSources
 import ru.ozero.shared.routingui.RoutingNetwork
 import ru.ozero.shared.routingui.RoutingPresets
@@ -29,7 +33,35 @@ import ru.ozero.shared.routingui.RuleSetKind
  * Generated v3 configs must be accepted by the real bundled sing-box (`check`), with real binary
  * rule-sets compiled by the same binary, for both a helper Bridge target and a loopback SOCKS engine.
  */
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class SingboxRoutingV3BundledCheckTest {
+    @Tag("native")
+    @Test
+    fun `bundled sing-box accepts the Windows Direct classifier configuration`() {
+        withRuntime { executable, directory ->
+            val target = socksTarget()
+            val credentials = SocksCredentials("fixture-user", "fixture-password")
+            lateinit var config: String
+            withRoutingHost("Windows 11") {
+                val policy = RoutingConfig(
+                    groups = listOf(
+                        RoutingGroup(
+                            "direct-ci", "Direct", true, RoutingGroupAction.Direct,
+                            RoutingGroupSources(domains = listOf("github.com")), dnsMode = RoutingDnsMode.DIRECT,
+                        ),
+                    ),
+                    privateDirect = false,
+                )
+                val source = SingboxPolicyTunConfig.build(
+                    policy, target, ipv6Enabled = false, directDnsAddress = "1.1.1.1", allowWindowsDirect = true,
+                )
+                val parsed = SingboxPolicyTunConfig.parse(source, target, allowWindowsDirect = true)
+                config = parsed.windowsHevSourceJson(22000, credentials, WindowsDirectSocksEndpoint(22001, credentials))
+            }
+            assertCheck(executable, directory, config)
+        }
+    }
+
     @Test
     fun `v3 build requires every enabled rule-set`() = withRoutingHost("Linux") {
         assertThrows(IllegalArgumentException::class.java) {

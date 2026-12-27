@@ -40,6 +40,10 @@ internal class MainEngineSwitchLifecycleTest : MainOrchestrationFixture() {
             home, routingPolicyStore = desktopPolicyTestStore(), warpConnection = warp, fptnConnection = fptn,
         )
         app(fixture = fixture) {
+            runOnIdle {
+                currentAppState.takeoverRouteSnapshot = { emptySet() }
+                currentAppState.karingHandover = offlineKaringHandover()
+            }
             val slot = localWarpSlot("Switch")
             assertEquals(
                 DesktopWarpConnection.StartupAttemptResult.Active,
