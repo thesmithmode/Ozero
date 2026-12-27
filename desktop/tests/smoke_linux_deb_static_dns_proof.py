@@ -162,7 +162,8 @@ def main():
                         'int(sys.argv[2]),sys.argv[3],list(map(int,sys.argv[4:])))',
                         SCRIPT, str(args.owner_uid), str(launcher), *map(str, descriptors)],
                        pass_fds=descriptors, check=True, timeout=350,
-                       env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C.UTF-8', 'HOME': '/'})
+                       env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C.UTF-8', 'HOME': '/',
+                            **policy.coverage_child_environment()})
 
 
 if __name__ == '__main__':
