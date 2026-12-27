@@ -1,0 +1,18 @@
+name: Shared UI contract
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shared-ui-contract:
+    name: Shared UI production routes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check shared screen routes and ownership
+        run: python3 -m unittest discover -s scripts/ui-contract -p 'test_*.py' -v

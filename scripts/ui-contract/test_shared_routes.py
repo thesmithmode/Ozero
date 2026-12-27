@@ -1,0 +1,144 @@
+"""Source contract for production routes; runtime rendering needs UI tests too."""
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+ANDROID = 'app/src/main/java/ru/ozero/app/ui/'
+DESKTOP = 'desktop/src/main/kotlin/ru/ozero/desktop/'
+SHARED = 'shared-ui/src/main/kotlin/ru/ozero/app/ui/'
+
+
+def clean(source):
+    pattern = r'//[^\n]*|/\*[\s\S]*?\*/|"""[\s\S]*?"""|"(?:\\.|[^"\\])*"'
+    return re.sub(pattern, lambda m: re.sub(r'[^\n]', ' ', m.group()), source)
+
+
+def body(source, name):
+    source = clean(source)
+    pattern = r'\bfun\s+(?:<[^>]+>\s*)?(?:[\w.]+\.)?' + re.escape(name) + r'\s*\('
+    matches = list(re.finditer(pattern, source))
+    if len(matches) != 1:
+        raise AssertionError(f'expected one function {name}, found {len(matches)}')
+    i = matches[0].end()
+    depth = 1
+    while i < len(source) and depth:
+        depth += (source[i] == '(') - (source[i] == ')')
+        i += 1
+    opening = source.find('{', i)
+    if opening < 0 or '=' in source[i:opening]:
+        raise AssertionError(f'{name} must have a block body')
+    i = opening + 1
+    depth = 1
+    while i < len(source) and depth:
+        depth += (source[i] == '{') - (source[i] == '}')
+        i += 1
+    if depth:
+        raise AssertionError(f'unbalanced body of {name}')
+    return source[opening + 1:i - 1]
+
+
+def require_call(source, function, callee):
+    if not re.search(r'(?<![\w.])' + re.escape(callee) + r'\s*\(', body(source, function)):
+        raise AssertionError(f'{function} must call {callee}')
+
+
+def require_route(source, function, route, callee):
+    pattern = route + r'\s*->\s*(?:[\w.]+\.)?' + re.escape(callee) + r'\s*\('
+    if not re.search(pattern, body(source, function)):
+        raise AssertionError(f'{function}: route must render {callee}')
+
+
+def read(path):
+    return (ROOT / path).read_text(encoding='utf-8')
+
+
+class SharedRoutes(unittest.TestCase):
+    def test_android_routes_and_adapters(self):
+        nav = read(ANDROID + 'RootNavigationScreens.kt')
+        for route, screen in [('Logs', 'LogsScreen'), ('Backup', 'BackupScreen'),
+                              ('WarpEngineSettings', 'WarpMasqueSettingsScreen'),
+                              ('MasqueSettings', 'WarpMasqueSettingsScreen'), ('Language', 'LanguageScreen')]:
+            with self.subTest(route=route):
+                require_route(nav, 'RootNavigationScreens', r'TopScreen\.' + route, screen)
+        for path, caller, callee in [
+            ('logs/LogsScreen.kt', 'LogsScreen', 'LogsScreenContent'),
+            ('logs/LogsScreen.kt', 'LogsScreenContent', 'SharedLogsScreen'),
+            ('backup/BackupScreen.kt', 'BackupScreen', 'BackupScreenContent'),
+            ('settings/engines/WarpMasqueSettingsScreen.kt', 'WarpMasqueSettingsScreen', 'WarpMasqueSettingsContent'),
+            ('settings/engines/WarpMasqueSettingsScreen.kt', 'WarpMasqueSettingsScreen', 'WarpEngineSettingsScreen'),
+            ('settings/engines/WarpMasqueSettingsScreen.kt', 'WarpMasqueSettingsScreen', 'MasqueSettingsScreen'),
+            ('settings/engines/MasqueSettingsScreen.kt', 'MasqueSettingsScreen', 'MasqueScreenContent'),
+            ('settings/LanguageScreen.kt', 'LanguageScreen', 'LanguageScreenContent'),
+            ('settings/LanguageScreen.kt', 'LanguageScreenContent', 'SharedLanguageScreen'),
+        ]:
+            with self.subTest(caller=caller, callee=callee):
+                require_call(read(ANDROID + path), caller, callee)
+
+    def test_desktop_routes_and_adapters(self):
+        nav = read(DESKTOP + 'DesktopAppSettingsContent.kt')
+        for route, callee in [('Logs', 'AppSettingsLogs'), ('Backup', 'DesktopBackupScreen'), ('Language', 'DesktopLanguageScreen')]:
+            pattern = r'settingsDestination\s*==\s*SettingsDestination\.' + route + r'\s*\)\s*\{\s*' + callee + r'\s*\('
+            self.assertRegex(body(nav, 'AppSettings'), pattern)
+        self.assertRegex(body(nav, 'AppSettings'), r'SettingsDestination\.Warp\s*\|\|\s*settingsDestination\s*==\s*SettingsDestination\.Masque\s*\)\s*\{\s*AppSettingsWarpTransports\s*\(')
+        for path, caller, callee in [
+            ('DesktopAppSettingsContent.kt', 'AppSettingsLogs', 'DesktopLogsScreen'),
+            ('DesktopLogsScreen.kt', 'DesktopLogsScreen', 'SharedLogsScreen'),
+            ('DesktopBackupScreen.kt', 'DesktopBackupScreen', 'BackupScreenContent'),
+            ('DesktopWarpTransportSettings.kt', 'AppSettingsWarpTransports', 'WarpMasqueSettingsContent'),
+            ('DesktopWarpTransportSettings.kt', 'AppSettingsWarpTransports', 'AppSettingsWarp'),
+            ('DesktopWarpTransportSettings.kt', 'AppSettingsWarpTransports', 'AppSettingsMasque'),
+            ('DesktopAppSettingsContent.kt', 'AppSettingsWarp', 'WarpProfileSettingsScreen'),
+            ('DesktopAppSettingsContent.kt', 'AppSettingsMasque', 'DesktopMasqueSettingsScreen'),
+            ('settings/DesktopMasqueSettingsScreen.kt', 'DesktopMasqueSettingsScreen', 'MasqueScreenContent'),
+            ('settings/DesktopLanguageScreen.kt', 'DesktopLanguageScreen', 'SharedLanguageScreen'),
+        ]:
+            with self.subTest(caller=caller, callee=callee):
+                require_call(read(DESKTOP + path), caller, callee)
+
+    def test_shared_ownership_and_both_builds(self):
+        owners = {'SharedLogsScreen': 'logs/SharedLogsScreen.kt',
+                  'BackupScreenContent': 'backup/BackupScreenContent.kt',
+                  'SharedLanguageScreen': 'settings/LanguageScreenContent.kt',
+                  'WarpMasqueSettingsContent': 'settings/engines/WarpMasqueSettingsContent.kt',
+                  'MasqueScreenContent': 'settings/engines/MasqueScreenContent.kt'}
+        for symbol, path in owners.items():
+            with self.subTest(symbol=symbol):
+                body(read(SHARED + path), symbol)
+                for platform in (ANDROID, DESKTOP):
+                    for source in (ROOT / platform).rglob('*.kt'):
+                        self.assertNotRegex(clean(source.read_text(encoding='utf-8')),
+                                            r'\bfun\s+(?:<[^>]+>\s*)?' + symbol + r'\s*\(')
+        for build in ('app/build.gradle.kts', 'desktop/build.gradle.kts'):
+            self.assertIn('../shared-ui/src/main/kotlin', read(build))
+
+    def test_route_inventory_is_explicit(self):
+        # New destinations require an intentional contract review. Existing
+        # unguarded destinations are legacy coverage gaps, not exemptions.
+        android = clean(read(ANDROID + 'TopScreen.kt'))
+        enum_body = re.search(r'enum\s+class\s+TopScreen\s*\{([^}]*)}', android).group(1)
+        self.assertEqual(set(re.findall(r'\b[A-Za-z][A-Za-z0-9]*\b', enum_body)), set(
+            'Main Settings SplitTunnel Servers About Logs ByeDpiEngineSettings UrnetworkEngineSettings '
+            'WarpEngineSettings MasqueSettings StrategyTest StatsHistory Backup AutoModeSettings Language '
+            'UrnetworkSharedTraffic FptnSettings SingboxSettings SingboxAdvancedSettings OperaSettings GfVpnSettings'.split()))
+        desktop = clean(read(DESKTOP + 'DesktopNavigation.kt'))
+        enum_body = re.search(r'enum\s+class\s+SettingsDestination\s*\([^)]*\)\s*\{([^}]*)}', desktop).group(1)
+        self.assertEqual(set(re.findall(r'\b([A-Za-z][A-Za-z0-9]*)\s*\(', enum_body)), set(
+            'AutoMode ByeDpi Dns Fptn GfVpn Masque Opera Urnetwork Warp Singbox Language Logs TrafficStats Backup About'.split()))
+        require_route(read(DESKTOP + 'DesktopAppContent.kt'), 'DesktopHomeSessionContent',
+                      r'DesktopTab\.Settings', 'AppSettings')
+
+    def test_negative_fixtures(self):
+        nav = 'fun Routes() { when (route) { TopScreen.Logs -> LogsScreen() } }'
+        require_route(nav, 'Routes', r'TopScreen\.Logs', 'LogsScreen')
+        for changed in (nav.replace('LogsScreen()', 'PlatformLogs()'),
+                        nav.replace('LogsScreen()', 'PlatformLogs() /* LogsScreen() */')):
+            with self.assertRaises(AssertionError):
+                require_route(changed, 'Routes', r'TopScreen\.Logs', 'LogsScreen')
+        adapter = 'fun Adapter() { SharedLogsScreen() }'
+        with self.assertRaises(AssertionError):
+            require_call(adapter.replace('SharedLogsScreen()', 'RenamedPlatformRenderer()'), 'Adapter', 'SharedLogsScreen')
+
+
+if __name__ == '__main__':
+    unittest.main()
