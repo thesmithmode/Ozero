@@ -108,6 +108,11 @@ internal object InstalledWindowsDirectSmoke {
     }
 
     private fun stageForMessage(message: String?): String? = when (message) {
+        "sing-box validation timed out." -> "config-timeout"
+        "sing-box did not start." -> "process-not-started"
+        "sing-box did not become ready before startup timed out." -> "process-timeout"
+        "An engine target exited before sing-box started." -> "target-before-start"
+        "An engine target exited before sing-box became active." -> "target-before-active"
         "Classifier service request failed" -> "classifier-rpc"
         "Classifier service request was rejected" -> "classifier-rejected"
         "Classifier service preparation failed" -> "classifier-prepare"
@@ -119,7 +124,13 @@ internal object InstalledWindowsDirectSmoke {
         "Windows broker is already in use" -> "broker-busy"
         "The Windows policy SOCKS listener did not match the sing-box process." -> "listener"
         "sing-box or an engine target exited before protected routes were installed." -> "early-exit"
-        else -> null
+        else -> when {
+            message?.matches(Regex("sing-box config rejected \\(exit -?[0-9]+\\)\\.")) == true -> "config-rejected"
+            message?.matches(Regex("sing-box exited during startup \\(exit -?[0-9]+\\)\\.")) == true -> "process-exit"
+            message?.matches(Regex("Could not validate config \\([A-Za-z0-9_]+\\)\\.")) == true -> "validation-error"
+            message?.matches(Regex("Could not start sing-box \\([A-Za-z0-9_]+\\)\\.")) == true -> "process-start-error"
+            else -> null
+        }
     }
 
     private fun verifyDns() {

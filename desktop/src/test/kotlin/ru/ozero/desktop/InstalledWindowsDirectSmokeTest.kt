@@ -9,6 +9,33 @@ import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 
 class InstalledWindowsDirectSmokeTest {
     @Test
+    fun `classifier startup diagnostics distinguish fixed failures without exposing runtime text`() {
+        val cases = mapOf(
+            "sing-box validation timed out." to "config-timeout",
+            "sing-box config rejected (exit 1)." to "config-rejected",
+            "sing-box did not start." to "process-not-started",
+            "sing-box did not become ready before startup timed out." to "process-timeout",
+            "sing-box exited during startup (exit -1)." to "process-exit",
+            "Could not validate config (IOException)." to "validation-error",
+            "Could not start sing-box (IOException)." to "process-start-error",
+            "An engine target exited before sing-box started." to "target-before-start",
+            "An engine target exited before sing-box became active." to "target-before-active",
+        )
+        cases.forEach { (message, category) ->
+            assertEquals(
+                category,
+                InstalledWindowsDirectSmoke.failureCategory(SingboxPolicyTunRunner.State.Failed(message)),
+            )
+        }
+        assertEquals(
+            "startup",
+            InstalledWindowsDirectSmoke.failureCategory(
+                SingboxPolicyTunRunner.State.Failed("sing-box config rejected (exit secret)."),
+            ),
+        )
+    }
+
+    @Test
     fun `startup diagnostics never include paths endpoints or exception text`() {
         fun category(failure: Exception) = InstalledWindowsDirectSmoke.failureCategory(
             SingboxPolicyTunRunner.State.Failed("private profile", failure),
