@@ -3,22 +3,63 @@
 import re
 import unittest
 
-from test_shared_routes import ROOT, ANDROID, DESKTOP, SHARED, body, require_call, require_call_mutations
+from test_shared_routes import ROOT, ANDROID, DESKTOP, SHARED, body, require_call, require_call_mutations, remove_dead_blocks
+
+
+def require_sheet(source, function, condition, renderer, *, nested=False):
+    code = remove_dead_blocks(body(source, function))
+    condition_pattern = r'\s*'.join(re.escape(part) for part in condition.split())
+    pattern = r'\bif\s*\(\s*' + condition_pattern + r'\s*\)\s*\{'
+    matches = list(re.finditer(pattern, code))
+    if len(matches) != 1:
+        raise AssertionError(f'{function}: expected one branch for {condition}')
+    opening = matches[0].end() - 1
+    depth = 1
+    end = opening + 1
+    while end < len(code) and depth:
+        depth += (code[end] == '{') - (code[end] == '}')
+        end += 1
+    if depth:
+        raise AssertionError(f'{function}: unbalanced branch for {condition}')
+    branch = 'fun ContractBranch() {' + code[opening + 1:end - 1] + '}'
+    require_call(branch, 'ContractBranch', renderer, nested=nested)
+    require_call_mutations(branch, 'ContractBranch', renderer, nested=nested)
 
 
 class StrategySettingsOwnershipTest(unittest.TestCase):
+    def test_sheet_branch_rejects_replaced_or_misplaced_renderer(self):
+        cases = (
+            (ANDROID + 'strategy/StrategyTestScreen.kt', 'StrategyTestScreen', 'showSettings', 'SharedStrategySettingsSheet'),
+            (ANDROID + 'strategy/StrategyTestScreen.kt', 'StrategyTestScreen', 'showDomainLists', 'SharedStrategyDomainListsSheet'),
+            (ANDROID + 'strategy/StrategyTestScreen.kt', 'StrategyTestScreen', 'showSaved', 'SharedSavedStrategiesSheet'),
+            (DESKTOP + 'DesktopByeDpiStrategyScreen.kt', 'DesktopByeDpiStrategyScreen', 'sheet == SheetTarget.DomainLists && availableGroups != null', 'SharedStrategyDomainListsSheet'),
+            (DESKTOP + 'DesktopByeDpiStrategyScreen.kt', 'DesktopByeDpiStrategyScreen', 'sheet == SheetTarget.Saved', 'SharedSavedStrategiesSheet'),
+        )
+        for path, function, condition, renderer in cases:
+            with self.subTest(path=path, renderer=renderer):
+                source = (ROOT / path).read_text()
+                changed = source.replace(renderer + '(', 'LocalContractRenderer(', 1)
+                with self.assertRaises(AssertionError):
+                    require_sheet(changed, function, condition, renderer, nested=condition == 'showSettings')
+                # A call under a different condition must not satisfy this branch.
+                changed = changed.replace('if (' + condition + ') {',
+                                          'if (otherCondition) { ' + renderer + '() }\n    if (' + condition + ') {', 1)
+                with self.assertRaises(AssertionError):
+                    require_sheet(changed, function, condition, renderer, nested=condition == 'showSettings')
+
     def test_desktop_route_uses_android_screen_and_sheets(self):
         source = (ROOT / DESKTOP / 'DesktopByeDpiStrategyScreen.kt').read_text()
-        for renderer in ('SharedStrategyTestScaffold', 'SharedStrategyDomainListsSheet', 'SharedSavedStrategiesSheet'):
-            require_call(source, 'DesktopByeDpiStrategyScreen', renderer)
-            require_call_mutations(source, 'DesktopByeDpiStrategyScreen', renderer)
+        require_call(source, 'DesktopByeDpiStrategyScreen', 'SharedStrategyTestScaffold')
+        require_call_mutations(source, 'DesktopByeDpiStrategyScreen', 'SharedStrategyTestScaffold')
+        require_sheet(source, 'DesktopByeDpiStrategyScreen',
+                      'sheet == SheetTarget.DomainLists && availableGroups != null', 'SharedStrategyDomainListsSheet')
+        require_sheet(source, 'DesktopByeDpiStrategyScreen', 'sheet == SheetTarget.Saved', 'SharedSavedStrategiesSheet')
         self.assertNotRegex(source, r'\b(?:LazyColumn|DropdownMenu|OutlinedButton|AlertDialog|ModalBottomSheet|Card)\s*\(')
         self.assertNotRegex(source, r'fun\s+(?:StrategyResultCard|SavedStrategyRow|StrategyDomainSelector)\s*\(')
 
     def test_android_route_uses_shared_settings_sheet(self):
         source = (ROOT / ANDROID / 'strategy/StrategyTestScreen.kt').read_text()
-        require_call(source, 'StrategyTestScreen', 'SharedStrategySettingsSheet')
-        require_call_mutations(source, 'StrategyTestScreen', 'SharedStrategySettingsSheet')
+        require_sheet(source, 'StrategyTestScreen', 'showSettings', 'SharedStrategySettingsSheet', nested=True)
         screen = body(source, 'StrategyTestScreen')
         self.assertRegex(screen, r'onSettingsChange\s*=\s*viewModel\s*::\s*onSettingsChange')
         self.assertRegex(screen, r'enabled\s*=\s*!\s*isRunning')
@@ -36,8 +77,7 @@ class StrategySettingsOwnershipTest(unittest.TestCase):
 
     def test_android_route_uses_shared_domain_lists(self):
         source = (ROOT / ANDROID / 'strategy/StrategyTestScreen.kt').read_text()
-        require_call(source, 'StrategyTestScreen', 'SharedStrategyDomainListsSheet')
-        require_call_mutations(source, 'StrategyTestScreen', 'SharedStrategyDomainListsSheet')
+        require_sheet(source, 'StrategyTestScreen', 'showDomainLists', 'SharedStrategyDomainListsSheet')
         screen = body(source, 'StrategyTestScreen')
         for callback, method in (('onToggle', 'onToggleDomainList'), ('onAdd', 'onAddDomainList'),
                                  ('onDelete', 'onDeleteDomainList'), ('onReset', 'onResetDomainLists')):
@@ -48,8 +88,7 @@ class StrategySettingsOwnershipTest(unittest.TestCase):
 
     def test_android_route_uses_shared_saved_strategies(self):
         source = (ROOT / ANDROID / 'strategy/StrategyTestScreen.kt').read_text()
-        require_call(source, 'StrategyTestScreen', 'SharedSavedStrategiesSheet')
-        require_call_mutations(source, 'StrategyTestScreen', 'SharedSavedStrategiesSheet')
+        require_sheet(source, 'StrategyTestScreen', 'showSaved', 'SharedSavedStrategiesSheet')
         screen = body(source, 'StrategyTestScreen')
         for callback, method in (('onDelete', 'onDeleteSaved'), ('onEdit', 'onEdit'), ('onAddManual', 'onAddManual')):
             self.assertRegex(screen, rf'{callback}\s*=\s*viewModel\s*::\s*{method}\b')
