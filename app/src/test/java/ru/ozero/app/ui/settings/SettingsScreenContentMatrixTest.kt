@@ -41,6 +41,7 @@ class SettingsScreenContentMatrixTest {
             SettingsModel.LOCALE_FR,
             SettingsModel.LOCALE_HI,
             SettingsModel.LOCALE_PT,
+            SettingsModel.LOCALE_ID,
             SettingsModel.LOCALE_DE,
             SettingsModel.LOCALE_JA,
         )

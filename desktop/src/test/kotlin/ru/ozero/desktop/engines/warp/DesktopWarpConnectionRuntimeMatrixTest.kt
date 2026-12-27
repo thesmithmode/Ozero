@@ -58,7 +58,10 @@ class DesktopWarpConnectionRuntimeMatrixTest {
         try {
             val attempt = connection.connect(profile(), "Closing")
             assertTrue(entered.await(2, TimeUnit.SECONDS))
-            caller = Thread { stop.complete(connection.stopAndClose()) }.apply { isDaemon = true; start() }
+            caller = Thread { stop.complete(connection.stopAndClose()) }.apply {
+                isDaemon = true
+                start()
+            }
             assertEquals(DesktopWarpConnection.StartupAttemptResult.Cancelled, attempt.get(3, TimeUnit.SECONDS))
             assertTrue(stop.get(3, TimeUnit.SECONDS))
             assertTrue(sawCancellation.get())

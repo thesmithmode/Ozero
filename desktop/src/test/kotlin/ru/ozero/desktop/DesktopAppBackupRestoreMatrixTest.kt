@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
@@ -268,7 +269,7 @@ class DesktopAppBackupRestoreMatrixTest {
             fixture.navigationState.openHomeDestination(SettingsDestination.Backup)
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                setContent { fixture.Content(settingsScrollState = ScrollState(0)) }
+                setContent { fixture.Content(settingsScrollState = LazyListState()) }
                 mainClock.advanceTimeBy(500)
                 waitForIdle()
                 onNodeWithText("Импортировать настройки").assertIsDisplayed()

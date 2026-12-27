@@ -13,6 +13,7 @@ import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -36,6 +37,7 @@ internal abstract class OzeroDesktopAppNavigationTestFixture {
     lateinit var home: Path
 
     protected var originalHome: String? = null
+    protected var settingsOverviewScrollState: LazyListState? = null
 
     @BeforeEach
     fun isolateUserHome() {
@@ -61,8 +63,11 @@ internal abstract class OzeroDesktopAppNavigationTestFixture {
     }
 
     protected fun ComposeUiTest.clickText(text: String) {
-        onAllNodesWithText(text).filterToOne(hasClickAction() and !isSelectable())
-            .performSemanticsAction(SemanticsActions.OnClick)
+        val target = onAllNodesWithText(text).filterToOne(hasClickAction() and !isSelectable())
+        if (onAllNodesWithTag(DesktopSettingsNavTestTags.SCROLL_CONTAINER).fetchSemanticsNodes().isNotEmpty()) {
+            settingsOverviewScrollState?.let { scrollToTarget(it, DesktopSettingsNavTestTags.SCROLL_CONTAINER, target) }
+        }
+        target.performSemanticsAction(SemanticsActions.OnClick)
         settle()
     }
 
@@ -90,8 +95,11 @@ internal abstract class OzeroDesktopAppNavigationTestFixture {
                 val splitTunnelScroll = splitTunnelScrollState ?: ScrollState(0)
                 fixture.homeScrollState = homeScrollState
                 val singboxScroll = singboxSettingsScrollState ?: LazyListState()
+                val settingsScroll = LazyListState()
+                settingsOverviewScrollState = settingsScroll
                 setContent {
                     fixture.Content(
+                        settingsScrollState = settingsScroll,
                         singboxSettingsScrollState = singboxScroll,
                         splitTunnelScrollState = splitTunnelScroll,
                         warpRuntimeSupport = warpRuntimeSupport,

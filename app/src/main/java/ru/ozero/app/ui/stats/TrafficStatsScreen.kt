@@ -1,58 +1,27 @@
 package ru.ozero.app.ui.stats
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.R
@@ -164,392 +133,77 @@ internal fun TrafficStatsScreenContent(
     snackbarHost: @Composable () -> Unit = {},
 ) {
     BackHandler(onBack = callbacks.onBack)
-    val chartHeight = if (LocalDensity.current.fontScale > 1f) 216.dp else 180.dp
-
+    val dateFormat = remember { SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()) }
+    val chart = if (state.chartData.buckets.size >= 2) trafficChartData(state.chartData, state.timeframe) else null
+    val labels = TrafficStatsLabels(
+        clearFilter = stringResource(R.string.stats_history_filter_clear),
+        allEngines = stringResource(R.string.stats_traffic_all_engines),
+        sessions = stringResource(R.string.stats_traffic_sessions),
+        clearDescription = stringResource(R.string.stats_history_clear_cd),
+        clearTitle = stringResource(R.string.stats_history_clear_title),
+        clearMessage = stringResource(R.string.stats_history_clear_message),
+        clearConfirm = stringResource(R.string.stats_history_clear_confirm),
+        clearCancel = stringResource(R.string.stats_history_clear_cancel),
+        sortDescription = stringResource(R.string.stats_history_sort_cd),
+        deleteDescription = stringResource(R.string.stats_history_delete_cd),
+    )
+    val sessionItems = state.sessions.map { session ->
+        TrafficStatsSessionItem(
+            id = session.id.toString(),
+            title = "${dateFormat.format(Date(session.startedAt))} · ${session.engineId} · ${BytesFormatter.durationHms(session.durationMs)}",
+            traffic = stringResource(R.string.stats_history_traffic,
+                BytesFormatter.humanReadable(session.rxBytes), BytesFormatter.humanReadable(session.txBytes)),
+        )
+    }
     Scaffold(
-        modifier = Modifier.testTag(TrafficStatsTestTags.ROOT),
-        snackbarHost = snackbarHost,
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.stats_traffic_title)) },
-                navigationIcon = {
-                    IconButton(onClick = callbacks.onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-                    }
-                },
-            )
-        },
+        modifier = Modifier.testTag(TrafficStatsTestTags.ROOT), snackbarHost = snackbarHost,
+        topBar = { TopAppBar(
+            title = { Text(stringResource(R.string.stats_traffic_title)) },
+            navigationIcon = { IconButton(onClick = callbacks.onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+            } },
+        ) },
     ) { padding ->
-        TrafficStatsList(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp),
-        ) {
-            item {
-                TimeframeRow(
-                    current = state.timeframe,
-                    onSelect = callbacks.onTimeframeSelect,
-                )
-            }
-            if (state.availableEngines.size > 1 || state.engineFilter.isNotEmpty()) {
-                item {
-                    StatsEngineFilterRow(
-                        engines = (state.availableEngines + state.engineFilter).distinct().sorted(),
-                        selected = state.engineFilter,
-                        onToggle = callbacks.onEngineToggle,
-                        onClear = callbacks.onEngineClear,
-                        clearLabel = stringResource(R.string.stats_history_filter_clear),
-                        colorForEngine = ::engineLineColor,
-                    )
-                }
-            }
-            item {
-                SummaryRow(summary = state.summary)
-            }
-            if (state.chartData.buckets.size >= 2) {
-                item {
-                    TrafficLineChart(
-                        data = state.chartData,
-                        timeframe = state.timeframe,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(chartHeight)
-                            .testTag(TrafficStatsTestTags.CHART),
-                    )
-                }
-                item {
-                    StatsChartLegend(
-                        engineIds = state.chartData.lines.keys
-                            .filter { it != ENGINE_ID_ALL }
-                            .sorted(),
-                        showAll = state.chartData.lines.size > 2,
-                        allLabel = stringResource(R.string.stats_traffic_all_engines),
-                        allColor = ALL_LINE_COLOR,
-                        textColor = OzeroPalette.Text2,
-                        colorForEngine = ::engineLineColor,
-                    )
-                }
-            }
-            if (state.engineSummaries.size > 1) {
-                item {
-                    EngineBreakdown(engineSummaries = state.engineSummaries)
-                }
-            }
-            item {
-                SessionsDrillDownHeader(
-                    sessions = state.sessions,
-                    expanded = state.sessionsExpanded,
-                    sort = state.sessionSort,
-                    onToggle = { callbacks.onSessionsExpandedChange(!state.sessionsExpanded) },
-                    onSortSelect = callbacks.onSessionSortSelect,
-                    onClearSessions = callbacks.onClearSessions,
-                )
-            }
-            if (state.sessionsExpanded) {
-                items(state.sessions, key = { it.id }) { session ->
-                    SessionCard(
-                        session = session,
-                        onDelete = { callbacks.onDeleteSession(session.id) },
-                    )
-                }
-            }
-            item { Spacer(modifier = Modifier.height(16.dp)) }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun TimeframeRow(
-    current: TrafficTimeframe,
-    onSelect: (TrafficTimeframe) -> Unit,
-) {
-    StatsPeriods(TrafficTimeframe.entries, current, onSelect) { stringResource(it.labelRes) }
-}
-
-@Composable
-private fun SummaryRow(summary: TrafficSummary) {
-    StatsSummary(
-        BytesFormatter.humanReadable(summary.totalRx),
-        BytesFormatter.humanReadable(summary.totalTx),
-        "${summary.sessionCount} ${stringResource(R.string.stats_traffic_sessions)}",
-    )
-}
-
-@Composable
-private fun TrafficLineChart(
-    data: TrafficChartData,
-    timeframe: TrafficTimeframe,
-    modifier: Modifier = Modifier,
-) {
-    val largeText = LocalDensity.current.fontScale > 1f
-    val axisSteps = if (largeText) LARGE_TEXT_CHART_AXIS_STEPS else CHART_AXIS_STEPS
-    val niceMax = remember(data) {
-        chartNiceMax(data.lines.values.flatten().maxOrNull()?.toFloat() ?: 0f)
-    }
-    val axisLabels = remember(niceMax, axisSteps) {
-        chartAxisLabels(niceMax, axisSteps).map(BytesFormatter::humanReadable)
-    }
-    val bucketLabels = remember(data.buckets, timeframe) { buildBucketLabels(data.buckets, timeframe) }
-    StatsTrafficChart(
-        data = StatsChartData(
-            bucketCount = data.buckets.size,
-            lines = data.lines,
-            maximum = niceMax,
-            axisSteps = axisSteps,
-            axisLabels = axisLabels,
-            bucketLabels = displayBucketLabels(bucketLabels, largeText),
-            colors = data.lines.keys.associateWith { engineId ->
-                if (engineId == ENGINE_ID_ALL) ALL_LINE_COLOR else engineLineColor(engineId)
-            },
-            axisColor = OzeroPalette.Text3,
-        ),
-        modifier = modifier,
-    )
-}
-
-private fun displayBucketLabels(bucketLabels: List<String>, largeText: Boolean): List<String> =
-    if (largeText && bucketLabels.size > 3) {
-        listOf(bucketLabels.first(), bucketLabels[bucketLabels.lastIndex / 2], bucketLabels.last())
-    } else {
-        bucketLabels
-    }
-
-@Composable
-private fun EngineBreakdown(engineSummaries: List<EngineSummary>) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            engineSummaries.forEachIndexed { index, es ->
-                if (index > 0) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(vertical = 6.dp),
-                        color = OzeroPalette.Line,
-                    )
-                }
-                val engineLabel: @Composable () -> Unit = {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Surface(
-                            modifier = Modifier.size(8.dp),
-                            shape = CircleShape,
-                            color = engineLineColor(es.engineId),
-                            content = {},
-                        )
-                        Text(
-                            text = es.engineId,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-                val trafficValues: @Composable () -> Unit = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            text = "↓ ${BytesFormatter.humanReadable(es.rx)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = OzeroPalette.Aqua,
-                        )
-                        Text(
-                            text = "↑ ${BytesFormatter.humanReadable(es.tx)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = OzeroPalette.Amber,
-                        )
-                    }
-                }
-                if (LocalDensity.current.fontScale > 1f) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        engineLabel()
-                        trafficValues()
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        engineLabel()
-                        trafficValues()
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SessionsDrillDownHeader(
-    sessions: List<SessionStatsEntity>,
-    expanded: Boolean,
-    sort: SessionSort,
-    onToggle: () -> Unit,
-    onSortSelect: (SessionSort) -> Unit,
-    onClearSessions: () -> Unit,
-) {
-    var showClearConfirm by remember { mutableStateOf(false) }
-    val title: @Composable () -> Unit = {
-        TextButton(onClick = onToggle) {
-            Icon(
-                imageVector = if (expanded) {
-                    Icons.Filled.KeyboardArrowUp
-                } else {
-                    Icons.Filled.KeyboardArrowDown
-                },
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                text = stringResource(R.string.stats_traffic_sessions) +
-                    if (sessions.isNotEmpty()) " (${sessions.size})" else "",
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-    }
-    val actions: @Composable () -> Unit = {
-        if (expanded) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (sessions.isNotEmpty()) {
-                    IconButton(
-                        onClick = { showClearConfirm = true },
-                        modifier = Modifier.testTag("clear_sessions"),
-                    ) {
-                        Icon(
-                            Icons.Filled.Delete,
-                            contentDescription = stringResource(R.string.stats_history_clear_cd),
-                        )
-                    }
-                }
-                SessionSortMenu(current = sort, onSelect = onSortSelect)
-            }
-        }
-    }
-    if (LocalDensity.current.fontScale > 1f) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            title()
-            actions()
-        }
-    } else {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            title()
-            actions()
-        }
-    }
-    if (showClearConfirm) {
-        AlertDialog(
-            onDismissRequest = { showClearConfirm = false },
-            title = { Text(stringResource(R.string.stats_history_clear_title)) },
-            text = { Text(stringResource(R.string.stats_history_clear_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showClearConfirm = false
-                        onClearSessions()
-                    },
-                    colors = ButtonDefaults.textButtonColors(contentColor = OzeroPalette.StateDanger),
-                ) {
-                    Text(stringResource(R.string.stats_history_clear_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearConfirm = false }) {
-                    Text(stringResource(R.string.stats_history_clear_cancel))
-                }
-            },
+        SharedTrafficStatsScreen(
+            periods = TrafficTimeframe.entries, period = state.timeframe,
+            periodLabel = { stringResource(it.labelRes) }, onPeriod = callbacks.onTimeframeSelect,
+            engines = state.availableEngines, selectedEngines = state.engineFilter,
+            onEngine = callbacks.onEngineToggle, onClearEngines = callbacks.onEngineClear,
+            colorForEngine = ::engineLineColor,
+            received = BytesFormatter.humanReadable(state.summary.totalRx),
+            sent = BytesFormatter.humanReadable(state.summary.totalTx),
+            sessionCountText = "${state.summary.sessionCount} ${labels.sessions}",
+            chart = chart,
+            engineSummaries = state.engineSummaries.map { TrafficStatsEngineItem(it.engineId,
+                BytesFormatter.humanReadable(it.rx), BytesFormatter.humanReadable(it.tx)) },
+            sessions = sessionItems, sessionsExpanded = state.sessionsExpanded,
+            onToggleSessions = { callbacks.onSessionsExpandedChange(!state.sessionsExpanded) },
+            sorts = SessionSort.entries, sort = state.sessionSort,
+            sortLabel = { sort -> stringResource(when (sort) {
+                SessionSort.TIME_DESC -> R.string.stats_history_sort_time_desc
+                SessionSort.TIME_ASC -> R.string.stats_history_sort_time_asc
+                SessionSort.TRAFFIC_DESC -> R.string.stats_history_sort_traffic_desc
+                SessionSort.DURATION_DESC -> R.string.stats_history_sort_duration_desc
+            }) },
+            onSort = callbacks.onSessionSortSelect, onClearSessions = callbacks.onClearSessions,
+            onDeleteSession = { callbacks.onDeleteSession(it.toLong()) }, labels = labels,
+            modifier = Modifier.padding(padding),
         )
     }
 }
 
 @Composable
-private fun SessionSortMenu(current: SessionSort, onSelect: (SessionSort) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    val sortContentDescription = stringResource(R.string.stats_history_sort_cd)
-    Box {
-        IconButton(
-            onClick = { expanded = true },
-            modifier = Modifier
-                .testTag("sort_menu")
-                .semantics { contentDescription = sortContentDescription },
-        ) {
-            Text("↕", style = MaterialTheme.typography.bodySmall)
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            listOf(
-                SessionSort.TIME_DESC to R.string.stats_history_sort_time_desc,
-                SessionSort.TIME_ASC to R.string.stats_history_sort_time_asc,
-                SessionSort.TRAFFIC_DESC to R.string.stats_history_sort_traffic_desc,
-                SessionSort.DURATION_DESC to R.string.stats_history_sort_duration_desc,
-            ).forEach { (sort, labelRes) ->
-                DropdownMenuItem(
-                    text = {
-                        Text((if (sort == current) "✓ " else "    ") + stringResource(labelRes))
-                    },
-                    onClick = {
-                        onSelect(sort)
-                        expanded = false
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SessionCard(
-    session: SessionStatsEntity,
-    onDelete: () -> Unit,
-) {
-    val dateFormat = remember { SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()) }
-    val started = dateFormat.format(Date(session.startedAt))
-    val durationStr = BytesFormatter.durationHms(session.durationMs)
-    val rxStr = BytesFormatter.humanReadable(session.rxBytes)
-    val txStr = BytesFormatter.humanReadable(session.txBytes)
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("session_card"),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = "$started · ${session.engineId} · $durationStr",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    text = stringResource(R.string.stats_history_traffic, rxStr, txStr),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            IconButton(
-                onClick = onDelete,
-                modifier = Modifier.testTag("delete_session_${session.id}"),
-            ) {
-                Icon(
-                    Icons.Filled.Delete,
-                    contentDescription = stringResource(R.string.stats_history_delete_cd),
-                    tint = OzeroPalette.StateDanger,
-                )
-            }
-        }
-    }
+private fun trafficChartData(data: TrafficChartData, timeframe: TrafficTimeframe): StatsChartData {
+    val largeText = LocalDensity.current.fontScale > 1f
+    val axisSteps = if (largeText) LARGE_TEXT_CHART_AXIS_STEPS else CHART_AXIS_STEPS
+    val niceMax = remember(data) { chartNiceMax(data.lines.values.flatten().maxOrNull()?.toFloat() ?: 0f) }
+    val axisLabels = remember(niceMax, axisSteps) { chartAxisLabels(niceMax, axisSteps).map(BytesFormatter::humanReadable) }
+    val bucketLabels = remember(data.buckets, timeframe) { buildBucketLabels(data.buckets, timeframe) }
+    val visibleLabels = if (largeText && bucketLabels.size > 3) {
+        listOf(bucketLabels.first(), bucketLabels[bucketLabels.lastIndex / 2], bucketLabels.last())
+    } else bucketLabels
+    return StatsChartData(data.buckets.size, data.lines, niceMax, axisSteps, axisLabels, visibleLabels,
+        data.lines.keys.associateWith { if (it == ENGINE_ID_ALL) ALL_LINE_COLOR else engineLineColor(it) }, OzeroPalette.Text3)
 }
 
 private fun buildBucketLabels(

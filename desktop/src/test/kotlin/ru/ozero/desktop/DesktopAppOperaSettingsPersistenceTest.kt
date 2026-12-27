@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
@@ -65,7 +66,7 @@ class DesktopAppOperaSettingsPersistenceTest {
             runComposeUiTest {
                 mainClock.autoAdvance = false
                 val operaScroll = ScrollState(0)
-                val settingsScroll = ScrollState(0)
+                val settingsScroll = LazyListState()
                 setContent {
                     fixture.Content(
                         settingsScrollState = settingsScroll,
@@ -111,7 +112,7 @@ class DesktopAppOperaSettingsPersistenceTest {
             runComposeUiTest {
                 mainClock.autoAdvance = false
                 val operaScroll = ScrollState(0)
-                val settingsScroll = ScrollState(0)
+                val settingsScroll = LazyListState()
                 setContent {
                     fixture.Content(
                         settingsScrollState = settingsScroll,
@@ -137,7 +138,7 @@ class DesktopAppOperaSettingsPersistenceTest {
         settle()
     }
 
-    private fun ComposeUiTest.openOperaSettings(settingsScroll: ScrollState) {
+    private fun ComposeUiTest.openOperaSettings(settingsScroll: LazyListState) {
         onAllNodesWithText("Настройки").filterToOne(hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()

@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.runtime.InternalComposeApi
 import androidx.compose.runtime.currentComposer
@@ -46,7 +47,7 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 @EnabledOnOs(OS.LINUX)
 @OptIn(ExperimentalTestApi::class, InternalComposeApi::class)
 internal class MainLinuxFirstRunTest : MainOrchestrationFixture() {
-    private val scroll = ScrollState(0)
+    private val scroll = LazyListState()
     private val registrations = AtomicInteger()
 
     @BeforeEach

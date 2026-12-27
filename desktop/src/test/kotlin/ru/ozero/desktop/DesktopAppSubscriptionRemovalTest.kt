@@ -94,7 +94,7 @@ class DesktopAppSubscriptionRemovalTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                val settingsScroll = ScrollState(0)
+                val settingsScroll = LazyListState()
                 val singboxScroll = LazyListState()
                 setContent {
                     fixture.Content(
@@ -135,7 +135,7 @@ class DesktopAppSubscriptionRemovalTest {
         }
     }
 
-    private fun ComposeUiTest.openSingboxSettings(settingsScroll: ScrollState) {
+    private fun ComposeUiTest.openSingboxSettings(settingsScroll: LazyListState) {
         onAllNodesWithText("Настройки").filterToOne(hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()

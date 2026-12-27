@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -66,7 +67,7 @@ class DesktopAppIpv6PreferenceTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                val settingsScroll = ScrollState(0)
+                val settingsScroll = LazyListState()
                 setContent { fixture.Content(settingsScrollState = settingsScroll) }
                 settle()
                 openSettings()
@@ -94,7 +95,7 @@ class DesktopAppIpv6PreferenceTest {
                     toggle.performClick()
                     settle()
                     val saveError = onNodeWithText("Не удалось сохранить настройку IPv6.")
-                    runOnIdle { settingsScroll.dispatchRawDelta(-settingsScroll.value.toFloat()) }
+                    runOnIdle { settingsScroll.requestScrollToItem(0) }
                     mainClock.advanceTimeBy(16)
                     scrollTo(settingsScroll, saveError)
                     saveError.assertIsDisplayed()
@@ -121,18 +122,10 @@ class DesktopAppIpv6PreferenceTest {
     }
 
     private fun ComposeUiTest.scrollTo(
-        scrollState: ScrollState,
+        scrollState: LazyListState,
         node: androidx.compose.ui.test.SemanticsNodeInteraction,
     ) {
-        while (true) {
-            if (runCatching { node.assertIsDisplayed() }.isSuccess) return
-            val remaining = scrollState.maxValue - scrollState.value
-            if (remaining <= 0) break
-            val delta = minOf(200, remaining).toFloat()
-            runOnIdle { scrollState.dispatchRawDelta(delta) }
-            mainClock.advanceTimeBy(16)
-        }
-        node.assertIsDisplayed()
+        scrollToTarget(scrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, node)
     }
 
     private fun ComposeUiTest.settle() {

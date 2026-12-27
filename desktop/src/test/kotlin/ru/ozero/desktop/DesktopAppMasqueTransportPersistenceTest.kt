@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
@@ -68,7 +69,7 @@ class DesktopAppMasqueTransportPersistenceTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                val scroll = ScrollState(0)
+                val scroll = LazyListState()
                 setContent { fixture.Content(settingsScrollState = scroll) }
                 settle()
                 openMasqueSettings(scroll)
@@ -101,7 +102,7 @@ class DesktopAppMasqueTransportPersistenceTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                val scroll = ScrollState(0)
+                val scroll = LazyListState()
                 setContent { fixture.Content(settingsScrollState = scroll) }
                 settle()
                 openWarpSettings(scroll)
@@ -128,7 +129,7 @@ class DesktopAppMasqueTransportPersistenceTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                val settingsScroll = ScrollState(0)
+                val settingsScroll = LazyListState()
                 val masqueScroll = ScrollState(0)
                 setContent {
                     fixture.Content(
@@ -177,7 +178,7 @@ class DesktopAppMasqueTransportPersistenceTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                val settingsScroll = ScrollState(0)
+                val settingsScroll = LazyListState()
                 val masqueScroll = ScrollState(0)
                 setContent {
                     fixture.Content(
@@ -194,7 +195,7 @@ class DesktopAppMasqueTransportPersistenceTest {
         }
     }
 
-    private fun ComposeUiTest.openWarpSettings(settingsScroll: ScrollState) {
+    private fun ComposeUiTest.openWarpSettings(settingsScroll: LazyListState) {
         onAllNodesWithText("Настройки").filterToOne(hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
@@ -204,7 +205,7 @@ class DesktopAppMasqueTransportPersistenceTest {
         settle()
     }
 
-    private fun ComposeUiTest.openMasqueSettings(settingsScroll: ScrollState) {
+    private fun ComposeUiTest.openMasqueSettings(settingsScroll: LazyListState) {
         openWarpSettings(settingsScroll)
         onNodeWithTag("warp_transport_masque").performClick()
         settle()

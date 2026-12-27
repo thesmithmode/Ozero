@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -58,18 +59,18 @@ class DesktopAppBackupFailureTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                val settingsScroll = ScrollState(0)
+                val settingsScroll = LazyListState()
                 setContent { fixture.Content(settingsScrollState = settingsScroll) }
                 settle()
                 onAllNodesWithText("Настройки").filterToOne(hasClickAction())
                     .performSemanticsAction(SemanticsActions.OnClick)
                 settle()
+                scrollToEnd(settingsScroll)
                 onAllNodesWithText("Экспорт / Импорт").filterToOne(hasClickAction())
                     .performSemanticsAction(SemanticsActions.OnClick)
                 settle()
 
                 val exportButton = onNodeWithText("Экспортировать настройки")
-                scrollToEnd(settingsScroll)
                 exportButton.assertIsDisplayed()
                 exportButton.performClick()
                 settle()
@@ -86,9 +87,9 @@ class DesktopAppBackupFailureTest {
         waitForIdle()
     }
 
-    private fun androidx.compose.ui.test.ComposeUiTest.scrollToEnd(scrollState: ScrollState) {
+    private fun androidx.compose.ui.test.ComposeUiTest.scrollToEnd(scrollState: LazyListState) {
         mainClock.advanceTimeBy(100)
-        scrollState.dispatchRawDelta(scrollState.maxValue.toFloat())
+        runOnIdle { scrollState.requestScrollToItem(8) }
         mainClock.advanceTimeBy(100)
     }
 }

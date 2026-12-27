@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -54,7 +55,7 @@ class DesktopAppDnsPreferenceTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                val settingsScroll = ScrollState(0)
+                val settingsScroll = LazyListState()
                 setContent { fixture.Content(settingsScrollState = settingsScroll) }
                 settle()
                 openSettings(settingsScroll)
@@ -70,7 +71,7 @@ class DesktopAppDnsPreferenceTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                val settingsScroll = ScrollState(0)
+                val settingsScroll = LazyListState()
                 setContent { fixture.Content(settingsScrollState = settingsScroll) }
                 settle()
                 openSettings(settingsScroll)
@@ -80,7 +81,7 @@ class DesktopAppDnsPreferenceTest {
         }
     }
 
-    private fun ComposeUiTest.openSettings(settingsScroll: ScrollState) {
+    private fun ComposeUiTest.openSettings(settingsScroll: LazyListState) {
         onAllNodesWithText("Настройки").filterToOne(hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
@@ -99,9 +100,9 @@ class DesktopAppDnsPreferenceTest {
         waitForIdle()
     }
 
-    private fun ComposeUiTest.scrollToEnd(scrollState: ScrollState) {
+    private fun ComposeUiTest.scrollToEnd(scrollState: LazyListState) {
         mainClock.advanceTimeBy(100)
-        scrollState.dispatchRawDelta(scrollState.maxValue.toFloat())
+        runOnIdle { scrollState.requestScrollToItem(4) }
         mainClock.advanceTimeBy(100)
     }
 }

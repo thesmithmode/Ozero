@@ -17,26 +17,30 @@ class UrnetworkDesktopConnectionLifecycleTest {
         val cause = IllegalStateException("private provider detail")
         try {
             for (cancelled in listOf(false, true)) {
-                val session = FakeRuntimeSession()
-                val connection = UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(directory, "test")) { session }
-                try {
-                    connection.connect(true)
-                    if (cancelled) session.exit.cancel(false) else session.exit.completeExceptionally(cause)
-                    val snapshot = connection.snapshot()
-                    assertEquals(UrnetworkDesktopConnection.State.FAILED, snapshot.state)
-                    assertEquals("URnetwork connection ended unexpectedly", snapshot.failure)
-                    assertTrue(snapshot.cleanupPending)
-                    if (cancelled) {
-                        assertTrue(snapshot.diagnosticFailure is CancellationException)
-                    } else {
-                        assertSame(cause, snapshot.diagnosticFailure)
-                    }
-                } finally {
-                    assertTrue(connection.stopAndClose())
-                }
+                assertFailedExitSnapshot(directory, cause, cancelled)
             }
         } finally {
             directory.toFile().deleteRecursively()
+        }
+    }
+
+    private fun assertFailedExitSnapshot(directory: java.nio.file.Path, cause: Throwable, cancelled: Boolean) {
+        val session = FakeRuntimeSession()
+        val connection = UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(directory, "test")) { session }
+        try {
+            connection.connect(true)
+            if (cancelled) session.exit.cancel(false) else session.exit.completeExceptionally(cause)
+            val snapshot = connection.snapshot()
+            assertEquals(UrnetworkDesktopConnection.State.FAILED, snapshot.state)
+            assertEquals("URnetwork connection ended unexpectedly", snapshot.failure)
+            assertTrue(snapshot.cleanupPending)
+            if (cancelled) {
+                assertTrue(snapshot.diagnosticFailure is CancellationException)
+            } else {
+                assertSame(cause, snapshot.diagnosticFailure)
+            }
+        } finally {
+            assertTrue(connection.stopAndClose())
         }
     }
 

@@ -132,10 +132,14 @@ internal fun WarpActionRow(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Button(onClick = onGenerate, enabled = canGenerate, modifier = Modifier.weight(1f).testTag("warp_generate_button")) {
+            Button(
+                onClick = onGenerate, enabled = canGenerate, modifier = Modifier.weight(1f).testTag("warp_generate_button"),
+            ) {
                 Text(generate)
             }
-            OutlinedButton(onClick = onImport, enabled = canImport, modifier = Modifier.weight(1f).testTag("warp_import_button")) {
+            OutlinedButton(
+                onClick = onImport, enabled = canImport, modifier = Modifier.weight(1f).testTag("warp_import_button"),
+            ) {
                 Text(importFile)
             }
         }

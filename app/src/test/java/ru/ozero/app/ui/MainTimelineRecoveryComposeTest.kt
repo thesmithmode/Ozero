@@ -133,6 +133,58 @@ class MainTimelineRecoveryComposeTest {
     }
 
     @Test
+    @Config(qualifiers = "ru-rRU-w640dp-h1280dp-mdpi")
+    fun connectedHomeForDesktopComparison() = captureStateForDesktopComparison(connectedState = true)
+
+    @Test
+    @Config(qualifiers = "ru-rRU-w640dp-h1280dp-mdpi")
+    fun failedHomeForDesktopComparison() = captureStateForDesktopComparison(connectedState = false)
+
+    private fun captureStateForDesktopComparison(connectedState: Boolean) {
+        lateinit var view: View
+        var clicks = 0
+        val state = if (connectedState) {
+            connected.copy(
+                tunnelState = TunnelState.Connected(EngineId.WARP, 1080),
+                ipInfo = IpInfoState.Loaded(IpInfo("192.0.2.7", "Example", "DE", "Town", 1)),
+                engineAutoPriority = listOf(EngineId.WARP, EngineId.SINGBOX),
+            )
+        } else {
+            connected.copy(
+                tunnelState = TunnelState.Failed(EngineId.SINGBOX, "offline"),
+                isConnected = false,
+                powerState = PowerDiscState.Off,
+                engineAutoPriority = listOf(EngineId.WARP, EngineId.SINGBOX),
+            )
+        }
+        val callbacks = ExpertMainCallbacks({ clicks++ }, {}, { clicks++ }, {}, {}, {})
+        rule.setContent {
+            view = LocalView.current
+            Box(Modifier.size(360.dp, 720.dp).testTag("home_comparison_viewport")) {
+                OzeroTheme {
+                    OzeroBackground(
+                        state = if (connectedState) OzeroBackgroundState.Connected else OzeroBackgroundState.Off,
+                        animate = false,
+                    ) { ExpertMainContent(state, callbacks) }
+                }
+            }
+        }
+        val viewport = rule.onNodeWithTag("home_comparison_viewport").assertIsDisplayed()
+        val bounds = viewport.fetchSemanticsNode().boundsInRoot
+        val name = if (connectedState) "connected" else "failed"
+        rule.runOnIdle { saveComparisonScreenshot(view, bounds, "home-$name-360x720.png") }
+        if (connectedState) {
+            text(R.string.main_status_connected).assertIsDisplayed()
+            rule.onNodeWithText("192.0.2.7").assertIsDisplayed().performClick()
+        } else {
+            text(R.string.main_status_failed).assertIsDisplayed()
+            rule.onNodeWithTag(MainScreenTestTags.IP_CARD).assertDoesNotExist()
+            rule.onNodeWithTag("power_disc").performClick()
+        }
+        rule.runOnIdle { assertEquals(1, clicks) }
+    }
+
+    @Test
     fun eachWindowUsesOnlyRelevantBurstsEvenIfOlderSamplesArriveLast() {
         val end = 7_200_000L
         val samples = listOf(

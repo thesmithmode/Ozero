@@ -73,6 +73,8 @@ internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
             userPreferences = userPreferences.copy(autoConnect = initial)
             preferencesStore.save(userPreferences)
         }) { state ->
+            runOnIdle { state.settingsScrollState.requestScrollToItem(6) }
+            settle()
             val toggle = onNode(autoStart)
             val previous = registry.commands.toMap()
             blockWrites(DesktopPaths.current.preferences()) {
@@ -102,6 +104,8 @@ internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
             warpRuntimeSupport = warpRuntimeSupport.copy(state = DesktopWarpRuntimeState.CHECKING)
         }) { state ->
             assertFalse(state.autoConnectStartupHandled)
+            runOnIdle { state.settingsScrollState.requestScrollToItem(6) }
+            settle()
             val toggle = onNode(autoStart)
             click(toggle)
             toggle.assertIsOff()
@@ -128,6 +132,8 @@ internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
             userPreferences = userPreferences.copy(autoConnect = true)
             preferencesStore.save(userPreferences)
         }) { state ->
+            runOnIdle { state.settingsScrollState.requestScrollToItem(6) }
+            settle()
             val toggle = onNode(autoStart)
             val previous = state.preferencesStore.snapshot()
             toggle.assertIsOn()
@@ -156,6 +162,8 @@ internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
         val original = "managed-launcher --existing-option"
         registry.commands[DesktopAutoStartManager.APP_VALUE_NAME] = original
         content(configure = { settingsWithRegistry(registry) }) { state ->
+            runOnIdle { state.settingsScrollState.requestScrollToItem(6) }
+            settle()
             val toggle = onNode(autoStart)
             assertFalse(state.userPreferences.autoConnect)
             blockWrites(DesktopPaths.current.preferences()) {
@@ -176,6 +184,8 @@ internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
     fun `an unlabelled launcher failure leaves preferences intact and a retry installs the command`() {
         val registry = Registry().apply { unavailable = true }
         content(configure = { settingsWithRegistry(registry) }) { state ->
+            runOnIdle { state.settingsScrollState.requestScrollToItem(6) }
+            settle()
             val toggle = onNode(autoStart)
             val before = state.preferencesStore.snapshot()
             click(toggle)

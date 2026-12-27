@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -87,7 +88,7 @@ class MainScreenStateFlowMatrixTest {
         }
 
         composeRule.onNodeWithText(context.getString(R.string.main_status_disconnected)).assertIsDisplayed()
-        composeRule.onNodeWithTag("power_disc").performClick()
+        composeRule.onNodeWithTag("power_disc").assertHasClickAction().performClick()
         composeRule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "split_tunnel").performClick()
         composeRule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "settings").performClick()
         assertEquals(1, connectClicks)

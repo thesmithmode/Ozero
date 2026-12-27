@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
@@ -75,11 +76,11 @@ class DesktopAppAutoModePriorityTest {
 
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
-                val scrollState = ScrollState(0)
+                val scrollState = LazyListState()
                 mainClock.autoAdvance = false
                 setContent { fixture.Content(settingsScrollState = scrollState) }
                 settle()
-                openAutoMode()
+                openAutoMode(scrollState)
 
                 onAllNodesWithContentDescription("Ниже")[0].assertIsEnabled().performClick()
                 settle()
@@ -92,11 +93,11 @@ class DesktopAppAutoModePriorityTest {
 
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
-                val scrollState = ScrollState(0)
+                val scrollState = LazyListState()
                 mainClock.autoAdvance = false
                 setContent { fixture.Content(settingsScrollState = scrollState) }
                 settle()
-                openAutoMode()
+                openAutoMode(scrollState)
 
                 assertEquals(expectedOrder, preferencesStore.load().engineAutoPriority)
                 onNodeWithText("1. ByeDPI").assertExists()
@@ -129,11 +130,11 @@ class DesktopAppAutoModePriorityTest {
 
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
-                val scrollState = ScrollState(0)
+                val scrollState = LazyListState()
                 mainClock.autoAdvance = false
                 setContent { fixture.Content(settingsScrollState = scrollState) }
                 settle()
-                openAutoMode()
+                openAutoMode(scrollState)
 
                 Files.move(settingsDirectory, displacedDirectory)
                 try {
@@ -152,7 +153,7 @@ class DesktopAppAutoModePriorityTest {
                     onNodeWithContentDescription("Назад").performClick()
                     settle()
                     val error = onNodeWithText("Не удалось сохранить порядок Auto-режима.")
-                    runOnIdle { scrollState.dispatchRawDelta(-scrollState.value.toFloat()) }
+                    runOnIdle { scrollState.requestScrollToItem(0) }
                     mainClock.advanceTimeBy(16)
                     error.assertIsDisplayed()
                 } finally {
@@ -166,12 +167,13 @@ class DesktopAppAutoModePriorityTest {
         assertEquals(originalOrder, preferencesStore.load().engineAutoPriority)
     }
 
-    private fun ComposeUiTest.openAutoMode() {
+    private fun ComposeUiTest.openAutoMode(scrollState: LazyListState) {
         onAllNodesWithText("Настройки").filterToOne(hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
-        onAllNodesWithText("Auto-режим").filterToOne(hasClickAction() and !isSelectable())
-            .performSemanticsAction(SemanticsActions.OnClick)
+        val autoMode = onAllNodesWithText("Auto-режим").filterToOne(hasClickAction() and !isSelectable())
+        scrollToTarget(scrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, autoMode)
+        autoMode.performSemanticsAction(SemanticsActions.OnClick)
         settle()
     }
 

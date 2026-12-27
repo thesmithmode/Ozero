@@ -59,28 +59,26 @@ internal class MainEngineConfigurationRecoveryTest : MainOrchestrationFixture() 
     }
 
     @Test
-    fun `ByeDPI filter validation and storage failures preserve the draft until a valid save`() {
+    fun `ByeDPI save failure preserves the draft and existing hosts`() {
         val store = DesktopByeDpiSettingsStore()
-        store.save(DesktopByeDpiSettings())
+        val original = DesktopByeDpiSettings(
+            hostsMode = DesktopByeDpiHostsMode.BLACKLIST,
+            hosts = listOf("first.example", "second.example"),
+        )
+        store.save(original)
         app(SettingsDestination.ByeDpi) {
-            click("Только указанные домены")
-            click("Сохранить параметры")
-            onNodeWithText("Для списка разрешённых доменов укажите хотя бы один host.").assertExists()
-            val hosts = onNode(hasSetTextAction() and hasText("Домены, по одному на строку"))
-            hosts.performTextReplacement("first.example\nsecond.example\nfirst.example")
+            onNode(hasSetTextAction() and hasText("ByeDPI args")).performTextReplacement("-Kt,h -o2")
             settle()
             blockWrites(DesktopPaths.current.byeDpi()) {
-                click("Сохранить параметры")
+                click("Сохранить")
                 onNodeWithText("ByeDPI settings path is not a regular file").assertExists()
             }
-            assertEquals(DesktopByeDpiSettings(), store.load())
-            click("Сохранить параметры")
+            assertEquals(original, store.load())
+            click("Сохранить")
             onNodeWithText("ByeDPI settings path is not a regular file").assertDoesNotExist()
-            assertEquals(DesktopByeDpiHostsMode.WHITELIST, store.load().hostsMode)
-            assertEquals(listOf("first.example", "second.example"), store.load().hosts)
-            click("Исключить указанные домены")
-            click("Сохранить параметры")
-            assertEquals(DesktopByeDpiHostsMode.BLACKLIST, store.load().hostsMode)
+            assertEquals("-Kt,h -o2", store.load().args)
+            assertEquals(original.hostsMode, store.load().hostsMode)
+            assertEquals(original.hosts, store.load().hosts)
         }
     }
 

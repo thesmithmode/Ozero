@@ -19,6 +19,18 @@ class SharedUiContractTest {
     }
 
     @Test
+    fun compactHomeStatusChanges() = runComposeUiTest {
+        SharedHomeControlsChecks(this) { setContent(it) }
+            .homeStatusChanges(true) { action -> runOnIdle { action() } }
+    }
+
+    @Test
+    fun regularHomeStatusChanges() = runComposeUiTest {
+        SharedHomeControlsChecks(this) { setContent(it) }
+            .homeStatusChanges(false) { action -> runOnIdle { action() } }
+    }
+
+    @Test
     fun settingsChoices() = runComposeUiTest {
         SharedSettingsChoicesChecks(this) { setContent(it) }
             .choices { action -> runOnIdle { action() } }

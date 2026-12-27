@@ -3,15 +3,20 @@ package ru.ozero.app.ui
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import ru.ozero.app.R
 import ru.ozero.app.ui.components.BOTTOM_DOCK_TEST_TAG
 import ru.ozero.app.ui.components.BOTTOM_DOCK_TAB_TEST_TAG_PREFIX
 import ru.ozero.app.ui.components.POWER_DISC_TEST_TAG
@@ -57,6 +62,9 @@ class MainContentTest {
             ),
         )
 
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        composeRule.onNodeWithText(context.getString(R.string.main_status_connected)).assertIsDisplayed()
+        composeRule.onNodeWithText("URNETWORK").assertIsDisplayed()
         composeRule.onNodeWithTag(POWER_DISC_TEST_TAG).performClick()
         composeRule.onNodeWithTag(MainScreenTestTags.IP_CARD).performClick()
         composeRule.onNodeWithTag(MainScreenTestTags.KILLSWITCH_BADGE).assertIsDisplayed()
@@ -108,6 +116,10 @@ class MainContentTest {
         composeRule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "split_tunnel").assertIsDisplayed()
         composeRule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "settings").assertIsDisplayed()
         composeRule.onNodeWithTag(MainScreenTestTags.ENGINE_CHIPS_ROW).assertIsDisplayed()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        composeRule.onNodeWithTag(MainScreenTestTags.TRAFFIC_STATS).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(context.getString(R.string.chart_tf_5min)).performScrollTo().performClick()
+            .assertIsSelected()
     }
 
     private fun renderExpert(

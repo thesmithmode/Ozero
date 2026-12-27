@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
@@ -73,7 +74,7 @@ class DesktopAppWarpProfileLifecycleTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                val settingsScroll = ScrollState(0)
+                val settingsScroll = LazyListState()
                 val warpScroll = ScrollState(0)
                 setContent {
                     fixture.Content(
@@ -126,7 +127,7 @@ class DesktopAppWarpProfileLifecycleTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                val settingsScroll = ScrollState(0)
+                val settingsScroll = LazyListState()
                 val warpScroll = ScrollState(0)
                 setContent {
                     fixture.Content(
@@ -171,7 +172,7 @@ class DesktopAppWarpProfileLifecycleTest {
         deleteButtons[deleteButtons.fetchSemanticsNodes().size - 1].assertIsDisplayed().performClick()
     }
 
-    private fun ComposeUiTest.openWarpSettings(settingsScroll: ScrollState) {
+    private fun ComposeUiTest.openWarpSettings(settingsScroll: LazyListState) {
         onAllNodesWithText("Настройки").filterToOne(hasClickAction() and isSelectable())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
@@ -196,22 +197,7 @@ class DesktopAppWarpProfileLifecycleTest {
     private fun profileSlot(name: String, endpoint: String): DesktopWarpProfileSlot {
         val profile = when (
             val parsed = DesktopWarpProfile.parse(
-                """
-                [Interface]
-                PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
-                Address = 10.64.0.2/32
-                DNS = 1.1.1.1
-                MTU = 1280
-                Jc = 5
-                Jmin = 100
-                Jmax = 200
-
-                [Peer]
-                PublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
-                AllowedIPs = 0.0.0.0/0
-                Endpoint = $endpoint
-                PersistentKeepalive = 25
-                """.trimIndent(),
+                warpTestProfileConfig(endpoint),
             )
         ) {
             is DesktopWarpProfileResult.Parsed -> parsed.profile

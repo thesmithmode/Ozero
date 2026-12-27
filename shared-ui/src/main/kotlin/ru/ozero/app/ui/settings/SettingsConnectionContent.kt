@@ -32,7 +32,10 @@ internal data class SettingsConnectionContentModel(
 internal fun SettingsConnectionContent(model: SettingsConnectionContentModel) {
     SectionHeader(model.heading, model.headingTag)
     model.error?.let { error ->
-        Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        Text(
+            error, color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
     }
     SubsectionLabel(model.trafficTitle)
     ConnectionSummary(model.trafficSummary)
@@ -47,7 +50,10 @@ internal fun SettingsConnectionContent(model: SettingsConnectionContentModel) {
 
 @Composable
 private fun ConnectionSummary(summary: String) {
-    Text(summary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
+    Text(
+        summary, style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+    )
 }
 
 @Composable

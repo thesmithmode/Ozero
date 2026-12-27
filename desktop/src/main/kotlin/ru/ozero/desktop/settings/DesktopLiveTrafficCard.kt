@@ -1,19 +1,46 @@
 package ru.ozero.desktop.settings
 
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
-import ru.ozero.app.ui.components.TrafficCard
-import ru.ozero.app.ui.components.rememberHomeTrafficState
-import ru.ozero.app.ui.components.TrafficPeriods
+import ru.ozero.app.ui.components.HomeTrafficCard
+import ru.ozero.app.ui.components.HomeTrafficModel
+import ru.ozero.app.ui.components.HomeTrafficSample
 import ru.ozero.app.ui.components.TrafficTimeframe
 
 internal const val DESKTOP_TRAFFIC_CARD_TAG = "desktop_traffic_stats"
 
-/** Desktop counterpart of the Android home TrafficStatsCard: speed, uptime, live chart, timeframes, totals. */
+@Composable
+internal fun desktopHomeTrafficModel(
+    traffic: DesktopLiveTraffic,
+    showIdleChart: Boolean = false,
+): HomeTrafficModel {
+    val measured = if (traffic.hasTrafficSample) traffic else DesktopLiveTraffic.EMPTY
+    val available = traffic.hasTrafficSample || showIdleChart
+    val speedAvailable = (traffic.hasTrafficSample && traffic.hasSpeedSample) ||
+        (!traffic.hasTrafficSample && showIdleChart)
+    val uptimeTemplate = desktopString("stats_uptime", "{duration}")
+    return HomeTrafficModel(
+        samples = measured.samples.map { HomeTrafficSample(it.tsMs, it.rxBps, it.txBps) },
+        sessionStartMs = measured.sessionStartMs,
+        rxBps = measured.rxBps, txBps = measured.txBps,
+        rxBytes = measured.rxBytes, txBytes = measured.txBytes,
+        totalsAvailable = available, speedAvailable = speedAvailable,
+        labels = mapOf(
+            TrafficTimeframe.M1 to desktopString(TrafficTimeframe.M1.labelKey),
+            TrafficTimeframe.M5 to desktopString(TrafficTimeframe.M5.labelKey),
+            TrafficTimeframe.M30 to desktopString(TrafficTimeframe.M30.labelKey),
+            TrafficTimeframe.H1 to desktopString(TrafficTimeframe.H1.labelKey),
+        ),
+        formatSpeed = ::formatTrafficSpeed,
+        formatTotal = ::formatTrafficTotal,
+        formatUptime = { uptimeTemplate.replace("{duration}", formatSessionDuration(it)) },
+        cardTag = DESKTOP_TRAFFIC_CARD_TAG,
+        chartTag = "desktop_traffic_chart",
+        periodsTag = "desktop_traffic_periods",
+        wheelScroll = true,
+    )
+}
+
 @Composable
 internal fun DesktopLiveTrafficCard(
     traffic: DesktopLiveTraffic,
@@ -21,38 +48,5 @@ internal fun DesktopLiveTrafficCard(
     compact: Boolean = false,
     showIdleChart: Boolean = false,
 ) {
-    val measured = if (traffic.hasTrafficSample) traffic else DesktopLiveTraffic.EMPTY
-    val available = traffic.hasTrafficSample || showIdleChart
-    val speedAvailable = (traffic.hasTrafficSample && traffic.hasSpeedSample) ||
-        (!traffic.hasTrafficSample && showIdleChart)
-    val trafficState = rememberHomeTrafficState(measured.sessionStartMs)
-    val sessionMs = trafficState.sessionDurationMs(measured.sessionStartMs)
-    val selectedTf = trafficState.timeframe
-    val history = remember(measured.samples, selectedTf) {
-        bucketizeTimeAligned(measured.samples, selectedTf.seconds * 1_000L, selectedTf.buckets)
-    }
-    val card = modifier.fillMaxWidth().testTag(DESKTOP_TRAFFIC_CARD_TAG)
-    TrafficCard(
-        rxSpeed = if (speedAvailable) formatTrafficSpeed(measured.rxBps) else "—",
-        txSpeed = if (speedAvailable) formatTrafficSpeed(measured.txBps) else "—",
-        uptime = if (available) desktopString("stats_uptime", formatSessionDuration(sessionMs)) else "—",
-        rxTotal = if (available) formatTrafficTotal(measured.rxBytes) else "—",
-        txTotal = if (available) formatTrafficTotal(measured.txBytes) else "—",
-        history = history,
-        seconds = selectedTf.seconds,
-        formatSpeed = ::formatTrafficSpeed,
-        compact = compact,
-        modifier = card,
-        chartTag = "desktop_traffic_chart",
-        chartDataAvailable = speedAvailable,
-    ) { row ->
-        TrafficPeriods(
-            options = TrafficTimeframe.entries,
-            selected = selectedTf,
-            label = { desktopString(it.labelKey) },
-            onSelect = { trafficState.timeframe = it },
-            modifier = row.testTag("desktop_traffic_periods"),
-            scroll = { it.horizontalChipScroll(rememberScrollState()) },
-        )
-    }
+    HomeTrafficCard(desktopHomeTrafficModel(traffic, showIdleChart), compact, modifier)
 }

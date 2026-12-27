@@ -72,16 +72,26 @@ internal fun WarpProfileScreen(
                     hasProfiles = profiles.isNotEmpty(),
                     modifier = Modifier.fillMaxSize(),
                     empty = {
-                        Column(scrollModifier.verticalScroll(emptyScrollState).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(
+                            scrollModifier.verticalScroll(emptyScrollState).padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             WarpEmptyCard(labels.empty, error) {
                                 actionNotice()
                                 labels.cooldown?.let {
-                                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        it, style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                                 if (registering) {
-                                    WarpScreenProgress(labels, progressText, progressCurrent, progressTotal, onCancelGenerate)
+                                    WarpScreenProgress(
+                                        labels, progressText, progressCurrent, progressTotal, onCancelGenerate,
+                                    )
                                 } else {
-                                    WarpEmptyActions(labels.generate, labels.importFile, onGenerate, onImport, canGenerate, canManage)
+                                    WarpEmptyActions(
+                                        labels.generate, labels.importFile, onGenerate, onImport, canGenerate, canManage,
+                                    )
                                 }
                             }
                             extraContent?.invoke()

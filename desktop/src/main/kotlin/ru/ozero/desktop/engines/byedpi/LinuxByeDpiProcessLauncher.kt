@@ -13,6 +13,7 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
 import ru.ozero.desktop.vpn.linux.observeLinuxHelperExit
+import ru.ozero.desktop.vpn.linux.requireTrustedExecutable
 
 /** Launches the root-owned marked CIADPI build through the lease-based Linux helper. */
 internal class LinuxByeDpiProcessLauncher(
@@ -115,7 +116,7 @@ internal class LinuxByeDpiProcessLauncher(
 
         private fun isTrustedExecutable(path: Path): Boolean {
             return try {
-                LinuxHelperSessionBroker.requireTrustedExecutable(path)
+                requireTrustedExecutable(path)
                 true
             } catch (_: IllegalArgumentException) {
                 false

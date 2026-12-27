@@ -17,7 +17,6 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -144,15 +143,15 @@ class DesktopTrafficStatsScreenTest {
         onNodeWithText("4 сессий").assertExists()
 
         scrollToEnd(listState)
-        onNodeWithText("История сессий", substring = true).performClick()
-        onNodeWithText("⌃ История сессий", substring = true).assertExists()
+        onNodeWithTag("sessions_toggle").performClick()
+        onNodeWithTag("sessions_toggle").assertExists()
         scrollToEnd(listState)
         onNodeWithText("Сеанс завершился с ошибкой или приложение было закрыто.").assertExists()
         onNodeWithText("Счётчики трафика для этой сессии недоступны").assertExists()
         scrollToStart(listState)
 
         for (label in listOf("Сначала старые", "По объёму трафика", "По длительности", "Сначала новые")) {
-            onNodeWithText("↕ Сортировка").performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithTag("sort_menu").performSemanticsAction(SemanticsActions.OnClick)
             onNodeWithText(label, substring = true).performSemanticsAction(SemanticsActions.OnClick)
             waitForIdle()
         }
@@ -164,16 +163,16 @@ class DesktopTrafficStatsScreenTest {
         assertEquals(1, deleted.size)
         assertTrue(deleted.single() in sessions.map { it.id })
 
-        onNodeWithText("Очистить").performClick()
+        onNodeWithTag("clear_sessions").performClick()
         onNodeWithText("Очистить историю сессий?").assertExists()
         onNodeWithText("Отмена").performClick()
         assertEquals(0, cleared)
+        onNodeWithTag("clear_sessions").performClick()
         onNodeWithText("Очистить").performClick()
-        onAllNodesWithText("Очистить")[1].performClick()
         assertEquals(1, cleared)
 
         scrollToStart(listState)
-        onNodeWithText("История сессий", substring = true).performClick()
+        onNodeWithTag("sessions_toggle").performClick()
         scrollToStart(listState)
         for (label in listOf("1д", "30д", "1г", "Всё", "7д")) {
             onNodeWithText(label).performClick()
@@ -202,7 +201,7 @@ class DesktopTrafficStatsScreenTest {
 
         onNodeWithText("Нет сохранённых завершённых сессий", substring = true).assertExists()
         scrollToEnd(listState)
-        onNodeWithText("История сессий", substring = true).performClick()
+        onNodeWithTag("sessions_toggle").performClick()
         scrollToEnd(listState)
         onNodeWithText("Нет сохранённых сессий за выбранный период.").assertExists()
 
@@ -289,7 +288,7 @@ class DesktopTrafficStatsScreenTest {
         }
         onNode(hasText("BYEDPI") and hasClickAction()).performClick()
         scrollToEnd(listState)
-        onNodeWithText("История сессий", substring = true).performClick()
+        onNodeWithTag("sessions_toggle").performClick()
         onNodeWithTag(DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG)
             .performScrollToNode(hasTestTag("desktop-traffic-session-delete-b1"))
         onNodeWithTag("desktop-traffic-session-delete-b1").performSemanticsAction(SemanticsActions.OnClick)
@@ -429,7 +428,7 @@ class DesktopTrafficStatsScreenTest {
         onNodeWithText("3 сессий").assertExists()
 
         scrollToEnd(listState)
-        onNodeWithText("История сессий", substring = true).performClick()
+        onNodeWithTag("sessions_toggle").performClick()
         waitForIdle()
 
         fun assertOrder(first: String, second: String, third: String) {
@@ -443,7 +442,7 @@ class DesktopTrafficStatsScreenTest {
 
         fun sortBy(label: String) {
             scrollToStart(listState)
-            onNodeWithText("↕ Сортировка").performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithTag("sort_menu").performSemanticsAction(SemanticsActions.OnClick)
             onNodeWithText(label, substring = true).performSemanticsAction(SemanticsActions.OnClick)
             waitForIdle()
         }

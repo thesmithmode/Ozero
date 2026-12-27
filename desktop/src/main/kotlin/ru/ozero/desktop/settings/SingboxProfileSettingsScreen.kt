@@ -33,7 +33,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,18 +49,14 @@ import java.time.Instant
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import ru.ozero.app.ui.settings.engines.SingboxAdvancedActionLabels
-import ru.ozero.app.ui.settings.engines.SingboxAdvancedActionState
-import ru.ozero.app.ui.settings.engines.SingboxAdvancedActions
-import ru.ozero.app.ui.settings.engines.SingboxAdvancedContent
-import ru.ozero.app.ui.settings.engines.SingboxAdvancedDnsSection
-import ru.ozero.app.ui.settings.engines.SingboxAdvancedSortSection
+import ru.ozero.app.ui.settings.engines.SingboxAdvancedLabels
+import ru.ozero.app.ui.settings.engines.SingboxAdvancedScreen
+import ru.ozero.app.ui.settings.engines.SingboxAdvancedState
 import ru.ozero.app.ui.settings.engines.SingboxAutoSelectionRow
 import ru.ozero.app.ui.settings.engines.SingboxChainHeading
 import ru.ozero.app.ui.settings.engines.SingboxChainStepPresentation
 import ru.ozero.app.ui.settings.engines.SingboxChainStepRow
 import ru.ozero.app.ui.settings.engines.SingboxConfirmDialog
-import ru.ozero.app.ui.settings.engines.SingboxProbeTimeoutSection
 import ru.ozero.app.ui.settings.engines.SingboxProfileSelectionRow
 import ru.ozero.app.ui.settings.engines.SingboxSubscriptionEditorDialog
 import ru.ozero.app.ui.settings.engines.SingboxSubscriptionFieldLabels
@@ -162,6 +157,7 @@ internal fun SingboxProfileSettingsScreen(
     modifier: Modifier = Modifier,
     scrollState: LazyListState = rememberLazyListState(),
     advanced: Boolean = false,
+    onAdvancedBack: () -> Unit = {},
     dnsPresetId: String = "cf",
     onDnsPresetSelected: (String) -> Unit = {},
     importInputs: SingboxImportInputs,
@@ -175,42 +171,58 @@ internal fun SingboxProfileSettingsScreen(
 ) {
     val access = SingboxSettingsAccess.from(connectionSnapshot, subscriptionState)
     if (advanced) {
-        SingboxAdvancedContent(
+        SingboxAdvancedScreen(
             modifier = modifier,
-            sort = {
-                SingboxAdvancedSortSection(
-                    title = desktopString("singbox_sort_section"),
-                    options = listOf(
-                        false to desktopString("singbox_sort_by_latency"),
-                        true to desktopString("singbox_sort_by_name"),
-                    ),
-                    sortByName = selection.sortSubscriptionProfilesByName,
-                    enabled = access.canEditSubscriptions,
-                    onSelect = selection.onSubscriptionProfileSortChanged,
-                )
-            },
-            dns = {
-                SingboxAdvancedDnsSection(
-                    title = desktopString("singbox_dns_section"),
-                    summary = desktopString("singbox_dns_summary"),
-                    options = DnsPresets.ALL.map { it.id to it.name },
-                    selectedId = dnsPresetId,
-                    enabled = access.canEditSubscriptions,
-                    onSelect = onDnsPresetSelected,
-                )
-            },
-            probeTimeout = {
-                SingboxProbeSettings(subscriptionState, subscriptionActions, access.canEditSubscriptions)
-            },
-            actions = { SingboxAdvancedActionSection(subscriptionState, subscriptionActions, access) },
-            subscriptions = {
-                Text(desktopString("singbox_subscriptions_section"), style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.height(4.dp))
-                SingboxRestoreDefaults(
-                    subscriptions = subscriptionState.subscriptions,
-                    enabled = access.canEditSubscriptions,
-                    onAddSubscription = { name, url -> subscriptionActions.onAddSubscription(name, url) },
-                )
+            state = SingboxAdvancedState(
+                sortByName = selection.sortSubscriptionProfilesByName,
+                dnsPresetId = dnsPresetId,
+                dnsOptions = DnsPresets.ALL.map { it.id to it.name },
+                timeoutSeconds = subscriptionState.probe.timeoutSeconds,
+                canEdit = access.canEditSubscriptions,
+                canPing = access.canEditSubscriptions && subscriptionState.subscriptions.isNotEmpty(),
+                canRefresh = access.canEditSubscriptions && subscriptionState.subscriptions.any { !it.local },
+                probeRunning = subscriptionState.probe.running,
+                probeCleanupPending = subscriptionState.probe.cleanupPending,
+                probeTotal = subscriptionState.probe.total,
+                probePending = subscriptionState.probe.pending.size,
+                probeError = subscriptionState.probe.error,
+                canStopProbe = true,
+                commitTimeoutOnRelease = true,
+            ),
+            labels = SingboxAdvancedLabels(
+                title = desktopString("singbox_advanced_title"),
+                sort = desktopString("singbox_sort_section"),
+                latency = desktopString("singbox_sort_by_latency"),
+                name = desktopString("singbox_sort_by_name"),
+                dns = desktopString("singbox_dns_section"),
+                dnsSummary = desktopString("singbox_dns_summary"),
+                timeout = desktopString("singbox_probe_timeout_label"),
+                timeoutValue = { desktopString("singbox_probe_timeout_value", it) },
+                timeoutHint = desktopString("singbox_probe_timeout_hint"),
+                actions = desktopString("singbox_actions_section"),
+                ping = desktopString("singbox_ping_all_button"),
+                refresh = desktopString("singbox_refresh_all_button"),
+                subscriptions = desktopString("singbox_subscriptions_section"),
+                restoreHint = desktopString("singbox_restore_defaults_hint"),
+                restore = desktopString("singbox_restore_defaults_button"),
+                restoreTitle = desktopString("singbox_restore_defaults_title"),
+                restoreConfirm = desktopString("singbox_restore_defaults_confirm"),
+                cancel = desktopString("singbox_cancel"),
+                stop = desktopSingboxText("Отменить тест", "Cancel test"),
+                retryStop = desktopSingboxText("Повторить остановку", "Retry stopping"),
+            ),
+            onBack = onAdvancedBack,
+            onSort = selection.onSubscriptionProfileSortChanged,
+            onDns = onDnsPresetSelected,
+            onTimeout = subscriptionActions.onProbeTimeout,
+            onPing = { subscriptionActions.onProbe(null) },
+            onStopProbe = subscriptionActions.onStopProbe,
+            onRefresh = subscriptionActions.onRefreshAllSubscriptions,
+            onRestore = {
+                if (access.canEditSubscriptions) {
+                    DesktopSingboxPresets.missing(subscriptionState.subscriptions, DesktopSingboxPresets.groups)
+                        .forEach { subscriptionActions.onAddSubscription(it.name, it.url) }
+                }
             },
         )
         return
@@ -289,37 +301,6 @@ internal fun SingboxProfileSettingsScreen(
 }
 
 @Composable
-private fun SingboxAdvancedActionSection(
-    subscriptionState: SingboxSubscriptionState,
-    subscriptionActions: SingboxSubscriptionActions,
-    access: SingboxSettingsAccess,
-) {
-    SingboxAdvancedActions(
-        state = SingboxAdvancedActionState(
-            showProbe = subscriptionState.subscriptions.isNotEmpty(),
-            canEdit = access.canEditSubscriptions,
-            running = subscriptionState.probe.running,
-            cleanupPending = subscriptionState.probe.cleanupPending,
-            total = subscriptionState.probe.total,
-            pending = subscriptionState.probe.pending.size,
-            error = subscriptionState.probe.error,
-            canRefresh = subscriptionState.subscriptions.any { !it.local },
-        ),
-        labels = SingboxAdvancedActionLabels(
-            title = desktopString("singbox_actions_section"),
-            probe = desktopString("singbox_ping_all_button"),
-            stop = desktopSingboxText("Отменить тест", "Cancel test"),
-            retryStop = desktopSingboxText("Повторить остановку", "Retry stopping"),
-            refresh = desktopString("singbox_refresh_all_button"),
-        ),
-        colors = desktopSurfaceOutlinedButtonColors(),
-        onProbe = { subscriptionActions.onProbe(null) },
-        onStop = subscriptionActions.onStopProbe,
-        onRefresh = subscriptionActions.onRefreshAllSubscriptions,
-    )
-}
-
-@Composable
 private fun SingboxEditorDialog(
     editor: SubscriptionEditor,
     subscriptionState: SingboxSubscriptionState,
@@ -377,26 +358,6 @@ private fun SingboxEditorDialog(
             urlEnabled = access.canEditSubscriptions && source?.local != true,
         )
     }
-}
-
-@Composable
-private fun SingboxProbeSettings(
-    subscriptionState: SingboxSubscriptionState,
-    subscriptionActions: SingboxSubscriptionActions,
-    enabled: Boolean,
-) {
-    var timeout by remember(subscriptionState.probe.timeoutSeconds) {
-        mutableIntStateOf(subscriptionState.probe.timeoutSeconds)
-    }
-    SingboxProbeTimeoutSection(
-        seconds = timeout,
-        label = desktopString("singbox_probe_timeout_label"),
-        valueLabel = desktopString("singbox_probe_timeout_value", timeout),
-        hint = desktopString("singbox_probe_timeout_hint"),
-        enabled = enabled,
-        onChange = { timeout = it },
-        onChangeFinished = { subscriptionActions.onProbeTimeout(timeout) },
-    )
 }
 
 internal data class SingboxImportInputs(
@@ -741,45 +702,6 @@ private fun LazyListScope.subscriptionEditorItem(
         ) {
             SubscriptionEditorFields(editor, enabled, state, actions)
         }
-    }
-}
-
-@Composable
-internal fun SingboxRestoreDefaults(
-    subscriptions: List<DesktopSubscriptionGroup>,
-    enabled: Boolean,
-    onAddSubscription: (String, String) -> Unit,
-    presets: List<DesktopSingboxPresetGroup> = DesktopSingboxPresets.groups,
-) {
-    var confirm by remember { mutableStateOf(false) }
-    Text(
-        desktopString("singbox_restore_defaults_hint"),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    OutlinedButton(
-        onClick = { confirm = true },
-        enabled = enabled,
-        modifier = Modifier.fillMaxWidth().testTag("singbox_restore_defaults_button"),
-        shape = RoundedCornerShape(16.dp),
-        colors = desktopSurfaceOutlinedButtonColors(),
-    ) { Text(desktopString("singbox_restore_defaults_button")) }
-    if (confirm) {
-        AlertDialog(
-            onDismissRequest = { confirm = false },
-            title = { Text(desktopString("singbox_restore_defaults_title")) },
-            text = { Text(desktopString("singbox_restore_defaults_confirm")) },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (!enabled) return@TextButton
-                    confirm = false
-                    DesktopSingboxPresets.missing(subscriptions, presets).forEach { onAddSubscription(it.name, it.url) }
-                }, enabled = enabled) { Text(desktopString("singbox_restore_defaults_button")) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirm = false }) { Text(desktopString("singbox_cancel")) }
-            },
-        )
     }
 }
 

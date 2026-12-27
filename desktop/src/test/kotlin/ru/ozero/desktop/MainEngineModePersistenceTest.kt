@@ -11,6 +11,7 @@ import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToIndex
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -108,6 +109,7 @@ internal class MainEngineModePersistenceTest : MainOrchestrationFixture() {
         store.save(initial)
         app {
             click(onNode(hasText("Настройки") and isSelectable()))
+            onNodeWithTag(DesktopSettingsNavTestTags.SCROLL_CONTAINER).performScrollToIndex(2)
             val warp = onNodeWithTag("desktop-settings-engine-warp")
             blockWrites(DesktopPaths.current.preferences()) {
                 click(warp)

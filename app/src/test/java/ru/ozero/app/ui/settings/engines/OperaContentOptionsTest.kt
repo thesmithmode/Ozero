@@ -87,4 +87,59 @@ class OperaContentOptionsTest {
         rule.onNodeWithText("First").assertDoesNotExist()
         assertEquals(1, retries)
     }
+
+    @Test
+    fun manualServerSelectionCanReturnToAutomaticAndChooseAStrategy() {
+        val selected = androidx.compose.runtime.mutableStateOf<String?>(null)
+        val events = mutableListOf<String>()
+        val labels = OperaLabels(
+            summary = "Summary",
+            auto = "Auto mode",
+            region = "Region",
+            selection = "Selection",
+            automatic = "Automatic",
+            servers = "Servers",
+            checking = "Loading",
+            failed = "Failure",
+            retry = "Retry",
+            empty = "Empty",
+            regions = listOf("EU" to "Europe", "US" to "America"),
+            strategies = listOf("FIRST" to "First", "FAST" to "Fast"),
+            selectedServer = "Selected server",
+        )
+        rule.setContent {
+            OzeroTheme {
+                OperaSettingsContent(
+                    labels = labels,
+                    autoEnabled = false,
+                    region = "EU",
+                    selection = "FIRST",
+                    serverAddress = selected.value,
+                    loading = false,
+                    failed = false,
+                    servers = listOf(
+                        OperaServerItem("US", "", "192.0.2.1", "server", "42 ms"),
+                    ),
+                    onAuto = {},
+                    onRegion = { events += "region:$it" },
+                    onSelection = { events += "strategy:$it" },
+                    onAddress = {
+                        selected.value = it
+                        events += "server:$it"
+                    },
+                    onRetry = {},
+                )
+            }
+        }
+        rule.onNodeWithText("America").performClick()
+        rule.onNodeWithText("Fast").performClick()
+        rule.onNodeWithText("42 ms").performScrollTo().assertIsDisplayed().performClick()
+        rule.onNodeWithText("US (1)").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Selected server").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Fast").assertDoesNotExist()
+        rule.onNodeWithText("Automatic").performScrollTo().performClick()
+        rule.onNodeWithText("Fast").performScrollTo().assertIsDisplayed()
+        assertEquals(listOf("region:US", "strategy:FAST", "server:server", "server:null"), events)
+    }
+
 }

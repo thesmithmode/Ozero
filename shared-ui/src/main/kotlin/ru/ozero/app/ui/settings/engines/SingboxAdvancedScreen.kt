@@ -1,0 +1,130 @@
+package ru.ozero.app.ui.settings.engines
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+
+internal data class SingboxAdvancedLabels(
+    val title: String, val sort: String, val latency: String, val name: String,
+    val dns: String, val dnsSummary: String, val timeout: String,
+    val timeoutValue: @Composable (Int) -> String, val timeoutHint: String,
+    val actions: String, val ping: String, val refresh: String,
+    val subscriptions: String, val restoreHint: String, val restore: String,
+    val restoreTitle: String, val restoreConfirm: String, val cancel: String,
+    val stop: String, val retryStop: String,
+)
+
+internal data class SingboxAdvancedState(
+    val sortByName: Boolean, val dnsPresetId: String, val dnsOptions: List<Pair<String, String>>,
+    val timeoutSeconds: Int, val canEdit: Boolean, val canPing: Boolean, val canRefresh: Boolean,
+    val restoring: Boolean = false, val probeRunning: Boolean = false,
+    val probeCleanupPending: Boolean = false, val probeTotal: Int = 0,
+    val probePending: Int = 0, val probeError: String? = null,
+    val canStopProbe: Boolean = false, val commitTimeoutOnRelease: Boolean = false,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SingboxAdvancedScreen(
+    state: SingboxAdvancedState,
+    labels: SingboxAdvancedLabels,
+    onBack: () -> Unit,
+    onSort: (Boolean) -> Unit,
+    onDns: (String) -> Unit,
+    onTimeout: (Int) -> Unit,
+    onPing: () -> Unit,
+    onStopProbe: () -> Unit,
+    onRefresh: () -> Unit,
+    onRestore: () -> Unit,
+    modifier: Modifier = Modifier,
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
+) {
+    var showRestore by remember { mutableStateOf(false) }
+    var timeout by remember(state.timeoutSeconds) { mutableIntStateOf(state.timeoutSeconds) }
+    if (showRestore) {
+        AlertDialog(
+            onDismissRequest = { showRestore = false },
+            title = { Text(labels.restoreTitle) },
+            text = { Text(labels.restoreConfirm) },
+            confirmButton = {
+                TextButton(onClick = { showRestore = false; onRestore() }, enabled = state.canEdit) {
+                    Text(labels.restore)
+                }
+            },
+            dismissButton = { TextButton(onClick = { showRestore = false }) { Text(labels.cancel) } },
+        )
+    }
+    Scaffold(
+        modifier = modifier,
+        topBar = {
+            TopAppBar(
+                title = { Text(labels.title) },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) } },
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+    ) { padding ->
+        SingboxAdvancedContent(
+            modifier = Modifier.padding(padding),
+            sort = {
+                Text(labels.sort, style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.height(4.dp))
+                listOf(false to labels.latency, true to labels.name).forEach { (byName, label) ->
+                    SingboxSortChoice(label, state.sortByName == byName, state.canEdit,
+                        Modifier.testTag("singbox-sort-" + if (byName) "name" else "latency")
+                            .clickable(enabled = state.canEdit) { onSort(byName) })
+                }
+            },
+            dns = {
+                SingboxAdvancedDnsSection(labels.dns, labels.dnsSummary, state.dnsOptions,
+                    state.dnsPresetId, state.canEdit, onDns)
+            },
+            probeTimeout = {
+                SingboxProbeTimeoutSection(timeout, labels.timeout, labels.timeoutValue(timeout), labels.timeoutHint,
+                    state.canEdit, onChange = {
+                        timeout = it
+                        if (!state.commitTimeoutOnRelease) onTimeout(it)
+                    }, onChangeFinished = { if (state.commitTimeoutOnRelease) onTimeout(timeout) })
+            },
+            actions = {
+                Text(labels.actions, style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.height(8.dp))
+                val stopping = state.canStopProbe && (state.probeRunning || state.probeCleanupPending)
+                Button(onClick = { if (stopping) onStopProbe() else onPing() },
+                    enabled = stopping || state.canPing,
+                    modifier = Modifier.fillMaxWidth().testTag("singbox_adv_ping_all")) {
+                    Text(if (state.probeCleanupPending && stopping) labels.retryStop else if (stopping) labels.stop else labels.ping)
+                }
+                if (state.canStopProbe && state.probeRunning && state.probeTotal > 0) {
+                    val completed = (state.probeTotal - state.probePending).coerceIn(0, state.probeTotal)
+                    LinearProgressIndicator(progress = { completed.toFloat() / state.probeTotal }, modifier = Modifier.fillMaxWidth())
+                    Text("$completed / ${state.probeTotal}", style = MaterialTheme.typography.bodySmall)
+                }
+                state.probeError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = onRefresh, enabled = state.canRefresh,
+                    modifier = Modifier.fillMaxWidth().testTag("singbox_adv_refresh_all")) { Text(labels.refresh) }
+            },
+            subscriptions = {
+                Text(labels.subscriptions, style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.height(4.dp))
+                Text(labels.restoreHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = { showRestore = true }, enabled = state.canEdit && !state.restoring,
+                    modifier = Modifier.fillMaxWidth().testTag("singbox_restore_defaults_button")) {
+                    if (state.restoring) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(labels.restore)
+                }
+            },
+        )
+    }
+}

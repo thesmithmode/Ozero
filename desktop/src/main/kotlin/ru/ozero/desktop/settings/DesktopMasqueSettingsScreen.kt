@@ -9,6 +9,11 @@ import ru.ozero.app.ui.settings.engines.MasqueLabels
 import ru.ozero.app.ui.settings.engines.MasqueScreenContent
 import ru.ozero.desktop.engines.masque.MasqueTransport
 
+data class DesktopMasqueHeader(
+    val onBack: () -> Unit = {},
+    val content: @Composable () -> Unit = {},
+)
+
 @Composable
 fun DesktopMasqueSettingsScreen(
     registered: Boolean,
@@ -22,16 +27,15 @@ fun DesktopMasqueSettingsScreen(
     onClear: () -> Unit,
     onTransport: (MasqueTransport) -> Unit,
     onAutoEnabled: (Boolean) -> Unit,
-    onBack: () -> Unit = {},
-    contentHeader: @Composable () -> Unit = {},
+    header: DesktopMasqueHeader = DesktopMasqueHeader(),
     modifier: Modifier = Modifier,
     scrollState: ScrollState = rememberScrollState(),
 ) {
     MasqueScreenContent(
         title = desktopString("warp_settings_title"),
         backLabel = desktopString("settings_back"),
-        onBack = onBack,
-        contentHeader = contentHeader,
+        onBack = header.onBack,
+        contentHeader = header.content,
         registered = registered,
         enabled = !busy && !active,
         busy = busy,

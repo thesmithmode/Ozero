@@ -13,7 +13,6 @@ class MainScreenVisualConnectedSentinelTest {
 
         val layouts = mapOf(
             "ExpertMainContent" to "isConnected",
-            "CompactExpertMainContent" to "state.isConnected",
         )
         layouts.forEach { (layout, connected) ->
             val body = extractFunBody(source, layout).replace(Regex("""\s+"""), " ")
@@ -22,13 +21,14 @@ class MainScreenVisualConnectedSentinelTest {
                     body.contains("switching != null ||"),
                 "$layout должен сохранять контент при переключении",
             )
-            assertTrue(body.contains("ExpertStatusBadges(") && body.contains("visualConnected = visualConnected"))
+            assertTrue(body.contains("expertStatusModel(") && body.contains("visualConnected = visualConnected"))
             assertFalse(Regex("""if\s*\(\s*(?:state\.)?isConnected\s*\)\s*\{""").containsMatchIn(body))
         }
-        val badges = extractFunBody(source, "ExpertStatusBadges")
-        assertTrue(badges.contains("if (visualConnected) {") && badges.contains("IpInfoCard("))
+        val badges = extractFunBody(source, "expertStatusModel")
+        assertTrue(badges.contains("if (visualConnected) {") && badges.contains("ipInfoModel("))
         assertTrue(badges.contains("if (visualConnected && stagnant)"))
         assertTrue(badges.contains("if (visualConnected && healthStatus == HealthMonitor.Status.DEGRADED)"))
+        assertTrue(badges.contains("HomeCardsModel("))
         assertFalse(Regex("""if\s*\(\s*isConnected\s*\)\s*\{""").containsMatchIn(badges))
     }
 

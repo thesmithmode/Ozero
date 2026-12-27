@@ -105,7 +105,11 @@ internal object DesktopBackupArchive {
         val selected = data.selectedData()
         // Each feature declares its minimum compatible format; combined features need the highest one.
         val version = listOfNotNull(
-            if (selected.categories == BackupCategory.standard) LOCAL_PROFILE_VERSION else LOCAL_PROFILE_PARTIAL_VERSION,
+            if (selected.categories == BackupCategory.standard) {
+                LOCAL_PROFILE_VERSION
+            } else {
+                LOCAL_PROFILE_PARTIAL_VERSION
+            },
             STANDALONE_TRANSPORT_VERSION.takeIf {
                 selected.masqueProfileJson == null && selected.masqueTransport != MasqueTransport.AUTO.name
             },
@@ -342,9 +346,12 @@ internal object DesktopBackupArchive {
                     put("masqueTransport", MasqueTransport.valueOf(data.masqueTransport).name)
                 }
             }
-            .put("preferences", encodePreferences(data.preferences).apply {
-                if (version >= WARP_TRANSPORT_CHOICE_VERSION) put("warpTransportId", data.preferences.warpTransportId)
-            })
+            .put(
+                "preferences",
+                encodePreferences(data.preferences).apply {
+                    if (version >= WARP_TRANSPORT_CHOICE_VERSION) put("warpTransportId", data.preferences.warpTransportId)
+                },
+            )
             .put("warpProfiles", profiles)
             .put("singboxProfile", data.singboxProfileJson ?: JSONObject.NULL)
             .put("localSingboxProfile", data.localSingboxProfileJson ?: JSONObject.NULL)

@@ -16,7 +16,7 @@ class ByeDpiSettingsScreenSentinelTest {
             ?: error("ByeDpiEngineSettingsScreen.kt не найден. candidates=$candidates")
         val root = if (moduleRoot.name == "app") moduleRoot.parentFile else moduleRoot
         val selector = File(root, "shared-ui/src/main/kotlin/ru/ozero/app/ui/settings/engines/ByeDpiModeSelector.kt")
-        assertTrue(f.readText().contains("onChange = viewModel::onToggleUiMode"))
+        assertTrue(f.readText().contains("onModeChange = viewModel::onToggleUiMode"))
         f.readText() + selector.readText()
     }
 

@@ -1,11 +1,13 @@
 package ru.ozero.desktop
 
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.onAllNodes
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -22,10 +24,11 @@ class DesktopSettingsPageBehaviorTest {
         var splitTunnelOpened = 0
         var autoStartChanges = 0
 
+        val settingsScrollState = LazyListState()
         setContent {
             OzeroDesktopTheme {
                 SettingsPage(
-                    scrollState = rememberScrollState(),
+                    scrollState = settingsScrollState,
                     appearance = DesktopSettingsAppearance(),
                     manualEngineId = null,
                     onManualEngineSelect = selectedEngines::add,
@@ -46,17 +49,17 @@ class DesktopSettingsPageBehaviorTest {
 
         onNodeWithText("Режим интерфейса").assertDoesNotExist()
         onNodeWithText("Настройки прочитаны частично").assertIsDisplayed()
-        val modeBounds = onNodeWithText("Авто").performScrollTo().fetchSemanticsNode().boundsInRoot
-        onNodeWithText("ByeDPI").performScrollTo().performClick()
-        onNodeWithText("Экспорт / Импорт").performScrollTo().performClick()
+        val modeBounds = scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithText("Авто")).fetchSemanticsNode().boundsInRoot
+        scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithText("ByeDPI")).performClick()
+        scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithText("Экспорт / Импорт")).performClick()
         onNodeWithText("Серверы / Double-hop").assertDoesNotExist()
-        onNodeWithText("Цепочка sing-box").performScrollTo().performClick()
-        onNodeWithText("Раздельное туннелирование").performScrollTo().performClick()
-        onNodeWithText("История сессий").performScrollTo().performClick()
+        scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithText("Цепочка sing-box")).performClick()
+        scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithText("Раздельное туннелирование")).performClick()
+        scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithText("История сессий")).performClick()
         // Android has no theme section (OzeroTheme is always dark); the language row takes the same full width.
         onNodeWithText("Тема оформления").assertDoesNotExist()
         onNodeWithText("Светлая").assertDoesNotExist()
-        val languageBounds = onNodeWithText("Язык").performScrollTo().fetchSemanticsNode().boundsInRoot
+        val languageBounds = scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithText("Язык")).fetchSemanticsNode().boundsInRoot
         assertEquals(modeBounds.left, languageBounds.left)
         onNodeWithText("Язык").performClick()
 
@@ -81,10 +84,11 @@ class DesktopSettingsPageBehaviorTest {
         val destinations = mutableStateListOf<SettingsDestination>()
         var autoStartChanges = 0
 
+        val settingsScrollState = LazyListState()
         setContent {
             OzeroDesktopTheme {
                 SettingsPage(
-                    scrollState = rememberScrollState(),
+                    scrollState = settingsScrollState,
                     appearance = DesktopSettingsAppearance(),
                     manualEngineId = "GFVPN",
                     onManualEngineSelect = {},
@@ -103,14 +107,14 @@ class DesktopSettingsPageBehaviorTest {
             }
         }
 
-        onNodeWithText("Auto-режим").performScrollTo().assertIsDisplayed()
-        onNodeWithText("Автозапуск при загрузке").performScrollTo().assertIsDisplayed()
-        onNodeWithText("Не удалось сохранить автозапуск").performScrollTo().assertIsDisplayed()
-        val toggles = onAllNodes(isToggleable())
-        // IPv6, autostart and the Android Killswitch switch (fixed on desktop, see DesktopKillSwitchRow).
-        assertEquals(3, toggles.fetchSemanticsNodes().size)
-        toggles[1].performScrollTo().assertIsNotEnabled()
-        toggles[2].performScrollTo().assertIsNotEnabled()
+        scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithText("Auto-режим")).assertIsDisplayed()
+        scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithText("Автозапуск при загрузке")).assertIsDisplayed()
+        scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithText("Не удалось сохранить автозапуск")).assertIsDisplayed()
+        val disabledToggles = onAllNodes(isToggleable() and !isEnabled())
+        // Autostart and Killswitch are both disabled in this configuration.
+        assertEquals(2, disabledToggles.fetchSemanticsNodes().size)
+        disabledToggles[0].assertIsNotEnabled()
+        disabledToggles[1].assertIsNotEnabled()
         runOnIdle {
             assertEquals(emptyList<SettingsDestination>(), destinations)
             assertEquals(0, autoStartChanges)

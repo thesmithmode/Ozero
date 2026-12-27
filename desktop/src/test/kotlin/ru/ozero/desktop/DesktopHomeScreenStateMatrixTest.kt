@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
@@ -27,12 +28,15 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
+import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_SCROLLBAR_TEST_TAG
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
+import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopHomeScreenStateMatrixTest {
@@ -54,7 +58,7 @@ class DesktopHomeScreenStateMatrixTest {
                                 ),
                             ),
                             actions = actions(),
-                            dock = { compact -> DesktopDock(DesktopTab.Home, compact) {} },
+                            dock = desktopHomeDock(DesktopTab.Home) {},
                         )
                     }
                 }
@@ -90,6 +94,62 @@ class DesktopHomeScreenStateMatrixTest {
     }
 
     @Test
+    fun `connected home at 360 by 720 dp for Android comparison`() = captureStateForAndroidComparison(true)
+
+    @Test
+    fun `failed home at 360 by 720 dp for Android comparison`() = captureStateForAndroidComparison(false)
+
+    private fun captureStateForAndroidComparison(connected: Boolean) = runComposeUiTest {
+        var clicks = 0
+        val policySession = DesktopPolicyRuntime.PolicySession(
+            DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()), "WARP", "1.1.1.1",
+        )
+        val metadata = if (connected) DesktopConnectionIpMetadata(
+            "WARP", DesktopIpInfo("192.0.2.7", "Example", "DE", "Town"), session = policySession,
+        ) else null
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(360.dp, 720.dp).testTag("home_comparison_viewport")) {
+                    OzeroDesktopBackground(
+                        if (connected) OzeroDesktopBackdropState.Connected else OzeroDesktopBackdropState.Off,
+                    ) {
+                        HomePage(
+                            model = model(
+                                otherSessionActive = connected,
+                                otherSessionLabel = if (connected) "WARP" else null,
+                                otherSessionState = if (connected) DesktopVpnController.State.VERIFIED
+                                else DesktopVpnController.State.STOPPED,
+                                retry = RetryScenario(
+                                    if (connected) DesktopVpnController.State.STOPPED
+                                    else DesktopVpnController.State.FAILED,
+                                    cleanupComplete = true,
+                                ),
+                                engineOrder = listOf("WARP", "SINGBOX"),
+                                ipMetadata = metadata,
+                                access = if (connected) DesktopHomeAccess.Confirmed else DesktopHomeAccess.Standard,
+                            ),
+                            actions = actions(onConnect = { clicks++ }, onRefresh = { clicks++ }),
+                            dock = desktopHomeDock(DesktopTab.Home) {},
+                        )
+                    }
+                }
+            }
+        }
+        val viewport = onNodeWithTag("home_comparison_viewport").assertIsDisplayed()
+        val name = if (connected) "connected" else "failed"
+        saveComparisonScreenshot(viewport, "home-$name-360x720.png")
+        if (connected) {
+            onNodeWithText("Подключено").assertIsDisplayed()
+            onNodeWithText("192.0.2.7").assertIsDisplayed().performClick()
+        } else {
+            onNodeWithText("Ошибка").assertIsDisplayed()
+            onNodeWithText("Выходной узел").assertDoesNotExist()
+            onNodeWithTag("power_disc").assertHasClickAction().performClick()
+        }
+        runOnIdle { assertEquals(1, clicks) }
+    }
+
+    @Test
     fun `connected regular home keeps dock visible at 460 by 763 dp`() = runComposeUiTest {
         setContent {
             OzeroDesktopTheme {
@@ -97,7 +157,7 @@ class DesktopHomeScreenStateMatrixTest {
                     HomePage(
                         model = model(retry = RetryScenario(DesktopVpnController.State.VERIFIED)),
                         actions = actions(),
-                        dock = { compact -> DesktopDock(DesktopTab.Home, compact) {} },
+                        dock = desktopHomeDock(DesktopTab.Home) {},
                     )
                 }
             }
@@ -118,7 +178,7 @@ class DesktopHomeScreenStateMatrixTest {
                     HomePage(
                         model = model(retry = RetryScenario(DesktopVpnController.State.FAILED)),
                         actions = actions(),
-                        dock = { compact -> DesktopDock(DesktopTab.Home, compact, selectedTabs::add) },
+                        dock = desktopHomeDock(DesktopTab.Home, selectedTabs::add),
                     )
                 }
             }
@@ -126,8 +186,10 @@ class DesktopHomeScreenStateMatrixTest {
         onNodeWithText("Ошибка").assertIsDisplayed()
         onNodeWithTag("power_disc").assertIsDisplayed()
         onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).performScrollTo().assertIsDisplayed()
+        onNodeWithTag("bottom_dock_tab_servers").assertIsDisplayed().performClick()
+        onNodeWithTag("bottom_dock_tab_split_tunnel").assertIsDisplayed().performClick()
         onNodeWithTag("bottom_dock_tab_settings").assertIsDisplayed().performClick()
-        assertEquals(listOf(DesktopTab.Settings), selectedTabs)
+        assertEquals(listOf(DesktopTab.Servers, DesktopTab.SplitTunnel, DesktopTab.Settings), selectedTabs)
     }
 
     @Test
@@ -286,6 +348,8 @@ class DesktopHomeScreenStateMatrixTest {
         retry: RetryScenario = RetryScenario(),
         progress: DesktopConnectProgress? = null,
         engineOrder: List<String> = emptyList(),
+        ipMetadata: DesktopConnectionIpMetadata? = null,
+        access: DesktopHomeAccess = DesktopHomeAccess.Standard,
     ) = DesktopHomePageModel(
         profileError = null,
         session = DesktopHomePageSession(
@@ -297,7 +361,7 @@ class DesktopHomeScreenStateMatrixTest {
                     errorMessage = null,
                 ),
                 activeProxyEndpoint = null,
-                ipMetadata = null,
+                ipMetadata = ipMetadata,
             ),
             warpSnapshot = DesktopWarpConnection.Snapshot(
                 state = DesktopWarpConnection.State.STOPPED,
@@ -315,6 +379,7 @@ class DesktopHomeScreenStateMatrixTest {
                 operationPending = otherSessionOperationPending,
             ),
             liveTraffic = DesktopLiveTraffic.EMPTY,
+            access = access,
             switching = switching,
             switchingFrom = "WARP".takeIf { switching },
         ),
@@ -330,7 +395,11 @@ class DesktopHomeScreenStateMatrixTest {
         failureCleanupComplete = retry.cleanupComplete,
     )
 
-    private fun actions(onConnect: () -> Unit = {}, onCancel: () -> Unit = {}) = DesktopHomePageActions(
+    private fun actions(
+        onConnect: () -> Unit = {},
+        onCancel: () -> Unit = {},
+        onRefresh: () -> Unit = {},
+    ) = DesktopHomePageActions(
         onAutoConnectHandled = {},
         onAutoConnectUnavailable = {},
         onManualEngineSelect = { true },
@@ -339,5 +408,6 @@ class DesktopHomeScreenStateMatrixTest {
         onDisconnect = {},
         onDisconnectOther = {},
         onOpenManualEngineSettings = {},
+        onRefreshIp = onRefresh,
     )
 }

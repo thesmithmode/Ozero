@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,6 +27,7 @@ import ru.ozero.desktop.settings.DesktopGfVpnScreenFeedback
 import ru.ozero.desktop.settings.DesktopGfVpnSettingsScreen
 import ru.ozero.desktop.settings.DesktopLanguageScreen
 import ru.ozero.desktop.settings.DesktopLogExport
+import ru.ozero.desktop.settings.DesktopMasqueHeader
 import ru.ozero.desktop.settings.DesktopMasqueSettingsScreen
 import ru.ozero.desktop.settings.DesktopOperaSettingsScreen
 import ru.ozero.desktop.settings.DesktopRoutingScreen
@@ -59,12 +61,13 @@ internal fun DesktopAppState.AppSettings(
     modifier: Modifier,
     singboxAdvanced: Boolean = false,
     gfVpnAdvanced: Boolean = false,
+    onSingboxAdvancedBack: () -> Unit = {},
     onGfVpnAdvancedChanged: (Boolean) -> Unit = {},
 ) {
     if (settingsDestination == null) {
         AppSettingsOverview(modifier)
     } else if (settingsDestination == SettingsDestination.Singbox) {
-        AppSettingsSingbox(modifier, singboxAdvanced)
+        AppSettingsSingbox(modifier, singboxAdvanced, onSingboxAdvancedBack)
     } else if (settingsDestination == SettingsDestination.Dns) {
         DesktopDnsSettingsScreen(
             modifier = modifier,
@@ -227,7 +230,7 @@ internal fun singboxTunStatusKey(owner: String?, access: DesktopHomeAccess): Str
 }
 
 @Composable
-private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier, advanced: Boolean) {
+private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier, advanced: Boolean, onAdvancedBack: () -> Unit) {
     var savedPreview by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
     val hasSubscriptionSelection = hasSelectedSingboxSubscription
     LaunchedEffect(
@@ -249,6 +252,7 @@ private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier, advanced: Boo
     SingboxProfileSettingsScreen(
         modifier = modifier,
         advanced = advanced,
+        onAdvancedBack = onAdvancedBack,
         dnsPresetId = userPreferences.dnsPresetId,
         onDnsPresetSelected = desktopDnsSettings.onPresetSelected,
         scrollState = singboxSettingsScrollState,
@@ -373,24 +377,27 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
     var strategyOpen by remember { mutableStateOf(false) }
     if (strategyOpen) {
         LaunchedEffect(Unit) { loadByeDpiStrategyHistory() }
-        DesktopByeDpiStrategyScreen(
-            modifier, byeDpiStrategyState,
-            canStart = !settingsChangeBlocked && byeDpiCapabilities.availableForFullTunnel,
-            canApply = !settingsChangeBlocked,
-            onBack = { strategyOpen = false },
-            onStart = ::startByeDpiStrategyProbe,
-            onStop = ::stopByeDpiStrategyProbe,
-            onApply = ::applyByeDpiStrategyResult,
-            onShowPrevious = ::showPreviousByeDpiStrategyHistory,
-            saved = DesktopSavedByeDpiPanel(
-                entries = byeDpiSettings.savedStrategies,
-                activeArgs = runCatching { byeDpiSettings.effectiveArgs() }.getOrNull().orEmpty(),
-                edit = ::editByeDpiSavedStrategy,
-                pin = ::pinByeDpiSavedStrategy,
-                delete = ::deleteByeDpiSavedStrategy,
-                apply = ::applyByeDpiSavedStrategy,
-            ),
-        )
+        Column {
+            DesktopHeader(desktopScreenTitle(DesktopTab.Settings, settingsDestination), onBack = navigationState::back)
+            DesktopByeDpiStrategyScreen(
+                modifier, byeDpiStrategyState,
+                canStart = !settingsChangeBlocked && byeDpiCapabilities.availableForFullTunnel,
+                canApply = !settingsChangeBlocked,
+                onBack = { strategyOpen = false },
+                onStart = ::startByeDpiStrategyProbe,
+                onStop = ::stopByeDpiStrategyProbe,
+                onApply = ::applyByeDpiStrategyResult,
+                onShowPrevious = ::showPreviousByeDpiStrategyHistory,
+                saved = DesktopSavedByeDpiPanel(
+                    entries = byeDpiSettings.savedStrategies,
+                    activeArgs = runCatching { byeDpiSettings.effectiveArgs() }.getOrNull().orEmpty(),
+                    edit = ::editByeDpiSavedStrategy,
+                    pin = ::pinByeDpiSavedStrategy,
+                    delete = ::deleteByeDpiSavedStrategy,
+                    apply = ::applyByeDpiSavedStrategy,
+                ),
+            )
+        }
         return
     }
     val policyByeDpiSession = DesktopEngineSessionVerifier.isPolicyByeDpiEngine(proxyConnectionSnapshot.engineId)
@@ -403,6 +410,7 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
         if (policyByeDpiSession || shared) proxyConnectionSnapshot.state else byeDpiState
     ByeDpiDesktopSettingsScreen(
         modifier = modifier,
+        onBack = navigationState::back,
         available = byeDpiCapabilities.availableForFullTunnel,
         unavailableReason = byeDpiCapabilities.reason,
         state = byeDpiScreenState,
@@ -558,8 +566,7 @@ private fun DesktopAppState.AppSettingsOpera(modifier: Modifier) {
 internal fun DesktopAppState.AppSettingsMasque(modifier: Modifier, contentHeader: @Composable () -> Unit) {
     DesktopMasqueSettingsScreen(
         modifier = modifier,
-        onBack = navigationState::back,
-        contentHeader = contentHeader,
+        header = DesktopMasqueHeader(onBack = navigationState::back, content = contentHeader),
         scrollState = masqueSettingsScrollState,
         registered = masqueSettings.profile != null,
         transport = masqueSettings.transport,

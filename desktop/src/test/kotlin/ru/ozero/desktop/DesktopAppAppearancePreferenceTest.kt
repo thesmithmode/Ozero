@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
@@ -64,7 +65,7 @@ class DesktopAppAppearancePreferenceTest {
 
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
-                val settingsScrollState = ScrollState(0)
+                val settingsScrollState = LazyListState()
                 mainClock.autoAdvance = false
                 setContent { fixture.Content(settingsScrollState = settingsScrollState) }
                 settle()
@@ -86,7 +87,7 @@ class DesktopAppAppearancePreferenceTest {
 
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
-                val settingsScrollState = ScrollState(0)
+                val settingsScrollState = LazyListState()
                 mainClock.autoAdvance = false
                 setContent { fixture.Content(settingsScrollState = settingsScrollState) }
                 settle()
@@ -130,9 +131,9 @@ class DesktopAppAppearancePreferenceTest {
         mainClock.advanceTimeBy(600)
     }
 
-    private fun ComposeUiTest.scrollToEnd(scrollState: ScrollState) {
+    private fun ComposeUiTest.scrollToEnd(scrollState: LazyListState) {
         mainClock.advanceTimeBy(100)
-        scrollState.dispatchRawDelta(scrollState.maxValue.toFloat())
+        runOnIdle { scrollState.requestScrollToItem(8) }
         mainClock.advanceTimeBy(100)
     }
 }

@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -12,14 +11,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -31,26 +25,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.text
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import ru.ozero.app.ui.settings.engines.WarpEmptyActions
-import ru.ozero.app.ui.settings.engines.WarpEmptyCard
 import ru.ozero.app.ui.settings.engines.WarpEditScreen
 import ru.ozero.app.ui.settings.engines.WarpEditorLabels
 import ru.ozero.app.ui.settings.engines.WarpEditorPresentation
-import ru.ozero.app.ui.settings.engines.WarpHeader
 import ru.ozero.app.ui.settings.engines.WarpProfileCallbacks
-import ru.ozero.app.ui.settings.engines.WarpProfileListContent
 import ru.ozero.app.ui.settings.engines.WarpProfilePresentation
 import ru.ozero.app.ui.settings.engines.WarpProfileScreen
 import ru.ozero.app.ui.settings.engines.WarpProfileScreenLabels
@@ -146,7 +132,9 @@ internal fun WarpProfileSettingsScreen(
             cancel = desktopString("warp_cancel_generation"),
             cooldown = if (cooldownRemainingMs > 0L) {
                 desktopString("warp_next_generation_in_fmt", formatWarpCooldown(cooldownRemainingMs))
-            } else null,
+            } else {
+                null
+            },
         ),
         profiles = profiles.map { slot ->
             WarpProfilePresentation(slot.id, slot.name, slot.profile.config.peerEndpoint, slot.id == selectedSlot?.id)
@@ -309,9 +297,11 @@ private fun WarpProfileDialogContent(
                         draft = draft,
                         errorMessage = if (profiles.none { it == dialogs.editTarget }) {
                             desktopString("desktop_warp_profile_changed")
-                        } else dialogs.editError,
-                        saveEnabled = canManageProfiles && draft.name.isNotBlank() &&
-                            profiles.any { it == dialogs.editTarget },
+                        } else {
+                            dialogs.editError
+                        },
+                        saveEnabled = canManageProfiles && draft.name.isNotBlank()
+                            && profiles.any { it == dialogs.editTarget },
                         onDraftChange = { dialogs.editDraft = it },
                         onSave = {
                             if (actions.onEdit(draft)) {
@@ -511,17 +501,6 @@ private fun formatWarpCooldown(milliseconds: Long): String {
 }
 
 @Composable
-private fun WarpActionIcon(label: String, icon: ImageVector, enabled: Boolean, onClick: () -> Unit) {
-    IconButton(
-        modifier = Modifier.semantics { text = AnnotatedString(label) },
-        onClick = onClick,
-        enabled = enabled,
-    ) {
-        Icon(imageVector = icon, contentDescription = null)
-    }
-}
-
-@Composable
 private fun WarpGenerationNotice() {
     Text(
         text = if (LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)) {
@@ -549,11 +528,13 @@ private fun WarpExtraGenerationActions(
             enabled = canGenerate,
             modifier = Modifier.fillMaxWidth().testTag("warp_generate_cyberportal_button"),
         ) {
-            Text(if (LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)) {
-                "Публичный генератор"
-            } else {
-                "Public generator"
-            })
+            Text(
+                if (LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)) {
+                    "Публичный генератор"
+                } else {
+                    "Public generator"
+                },
+            )
         }
     }
 }

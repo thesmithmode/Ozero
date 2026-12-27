@@ -8,9 +8,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -35,13 +32,7 @@ import kotlinx.coroutines.launch
 import ru.ozero.app.ui.settings.engines.FptnSharedScreen
 import ru.ozero.app.ui.settings.engines.FptnScreenState
 import ru.ozero.app.ui.settings.engines.FptnScreenActions
-import ru.ozero.app.ui.settings.engines.FptnCard
-import ru.ozero.app.ui.settings.engines.FptnCardHeader
 import ru.ozero.app.ui.settings.engines.FptnServerChoice
-import ru.ozero.app.ui.settings.engines.FptnServerChoices
-import ru.ozero.app.ui.settings.engines.FptnServersCard
-import ru.ozero.app.ui.settings.engines.FptnSettingsContent
-import ru.ozero.app.ui.settings.engines.FptnTokenCard
 import ru.ozero.app.ui.settings.engines.FptnTokenLabels
 import ru.ozero.app.ui.settings.engines.fptnCountryFlag
 import ru.ozero.desktop.SHARED_POLICY_ENGINE_MESSAGE
@@ -106,21 +97,34 @@ fun FptnDesktopSettingsScreen(
                 bypassTitle = desktopString("fptn_section_bypass"),
                 bypassSummary = "SNI · ${sniEditorState.saved}", bypassEnabled = true,
                 serverTitle = desktopString("fptn_section_servers"),
-                serverSummary = if (servers.isEmpty()) desktopString("fptn_no_token") else
-                    if (tokenActions.autoSelect) autoLabel else selectedServer?.name ?: autoLabel,
+                serverSummary = when {
+                    servers.isEmpty() -> desktopString("fptn_no_token")
+                    tokenActions.autoSelect -> autoLabel
+                    else -> selectedServer?.name ?: autoLabel
+                },
                 hasToken = servers.isNotEmpty(), serverEnabled = canSelectServer,
                 autoLabel = autoLabel, autoSelected = tokenActions.autoSelect,
                 servers = servers.map { server ->
-                    FptnServerChoice(server, server.name, fptnCountryFlag(server.countryCode),
+                    FptnServerChoice(
+                        server, server.name, fptnCountryFlag(server.countryCode),
                         !tokenActions.autoSelect && server == selectedServer,
                         "fptn_server_${FptnDesktopServerSelection.serverId(server)}",
                         detail = "${server.host}:${server.port}".takeIf { server.name in duplicateNames },
-                        onSelect = { onSelectServer(server) })
+                        onSelect = { onSelectServer(server) },
+                    )
                 },
             ),
             actions = FptnScreenActions(
-                onTokenChange = { tokenDraft = it; tokenActions.clearError() },
-                onTokenEdit = { if (canSelectServer) { tokenDraft = savedToken; tokenEditing = true } },
+                onTokenChange = {
+                    tokenDraft = it
+                    tokenActions.clearError()
+                },
+                onTokenEdit = {
+                    if (canSelectServer) {
+                        tokenDraft = savedToken
+                        tokenEditing = true
+                    }
+                },
                 onTokenSave = {
                     if (tokenActions.save(tokenDraft.trim())) {
                         tokenDraft = tokenDraft.trim()

@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
@@ -174,24 +174,20 @@ private fun ContentBody(
     onManualEngineSelect: (EngineId?) -> Unit,
     onTrafficModeSelect: (TrafficMode) -> Unit = {},
 ) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(vertical = 8.dp),
-    ) {
-        item {
-            ConnectionSection(
-                manualEngine = model.manualEngine,
-                warpTransport = model.warpTransport,
-                trafficMode = model.trafficMode,
-                onManualEngineSelect = onManualEngineSelect,
-                onTrafficModeSelect = onTrafficModeSelect,
-                onOpenServers = nav.onOpenServers,
-            )
-        }
-        item { AutoModeRow(onOpen = nav.onOpenAutoModeSettings) }
-        item { SectionDivider() }
-        item {
-            EngineSettingsList(
+    val connection = connectionModel(
+        model.manualEngine, model.warpTransport, model.trafficMode,
+        onManualEngineSelect, onTrafficModeSelect, nav.onOpenServers,
+    )
+    val autoLink = SettingsOverviewLink(
+        stringResource(R.string.settings_auto_mode_open_title),
+        stringResource(R.string.settings_auto_mode_open_summary),
+        nav.onOpenAutoModeSettings,
+        SettingsTestTags.AUTO_MODE_OPEN_ROW,
+    )
+    SettingsOverviewContent(
+        model = SettingsOverviewModel(
+            connection = connection.copy(links = connection.links + autoLink),
+            engines = SettingsEngineLinks(
                 byeDpi = EngineSettingsLink(
                     stringResource(R.string.settings_byedpi_title),
                     stringResource(R.string.settings_byedpi_summary),
@@ -228,51 +224,45 @@ private fun ContentBody(
                     stringResource(R.string.gfvpn_summary),
                     onOpen = nav.onOpenGfVpnSettings,
                 ),
-            )
-        }
-        item { SectionDivider() }
-        item {
-            NetworkSection(
-                ipv6Enabled = model.ipv6Enabled,
-                onIpv6Toggle = onIpv6Toggle,
-                onOpenAllowedApps = nav.onOpenAllowedApps,
-            )
-        }
-        item { SectionDivider() }
-        item {
-            SecuritySection(
-                autoStart = model.autoStart,
-                killswitch = model.killswitchEnabled,
-                alwaysOnBannerDismissed = model.alwaysOnBannerDismissed,
-                onAutoStartToggle = onAutoStartToggle,
-                onKillswitchToggle = onKillswitchToggle,
-                onAlwaysOnBannerDismiss = onAlwaysOnBannerDismissed,
-            )
-        }
-        item { SectionDivider() }
-        item {
-            SettingsOverviewLinksContent(
-                SettingsOverviewLinks(
-                    history = SettingsOverviewLink(stringResource(R.string.stats_history_title), stringResource(R.string.stats_history_summary), nav.onOpenStatsHistory, "settings_stats_history_row"),
-                    backup = SettingsOverviewLink(stringResource(R.string.backup_title), stringResource(R.string.backup_summary), nav.onOpenBackup, "settings_backup_row"),
-                    language = SettingsOverviewLink(stringResource(R.string.settings_language_title), languageLabel(model.uiLocaleTag), nav.onOpenLanguage, SettingsTestTags.LANGUAGE_ROW),
-                    logs = SettingsOverviewLink(stringResource(R.string.settings_logs), "", nav.onOpenLogs, SettingsTestTags.LOGS_ROW),
-                    about = SettingsOverviewLink(stringResource(R.string.about_title), "", nav.onOpenAbout, "settings_about_row"),
-                    aboutHeading = stringResource(R.string.settings_section_about),
-                    aboutHeadingTag = SettingsTestTags.SECTION_ABOUT,
+            ),
+            network = networkModel(model.ipv6Enabled, onIpv6Toggle, nav.onOpenAllowedApps),
+            security = securityModel(model.autoStart, model.killswitchEnabled, onAutoStartToggle, onKillswitchToggle),
+            links = SettingsOverviewLinks(
+                history = SettingsOverviewLink(
+                    stringResource(R.string.stats_history_title),
+                    stringResource(R.string.stats_history_summary),
+                    nav.onOpenStatsHistory,
+                    "settings_stats_history_row",
                 ),
-            )
-        }
-    }
-}
-
-@Composable
-private fun AutoModeRow(onOpen: () -> Unit) {
-    NavRow(
-        title = stringResource(R.string.settings_auto_mode_open_title),
-        summary = stringResource(R.string.settings_auto_mode_open_summary),
-        tag = SettingsTestTags.AUTO_MODE_OPEN_ROW,
-        onClick = onOpen,
+                backup = SettingsOverviewLink(
+                    stringResource(R.string.backup_title),
+                    stringResource(R.string.backup_summary),
+                    nav.onOpenBackup,
+                    "settings_backup_row",
+                ),
+                language = SettingsOverviewLink(
+                    stringResource(R.string.settings_language_title),
+                    languageLabel(model.uiLocaleTag),
+                    nav.onOpenLanguage,
+                    SettingsTestTags.LANGUAGE_ROW,
+                ),
+                logs = SettingsOverviewLink(
+                    stringResource(R.string.settings_logs), "", nav.onOpenLogs, SettingsTestTags.LOGS_ROW,
+                ),
+                about = SettingsOverviewLink(
+                    stringResource(R.string.about_title), "", nav.onOpenAbout, "settings_about_row",
+                ),
+                aboutHeading = stringResource(R.string.settings_section_about),
+                aboutHeadingTag = SettingsTestTags.SECTION_ABOUT,
+            ),
+        ),
+        scrollState = rememberLazyListState(),
+        modifier = Modifier.padding(padding),
+        securityBanner = {
+            if (model.killswitchEnabled && !model.alwaysOnBannerDismissed) {
+                AlwaysOnVpnBanner(onAlwaysOnBannerDismissed)
+            }
+        },
     )
 }
 
@@ -296,71 +286,112 @@ private fun languageLabel(currentTag: String?): String {
 }
 
 @Composable
-private fun ConnectionSection(
+private fun connectionModel(
     manualEngine: EngineId?,
     warpTransport: EngineId,
     trafficMode: TrafficMode,
     onManualEngineSelect: (EngineId?) -> Unit,
     onTrafficModeSelect: (TrafficMode) -> Unit,
     onOpenServers: () -> Unit,
-) {
-    SettingsConnectionContent(
-        SettingsConnectionContentModel(
-            heading = stringResource(R.string.settings_section_connection),
-            headingTag = SettingsTestTags.SECTION_CONNECTION,
-            error = null,
-            trafficTitle = stringResource(R.string.settings_traffic_mode_title),
-            trafficSummary = stringResource(R.string.settings_traffic_mode_summary),
-            trafficOptions = listOf(
-                SettingsRadioOption(stringResource(R.string.settings_traffic_mode_tun), trafficMode == TrafficMode.TUN, { onTrafficModeSelect(TrafficMode.TUN) }, tag = SettingsTestTags.TRAFFIC_MODE_TUN),
-                SettingsRadioOption(stringResource(R.string.settings_traffic_mode_proxy), trafficMode == TrafficMode.PROXY, { onTrafficModeSelect(TrafficMode.PROXY) }, tag = SettingsTestTags.TRAFFIC_MODE_PROXY),
+): SettingsConnectionContentModel {
+    return SettingsConnectionContentModel(
+        heading = stringResource(R.string.settings_section_connection),
+        headingTag = SettingsTestTags.SECTION_CONNECTION,
+        error = null,
+        trafficTitle = stringResource(R.string.settings_traffic_mode_title),
+        trafficSummary = stringResource(R.string.settings_traffic_mode_summary),
+        trafficOptions = listOf(
+            SettingsRadioOption(
+                stringResource(R.string.settings_traffic_mode_tun),
+                trafficMode == TrafficMode.TUN,
+                { onTrafficModeSelect(TrafficMode.TUN) },
+                tag = SettingsTestTags.TRAFFIC_MODE_TUN,
             ),
-            engineTitle = stringResource(R.string.settings_manual_engine_title),
-            engineSummary = stringResource(R.string.settings_manual_engine_summary),
-            engineOptions = listOf(SettingsRadioOption(stringResource(R.string.settings_manual_engine_auto), manualEngine == null, { onManualEngineSelect(null) }, tag = SettingsTestTags.MANUAL_ENGINE_AUTO)) +
-                visibleTransportOrder(EngineId.entries).map { engine ->
-                    SettingsRadioOption(engine.displayName, visibleTransportEngine(manualEngine) == engine, { onManualEngineSelect(selectedTransportEngine(engine, warpTransport)) }, tag = SettingsTestTags.MANUAL_ENGINE_PREFIX + engine.name)
-                },
-            links = listOf(SettingsOverviewLink(stringResource(R.string.settings_servers_title), stringResource(R.string.settings_servers_summary), onOpenServers, SettingsTestTags.SERVERS_ROW)),
+            SettingsRadioOption(
+                stringResource(R.string.settings_traffic_mode_proxy),
+                trafficMode == TrafficMode.PROXY,
+                { onTrafficModeSelect(TrafficMode.PROXY) },
+                tag = SettingsTestTags.TRAFFIC_MODE_PROXY,
+            ),
+        ),
+        engineTitle = stringResource(R.string.settings_manual_engine_title),
+        engineSummary = stringResource(R.string.settings_manual_engine_summary),
+        engineOptions = listOf(
+            SettingsRadioOption(
+                stringResource(R.string.settings_manual_engine_auto),
+                manualEngine == null,
+                { onManualEngineSelect(null) },
+                tag = SettingsTestTags.MANUAL_ENGINE_AUTO,
+            ),
+        ) + visibleTransportOrder(EngineId.entries).map { engine ->
+            SettingsRadioOption(
+                engine.displayName,
+                visibleTransportEngine(manualEngine) == engine,
+                { onManualEngineSelect(selectedTransportEngine(engine, warpTransport)) },
+                tag = SettingsTestTags.MANUAL_ENGINE_PREFIX + engine.name,
+            )
+        },
+        links = listOf(
+            SettingsOverviewLink(
+                stringResource(R.string.settings_servers_title),
+                stringResource(R.string.settings_servers_summary),
+                onOpenServers,
+                SettingsTestTags.SERVERS_ROW,
+            ),
         ),
     )
 }
 
 @Composable
-private fun NetworkSection(
+private fun networkModel(
     ipv6Enabled: Boolean,
     onIpv6Toggle: (Boolean) -> Unit,
     onOpenAllowedApps: () -> Unit,
-) {
-    SettingsNetworkContent(
-        SettingsNetworkContentModel(
-            heading = stringResource(R.string.settings_section_network),
-            headingTag = SettingsTestTags.SECTION_NETWORK,
-            ipv6 = SettingsSwitchOption(stringResource(R.string.settings_ipv6_title), stringResource(R.string.settings_ipv6_summary), ipv6Enabled, onIpv6Toggle, tag = SettingsTestTags.IPV6_SWITCH),
-            allowedApps = SettingsOverviewLink(stringResource(R.string.settings_allowed_apps_title), stringResource(R.string.settings_allowed_apps_open_summary), onOpenAllowedApps, SettingsTestTags.ALLOWED_APPS_ROW),
+): SettingsNetworkContentModel {
+    return SettingsNetworkContentModel(
+        heading = stringResource(R.string.settings_section_network),
+        headingTag = SettingsTestTags.SECTION_NETWORK,
+        ipv6 = SettingsSwitchOption(
+            stringResource(R.string.settings_ipv6_title),
+            stringResource(R.string.settings_ipv6_summary),
+            ipv6Enabled,
+            onIpv6Toggle,
+            tag = SettingsTestTags.IPV6_SWITCH,
+        ),
+        allowedApps = SettingsOverviewLink(
+            stringResource(R.string.settings_allowed_apps_title),
+            stringResource(R.string.settings_allowed_apps_open_summary),
+            onOpenAllowedApps,
+            SettingsTestTags.ALLOWED_APPS_ROW,
         ),
     )
 }
 
 @Composable
-private fun SecuritySection(
+private fun securityModel(
     autoStart: Boolean,
     killswitch: Boolean,
-    alwaysOnBannerDismissed: Boolean,
     onAutoStartToggle: (Boolean) -> Unit,
     onKillswitchToggle: (Boolean) -> Unit,
-    onAlwaysOnBannerDismiss: () -> Unit,
-) {
-    SettingsSecurityContent(
-        SettingsSecurityContentModel(
-            heading = stringResource(R.string.settings_section_security),
-            headingTag = SettingsTestTags.SECTION_SECURITY,
-            autoStart = SettingsSwitchOption(stringResource(R.string.settings_auto_start_title), stringResource(R.string.settings_auto_start_summary), autoStart, onAutoStartToggle, tag = SettingsTestTags.AUTO_START_SWITCH),
-            killSwitch = SettingsSwitchOption(stringResource(R.string.settings_killswitch_title), stringResource(R.string.settings_killswitch_summary), killswitch, onKillswitchToggle, tag = SettingsTestTags.KILLSWITCH_SWITCH),
+): SettingsSecurityContentModel {
+    return SettingsSecurityContentModel(
+        heading = stringResource(R.string.settings_section_security),
+        headingTag = SettingsTestTags.SECTION_SECURITY,
+        autoStart = SettingsSwitchOption(
+            stringResource(R.string.settings_auto_start_title),
+            stringResource(R.string.settings_auto_start_summary),
+            autoStart,
+            onAutoStartToggle,
+            tag = SettingsTestTags.AUTO_START_SWITCH,
         ),
-    ) {
-        if (killswitch && !alwaysOnBannerDismissed) AlwaysOnVpnBanner(onDismiss = onAlwaysOnBannerDismiss)
-    }
+        killSwitch = SettingsSwitchOption(
+            stringResource(R.string.settings_killswitch_title),
+            stringResource(R.string.settings_killswitch_summary),
+            killswitch,
+            onKillswitchToggle,
+            tag = SettingsTestTags.KILLSWITCH_SWITCH,
+        ),
+    )
 }
 
 @Composable

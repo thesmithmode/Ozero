@@ -1,7 +1,6 @@
 package ru.ozero.desktop
 
-import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -16,7 +15,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -28,10 +26,11 @@ class DesktopSettingsSelectionCoverageMatrixTest {
     @Test
     fun `settings expose auto mode without interface mode selection`() = runComposeUiTest {
         val destinations = mutableStateListOf<SettingsDestination>()
+        val settingsScrollState = LazyListState()
         setContent {
             OzeroDesktopTheme {
                 SettingsPage(
-                    scrollState = rememberScrollState(),
+                    scrollState = settingsScrollState,
                     appearance = DesktopSettingsAppearance(),
                     manualEngineId = null,
                     onManualEngineSelect = {},
@@ -50,7 +49,11 @@ class DesktopSettingsSelectionCoverageMatrixTest {
         onNodeWithText("Режим интерфейса").assertDoesNotExist()
         onNodeWithText("Простой").assertDoesNotExist()
         onNodeWithText("Экспертный").assertDoesNotExist()
-        onNodeWithText("Auto-режим").performScrollTo().assertIsDisplayed().performClick()
+        scrollToTarget(
+            settingsScrollState,
+            DesktopSettingsNavTestTags.SCROLL_CONTAINER,
+            onNodeWithText("Auto-режим"),
+        ).assertIsDisplayed().performClick()
         assertEquals(listOf(SettingsDestination.AutoMode), destinations)
     }
 
@@ -63,10 +66,11 @@ class DesktopSettingsSelectionCoverageMatrixTest {
     @Test
     fun `visible WARP setting preserves a saved MASQUE engine id`() = runComposeUiTest {
         val selections = mutableListOf<String?>()
+        val settingsScrollState = LazyListState()
         setContent {
             OzeroDesktopTheme {
                 SettingsPage(
-                    scrollState = rememberScrollState(),
+                    scrollState = settingsScrollState,
                     appearance = DesktopSettingsAppearance(),
                     manualEngineId = DesktopEngineOption.MASQUE.name,
                     onManualEngineSelect = selections::add,
@@ -82,6 +86,7 @@ class DesktopSettingsSelectionCoverageMatrixTest {
             }
         }
         val warp = onNodeWithTag("desktop-settings-engine-warp")
+        scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, warp)
         warp.assertIsSelected().performClick()
         assertEquals(listOf(DesktopEngineOption.MASQUE.name), selections)
         onNodeWithTag("desktop-settings-engine-masque").assertDoesNotExist()
@@ -90,7 +95,7 @@ class DesktopSettingsSelectionCoverageMatrixTest {
     private fun assertEngineMatrix(gfVpnSupported: Boolean) = runComposeUiTest {
         val selections = mutableStateListOf<String?>()
         var selectedEngine by mutableStateOf<String?>(null)
-        val settingsScrollState = ScrollState(0)
+        val settingsScrollState = LazyListState()
 
         setContent {
             OzeroDesktopTheme {
@@ -138,7 +143,11 @@ class DesktopSettingsSelectionCoverageMatrixTest {
         }
 
         val note = onNodeWithText("gfVPN v2 на ПК пока доступен только в Linux x64 / Windows x64")
-        if (gfVpnSupported) note.assertDoesNotExist() else note.performScrollTo().assertIsDisplayed()
+        if (gfVpnSupported) {
+            note.assertDoesNotExist()
+        } else {
+            scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, note).assertIsDisplayed()
+        }
         assertEquals(listOf(null) + rows, selections)
         assertEquals(rows.last(), selectedEngine)
     }

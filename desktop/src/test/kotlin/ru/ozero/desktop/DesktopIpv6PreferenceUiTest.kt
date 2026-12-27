@@ -1,6 +1,6 @@
 package ru.ozero.desktop
 
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -12,7 +12,6 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -27,9 +26,10 @@ class DesktopIpv6PreferenceUiTest {
             "Выбранный движок не маршрутизирует IPv6 через VPN. " +
                 "Переключатель сохраняет настройку только для движков с поддержкой IPv6."
 
+        val settingsScrollState = LazyListState()
         setContent {
             SettingsPage(
-                scrollState = rememberScrollState(),
+                scrollState = settingsScrollState,
                 appearance = DesktopSettingsAppearance(),
                 manualEngineId = "OPERA",
                 onManualEngineSelect = {},
@@ -54,8 +54,16 @@ class DesktopIpv6PreferenceUiTest {
             )
         }
 
-        onNodeWithText(unavailableSummary).assertExists()
-        onNodeWithTag("desktop-ipv6-toggle").performScrollTo().assertIsEnabled().assertIsOn().performClick()
+        scrollToTarget(
+            settingsScrollState,
+            DesktopSettingsNavTestTags.SCROLL_CONTAINER,
+            onNodeWithText(unavailableSummary),
+        )
+        scrollToTarget(
+            settingsScrollState,
+            DesktopSettingsNavTestTags.SCROLL_CONTAINER,
+            onNodeWithTag("desktop-ipv6-toggle"),
+        ).assertIsEnabled().assertIsOn().performClick()
         onNodeWithTag("desktop-ipv6-toggle").assertIsOff().performClick()
         onNodeWithTag("desktop-ipv6-toggle").assertIsOn()
 
@@ -69,9 +77,10 @@ class DesktopIpv6PreferenceUiTest {
     fun `IPv6 control stays fixed while VPN is active and unlocks after disconnect`() = runComposeUiTest {
         var active by mutableStateOf(true)
         var enabled by mutableStateOf(true)
+        val settingsScrollState = LazyListState()
         setContent {
             SettingsPage(
-                scrollState = rememberScrollState(),
+                scrollState = settingsScrollState,
                 appearance = DesktopSettingsAppearance(),
                 manualEngineId = null,
                 onManualEngineSelect = {},
@@ -93,7 +102,11 @@ class DesktopIpv6PreferenceUiTest {
                 onNavigate = {},
             )
         }
-        val toggle = onNodeWithTag("desktop-ipv6-toggle").performScrollTo()
+        val toggle = scrollToTarget(
+            settingsScrollState,
+            DesktopSettingsNavTestTags.SCROLL_CONTAINER,
+            onNodeWithTag("desktop-ipv6-toggle"),
+        )
         toggle.assertIsOn().assertIsNotEnabled()
         onNodeWithText("Изменение доступно после остановки VPN и завершения операций.").assertExists()
         runOnIdle { active = false }

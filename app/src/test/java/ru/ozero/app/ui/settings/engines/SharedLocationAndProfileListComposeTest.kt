@@ -70,7 +70,10 @@ class SharedLocationAndProfileListComposeTest {
                 WarpProfileListContent(
                     profiles = profiles.value.map { it.copy(selected = selected.value) },
                     callbacks = WarpProfileCallbacks(
-                        onSelect = { events += "select:$it"; selected.value = true },
+                        onSelect = {
+                            events += "select:$it"
+                            selected.value = true
+                        },
                         onEdit = { events += "edit:$it" },
                         onDelete = { events += "delete:$it" },
                     ),

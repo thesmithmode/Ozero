@@ -48,6 +48,7 @@ fun DesktopEngineChipsRow(
     modifier: Modifier = Modifier,
     scrollState: ScrollState = rememberScrollState(),
     showScrollbar: Boolean = true,
+    thinScrollbar: Boolean = false,
 ) {
     val scroll = scrollState
     val selectedChoice = desktopVisibleEngineId(selectedEngineId)
@@ -97,7 +98,7 @@ fun DesktopEngineChipsRow(
         }
         if (showScrollbar) {
             Spacer(Modifier.height(2.dp))
-            DesktopEngineScrollbar(scroll)
+            DesktopEngineScrollbar(scroll, thin = thinScrollbar)
         }
     }
 }

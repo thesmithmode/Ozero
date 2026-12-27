@@ -278,11 +278,11 @@ class DesktopMasqueAdapter internal constructor(
         try {
             writePrivateFile(config, profile.json)
             runtime.afterConfigWrite()
-            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            throwIfInterrupted()
             output = try {
                 launch(buildCommand(config, port, transport, ipv6Enabled, endpointIpv6), workspace, port)
             } catch (e: IOException) {
-                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                throwIfInterrupted()
                 DesktopApplicationExceptionLogging.recordCaught("MASQUE", "Launch usque ${transport.name}", e)
                 val detail = DesktopLogStore.sanitizeForDisplay(e.message ?: e.javaClass.simpleName).take(300)
                 onFailure("could not launch usque: $detail", false)
@@ -310,6 +310,10 @@ class DesktopMasqueAdapter internal constructor(
         }
         onFailure(detail, false)
         return null
+    }
+
+    private fun throwIfInterrupted() {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
     }
 
     private fun awaitReady(child: Process, marker: Path, port: Int, timeoutMs: Long): Boolean {

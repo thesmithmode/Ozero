@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runComposeUiTest
@@ -14,6 +16,7 @@ import kotlinx.coroutines.job
 internal abstract class MainAppContentFixture : MainOrchestrationFixture() {
     protected fun content(
         destination: SettingsDestination? = null,
+        width: Dp = 460.dp,
         configure: DesktopAppState.() -> Unit = {},
         scenario: ComposeUiTest.(DesktopAppState) -> Unit,
     ) {
@@ -33,7 +36,7 @@ internal abstract class MainAppContentFixture : MainOrchestrationFixture() {
                         setContent {
                             state.coroutineScope = rememberCoroutineScope()
                             scopeReady = true
-                            Box(Modifier.size(460.dp, 800.dp)) { state.DesktopAppContent() }
+                            Box(Modifier.size(width, 800.dp).testTag("app_content_viewport")) { state.DesktopAppContent() }
                         }
                         settle()
                         scenario(state)

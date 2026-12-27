@@ -87,6 +87,8 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             runComposeUiTest {
                 mainClock.autoAdvance = false
                 try {
+                    val settingsScroll = LazyListState()
+                    settingsOverviewScrollState = settingsScroll
                     setContent {
                         val support = rememberDesktopWarpRuntimeSupport(DesktopWarpPlatform.WINDOWS_X64) {
                             check(!SwingUtilities.isEventDispatchThread())
@@ -95,7 +97,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                             check(release.await(30, TimeUnit.SECONDS))
                             windowsWarpSupport(serviceAvailable = true)
                         }
-                        fixture.Content(warpRuntimeSupport = support)
+                        fixture.Content(settingsScrollState = settingsScroll, warpRuntimeSupport = support)
                     }
                     settle()
                     assertTrue(started.await(5, TimeUnit.SECONDS))
@@ -165,7 +167,8 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                val settingsScroll = ScrollState(0)
+                val settingsScroll = LazyListState()
+                settingsOverviewScrollState = settingsScroll
                 lateinit var data: CompositionData
                 setContent {
                     data = currentComposer.compositionData
@@ -184,6 +187,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                 clickDock("Настройки")
                 assertTrue(onAllNodesWithText("Внешний вид").fetchSemanticsNodes().isEmpty())
                 assertTrue(onAllNodesWithText("Тема оформления").fetchSemanticsNodes().isEmpty())
+                scrollToTarget(settingsScroll, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithTag(DesktopSettingsNavTestTags.LANGUAGE))
                 assertTrue(onAllNodesWithText("Язык").fetchSemanticsNodes().isNotEmpty())
                 assertTrue(onAllNodesWithText("Режим интерфейса").fetchSemanticsNodes().isEmpty())
                 back()
@@ -217,8 +221,9 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                 assertTrue(onAllNodesWithText("Auto-режим").fetchSemanticsNodes().isNotEmpty())
                 back()
                 clickDock("Настройки")
-                onAllNodesWithText("WARP").filterToOne(isSelectable())
-                    .performSemanticsAction(SemanticsActions.OnClick)
+                val warpChoice = onAllNodesWithText("WARP").filterToOne(isSelectable())
+                scrollToTarget(settingsScroll, DesktopSettingsNavTestTags.SCROLL_CONTAINER, warpChoice)
+                warpChoice.performSemanticsAction(SemanticsActions.OnClick)
                 settle()
                 back()
                 assertEngineChipNavigationBehavior()
@@ -229,7 +234,8 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
 
                 clickDock("Настройки")
                 val settings = onNodeWithTag("desktop-settings-list")
-                runOnIdle { settingsScroll.dispatchRawDelta(600f) }
+                val about = onAllNodesWithText("О приложении").filterToOne(hasClickAction() and !isSelectable())
+                scrollToTarget(settingsScroll, DesktopSettingsNavTestTags.SCROLL_CONTAINER, about)
                 settle()
                 val scrollBefore = settings.fetchSemanticsNode()
                     .config[SemanticsProperties.VerticalScrollAxisRange].value()
@@ -326,7 +332,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
         DesktopPreferencesStore().save(DesktopUserPreferences(manualEngineId = DesktopEngineOption.WARP.name))
         withApp {
             clickDock("Настройки")
-            onNodeWithTag("desktop-settings-engine-warp").assertIsSelected()
+            scrollToTarget(checkNotNull(settingsOverviewScrollState), DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithTag("desktop-settings-engine-warp")).assertIsSelected()
             onNodeWithTag("desktop-settings-engine-masque").assertDoesNotExist()
             clickText("WARP")
             onNodeWithTag("warp_info_button").assertExists()
@@ -340,7 +346,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             assertEquals(DesktopEngineOption.WARP.name, DesktopPreferencesStore().load().manualEngineId)
             assertEquals(DesktopEngineOption.MASQUE.name, DesktopPreferencesStore().load().warpTransportId)
             back()
-            onNodeWithTag("desktop-settings-engine-warp").assertIsSelected()
+            scrollToTarget(checkNotNull(settingsOverviewScrollState), DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithTag("desktop-settings-engine-warp")).assertIsSelected()
             clickText("WARP")
             onNodeWithTag("warp_transport_masque").assertIsSelected()
             onNodeWithTag("warp_transport_awg").performClick()

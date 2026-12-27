@@ -1,250 +1,73 @@
 package ru.ozero.app.ui.settings.engines.singbox
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.R
-import ru.ozero.app.ui.settings.engines.SingboxAdvancedContent
-import ru.ozero.app.ui.settings.engines.SingboxProbeTimeoutSection
-import ru.ozero.app.ui.settings.engines.SingboxSortChoice
+import ru.ozero.app.ui.settings.engines.SingboxAdvancedLabels
+import ru.ozero.app.ui.settings.engines.SingboxAdvancedScreen
+import ru.ozero.app.ui.settings.engines.SingboxAdvancedState
 import ru.ozero.enginewarp.DnsPresets
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SingboxAdvancedSettingsScreen(
     onBack: () -> Unit,
     viewModel: SingboxEngineSettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    var showRestoreDialog by remember { mutableStateOf(false) }
-    val snackbarHostState = remember { SnackbarHostState() }
-
+    val snackbar = remember { SnackbarHostState() }
     val restoreError = state.restoreError
     LaunchedEffect(restoreError) {
         if (restoreError != null) {
-            snackbarHostState.showSnackbar(restoreError)
+            snackbar.showSnackbar(restoreError)
             viewModel.consumeRestoreError()
         }
     }
-
-    if (showRestoreDialog) {
-        AlertDialog(
-            onDismissRequest = { showRestoreDialog = false },
-            title = { Text(stringResource(R.string.singbox_restore_defaults_title)) },
-            text = { Text(stringResource(R.string.singbox_restore_defaults_confirm)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showRestoreDialog = false
-                    viewModel.onRestoreDefaults()
-                }) {
-                    Text(stringResource(R.string.singbox_restore_defaults_button))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showRestoreDialog = false }) {
-                    Text(stringResource(R.string.singbox_cancel))
-                }
-            },
-        )
-    }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.singbox_advanced_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-                    }
-                },
-            )
-        },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-    ) { padding ->
-        SingboxAdvancedContent(
-            modifier = Modifier.padding(padding),
-            sort = {
-                Text(
-                    text = stringResource(R.string.singbox_sort_section),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-                Spacer(Modifier.height(4.dp))
-                SortOrderItem(
-                    label = stringResource(R.string.singbox_sort_by_latency),
-                    selected = state.sortOrder == SortOrder.BY_LATENCY,
-                    onClick = { viewModel.onSortOrderChanged(SortOrder.BY_LATENCY) },
-                )
-                SortOrderItem(
-                    label = stringResource(R.string.singbox_sort_by_name),
-                    selected = state.sortOrder == SortOrder.BY_NAME,
-                    onClick = { viewModel.onSortOrderChanged(SortOrder.BY_NAME) },
-                )
-            },
-            dns = {
-                DnsSection(
-                    selectedPresetId = state.dnsPresetId,
-                    onPresetClick = viewModel::onDnsPresetChanged,
-                )
-            },
-            probeTimeout = {
-                ProbeTimeoutSection(
-                    probeTimeoutSeconds = state.probeTimeoutSeconds,
-                    onProbeTimeoutSecondsChange = viewModel::onProbeTimeoutSecondsChange,
-                )
-            },
-            actions = {
-                Text(
-                    text = stringResource(R.string.singbox_actions_section),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-                Spacer(Modifier.height(8.dp))
-
-                Button(
-                    onClick = { viewModel.onPing() },
-                    enabled = state.groups.isNotEmpty() && state.isPinging.isEmpty(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("singbox_adv_ping_all"),
-                ) {
-                    Text(stringResource(R.string.singbox_ping_all_button))
-                }
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = { viewModel.onRefresh() },
-                    enabled = state.groups.isNotEmpty() && state.isRefreshing.isEmpty(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("singbox_adv_refresh_all"),
-                ) {
-                    Text(stringResource(R.string.singbox_refresh_all_button))
-                }
-            },
-            subscriptions = {
-                SubscriptionsSection(
-                    isRestoringDefaults = state.isRestoringDefaults,
-                    onRestoreClick = { showRestoreDialog = true },
-                )
-            },
-        )
-    }
-}
-
-@Composable
-private fun ProbeTimeoutSection(
-    probeTimeoutSeconds: Int,
-    onProbeTimeoutSecondsChange: (Int) -> Unit,
-) {
-    SingboxProbeTimeoutSection(
-        seconds = probeTimeoutSeconds,
-        label = stringResource(R.string.singbox_probe_timeout_label),
-        valueLabel = stringResource(R.string.singbox_probe_timeout_value, probeTimeoutSeconds),
-        hint = stringResource(R.string.singbox_probe_timeout_hint),
-        enabled = true,
-        onChange = onProbeTimeoutSecondsChange,
-    )
-}
-
-@Composable
-private fun DnsSection(
-    selectedPresetId: String,
-    onPresetClick: (String) -> Unit,
-) {
-    Text(
-        text = stringResource(R.string.singbox_dns_section),
-        style = MaterialTheme.typography.labelLarge,
-    )
-    Spacer(Modifier.height(4.dp))
-    Text(
-        text = stringResource(R.string.singbox_dns_summary),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Spacer(Modifier.height(4.dp))
-    DnsPresets.ALL.forEach { preset ->
-        SortOrderItem(
-            label = preset.name,
-            selected = preset.id == selectedPresetId,
-            onClick = { onPresetClick(preset.id) },
-        )
-    }
-}
-
-@Composable
-private fun SubscriptionsSection(
-    isRestoringDefaults: Boolean,
-    onRestoreClick: () -> Unit,
-) {
-    Text(
-        text = stringResource(R.string.singbox_subscriptions_section),
-        style = MaterialTheme.typography.labelLarge,
-    )
-    Spacer(Modifier.height(4.dp))
-    Text(
-        text = stringResource(R.string.singbox_restore_defaults_hint),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Spacer(Modifier.height(8.dp))
-    Button(
-        onClick = onRestoreClick,
-        enabled = !isRestoringDefaults,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("singbox_restore_defaults_button"),
-    ) {
-        if (isRestoringDefaults) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(18.dp),
-                strokeWidth = 2.dp,
-                color = MaterialTheme.colorScheme.onPrimary,
-            )
-            Spacer(Modifier.width(8.dp))
-        }
-        Text(stringResource(R.string.singbox_restore_defaults_button))
-    }
-}
-
-@Composable
-private fun SortOrderItem(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    SingboxSortChoice(
-        label = label,
-        selected = selected,
-        enabled = true,
-        modifier = Modifier.clickable(onClick = onClick),
+    SingboxAdvancedScreen(
+        state = SingboxAdvancedState(
+            sortByName = state.sortOrder == SortOrder.BY_NAME,
+            dnsPresetId = state.dnsPresetId,
+            dnsOptions = DnsPresets.ALL.map { it.id to it.name },
+            timeoutSeconds = state.probeTimeoutSeconds,
+            canEdit = true,
+            canPing = state.groups.isNotEmpty() && state.isPinging.isEmpty(),
+            canRefresh = state.groups.isNotEmpty() && state.isRefreshing.isEmpty(),
+            restoring = state.isRestoringDefaults,
+        ),
+        labels = SingboxAdvancedLabels(
+            title = stringResource(R.string.singbox_advanced_title),
+            sort = stringResource(R.string.singbox_sort_section),
+            latency = stringResource(R.string.singbox_sort_by_latency),
+            name = stringResource(R.string.singbox_sort_by_name),
+            dns = stringResource(R.string.singbox_dns_section),
+            dnsSummary = stringResource(R.string.singbox_dns_summary),
+            timeout = stringResource(R.string.singbox_probe_timeout_label),
+            timeoutValue = { stringResource(R.string.singbox_probe_timeout_value, it) },
+            timeoutHint = stringResource(R.string.singbox_probe_timeout_hint),
+            actions = stringResource(R.string.singbox_actions_section),
+            ping = stringResource(R.string.singbox_ping_all_button),
+            refresh = stringResource(R.string.singbox_refresh_all_button),
+            subscriptions = stringResource(R.string.singbox_subscriptions_section),
+            restoreHint = stringResource(R.string.singbox_restore_defaults_hint),
+            restore = stringResource(R.string.singbox_restore_defaults_button),
+            restoreTitle = stringResource(R.string.singbox_restore_defaults_title),
+            restoreConfirm = stringResource(R.string.singbox_restore_defaults_confirm),
+            cancel = stringResource(R.string.singbox_cancel),
+            stop = "", retryStop = "",
+        ),
+        onBack = onBack,
+        onSort = { viewModel.onSortOrderChanged(if (it) SortOrder.BY_NAME else SortOrder.BY_LATENCY) },
+        onDns = viewModel::onDnsPresetChanged,
+        onTimeout = viewModel::onProbeTimeoutSecondsChange,
+        onPing = { viewModel.onPing() },
+        onStopProbe = {},
+        onRefresh = { viewModel.onRefresh() },
+        onRestore = { viewModel.onRestoreDefaults() },
+        snackbarHostState = snackbar,
     )
 }

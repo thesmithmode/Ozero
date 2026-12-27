@@ -18,7 +18,7 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 @OptIn(ExperimentalTestApi::class)
 class DesktopByeDpiSettingsScreenUiTest {
     @Test
-    fun `availability remains visible and strategies open in a constrained viewport`() = runComposeUiTest {
+    fun `strategies open in a constrained viewport without a separate availability message`() = runComposeUiTest {
         var opened = 0
         val reason = "ByeDPI full-tunnel use is unavailable on Windows"
         setContent {
@@ -41,7 +41,7 @@ class DesktopByeDpiSettingsScreenUiTest {
                 }
             }
         }
-        onNodeWithText(reason).assertIsDisplayed()
+        onNodeWithText(reason).assertDoesNotExist()
         onNodeWithText("Подбор стратегий").performScrollTo().assertIsDisplayed().performClick()
         runOnIdle { assertEquals(1, opened) }
     }

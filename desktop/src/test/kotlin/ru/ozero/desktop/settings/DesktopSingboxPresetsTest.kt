@@ -1,6 +1,5 @@
 package ru.ozero.desktop.settings
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -11,10 +10,14 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import java.io.File
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import ru.ozero.app.ui.settings.engines.SingboxAdvancedLabels
+import ru.ozero.app.ui.settings.engines.SingboxAdvancedScreen
+import ru.ozero.app.ui.settings.engines.SingboxAdvancedState
 import ru.ozero.desktop.OzeroDesktopTheme
 
 @OptIn(ExperimentalTestApi::class)
@@ -57,19 +60,31 @@ class DesktopSingboxPresetsTest {
         var enabled by mutableStateOf(true)
         setContent {
             OzeroDesktopTheme {
-                Column {
-                    SingboxRestoreDefaults(
-                        subscriptions = listOf(
-                            DesktopSubscriptionGroup(id = "p", name = "a", url = "https://a.example/s"),
-                        ),
-                        enabled = enabled,
-                        onAddSubscription = { name, url -> added += name to url },
-                        presets = presets,
-                    )
-                }
+                val existing = listOf(DesktopSubscriptionGroup(id = "p", name = "a", url = "https://a.example/s"))
+                SingboxAdvancedScreen(
+                    state = SingboxAdvancedState(false, "cf", emptyList(), 3, enabled, false, false),
+                    labels = SingboxAdvancedLabels(
+                        title = desktopString("singbox_advanced_title"), sort = desktopString("singbox_sort_section"),
+                        latency = desktopString("singbox_sort_by_latency"), name = desktopString("singbox_sort_by_name"),
+                        dns = desktopString("singbox_dns_section"), dnsSummary = desktopString("singbox_dns_summary"),
+                        timeout = desktopString("singbox_probe_timeout_label"),
+                        timeoutValue = { desktopString("singbox_probe_timeout_value", it) },
+                        timeoutHint = desktopString("singbox_probe_timeout_hint"), actions = desktopString("singbox_actions_section"),
+                        ping = desktopString("singbox_ping_all_button"), refresh = desktopString("singbox_refresh_all_button"),
+                        subscriptions = desktopString("singbox_subscriptions_section"),
+                        restoreHint = desktopString("singbox_restore_defaults_hint"),
+                        restore = desktopString("singbox_restore_defaults_button"),
+                        restoreTitle = desktopString("singbox_restore_defaults_title"),
+                        restoreConfirm = desktopString("singbox_restore_defaults_confirm"),
+                        cancel = desktopString("singbox_cancel"), stop = "", retryStop = "",
+                    ),
+                    onBack = {}, onSort = {}, onDns = {}, onTimeout = {}, onPing = {}, onStopProbe = {}, onRefresh = {},
+                    onRestore = { DesktopSingboxPresets.missing(existing, presets).forEach { added += it.name to it.url } },
+                )
             }
         }
 
+        onNodeWithTag("singbox_restore_defaults_button").performScrollTo()
         onNodeWithText("Восстанавливает удалённые стандартные подписки, не затрагивая добавленные вами")
             .assertIsDisplayed()
         onNodeWithTag("singbox_restore_defaults_button").performClick()

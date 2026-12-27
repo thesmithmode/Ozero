@@ -1,5 +1,6 @@
 package ru.ozero.app.ui.settings.engines
 
+import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -11,35 +12,21 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -65,8 +52,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import ru.ozero.app.R
 import ru.ozero.app.ui.theme.OzeroPalette
-import ru.ozero.enginewarp.WarpEditDraft
-import ru.ozero.enginewarp.WarpSettingsUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -120,11 +105,7 @@ fun WarpEngineSettingsScreen(
         nameLookup = pickerScope.launch {
             try {
                 val resolver = context.contentResolver
-                val displayName = runInterruptible(Dispatchers.IO) {
-                    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                        if (cursor.moveToFirst()) cursor.getString(0) else null
-                    }
-                } ?: "import"
+                val displayName = warpImportDisplayName(resolver, uri)
                 val suffix = displayName.substringAfterLast('.', "").lowercase()
                 if (suffix == "yaml" || suffix == "yml") {
                     viewModel.onClashYamlRejected()
@@ -150,7 +131,9 @@ fun WarpEngineSettingsScreen(
             cancel = stringResource(R.string.warp_cancel_generation),
             cooldown = if (cooldownRemainingMs > 0) {
                 stringResource(R.string.warp_next_generation_in_fmt, formatCooldown(cooldownRemainingMs))
-            } else null,
+            } else {
+                null
+            },
         ),
         profiles = state.slots.map { slot ->
             WarpProfilePresentation(
@@ -158,7 +141,9 @@ fun WarpEngineSettingsScreen(
                 selected = slot.isActive,
                 detail = if (slot.endpointList.size > 1) {
                     stringResource(R.string.warp_endpoint_count, slot.endpointList.size)
-                } else null,
+                } else {
+                    null
+                },
             )
         },
         callbacks = WarpProfileCallbacks(viewModel::onSetActive, viewModel::onStartEdit, viewModel::onDeleteSlot),
@@ -189,16 +174,29 @@ fun WarpEngineSettingsScreen(
         },
     )
     if (infoDialogVisible) {
-        WarpInfoDialog(
-            onDismiss = { infoDialogVisible = false },
-            onLinkClick = { url ->
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                runCatching { context.startActivity(intent) }
-            },
-        )
+        WarpInfoDialogWithLinks(onDismiss = { infoDialogVisible = false })
     }
 }
+
+@Composable
+private fun WarpInfoDialogWithLinks(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    WarpInfoDialog(
+        onDismiss = onDismiss,
+        onLinkClick = { url ->
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(intent) }
+        },
+    )
+}
+
+private suspend fun warpImportDisplayName(resolver: ContentResolver, uri: Uri): String =
+    runInterruptible(Dispatchers.IO) {
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    } ?: "import"
 
 @Composable
 private fun WarpInfoDialog(onDismiss: () -> Unit, onLinkClick: (String) -> Unit) {

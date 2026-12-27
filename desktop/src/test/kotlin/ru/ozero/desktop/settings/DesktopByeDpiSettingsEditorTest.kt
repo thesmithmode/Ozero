@@ -31,11 +31,11 @@ import ru.ozero.desktop.OzeroDesktopTheme
 class DesktopByeDpiSettingsEditorTest {
     @Test
     fun `simple and command line modes keep saved args intact`() = runComposeUiTest {
-        val original = DesktopByeDpiSettings(args = "-Kt,h -o1")
+        val original = DesktopByeDpiSettings(args = "-Kt,h -o1", hostsMode = DesktopByeDpiHostsMode.BLACKLIST, hosts = listOf("example.org"))
         var saved: DesktopByeDpiSettings? = null
         setContent {
             OzeroDesktopTheme {
-                Column(Modifier.size(900.dp, 600.dp).verticalScroll(rememberScrollState())) {
+                Column(Modifier.size(900.dp, 600.dp)) {
                     DesktopByeDpiSettingsEditor(
                         settings = original,
                         error = null,
@@ -59,49 +59,19 @@ class DesktopByeDpiSettingsEditorTest {
         }
         simple.performClick().assertIsSelected()
         onNodeWithTag("byedpi_ui_max_connections").performScrollTo().performTextReplacement("256")
-        onNode(hasText("Сохранить параметры")).performScrollTo().assertIsEnabled()
-        onNode(hasText("Исключить указанные домены") and isSelectable()).performScrollTo().performClick()
+        onNode(hasText("Сохранить")).performScrollTo().assertIsEnabled()
 
-        onNode(hasText("Сохранить параметры")).performScrollTo().performClick()
+        onNode(hasText("Сохранить")).performScrollTo().performClick()
         assertEquals("-Kt,h -o2", saved?.args)
         assertEquals(true, saved?.useUiMode)
         assertEquals(256, saved?.uiSettings?.maxConnections)
+        assertEquals(DesktopByeDpiHostsMode.BLACKLIST, saved?.hostsMode)
+        assertEquals(listOf("example.org"), saved?.hosts)
+        onNode(hasText("Фильтр hosts")).assertDoesNotExist()
         assertEquals(true, saved?.effectiveArgs()?.contains("-c256"))
 
         commandLine.performScrollTo().performClick().assertIsSelected()
         onNode(hasSetTextAction() and hasText("-Kt,h -o2")).assertExists()
     }
 
-    @Test
-    fun `hosts filter labels form accessible selectable options`() = runComposeUiTest {
-        var saved: DesktopByeDpiSettings? = null
-        setContent {
-            OzeroDesktopTheme {
-                Column(Modifier.size(900.dp, 600.dp).verticalScroll(rememberScrollState())) {
-                    DesktopByeDpiSettingsEditor(
-                        settings = DesktopByeDpiSettings(),
-                        error = null,
-                        enabled = true,
-                        onSave = { saved = it },
-                    )
-                }
-            }
-        }
-
-        val disabledOption = onNode(hasText("Выключен") and isSelectable())
-        val blacklistOption = onNode(hasText("Исключить указанные домены") and isSelectable())
-        disabledOption.assertIsSelectable().assertIsSelected()
-        onNodeWithTag("byedpi_save_btn").assertIsNotEnabled()
-        onNodeWithTag("byedpi_reset_btn").assertIsNotEnabled()
-        blacklistOption.performClick()
-        onNodeWithTag("byedpi_reset_btn").performClick()
-        disabledOption.assertIsSelected()
-        assertEquals(null, saved)
-        onNodeWithTag("byedpi_save_btn").assertIsNotEnabled()
-        blacklistOption.performClick().assertIsSelected()
-        disabledOption.assertIsNotSelected()
-
-        onNode(hasText("Сохранить параметры")).performClick()
-        assertEquals(DesktopByeDpiHostsMode.BLACKLIST, saved?.hostsMode)
-    }
 }

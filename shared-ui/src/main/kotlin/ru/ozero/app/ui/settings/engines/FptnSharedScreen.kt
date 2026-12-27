@@ -80,15 +80,21 @@ internal fun FptnSharedScreen(
             FptnCard("fptn_bypass_card", onClick = if (state.bypassEnabled) ({ bypassOpen = true }) else null) {
                 androidx.compose.foundation.layout.Row(modifier = Modifier.fillMaxWidth()) {
                     FptnCardHeader(Icons.Filled.Lock, state.bypassTitle, Modifier.weight(1f))
-                    if (state.bypassEnabled) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                    if (state.bypassEnabled) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                    }
                 }
-                Text(state.bypassSummary, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                Text(
+                    state.bypassSummary, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
+                )
             }
         },
         servers = {
-            FptnServersCard(state.hasToken, state.serverTitle, state.serverSummary,
-                if (state.serverEnabled && state.hasToken) ({ serversOpen = true }) else null)
+            FptnServersCard(
+                state.hasToken, state.serverTitle, state.serverSummary,
+                if (state.serverEnabled && state.hasToken) ({ serversOpen = true }) else null,
+            )
         },
         footer = footer,
     )
@@ -103,8 +109,20 @@ internal fun FptnSharedScreen(
         ModalBottomSheet(onDismissRequest = { serversOpen = false }, sheetState = serverSheetState) {
             FptnServerChoices(
                 autoLabel = state.autoLabel, autoSelected = state.autoSelected,
-                onAutoSelect = actions.onAutoSelect?.let { action -> { action(); serversOpen = false } },
-                servers = state.servers.map { server -> server.copy(onSelect = { server.onSelect(); serversOpen = false }) },
+                onAutoSelect = actions.onAutoSelect?.let { action ->
+                    {
+                        action()
+                        serversOpen = false
+                    }
+                },
+                servers = state.servers.map { server ->
+                    server.copy(
+                        onSelect = {
+                            server.onSelect()
+                            serversOpen = false
+                        },
+                    )
+                },
             )
             Spacer(Modifier.height(24.dp))
         }

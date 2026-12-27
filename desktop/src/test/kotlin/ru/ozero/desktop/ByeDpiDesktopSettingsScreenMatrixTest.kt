@@ -53,7 +53,7 @@ class ByeDpiDesktopSettingsScreenMatrixTest {
     }
 
     @Test
-    fun `unavailable settings show reason and failed save can be retried when editable`() = runComposeUiTest {
+    fun `unavailable settings retain the Android layout and failed save can be retried when editable`() = runComposeUiTest {
         var editable by mutableStateOf(false)
         val saved = mutableListOf<DesktopByeDpiSettings>()
         val settings = DesktopByeDpiSettings()
@@ -76,12 +76,12 @@ class ByeDpiDesktopSettingsScreenMatrixTest {
                 }
             }
         }
-        onNodeWithText("ByeDPI cannot use the system tunnel").assertIsDisplayed()
+        onNodeWithText("ByeDPI cannot use the system tunnel").assertDoesNotExist()
         onNodeWithText("Не удалось сохранить параметры.")
             .performScrollTo().assertIsDisplayed()
-        onNodeWithText("Сохранить параметры").performScrollTo().assertIsNotEnabled()
+        onNodeWithText("Сохранить").performScrollTo().assertIsNotEnabled()
         runOnIdle { editable = true }
-        onNodeWithText("Сохранить параметры")
+        onNodeWithText("Сохранить")
             .assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(listOf(settings), saved)
     }

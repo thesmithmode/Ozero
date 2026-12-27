@@ -9,17 +9,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -31,7 +27,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,7 +48,6 @@ import kotlinx.coroutines.launch
 import ru.ozero.app.R
 import ru.ozero.enginefptn.FptnBypassMethod
 import ru.ozero.enginefptn.FptnConfig
-import ru.ozero.enginefptn.FptnServer
 import ru.ozero.enginefptn.FptnToken
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -102,7 +96,11 @@ fun FptnEngineSettingsScreen(
                 ),
                 tokenEditing = tokenEditing, tokenSaving = tokenSaving,
                 bypassTitle = stringResource(R.string.fptn_section_bypass),
-                bypassSummary = if (state.bypassMethod.usesSni) "${state.bypassMethod.displayName} · ${state.sniDomain}" else state.bypassMethod.displayName,
+                bypassSummary = if (state.bypassMethod.usesSni) {
+                    "${state.bypassMethod.displayName} · ${state.sniDomain}"
+                } else {
+                    state.bypassMethod.displayName
+                },
                 bypassEnabled = true,
                 serverTitle = stringResource(R.string.fptn_section_servers),
                 serverSummary = when {
@@ -113,30 +111,42 @@ fun FptnEngineSettingsScreen(
                 hasToken = state.hasToken, serverEnabled = state.hasToken,
                 autoLabel = stringResource(R.string.fptn_server_auto), autoSelected = state.autoSelect,
                 servers = state.servers.map { server ->
-                    FptnServerChoice(server, server.name, fptnCountryFlag(server.countryCode),
+                    FptnServerChoice(
+                        server, server.name, fptnCountryFlag(server.countryCode),
                         !state.autoSelect && state.selectedServerName == server.name,
-                        "fptn_server_${server.name}", onSelect = { viewModel.onServerSelect(server.name) })
+                        "fptn_server_${server.name}", onSelect = { viewModel.onServerSelect(server.name) },
+                    )
                 },
             ),
             actions = FptnScreenActions(
-                onTokenChange = { tokenDraft = it; tokenDraftInvalid = false },
-                onTokenEdit = { tokenEditing = true; tokenDraftInvalid = state.tokenInvalid },
+                onTokenChange = {
+                    tokenDraft = it
+                    tokenDraftInvalid = false
+                },
+                onTokenEdit = {
+                    tokenEditing = true
+                    tokenDraftInvalid = state.tokenInvalid
+                },
                 onTokenSave = {
                     val token = tokenDraft.trim()
-                    if (FptnToken.parse(token) == null) tokenDraftInvalid = true else coroutineScope.launch {
-                        tokenSaving = true
-                        try {
-                            viewModel.onTokenSave(token)
-                            tokenDraft = token
-                            tokenEditing = false
-                            tokenDraftInvalid = false
-                            snackbarHostState.showSnackbar(tokenSavedMessage)
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            snackbarHostState.showSnackbar(tokenSaveErrorMessage)
-                        } finally {
-                            tokenSaving = false
+                    if (FptnToken.parse(token) == null) {
+                        tokenDraftInvalid = true
+                    } else {
+                        coroutineScope.launch {
+                            tokenSaving = true
+                            try {
+                                viewModel.onTokenSave(token)
+                                tokenDraft = token
+                                tokenEditing = false
+                                tokenDraftInvalid = false
+                                snackbarHostState.showSnackbar(tokenSavedMessage)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                snackbarHostState.showSnackbar(tokenSaveErrorMessage)
+                            } finally {
+                                tokenSaving = false
+                            }
                         }
                     }
                 },
@@ -145,9 +155,15 @@ fun FptnEngineSettingsScreen(
             bypassControls = { close ->
                 FptnBypassCategorySection(state.bypassMethod, viewModel::onBypassMethodChange)
                 if (state.bypassMethod.usesSni) {
-                    FptnBypassSniSection(sniDraft, { sniDraft = it },
-                        { sniDraft = FptnConfig.DEFAULT_SNI_DOMAIN; viewModel.onSniDomainChange(sniDraft) },
-                        { sniDraft.trim().takeIf { it.isNotBlank() }?.let(viewModel::onSniDomainChange) })
+                    FptnBypassSniSection(
+                        sniDraft,
+                        { sniDraft = it },
+                        {
+                            sniDraft = FptnConfig.DEFAULT_SNI_DOMAIN
+                            viewModel.onSniDomainChange(sniDraft)
+                        },
+                        { sniDraft.trim().takeIf { it.isNotBlank() }?.let(viewModel::onSniDomainChange) },
+                    )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 TextButton(onClick = close, modifier = Modifier.fillMaxWidth().testTag("fptn_close")) {

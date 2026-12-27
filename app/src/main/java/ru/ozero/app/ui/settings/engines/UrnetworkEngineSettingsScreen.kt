@@ -91,25 +91,25 @@ fun UrnetworkEngineSettingsScreen(
                     scrollDisconnected = false,
                     disconnected = {
                         UrnetworkDisconnectedContent(
-                        banner = if (insufficientBalance) ({ InsufficientBalanceBanner() }) else null,
-                        balance = { UrnetworkBalanceCard(state = balanceState) },
-                        connectFirst = {
-                            UrnetworkConnectFirstCard(stringResource(R.string.urnetwork_location_connect_first))
-                        },
-                        settings = {
-                            SettingsCard(
-                                windowType = windowType,
-                                fixedIp = fixedIp,
-                                allowDirect = allowDirect,
-                                provideNetworkMode = provideNetworkMode,
-                                sharedTrafficBytes = 0L,
-                                onSelectWindowType = settingsVm::selectWindowType,
-                                onToggleFixedIp = settingsVm::toggleFixedIpSize,
-                                onToggleAllowDirect = settingsVm::toggleAllowDirect,
-                                onSelectProvideNetworkMode = settingsVm::selectProvideNetworkMode,
-                                onOpenSharedTraffic = onOpenSharedTraffic,
-                        )
-                    },
+                            banner = if (insufficientBalance) ({ InsufficientBalanceBanner() }) else null,
+                            balance = { UrnetworkBalanceCard(state = balanceState) },
+                            connectFirst = {
+                                UrnetworkConnectFirstCard(stringResource(R.string.urnetwork_location_connect_first))
+                            },
+                            settings = {
+                                SettingsCard(
+                                    windowType = windowType,
+                                    fixedIp = fixedIp,
+                                    allowDirect = allowDirect,
+                                    provideNetworkMode = provideNetworkMode,
+                                    sharedTrafficBytes = 0L,
+                                    onSelectWindowType = settingsVm::selectWindowType,
+                                    onToggleFixedIp = settingsVm::toggleFixedIpSize,
+                                    onToggleAllowDirect = settingsVm::toggleAllowDirect,
+                                    onSelectProvideNetworkMode = settingsVm::selectProvideNetworkMode,
+                                    onOpenSharedTraffic = onOpenSharedTraffic,
+                                )
+                            },
                         )
                     },
                 )

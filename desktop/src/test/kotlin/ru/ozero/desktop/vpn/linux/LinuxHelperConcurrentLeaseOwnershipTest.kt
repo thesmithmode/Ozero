@@ -47,7 +47,10 @@ class LinuxHelperConcurrentLeaseOwnershipTest {
         val first = FutureTask {
             client.startCancellable(firstId, JSONObject().put("mode", "warp"), 5_000, firstToken) {}
         }
-        val thread = Thread(first).apply { isDaemon = true; start() }
+        val thread = Thread(first).apply {
+            isDaemon = true
+            start()
+        }
         try {
             val requestId = firstRequest.get(2, TimeUnit.SECONDS)
             val retained = client.startCancellable(
@@ -56,8 +59,10 @@ class LinuxHelperConcurrentLeaseOwnershipTest {
             firstToken.set(true)
             assertTrue(client.cancelPendingStartAsync(firstToken, 2_000))
             assertTrue(firstStopped.await(2, TimeUnit.SECONDS))
-            process.send(JSONObject().put("requestId", requestId).put("ok", false)
-                .put("error", "Start cancelled"))
+            process.send(
+                JSONObject().put("requestId", requestId).put("ok", false)
+                    .put("error", "Start cancelled"),
+            )
             assertThrows(ExecutionException::class.java) { first.get(2, TimeUnit.SECONDS) }
             assertFalse(retained.exitSignal.isDone)
             assertFalse(client.cancelPendingStartAsync(firstToken, 2_000))
@@ -83,7 +88,9 @@ class LinuxHelperConcurrentLeaseOwnershipTest {
         val process = FakeBrokerProcess()
         val client = LinuxHelperSessionBrokerClient(launchBroker = { process }, expectedUid = { 1000L })
         fun payload() = object : JSONObject() {
-            init { put("mode", "warp") }
+            init {
+                put("mode", "warp")
+            }
             override fun toString(): String {
                 preparing.countDown()
                 check(release.await(5, TimeUnit.SECONDS))
@@ -92,7 +99,12 @@ class LinuxHelperConcurrentLeaseOwnershipTest {
         }
         val first = FutureTask { client.startCancellable(firstId, payload(), 2_000, firstToken) {} }
         val second = FutureTask { client.startCancellable(secondId, payload(), 2_000, secondToken) {} }
-        val threads = listOf(first, second).map { task -> Thread(task).apply { isDaemon = true; start() } }
+        val threads = listOf(first, second).map { task ->
+            Thread(task).apply {
+                isDaemon = true
+                start()
+            }
+        }
         try {
             assertTrue(preparing.await(2, TimeUnit.SECONDS))
             firstToken.set(true)

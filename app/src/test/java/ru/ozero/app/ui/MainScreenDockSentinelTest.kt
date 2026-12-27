@@ -60,7 +60,7 @@ class MainScreenDockSentinelTest {
 
     @Test
     fun `ExpertMainContent использует expertDockTabs а не simpleDockTabs`() {
-        for (layout in listOf("ExpertMainContent", "CompactExpertMainContent")) {
+        for (layout in listOf("ExpertMainContent")) {
             val body = extractFunBody(source, layout)
             assertTrue(body.contains("expertDockTabs()"), "$layout обязан использовать полный набор вкладок")
             assertTrue(body.contains("DOCK_TAB_SERVERS") && body.contains("DOCK_TAB_SPLIT_TUNNEL"))

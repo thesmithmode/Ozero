@@ -116,24 +116,76 @@ private class UiGuard(private val factory: KtPsiFactory) {
                         }
                 }
         }
+        val homePackage = "ru.ozero.app.ui.components"
+        val homeWrapper = "$homePackage.SharedHomeScreen"
+        val homeLayouts = shared.values.filter { it.packageFqName.asString() == homePackage }
+            .flatMap { source -> children<KtNamedFunction>(source) }
+            .filter { it.name == "SharedHomeScreen" }
+            .flatMap { children<KtCallExpression>(it) }
+            .mapNotNull { it.calleeExpression?.text }
+            .filter { it == "CompactHomeLayout" || it == "RegularHomeLayout" }
+            .map { "$homePackage.$it" }.toSet()
         return desktop.flatMap { (path, file) ->
             val imported = file.importDirectives.mapNotNull { directive ->
                 val fqName = directive.importedFqName?.asString()
                 when {
                     fqName != null && fqName in canonical ->
                         (directive.aliasName ?: fqName.substringAfterLast('.')) to fqName
+                    fqName == homeWrapper ->
+                        (directive.aliasName ?: "SharedHomeScreen") to homeWrapper
                     fqName == warpWrapper && wrapperCallsSelector ->
                         (directive.aliasName ?: "WarpMasqueSettingsContent") to warpSelector
                     else -> null
                 }
             }.toMap()
             children<KtNamedFunction>(file).flatMap { function ->
-                children<KtCallExpression>(function).mapNotNull { call ->
+                children<KtCallExpression>(function).flatMap { call ->
                     val target = imported[call.calleeExpression?.text]
-                    if (target == null) null else "$path:${function.name}:$target"
+                    val targets = if (target == homeWrapper) homeLayouts + homeWrapper else setOfNotNull(target)
+                    targets.map { "$path:${function.name}:$it" }
                 }
             }
         }.toSet()
+    }
+
+    fun homeStatusOwnership(snapshot: Snapshot): List<String> {
+        val files = parse(snapshot.kotlin)
+        val shared = files["${SHARED}ru/ozero/app/ui/components/HomeLayout.kt"]
+            ?: return listOf("missing shared home layout")
+        val home = shared.declarations.filterIsInstance<KtNamedFunction>()
+            .singleOrNull { it.name == "SharedHomeScreen" }
+            ?: return listOf("missing shared home screen")
+        val errors = mutableListOf<String>()
+        if (home.valueParameters.singleOrNull { it.name == "status" }?.typeReference?.text !=
+            "HomeConnectionStatusModel"
+        ) errors += "home status must be data"
+        if (home.valueParameters.singleOrNull { it.name == "cards" }?.typeReference?.text != "HomeCardsModel") {
+            errors += "home cards must be data"
+        }
+        val slots = home.valueParameters.filter { it.typeReference?.text?.contains("@Composable") == true }
+        if (slots.map { it.name } != listOf("engineSelector")) errors += "only engine selector may be a slot"
+        listOf("CompactHomeLayout", "RegularHomeLayout").forEach { layout ->
+            val function = shared.declarations.filterIsInstance<KtNamedFunction>().singleOrNull { it.name == layout }
+            val calls = function?.let { children<KtCallExpression>(it).mapNotNull { call -> call.calleeExpression?.text } }
+                ?: emptyList()
+            listOf("HomeConnectionStatus", "HomePowerPlacement", "HomeCards", "HomeDockContent").forEach { target ->
+                if (calls.count { it == target } != 1) errors += "$layout must render $target once"
+            }
+        }
+        listOf(
+            "${ANDROID}ru/ozero/app/ui/MainScreen.kt" to "ExpertMainContent",
+            "${DESKTOP}ru/ozero/desktop/DesktopHomeScreen.kt" to "HomePage",
+        ).forEach { (path, host) ->
+            val file = files[path]
+            val function = file?.declarations?.filterIsInstance<KtNamedFunction>()?.singleOrNull { it.name == host }
+            val calls = function?.let { children<KtCallExpression>(it).mapNotNull { call -> call.calleeExpression?.text } }
+                ?: emptyList()
+            if (calls.count { it == "SharedHomeScreen" } != 1 || calls.any {
+                    it in setOf("HomeConnectionStatus", "ConnectionStatus", "HomeStatusCards", "HomeCards", "HomeTrafficCard")
+                }
+            ) errors += "platform bypasses shared home: $path"
+        }
+        return errors
     }
 
     fun missingRequiredRoutes(snapshot: Snapshot, routes: List<RequiredRoute>): List<String> {
@@ -277,6 +329,22 @@ class SharedUiArchitectureTest {
     }
 
     @Test
+    fun `home status is owned by shared screen`() = withGuard { guard ->
+        val violations = guard.homeStatusOwnership(current())
+        assertTrue(violations.isEmpty(), violations.joinToString("\n"))
+    }
+
+    @Test
+    fun `home ownership rejects detached shared cards`() = withGuard { guard ->
+        val original = current()
+        val path = "${SHARED}ru/ozero/app/ui/components/HomeLayout.kt"
+        val source = original.kotlin.getValue(path)
+        val changed = source.replace("HomeCards(cards, compact = true)", "OtherCards(cards, compact = true)")
+        assertTrue(changed != source)
+        assertTrue(guard.homeStatusOwnership(original.copy(kotlin = original.kotlin + (path to changed))).isNotEmpty())
+    }
+
+    @Test
     fun `both platforms keep their new shared ui connections`() = withGuard { guard ->
         val android = "${ANDROID}ru/ozero/app/ui/"
         val desktop = "${DESKTOP}ru/ozero/desktop/"
@@ -286,6 +354,16 @@ class SharedUiArchitectureTest {
         fun s(path: String, host: String, target: String) =
             RequiredRoute("${SHARED}ru/ozero/app/ui/" + path, host, target)
         val routes = listOf(
+            a("MainScreen.kt", "ExpertMainContent", "ru.ozero.app.ui.components.SharedHomeScreen"),
+            d("DesktopHomeScreen.kt", "HomePage", "ru.ozero.app.ui.components.SharedHomeScreen"),
+            s("components/HomeLayout.kt", "CompactHomeLayout", "ru.ozero.app.ui.components.HomeConnectionStatus"),
+            s("components/HomeLayout.kt", "RegularHomeLayout", "ru.ozero.app.ui.components.HomeConnectionStatus"),
+            s("components/HomeLayout.kt", "HomeCards", "ru.ozero.app.ui.components.HomeStatusCards"),
+            s("components/HomeStatus.kt", "HomeStatusCards", "ru.ozero.app.ui.components.HomeTrafficCard"),
+            s("components/HomeTrafficCard.kt", "HomeTrafficCard", "ru.ozero.app.ui.components.TrafficCard"),
+            d("settings/DesktopLiveTrafficCard.kt", "DesktopLiveTrafficCard", "ru.ozero.app.ui.components.HomeTrafficCard"),
+            a("MainScreen.kt", "IpInfoCard", "ru.ozero.app.ui.components.HomeIpCard"),
+            d("DesktopHomeScreen.kt", "DesktopIpInfoCard", "ru.ozero.app.ui.components.HomeIpCard"),
             a("settings/engines/GfVpnSettingsScreen.kt", "GfVpnSettingsScreen", engines + "gfVpnMainScreen"),
             d("settings/DesktopGfVpnSettingsScreen.kt", "DesktopGfVpnSettingsScreen", engines + "gfVpnMainScreen"),
             a(
@@ -298,7 +376,11 @@ class SharedUiArchitectureTest {
                 "SingboxProfileSettingsScreen",
                 engines + "SingboxSettingsContent",
             ),
-            a("settings/engines/WarpEngineSettingsScreen.kt", "WarpEngineSettingsScreen", engines + "WarpProfileScreen"),
+            a(
+                "settings/engines/WarpEngineSettingsScreen.kt",
+                "WarpEngineSettingsScreen",
+                engines + "WarpProfileScreen",
+            ),
             d("settings/WarpProfileSettingsScreen.kt", "WarpProfileSettingsScreen", engines + "WarpProfileScreen"),
             s("settings/engines/WarpProfileScreen.kt", "WarpProfileScreen", engines + "WarpScreenContent"),
             s("settings/engines/WarpProfileScreen.kt", "WarpProfileScreen", engines + "WarpProfileListContent"),
@@ -342,12 +424,12 @@ class SharedUiArchitectureTest {
             a(
                 "settings/engines/singbox/SingboxAdvancedSettingsScreen.kt",
                 "SingboxAdvancedSettingsScreen",
-                engines + "SingboxAdvancedContent",
+                engines + "SingboxAdvancedScreen",
             ),
             d(
                 "settings/SingboxProfileSettingsScreen.kt",
                 "SingboxProfileSettingsScreen",
-                engines + "SingboxAdvancedContent",
+                engines + "SingboxAdvancedScreen",
             ),
         )
         val violations = guard.missingRequiredRoutes(current(), routes)

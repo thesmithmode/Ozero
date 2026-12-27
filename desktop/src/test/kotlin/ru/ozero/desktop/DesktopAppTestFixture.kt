@@ -44,7 +44,7 @@ internal fun offlineKaringHandover() = KaringHandover(
 )
 
 @OptIn(ExperimentalTestApi::class)
-internal fun ComposeUiTest.scrollSettingsPageToTarget(scrollState: ScrollState, targetTag: String) {
+internal fun ComposeUiTest.scrollSettingsPageToTarget(scrollState: LazyListState, targetTag: String) {
     scrollToTarget(scrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithTag(targetTag))
 }
 
@@ -66,6 +66,25 @@ internal fun ComposeUiTest.scrollToTarget(
         mainClock.advanceTimeBy(500)
     }
     target.assertIsDisplayed()
+}
+
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.scrollToTarget(
+    scrollState: LazyListState,
+    viewportTag: String,
+    target: SemanticsNodeInteraction,
+): SemanticsNodeInteraction {
+    if (runCatching { target.assertIsDisplayed() }.isSuccess) return target
+    runOnIdle { scrollState.requestScrollToItem(0) }
+    mainClock.advanceTimeBy(100)
+    repeat(50) {
+        if (runCatching { target.assertIsDisplayed() }.isSuccess) return target
+        if (!scrollState.canScrollForward) return@repeat
+        runOnIdle { scrollState.dispatchRawDelta(240f) }
+        mainClock.advanceTimeBy(16)
+    }
+    target.assertIsDisplayed()
+    return target
 }
 
 internal class DesktopAppTestFixture(
@@ -117,7 +136,7 @@ internal class DesktopAppTestFixture(
         )
         warpRuntimeSupport = windowsWarpSupport(serviceAvailable = false)
         backupDialogLauncher = this@DesktopAppTestFixture.backupDialogLauncher
-        settingsScrollState = ScrollState(0)
+        settingsScrollState = LazyListState()
         singboxSettingsScrollState = LazyListState()
         fptnSettingsScrollState = ScrollState(0)
         gfVpnSettingsScrollState = LazyListState()
@@ -132,7 +151,7 @@ internal class DesktopAppTestFixture(
 
     @Composable
     fun Content(
-        settingsScrollState: ScrollState? = null,
+        settingsScrollState: LazyListState? = null,
         singboxSettingsScrollState: LazyListState? = null,
         fptnSettingsScrollState: ScrollState? = null,
         trafficStatsListState: LazyListState? = null,

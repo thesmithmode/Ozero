@@ -72,7 +72,7 @@ class DesktopAppSubscriptionRefreshTest {
             withApp { fixture ->
                 runComposeUiTest {
                     mainClock.autoAdvance = false
-                    val settingsScroll = ScrollState(0)
+                    val settingsScroll = LazyListState()
                     val singboxScroll = LazyListState()
                     setContent {
                         fixture.Content(
@@ -117,7 +117,7 @@ class DesktopAppSubscriptionRefreshTest {
             withApp { fixture ->
                 runComposeUiTest {
                     mainClock.autoAdvance = false
-                    val settingsScroll = ScrollState(0)
+                    val settingsScroll = LazyListState()
                     val singboxScroll = LazyListState()
                     setContent {
                         fixture.Content(
@@ -158,7 +158,7 @@ class DesktopAppSubscriptionRefreshTest {
             withApp { fixture ->
                 runComposeUiTest {
                     mainClock.autoAdvance = false
-                    val settingsScroll = ScrollState(0)
+                    val settingsScroll = LazyListState()
                     val singboxScroll = LazyListState()
                     setContent {
                         fixture.Content(
@@ -232,7 +232,7 @@ class DesktopAppSubscriptionRefreshTest {
         DesktopAppTestFixture(home).use(content)
     }
 
-    private fun ComposeUiTest.openSingboxSettings(settingsScroll: ScrollState) {
+    private fun ComposeUiTest.openSingboxSettings(settingsScroll: LazyListState) {
         onAllNodesWithText("Настройки").filterToOne(hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()

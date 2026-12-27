@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -73,7 +74,7 @@ class DesktopAppWarpProfileEditTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                val settingsScroll = ScrollState(0)
+                val settingsScroll = LazyListState()
                 val warpScroll = ScrollState(0)
                 setContent {
                     fixture.Content(
@@ -131,7 +132,7 @@ class DesktopAppWarpProfileEditTest {
         settle()
     }
 
-    private fun ComposeUiTest.openWarpSettings(settingsScroll: ScrollState) {
+    private fun ComposeUiTest.openWarpSettings(settingsScroll: LazyListState) {
         onAllNodesWithText("Настройки").filterToOne(hasClickAction() and isSelectable())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
@@ -157,22 +158,7 @@ class DesktopAppWarpProfileEditTest {
         val id = UUID.randomUUID().toString()
         val profile = when (
             val parsed = DesktopWarpProfile.parse(
-                """
-                [Interface]
-                PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
-                Address = 10.64.0.2/32
-                DNS = 1.1.1.1
-                MTU = 1280
-                Jc = 5
-                Jmin = 100
-                Jmax = 200
-
-                [Peer]
-                PublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
-                AllowedIPs = 0.0.0.0/0
-                Endpoint = 198.51.100.1:2408
-                PersistentKeepalive = 25
-                """.trimIndent(),
+                warpTestProfileConfig("198.51.100.1:2408"),
             )
         ) {
             is DesktopWarpProfileResult.Parsed -> parsed.profile

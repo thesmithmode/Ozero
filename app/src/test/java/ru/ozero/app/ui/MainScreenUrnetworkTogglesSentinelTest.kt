@@ -93,8 +93,8 @@ class MainScreenUrnetworkTogglesSentinelTest {
     @Test
     fun `IpInfoCard разделён на две колонки — выходной узел слева, пиры справа`() {
         assertTrue(
-            mainScreenSource.contains("IpCardExitNodeValue("),
-            "IpInfoCard обязан рендерить выходной узел через IpCardExitNodeValue в левой колонке",
+            mainScreenSource.contains("HomeIpCard("),
+            "IpInfoCard обязан рендерить выходной узел через общий HomeIpCard",
         )
         assertTrue(
             mainScreenSource.contains("IpCardPeerValue("),

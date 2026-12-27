@@ -1,58 +1,43 @@
 package ru.ozero.app.ui
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.R
-import ru.ozero.app.ui.components.BottomDock
-import ru.ozero.app.ui.components.ConnectionStatus
-import ru.ozero.app.ui.components.CompactHomeLayout
-import ru.ozero.app.ui.components.RegularHomeLayout
+import ru.ozero.app.ui.components.SharedHomeScreen
 import ru.ozero.app.ui.components.isCompactHomeLayout
 import ru.ozero.app.ui.components.DockTab
 import ru.ozero.app.ui.components.EngineChipsRow
-import ru.ozero.app.ui.components.ExitNodeCard
 import ru.ozero.app.ui.components.ExitNodeStatus
-import ru.ozero.app.ui.components.ExitNodeStatusValue
+import ru.ozero.app.ui.components.HomeConnectionStatusModel
+import ru.ozero.app.ui.components.HomeDock
+import ru.ozero.app.ui.components.HomeIpCard
+import ru.ozero.app.ui.components.HomeIpModel
+import ru.ozero.app.ui.components.HomePeerValue
+import ru.ozero.app.ui.components.HomePowerControl
+import ru.ozero.app.ui.components.HomeCardsModel
 import ru.ozero.app.ui.components.OzeroBackground
 import ru.ozero.app.ui.components.OzeroBackgroundState
-import ru.ozero.app.ui.components.PowerDisc
-import ru.ozero.app.ui.components.rememberHomeTrafficState
+import ru.ozero.app.ui.components.HomeTrafficModel
+import ru.ozero.app.ui.components.HomeTrafficSample
 import ru.ozero.app.ui.components.PowerDiscState
-import ru.ozero.app.ui.components.ProxyEndpointCard
-import ru.ozero.app.ui.components.TrafficCard
-import ru.ozero.app.ui.components.TrafficPeriods
+import ru.ozero.app.ui.components.proxyEndpointModel
 import ru.ozero.app.ui.components.TrafficTimeframe
 import ru.ozero.app.ui.icons.OzeroIcons
-import ru.ozero.app.ui.theme.OzeroPalette
 import ru.ozero.commonnet.CountryFlag
 import ru.ozero.commonvpn.BytesFormatter
 import ru.ozero.commonvpn.HealthMonitor
@@ -183,193 +168,66 @@ internal fun ExpertMainContent(
     val onOpenEngineParams = callbacks.onOpenEngineParams
     val onOpenSplitTunnel = callbacks.onOpenSplitTunnel
     val onOpenSettings = callbacks.onOpenSettings
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val fontScale = LocalDensity.current.fontScale
-        if (isCompactMainLayout(maxWidth, maxHeight, fontScale)) {
-            CompactExpertMainContent(state = state, callbacks = callbacks)
-            return@BoxWithConstraints
-        }
-
-        RegularHomeLayout(
-            status = {
-                AnimatedContent(
-                    targetState = switching to tunnelState,
-                    transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
-                    label = "status",
-                ) { (sw, s) ->
-                    StatusLabel(s, sw, urnetworkPeerCount, isReconnecting)
-                }
-            },
-            power = {
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    PowerDisc(
-                        state = powerState,
-                        onClick = onConnectClick,
-                        contentDescription = stringResource(
-                            if (isConnected) R.string.a11y_disconnect_button else R.string.a11y_connect_button,
-                        ),
-                        diameterDp = 256,
-                    )
-                }
-            },
-            controls = {
-                val visualConnected = isConnected ||
-                    switching != null ||
-                    tunnelState is TunnelState.Probing ||
-                    tunnelState is TunnelState.Connecting
-                ExpertStatusBadges(
-                    visualConnected = visualConnected,
-                    killswitchActive = killswitchActive,
-                    manualEngine = manualEngine,
-                    tunnelState = tunnelState,
-                    switching = switching,
-                    trafficMode = state.trafficMode,
-                    urnetworkPeerCount = urnetworkPeerCount,
-                    urnetworkPeerSearchSeconds = urnetworkPeerSearchSeconds,
-                    ipInfo = ipInfo,
-                    stats = stats,
-                    speedHistory = speedHistory,
-                    stagnant = stagnant,
-                    healthStatus = healthStatus,
-                    compactVertical = false,
-                    onRefreshIpInfo = onRefreshIpInfo,
-                )
-
-                EngineChipsRow(
-                    selectedEngine = resolveUiSelectedEngine(
-                        tunnelState = tunnelState,
-                        switching = switching,
-                        manualEngine = manualEngine,
-                    ),
-                    engineOrder = engineAutoPriority,
-                    onSelect = onManualEngineSelect,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-            dock = {
-                BottomDock(
-                    tabs = expertDockTabs(),
-                    activeTabId = DOCK_TAB_HOME,
-                    onTabSelected = { id ->
-                        when (id) {
-                            DOCK_TAB_SERVERS -> onOpenEngineParams(
-                                resolveUiSelectedEngine(
-                                    tunnelState = tunnelState,
-                                    switching = switching,
-                                    manualEngine = manualEngine,
-                                ),
-                            )
-                            DOCK_TAB_SPLIT_TUNNEL -> onOpenSplitTunnel()
-                            DOCK_TAB_SETTINGS -> onOpenSettings()
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                )
-            },
-        )
-    }
-}
-
-@Composable
-private fun CompactExpertMainContent(
-    state: ExpertMainState,
-    callbacks: ExpertMainCallbacks,
-) {
-    val visualConnected = state.isConnected ||
-        state.switching != null ||
-        state.tunnelState is TunnelState.Probing ||
-        state.tunnelState is TunnelState.Connecting
-    val scrollState = rememberScrollState()
-    CompactHomeLayout(
-        scrollState = scrollState,
-        body = {
-            AnimatedContent(
-                targetState = state.switching to state.tunnelState,
-                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
-                label = "compact_status",
-            ) { (switching, tunnelState) ->
-                StatusLabel(
-                    tunnelState,
-                    switching,
-                    state.urnetworkPeerCount,
-                    state.isReconnecting,
-                )
-            }
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                PowerDisc(
-                    state = state.powerState,
-                    onClick = callbacks.onConnectClick,
-                    contentDescription = stringResource(
-                        if (state.isConnected) R.string.a11y_disconnect_button else R.string.a11y_connect_button,
-                    ),
-                    diameterDp = 204,
-                )
-            }
-            ExpertStatusBadges(
-                visualConnected = visualConnected,
-                killswitchActive = state.killswitchActive,
-                manualEngine = state.manualEngine,
-                tunnelState = state.tunnelState,
-                switching = state.switching,
-                trafficMode = state.trafficMode,
-                urnetworkPeerCount = state.urnetworkPeerCount,
-                urnetworkPeerSearchSeconds = state.urnetworkPeerSearchSeconds,
-                ipInfo = state.ipInfo,
-                stats = state.stats,
-                speedHistory = state.speedHistory,
-                stagnant = state.stagnant,
-                healthStatus = state.healthStatus,
-                compactVertical = true,
-                onRefreshIpInfo = callbacks.onRefreshIpInfo,
-            )
+    val visualConnected = isConnected || switching != null ||
+        tunnelState is TunnelState.Probing || tunnelState is TunnelState.Connecting
+    SharedHomeScreen(
+        scrollState = rememberScrollState(),
+        status = HomeConnectionStatusModel(
+            title = stringResource(pickStatusLabelRes(tunnelState, switching, urnetworkPeerCount, isReconnecting)),
+            subtitle = pickStatusEngine(tunnelState, switching),
+            animationKey = switching to tunnelState,
+        ),
+        power = HomePowerControl(
+            state = powerState,
+            onClick = onConnectClick,
+            description = stringResource(
+                if (isConnected) R.string.a11y_disconnect_button else R.string.a11y_connect_button,
+            ),
+            logo = painterResource(R.drawable.ozero_logo_white),
+        ),
+        cards = expertStatusModel(
+            visualConnected = visualConnected,
+            killswitchActive = killswitchActive,
+            manualEngine = manualEngine,
+            tunnelState = tunnelState,
+            switching = switching,
+            trafficMode = state.trafficMode,
+            urnetworkPeerCount = urnetworkPeerCount,
+            urnetworkPeerSearchSeconds = urnetworkPeerSearchSeconds,
+            ipInfo = ipInfo,
+            stats = stats,
+            speedHistory = speedHistory,
+            stagnant = stagnant,
+            healthStatus = healthStatus,
+            onRefreshIpInfo = onRefreshIpInfo,
+        ),
+        engineSelector = { _ ->
             EngineChipsRow(
-                selectedEngine = resolveUiSelectedEngine(
-                    tunnelState = state.tunnelState,
-                    switching = state.switching,
-                    manualEngine = state.manualEngine,
-                ),
-                engineOrder = state.engineAutoPriority,
-                onSelect = callbacks.onManualEngineSelect,
+                selectedEngine = resolveUiSelectedEngine(tunnelState, switching, manualEngine),
+                engineOrder = engineAutoPriority,
+                onSelect = onManualEngineSelect,
                 modifier = Modifier.fillMaxWidth(),
             )
         },
-        dock = {
-            BottomDock(
-                tabs = expertDockTabs(),
-                activeTabId = DOCK_TAB_HOME,
-                onTabSelected = { id ->
-                    when (id) {
-                        DOCK_TAB_SERVERS -> callbacks.onOpenEngineParams(
-                            resolveUiSelectedEngine(
-                                tunnelState = state.tunnelState,
-                                switching = state.switching,
-                                manualEngine = state.manualEngine,
-                            ),
-                        )
-                        DOCK_TAB_SPLIT_TUNNEL -> callbacks.onOpenSplitTunnel()
-                        DOCK_TAB_SETTINGS -> callbacks.onOpenSettings()
-                    }
-                },
-                adaptiveLabels = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-        },
+        dock = HomeDock(
+            tabs = expertDockTabs(),
+            activeTabId = DOCK_TAB_HOME,
+            onTabSelected = { id ->
+                when (id) {
+                    DOCK_TAB_SERVERS -> onOpenEngineParams(
+                        resolveUiSelectedEngine(tunnelState, switching, manualEngine),
+                    )
+                    DOCK_TAB_SPLIT_TUNNEL -> onOpenSplitTunnel()
+                    DOCK_TAB_SETTINGS -> onOpenSettings()
+                }
+            },
+        ),
     )
 }
 
 @Composable
 @Suppress("LongParameterList")
-private fun ExpertStatusBadges(
+private fun expertStatusModel(
     visualConnected: Boolean,
     killswitchActive: Boolean,
     manualEngine: EngineId?,
@@ -383,65 +241,34 @@ private fun ExpertStatusBadges(
     speedHistory: List<SpeedSample>,
     stagnant: Boolean,
     healthStatus: HealthMonitor.Status,
-    compactVertical: Boolean = false,
     onRefreshIpInfo: () -> Unit,
-) {
-    if (killswitchActive) {
-        Text(
-            text = stringResource(R.string.killswitch_active_badge),
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.testTag(MainScreenTestTags.KILLSWITCH_BADGE),
-        )
-    }
-    if (visualConnected) {
-        val urnetworkActive = isUrnetworkVisibleInMain(
-            state = tunnelState,
-            switching = switching,
-            manualEngine = manualEngine,
-        )
-        IpInfoCard(
-            state = ipInfo,
-            onRefresh = onRefreshIpInfo,
-            urnetworkPeerCount = if (urnetworkActive) urnetworkPeerCount else null,
-            urnetworkSearchSeconds = if (urnetworkActive) urnetworkPeerSearchSeconds else null,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
-    }
-    ProxyEndpointCard(
-        trafficMode = trafficMode,
-        tunnelState = tunnelState,
-        switching = switching,
-        modifier = Modifier.padding(horizontal = 16.dp),
-    )
-    TrafficStatsCard(
-        stats = stats,
-        speedHistory = speedHistory,
-        compactVertical = compactVertical,
-        modifier = Modifier.padding(horizontal = 16.dp),
-    )
-    if (visualConnected && stagnant) {
-        Text(
-            text = stringResource(R.string.main_stagnation_warning),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.testTag(MainScreenTestTags.STAGNATION_BADGE),
-        )
-    }
-    if (visualConnected && healthStatus == HealthMonitor.Status.DEGRADED) {
-        Column(modifier = Modifier.testTag(MainScreenTestTags.HEALTH_DEGRADED_BADGE)) {
-            Text(
-                text = stringResource(R.string.main_health_degraded),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
+): HomeCardsModel {
+    val urnetworkActive = isUrnetworkVisibleInMain(tunnelState, switching, manualEngine)
+    val clipboard = LocalClipboardManager.current
+    return HomeCardsModel(
+        killswitchText = if (killswitchActive) stringResource(R.string.killswitch_active_badge) else null,
+        stagnationText = if (visualConnected && stagnant) stringResource(R.string.main_stagnation_warning) else null,
+        degradedText = if (visualConnected && healthStatus == HealthMonitor.Status.DEGRADED) {
+            stringResource(R.string.main_health_degraded)
+        } else {
+            null
+        },
+        degradedHint = if (visualConnected && healthStatus == HealthMonitor.Status.DEGRADED) {
+            stringResource(R.string.main_health_degraded_hint)
+        } else {
+            null
+        },
+        ip = if (visualConnected) {
+            ipInfoModel(
+                state = ipInfo, onRefresh = onRefreshIpInfo,
+                urnetworkPeerCount = if (urnetworkActive) urnetworkPeerCount else null,
+                urnetworkSearchSeconds = if (urnetworkActive) urnetworkPeerSearchSeconds else null,
             )
-            Text(
-                text = stringResource(R.string.main_health_degraded_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
+        } else null,
+        proxy = proxyEndpointModel(trafficMode, tunnelState, switching),
+        onCopyProxy = { clipboard.setText(AnnotatedString(it)) },
+        traffic = homeTrafficModel(stats, speedHistory),
+    )
 }
 
 internal fun resolveUiSelectedEngine(
@@ -476,26 +303,6 @@ internal fun isUrnetworkVisibleInMain(
 ): Boolean = resolveUiSelectedEngine(state, switching, manualEngine) == EngineId.URNETWORK
 
 @Composable
-private fun IpCardPeerValue(count: Int?, searchSeconds: Int?) {
-    val (label, tag) = when {
-        count != null && count > 0 ->
-            count.toString() to MainScreenTestTags.URNETWORK_PEER_COUNT
-        searchSeconds != null && searchSeconds >= URNETWORK_PEER_SEARCH_VISIBLE_THRESHOLD_S ->
-            stringResource(R.string.engine_status_peers_searching_value, searchSeconds) to
-                MainScreenTestTags.URNETWORK_PEER_SEARCHING
-        else ->
-            stringResource(R.string.engine_status_peers_unavailable) to
-                MainScreenTestTags.URNETWORK_PEER_COUNT
-    }
-    Text(
-        text = label,
-        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-        color = OzeroPalette.Text,
-        modifier = Modifier.testTag(tag),
-    )
-}
-
-@Composable
 private fun expertDockTabs(): List<DockTab> {
     val labelHome = stringResource(R.string.tab_main)
     val labelServers = stringResource(R.string.tab_servers)
@@ -525,91 +332,66 @@ internal fun IpInfoCard(
     urnetworkPeerCount: Int? = null,
     urnetworkSearchSeconds: Int? = null,
 ) {
-    val showPeerColumn = urnetworkPeerCount != null || urnetworkSearchSeconds != null
-    ExitNodeCard(
-        title = stringResource(R.string.ip_card_title),
-        modifier = modifier.clickable { onRefresh() }.testTag(MainScreenTestTags.IP_CARD),
-        peerTitle = if (showPeerColumn) stringResource(R.string.engine_status_peers_title) else null,
-        peers = { IpCardPeerValue(count = urnetworkPeerCount, searchSeconds = urnetworkSearchSeconds) },
-    ) {
-        IpCardExitNodeValue(state = state)
-    }
+    HomeIpCard(ipInfoModel(state, onRefresh, urnetworkPeerCount, urnetworkSearchSeconds), modifier)
 }
 
 @Composable
-private fun IpCardExitNodeValue(state: IpInfoState) {
+private fun ipInfoModel(
+    state: IpInfoState,
+    onRefresh: () -> Unit,
+    urnetworkPeerCount: Int?,
+    urnetworkSearchSeconds: Int?,
+): HomeIpModel {
+    val showPeerColumn = urnetworkPeerCount != null || urnetworkSearchSeconds != null
     val status = when (state) {
         IpInfoState.Idle, IpInfoState.Loading -> ExitNodeStatus.Loading
         IpInfoState.AutoSelected -> ExitNodeStatus.TextValue(stringResource(R.string.urnetwork_auto_select))
         is IpInfoState.Loaded -> ExitNodeStatus.Value(
-            ip = state.info.ip,
-            country = state.info.country,
-            city = state.info.city,
+            ip = state.info.ip, country = state.info.country, city = state.info.city,
             flag = if (state.info.countryCode?.length == 2) CountryFlag.emoji(state.info.countryCode) else null,
         )
         is IpInfoState.Error -> ExitNodeStatus.Error(stringResource(R.string.ip_card_error, state.message))
     }
-    ExitNodeStatusValue(
-        status = status,
-        loadingText = stringResource(R.string.ip_card_loading),
-        refreshText = stringResource(R.string.ip_card_refresh),
-        unknownText = stringResource(R.string.ip_card_country_unknown),
+    val peer = if (showPeerColumn) {
+        val (label, tag) = when {
+            urnetworkPeerCount != null && urnetworkPeerCount > 0 ->
+                urnetworkPeerCount.toString() to MainScreenTestTags.URNETWORK_PEER_COUNT
+            urnetworkSearchSeconds != null && urnetworkSearchSeconds >= URNETWORK_PEER_SEARCH_VISIBLE_THRESHOLD_S ->
+                stringResource(R.string.engine_status_peers_searching_value, urnetworkSearchSeconds) to
+                    MainScreenTestTags.URNETWORK_PEER_SEARCHING
+            else -> stringResource(R.string.engine_status_peers_unavailable) to MainScreenTestTags.URNETWORK_PEER_COUNT
+        }
+        HomePeerValue(stringResource(R.string.engine_status_peers_title), label, tag)
+    } else null
+    return HomeIpModel(
+        title = stringResource(R.string.ip_card_title), status = status,
+        loadingText = stringResource(R.string.ip_card_loading), refreshText = stringResource(R.string.ip_card_refresh),
+        unknownText = stringResource(R.string.ip_card_country_unknown), peer = peer,
+        onRefresh = onRefresh, tagged = true,
     )
 }
 
 @Composable
-private fun TrafficStatsCard(
+private fun homeTrafficModel(
     stats: TunnelStats?,
-    speedHistory: List<SpeedSample> = emptyList(),
-    compactVertical: Boolean = false,
-    modifier: Modifier = Modifier,
-) {
-    val sessionStartMs = stats?.sessionStartMs ?: 0L
-    val trafficState = rememberHomeTrafficState(sessionStartMs)
-    val sessionMs = trafficState.sessionDurationMs(sessionStartMs)
-    val rxSpeed = BytesFormatter.humanReadablePerSec(stats?.bpsIn ?: 0.0)
-    val txSpeed = BytesFormatter.humanReadablePerSec(stats?.bpsOut ?: 0.0)
-    val rxTotal = BytesFormatter.humanReadable(stats?.rxBytes ?: 0L)
-    val txTotal = BytesFormatter.humanReadable(stats?.txBytes ?: 0L)
-    val uptime = BytesFormatter.durationHms(sessionMs)
-
-    val selectedTf = trafficState.timeframe
-    val displayHistory = remember(speedHistory, selectedTf) {
-        bucketizeTimeAligned(
-            samples = speedHistory,
-            windowMs = selectedTf.seconds * 1_000L,
-            bucketCount = selectedTf.buckets,
-        )
-    }
-
-    TrafficCard(
-        rxSpeed = rxSpeed,
-        txSpeed = txSpeed,
-        uptime = stringResource(R.string.stats_uptime, uptime),
-        rxTotal = rxTotal,
-        txTotal = txTotal,
-        history = displayHistory,
-        seconds = selectedTf.seconds,
-        formatSpeed = { BytesFormatter.humanReadablePerSec(it) },
-        compact = compactVertical,
-        modifier = modifier.testTag(MainScreenTestTags.TRAFFIC_STATS),
-    ) { row ->
-        TimeframeRow(selectedTf, { trafficState.timeframe = it }, row)
-    }
-}
-
-@Composable
-private fun TimeframeRow(
-    selectedTf: TrafficTimeframe,
-    onTimeframeSelected: (TrafficTimeframe) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    TrafficPeriods(
-        options = TrafficTimeframe.entries,
-        selected = selectedTf,
-        label = { stringResource(it.labelRes) },
-        onSelect = onTimeframeSelected,
-        modifier = modifier,
+    speedHistory: List<SpeedSample>,
+): HomeTrafficModel {
+    val context = LocalContext.current
+    return HomeTrafficModel(
+        samples = speedHistory.map { HomeTrafficSample(it.tsMs, it.rxBps, it.txBps) },
+        sessionStartMs = stats?.sessionStartMs ?: 0L,
+        rxBps = stats?.bpsIn ?: 0.0, txBps = stats?.bpsOut ?: 0.0,
+        rxBytes = stats?.rxBytes ?: 0L, txBytes = stats?.txBytes ?: 0L,
+        totalsAvailable = true, speedAvailable = true,
+        labels = mapOf(
+            TrafficTimeframe.M1 to stringResource(R.string.chart_tf_1min),
+            TrafficTimeframe.M5 to stringResource(R.string.chart_tf_5min),
+            TrafficTimeframe.M30 to stringResource(R.string.chart_tf_30min),
+            TrafficTimeframe.H1 to stringResource(R.string.chart_tf_1h),
+        ),
+        formatSpeed = BytesFormatter::humanReadablePerSec,
+        formatTotal = BytesFormatter::humanReadable,
+        formatUptime = { context.getString(R.string.stats_uptime, BytesFormatter.durationHms(it)) },
     )
 }
 
@@ -663,26 +445,7 @@ private fun pickStatusEngine(state: TunnelState, switching: SwitchingTransition?
     return resolveHomeStatusEngine(state.homePhase(), engine, switching != null, switching?.from?.name)
 }
 
-@Composable
-private fun StatusLabel(
-    state: TunnelState,
-    switching: SwitchingTransition? = null,
-    urnetworkPeerCount: Int = 0,
-    isReconnecting: Boolean = false,
-) {
-    val labelRes = pickStatusLabelRes(state, switching, urnetworkPeerCount, isReconnecting)
-    ConnectionStatus(stringResource(labelRes), pickStatusEngine(state, switching))
-}
-
 private const val DOCK_TAB_HOME = "home"
 private const val DOCK_TAB_SERVERS = "servers"
 private const val DOCK_TAB_SPLIT_TUNNEL = "split_tunnel"
 private const val DOCK_TAB_SETTINGS = "settings"
-
-private val TrafficTimeframe.labelRes: Int
-    get() = when (this) {
-        TrafficTimeframe.M1 -> R.string.chart_tf_1min
-        TrafficTimeframe.M5 -> R.string.chart_tf_5min
-        TrafficTimeframe.M30 -> R.string.chart_tf_30min
-        TrafficTimeframe.H1 -> R.string.chart_tf_1h
-    }

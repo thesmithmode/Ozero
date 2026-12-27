@@ -26,8 +26,13 @@ class SingboxSettingsScreenTimeoutSentinelTest {
             "app/src/main/java/ru/ozero/app/ui/settings/engines/singbox/SingboxAdvancedSettingsScreen.kt",
         ).readText()
 
-        assertTrue(text.contains("ProbeTimeoutSection"))
+        assertTrue(text.contains("SingboxAdvancedScreen"))
         assertTrue(text.contains("singbox_probe_timeout_label"))
+        val shared = locateFile(
+            "shared-ui/src/main/kotlin/ru/ozero/app/ui/settings/engines/SingboxAdvancedScreen.kt",
+        ).readText()
+        assertTrue(shared.contains("SingboxProbeTimeoutSection"))
+        assertTrue(text.contains("onProbeTimeoutSecondsChange"))
     }
 
     private fun locateFile(relativePath: String): File {

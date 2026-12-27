@@ -9,8 +9,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertTopPositionInRootIsEqualTo
@@ -87,8 +89,25 @@ class DesktopHomeScreenTest {
     fun `compact expert home keeps power and engine controls visible from the top`() = runComposeUiTest {
         setContent { home(compact = true) }
         onNodeWithText("Отключено").assertTopPositionInRootIsEqualTo(8.dp)
-        onNodeWithTag("power_disc").assertTopPositionInRootIsEqualTo(48.dp)
+        onNodeWithTag("power_disc").assertIsDisplayed().assertHasClickAction()
+        val status = onNodeWithText("Отключено").getUnclippedBoundsInRoot()
+        val power = onNodeWithTag("power_disc").getUnclippedBoundsInRoot()
+        assertTrue(power.top >= status.bottom)
         onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).assertIsDisplayed()
+    }
+
+    @Test
+    fun `compact home selects shared traffic period`() = runComposeUiTest {
+        setContent { home(compact = true) }
+        onNodeWithTag("desktop_traffic_chart").performScrollTo().assertIsDisplayed()
+        onNodeWithText("5м").performScrollTo().performClick().assertIsSelected()
+    }
+
+    @Test
+    fun `regular home selects shared traffic period`() = runComposeUiTest {
+        setContent { home(compact = false) }
+        onNodeWithTag("desktop_traffic_chart").assertIsDisplayed()
+        onNodeWithText("5м").performScrollTo().performClick().assertIsSelected()
     }
 
     @Test
@@ -1013,9 +1032,7 @@ class DesktopHomeScreenTest {
                         onDisconnectOther = {},
                         onOpenManualEngineSettings = {},
                     ),
-                    dock = { compact ->
-                        if (compactWindow) DesktopDock(DesktopTab.Home, compact) {}
-                    },
+                    dock = if (compactWindow) desktopHomeDock(DesktopTab.Home) {} else null,
                 )
             }
         }

@@ -532,7 +532,7 @@ internal fun OzeroDesktopApp(
     desktopLogStore: DesktopLogStore,
 ) {
     val ui = LocalDesktopAppUiOverrides.current
-    val settingsScrollState = ui.settingsScrollState ?: rememberScrollState()
+    val settingsScrollState = ui.settingsScrollState ?: rememberLazyListState()
     val singboxSettingsScrollState = ui.singboxSettingsScrollState ?: rememberLazyListState()
     val fptnSettingsScrollState = ui.fptnSettingsScrollState ?: rememberScrollState()
     val gfVpnSettingsScrollState = rememberLazyListState()

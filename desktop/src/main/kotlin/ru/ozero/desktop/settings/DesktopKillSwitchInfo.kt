@@ -25,9 +25,13 @@ internal fun desktopKillSwitchPlatformDetail(osName: String): String? = when {
 internal fun desktopKillSwitchOption(osName: String = System.getProperty("os.name").orEmpty()): SettingsSwitchOption {
     val platformDetail = desktopKillSwitchPlatformDetail(osName)
     val detail = platformDetail?.let {
-        if (LocalDesktopLanguageTag.current == "ru") it else desktopString(
-            if (osName.startsWith("Linux", ignoreCase = true)) "desktop_kill_linux" else "desktop_kill_windows",
-        )
+        if (LocalDesktopLanguageTag.current == "ru") {
+            it
+        } else {
+            desktopString(
+                if (osName.startsWith("Linux", ignoreCase = true)) "desktop_kill_linux" else "desktop_kill_windows",
+            )
+        }
     }
     return SettingsSwitchOption(
         title = desktopString("settings_killswitch_title"),

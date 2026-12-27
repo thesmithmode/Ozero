@@ -58,6 +58,14 @@ class SharedUiContractTest {
     fun homeControlsAtPhoneWidth() = SharedHomeControlsChecks(rule) { rule.setContent(it) }.controlsAtPhoneWidth()
 
     @Test
+    fun compactHomeStatusChanges() = SharedHomeControlsChecks(rule) { rule.setContent(it) }
+        .homeStatusChanges(true) { action -> rule.runOnIdle { action() } }
+
+    @Test
+    fun regularHomeStatusChanges() = SharedHomeControlsChecks(rule) { rule.setContent(it) }
+        .homeStatusChanges(false) { action -> rule.runOnIdle { action() } }
+
+    @Test
     fun regularHomeSpacingWithoutGapContent() =
         SharedHomeControlsChecks(rule) { rule.setContent(it) }.regularHomeSpacing(false)
 

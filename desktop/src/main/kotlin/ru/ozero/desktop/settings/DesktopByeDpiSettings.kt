@@ -27,7 +27,8 @@ import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
 import ru.ozero.app.ui.settings.engines.BYEDPI_UI_LABEL_KEYS
-import ru.ozero.app.ui.settings.engines.ByeDpiModeSelector
+import ru.ozero.app.ui.settings.engines.ByeDpiScreenLabels
+import ru.ozero.app.ui.settings.engines.SharedByeDpiSettingsScreen
 import ru.ozero.app.ui.settings.engines.SharedByeDpiUiModeSection
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopArguments
 import ru.ozero.enginebyedpi.ByeDpiUiArgsBuilder
@@ -306,152 +307,66 @@ fun DesktopByeDpiSettingsEditor(
     enabled: Boolean,
     onSave: (DesktopByeDpiSettings) -> Unit,
     modifier: Modifier = Modifier,
+    onStrategy: (() -> Unit)? = null,
+    onBack: (() -> Unit)? = null,
 ) {
     var args by remember(settings) { mutableStateOf(settings.args) }
-    var hostsText by remember(settings) { mutableStateOf(settings.hosts.joinToString("\n")) }
-    var mode by remember(settings) { mutableStateOf(settings.hostsMode) }
     var commandLineMode by remember(settings) { mutableStateOf(!settings.useUiMode) }
     var uiSettings by remember(settings) { mutableStateOf(settings.uiSettings) }
-    val filterChanged = mode != settings.hostsMode || hostsText != settings.hosts.joinToString("\n")
     val argsChanged = args.trim() != settings.args
     val modeChanged = commandLineMode == settings.useUiMode
     val uiChanged = uiSettings != settings.uiSettings
-    val dirty = filterChanged || argsChanged || modeChanged || uiChanged
+    val dirty = argsChanged || modeChanged || uiChanged
     var validationError by remember(settings) { mutableStateOf<String?>(null) }
-    Column(
-        modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        ByeDpiModeSelector(
-            title = desktopString("byedpi_mode_title"),
+    SharedByeDpiSettingsScreen(
+        labels = ByeDpiScreenLabels(
+            modeTitle = desktopString("byedpi_mode_title"),
             simple = desktopString("byedpi_mode_segment_ui"),
             command = desktopString("byedpi_mode_segment_cmd"),
-            useUiMode = !commandLineMode,
-            onChange = {
-                commandLineMode = !it
-                validationError = null
-            },
-            enabled = enabled,
-        )
-        if (commandLineMode) {
-            Text(
-                desktopString("byedpi_mode_cmd_hint"),
-                style = MaterialTheme.typography.bodySmall,
-            )
-            Text(desktopString("byedpi_args_description"), style = MaterialTheme.typography.bodyMedium)
-            OutlinedTextField(
-                args,
-                {
-                    args = it
-                    validationError = null
-                },
-                Modifier.fillMaxWidth().testTag("byedpi_args_field"),
-                label = { Text("ByeDPI args") },
-                enabled = enabled,
-                minLines = 2,
-            )
-        } else {
-            Text(desktopString("byedpi_mode_ui_hint"), style = MaterialTheme.typography.bodySmall)
-            SharedByeDpiUiModeSection(
-                settings = uiSettings,
-                labels = desktopByeDpiUiLabels(uiSettings),
-                enabled = enabled,
-                onChange = {
-                    uiSettings = it
-                    validationError = null
-                },
-            )
-        }
-        HorizontalDivider()
-        Text("Фильтр hosts", style = MaterialTheme.typography.titleSmall)
-        HostsModeSelector(mode, enabled) {
-            mode = it
+            uiHint = desktopString("byedpi_mode_ui_hint"),
+            commandHint = desktopString("byedpi_mode_cmd_hint"),
+            argsDescription = desktopString("byedpi_args_description"),
+            save = desktopString("byedpi_save"), reset = desktopString("byedpi_reset"),
+            strategy = desktopString("strategy_test_open"),
+            strategySummary = desktopString("strategy_test_summary"),
+        ),
+        uiLabels = desktopByeDpiUiLabels(uiSettings),
+        useUiMode = !commandLineMode, uiSettings = uiSettings, args = args,
+        enabled = enabled, saveEnabled = enabled && (dirty || error != null),
+        resetEnabled = enabled && dirty,
+        onModeChange = {
+            commandLineMode = !it
             validationError = null
-        }
-        OutlinedTextField(
-            hostsText,
-            {
-                hostsText = it
-                validationError = null
-            },
-            Modifier.fillMaxWidth(),
-            label = { Text("Домены, по одному на строку") },
-            enabled = enabled, minLines = 3,
-        )
-        (validationError ?: error)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        if (dirty) {
-            Text("Есть несохранённые изменения", style = MaterialTheme.typography.bodySmall)
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
-                modifier = Modifier.testTag("byedpi_reset_btn"),
-                enabled = enabled && dirty,
-                onClick = {
-                    args = settings.args
-                    hostsText = settings.hosts.joinToString("\n")
-                    mode = settings.hostsMode
-                    commandLineMode = !settings.useUiMode
-                    uiSettings = settings.uiSettings
-                    validationError = null
-                },
-            ) { Text("Сброс") }
-            Button(
-                modifier = Modifier.weight(1f).testTag("byedpi_save_btn"),
-                onClick = {
-                    runCatching {
-                        val candidate = settings.copy(
-                            args = args.trim(),
-                            useUiMode = !commandLineMode,
-                            uiSettings = uiSettings,
-                            hostsMode = mode,
-                            hosts = hostsText.lineSequence().map(String::trim).filter(String::isNotEmpty).toList(),
-                        )
-                        candidate.persistedJson()
-                        candidate
-                    }.onSuccess {
-                        validationError = null
-                        onSave(it)
-                    }.onFailure { validationError = it.message ?: "Параметры ByeDPI некорректны." }
-                },
-                enabled = enabled && (filterChanged || modeChanged || uiChanged || argsChanged || error != null),
-            ) {
-                Text("Сохранить параметры")
-            }
-        }
-    }
-}
-
-@Composable
-private fun HostsModeSelector(
-    mode: DesktopByeDpiHostsMode,
-    enabled: Boolean,
-    onChange: (DesktopByeDpiHostsMode) -> Unit,
-) {
-    Column(Modifier.selectableGroup()) {
-        DesktopByeDpiHostsMode.entries.forEach { option ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .selectable(
-                        selected = mode == option,
-                        enabled = enabled,
-                        role = Role.RadioButton,
-                        onClick = { onChange(option) },
-                    )
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RadioButton(selected = mode == option, onClick = null, enabled = enabled)
-                Text(
-                    when (option) {
-                        DesktopByeDpiHostsMode.DISABLED -> "Выключен"
-                        DesktopByeDpiHostsMode.WHITELIST -> "Только указанные домены"
-                        DesktopByeDpiHostsMode.BLACKLIST -> "Исключить указанные домены"
-                    },
-                    modifier = Modifier.padding(start = 8.dp),
-                    style = MaterialTheme.typography.bodyMedium,
+        },
+        onUiChange = {
+            uiSettings = it
+            validationError = null
+        },
+        onArgsChange = {
+            args = it
+            validationError = null
+        },
+        onSave = {
+            runCatching {
+                val candidate = settings.copy(
+                    args = args.trim(), useUiMode = !commandLineMode, uiSettings = uiSettings,
                 )
+                candidate.persistedJson()
+                candidate
+            }.onSuccess {
+                validationError = null
+                onSave(it)
             }
-        }
-    }
+                .onFailure { validationError = it.message ?: "Параметры ByeDPI некорректны." }
+        },
+        onReset = {
+            args = settings.args
+            commandLineMode = !settings.useUiMode
+            uiSettings = settings.uiSettings
+            validationError = null
+        },
+        onBack = onBack, onStrategy = onStrategy, modifier = modifier,
+        error = validationError ?: error,
+        dirtyMessage = if (dirty) "Есть несохранённые изменения" else null,
+    )
 }

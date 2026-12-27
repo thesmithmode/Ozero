@@ -537,15 +537,17 @@ private fun DesktopAppState.DesktopHomeSessionContent(
             val singboxPage = selectedTab == DesktopTab.Settings && settingsDestination == SettingsDestination.Singbox
             val warpPage = selectedTab == DesktopTab.Settings &&
                 (settingsDestination == SettingsDestination.Warp || settingsDestination == SettingsDestination.Masque)
-            val sharedHeaderPage = selectedTab == DesktopTab.Settings && settingsDestination in setOf(
+            val sharedHeaderDestinations = setOf(
                 SettingsDestination.Language,
                 SettingsDestination.About,
                 SettingsDestination.Backup,
                 SettingsDestination.Logs,
                 SettingsDestination.AutoMode,
                 SettingsDestination.Opera,
+                SettingsDestination.ByeDpi,
             )
-            if (selectedTab != DesktopTab.Home && !warpPage && !sharedHeaderPage) {
+            val sharedHeaderPage = selectedTab == DesktopTab.Settings && settingsDestination in sharedHeaderDestinations
+            if (selectedTab != DesktopTab.Home && !warpPage && !sharedHeaderPage && !(singboxPage && singboxAdvanced)) {
                 DesktopHeader(
                     title = desktopAdvancedTitleKey(singboxPage, singboxAdvanced, gfVpnPage, gfVpnAdvanced)
                         ?.let { desktopString(it) } ?: desktopScreenTitle(selectedTab, settingsDestination),
@@ -581,17 +583,13 @@ private fun DesktopAppState.DesktopHomeSessionContent(
                     Modifier.weight(1f),
                     home,
                     actions,
-                    dock = { compact ->
-                        DesktopDock(
-                            selectedTab = selectedTab,
-                            compact = compact,
-                            onSelected = { navigationState.selectDockTab(it, home.controls.uiSelectedEngineId) },
-                        )
+                    dock = desktopHomeDock(selectedTab) {
+                        navigationState.selectDockTab(it, home.controls.uiSelectedEngineId)
                     },
                 )
                 DesktopTab.Servers -> AppSettingsGfVpn(Modifier.weight(1f), gfVpnAdvanced) { gfVpnAdvanced = it }
                 DesktopTab.SplitTunnel -> AppSplitTunnel(Modifier.weight(1f))
-                DesktopTab.Settings -> AppSettings(Modifier.weight(1f), singboxAdvanced, gfVpnAdvanced) {
+                DesktopTab.Settings -> AppSettings(Modifier.weight(1f), singboxAdvanced, gfVpnAdvanced, onSingboxAdvancedBack = { singboxAdvanced = false }) {
                     gfVpnAdvanced = it
                 }
             }

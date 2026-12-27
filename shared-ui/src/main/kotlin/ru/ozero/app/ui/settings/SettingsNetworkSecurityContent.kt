@@ -38,7 +38,12 @@ internal data class SettingsSecurityContentModel(
 internal fun SettingsNetworkContent(model: SettingsNetworkContentModel) {
     SectionHeader(model.heading, model.headingTag)
     SettingsSwitchContent(model.ipv6)
-    model.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+    model.error?.let {
+        Text(
+            it, color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+    }
     (model.extraLinks + model.allowedApps).forEach { link ->
         NavRow(link.title, link.summary, tag = link.tag, onClick = link.onClick)
     }

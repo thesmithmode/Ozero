@@ -19,6 +19,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.R
+import ru.ozero.app.ui.components.ExitNodeStatus
+import ru.ozero.app.ui.components.HomeIpModel
+import ru.ozero.app.ui.components.HomePeerValue
+import ru.ozero.app.ui.components.HomeProxyModel
+import ru.ozero.app.ui.components.HomeStatusCards
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.commonnet.IpInfo
 import kotlin.test.assertEquals
@@ -160,6 +165,42 @@ class MainScreenIpInfoCardMatrixTest {
             state.value = IpInfoState.Loaded(IpInfo("203.0.113.7", null, "USA", null, 3L))
         }
         composeRule.onAllNodesWithText("🏳").assertCountEquals(0)
+    }
+
+    @Test
+    fun `shared status cards render peer and proxy and dispatch their actions`() {
+        val refreshes = AtomicInteger()
+        var copied = ""
+        val visible = mutableStateOf(true)
+        composeRule.setContent {
+            OzeroTheme {
+                HomeStatusCards(
+                    killswitchText = null, stagnationText = null, degradedText = null, degradedHint = null,
+                    ip = if (visible.value) HomeIpModel(
+                        title = "IP", status = ExitNodeStatus.Value("203.0.113.7", null, null, null),
+                        loadingText = "Loading", refreshText = "Refresh", unknownText = "Unknown",
+                        peer = HomePeerValue("Peers", "3", MainScreenTestTags.URNETWORK_PEER_COUNT),
+                        onRefresh = { refreshes.incrementAndGet() }, tagged = true,
+                    ) else null,
+                    proxy = if (visible.value) HomeProxyModel(
+                        title = "Proxy", type = "SOCKS", host = "127.0.0.1", port = "1080",
+                        copyLabel = "Copy", hint = "Local", copyValue = "127.0.0.1:1080",
+                    ) else null,
+                    onCopyProxy = { copied = it }, traffic = null,
+                )
+            }
+        }
+        composeRule.onNodeWithText("203.0.113.7").assertIsDisplayed()
+        composeRule.onNodeWithTag(MainScreenTestTags.URNETWORK_PEER_COUNT).assertIsDisplayed()
+        composeRule.onNodeWithTag(MainScreenTestTags.IP_CARD).performClick()
+        composeRule.onNodeWithText("Copy").performClick()
+        composeRule.runOnIdle {
+            assertEquals(1, refreshes.get())
+            assertEquals("127.0.0.1:1080", copied)
+            visible.value = false
+        }
+        composeRule.onAllNodesWithText("203.0.113.7").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Proxy").assertCountEquals(0)
     }
 
     private data class Case(
