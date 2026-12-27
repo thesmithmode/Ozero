@@ -19,7 +19,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
@@ -46,6 +48,84 @@ class WarpRemoteLifecycleTest {
     }
 
     private fun start() = runtime.startProxy("wg", "ini", "dir", 2080) { true }
+
+    @Test
+    fun disconnectedLiveProxyCannotBeReportedStoppedForRetry() {
+        assertEquals(0, start())
+        connections.single().onServiceDisconnected(component)
+        runtime.stopProxy()
+        assertFalse(runtime.isStopConfirmed())
+    }
+
+    @Test
+    fun deadBindingWithLiveTunCannotBeReportedStoppedForRetry() {
+        val copy = mockk<ParcelFileDescriptor>(relaxed = true)
+        every { process.turnOn(copy, "wg", "ini", "dir") } returns 17
+        mockkStatic(ParcelFileDescriptor::class) {
+            every { ParcelFileDescriptor.fromFd(19) } returns copy
+            assertEquals(17, runtime.turnOn("wg", 19, "ini", "dir"))
+        }
+        connections.single().onBindingDied(component)
+        runtime.turnOff(17)
+        assertFalse(runtime.isStopConfirmed())
+    }
+
+    @Test
+    fun disconnectBeforeAnyRemoteHandleDoesNotBlockRetry() {
+        every { context.bindService(any<Intent>(), capture(connections), any<Int>()) } answers {
+            connections.last().onServiceConnected(component, binder)
+            connections.last().onServiceDisconnected(component)
+            true
+        }
+        assertFailsWith<IllegalStateException> { start() }
+        runtime.stopProxy()
+        runtime.forceTerminate()
+        assertTrue(runtime.isStopConfirmed())
+    }
+
+    @Test
+    fun failedResetWithoutStartedProxyDoesNotClaimOwnership() {
+        every { process.startProxy(any(), any(), any(), any()) } returns -1
+        every { process.resetProxyGlobals() } throws IllegalStateException("reset")
+        every { process.stopProxy() } throws IllegalStateException("stop")
+        assertEquals(-1, start())
+        runtime.resetProxyGlobals()
+        runtime.stopProxy()
+        assertTrue(runtime.isStopConfirmed())
+    }
+
+    @Test
+    fun successfulStopAndConfirmedProcessDeathReleaseOwnership() {
+        assertEquals(0, start())
+        runtime.stopProxy()
+        assertTrue(runtime.isStopConfirmed())
+        assertEquals(0, start())
+        recipient.captured.binderDied()
+        runtime.stopProxy()
+        assertTrue(runtime.isStopConfirmed())
+    }
+
+    @Test
+    fun staleDeathAfterDisconnectCannotReleaseUnconfirmedOwner() {
+        assertEquals(0, start())
+        val oldDeath = recipient.captured
+        connections.single().onServiceDisconnected(component)
+        oldDeath.binderDied()
+        assertFalse(runtime.isStopConfirmed())
+    }
+
+    @Test
+    fun staleDeathDoesNotReleaseNewProxyOwner() {
+        assertEquals(0, start())
+        val oldDeath = recipient.captured
+        runtime.stopProxy()
+        runtime.close()
+        assertEquals(0, start())
+        oldDeath.binderDied()
+        assertFalse(runtime.isStopConfirmed())
+        runtime.stopProxy()
+        assertTrue(runtime.isStopConfirmed())
+    }
 
     @Test
     fun combinedStartTransfersSocketsAndClosesOnlyTheTemporaryTunCopy() {
@@ -147,6 +227,7 @@ class WarpRemoteLifecycleTest {
         runtime.stopProxy()
         runtime.turnOff(3)
         runtime.forceTerminate()
+        assertFalse(runtime.isStopConfirmed())
         assertEquals("disconnected", runtime.version())
         verifyOrder {
             process.resetProxyGlobals()

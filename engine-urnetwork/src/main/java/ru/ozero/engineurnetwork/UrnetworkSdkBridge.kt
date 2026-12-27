@@ -18,6 +18,7 @@ interface UrnetworkSdkBridge {
     ): StartResult
     suspend fun stop()
     fun isRunning(): Boolean
+    fun isStopConfirmed(): Boolean = !isRunning()
     suspend fun attachTun(tunFd: Int): AttachResult
     suspend fun attachRelayTun(tunFd: Int): AttachResult = attachTun(tunFd)
 

@@ -4,6 +4,8 @@ import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
 import com.bringyour.sdk.DeviceLocal
+import com.bringyour.sdk.IoLoop
+import com.bringyour.sdk.IoLoopDoneCallback
 import com.bringyour.sdk.LocalState
 import com.bringyour.sdk.NetworkSpace
 import com.bringyour.sdk.NetworkSpaceManager
@@ -14,6 +16,7 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.mockkStatic
 import io.mockk.spyk
+import io.mockk.slot
 import io.mockk.verify
 import java.io.File
 import kotlin.coroutines.Continuation
@@ -86,6 +89,33 @@ class UrnetworkRuntimeFailureTest {
     }
 
     @Test
+    fun `failed startup device close does not confirm stop for automatic retry`() = session {
+        val space = UrnetworkRuntime.ensure(app)
+        val faulty = spyk(DeviceLocal(networkSpace = space))
+        every { faulty.openConnectViewController() } throws failure
+        every { faulty.close() } throws failure
+        space.deviceFactory = { faulty }
+        assertIs<UrnetworkSdkBridge.StartResult.Failed>(start())
+        bridge.stop()
+        assertFalse(bridge.isStopConfirmed())
+    }
+
+    @Test
+    fun `automatic retry waits for asynchronous io loop completion`() = session {
+        val callback = slot<IoLoopDoneCallback>()
+        val loop = mockk<IoLoop>(relaxed = true)
+        mockkStatic(Sdk::class) {
+            every { Sdk.newIoLoop(any(), any(), capture(callback)) } returns loop
+            assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
+            assertEquals(UrnetworkSdkBridge.AttachResult.Success, bridge.attachTun(42))
+            bridge.stop()
+            assertFalse(bridge.isStopConfirmed())
+            callback.captured.ioLoopDone()
+            assertTrue(bridge.isStopConfirmed())
+        }
+    }
+
+    @Test
     fun `location device tolerates key persistence failure and loss of local state`() = session {
         val space = UrnetworkRuntime.ensure(app)
         val state = spyk(LocalState())
@@ -119,6 +149,7 @@ class UrnetworkRuntimeFailureTest {
                     if (timeout) awaitCancellation() else throw failure
                 }
                 bridge.stop()
+                assertFalse(bridge.isStopConfirmed())
             }
             assertFalse(bridge.isRunning())
             assertFalse(bridge.isDeviceAvailable())
@@ -149,7 +180,7 @@ class UrnetworkRuntimeFailureTest {
             verify(exactly = 1) { Sdk.newNetworkSpaceManager(any()) }
             verify(exactly = 2) { Sdk.setMemoryLimit(64L * 1024 * 1024) }
             every { manager.activeNetworkSpace = null } throws failure
-            UrnetworkRuntime.release()
+            assertFalse(UrnetworkRuntime.release())
             verify(exactly = 1) { Sdk.freeMemory() }
             assertNull(UrnetworkRuntime.space())
             assertNull(UrnetworkRuntime.manager())

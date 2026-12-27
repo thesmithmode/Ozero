@@ -31,9 +31,8 @@ class ModernOutboundConfigTest {
         }
         val outbound = outbound(bean)
         assertEquals("hysteria2", outbound.getString("type"))
-        assertEquals(listOf("443", "1000:1002"), outbound.getJSONArray("server_ports").let {
-            (0 until it.length()).map(it::getString)
-        })
+        val ports = outbound.getJSONArray("server_ports")
+        assertEquals(listOf("443", "1000:1002"), (0 until ports.length()).map(ports::getString))
         assertFalse(outbound.has("server_port"))
         assertEquals("30s", outbound.getString("hop_interval"))
         assertEquals(10, outbound.getInt("up_mbps"))
@@ -45,9 +44,8 @@ class ModernOutboundConfigTest {
         assertTrue(tls.getBoolean("enabled"))
         assertFalse(tls.has("insecure"))
         assertEquals("tls.example", tls.getString("server_name"))
-        assertEquals(listOf("h3", "h2"), tls.getJSONArray("alpn").let {
-            (0 until it.length()).map(it::getString)
-        })
+        val alpn = tls.getJSONArray("alpn")
+        assertEquals(listOf("h3", "h2"), (0 until alpn.length()).map(alpn::getString))
     }
 
     @Test
@@ -123,8 +121,7 @@ class ModernOutboundConfigTest {
         val tuic = outbound(base(TuicBean()).apply { uuid = UUID })
         listOf(
             "congestion_control", "udp_relay_mode", "udp_over_stream", "zero_rtt_handshake", "heartbeat", "network",
-        )
-            .forEach { assertFalse(tuic.has(it), it) }
+        ).forEach { assertFalse(tuic.has(it), it) }
         assertEquals(443, tuic.getInt("server_port"))
         assertTrue(tuic.getJSONObject("tls").getBoolean("enabled"))
     }

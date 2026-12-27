@@ -98,6 +98,22 @@ class MasqueRuntimeTest {
     }
 
     @Test
+    fun `failed startup retains an unclosed child for subsequent cleanup`() = runBlocking {
+        val child = object : MasqueProcess {
+            override val alive = true
+            override fun exitCode(): Int = 1
+            override fun close(): Unit = throw IOException("still running")
+        }
+        val runtime = MasqueRuntime(
+            binary(), directory, MasqueProcessLauncher { child },
+            MasqueReadinessProbe { false }, startupTimeoutMs = 10,
+        )
+        assertThrows<IOException> { runBlocking { runtime.start(profile(), 1080, MasqueTransport.H3) } }
+        assertThrows<IOException> { runBlocking { runtime.stop() } }
+        assertTrue(child.alive)
+    }
+
+    @Test
     fun `listener without child owned readiness marker cannot report success`() = runBlocking {
         val child = Child(true)
         val runtime = MasqueRuntime(

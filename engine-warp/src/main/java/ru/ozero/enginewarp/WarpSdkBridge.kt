@@ -27,6 +27,8 @@ interface WarpSdkBridge {
 
     fun isRunning(): Boolean
 
+    fun isStopConfirmed(): Boolean = !isRunning()
+
     fun reprotectSockets()
 
     sealed interface AttachResult {

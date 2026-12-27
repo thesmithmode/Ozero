@@ -65,6 +65,7 @@ import ru.ozero.app.ui.settings.engines.UrnetworkLocationsViewModel
 import ru.ozero.app.ui.settings.engines.UrnetworkSettingsUiState
 import ru.ozero.app.ui.settings.engines.singbox.SingboxEngineSettingsViewModel
 import ru.ozero.app.ui.settings.engines.singbox.SingboxSettingsUiState
+import ru.ozero.app.ui.settings.engines.singboxChainTestViewModel
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.app.urnetwork.UrnetworkBalanceState
 import ru.ozero.commonvpn.HealthMonitor
@@ -100,6 +101,7 @@ class RootNavigationScreensFlowTest {
     }
 
     private fun render(screen: TopScreen, main: MainViewModel = mockk(relaxed = true)) {
+        register(singboxChainTestViewModel())
         val destination = RootNavigationDestination(
             screen = screen,
             onBack = { backClicks++ },
@@ -182,6 +184,7 @@ class RootNavigationScreensFlowTest {
         val singbox = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
         every { singbox.state } returns MutableStateFlow(SingboxSettingsUiState())
         register(singbox)
+        register(singboxChainTestViewModel())
         val main = idleMain()
         rule.setContent {
             CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {

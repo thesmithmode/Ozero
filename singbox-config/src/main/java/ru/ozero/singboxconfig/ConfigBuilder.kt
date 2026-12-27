@@ -4,8 +4,6 @@ package ru.ozero.singboxconfig
 
 import java.net.URI
 import java.util.Base64
-import org.json.JSONArray
-import org.json.JSONObject
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.WireGuardOutboundConfig
 import ru.ozero.singboxfmt.AbstractBean
@@ -740,59 +738,73 @@ object ConfigBuilder {
         }
 }
 
-private fun modernOutbound(bean: ModernTlsBean, tag: String, detour: String?): String {
+private fun modernOutbound(bean: ModernTlsBean, tag: String, detour: String?): String = buildString {
     val type = when (bean) {
         is Hysteria2Bean -> "hysteria2"
         is TuicBean -> "tuic"
         is AnyTlsBean -> "anytls"
         else -> error("Unsupported bean type")
     }
-    val out = JSONObject().put("type", type).put("tag", tag).put("server", bean.serverAddress)
-        .put("password", bean.password)
+    append("{\"type\":${jsonString(type)}")
+    appendModernString("tag", tag)
+    appendModernString("server", bean.serverAddress)
+    appendModernString("password", bean.password)
     if (bean is Hysteria2Bean && bean.serverPorts.isNotEmpty()) {
-        out.put("server_ports", JSONArray(bean.serverPorts.split(',').map { it.replace('-', ':') }))
+        append(",\"server_ports\":[")
+        append(bean.serverPorts.split(',').joinToString(",") { jsonString(it.replace('-', ':')) })
+        append(']')
     } else {
-        out.put("server_port", bean.serverPort)
+        append(",\"server_port\":${bean.serverPort}")
     }
-    if (detour != null) out.put("detour", detour)
-    val tls = JSONObject().put("enabled", true)
-    if (bean.sni.isNotEmpty()) tls.put("server_name", bean.sni)
-    if (bean.alpn.isNotEmpty()) tls.put("alpn", JSONArray(bean.alpn.split(',')))
-    out.put("tls", tls)
+    if (detour != null) appendModernString("detour", detour)
+    append(",\"tls\":{\"enabled\":true")
+    if (bean.sni.isNotEmpty()) appendModernString("server_name", bean.sni)
+    if (bean.alpn.isNotEmpty()) {
+        append(",\"alpn\":[")
+        append(bean.alpn.split(',').joinToString(",", transform = ::jsonString))
+        append(']')
+    }
+    append('}')
     when (bean) {
-        is Hysteria2Bean -> addHysteriaOptions(out, bean)
-        is TuicBean -> addTuicOptions(out, bean)
-        is AnyTlsBean -> addAnyTlsOptions(out, bean)
+        is Hysteria2Bean -> appendHysteriaOptions(bean)
+        is TuicBean -> appendTuicOptions(bean)
+        is AnyTlsBean -> appendAnyTlsOptions(bean)
     }
-    return out.toString()
+    append('}')
 }
 
-private fun addHysteriaOptions(out: JSONObject, bean: Hysteria2Bean) {
-    if (bean.hopInterval.isNotEmpty()) out.put("hop_interval", bean.hopInterval)
-    if (bean.upMbps != 0) out.put("up_mbps", bean.upMbps)
-    if (bean.downMbps != 0) out.put("down_mbps", bean.downMbps)
+private fun StringBuilder.appendModernString(key: String, value: String) {
+    append(',').append(jsonString(key)).append(':').append(jsonString(value))
+}
+
+private fun StringBuilder.appendHysteriaOptions(bean: Hysteria2Bean) {
+    if (bean.hopInterval.isNotEmpty()) appendModernString("hop_interval", bean.hopInterval)
+    if (bean.upMbps != 0) append(",\"up_mbps\":${bean.upMbps}")
+    if (bean.downMbps != 0) append(",\"down_mbps\":${bean.downMbps}")
     if (bean.obfs.isNotEmpty()) {
-        out.put("obfs", JSONObject().put("type", bean.obfs).put("password", bean.obfsPassword))
+        append(",\"obfs\":{\"type\":${jsonString(bean.obfs)}")
+        appendModernString("password", bean.obfsPassword)
+        append('}')
     }
-    if (bean.network.isNotEmpty()) out.put("network", bean.network)
+    if (bean.network.isNotEmpty()) appendModernString("network", bean.network)
 }
 
-private fun addTuicOptions(out: JSONObject, bean: TuicBean) {
-    out.put("uuid", bean.uuid)
-    if (bean.congestionControl.isNotEmpty()) out.put("congestion_control", bean.congestionControl)
-    if (bean.udpRelayMode.isNotEmpty()) out.put("udp_relay_mode", bean.udpRelayMode)
-    if (bean.udpOverStream) out.put("udp_over_stream", true)
-    if (bean.zeroRttHandshake) out.put("zero_rtt_handshake", true)
-    if (bean.heartbeat.isNotEmpty()) out.put("heartbeat", bean.heartbeat)
-    if (bean.network.isNotEmpty()) out.put("network", bean.network)
+private fun StringBuilder.appendTuicOptions(bean: TuicBean) {
+    appendModernString("uuid", bean.uuid)
+    if (bean.congestionControl.isNotEmpty()) appendModernString("congestion_control", bean.congestionControl)
+    if (bean.udpRelayMode.isNotEmpty()) appendModernString("udp_relay_mode", bean.udpRelayMode)
+    if (bean.udpOverStream) append(",\"udp_over_stream\":true")
+    if (bean.zeroRttHandshake) append(",\"zero_rtt_handshake\":true")
+    if (bean.heartbeat.isNotEmpty()) appendModernString("heartbeat", bean.heartbeat)
+    if (bean.network.isNotEmpty()) appendModernString("network", bean.network)
 }
 
-private fun addAnyTlsOptions(out: JSONObject, bean: AnyTlsBean) {
+private fun StringBuilder.appendAnyTlsOptions(bean: AnyTlsBean) {
     if (bean.idleSessionCheckInterval.isNotEmpty()) {
-        out.put("idle_session_check_interval", bean.idleSessionCheckInterval)
+        appendModernString("idle_session_check_interval", bean.idleSessionCheckInterval)
     }
-    if (bean.idleSessionTimeout.isNotEmpty()) out.put("idle_session_timeout", bean.idleSessionTimeout)
-    if (bean.minIdleSession != 0) out.put("min_idle_session", bean.minIdleSession)
+    if (bean.idleSessionTimeout.isNotEmpty()) appendModernString("idle_session_timeout", bean.idleSessionTimeout)
+    if (bean.minIdleSession != 0) append(",\"min_idle_session\":${bean.minIdleSession}")
 }
 
 private fun AbstractBean.hasRoutableServerAddress(): Boolean {

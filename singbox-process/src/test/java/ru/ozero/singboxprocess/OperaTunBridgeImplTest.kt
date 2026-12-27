@@ -13,6 +13,7 @@ import io.mockk.slot
 import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -65,6 +66,7 @@ class OperaTunBridgeImplTest {
             assertFalse(bridge.isRunning())
             bridge.stop()
             bridge.stop()
+            assertTrue(bridge.isStopConfirmed())
             verify(exactly = 1) { f.remote.stopAndWait(any(), 3000L) }
             verify(exactly = 1) { f.context.unbindService(any()) }
             assertFalse(bridge.isRunning())
@@ -121,6 +123,7 @@ class OperaTunBridgeImplTest {
             val bridge = OperaTunBridgeImpl(f.context, startRpcTimeoutMs = 100, abandonedCleanupTimeoutMs = 100)
             assertFalse(bridge.start(42, "{}"))
             assertTrue(entered.await(1, TimeUnit.SECONDS))
+            assertFalse(bridge.isStopConfirmed())
             assertFalse(bridge.isRunning())
             assertFalse(bridge.start(42, "{}"))
             verify(exactly = 1) { f.context.bindService(any<Intent>(), capture(connection), any<Int>()) }
@@ -141,6 +144,21 @@ class OperaTunBridgeImplTest {
         } finally {
             unblock.countDown()
             unmockkStatic(ParcelFileDescriptor::class)
+        }
+    }
+
+    @Test
+    fun `unacknowledged tun stop never confirms automatic retry`() = runBlocking {
+        val f = Fixture()
+        every { f.remote.stopAndWait(any(), any()) } returns false
+        mockkStatic(ParcelFileDescriptor::class) {
+            every { ParcelFileDescriptor.fromFd(42) } returns f.fd
+            val bridge = OperaTunBridgeImpl(f.context)
+            assertTrue(bridge.start(42, "{}"))
+            bridge.stop()
+            assertFalse(bridge.isStopConfirmed())
+            bridge.stop()
+            assertFalse(bridge.isStopConfirmed())
         }
     }
 
@@ -265,6 +283,36 @@ class OperaTunBridgeImplTest {
     }
 
     @Test
+    fun `stop cannot be confirmed between clearing session and beginning remote stop`() = runBlocking {
+        val f = Fixture()
+        val sessionCleared = CountDownLatch(1)
+        val proceed = CountDownLatch(1)
+        mockkStatic(ParcelFileDescriptor::class)
+        every { ParcelFileDescriptor.fromFd(42) } returns f.fd
+        try {
+            val bridge = OperaTunBridgeImpl(f.context)
+            assertTrue(bridge.start(42, "{}"))
+            bridge.afterSessionClearedForStop = {
+                sessionCleared.countDown()
+                check(proceed.await(5, TimeUnit.SECONDS))
+            }
+            val stopping = async(Dispatchers.IO) { bridge.stop() }
+            try {
+                assertTrue(sessionCleared.await(2, TimeUnit.SECONDS))
+                verify(exactly = 0) { f.remote.stopAndWait(any(), any()) }
+                assertFalse(bridge.isStopConfirmed())
+            } finally {
+                proceed.countDown()
+            }
+            withTimeout(2_000) { stopping.await() }
+            assertTrue(bridge.isStopConfirmed())
+        } finally {
+            proceed.countDown()
+            unmockkStatic(ParcelFileDescriptor::class)
+        }
+    }
+
+    @Test
     fun `blocked stop returns and rejects replacement until owner cleanup finishes`() = runBlocking {
         val f = Fixture()
         val entered = CountDownLatch(1)
@@ -286,6 +334,7 @@ class OperaTunBridgeImplTest {
             assertTrue(bridge.start(42, "{}"))
             withTimeout(2_000) { bridge.stop() }
             assertTrue(entered.await(1, TimeUnit.SECONDS))
+            assertFalse(bridge.isStopConfirmed())
             assertFalse(bridge.isRunning())
             assertFalse(bridge.start(43, "{}"))
             verify(exactly = 1) { f.context.bindService(any<Intent>(), capture(connection), any<Int>()) }

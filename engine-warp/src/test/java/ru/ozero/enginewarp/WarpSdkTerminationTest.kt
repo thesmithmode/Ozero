@@ -73,6 +73,7 @@ class WarpSdkTerminationTest {
         verify(exactly = 2) { runtime.resetProxyGlobals() }
         verify(exactly = 2) { runtime.stopProxy() }
         verify(exactly = 1) { runtime.close() }
+        assertFalse(bridge.isStopConfirmed())
     }
 
     @Test

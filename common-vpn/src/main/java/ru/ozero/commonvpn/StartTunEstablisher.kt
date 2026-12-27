@@ -17,7 +17,9 @@ internal class StartTunEstablisher(
     var terminalFailure: Boolean = false
         private set
 
-    fun resetFailure() { terminalFailure = false }
+    fun resetFailure() {
+        terminalFailure = false
+    }
 
     suspend fun establishTunForEngine(
         engineId: EngineId,
@@ -47,7 +49,10 @@ internal class StartTunEstablisher(
         } catch (t: Throwable) {
             terminalFailure = true
             PersistentLoggers.error(TAG, "engine TUN establish threw: ${t.message}")
-            if (notifyFailure && !deps.engineWatchdog.handleEngineFailure(engineId, "VPN slot занят — выключите другой VPN")) {
+            if (notifyFailure && !deps.engineWatchdog.handleEngineFailure(
+                    engineId, "VPN slot занят — выключите другой VPN",
+                )
+            ) {
                 stopVpnRequest()
             }
             return null
@@ -58,7 +63,10 @@ internal class StartTunEstablisher(
                 TAG,
                 "engine TUN establish returned null — VPN slot занят другим приложением",
             )
-            if (notifyFailure && !deps.engineWatchdog.handleEngineFailure(engineId, "VPN slot занят — выключите другой VPN")) {
+            if (notifyFailure && !deps.engineWatchdog.handleEngineFailure(
+                    engineId, "VPN slot занят — выключите другой VPN",
+                )
+            ) {
                 stopVpnRequest()
             }
             return null
@@ -92,6 +100,8 @@ internal class StartTunEstablisher(
                 ipv6Enabled = ipv6,
                 customDnsServers = customDns,
             ).establish()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (t: Throwable) {
             terminalFailure = true
             PersistentLoggers.error(TAG, "establish threw: ${t.message}")

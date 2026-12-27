@@ -156,6 +156,11 @@ class MasqueRuntime internal constructor(
             if (!started) {
                 try {
                     child?.close()
+                } catch (failure: Throwable) {
+                    // A failed close must remain owned so the orchestrator cannot retry
+                    // another engine while this child may still be alive.
+                    child?.let { session = Session(it, workspace, port) }
+                    throw failure
                 } finally {
                     workspace.deleteRecursively()
                 }

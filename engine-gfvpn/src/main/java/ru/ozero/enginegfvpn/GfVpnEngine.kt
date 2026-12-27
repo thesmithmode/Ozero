@@ -55,6 +55,8 @@ class GfVpnEngine(
     @Volatile
     private var runtime: GfVpnRuntime? = null
 
+    @Volatile private var stopConfirmed = true
+
     private var callback: ConnectivityManager.NetworkCallback? = null
     private var defaultCallback: ConnectivityManager.NetworkCallback? = null
     private var networkChanges: GfVpnNetworkChanges? = null
@@ -99,6 +101,7 @@ class GfVpnEngine(
         reset()
         val next = GfVpnRuntime(app)
         runtime = next
+        stopConfirmed = false
         try {
             val prefs = app.getSharedPreferences("gfvpn-local", Context.MODE_PRIVATE)
             val identifier = prefs.getString("client-id", null) ?: UUID.randomUUID().toString().also {
@@ -208,13 +211,19 @@ class GfVpnEngine(
     override suspend fun stop() {
         // A blocked probe/network callback cannot prevent the remote process from being aborted.
         val owner = runtime
+        if (owner != null) stopConfirmed = false
         if (!mutex.tryLock()) {
             owner?.close()
             mutex.withLock { if (runtime === owner) reset() }
             return
         }
         try {
-            if (runtime === owner && owner != null) withTimeoutOrNull(1500) { owner.stop().awaitResult() }
+            if (runtime === owner && owner != null) {
+                stopConfirmed = withTimeoutOrNull(1500) {
+                    owner.stop().awaitResult()
+                    true
+                } == true
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -224,6 +233,8 @@ class GfVpnEngine(
             mutex.unlock()
         }
     }
+
+    override fun isStoppedForRetry(): Boolean = runtime == null && stopConfirmed
 
     private fun observeNetworks(owner: GfVpnRuntime) {
         val manager = connectivity ?: return

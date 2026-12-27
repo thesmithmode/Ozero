@@ -1,9 +1,5 @@
 package ru.ozero.singboxprocess
 
-import io.nekohasekai.libbox.FakeConnection
-import io.nekohasekai.libbox.FakeEvent
-import io.nekohasekai.libbox.FakeEvents
-import io.nekohasekai.libbox.Libbox
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
@@ -16,6 +12,13 @@ import org.junit.jupiter.api.Test
 import ru.ozero.enginescore.RouteLogs
 import ru.ozero.enginescore.RouteNetwork
 import ru.ozero.enginescore.RoutePath
+import ru.ozero.singboxprocess.fake.CommandClientHandler
+import ru.ozero.singboxprocess.fake.CommandClientOptions
+import ru.ozero.singboxprocess.fake.ConnectionEventIterator
+import ru.ozero.singboxprocess.fake.FakeConnection
+import ru.ozero.singboxprocess.fake.FakeEvent
+import ru.ozero.singboxprocess.fake.FakeEvents
+import ru.ozero.singboxprocess.fake.Libbox
 
 class RouteObservationTest {
     @Test
@@ -62,7 +65,15 @@ class RouteObservationTest {
     fun `client records only known new connections and clears on close`() {
         RouteLogs.buffer.reset()
         Libbox.connected = CountDownLatch(1)
-        val observation = RouteObservation()
+        val observation = RouteObservation { name ->
+            when (name) {
+                "io.nekohasekai.libbox.CommandClientHandler" -> CommandClientHandler::class.java
+                "io.nekohasekai.libbox.CommandClientOptions" -> CommandClientOptions::class.java
+                "io.nekohasekai.libbox.ConnectionEventIterator" -> ConnectionEventIterator::class.java
+                "io.nekohasekai.libbox.Libbox" -> Libbox::class.java
+                else -> error("unexpected class")
+            }
+        }
         observation.start()
         assertTrue(Libbox.connected.await(5, TimeUnit.SECONDS))
         val client = Libbox.client
@@ -113,8 +124,6 @@ class RouteObservationTest {
         assertEquals(malformed, validatedObservationConfig(malformed, true) { assertEquals(malformed, it) })
     }
 
-
-
     @Test
     fun `each supported outbound type is classified case insensitively`() {
         val supported = listOf(
@@ -125,5 +134,4 @@ class RouteObservationTest {
         }
         assertEquals(RouteNetwork.UDP to RoutePath.DIRECT, classifyRoute("UDP", "DIRECT"))
     }
-
 }

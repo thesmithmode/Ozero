@@ -1,4 +1,4 @@
-package io.nekohasekai.libbox
+package ru.ozero.singboxprocess.fake
 
 import java.util.concurrent.CountDownLatch
 
@@ -7,8 +7,9 @@ interface CommandClientHandler {
 }
 
 class CommandClientOptions {
+    var command = 0
     fun addCommand(command: Int) {
-        Libbox.lastCommand = command
+        this.command = command
     }
 }
 
@@ -45,6 +46,7 @@ object Libbox {
 
     @JvmStatic
     fun newCommandClient(handler: CommandClientHandler, options: CommandClientOptions): FakeClient {
+        lastCommand = options.command
         client = FakeClient(handler)
         return client
     }

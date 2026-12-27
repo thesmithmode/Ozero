@@ -149,6 +149,8 @@ class EngineUrnetwork(
         sdkBridge.stop()
     }
 
+    override fun isStoppedForRetry(): Boolean = sdkBridge.isStopConfirmed()
+
     override suspend fun recover(): EnginePlugin.RecoverResult {
         if (!sdkBridge.isRunning()) {
             return EnginePlugin.RecoverResult.Failed("bridge not running")

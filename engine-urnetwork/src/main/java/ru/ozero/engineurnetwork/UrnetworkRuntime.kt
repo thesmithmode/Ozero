@@ -85,9 +85,11 @@ object UrnetworkRuntime {
             val sp = space
             if (mgr == null && sp == null) {
                 Log.i(TAG, "release skipped — runtime not initialised")
-                return@withLock
+                return@withLock true
             }
+            var confirmed = true
             if (mgr == null) {
+                confirmed = false
                 PersistentLoggers.warn(
                     TAG,
                     "release: manager == null but space != null — invariant violated, " +
@@ -96,14 +98,16 @@ object UrnetworkRuntime {
             } else {
                 runCatching { mgr.setActiveNetworkSpace(null) }
                     .onFailure {
+                        confirmed = false
                         PersistentLoggers.warn(TAG, "release setActiveNetworkSpace(null) threw: ${it.message}")
                     }
             }
             space = null
             manager = null
             runCatching { Sdk.freeMemory() }
-                .onFailure { PersistentLoggers.warn(TAG, "Sdk.freeMemory threw: ${it.message}") }
+                .onFailure { confirmed = false; PersistentLoggers.warn(TAG, "Sdk.freeMemory threw: ${it.message}") }
             Log.i(TAG, "runtime released pid=${android.os.Process.myPid()}")
+            confirmed
         }
     }
 }

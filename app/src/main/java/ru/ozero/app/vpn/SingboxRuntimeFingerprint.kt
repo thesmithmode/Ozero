@@ -145,7 +145,9 @@ internal suspend fun singboxRuntimeFingerprint(
     }
     val profilesById = profiles.associateBy { it.id }
     val missingProfileIds = buildList {
-        if (selectedProfileId != null && selectedProfileId !in profilesById) add(selectedProfileId)
+        if (selectedProfileId != null && selectedProfileId !in profilesById) {
+            add(selectedProfileId)
+        }
         chainSteps
             .map { it.profileId }
             .filter { it !in profilesById && it != selectedProfileId }
@@ -163,8 +165,8 @@ internal suspend fun singboxRuntimeFingerprint(
     val fingerprint = singboxRuntimeFingerprint(prefs, resolvedProfiles, chainSteps, autoProfiles, ipv6Enabled)
     val hasIncompleteSelection = selectedProfileId != null && fingerprint.selectedProfile == null
     val hasIncompleteChain = fingerprint.chainProfiles.any { it.profile == null }
-    val pinnedMissing = hasIncompleteSelection &&
-        selectedProfileId != null &&
-        prefs[ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY] == selectedProfileId
+    val pinnedMissing = hasIncompleteSelection
+        && selectedProfileId != null
+        && prefs[ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY] == selectedProfileId
     return fingerprint.takeUnless { (hasIncompleteSelection || hasIncompleteChain) && !pinnedMissing }
 }

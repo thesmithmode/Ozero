@@ -47,7 +47,7 @@ internal fun classifyRoute(network: String, outboundType: String): Pair<RouteNet
 }
 
 /** Uses only the existing libbox Unix command socket. Native metadata is never retained. */
-internal class RouteObservation {
+internal class RouteObservation(private val findClass: (String) -> Class<*> = Class::forName) {
     private val lock = Any()
     private var closed = false
     private var client: Any? = null
@@ -55,17 +55,17 @@ internal class RouteObservation {
     fun start() {
         Thread({
             runCatching {
-                val handlerType = Class.forName("io.nekohasekai.libbox.CommandClientHandler")
+                val handlerType = findClass("io.nekohasekai.libbox.CommandClientHandler")
                 val handler = Proxy.newProxyInstance(handlerType.classLoader, arrayOf(handlerType)) { _, method, args ->
                     if (method.name == "writeConnectionEvents") {
                         args?.firstOrNull()?.let { writeEvents(it) }
                     }
                     null
                 }
-                val optionsType = Class.forName("io.nekohasekai.libbox.CommandClientOptions")
+                val optionsType = findClass("io.nekohasekai.libbox.CommandClientOptions")
                 val options = optionsType.getConstructor().newInstance()
                 optionsType.getMethod("addCommand", Int::class.javaPrimitiveType).invoke(options, 4)
-                val libbox = Class.forName("io.nekohasekai.libbox.Libbox")
+                val libbox = findClass("io.nekohasekai.libbox.Libbox")
                 val connection = libbox.getMethod("newCommandClient", handlerType, optionsType)
                     .invoke(null, handler, options)
                 synchronized(lock) {
@@ -97,7 +97,7 @@ internal class RouteObservation {
     private fun writeEvents(events: Any) {
         runCatching {
             val iterator = events.javaClass.getMethod("iterator").invoke(events)
-            val iteratorType = Class.forName("io.nekohasekai.libbox.ConnectionEventIterator")
+            val iteratorType = findClass("io.nekohasekai.libbox.ConnectionEventIterator")
             val hasNext = iteratorType.getMethod("hasNext")
             val next = iteratorType.getMethod("next")
             while (hasNext.invoke(iterator) == true) {

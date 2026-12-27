@@ -129,6 +129,8 @@ class OperaEngine(
 
     override suspend fun stop() = lifecycle.stop { stopLocked() }
 
+    override fun isStoppedForRetry(): Boolean = tun.isStopConfirmed()
+
     private suspend fun stopLocked() {
         active = null
         currentStats.value = EngineStats()

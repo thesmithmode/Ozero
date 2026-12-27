@@ -36,6 +36,9 @@ class OperaEngineTest {
         var failure: Exception? = null
         var json = ""
         var beforeStart: suspend () -> Unit = {}
+        var stopConfirmed = true
+
+        override fun isStopConfirmed(): Boolean = stopConfirmed
 
         override suspend fun start(tunFd: Int, config: String): Boolean {
             beforeStart()
@@ -50,6 +53,17 @@ class OperaEngineTest {
         override suspend fun stop() {
             running = false
         }
+    }
+
+    @Test
+    fun `automatic retry requires confirmed tun stop`() = runTest {
+        val tun = FakeTun()
+        val plugin = engine(tun = tun)
+        tun.stopConfirmed = false
+        plugin.stop()
+        assertFalse(plugin.isStoppedForRetry())
+        tun.stopConfirmed = true
+        assertTrue(plugin.isStoppedForRetry())
     }
 
     private fun engine(

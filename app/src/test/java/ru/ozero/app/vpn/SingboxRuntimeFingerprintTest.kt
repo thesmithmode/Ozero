@@ -28,7 +28,9 @@ class SingboxRuntimeFingerprintTest {
         val other = profile(3, validBlob(3), name = "🇳🇱 Netherlands").copy(groupId = 8)
         val base = mutablePreferencesOf(selected to SingboxEngine.SELECTED_AUTO, group to 7L)
         val filtered = mutablePreferencesOf(
-            selected to SingboxEngine.SELECTED_AUTO, group to 7L, excluded to setOf("DE"),
+            selected to SingboxEngine.SELECTED_AUTO,
+            group to 7L,
+            excluded to setOf("DE"),
         )
         val before = singboxRuntimeFingerprint(base, listOf(first, second, other), emptyList())
         val after = singboxRuntimeFingerprint(filtered, listOf(first, second, other), emptyList())

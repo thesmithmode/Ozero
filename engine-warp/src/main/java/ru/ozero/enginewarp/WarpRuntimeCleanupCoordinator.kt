@@ -31,6 +31,11 @@ internal class WarpRuntimeCleanupCoordinator(
     private val cleanupJobLock = Any()
 
     @Volatile private var cleanupJob: Job? = null
+    @Volatile private var cleanupConfirmed = false
+    @Volatile private var forcedTerminationRequested = false
+    @Volatile private var cleanupUncertain = false
+
+    fun isStoppedForRetry(): Boolean = cleanupConfirmed && !cleanupUncertain && !forcedTerminationRequested && sdkBridge.isStopConfirmed()
 
     fun currentTunFd(): Int = savedTunFd.get()
 
@@ -51,6 +56,7 @@ internal class WarpRuntimeCleanupCoordinator(
                 true
             } == true
             if (!completed) {
+                cleanupConfirmed = false
                 PersistentLoggers.error(TAG, "WARP cleanup timed out; terminating isolated runtime")
                 forceTerminate()
                 withTimeoutOrNull(control.forceTerminationJoinTimeoutMs) { cleanup.join() }
@@ -76,10 +82,13 @@ internal class WarpRuntimeCleanupCoordinator(
 
     private fun getOrStartCleanupJob(): Job = synchronized(cleanupJobLock) {
         cleanupJob?.takeUnless { it.isCompleted } ?: scope.launch {
+            var successful = true
             runCatching { sdkBridge.stopProxy() }
-                .onFailure { PersistentLoggers.error(TAG, "stopProxy cleanup failed: ${it.message}") }
+                .onFailure { successful = false; PersistentLoggers.error(TAG, "stopProxy cleanup failed: ${it.message}") }
             runCatching { sdkBridge.detachTun() }
-                .onFailure { PersistentLoggers.error(TAG, "detachTun cleanup failed: ${it.message}") }
+                .onFailure { successful = false; PersistentLoggers.error(TAG, "detachTun cleanup failed: ${it.message}") }
+            if (!successful) cleanupUncertain = true
+            cleanupConfirmed = successful && sdkBridge.isStopConfirmed()
         }.also { launched ->
             cleanupJob = launched
             launched.invokeOnCompletion {
@@ -91,6 +100,7 @@ internal class WarpRuntimeCleanupCoordinator(
     }
 
     private fun forceTerminate() {
+        forcedTerminationRequested = true
         runCatching { sdkBridge.forceTerminate() }
             .onFailure { PersistentLoggers.error(TAG, "force termination failed: ${it.message}") }
     }
@@ -98,7 +108,7 @@ internal class WarpRuntimeCleanupCoordinator(
     private fun closeTunFd(fd: Int) {
         if (fd < 0) return
         runCatching { control.rawFdCloser(fd) }
-            .onFailure { PersistentLoggers.warn(TAG, "saved TUN fd close failed: ${it.message}") }
+            .onFailure { cleanupUncertain = true; PersistentLoggers.warn(TAG, "saved TUN fd close failed: ${it.message}") }
     }
 
     private companion object {

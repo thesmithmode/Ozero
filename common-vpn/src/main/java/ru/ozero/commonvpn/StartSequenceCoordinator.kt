@@ -122,7 +122,7 @@ class StartSequenceCoordinator(
         val split: SplitTunnelConfig,
         val mode: TrafficMode,
         val killswitch: Boolean,
-        val network: Any,
+        val network: Any?,
         val revision: Long,
     )
     private val autoRound = AtomicReference<AutoRound?>(null)
@@ -133,8 +133,7 @@ class StartSequenceCoordinator(
 
     suspend fun run(explicit: Boolean = false) {
         autoRound.set(null)
-        if (state.stopping.get()) return
-        cleanupFailed = false
+        if (state.stopping.get() || cleanupFailed) return
         hevMayBeRunning = false
         tunEstablisher.resetFailure()
         val revision = configRevision()
@@ -170,13 +169,17 @@ class StartSequenceCoordinator(
         val network = physicalNetwork()
         val priority = if (manualEngine == null && network != null && attemptHistory != null) {
             attemptHistory.candidates(network, effectiveSettings.engineAutoPriority)
-        } else effectiveSettings.engineAutoPriority
+        } else {
+            effectiveSettings.engineAutoPriority
+        }
         val picks = resolveEnginePicks(effectiveSettings.copy(engineAutoPriority = priority), trafficMode, manualEngine)
         if (!state.stopping.get()) {
             if (picks.isEmpty()) {
                 handleNoEnginePicks(manualEngine, effectiveSettings)
             } else {
-                startCandidates(picks, manualEngine, effectiveSettings, splitConfig, trafficMode, killswitch, network, revision)
+                startCandidates(
+                    picks, manualEngine, effectiveSettings, splitConfig, trafficMode, killswitch, network, revision,
+                )
             }
         }
     }
@@ -299,20 +302,11 @@ class StartSequenceCoordinator(
             if (state.stopping.get()) return
             val networkStable = network != null && physicalNetwork() == network
             if (success) {
-                val latest = readStartupSetting { deps.settingsRepository.settings.first() }
-                    ?.withSelectedWarpTransport()
-                    ?.let(state.platformRequest::select)
-                val selectionChanged = latest == null || latest.manualEngine != manualEngine ||
-                    (manualEngine == null && latest.engineAutoPriority != settings.engineAutoPriority)
-                if (selectionChanged || (network != null && !networkStable) || configRevision() != revision) {
-                    deps.engineWatchdog.handleEngineFailure(pick.first, "connection changed during startup")
-                    return
-                }
-                if (networkStable && configRevision() == revision) attemptHistory?.succeeded(network!!, pick.first)
-                if (manualEngine == null && networkStable && !isLast && configRevision() == revision) {
-                    autoRound.set(AutoRound(pick.first, picks.drop(index + 1), settings,
-                        splitConfig, trafficMode, killswitch, network!!, revision))
-                }
+                val round = AutoRound(
+                    pick.first, picks.drop(index + 1), settings,
+                    splitConfig, trafficMode, killswitch, network, revision,
+                )
+                recordSuccessfulCandidate(round, manualEngine, networkStable)
                 return
             }
             if (networkStable && candidateEngineFailed && configRevision() == revision) {
@@ -322,7 +316,8 @@ class StartSequenceCoordinator(
                 deps.engineWatchdog.handleEngineFailure(pick.first, "network changed during startup")
                 return
             }
-            if (tunEstablisher.terminalFailure &&
+            if (
+                tunEstablisher.terminalFailure &&
                 (killswitch || manualEngine != null || !runCatching(vpnPermissionGranted).getOrDefault(false))
             ) {
                 if (!isLast && !deps.engineWatchdog.handleEngineFailure(pick.first, "VPN interface unavailable")) {
@@ -332,16 +327,15 @@ class StartSequenceCoordinator(
             }
             if (!isLast) {
                 val latest = readStartupSetting { deps.settingsRepository.settings.first() }
-                val unchanged = latest != null && latest.manualEngine == null &&
-                    latest.copy(trafficMode = settings.trafficMode) == settings && configRevision() == revision
+                val unchanged = sameAutoSettings(latest, settings) && configRevision() == revision
                 val cleaned = resetAfterAutoCandidateFailure(pick.first, preserveTunOnFailure)
                 val afterCleanup = readStartupSetting { deps.settingsRepository.settings.first() }
-                val stillUnchanged = afterCleanup != null && afterCleanup.manualEngine == null &&
-                    afterCleanup.copy(trafficMode = settings.trafficMode) == settings
+                val stillUnchanged = sameAutoSettings(afterCleanup, settings)
                 val permissionLost = tunEstablisher.terminalFailure &&
                     !runCatching(vpnPermissionGranted).getOrDefault(false)
-                if (!cleaned || !unchanged || !stillUnchanged ||
-                    permissionLost || configRevision() != revision || (network != null && physicalNetwork() != network)) {
+                val environmentChanged = permissionLost || configRevision() != revision ||
+                    (network != null && physicalNetwork() != network)
+                if (!cleaned || !unchanged || !stillUnchanged || environmentChanged) {
                     if (!state.stopping.get()) {
                         deps.tunnelController.onProbing(pick.first)
                         deps.engineWatchdog.handleEngineFailure(pick.first, "automatic retry interrupted")
@@ -352,24 +346,51 @@ class StartSequenceCoordinator(
         }
     }
 
+    private suspend fun recordSuccessfulCandidate(round: AutoRound, manualEngine: EngineId?, networkStable: Boolean) {
+        val latest = readStartupSetting { deps.settingsRepository.settings.first() }
+            ?.withSelectedWarpTransport()
+            ?.let(state.platformRequest::select)
+        val selectionChanged = latest == null || latest.manualEngine != manualEngine ||
+            (manualEngine == null && latest.engineAutoPriority != round.settings.engineAutoPriority)
+        if (selectionChanged || (round.network != null && !networkStable) || configRevision() != round.revision) {
+            deps.engineWatchdog.handleEngineFailure(round.engine, "connection changed during startup")
+            return
+        }
+        val network = round.network ?: return
+        if (networkStable && configRevision() == round.revision) attemptHistory?.succeeded(network, round.engine)
+        if (
+            manualEngine == null && networkStable && round.remaining.isNotEmpty() && configRevision() == round.revision
+        ) {
+            autoRound.set(round)
+        }
+    }
+
+    private fun sameAutoSettings(latest: SettingsModel?, expected: SettingsModel): Boolean =
+        latest != null && latest.manualEngine == null &&
+            latest.copy(trafficMode = expected.trafficMode) == expected
+
     /** Claims only one confirmed failure from the currently connected auto round. */
     fun claimConfirmedFailure(engineId: EngineId): (suspend () -> Unit)? {
         val round = autoRound.get() ?: return null
-        if (round.engine != engineId || state.stopping.get() ||
+        if (
+            round.engine != engineId || state.stopping.get() ||
             (deps.tunnelController.state.value as? TunnelState.Connected)?.engineId != engineId ||
-            !autoRound.compareAndSet(round, null)) return null
+            !autoRound.compareAndSet(round, null)
+        ) {
+            return null
+        }
         return retry@{
             currentCoroutineContext().ensureActive()
             if (state.stopping.get()) return@retry
             val latest = readStartupSetting { deps.settingsRepository.settings.first() }
-            val valid = latest != null && latest.manualEngine == null &&
-                latest.copy(trafficMode = round.settings.trafficMode) == round.settings &&
+            val valid = sameAutoSettings(latest, round.settings) &&
                 physicalNetwork() == round.network && configRevision() == round.revision
             if (!valid) {
                 deps.engineWatchdog.handleEngineFailure(engineId, "automatic retry interrupted")
                 return@retry
             }
-            attemptHistory?.failed(round.network, engineId)
+            val network = round.network ?: return@retry
+            attemptHistory?.failed(network, engineId)
             deps.engineWatchdog.cancelWatchers()
             runCatching { deps.healthMonitor.stop() }
             deps.statsLogger.cancel()
@@ -380,14 +401,18 @@ class StartSequenceCoordinator(
             currentCoroutineContext().ensureActive()
             if (state.stopping.get()) return@retry
             val afterCleanup = readStartupSetting { deps.settingsRepository.settings.first() }
-            if (afterCleanup == null || afterCleanup.manualEngine != null ||
-                afterCleanup.copy(trafficMode = round.settings.trafficMode) != round.settings ||
-                physicalNetwork() != round.network || configRevision() != round.revision) {
+            if (
+                !sameAutoSettings(afterCleanup, round.settings) || physicalNetwork() != round.network ||
+                configRevision() != round.revision
+            ) {
                 deps.tunnelController.onProbing(engineId)
                 deps.engineWatchdog.handleEngineFailure(engineId, "automatic retry interrupted")
                 return@retry
             }
-            startCandidates(round.remaining, null, round.settings, round.split, round.mode, round.killswitch, round.network, round.revision)
+            startCandidates(
+                round.remaining, null, round.settings, round.split, round.mode,
+                round.killswitch, round.network, round.revision,
+            )
         }
     }
 
@@ -495,15 +520,14 @@ class StartSequenceCoordinator(
     ): EngineConfig? {
         val byedpi = deps.enginePlugins.firstOrNull { it.id == EngineChains.singboxExplicitUpstream }
         val singbox = deps.enginePlugins.firstOrNull { it.id == EngineId.SINGBOX }
-        if (byedpi == null || singbox == null ||
-            !byedpi.capabilities.providesLocalSocksWithoutUpstream ||
-            !singbox.capabilities.supportsUpstreamSocks ||
-            (activeConfig as? EngineConfig.Singbox)?.routingConfigJson != null
-        ) {
+        val pairUnavailable = byedpi == null || singbox == null ||
+            !byedpi.capabilities.providesLocalSocksWithoutUpstream || !singbox.capabilities.supportsUpstreamSocks
+        val incompatibleRouting = (activeConfig as? EngineConfig.Singbox)?.routingConfigJson != null
+        if (pairUnavailable || incompatibleRouting) {
             reportEngineFailure(activeEngineId, "chain unavailable", notifyFailure)
             return null
         }
-        return byedpi.buildProxyConfigAwaitingStorage(settings) ?: run {
+        return byedpi?.buildProxyConfigAwaitingStorage(settings) ?: run {
             reportEngineFailure(activeEngineId, "chain configuration unavailable", notifyFailure)
             null
         }
@@ -603,7 +627,10 @@ class StartSequenceCoordinator(
             stopChainForRetry()
             if (notifyFailure && !deps.engineWatchdog.handleEngineFailure(
                     activeEngineId, "establishTun fail after startChain",
-                )) stopVpnRequest()
+                )
+            ) {
+                stopVpnRequest()
+            }
             return null
         }
         state.lockdownStartupFdRef.getAndSet(null)?.runCatching { close() }
@@ -787,6 +814,9 @@ class StartSequenceCoordinator(
             val rawDupFd = fd.dup().detachFd()
             val result = try {
                 engine.attachTun(rawDupFd)
+            } catch (cancelled: CancellationException) {
+                runCatching { ParcelFileDescriptor.adoptFd(rawDupFd).close() }
+                throw cancelled
             } catch (t: Throwable) {
                 runCatching { ParcelFileDescriptor.adoptFd(rawDupFd).close() }
                 if (!preserveTunOnFailure) runCatching { state.tunFdRef.getAndSet(null)?.close() }

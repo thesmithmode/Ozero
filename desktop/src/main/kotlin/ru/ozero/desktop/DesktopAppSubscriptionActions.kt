@@ -11,8 +11,9 @@ import ru.ozero.desktop.settings.AUTO_SUBSCRIPTIONS_REFRESH_ID
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopBackupRollbackException
 import ru.ozero.desktop.settings.DesktopPreferencesStore
-import ru.ozero.desktop.settings.DesktopSingboxProfileStore
 import ru.ozero.desktop.settings.DesktopSingboxPresets
+import ru.ozero.desktop.settings.DesktopSingboxProfileStore
+import ru.ozero.desktop.settings.DesktopSingboxShareImportException
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.desktop.settings.DesktopSubscriptionRefreshException
@@ -21,10 +22,8 @@ import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.MAX_SINGBOX_CHAIN_PROFILES
 import ru.ozero.desktop.settings.capSubscriptionProfiles
 import ru.ozero.desktop.settings.dueDesktopSubscriptions
-import ru.ozero.desktop.settings.desktopString
 import ru.ozero.desktop.settings.fitDesktopSubscriptionRefreshes
 import ru.ozero.desktop.settings.importDesktopManualSingboxGroup
-import ru.ozero.desktop.settings.DesktopSingboxShareImportException
 import ru.ozero.desktop.settings.isSupportedSubscriptionUrl
 import ru.ozero.desktop.settings.refreshDesktopSubscriptionBatch
 import ru.ozero.desktop.settings.removeDesktopSubscriptionGroup
@@ -531,17 +530,21 @@ internal val DesktopAppState.importManualSingboxLinks: (String, String) -> Boole
     val result = runCatching { importDesktopManualSingboxGroup(subscriptionStore, subscriptionGroups, name, links) }
     result.onSuccess {
         subscriptionGroups = it
-        manualImportError = null
+        manualImportErrorKey = null
     }.onFailure { failure ->
-        val code = when ((failure as? DesktopSingboxShareImportException)?.errorCode) {
-            "empty" -> "empty"
-            "unsupported", "insecure_tls" -> "unsupported"
-            "invalid", "too_large", "too_many" -> "parse"
-            else -> "storage"
-        }
-        manualImportError = desktopString("singbox_manual_links_error_$code")
+        manualImportErrorKey = manualSingboxImportErrorKey(failure)
     }
     result.isSuccess
+}
+
+internal fun manualSingboxImportErrorKey(failure: Throwable): String {
+    val code = when ((failure as? DesktopSingboxShareImportException)?.errorCode) {
+        "empty" -> "empty"
+        "unsupported", "insecure_tls" -> "unsupported"
+        "invalid", "too_large", "too_many" -> "parse"
+        else -> "storage"
+    }
+    return "singbox_manual_links_error_$code"
 }
 
 internal val DesktopAppState.editSubscription: (String, String, String) -> Boolean get() = edit@{ id, name, url ->

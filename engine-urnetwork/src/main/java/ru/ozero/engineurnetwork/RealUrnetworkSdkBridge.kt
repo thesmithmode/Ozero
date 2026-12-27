@@ -34,6 +34,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import ru.ozero.enginescore.PersistentLoggers
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.coroutineContext
@@ -77,6 +78,9 @@ class RealUrnetworkSdkBridge(
     private val unpaidBytesRef = AtomicReference(0L)
     private val sharingTrafficLogged = AtomicBoolean(false)
     private val running = AtomicBoolean(false)
+    private val cleanupUncertain = AtomicBoolean(false)
+    private val cleanupInProgress = AtomicBoolean(false)
+    private val pendingLoopCompletion = AtomicInteger(0)
     private val preferredLocationRef = AtomicReference<UrnetworkLocationSelection?>(null)
     private val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val contractStatusListener = UrnetworkContractStatusListener()
@@ -292,6 +296,7 @@ class RealUrnetworkSdkBridge(
     }
 
     override suspend fun stop() {
+        cleanupInProgress.set(true)
         running.set(false)
         startJobRef.getAndSet(null)?.let { active ->
             if (active.isActive) {
@@ -307,10 +312,17 @@ class RealUrnetworkSdkBridge(
         }
         // The orchestrator can time out a stop. Resource ownership remains here
         // until the SDK has actually closed, even if the caller is cancelled.
-        withContext(NonCancellable) {
-            lifecycleMutex.withLock {
-                stopUnderLock()
+        try {
+            withContext(NonCancellable) {
+                lifecycleMutex.withLock {
+                    stopUnderLock()
+                }
             }
+        } catch (failure: Throwable) {
+            cleanupUncertain.set(true)
+            throw failure
+        } finally {
+            cleanupInProgress.set(false)
         }
     }
 
@@ -336,26 +348,28 @@ class RealUrnetworkSdkBridge(
                     closeJwtRefreshListener(jwtRefreshSub)
                     walletVcRef.getAndSet(null)?.also { vc ->
                         runCatching { vc.close() }
-                            .onFailure { PersistentLoggers.warn(TAG, "walletVc.close threw: ${it.message}") }
+                            .onFailure { cleanupUncertain.set(true); PersistentLoggers.warn(TAG, "walletVc.close threw: ${it.message}") }
                     }
                     connectVcRef.getAndSet(null)?.also { vc ->
                         runCatching { vc.disconnect() }
-                            .onFailure { PersistentLoggers.warn(TAG, "connectVc.disconnect threw: ${it.message}") }
+                            .onFailure { cleanupUncertain.set(true); PersistentLoggers.warn(TAG, "connectVc.disconnect threw: ${it.message}") }
                         runCatching { vc.close() }
-                            .onFailure { PersistentLoggers.warn(TAG, "connectVc.close threw: ${it.message}") }
+                            .onFailure { cleanupUncertain.set(true); PersistentLoggers.warn(TAG, "connectVc.close threw: ${it.message}") }
                     }
                     val hadLoop = ioLoopRef.getAndSet(null)?.also { loop ->
                         runCatching { loop.close() }
-                            .onFailure { PersistentLoggers.warn(TAG, "ioLoop.close threw: ${it.message}") }
+                            .onFailure { cleanupUncertain.set(true); PersistentLoggers.warn(TAG, "ioLoop.close threw: ${it.message}") }
                     } != null
                     if (!hadLoop) {
                         deviceRef.getAndSet(null)?.also { device -> closeDevice(device) }
                     } else {
                         deviceRef.set(null)
                     }
+                    true
                 }
             }
             if (completed == null) {
+                cleanupUncertain.set(true)
                 PersistentLoggers.warn(TAG, "stop timed out after ${STOP_TIMEOUT_MS}ms - refs cleared")
             }
             if (!releaseRuntime) return
@@ -381,11 +395,13 @@ class RealUrnetworkSdkBridge(
                     )
                     false
                 }
+                releaseOutcome.getOrNull() == false -> false
                 else -> true
             }
             if (released) {
                 Log.i(TAG, "stop complete - runtime released")
             } else {
+                cleanupUncertain.set(true)
                 PersistentLoggers.warn(TAG, "stop complete - runtime release not confirmed")
             }
         } finally {
@@ -395,12 +411,15 @@ class RealUrnetworkSdkBridge(
 
     private fun closeDevice(device: DeviceLocal) {
         runCatching { device.setTunnelStarted(false) }
-            .onFailure { PersistentLoggers.warn(TAG, "setTunnelStarted(false) threw: ${it.message}") }
+            .onFailure { cleanupUncertain.set(true); PersistentLoggers.warn(TAG, "setTunnelStarted(false) threw: ${it.message}") }
         runCatching { device.close() }
-            .onFailure { PersistentLoggers.warn(TAG, "device.close threw: ${it.message}") }
+            .onFailure { cleanupUncertain.set(true); PersistentLoggers.warn(TAG, "device.close threw: ${it.message}") }
     }
 
     override fun isRunning(): Boolean = running.get()
+
+    override fun isStopConfirmed(): Boolean = !running.get() && !cleanupInProgress.get() &&
+        !cleanupUncertain.get() && pendingLoopCompletion.get() == 0
 
     override fun connectTo(location: UrnetworkSdkBridge.LocationToken) {
         if (!running.get()) {
@@ -972,22 +991,27 @@ class RealUrnetworkSdkBridge(
                 val ended = AtomicBoolean(false)
                 val callback = IoLoopDoneCallback {
                     if (!ended.compareAndSet(false, true)) return@IoLoopDoneCallback
-                    PersistentLoggers.info(TAG, "IoLoop done - tunnel ended")
-                    if (!deviceRef.compareAndSet(capturedDevice, null)) {
-                        return@IoLoopDoneCallback closeDevice(capturedDevice)
-                    }
-                    val wasRunning = running.compareAndSet(true, false)
-                    tunnelStartedRef.set(false)
-                    connectIssuedRef.set(false)
-                    closeDevice(capturedDevice)
-                    if (wasRunning) {
-                        PersistentLoggers.error(
-                            TAG,
-                            "IoLoop ended unexpectedly - Go runtime crash in URnetwork SDK",
-                        )
-                        runCatching { onIoLoopDied("io-loop-ended") }
+                    try {
+                        PersistentLoggers.info(TAG, "IoLoop done - tunnel ended")
+                        if (!deviceRef.compareAndSet(capturedDevice, null)) {
+                            return@IoLoopDoneCallback closeDevice(capturedDevice)
+                        }
+                        val wasRunning = running.compareAndSet(true, false)
+                        tunnelStartedRef.set(false)
+                        connectIssuedRef.set(false)
+                        closeDevice(capturedDevice)
+                        if (wasRunning) {
+                            PersistentLoggers.error(
+                                TAG,
+                                "IoLoop ended unexpectedly - Go runtime crash in URnetwork SDK",
+                            )
+                            runCatching { onIoLoopDied("io-loop-ended") }
+                        }
+                    } finally {
+                        pendingLoopCompletion.decrementAndGet()
                     }
                 }
+                pendingLoopCompletion.incrementAndGet()
                 val loop = Sdk.newIoLoop(capturedDevice, tunFd, callback)
                 ioLoopRef.set(loop)
                 if (ended.get()) return@withContext UrnetworkSdkBridge.AttachResult.Failed("IoLoop ended during attach")
@@ -1034,7 +1058,9 @@ class RealUrnetworkSdkBridge(
         val jwtRefreshSub = invalidateJwtRefreshListener()
         withContext(Dispatchers.Main.immediate) {
             closeJwtRefreshListener(jwtRefreshSub)
-            deviceRef.getAndSet(null)?.also { runCatching { it.close() } }
+            deviceRef.getAndSet(null)?.also { device ->
+                runCatching { device.close() }.onFailure { cleanupUncertain.set(true) }
+            }
         }
     }
 

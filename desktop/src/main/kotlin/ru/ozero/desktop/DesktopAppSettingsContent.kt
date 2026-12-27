@@ -268,6 +268,8 @@ private fun DesktopAppState.AppSettingsSingbox(
     }
     val autoPlan = if (singboxAutomaticSelected) singboxAutomaticPlan else null
     val saveFailed = desktopString("desktop_onboarding_save_failed")
+    val importErrorKey = manualImportErrorKey
+    val manualImportError = if (importErrorKey == null) null else desktopString(importErrorKey)
     SingboxProfileSettingsScreen(
         modifier = modifier,
         advanced = advanced,
@@ -369,7 +371,7 @@ private fun DesktopAppState.AppSettingsSingbox(
 
 private fun DesktopAppState.singboxSubscriptionActions() = SingboxSubscriptionActions(
     onImportManualLinks = importManualSingboxLinks,
-    onClearManualImportError = { manualImportError = null },
+    onClearManualImportError = { manualImportErrorKey = null },
     onAddSubscription = addSubscription,
     onEditSubscription = editSubscription,
     onRefreshSubscription = { id -> refreshSubscription(id, null) },

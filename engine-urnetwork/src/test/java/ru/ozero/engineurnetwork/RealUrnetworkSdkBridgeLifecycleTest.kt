@@ -152,6 +152,7 @@ internal class RealUrnetworkSdkBridgeLifecycleTest : UrnetworkBridgeFixture() {
         assertEquals(1, cv.bestAttempts)
         bridge.stop()
         assertEquals(1, active.closeCount)
+        assertTrue(bridge.isStopConfirmed())
     }
 
     @Test
@@ -179,6 +180,7 @@ internal class RealUrnetworkSdkBridgeLifecycleTest : UrnetworkBridgeFixture() {
         space.deviceFactory = { active }
         assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
         bridge.stop()
+        assertFalse(bridge.isStopConfirmed())
         bridge.stop()
         assertEquals(listOf("contract", "status", "location", "credentials", "controller", "device"), calls)
         assertFalse(bridge.isDeviceAvailable())

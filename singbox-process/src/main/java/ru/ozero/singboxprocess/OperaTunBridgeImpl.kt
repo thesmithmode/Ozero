@@ -51,9 +51,14 @@ class OperaTunBridgeImpl(
     }
 
     private val mutex = Mutex()
-    private var session: Session? = null
+    @Volatile private var session: Session? = null
     private val pendingStart = AtomicReference<PendingStart?>(null)
     private val pendingStop = AtomicReference<PendingStop?>(null)
+    private val cleanupUncertain = AtomicBoolean(false)
+    internal var afterSessionClearedForStop: (() -> Unit)? = null
+
+    override fun isStopConfirmed(): Boolean = session == null && pendingStart.get() == null &&
+        pendingStop.get() == null && !cleanupUncertain.get()
     private val protector = object : ISingboxProtector.Stub() {
         override fun protect(socket: ParcelFileDescriptor): Boolean =
             socket.use { VpnSocketProtectorHolder.protect(it.fd) }
@@ -181,10 +186,11 @@ class OperaTunBridgeImpl(
 
     private suspend fun stopLocked() = withContext(NonCancellable + Dispatchers.IO) {
         val current = session
-        session = null
         if (current != null) {
             val pending = PendingStop(current)
             pendingStop.set(pending)
+            session = null
+            afterSessionClearedForStop?.invoke()
             CoroutineScope(Dispatchers.IO).launch {
                 try {
                     release(current)
@@ -203,9 +209,11 @@ class OperaTunBridgeImpl(
         try {
             if (!current.binder.isBinderAlive) return
             if (!current.remote.stopAndWait(current.owner, STOP_TIMEOUT_MS)) {
+                cleanupUncertain.set(true)
                 PersistentLoggers.warn("OperaTunBridge", "TUN stop was not acknowledged")
             }
         } catch (e: Exception) {
+            cleanupUncertain.set(true)
             PersistentLoggers.warn("OperaTunBridge", "TUN process unavailable: ${e.javaClass.simpleName}")
         } finally {
             unbindOnce(current)

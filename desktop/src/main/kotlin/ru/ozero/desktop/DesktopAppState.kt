@@ -233,7 +233,7 @@ internal class DesktopAppState(
     var subscriptionError by run {
         mutableStateOf(if (loadedSubscriptionGroups.isFailure) "Не удалось загрузить подписки sing-box." else null)
     }
-    var manualImportError by mutableStateOf<String?>(null)
+    var manualImportErrorKey by mutableStateOf<String?>(null)
     val subscriptionClient = run { factories.subscriptionClient() }
     var singboxProbeJob: Job? = null
     var singboxProbeReservation: AutoCloseable? = null

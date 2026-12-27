@@ -172,6 +172,8 @@ class EngineWarp(
         resolvedIni = null
     }
 
+    override fun isStoppedForRetry(): Boolean = runtimeCleanup.isStoppedForRetry()
+
     override suspend fun recover(): EnginePlugin.RecoverResult {
         val uapiPath = uapiPathProvider()
         val state = uapiStateReader(uapiPath, TUNNEL_NAME)

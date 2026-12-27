@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import ru.ozero.enginescore.PersistentLoggers
 import ru.ozero.enginescore.VpnSocketProtector
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -23,6 +24,7 @@ class RealWarpSdkBridge(
     private val lifecycleLock = Mutex()
     private val nativeHandleLock = Any()
     private val terminationGeneration = AtomicLong(0L)
+    private val cleanupFailed = AtomicBoolean(false)
 
     @Volatile private var savedProtector: VpnSocketProtector? = null
 
@@ -127,14 +129,14 @@ class RealWarpSdkBridge(
         runCatching {
             awgRuntime.resetProxyGlobals()
             awgRuntime.stopProxy()
-        }.onFailure { PersistentLoggers.error(TAG, "stale awgStopProxy failed: ${it.message}") }
+        }.onFailure { cleanupFailed.set(true); PersistentLoggers.error(TAG, "stale awgStopProxy failed: ${it.message}") }
     }
 
     private fun cleanupFailedProxyStart() {
         runCatching { awgRuntime.resetProxyGlobals() }
-            .onFailure { PersistentLoggers.warn(TAG, "failed proxy reset cleanup failed: ${it.message}") }
+            .onFailure { cleanupFailed.set(true); PersistentLoggers.warn(TAG, "failed proxy reset cleanup failed: ${it.message}") }
         runCatching { awgRuntime.stopProxy() }
-            .onFailure { PersistentLoggers.warn(TAG, "failed proxy stop cleanup failed: ${it.message}") }
+            .onFailure { cleanupFailed.set(true); PersistentLoggers.warn(TAG, "failed proxy stop cleanup failed: ${it.message}") }
         closeRuntimeIfIdle()
     }
 
@@ -161,7 +163,7 @@ class RealWarpSdkBridge(
             "attachTun: stale handle=$staleHandle обнаружен — закрываю до нового awgTurnOn",
         )
         runCatching { synchronized(nativeHandleLock) { awgRuntime.turnOff(staleHandle) } }
-            .onFailure { PersistentLoggers.error(TAG, "stale awgTurnOff failed: ${it.message}") }
+            .onFailure { cleanupFailed.set(true); PersistentLoggers.error(TAG, "stale awgTurnOff failed: ${it.message}") }
     }
 
     private fun cleanupStaleSockets(uapiPath: String, tunnelName: String) {
@@ -335,6 +337,7 @@ class RealWarpSdkBridge(
                     // goroutines finish, causing handshake interference on the next session.
                     delay(AWG_TEARDOWN_COOLDOWN_MS)
                 } catch (t: Throwable) {
+                    cleanupFailed.set(true)
                     val dt = System.currentTimeMillis() - started
                     PersistentLoggers.error(TAG, "awgTurnOff failed dt=${dt}ms: ${t.message} (${t.javaClass.name})")
                 }
@@ -360,6 +363,7 @@ class RealWarpSdkBridge(
                     PersistentLoggers.debug(TAG, "awgStopProxy JNI exit handle=$h dt=${dt}ms")
                     delay(AWG_TEARDOWN_COOLDOWN_MS)
                 } catch (t: Throwable) {
+                    cleanupFailed.set(true)
                     val dt = System.currentTimeMillis() - started
                     PersistentLoggers.error(TAG, "awgStopProxy failed dt=${dt}ms: ${t.message} (${t.javaClass.name})")
                 }
@@ -382,6 +386,8 @@ class RealWarpSdkBridge(
     }
 
     override fun isRunning(): Boolean = tunnelHandle.get() != INVALID_HANDLE || proxyHandle.get() != INVALID_HANDLE
+
+    override fun isStopConfirmed(): Boolean = !cleanupFailed.get() && !isRunning() && awgRuntime.isStopConfirmed()
 
     private companion object {
         const val TAG = "RealWarpSdkBridge"
@@ -448,6 +454,7 @@ internal object IniSanitizer {
 }
 
 interface AwgRuntime {
+    fun isStopConfirmed(): Boolean = true
     fun turnOn(name: String, tunFd: Int, ini: String, uapiPath: String): Int
     fun turnOff(handle: Int)
     fun getSocketV4(handle: Int): Int

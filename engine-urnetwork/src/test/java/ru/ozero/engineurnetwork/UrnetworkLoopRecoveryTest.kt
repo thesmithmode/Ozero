@@ -22,6 +22,20 @@ import kotlin.test.assertTrue
 
 internal class UrnetworkLoopRecoveryTest : UrnetworkBridgeFixture() {
     @Test
+    fun `throwing loop creation remains unconfirmed until a late callback`() = session {
+        assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
+        val callback = slot<IoLoopDoneCallback>()
+        mockkStatic(Sdk::class) {
+            every { Sdk.newIoLoop(device, 31, capture(callback)) } throws IllegalStateException("creation failed")
+            assertIs<UrnetworkSdkBridge.AttachResult.Failed>(bridge.attachTun(31))
+            bridge.stop()
+            assertFalse(bridge.isStopConfirmed())
+            callback.captured.ioLoopDone()
+            assertTrue(bridge.isStopConfirmed())
+        }
+    }
+
+    @Test
     fun `relay death permits consumer attachment on a fresh device without an intervening stop`() = session {
         assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
         val retired = device

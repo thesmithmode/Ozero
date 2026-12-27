@@ -124,6 +124,7 @@ class GfVpnEngineSessionTest {
         assertEquals(ExitNodeStrategy.Unavailable("gfVPN session unavailable"), engine.exitNodeStrategy(1))
         drain { engine.stop() }
         assertEquals(EngineStats(), engine.stats().value)
+        assertTrue(engine.isStoppedForRetry())
         assertEquals(1, unbinds)
         assertEquals(ProbeResult.Failure("gfVPN not started"), engine.probe())
     }
@@ -166,6 +167,7 @@ class GfVpnEngineSessionTest {
         awaitRefreshes(3)
         rejected = GfVpnProcessService.STOP
         drain { engine.stop() }
+        assertFalse(engine.isStoppedForRetry())
         assertEquals(before, connectivity.networkCallbacks)
         assertEquals(1, unbinds)
         assertEquals(ProbeResult.Failure("gfVPN not started"), engine.probe())

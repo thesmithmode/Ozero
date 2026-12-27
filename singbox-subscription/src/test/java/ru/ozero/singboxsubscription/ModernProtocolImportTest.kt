@@ -1,4 +1,4 @@
-package ru.ozero.singboxsubscription.parser
+package ru.ozero.singboxsubscription
 
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -10,7 +10,7 @@ import ru.ozero.singboxconfig.PersistedProfileRecovery
 import ru.ozero.singboxconfig.RecoveryResult
 import ru.ozero.singboxfmt.KryoSerializer
 import ru.ozero.singboxfmt.PortableProfileJson
-import ru.ozero.singboxsubscription.RawUpdater
+import ru.ozero.singboxsubscription.parser.RawShareLinksParser
 
 class ModernProtocolImportTest {
     private val id = "12345678-1234-1234-1234-123456789abc"

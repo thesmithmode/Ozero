@@ -34,8 +34,10 @@ object RawShareLinksParser {
             .filter { it.isNotEmpty() }
         val result = mutableListOf<AbstractBean>()
         for (token in tokens) {
-            val modern = token.startsWith("hy2://") || token.startsWith("hysteria2://")
-                || token.startsWith("tuic://") || token.startsWith("anytls://")
+            val modern = token.startsWith("hy2://") ||
+                token.startsWith("hysteria2://") ||
+                token.startsWith("tuic://") ||
+                token.startsWith("anytls://")
             val bean = runCatching {
                 when {
                     modern -> ModernProtocolParser.uri(token)

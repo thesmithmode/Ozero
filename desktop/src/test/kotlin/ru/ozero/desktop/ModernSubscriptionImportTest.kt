@@ -2,15 +2,37 @@ package ru.ozero.desktop
 
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.cachedAutomaticOutbound
 import ru.ozero.desktop.engines.singbox.createDesktopSingboxAutomaticPlan
+import ru.ozero.desktop.settings.DesktopSingboxShareImportException
 import ru.ozero.desktop.settings.DesktopSingboxShareLinkImporter
+import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 
 class ModernSubscriptionImportTest {
+    @Test
+    fun `manual import failures keep their localized error category`() {
+        val categories = mapOf(
+            "empty" to "empty",
+            "unsupported" to "unsupported",
+            "insecure_tls" to "unsupported",
+            "invalid" to "parse",
+            "too_large" to "parse",
+            "too_many" to "parse",
+        )
+        for ((code, category) in categories) {
+            val key = manualSingboxImportErrorKey(DesktopSingboxShareImportException(code, "failure"))
+            assertEquals("singbox_manual_links_error_$category", key)
+            assertNotEquals(key, DesktopStrings.get(key, "en"))
+            assertNotEquals(key, DesktopStrings.get(key, "ru"))
+        }
+        assertEquals("singbox_manual_links_error_storage", manualSingboxImportErrorKey(IllegalStateException()))
+    }
+
     @Test
     fun `desktop shares and automatic cached profiles preserve all modern protocols`() {
         val links = listOf(

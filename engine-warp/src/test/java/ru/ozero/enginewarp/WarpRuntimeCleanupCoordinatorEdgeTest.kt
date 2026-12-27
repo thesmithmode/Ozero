@@ -5,8 +5,21 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.test.assertFalse
 
 class WarpRuntimeCleanupCoordinatorEdgeTest {
+
+    @Test
+    fun `failed or unfinished cleanup does not confirm stop for automatic retry`() = runTest {
+        val delegate = FakeWarpSdkBridge()
+        val bridge = object : WarpSdkBridge by delegate {
+            override suspend fun stopProxy(): Unit = error("stop failed")
+        }
+        val coordinator = WarpRuntimeCleanupCoordinator(bridge, backgroundScope, WarpRuntimeControl())
+        coordinator.stopRuntime()
+        assertFalse(coordinator.isStoppedForRetry())
+        assertEquals(1, delegate.detachCalls)
+    }
 
     @Test
     fun `overlapping stops share cleanup even if first caller cancels and restart waits for detach`() = runTest {
@@ -91,6 +104,18 @@ class WarpRuntimeCleanupCoordinatorEdgeTest {
 
         assertEquals(17, coordinator.currentTunFd())
         assertEquals(emptyList(), closed)
+    }
+
+    @Test
+    fun `failed descriptor close remains unconfirmed after runtime cleanup`() = runTest {
+        val coordinator = WarpRuntimeCleanupCoordinator(
+            FakeWarpSdkBridge(), backgroundScope,
+            WarpRuntimeControl(rawFdCloser = { error("close failed") }),
+        )
+        coordinator.ownTunFd(17)
+        coordinator.closeOwnedTunFd()
+        coordinator.stopRuntime()
+        assertFalse(coordinator.isStoppedForRetry())
     }
 
     @Test
