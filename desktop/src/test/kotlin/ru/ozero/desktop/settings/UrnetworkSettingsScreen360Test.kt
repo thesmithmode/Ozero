@@ -132,8 +132,7 @@ class UrnetworkSettingsScreen360Test {
                             sharedTrafficLoad = UrnetworkServiceLoad.READY,
                         ),
                         selectedLocation = selection,
-                        locationQuery = query,
-                        onLocationQueryChange = { query = it },
+                        locationQuery = UrnetworkDesktopLocationQuery(query) { query = it },
                         onLocationChange = {
                             selection = it
                             true
