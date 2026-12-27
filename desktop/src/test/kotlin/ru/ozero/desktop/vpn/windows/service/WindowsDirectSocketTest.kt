@@ -8,6 +8,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -15,13 +16,15 @@ import org.junit.jupiter.api.Test
 class WindowsDirectSocketTest {
     @Test
     fun `unverified socket binding is rejected before any outbound flow is authorized`() {
-        for (stage in listOf("exclusive-disabled", "bad-family", "bad-address", "bad-size", "zero-port")) {
+        for (stage in listOf(
+            "exclusive-disabled", "bad-family", "bad-address", "bad-size", "zero-port", "query-error", "query-short",
+        )) {
             val api = FakeWinsock().apply { failureAt = stage }
+            var authorized = false
             assertThrows(Exception::class.java) {
-                WindowsDirectSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8", 443) {
-                    error("An unverified socket must not be authorized")
-                }
+                WindowsDirectSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8", 443) { authorized = true }
             }
+            assertFalse(authorized, stage)
             assertEquals(listOf("socket-close", "cleanup"), api.events.takeLast(2), stage)
         }
     }
@@ -288,7 +291,8 @@ class WindowsDirectSocketTest {
                 events += "exclusive-query"
                 value.setInt(0, if (failureAt == "exclusive-disabled") 0 else 1)
             }
-            return 0
+            if (failureAt == "query-short") length.value = 3
+            return if (failureAt == "query-error") -1 else 0
         }
         override fun ioctlsocket(socket: Pointer, command: Int, value: IntByReference): Int {
             events += "nonblocking"
