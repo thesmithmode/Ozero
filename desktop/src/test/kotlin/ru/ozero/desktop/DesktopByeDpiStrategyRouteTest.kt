@@ -1,13 +1,15 @@
 package ru.ozero.desktop
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 
@@ -19,9 +21,11 @@ internal class DesktopByeDpiStrategyRouteTest : OzeroDesktopAppNavigationTestFix
         withApp {
             clickDock("Настройки")
             clickText("ByeDPI args")
-            onNodeWithTag("byedpi_open_strategy_test_btn").performScrollTo().performClick()
+            onNodeWithTag("byedpi_open_strategy_test_btn").assertIsEnabled()
+                .performSemanticsAction(SemanticsActions.OnClick)
             settle()
 
+            onNodeWithTag("strategy_test_screen").assertIsDisplayed()
             onAllNodesWithContentDescription("Назад").assertCountEquals(1)
             onNodeWithContentDescription("Назад").performClick()
             settle()
