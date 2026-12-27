@@ -32,6 +32,25 @@ import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerProtocol.DirectD
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerProtocol.DirectIdentity
 
 class WindowsDirectSocksServerTest {
+    @Test
+    fun `listener and classifier activation cannot be reused or activated with an invalid process`() {
+        val server = server()
+        val open = { _: DirectIdentity, _: DirectDestination -> error("No flow should be opened") }
+        assertThrows(IllegalStateException::class.java) { server.activate(123, open) }
+        server.start()
+        try {
+            assertThrows(IllegalStateException::class.java) { server.start() }
+            assertThrows(IllegalStateException::class.java) { server.activate(0, open) }
+            assertThrows(IllegalStateException::class.java) { server.activate(-1, open) }
+            server.activate(123, open)
+            assertThrows(IllegalStateException::class.java) { server.activate(456, open) }
+        } finally {
+            server.close()
+        }
+        assertThrows(IllegalStateException::class.java) { server.start() }
+        assertThrows(IllegalStateException::class.java) { server.activate(123, open) }
+    }
+
     private val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
 
     @Test
