@@ -21,6 +21,27 @@ class WindowsBrokerNativeTransportTest {
     private val service = Pointer(3)
 
     @Test
+    fun `control cancellation accepts absent pending I O and packet close checks native result`() {
+        val success = ClientCalls()
+        val api = WindowsNetworkBrokerClient.Api(success)
+        api.cancelControlIo(pipe)
+        api.closePacketHandle(pipe)
+        assertEquals(listOf(pipe), success.closed)
+
+        val absent = ClientCalls("CancelIoEx").apply { errorCode = 1168 }
+        WindowsNetworkBrokerClient.Api(absent).cancelControlIo(pipe)
+        val rejected = ClientCalls("CancelIoEx")
+        assertThrows(IllegalStateException::class.java) {
+            WindowsNetworkBrokerClient.Api(rejected).cancelControlIo(pipe)
+        }
+        val closeFailure = ClientCalls("CloseHandle")
+        assertThrows(IllegalStateException::class.java) {
+            WindowsNetworkBrokerClient.Api(closeFailure).closePacketHandle(pipe)
+        }
+        assertTrue(closeFailure.closed.isEmpty())
+    }
+
+    @Test
     fun `native client verifies SCM identity before fragmented pipe exchange and releases all handles`() {
         val native = ClientCalls()
         native.open().use { connection ->
@@ -104,6 +125,7 @@ class WindowsBrokerNativeTransportTest {
         val stages = mutableListOf<String>()
         val closed = mutableListOf<Pointer>()
         val written = ByteArrayOutputStream()
+        var errorCode = 5
         var configBytes = 65536
         var configQueries = 0
         private val image = Memory(512).apply {
@@ -123,6 +145,7 @@ class WindowsBrokerNativeTransportTest {
         override fun kernelInt(name: String, arguments: Array<out Any?>): Int {
             if (name == failure) return 0
             when (name) {
+                "CancelIoEx" -> assertEquals(pipe, arguments.first())
                 "WaitNamedPipeW" -> assertTrue(arguments[0].toString().endsWith("\\pipe\\OzeroNetworkBroker"))
                 "GetNamedPipeServerProcessId" -> (arguments[1] as Memory).setInt(0, 42)
                 "CloseHandle" -> closed += arguments.first() as Pointer
@@ -202,6 +225,6 @@ class WindowsBrokerNativeTransportTest {
         }
 
         override fun wtsInt(name: String, arguments: Array<out Any?>): Int = error("Unexpected WTS call")
-        override fun lastError() = 5
+        override fun lastError() = errorCode
     }
 }

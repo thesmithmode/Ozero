@@ -410,8 +410,23 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
     fun `closed WARP connection rejects the attempt without creating a classifier`() {
         assertTrue(connection.stopAndClose())
         withWarp {
+            runOnIdle {
+                appState.takeoverRouteSnapshot = { emptySet() }
+                appState.karingHandover = offlineKaringHandover()
+            }
             click(onNodeWithContentDescription("Подключить VPN"))
-            assertHomeFailure("Протокол не запустился: состояние сеанса изменилось.", appState)
+            try {
+                assertHomeFailure("Протокол не запустился: состояние сеанса изменилось.", appState)
+            } catch (failure: AssertionError) {
+                val snapshot = connection.snapshot()
+                throw AssertionError(
+                    "WARP rejection did not reach the home screen. " +
+                        "pending=${appState.autoConnectPending}, error=${appState.profileError}, " +
+                        "state=${snapshot.state}, operationPending=${snapshot.operationPending}, " +
+                        "policy=${runtime.snapshot().state}",
+                    failure,
+                )
+            }
             assertNull(runtime.currentPolicySession)
             assertTrue(events.isEmpty())
         }
