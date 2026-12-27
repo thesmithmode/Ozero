@@ -181,7 +181,7 @@ def require_no_extra_content(source, function, renderer, allowed):
     composables.update(('Column', 'Row', 'Box', 'Card', 'LazyColumn', 'LazyRow', 'Scaffold',
                         'Surface', 'Text', 'Button', 'Icon', 'AlertDialog'))
     overlays = {
-        'AppSettingsByeDpi': {'Column', 'DesktopByeDpiStrategyScreen'},
+        'AppSettingsByeDpi': {'DesktopByeDpiStrategyScreen'},
         'AppSettingsUrnetwork': {'UrnetworkSharedTrafficRenderer'},
         'BackupScreen': {'CategoryPickerDialog'},
         'DesktopBackupScreen': {'BackupCategoryPicker'},

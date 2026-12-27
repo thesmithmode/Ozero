@@ -112,6 +112,11 @@ class ProductionScreenPairsTest(unittest.TestCase):
             'backup-360x640.png': 'ru.ozero.desktop.BackupProductionScreenshotTest',
         })
 
+    def test_bye_dpi_strategy_pair_requires_both_images_and_the_windows_owner(self):
+        self.assert_route_pairs(640, {
+            'byedpi-strategy-idle-360.png': 'ru.ozero.desktop.StrategyIdlePairScreenshotTest',
+        })
+
     def test_traffic_pairs_are_required_and_bound_to_the_executed_desktop_route(self):
         self.assert_route_pairs(800, {
             'traffic-route-empty-360.png': 'ru.ozero.desktop.TrafficRouteComparisonScreenshotTest',

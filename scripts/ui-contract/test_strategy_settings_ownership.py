@@ -3,7 +3,7 @@
 import re
 import unittest
 
-from test_shared_routes import ROOT, ANDROID, DESKTOP, SHARED, body, require_call, require_call_mutations, remove_dead_blocks
+from test_shared_routes import ROOT, ANDROID, DESKTOP, SHARED, body, clean, outer_code, require_call, require_call_mutations, require_root_renderer, remove_dead_blocks
 
 
 def require_sheet(source, function, condition, renderer, *, nested=False):
@@ -26,6 +26,31 @@ def require_sheet(source, function, condition, renderer, *, nested=False):
     require_call_mutations(branch, 'ContractBranch', renderer, nested=nested)
 
 
+def require_desktop_strategy_branch(source):
+    code = remove_dead_blocks(body(source, 'AppSettingsByeDpi'))
+    matches = list(re.finditer(r'\bif\s*\(\s*strategyOpen\s*\)\s*\{', code))
+    if len(matches) != 1:
+        raise AssertionError('AppSettingsByeDpi: expected one strategy branch')
+    opening = matches[0].end()
+    end, depth = opening, 1
+    while end < len(code) and depth:
+        depth += (code[end] == '{') - (code[end] == '}')
+        end += 1
+    if depth:
+        raise AssertionError('AppSettingsByeDpi: unbalanced strategy branch')
+    branch = 'fun ContractBranch() {' + code[opening:end - 1] + '}'
+    require_root_renderer(branch, 'ContractBranch', 'DesktopByeDpiStrategyScreen', ('LaunchedEffect',))
+    branch_code = outer_code(body(branch, 'ContractBranch'), '(')
+    calls = set(re.findall(r'(?<![\w.@])([A-Z]\w*)\s*(?=[({])', branch_code))
+    extra = calls - {'LaunchedEffect', 'DesktopByeDpiStrategyScreen'}
+    composables = set(re.findall(r'@Composable\s+(?:(?:private|internal|public)\s+)?fun\s+'
+                                 r'(?:[\w.]+\.)?(\w+)\s*\(', clean(source)))
+    extra.update(name for name in composables if name != 'DesktopByeDpiStrategyScreen'
+                 and re.search(r'(?<![\w.])' + re.escape(name) + r'\s*(?=[({])', branch_code))
+    if extra:
+        raise AssertionError(f'AppSettingsByeDpi: additional strategy UI {sorted(extra)}')
+
+
 class StrategySettingsOwnershipTest(unittest.TestCase):
     def test_sheet_branch_rejects_replaced_or_misplaced_renderer(self):
         cases = (
@@ -46,6 +71,34 @@ class StrategySettingsOwnershipTest(unittest.TestCase):
                                           'if (otherCondition) { ' + renderer + '() }\n    if (' + condition + ') {', 1)
                 with self.assertRaises(AssertionError):
                     require_sheet(changed, function, condition, renderer, nested=condition == 'showSettings')
+
+    def test_desktop_strategy_branch_has_only_the_shared_screen(self):
+        source = (ROOT / DESKTOP / 'DesktopAppSettingsContent.kt').read_text()
+        require_desktop_strategy_branch(source)
+        anchor = 'DesktopByeDpiStrategyScreen('
+        mutations = (
+            ('Column { DesktopHeader(onBack = {}); ' + anchor, ' }'),
+            ('DesktopHeader(onBack = {}); ' + anchor, ''),
+            ('if (condition) { Card {} }; ' + anchor, ''),
+            ('DesktopByeDpiStrategyScreen(); ' + anchor, ''),
+        )
+        for replacement, suffix in mutations:
+            with self.subTest(replacement=replacement):
+                changed = source.replace(anchor, replacement, 1)
+                if suffix:
+                    changed = changed.replace('        return\n    }', suffix + '\n        return\n    }', 1)
+                self.assertNotEqual(source, changed)
+                with self.assertRaises(AssertionError):
+                    require_desktop_strategy_branch(changed)
+
+    def test_desktop_strategy_branch_accepts_effect_and_direct_screen(self):
+        source = ('fun AppSettingsByeDpi() { if (strategyOpen) { '
+                  'LaunchedEffect(Unit) { loadByeDpiStrategyHistory() }; '
+                  'DesktopByeDpiStrategyScreen(onBack = { strategyOpen = false }); return } }')
+        require_desktop_strategy_branch(source)
+        for extra in ('Column { DesktopHeader() }', 'DesktopHeader()', 'if (show) { Card {} }'):
+            with self.subTest(extra=extra), self.assertRaises(AssertionError):
+                require_desktop_strategy_branch(source.replace('DesktopByeDpiStrategyScreen(', extra + '; DesktopByeDpiStrategyScreen('))
 
     def test_desktop_route_uses_android_screen_and_sheets(self):
         source = (ROOT / DESKTOP / 'DesktopByeDpiStrategyScreen.kt').read_text()
