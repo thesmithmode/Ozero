@@ -33,7 +33,7 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
         val adapter = adapter(events, routePlanFactory = { _, _ -> throw failure })
 
         try {
-            assertSame(failure, assertThrows(IllegalStateException::class.java) { adapter.start(true) })
+            assertSame(failure, assertThrows(IllegalStateException::class.java) { adapter.start() })
 
             assertEquals(listOf("tunnel.close", "tunnel.cleanup"), events)
             val requests = requests(process)
@@ -53,7 +53,7 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
         InstalledBroker(process).use {
             val adapter = adapter(events, endpointResolver = { error("Must not resolve endpoints") })
             assertThrows(RouteConfigurationException::class.java) {
-                adapter.prepareEgressTarget(termsAccepted = true)
+                adapter.prepareEgressTarget()
             }
             assertTrue(events.isEmpty())
             val calls = requests(process)
@@ -72,14 +72,14 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
                 adapter(events, endpointResolver = { error("Must not resolve endpoints") }),
             )
             val failure = assertThrows(UrnetworkStartupCleanupException::class.java) {
-                connection.prepareEgressTarget(termsAccepted = true)
+                connection.prepareEgressTarget()
             }
             assertTrue(failure.cause is RouteConfigurationException)
             assertTrue(connection.snapshot().cleanupPending)
             assertEquals(UrnetworkDesktopConnection.State.FAILED, connection.snapshot().state)
             assertTrue(events.isEmpty())
             assertThrows(IllegalStateException::class.java) {
-                connection.prepareEgressTarget(termsAccepted = true)
+                connection.prepareEgressTarget()
             }
             assertEquals(
                 listOf("start", "stop", "stop", "stop"),
@@ -110,7 +110,7 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
                         else -> throw UnknownHostException(host)
                     }
                 },
-            ).prepareEgressTarget(termsAccepted = true)
+            ).prepareEgressTarget()
         } catch (failure: Throwable) {
             broker.close()
             throw failure
@@ -150,7 +150,7 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
 
         try {
             val wrapped = assertThrows(RouteConfigurationException::class.java) {
-                adapter.prepareEgressTarget(termsAccepted = true)
+                adapter.prepareEgressTarget()
             }
             assertEquals("Could not resolve an explicit upstream hostname", wrapped.message)
             assertSame(failure, wrapped.cause)
@@ -179,7 +179,7 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
 
         try {
             assertThrows(IllegalStateException::class.java) {
-                adapter.prepareEgressTarget(termsAccepted = true, ipv6Enabled = false)
+                adapter.prepareEgressTarget(ipv6Enabled = false)
             }
             assertEquals(listOf("tunnel.close", "tunnel.cleanup"), events)
             assertEquals(listOf("start", "stop"), requests(process).map { it.getString("operation") })
@@ -202,7 +202,7 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
             })
             val connection = UrnetworkDesktopConnection(adapter)
             try {
-                val target = connection.prepareEgressTarget(termsAccepted = true, ipv6Enabled = false)
+                val target = connection.prepareEgressTarget(ipv6Enabled = false)
                 assertEquals(listOf("198.51.100.9/32"), target.metadata.bypassRoutes)
             } finally {
                 connection.disconnect()
@@ -220,13 +220,13 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
             val events = mutableListOf<String>()
             val connection = UrnetworkDesktopConnection(adapter(events))
             try {
-                val target = connection.prepareEgressTarget(true)
+                val target = connection.prepareEgressTarget()
                 assertEquals(UrnetworkDesktopConnection.State.STARTING, connection.snapshot().state)
                 assertTrue(connection.snapshot().cleanupPending)
                 assertSame(target.exitSignal(), connection.exitSignal())
                 assertFalse(connection.markVerified())
-                assertThrows(IllegalStateException::class.java) { connection.connect(true) }
-                assertThrows(IllegalStateException::class.java) { connection.prepareEgressTarget(true) }
+                assertThrows(IllegalStateException::class.java) { connection.connect() }
+                assertThrows(IllegalStateException::class.java) { connection.prepareEgressTarget() }
                 assertEquals(listOf("start"), requests(process).map { it.getString("operation") })
 
                 connection.disconnect()
@@ -258,13 +258,13 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
             )
             val connection = UrnetworkDesktopConnection(adapter)
 
-            assertSame(failure, assertThrows(IllegalStateException::class.java) { connection.connect(true) })
+            assertSame(failure, assertThrows(IllegalStateException::class.java) { connection.connect() })
             assertEquals("URnetwork could not connect", connection.snapshot().failure)
             assertEquals(1, retries)
             assertSame(
                 failure,
                 assertThrows(IllegalStateException::class.java) {
-                    connection.prepareEgressTarget(true)
+                    connection.prepareEgressTarget()
                 }
             )
             assertEquals("URnetwork egress preparation failed", connection.snapshot().failure)
@@ -286,7 +286,7 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
                 pendingCleanup = AutoCloseable { events += "route.rollback" },
             )
             val host = adapter(events, routePlanFactory = { _, _ -> throw activation })
-            val error = assertThrows(UrnetworkStartupCleanupException::class.java) { host.start(true) }
+            val error = assertThrows(UrnetworkStartupCleanupException::class.java) { host.start() }
             assertSame(activation, error.cause)
             assertEquals("URnetwork route cleanup failed", activation.suppressed.single().cause?.message)
             assertEquals(listOf("start", "stop"), requests(process).map { it.getString("operation") })
@@ -314,7 +314,7 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
                 endpointResolver = { error("Unexpected DNS") },
                 routePlanFactory = { _, _ -> error("Unexpected route planning") },
             )
-            assertThrows(UnsupportedOperationException::class.java) { adapter.start(true) }
+            assertThrows(UnsupportedOperationException::class.java) { adapter.start() }
             assertThrows(UnsupportedOperationException::class.java) { adapter.prepareEgressTarget(true) }
 
             System.setProperty("os.name", "Windows 11")
@@ -405,7 +405,7 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
     }
 
     @Test
-    fun `terms and missing Linux lease helper fail before touching tunnel or endpoints`() {
+    fun `missing Linux lease helper fails before touching tunnel or endpoints`() {
         val unsupported = object : RouteConfigurator {
             override fun activate(plan: RoutePlan): AutoCloseable = error("Unexpected route activation")
         }
@@ -414,11 +414,9 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
             UrnetworkTunnelFactory { error("Unexpected tunnel") },
             endpointResolver = { error("Unexpected DNS") },
         )
-        assertThrows(IllegalArgumentException::class.java) { host.start(false) }
-        assertThrows(IllegalArgumentException::class.java) { host.prepareEgressTarget(false) }
         if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
-            assertThrows(RouteConfigurationException::class.java) { host.start(true) }
-            assertThrows(RouteConfigurationException::class.java) { host.prepareEgressTarget(true) }
+            assertThrows(RouteConfigurationException::class.java) { host.start() }
+            assertThrows(RouteConfigurationException::class.java) { host.prepareEgressTarget() }
         }
     }
 
@@ -434,7 +432,7 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
             }
             val activation = RouteConfigurationException("partial activation", pendingCleanup = rollback)
             val host = adapter(events, routePlanFactory = { _, _ -> throw activation })
-            val error = assertThrows(UrnetworkStartupCleanupException::class.java) { host.start(true) }
+            val error = assertThrows(UrnetworkStartupCleanupException::class.java) { host.start() }
             assertSame(activation, error.cause)
             assertEquals("busy", activation.suppressed.single().cause?.cause?.message)
             assertEquals(listOf("start"), requests(process).map { it.getString("operation") })
@@ -464,7 +462,7 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
                     endpointResolver = { error("Unexpected DNS") },
                 )
                 val error = assertThrows(UrnetworkStartupCleanupException::class.java) {
-                    if (egress) host.prepareEgressTarget(true) else host.start(true)
+                    if (egress) host.prepareEgressTarget() else host.start()
                 }
                 assertSame(cause, error.cause?.cause)
                 val cleanupFailure = error.cause?.suppressed?.single()
@@ -500,20 +498,15 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
                 endpointResolver = { error("Unexpected DNS") },
             )
             val connection = UrnetworkDesktopConnection(host)
-            val denied = assertThrows(IllegalArgumentException::class.java) { connection.prepareEgressTarget(false) }
-            assertEquals(UrnetworkDesktopConnection.State.FAILED, connection.snapshot().state)
-            assertSame(denied, connection.snapshot().diagnosticFailure)
-            assertEquals(false, connection.snapshot().cleanupPending)
-            assertEquals(0, requests(process).size)
             val failure = assertThrows(UrnetworkStartupCleanupException::class.java) {
-                connection.prepareEgressTarget(true)
+                connection.prepareEgressTarget()
             }
             val snapshot = connection.snapshot()
             assertEquals(UrnetworkDesktopConnection.State.FAILED, snapshot.state)
             assertSame(failure, snapshot.diagnosticFailure)
             assertEquals(true, snapshot.cleanupPending)
             assertEquals(false, connection.startupCleanupComplete())
-            assertThrows(IllegalStateException::class.java) { connection.prepareEgressTarget(true) }
+            assertThrows(IllegalStateException::class.java) { connection.prepareEgressTarget() }
             assertEquals(1, closes)
             connection.disconnect()
             assertEquals(2, closes)

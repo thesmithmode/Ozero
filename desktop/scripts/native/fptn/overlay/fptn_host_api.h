@@ -45,7 +45,8 @@ typedef enum fptn_host_error_code {
   FPTN_HOST_ERROR_TIMEOUT = 6,
   FPTN_HOST_ERROR_TERMINATED = 7,
   FPTN_HOST_ERROR_STOP_FAILED = 8,
-  FPTN_HOST_ERROR_INTERNAL = 9
+  FPTN_HOST_ERROR_INTERNAL = 9,
+  FPTN_HOST_ERROR_CREDENTIAL_REJECTED = 10
 } fptn_host_error_code;
 
 typedef struct fptn_host_config_v1 {
@@ -66,6 +67,9 @@ typedef struct fptn_host_config_v1 {
   const char* interface_name;
   size_t interface_name_size;
   uint32_t mtu;
+  /* Optional extension; callers using the original v1 size default to SNI. */
+  const char* censorship_strategy;
+  size_t censorship_strategy_size;
 } fptn_host_config_v1;
 
 typedef struct fptn_host_error_v1 {
@@ -93,6 +97,13 @@ typedef void (*fptn_host_exit_callback)(void* user_data, fptn_host_state state);
 /* Credentials are borrowed only for this call and are never written to disk. */
 FPTN_HOST_API fptn_host_session* fptn_host_session_create(
     const fptn_host_config_v1* config, fptn_host_error_v1* error);
+
+/* Called after Login succeeds and before DNS, TUN or manager creation.
+ * Return 1 to continue; any other value discards the authenticated client. */
+typedef int32_t (*fptn_host_authenticated_callback)(void* user_data);
+FPTN_HOST_API fptn_host_session* fptn_host_session_create_deferred(
+    const fptn_host_config_v1* config, fptn_host_authenticated_callback callback,
+    void* user_data, fptn_host_error_v1* error);
 
 /* Returns only after FPTN's on_connected callback, or a timeout/terminal error. */
 FPTN_HOST_API int32_t fptn_host_session_start(

@@ -1,15 +1,11 @@
 package ru.ozero.desktop.settings
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -20,120 +16,30 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
-import androidx.compose.ui.unit.dp
-import java.awt.image.BufferedImage
-import java.io.File
 import java.net.URI
-import javax.imageio.ImageIO
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
-import ru.ozero.desktop.engines.warp.DesktopWarpGeneratorPreset
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
-import ru.ozero.desktop.windowsWarpSupport
 import ru.ozero.enginewarp.DnsPresets
 
 @OptIn(ExperimentalTestApi::class)
 internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixture() {
     @Test
-    fun `public WARP generator requires consent and offers distinct supported profiles`() = runComposeUiTest {
-        val generated = mutableListOf<DesktopWarpGeneratorPreset>()
-        setContent {
-            OzeroDesktopTheme(languageTag = "en") {
-                Box(Modifier.size(360.dp, 800.dp)) {
-                    WarpProfileSettingsScreen(
-                        runtimeSupport = windowsWarpSupport(serviceAvailable = true),
-                        profiles = emptyList(),
-                        selectedProfileId = null,
-                        importError = null,
-                        connectionSnapshot = stopped,
-                        registrationInProgress = false,
-                        registrationProgress = null,
-                        registrationCurrent = 0,
-                        registrationTotal = 0,
-                        cooldownRemainingMs = 0L,
-                        actions = WarpProfileActions(
-                            onGenerate = {},
-                            onGenerateFromCyberportal = generated::add,
-                            onCancelGenerate = {},
-                            onImport = {},
-                            onCreateCopy = {},
-                            onSelect = {},
-                            onEdit = { false },
-                            onDelete = {},
-                        ),
-                    )
-                }
-            }
-        }
-
-        onNodeWithText("They see your IP and generate your WARP private key", substring = true).assertIsDisplayed()
-        onNodeWithTag("warp_generate_cyberportal_button").performScrollTo().performClick()
-        onNodeWithTag("warp_cyberportal_consent_dialog").assertIsDisplayed()
-        onNodeWithText("The third-party server", substring = true).assertIsDisplayed()
-        onNodeWithText("Create standard profile").assertIsDisplayed()
-        onNodeWithText("Create WARP profile").assertIsDisplayed()
-        val dialog = onNodeWithTag("warp_cyberportal_consent_dialog").captureToImage()
-        val pixels = IntArray(dialog.width * dialog.height)
-        dialog.readPixels(pixels)
-        val screenshot = BufferedImage(dialog.width, dialog.height, BufferedImage.TYPE_INT_ARGB)
-        screenshot.setRGB(0, 0, dialog.width, dialog.height, pixels, 0, dialog.width)
-        val directory = File("build/reports/ui-screens")
-        directory.mkdirs()
-        assertTrue(ImageIO.write(screenshot, "png", directory.resolve("warp-cyberportal-consent-360.png")))
-        assertTrue(generated.isEmpty())
-        onNodeWithText("Create WARP profile").performClick()
-        assertEquals(listOf(DesktopWarpGeneratorPreset.AMNEZIA_ADVANCED), generated)
-    }
-
-    @Test
-    fun `public WARP consent is localized and cancellation does not generate`() = runComposeUiTest {
-        var generated = false
-        var ordinaryRequests = 0
-        setContent {
-            OzeroDesktopTheme(languageTag = "ru") {
-                Box(Modifier.size(360.dp, 800.dp)) {
-                    WarpProfileSettingsScreen(
-                        runtimeSupport = windowsWarpSupport(serviceAvailable = true),
-                        profiles = emptyList(),
-                        selectedProfileId = null,
-                        importError = null,
-                        connectionSnapshot = stopped,
-                        registrationInProgress = false,
-                        registrationProgress = null,
-                        registrationCurrent = 0,
-                        registrationTotal = 0,
-                        cooldownRemainingMs = 0L,
-                        actions = WarpProfileActions(
-                            onGenerate = { ordinaryRequests++ },
-                            onGenerateFromCyberportal = { generated = true },
-                            onCancelGenerate = {},
-                            onImport = {},
-                            onCreateCopy = {},
-                            onSelect = {},
-                            onEdit = { false },
-                            onDelete = {},
-                        ),
-                    )
-                }
-            }
-        }
-        onNodeWithText("Они видят ваш IP и создают приватный ключ WARP", substring = true).assertIsDisplayed()
-        onNodeWithTag("warp_generate_cyberportal_button").performScrollTo().performClick()
-        onNodeWithText("Сторонний сервер", substring = true).assertIsDisplayed()
-        onNodeWithText("Создать стандартный профиль").assertIsDisplayed()
-        onNodeWithText("Создать профиль WARP").assertIsDisplayed()
-        assertFalse(generated)
-        onNodeWithText("Отмена").performClick()
+    fun `extra generation and copy actions are unavailable`() = runComposeUiTest {
+        val calls = Calls()
+        val profile = slot("home", "Home", ipv6 = false)
+        render(State(listOf(profile), profile.id, stopped), calls)
+        onNodeWithTag("warp_generate_button").assertIsEnabled()
+        onNodeWithTag("warp_generate_cyberportal_button").assertDoesNotExist()
         onNodeWithTag("warp_cyberportal_consent_dialog").assertDoesNotExist()
-        assertEquals(0, ordinaryRequests)
-        assertFalse(generated)
-        onNodeWithTag("warp_generate_button").performScrollTo().performClick()
-        assertEquals(1, ordinaryRequests)
-        assertFalse(generated)
+        onNodeWithText("Создать копию").assertDoesNotExist()
+        assertTrue(calls.events.isEmpty())
+        onNodeWithTag("warp_generate_button").performClick()
+        assertEquals(listOf("generate"), calls.events)
+        onNodeWithTag("warp_import_button").performClick()
+        assertEquals(listOf("generate", "import"), calls.events)
     }
 
     @Test
@@ -145,8 +51,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
             importError = "Import failed",
         )
         val update = render(initial, Calls())
-        onNodeWithText("Runtime failed").assertExists()
-        onNodeWithText("Import failed").assertExists()
+        onNodeWithText("Runtime failed\nImport failed").assertExists()
         update(initial.copy(profiles = emptyList()))
         onNodeWithText("Runtime failed\nImport failed").assertExists()
         update(initial.copy(importError = "Runtime failed"))
@@ -162,7 +67,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
 
         onNodeWithText("Подключить").assertDoesNotExist()
         onNodeWithText("Отключить").assertDoesNotExist()
-        onNodeWithText("Изменить").assertIsEnabled()
+        warpProfileAction(profile.name, edit = true).assertIsEnabled()
         update(
             initial.copy(
                 snapshot = stopped.copy(
@@ -173,11 +78,11 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
             ),
         )
         onNodeWithText("Cleanup required").assertExists()
-        onNodeWithText("Изменить").assertIsNotEnabled()
+        warpProfileAction(profile.name, edit = true).assertIsNotEnabled()
         onNodeWithText("Сгенерировать").assertIsNotEnabled()
         onNodeWithText("Импорт из файла .conf").assertIsNotEnabled()
         update(initial.copy(snapshot = stopped.copy(state = DesktopWarpConnection.State.FAILED)))
-        onNodeWithText("Изменить").assertIsEnabled()
+        warpProfileAction(profile.name, edit = true).assertIsEnabled()
         onNodeWithText("Сгенерировать").assertIsEnabled()
         onNodeWithText("Импорт из файла .conf").assertIsEnabled()
         assertTrue(calls.events.isEmpty())
@@ -190,7 +95,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         render(State(listOf(profile), profile.id, stopped, sharedPolicy = true), calls)
 
         onNodeWithText(ru.ozero.desktop.SHARED_POLICY_ENGINE_MESSAGE).assertDoesNotExist()
-        onNodeWithText("Изменить").assertIsNotEnabled()
+        warpProfileAction(profile.name, edit = true).assertIsNotEnabled()
         onNodeWithText("Сгенерировать").assertIsNotEnabled()
         onNodeWithText("Импорт из файла .conf").assertIsNotEnabled()
         onNodeWithText("Подключить").assertDoesNotExist()
@@ -220,10 +125,10 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
 
         assertTrue(calls.openedInfoLinks.isEmpty())
         onNodeWithTag("warp_info_button").performClick()
-        onNodeWithText("Внешние информационные ресурсы WARP.").assertIsDisplayed()
-        onNodeWithText("Скачайте файл .conf", substring = true).assertExists()
-        onNodeWithTag("warp_info_wireguard").performScrollTo().performClick()
-        onNodeWithTag("warp_info_mirrors").performClick()
+        onNodeWithText("Если автогенерация не работает — попробуйте получить конфиг с одного из сайтов и импортируйте .conf файл.").assertIsDisplayed()
+        onNodeWithText("Скачайте файл .conf", substring = true).assertDoesNotExist()
+        onNodeWithTag("warp_info_link_https://ptechgithub.github.io/wg/").performClick()
+        onNodeWithTag("warp_info_link_https://warp-mirrors.vercel.app/").performClick()
 
         assertEquals(
             listOf(
@@ -235,32 +140,34 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
     }
 
     @Test
-    fun `WARP information links are disabled when system browser is unavailable`() = runComposeUiTest {
+    fun `WARP information links remain available when system browser is unavailable`() = runComposeUiTest {
         val calls = Calls()
         render(State(emptyList(), null, stopped), calls, canOpenInfoLinks = false)
 
         onNodeWithTag("warp_info_button").performClick()
-        onNodeWithTag("warp_info_wireguard").assertIsNotEnabled()
-        onNodeWithTag("warp_info_mirrors").assertIsNotEnabled()
-        onNodeWithText("Система не позволяет открывать ссылки из Ozero.").assertIsDisplayed()
+        onNodeWithTag("warp_info_link_https://ptechgithub.github.io/wg/").assertIsEnabled()
+        onNodeWithTag("warp_info_link_https://warp-mirrors.vercel.app/").assertIsEnabled()
+        onNodeWithText("Система не позволяет открывать ссылки из Ozero.").assertDoesNotExist()
         assertTrue(calls.openedInfoLinks.isEmpty())
     }
 
     @Test
-    fun `profile list supports selection, rename, edit, delete, copy, generate, and import`() = runComposeUiTest {
+    fun `profile list supports selection, edit, immediate delete, and import`() = runComposeUiTest {
         val calls = Calls()
         val first = slot("first", "Home WARP", ipv6 = false)
         val second = slot("second", "Travel WARP", ipv6 = true)
         render(State(listOf(first, second), "second", stopped, importError = "Файл не распознан"), calls)
 
         onNodeWithText("Файл не распознан").assertIsDisplayed()
-        onNodeWithText("Профили").assertIsDisplayed()
+        onNodeWithText("Home WARP").assertIsDisplayed()
+        onNodeWithText("Travel WARP").assertIsDisplayed()
 
         click("Home WARP")
         assertTrue("select:first" in calls.events)
 
-        click("Изменить", index = 1)
+        warpProfileAction("Travel WARP", edit = true).performClick()
         onNodeWithText("Редактировать конфиг").assertIsDisplayed()
+        onNodeWithText("Home WARP").assertDoesNotExist()
         onNode(hasSetTextAction() and hasText("Travel WARP")).performTextReplacement("Roaming")
         onNode(hasSetTextAction() and hasText("1280")).performTextReplacement("1360")
         onNodeWithText("Сохранить").performClick()
@@ -274,25 +181,19 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         assertEquals("Roaming", calls.edits.last().name)
         assertEquals("second", calls.edits.last().slotId)
 
-        click("Изменить", index = 0)
+        warpProfileAction("Home WARP", edit = true).performClick()
         onNodeWithText("Отмена").performClick()
         waitForIdle()
 
-        click("Удалить", index = 0)
-        onNodeWithText("Удалить профиль?").assertIsDisplayed()
-        onNodeWithText("Отмена").performClick()
+        warpProfileAction("Home WARP", edit = false).performClick()
+        onNodeWithText("Удалить профиль?").assertDoesNotExist()
         waitForIdle()
-        click("Удалить", index = 1)
-        onAllNodesWithText("Удалить").let { nodes ->
-            nodes[nodes.fetchSemanticsNodes().size - 1].performClick()
-        }
-        waitForIdle()
-        assertTrue("delete:second" in calls.events)
+        assertTrue("delete:first" in calls.events)
 
-        click("Создать копию")
-        click("Сгенерировать")
-        click("Импорт из файла .conf")
-        assertTrue(calls.events.containsAll(listOf("copy", "generate", "import")))
+        onNodeWithText("Создать копию").assertDoesNotExist()
+        onNodeWithText("Сгенерировать").assertIsEnabled()
+        onNodeWithTag("warp_import_button").performClick()
+        assertTrue("import" in calls.events)
     }
 
     @Test
@@ -301,7 +202,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         val profile = slot("home", "Home", ipv6 = true)
         val initial = State(listOf(profile), profile.id, stopped)
         val update = render(initial, calls)
-        click("Изменить")
+        warpProfileAction(profile.name, edit = true).performClick()
         onNode(hasSetTextAction() and hasText("1280")).performTextReplacement("1360")
         update(initial.copy(registering = true, current = 1, total = 2))
         onNodeWithText("Сохранить").assertIsNotEnabled()
@@ -320,7 +221,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         val profile = slot("home", "Home", ipv6 = true)
         val initial = State(listOf(profile), profile.id, stopped)
         val update = render(initial, calls)
-        click("Изменить")
+        warpProfileAction(profile.name, edit = true).performClick()
         onNode(hasSetTextAction() and hasText("1280")).performTextReplacement("1360")
         val retained = stopped.copy(state = DesktopWarpConnection.State.FAILED, sessionPresent = true)
         update(initial.copy(snapshot = retained))
@@ -348,7 +249,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         val busy = initial.copy(snapshot = stopped.copy(operationPending = true))
         val replaced = initial.copy(profiles = listOf(slot("home", "Replacement", ipv6 = false)))
 
-        click("Изменить")
+        warpProfileAction(profile.name, edit = true).performClick()
         onNode(hasSetTextAction() and hasText("Home")).performTextReplacement("New name")
         update(busy)
         onNodeWithText("Сохранить").assertIsNotEnabled()
@@ -362,19 +263,10 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         waitForIdle()
         assertEquals("New name", calls.edits.single().name)
 
-        click("Удалить")
         update(busy)
-        onNodeWithText("Удалить профиль?").assertExists()
-        onNodeWithTag("warp_delete_confirmation").assertIsNotEnabled()
-        update(replaced)
-        onNodeWithText("Удалить профиль?").assertExists()
-        onNodeWithTag("warp_delete_confirmation").assertIsNotEnabled()
-        onNodeWithText("Профиль изменился или удалён. Закройте окно и откройте профиль заново.").assertExists()
-        update(initial.copy(profiles = emptyList(), selected = null))
-        onNodeWithText("Удалить профиль?").assertExists()
-        onNodeWithTag("warp_delete_confirmation").assertIsNotEnabled()
+        warpProfileAction(profile.name, edit = false).assertIsNotEnabled()
         update(initial)
-        onNodeWithTag("warp_delete_confirmation").assertIsEnabled().performClick()
+        warpProfileAction(profile.name, edit = false).performClick()
         waitForIdle()
         assertEquals(listOf("delete:home"), calls.events)
     }
@@ -385,7 +277,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         val profile = slot("dns", "DNS WARP", ipv6 = false)
         render(State(listOf(profile), "dns", stopped), calls)
 
-        click("Изменить")
+        warpProfileAction(profile.name, edit = true).performClick()
         onNodeWithTag("warp_edit_name").assertIsDisplayed()
         assertTrue(onNodeWithTag("warp_edit_priv").fetchSemanticsNode().config.contains(SemanticsProperties.Password))
         onNodeWithTag("warp_edit_mtu").assertExists()
@@ -434,13 +326,13 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         )
         onNodeWithText("Подключение…").assertDoesNotExist()
         onNodeWithText("Регистрация устройства", substring = true).assertExists()
-        onNodeWithText("Создать копию").assertIsNotEnabled()
+        onNodeWithText("Создать копию").assertDoesNotExist()
         onAllNodesWithTag("warp_import_button").assertCountEquals(0)
         onAllNodesWithTag("warp_generate_button").assertCountEquals(0)
         onNodeWithTag("warp_cancel_button").assertIsEnabled()
-        onNodeWithText("Изменить").assertIsNotEnabled()
-        onNodeWithText("Удалить").assertIsNotEnabled()
-        click("Отменить генерацию")
+        warpProfileAction(profile.name, edit = true).assertIsNotEnabled()
+        warpProfileAction(profile.name, edit = false).assertIsNotEnabled()
+        onNodeWithTag("warp_cancel_button").performClick()
         assertTrue("cancel" in calls.events)
 
         update(
@@ -468,22 +360,22 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
             ),
         )
         onNodeWithText("Туннель потерял handshake").assertIsDisplayed()
-        onNodeWithText("Изменить").assertIsNotEnabled()
+        warpProfileAction(profile.name, edit = true).assertIsNotEnabled()
         onNodeWithText("Отключить").assertDoesNotExist()
         onNodeWithText(DESKTOP_WARP_RUNTIME_TITLE).assertDoesNotExist()
         update(State(listOf(profile), "only", stopped))
-        onNodeWithText("Изменить").assertIsEnabled()
+        warpProfileAction(profile.name, edit = true).assertIsEnabled()
     }
 
     @Test
     fun `missing Windows service blocks connection but keeps profile import available`() = runComposeUiTest {
         val calls = Calls()
         val profile = slot("only", "Only WARP", ipv6 = true)
-        render(State(listOf(profile), "only", stopped), calls, serviceAvailable = false)
-        onNodeWithText("Импорт профиля").assertExists()
-        onNodeWithText("• The privileged Windows VPN service is not installed or unavailable").assertExists()
+        render(State(listOf(profile), "only", stopped), calls)
+        onNodeWithText("Импорт профиля").assertDoesNotExist()
+        onNodeWithText("• The privileged Windows VPN service is not installed or unavailable").assertDoesNotExist()
         onNodeWithText("Подключить").assertDoesNotExist()
-        click("Импорт из файла .conf")
+        onNodeWithTag("warp_import_button").performClick()
         assertEquals(listOf("import"), calls.events)
     }
 
@@ -501,10 +393,32 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         )
 
         onNodeWithTag("warp_info_button").performClick()
-        onNodeWithText("Внешние информационные ресурсы WARP.").assertIsDisplayed()
-        onNodeWithText("Скачайте файл .conf", substring = true).assertExists()
-        onNodeWithTag("warp_info_wireguard").performScrollTo().performClick()
+        onNodeWithText("Если автогенерация не работает — попробуйте получить конфиг с одного из сайтов и импортируйте .conf файл.").assertIsDisplayed()
+        onNodeWithText("Скачайте файл .conf", substring = true).assertDoesNotExist()
+        onNodeWithTag("warp_info_link_https://ptechgithub.github.io/wg/").performClick()
         assertEquals(1, openAttempts)
-        onNodeWithText("Внешние информационные ресурсы WARP.").assertIsDisplayed()
+        onNodeWithText("Система не позволяет открывать ссылки из Ozero.").assertDoesNotExist()
+        onNodeWithTag("warp_info_link_https://ptechgithub.github.io/wg/").assertIsEnabled()
+        onNodeWithTag("warp_info_link_https://warp-mirrors.vercel.app/").assertIsEnabled().performClick()
+        assertEquals(2, openAttempts)
+        onNodeWithText("Если автогенерация не работает — попробуйте получить конфиг с одного из сайтов и импортируйте .conf файл.").assertIsDisplayed()
+    }
+
+    @Test
+    fun `import success animation replays for success but not failure`() = runComposeUiTest {
+        val initial = State(emptyList(), null, stopped)
+        val update = render(initial, Calls())
+        mainClock.autoAdvance = false
+        onNodeWithTag("warp_import_success").assertDoesNotExist()
+        update(initial.copy(importSuccessCount = 1))
+        mainClock.advanceTimeBy(650)
+        onNodeWithTag("warp_import_success").assertExists()
+        mainClock.advanceTimeBy(1600)
+        update(initial.copy(importSuccessCount = 1, importError = "Import failed"))
+        onNodeWithText("Import failed").assertExists()
+        onNodeWithTag("warp_import_success").assertDoesNotExist()
+        update(initial.copy(importSuccessCount = 2))
+        mainClock.advanceTimeBy(650)
+        onNodeWithTag("warp_import_success").assertExists()
     }
 }

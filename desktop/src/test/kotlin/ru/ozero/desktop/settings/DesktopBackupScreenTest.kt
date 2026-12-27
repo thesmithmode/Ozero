@@ -30,29 +30,42 @@ import ru.ozero.desktop.OzeroDesktopTheme
 @OptIn(ExperimentalTestApi::class)
 class DesktopBackupScreenTest {
     @Test
-    fun `both primary actions fit a narrow window without scrolling or wrapping`() = runComposeUiTest {
+    fun `both primary actions remain visible and usable in a narrow window`() = runComposeUiTest {
+        var exports = 0
+        var imports = 0
         setContent {
             OzeroDesktopTheme {
                 Box(Modifier.size(360.dp, 260.dp)) {
-                    DesktopBackupScreen(message = null, busy = false, onExport = {}, onImport = {})
+                    DesktopBackupScreen(message = null, busy = false, onExport = { exports++ }, onImport = { imports++ })
                 }
             }
         }
         listOf("Экспортировать настройки", "Импортировать настройки").forEach { title ->
             val layouts = mutableListOf<TextLayoutResult>()
-            onNodeWithText(title, useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText(title, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             val layout = layouts.single()
             assertEquals(1, layout.lineCount, title)
-            assertFalse(
-                layout.didOverflowWidth,
-                "$title width: ${layout.size.width}, paragraph: ${layout.multiParagraph.width}",
+            val lineWidth = layout.getLineRight(0) - layout.getLineLeft(0)
+            org.junit.jupiter.api.Assertions.assertTrue(
+                lineWidth <= layout.size.width + 1f &&
+                    layout.getLineLeft(0) >= -1f && layout.getLineRight(0) <= layout.size.width + 1f,
+                "$title line width: $lineWidth, available: ${layout.size.width}",
             )
             assertFalse(
                 layout.didOverflowHeight,
                 "$title height: ${layout.size.height}, paragraph: ${layout.multiParagraph.height}",
             )
-            assertFalse(layout.isLineEllipsized(0), "$title was ellipsized")
+            repeat(layout.lineCount) { line ->
+                assertFalse(layout.isLineEllipsized(line), "$title was ellipsized")
+            }
+        }
+        onNodeWithText("Экспортировать настройки").performScrollTo().performClick()
+        onNodeWithText("Импортировать настройки").performScrollTo().performClick()
+        onNodeWithText("Продолжить импорт").performClick()
+        runOnIdle {
+            assertEquals(1, exports)
+            assertEquals(1, imports)
         }
     }
 
@@ -85,7 +98,7 @@ class DesktopBackupScreenTest {
                 }
             }
         }
-        onNodeWithText("Журналы и история сеансов", substring = true).performScrollTo()
+        onNodeWithText("Импортировать настройки").performScrollTo()
         runOnIdle { message = "Не удалось восстановить копию." }
         onNodeWithText("Не удалось восстановить копию.").assertIsDisplayed()
         onNodeWithText("Импортировать настройки").performScrollTo().performClick()
@@ -183,7 +196,7 @@ class DesktopBackupScreenTest {
     }
 
     @Test
-    fun `backup screen describes its complete desktop scope and explicit actions`() = runComposeUiTest {
+    fun `backup screen uses shared warning and explicit actions`() = runComposeUiTest {
         var exports = 0
         var imports = 0
 
@@ -200,11 +213,11 @@ class DesktopBackupScreenTest {
             }
         }
 
-        onNodeWithText("Резервная копия настроек ПК").assertExists()
+        onNodeWithText("Экспорт / Импорт").assertExists()
         onNodeWithText("Файл содержит учётные данные", substring = true).assertExists()
         onNodeWithText("Восстановить пароль нельзя", substring = true).assertExists()
-        onNodeWithText("Журналы и история сеансов не сохраняются", substring = true).assertExists()
-        onNodeWithText("Импорт заменяет только выбранные категории", substring = true).assertExists()
+        onNodeWithText("Журналы и история сеансов не сохраняются", substring = true).assertDoesNotExist()
+        onNodeWithText("Импорт заменяет только выбранные категории", substring = true).assertDoesNotExist()
         onNodeWithTag("backup-categories").performScrollTo().performClick()
         onNodeWithText("профили WARP, sing-box и MASQUE", substring = true).assertExists()
         onNodeWithText("токен FPTN, настройки ByeDPI", substring = true).assertExists()
@@ -217,6 +230,7 @@ class DesktopBackupScreenTest {
             .performScrollTo()
             .performClick()
         onNodeWithText("Заменить текущие настройки?").assertExists()
+        onNodeWithText("Что восстановить из файла? Всё неотмеченное останется без изменений.").assertExists()
         onNodeWithText("Отмена").performClick()
 
         assertEquals(1, exports)

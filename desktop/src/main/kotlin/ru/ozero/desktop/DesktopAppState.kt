@@ -286,6 +286,7 @@ internal class DesktopAppState(
         mutableStateOf(if (loadedGfVpnSettings.isFailure) "Не удалось загрузить настройки gfVPN." else null)
     }
     var preferredWarpProfileId by run { mutableStateOf(savedWarpProfileId) }
+    var warpImportSuccessCount by mutableStateOf(0)
     var warpProfileError by run {
         mutableStateOf(
             if (loadedWarpProfiles.isFailure) "Не удалось загрузить сохранённые WARP-профили." else null,

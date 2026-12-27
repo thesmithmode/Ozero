@@ -163,6 +163,8 @@ internal fun DesktopRoutingScreen(
     modifier: Modifier = Modifier,
     scrollState: ScrollState = rememberScrollState(),
     zone: ZoneId = ZoneId.systemDefault(),
+    dnsPresetId: String? = null,
+    onOpenDns: (() -> Unit)? = null,
 ) {
     var creating by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<DesktopRoutingGroupDraft?>(null) }
@@ -195,6 +197,11 @@ internal fun DesktopRoutingScreen(
             }
         } else {
             RoutingScreenHeader(state, error, editingError, importError, selectedMode, onModeChange)
+            if (dnsPresetId != null && onOpenDns != null) {
+                Card(Modifier.fillMaxWidth()) {
+                    ru.ozero.desktop.DesktopDnsSettingsEntry(dnsPresetId, onOpenDns)
+                }
+            }
         }
         if (!editingExisting || editingDefaultsExpanded) {
             DefaultRouteCard(

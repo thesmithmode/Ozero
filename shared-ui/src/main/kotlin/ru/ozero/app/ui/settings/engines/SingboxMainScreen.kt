@@ -273,7 +273,9 @@ internal fun SingboxMainScreen(
     extraDialogs()
     Scaffold(modifier = modifier, topBar = {
         TopAppBar(title = { Text(labels.title) }, navigationIcon = {
-            IconButton(onClick = actions.back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null) }
+            IconButton(onClick = actions.back, modifier = Modifier.testTag("singbox_back_button")) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+            }
         }, actions = {
             Box {
                 IconButton(

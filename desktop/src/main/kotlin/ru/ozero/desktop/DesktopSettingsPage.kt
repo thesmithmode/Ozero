@@ -13,15 +13,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import ru.ozero.app.ui.settings.EngineSettingsLink
 import ru.ozero.app.ui.settings.SettingsEngineLinks
-import ru.ozero.app.ui.settings.SettingsOverviewContent
 import ru.ozero.app.ui.settings.SettingsOverviewModel
 import ru.ozero.app.ui.settings.SettingsNetworkContentModel
 import ru.ozero.app.ui.settings.SettingsSecurityContentModel
 import ru.ozero.app.ui.settings.SettingsSwitchOption
-import ru.ozero.enginewarp.DnsPresets
 import ru.ozero.app.ui.settings.SettingsOverviewLink
 import ru.ozero.app.ui.settings.SettingsConnectionContentModel
 import ru.ozero.app.ui.settings.SettingsRadioOption
+import ru.ozero.app.ui.settings.SettingsScreenRenderer
 import ru.ozero.app.ui.settings.SettingsOverviewLinks
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
@@ -49,11 +48,14 @@ internal fun SettingsPage(
     onAutoStartToggle: (Boolean) -> Unit,
     networkSettings: DesktopNetworkSettings,
     preferencesError: String?,
+    onBack: () -> Unit,
     onOpenSplitTunnel: () -> Unit,
     onNavigate: (SettingsDestination) -> Unit,
 ) {
-    val dnsPreset = DnsPresets.ALL.first { it.id == networkSettings.dnsPresetId }
-    SettingsOverviewContent(
+    SettingsScreenRenderer(
+        title = desktopString("settings_title"),
+        backLabel = desktopString("settings_back"),
+        onBack = onBack,
         model = SettingsOverviewModel(
             connection = desktopConnectionModel(
                 manualEngineId, networkSettings.gfVpnSupported, onManualEngineSelect, preferencesError, onNavigate,
@@ -63,24 +65,13 @@ internal fun SettingsPage(
                 heading = desktopString("settings_section_network"),
                 ipv6 = SettingsSwitchOption(
                     title = desktopString("settings_ipv6_title"),
-                    summary = when {
-                        !networkSettings.ipv6.editable -> "Изменение доступно после остановки VPN и завершения операций."
-                        networkSettings.ipv6.available -> desktopString("settings_ipv6_summary")
-                        else -> desktopIpv6Summary(available = false)
-                    },
+                    summary = desktopString("settings_ipv6_summary"),
                     checked = networkSettings.ipv6.enabled,
                     onCheckedChange = networkSettings.ipv6.onToggle,
                     enabled = networkSettings.ipv6.editable,
                     switchTag = "desktop-ipv6-toggle",
                 ),
                 error = networkSettings.ipv6.saveError,
-                extraLinks = listOf(
-                    SettingsOverviewLink(
-                        desktopString("desktop_dns_tun"),
-                        "${dnsPreset.name} · ${dnsPreset.servers.first { '.' in it }}",
-                        { onNavigate(SettingsDestination.Dns) },
-                    ),
-                ),
                 allowedApps = SettingsOverviewLink(
                     desktopString("settings_allowed_apps_title"),
                     desktopString("settings_allowed_apps_open_summary"),
@@ -108,7 +99,8 @@ internal fun SettingsPage(
                     { onNavigate(SettingsDestination.Backup) },
                 ),
                 language = SettingsOverviewLink(
-                    desktopString("settings_language_title"), desktopString(desktopLanguageLabelKey(appearance.languageTag)),
+                    desktopString("settings_language_title"),
+                    desktopString(desktopLanguageLabelKey(appearance.languageTag)),
                     { onNavigate(SettingsDestination.Language) }, DesktopSettingsNavTestTags.LANGUAGE,
                 ),
                 logs = SettingsOverviewLink(
@@ -121,7 +113,8 @@ internal fun SettingsPage(
             ),
         ),
         scrollState = scrollState,
-        modifier = modifier.testTag(DesktopSettingsNavTestTags.SCROLL_CONTAINER),
+        modifier = modifier,
+        scrollModifier = Modifier.testTag(DesktopSettingsNavTestTags.SCROLL_CONTAINER),
     )
 }
 
@@ -137,11 +130,14 @@ private fun desktopConnectionModel(
     headingTag = null,
     error = preferencesError,
     trafficTitle = desktopString("settings_traffic_mode_title"),
-    trafficSummary = desktopString("desktop_proxy_unavailable"),
+    trafficSummary = "",
     trafficOptions = listOf(
-        SettingsRadioOption(desktopString("settings_traffic_mode_tun"), true, {}, tag = "desktop-settings-traffic-tun"),
         SettingsRadioOption(
-            desktopString("settings_traffic_mode_proxy"), false, {}, enabled = false, tag = "desktop-settings-traffic-proxy",
+            desktopString("settings_traffic_mode_tun"), true, {}, tag = "desktop-settings-traffic-tun",
+        ),
+        SettingsRadioOption(
+            desktopString("settings_traffic_mode_proxy"), false, {}, enabled = false,
+            tag = "desktop-settings-traffic-proxy",
         ),
     ),
     engineTitle = desktopString("settings_manual_engine_title"),
@@ -183,7 +179,10 @@ internal fun desktopEngineRowUnavailableNote(
 }
 
 @Composable
-private fun desktopEngineLinks(gfVpnSupported: Boolean, onNavigate: (SettingsDestination) -> Unit): SettingsEngineLinks =
+private fun desktopEngineLinks(
+    gfVpnSupported: Boolean,
+    onNavigate: (SettingsDestination) -> Unit,
+): SettingsEngineLinks =
     SettingsEngineLinks(
         byeDpi = EngineSettingsLink(
             desktopString("settings_byedpi_title"),

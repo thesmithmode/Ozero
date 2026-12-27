@@ -36,7 +36,7 @@ class UrnetworkDesktopConnectionCancellationTest {
         val target = UrnetworkDesktopEgressTarget(metadata, tunnel, null) { _, _ -> error("must not start") }
         val connection = UrnetworkDesktopConnection(
             UrnetworkDesktopHostAdapter(directory, "test"),
-            prepareTarget = { _, _ ->
+            prepareTarget = { _ ->
                 entered.countDown()
                 try {
                     release.await()
@@ -77,7 +77,7 @@ class UrnetworkDesktopConnectionCancellationTest {
 
         try {
             assertFalse(connection.markVerified())
-            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect(termsAccepted = true))
+            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect())
             assertEquals(UrnetworkDesktopConnection.State.CONNECTED, connection.snapshot().state)
             assertTrue(connection.markVerified())
             assertEquals(UrnetworkDesktopConnection.State.VERIFIED, connection.snapshot().state)
@@ -110,7 +110,7 @@ class UrnetworkDesktopConnectionCancellationTest {
         }
 
         try {
-            val attempt = CompletableFuture.supplyAsync { connection.connect(termsAccepted = true) }
+            val attempt = CompletableFuture.supplyAsync { connection.connect() }
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             assertTrue(connection.cancelConnect())
             assertTrue(interrupted.await(1, TimeUnit.SECONDS))
@@ -150,7 +150,7 @@ class UrnetworkDesktopConnectionCancellationTest {
             session
         }
         try {
-            val attempt = CompletableFuture.supplyAsync { connection.connect(termsAccepted = true) }
+            val attempt = CompletableFuture.supplyAsync { connection.connect() }
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             assertTrue(connection.cancelConnect())
             release.countDown()
@@ -191,7 +191,7 @@ class UrnetworkDesktopConnectionCancellationTest {
         }
         try {
             val attempt = CompletableFuture.supplyAsync {
-                val result = connection.connect(true)
+                val result = connection.connect()
                 val interruptRestored = Thread.interrupted()
                 result to interruptRestored
             }
@@ -202,7 +202,7 @@ class UrnetworkDesktopConnectionCancellationTest {
             assertTrue(interruptRestored)
             assertEquals(1, closes)
             assertTrue(connection.startupCleanupComplete())
-            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect(true))
+            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect())
             connection.disconnect()
             assertEquals(2, closes)
         } finally {
@@ -236,7 +236,7 @@ class UrnetworkDesktopConnectionCancellationTest {
         }
         try {
             val attempt = CompletableFuture.supplyAsync {
-                val result = connection.connect(true)
+                val result = connection.connect()
                 result to Thread.interrupted()
             }
             assertTrue(readyEntered.await(5, TimeUnit.SECONDS))
@@ -270,7 +270,7 @@ class UrnetworkDesktopConnectionCancellationTest {
             }
         }
         try {
-            val attempt = CompletableFuture.supplyAsync { connection.connect(true) }
+            val attempt = CompletableFuture.supplyAsync { connection.connect() }
             assertTrue(cleanupEntered.await(5, TimeUnit.SECONDS))
             assertTrue(connection.cancelConnect())
             assertFalse(connection.startupCleanupComplete())
@@ -300,7 +300,7 @@ class UrnetworkDesktopConnectionCancellationTest {
         )
         val connection = UrnetworkDesktopConnection(
             UrnetworkDesktopHostAdapter(directory, "test"),
-            prepareTarget = { _, _ ->
+            prepareTarget = { _ ->
                 if (starts++ == 0) {
                     entered.countDown()
                     try {
@@ -357,11 +357,11 @@ class UrnetworkDesktopConnectionCancellationTest {
         }
 
         try {
-            assertTrue(runCatching { cleanFailure.connect(termsAccepted = true) }.isFailure)
+            assertTrue(runCatching { cleanFailure.connect() }.isFailure)
             assertEquals(UrnetworkDesktopConnection.State.FAILED, cleanFailure.snapshot().state)
             assertFalse(cleanFailure.snapshot().cleanupPending)
 
-            assertTrue(runCatching { retainedFailure.connect(termsAccepted = true) }.isFailure)
+            assertTrue(runCatching { retainedFailure.connect() }.isFailure)
             assertEquals(UrnetworkDesktopConnection.State.FAILED, retainedFailure.snapshot().state)
             assertTrue(retainedFailure.snapshot().cleanupPending)
             assertTrue(retainedFailure.stopAndClose())

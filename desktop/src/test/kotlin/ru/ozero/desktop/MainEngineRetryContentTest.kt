@@ -243,37 +243,15 @@ internal class MainEngineRetryContentTest : MainAppContentFixture() {
     }
 
     @Test
-    fun `an active connection or pending automatic attempt dismisses unconfirmed fallback consent`() {
+    fun `automatic settings never show an extra URnetwork consent`() {
         content(SettingsDestination.AutoMode, configure = {
-            userPreferences = userPreferences.copy(
-                manualEngineId = "FPTN",
-                urNetworkTermsAccepted = false,
-                engineAutoPriority = listOf("WARP", "URNETWORK"),
-            )
+            userPreferences = userPreferences.copy(manualEngineId = "FPTN", urNetworkTermsAccepted = false)
         }) { state ->
-            val consent = "Условия URnetwork и выбор Авто"
-            val title = "Условия URnetwork"
-            click(consent)
-            onNodeWithText(title).assertExists()
+            onNodeWithText("Условия URnetwork и выбор Авто").assertDoesNotExist()
+            onNodeWithText("Условия URnetwork").assertDoesNotExist()
             runOnIdle { state.autoConnectPending = true }
             settle()
-            onNodeWithText(title).assertDoesNotExist()
-            onNodeWithText(consent).assertDoesNotExist()
-            runOnIdle {
-                state.autoConnectPending = false
-                state.proxyConnectionSnapshot = state.proxyConnectionSnapshot.copy(
-                    state = State.VERIFIED,
-                    engineId = "opera",
-                )
-            }
-            settle()
-            onNodeWithText(consent).assertDoesNotExist()
-            runOnIdle { state.proxyConnectionSnapshot = state.policyRuntime.snapshot() }
-            settle()
-            onNodeWithText(consent).assertIsEnabled()
-            onNodeWithText(title).assertDoesNotExist()
-            assertFalse(state.userPreferences.urNetworkTermsAccepted)
-            assertEquals("FPTN", state.userPreferences.manualEngineId)
+            onNodeWithText("Условия URnetwork").assertDoesNotExist()
         }
     }
 }

@@ -65,12 +65,15 @@ class DesktopSingboxPresetsTest {
                     state = SingboxAdvancedState(false, "cf", emptyList(), 3, enabled, false, false),
                     labels = SingboxAdvancedLabels(
                         title = desktopString("singbox_advanced_title"), sort = desktopString("singbox_sort_section"),
-                        latency = desktopString("singbox_sort_by_latency"), name = desktopString("singbox_sort_by_name"),
+                        latency = desktopString("singbox_sort_by_latency"),
+                        name = desktopString("singbox_sort_by_name"),
                         dns = desktopString("singbox_dns_section"), dnsSummary = desktopString("singbox_dns_summary"),
                         timeout = desktopString("singbox_probe_timeout_label"),
                         timeoutValue = { desktopString("singbox_probe_timeout_value", it) },
-                        timeoutHint = desktopString("singbox_probe_timeout_hint"), actions = desktopString("singbox_actions_section"),
-                        ping = desktopString("singbox_ping_all_button"), refresh = desktopString("singbox_refresh_all_button"),
+                        timeoutHint = desktopString("singbox_probe_timeout_hint"),
+                        actions = desktopString("singbox_actions_section"),
+                        ping = desktopString("singbox_ping_all_button"),
+                        refresh = desktopString("singbox_refresh_all_button"),
                         subscriptions = desktopString("singbox_subscriptions_section"),
                         restoreHint = desktopString("singbox_restore_defaults_hint"),
                         restore = desktopString("singbox_restore_defaults_button"),
@@ -79,7 +82,9 @@ class DesktopSingboxPresetsTest {
                         cancel = desktopString("singbox_cancel"), stop = "", retryStop = "",
                     ),
                     onBack = {}, onSort = {}, onDns = {}, onTimeout = {}, onPing = {}, onStopProbe = {}, onRefresh = {},
-                    onRestore = { DesktopSingboxPresets.missing(existing, presets).forEach { added += it.name to it.url } },
+                    onRestore = {
+                        DesktopSingboxPresets.missing(existing, presets).forEach { added += it.name to it.url }
+                    },
                 )
             }
         }

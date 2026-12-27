@@ -540,6 +540,28 @@ func ozeroNewNetworkSpace(
     return hashlib.sha256(patched.encode("utf-8")).hexdigest()
 
 
+def install_client_registration(sources: dict[str, Path], lock: dict) -> None:
+    if lock.get("upstream", {}).get("sdk", {}).get("commit") != "e3e8fb3db456d9d0c4927522c4e64d746409bd36":
+        fail("URnetwork client registration requires the reviewed SDK revision")
+    target = sources["sdk"] / "cgo" / "ozero_registration_cgo.go"
+    if target.exists():
+        fail("Pinned SDK already contains the Ozero registration source")
+    shutil.copyfile(Path(__file__).with_name(target.name), target)
+
+
+def install_provide_control(sources: dict[str, Path], lock: dict) -> None:
+    if lock.get("upstream", {}).get("sdk", {}).get("commit") != "e3e8fb3db456d9d0c4927522c4e64d746409bd36":
+        fail("URnetwork provide control requires the reviewed SDK revision")
+    for name, target in (
+        ("ozero_provide.go", sources["sdk"] / "ozero_provide.go"),
+        ("ozero_provide_test.go", sources["sdk"] / "ozero_provide_test.go"),
+        ("ozero_provide_cgo.go", sources["sdk"] / "cgo" / "ozero_provide_cgo.go"),
+    ):
+        if target.exists():
+            fail("Pinned SDK already contains the Ozero provide control source")
+        shutil.copyfile(Path(__file__).with_name(name), target)
+
+
 def install_linux_provider_snapshot(sources: dict[str, Path], lock: dict) -> str:
     """Bind the SDK's provider grid to the current controller and destination event."""
     if lock.get("upstream", {}).get("sdk", {}).get("commit") != "e3e8fb3db456d9d0c4927522c4e64d746409bd36":
@@ -674,12 +696,12 @@ def run_control_pins_test(go_binary: Path, sdk: Path, temp: Path, env: dict) -> 
     replacements = {
         str(path.resolve()): str(empty.resolve())
         for path in sdk.glob("*_test.go")
-        if path.name not in {"ozero_control_pins_test.go", "ozero_provider_ready_test.go"}
+        if path.name not in {"ozero_control_pins_test.go", "ozero_provider_ready_test.go", "ozero_provide_test.go"}
     }
     overlay = temp / "ozero-sdk-pins-overlay.json"
     overlay.write_text(json.dumps({"Replace": replacements}), encoding="utf-8")
     run([str(go_binary), "test", "-overlay", str(overlay), "-count=1", "-run",
-         "^TestOzero(ControlPins|ProviderReady)$", "."],
+         "^TestOzero(ControlPins|ProviderReady|Provide)$", "."],
         cwd=sdk, env=env)
 
 
@@ -693,7 +715,16 @@ def verify_control_pins_abi(library: Path, env: dict) -> None:
         "assert fn(0,b'{}') is False; "
         "new=lib.urnet_ozero_new_pinned_network_space_manager; "
         "new.argtypes=[ctypes.c_char_p,ctypes.c_char_p]; new.restype=ctypes.c_uint64; "
-        "assert new(b'',b'{}') == 0"
+        "assert new(b'',b'{}') == 0; "
+        "provide=lib.urnet_ozero_set_providing; "
+        "provide.argtypes=[ctypes.c_uint64,ctypes.c_bool]; provide.restype=ctypes.c_bool; "
+        "assert provide(0,False) is False; assert provide(0,True) is False; "
+        "endpoint=lib.urnet_ozero_registration_endpoint; "
+        "endpoint.argtypes=[ctypes.c_uint64,ctypes.POINTER(ctypes.c_void_p)]; endpoint.restype=ctypes.c_void_p; "
+        "err=ctypes.c_void_p(); assert not endpoint(0,ctypes.byref(err)); "
+        "register=lib.urnet_ozero_register_client; "
+        "register.argtypes=[ctypes.c_uint64,ctypes.c_char_p,ctypes.c_int64,ctypes.POINTER(ctypes.c_void_p)]; "
+        "register.restype=ctypes.c_void_p; assert not register(0,b'{}',100,ctypes.byref(err))"
     )
     run([sys.executable, "-c", probe, str(library)], cwd=library.parent, env=env)
 
@@ -730,6 +761,8 @@ def build_linux(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Path,
     module_path_patch_sha256 = apply_sdk_module_path_compatibility_patch(sources, lock)
     bootstrap_dns_sha256 = disable_bootstrap_plain_dns(sources, lock)
     control_pins_sha256 = install_control_pins(sources, lock)
+    install_provide_control(sources, lock)
+    install_client_registration(sources, lock)
     provider_snapshot_sha256 = install_linux_provider_snapshot(sources, lock)
     match = re.search(r"(?m)^go\s+([0-9]+\.[0-9]+\.[0-9]+)\s*$", go_mod_path.read_text(encoding="utf-8"))
     if match is None or match.group(1) != tools["go"]["version"]:
@@ -799,6 +832,8 @@ def build_windows(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Pat
     module_path_patch_sha256 = apply_sdk_module_path_compatibility_patch(sources, lock)
     bootstrap_dns_sha256 = disable_bootstrap_plain_dns(sources, lock)
     control_pins_sha256 = install_control_pins(sources, lock)
+    install_provide_control(sources, lock)
+    install_client_registration(sources, lock)
     match = re.search(r"(?m)^go\s+([0-9]+\.[0-9]+\.[0-9]+)\s*$", go_mod_path.read_text(encoding="utf-8"))
     if match is None or match.group(1) != tools["go"]["version"]:
         fail("Pinned SDK cgo module Go directive does not match the locked Go toolchain")
@@ -917,6 +952,10 @@ def main() -> int:
             "urnetworkControlPinsSdkSha256": sha256_file(Path(__file__).with_name("ozero_control_pins.go")),
             "urnetworkControlPinsCgoSha256": sha256_file(Path(__file__).with_name("ozero_control_pins_cgo.go")),
             "urnetworkControlPinsTestSha256": sha256_file(Path(__file__).with_name("ozero_control_pins_test.go")),
+            "urnetworkProvideSdkSha256": sha256_file(Path(__file__).with_name("ozero_provide.go")),
+            "urnetworkProvideCgoSha256": sha256_file(Path(__file__).with_name("ozero_provide_cgo.go")),
+            "urnetworkRegistrationCgoSha256": sha256_file(Path(__file__).with_name("ozero_registration_cgo.go")),
+            "urnetworkProvideTestSha256": sha256_file(Path(__file__).with_name("ozero_provide_test.go")),
             "urnetworkBootstrapDnsTestSha256": sha256_file(Path(__file__).with_name("ozero_bootstrap_dns_test.go")),
             "cgoMakefileSha256": sha256_file(module_dir / "Makefile"),
             "cgoHeaderSha256": sha256_file(module_dir / "include/urnetwork_sdk.h"),

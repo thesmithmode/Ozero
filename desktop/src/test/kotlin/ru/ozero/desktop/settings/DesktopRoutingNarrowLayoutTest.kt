@@ -102,6 +102,7 @@ class DesktopRoutingNarrowLayoutTest {
         onNodeWithTag("routing_dns_mode_auto").performScrollTo().assertIsSelected()
         onNodeWithTag("routing_dns_mode_direct").performScrollTo().performClick().assertIsSelected()
         onNodeWithTag("routing_dns_mode_tunnel").performScrollTo().performClick().assertIsSelected()
+        onNodeWithTag("desktop_routing_edit_groups").performScrollTo().performClick()
         editFirst.performScrollTo().performClick()
         mainClock.advanceTimeBy(2_000)
         onNode(hasSetTextAction() and hasText(groups.first().name)).assertIsDisplayed()

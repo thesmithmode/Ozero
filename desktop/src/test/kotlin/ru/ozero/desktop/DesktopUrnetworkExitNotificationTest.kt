@@ -58,7 +58,7 @@ class DesktopUrnetworkExitNotificationTest {
 
         val connection = UrnetworkDesktopConnection(
             UrnetworkDesktopHostAdapter(directory, "test"),
-            prepareTarget = { _, _ ->
+            prepareTarget = { _ ->
                 val exit = CompletableFuture<Throwable>()
                 sessionExit = exit
                 val tunnel = object : PacketTunnelDevice {
@@ -85,7 +85,7 @@ class DesktopUrnetworkExitNotificationTest {
         )
 
         fun start(): CompletableFuture<Throwable> {
-            val target = connection.prepareEgressTarget(termsAccepted = true)
+            val target = connection.prepareEgressTarget()
             connection.reportOwnedExitOnEdt(target.exitSignal()) {
                 messages += it to SwingUtilities.isEventDispatchThread()
             }

@@ -106,7 +106,7 @@ internal class MainBackupGuardBoundaryTest : MainDesktopActionFixture() {
     fun `live URnetwork blocks restore before the next UI snapshot`() {
         with(desktop) {
             backupDialogLauncher = noDialogs
-            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, urNetworkConnection.connect(true))
+            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, urNetworkConnection.connect())
             assertEquals(UrnetworkDesktopConnection.State.STOPPED, urNetworkSnapshot.state)
             assertFalse(settingsChangeBlocked)
             importDesktopBackup()

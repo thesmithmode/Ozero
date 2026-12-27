@@ -210,7 +210,9 @@ private fun <S> TrafficSessionsHeader(
     val title: @Composable () -> Unit = {
         TextButton(onClick = toggle, modifier = Modifier.testTag("sessions_toggle")) {
             Icon(
-                if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null, Modifier.size(18.dp),
+                if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                null,
+                Modifier.size(18.dp),
             )
             Spacer(Modifier.width(4.dp))
             Text(labels.sessions + if (count > 0) " ($count)" else "", style = MaterialTheme.typography.bodySmall)
@@ -226,7 +228,8 @@ private fun <S> TrafficSessionsHeader(
                 }
                 Box {
                     IconButton(
-                        onClick = { menu = true }, modifier = Modifier.testTag("sort_menu")
+                        onClick = { menu = true },
+                        modifier = Modifier.testTag("sort_menu")
                             .semantics { contentDescription = labels.sortDescription },
                     ) {
                         Text("↕", style = MaterialTheme.typography.bodySmall)

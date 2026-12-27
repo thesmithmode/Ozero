@@ -8,6 +8,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import ru.ozero.app.ui.settings.engines.SharedTrafficLabels
+import ru.ozero.app.ui.settings.engines.SharedTrafficState
+import ru.ozero.app.ui.settings.engines.SharedTrafficDay
+import ru.ozero.app.ui.settings.engines.UrnetworkSharedTrafficRenderer
+import ru.ozero.desktop.settings.UrnetworkDesktopTrafficHistory
+import ru.ozero.desktop.settings.desktopString
+import ru.ozero.app.ui.utils.formatBytes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -41,6 +48,7 @@ import ru.ozero.desktop.settings.FptnSniEditorUiState
 import ru.ozero.desktop.settings.FptnTokenActions
 import ru.ozero.desktop.settings.PendingXdgDisableResult
 import ru.ozero.desktop.settings.SingboxImportInputs
+import ru.ozero.desktop.settings.SingboxNavigationActions
 import ru.ozero.desktop.settings.SingboxProfileSettingsScreen
 import ru.ozero.desktop.settings.SingboxSubscriptionActions
 import ru.ozero.desktop.settings.SingboxSubscriptionSelection
@@ -50,7 +58,6 @@ import ru.ozero.desktop.settings.WarpProfileActions
 import ru.ozero.desktop.settings.WarpProfileSettingsScreen
 import ru.ozero.desktop.settings.captureXdgDisableReceipt
 import ru.ozero.desktop.settings.desktopMoveAutoChoice
-import ru.ozero.desktop.settings.desktopString
 import ru.ozero.desktop.settings.enableVerified
 import ru.ozero.desktop.settings.finishPendingXdgDisable
 import ru.ozero.desktop.settings.retirePendingXdgDisable
@@ -214,6 +221,7 @@ private fun DesktopAppState.AppSettingsOverview(modifier: Modifier) {
             ),
         ),
         preferencesError = profileSaveError,
+        onBack = navigationState::back,
         onOpenSplitTunnel = { navigationState.openSettingsTab(DesktopTab.SplitTunnel) },
         onNavigate = navigationState::openSettingsDestination,
     )
@@ -256,9 +264,11 @@ private fun DesktopAppState.AppSettingsSingbox(
     SingboxProfileSettingsScreen(
         modifier = modifier,
         advanced = advanced,
-        onAdvancedBack = onAdvancedBack,
-        onBack = onBack,
-        onOpenAdvanced = onAdvancedOpen,
+        navigation = SingboxNavigationActions(
+            onAdvancedBack = onAdvancedBack,
+            onBack = onBack,
+            onOpenAdvanced = onAdvancedOpen,
+        ),
         dnsPresetId = userPreferences.dnsPresetId,
         onDnsPresetSelected = desktopDnsSettings.onPresetSelected,
         scrollState = singboxSettingsScrollState,
@@ -341,21 +351,27 @@ private fun DesktopAppState.AppSettingsSingbox(
             val preview = savedPreview
             if (profile == null && preview != null) saveSavedSingboxPreview(preview) else saveSingboxProfileSelection()
         },
-        isCurrentImportedProfile = { candidate ->
-            val active = profile
-            if (active != null) {
-                active.desktopSelectionId() == candidate.desktopSelectionId() && active.sourceJson == candidate.sourceJson
-            } else {
-                savedPreview?.desktopSelectionId() == candidate.desktopSelectionId() &&
-                    savedPreview?.sourceJson == candidate.sourceJson &&
-                    runCatching {
-                        singboxProfileStore.load()?.let { stored ->
-                            stored.desktopSelectionId() == candidate.desktopSelectionId() && stored.sourceJson == candidate.sourceJson
-                        } == true
-                    }.getOrDefault(false)
-            }
-        },
+        isCurrentImportedProfile = { candidate -> isCurrentSingboxPreview(candidate, savedPreview) },
     )
+}
+
+private fun DesktopAppState.isCurrentSingboxPreview(
+    candidate: SingboxDesktopProfile,
+    savedPreview: SingboxDesktopProfile?,
+): Boolean {
+    val active = profile
+    return if (active != null) {
+        active.desktopSelectionId() == candidate.desktopSelectionId() && active.sourceJson == candidate.sourceJson
+    } else {
+        savedPreview?.desktopSelectionId() == candidate.desktopSelectionId() &&
+            savedPreview?.sourceJson == candidate.sourceJson &&
+            runCatching {
+                singboxProfileStore.load()?.let { stored ->
+                    stored.desktopSelectionId() == candidate.desktopSelectionId() &&
+                        stored.sourceJson == candidate.sourceJson
+                } == true
+            }.getOrDefault(false)
+    }
 }
 
 @Composable
@@ -366,6 +382,13 @@ private fun DesktopAppState.AppSettingsFptn(modifier: Modifier) {
         scrollState = fptnSettingsScrollState,
         servers = fptnToken?.servers.orEmpty(),
         savedToken = fptnRawToken.orEmpty(),
+        bypassMethod = userPreferences.fptnBypassMethod,
+        preferences = userPreferences,
+        onExperimentalSave = { network, ip, attempts, pause, reset ->
+            updateFptnExperimentalSettings(network, ip, attempts, pause, reset)
+        },
+        onBypassMethodChange = { updateFptnBypassMethod(it) },
+        onBack = navigationState::back,
         selectedServer = selectedFptnServer,
         sniEditorState = FptnSniEditorUiState(fptnSni, fptnSniDraft, fptnSniError),
         sniEditorActions = FptnSniEditorUiActions(
@@ -431,8 +454,7 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
     ByeDpiDesktopSettingsScreen(
         modifier = modifier,
         onBack = navigationState::back,
-        available = byeDpiCapabilities.availableForFullTunnel,
-        unavailableReason = byeDpiCapabilities.reason,
+        availability = ByeDpiScreenAvailability(byeDpiCapabilities.availableForFullTunnel, byeDpiCapabilities.reason),
         state = byeDpiScreenState,
         failure = if (byeDpiStrategyBlocksConnection) {
             desktopProbeBusyMessage
@@ -485,12 +507,12 @@ internal fun DesktopAppState.AppSettingsWarp(modifier: Modifier, transportContro
     val shared = proxyConnectionSnapshot.sharedPolicyOwns("warp")
     WarpProfileSettingsScreen(
         onBack = navigationState::back,
-        runtimeSupport = warpRuntimeSupport,
         modifier = modifier,
         scrollState = warpSettingsScrollState,
         profiles = warpProfiles,
         selectedProfileId = selectedWarpProfileId,
         importError = warpProfileError,
+        importSuccessCount = warpImportSuccessCount,
         connectionSnapshot = if (shared) {
             warpConnectionSnapshot.copy(
                 errorMessage =
@@ -507,14 +529,11 @@ internal fun DesktopAppState.AppSettingsWarp(modifier: Modifier, transportContro
         actions = WarpProfileActions(
             transportControls = transportControls,
             onGenerate = generateWarpProfile,
-            onGenerateFromCyberportal = generateWarpProfileFromCyberportal,
             onCancelGenerate = cancelWarpProfileGeneration,
             onImport = importWarpProfile,
-            onCreateCopy = createWarpProfileCopy,
             onSelect = selectManualWarpProfile,
             onEdit = editWarpProfile,
             onDelete = deleteWarpProfile,
-            onRetryRuntime = if (ui.warpRuntimeSupport == null) ({ warpProbeGeneration++ }) else null,
             sharedPolicy = shared,
         ),
     )
@@ -527,16 +546,6 @@ private fun DesktopAppState.AppSettingsAutoMode(modifier: Modifier) {
         modifier = modifier,
         priority = userPreferences.engineAutoPriority,
         manualEngineId = userPreferences.manualEngineId,
-        urNetworkTermsAccepted = userPreferences.urNetworkTermsAccepted,
-        onEnableUrNetworkAuto = if (
-            desktopEngineSupported(DesktopEngineOption.URNETWORK.name) &&
-            !autoConnectPending &&
-            activeEngineId == null
-        ) {
-            { enableUrnetworkAuto() }
-        } else {
-            null
-        },
         saveError = profileSaveError,
         proxyChainEnabled = userPreferences.desktopProxyChainEnabled,
         onProxyChainEnabledChange = { enabled ->
@@ -711,11 +720,14 @@ private fun DesktopAppState.AppSettingsTrafficStats(modifier: Modifier) {
 @Composable
 private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
     var query by remember { mutableStateOf("") }
+    var showTraffic by remember { mutableStateOf(false) }
+    val history = remember { UrnetworkDesktopTrafficHistory() }
+    var dailyBytes by remember { mutableStateOf<List<SharedTrafficDay>>(emptyList()) }
+    var recorded by remember { mutableStateOf<Pair<java.time.LocalDate, Long>?>(null) }
     var services by remember { mutableStateOf<UrnetworkDesktopServices?>(null) }
-    val connected = userPreferences.urNetworkTermsAccepted &&
-        urNetworkSnapshot.state in setOf(
-            UrnetworkDesktopConnection.State.CONNECTED, UrnetworkDesktopConnection.State.VERIFIED,
-        )
+    val connected = urNetworkSnapshot.state in setOf(
+        UrnetworkDesktopConnection.State.CONNECTED, UrnetworkDesktopConnection.State.VERIFIED,
+    )
     LaunchedEffect(connected, query) {
         services = if (connected) {
             services?.copy(
@@ -728,18 +740,69 @@ private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
         if (connected) {
             delay(250)
             while (true) {
-                services = withContext(Dispatchers.IO) { urNetworkConnection.serviceSnapshot(query) }
+                val snapshot = withContext(Dispatchers.IO) { urNetworkConnection.serviceSnapshot(query) }
+                services = snapshot
+                val traffic = snapshot?.sharedTraffic
+                val today = java.time.LocalDate.now()
+                if (traffic != null && !traffic.stale && (today to traffic.unpaidBytes) != recorded) {
+                    val saved = withContext(Dispatchers.IO) {
+                        runCatching { history.record(traffic.unpaidBytes, today); history.load(today) }.getOrNull()
+                    }
+                    if (saved != null) {
+                        dailyBytes = saved
+                        recorded = today to traffic.unpaidBytes
+                    }
+                }
                 delay(1_000)
             }
         }
     }
+    LaunchedEffect(showTraffic) {
+        if (showTraffic) {
+            var loadedDate: java.time.LocalDate? = null
+            while (true) {
+                val today = java.time.LocalDate.now()
+                if (today != loadedDate) {
+                    dailyBytes = withContext(Dispatchers.IO) { runCatching { history.load(today) }.getOrDefault(emptyList()) }
+                    loadedDate = today
+                }
+                delay(60_000)
+            }
+        }
+    }
+    if (showTraffic) {
+        val peakFormat = desktopString("urnetwork_shared_traffic_chart_peak", "%s")
+        UrnetworkSharedTrafficRenderer(
+            modifier = modifier,
+            state = SharedTrafficState(
+                unpaidBytes = services?.sharedTraffic?.unpaidBytes ?: 0L,
+                isLoading = connected && services?.sharedTraffic == null,
+                dailyBytes = dailyBytes,
+            ),
+            labels = SharedTrafficLabels(
+                title = desktopString("urnetwork_shared_traffic_title"),
+                chartTitle = desktopString("urnetwork_shared_traffic_chart_title"),
+                chartEmpty = desktopString("urnetwork_shared_traffic_chart_empty"),
+                provided = desktopString("urnetwork_shared_traffic_provided"),
+                formatBytes = ::formatBytes,
+                peak = { peakFormat.replace("%s", it) },
+            ),
+            onBack = { showTraffic = false },
+        )
+        return
+    }
     UrnetworkDesktopSettingsScreen(
         modifier = modifier,
-        termsAccepted = userPreferences.urNetworkTermsAccepted,
+        onOpenSharedTraffic = { showTraffic = true },
         connection = urNetworkSnapshot,
         runtimeSupported = UrnetworkDesktopHostAdapter.isSupportedPlatform(),
-        onAcceptTerms = ::acceptUrnetworkTerms,
         performance = userPreferences.urNetworkPerformance,
+        provideNetwork = userPreferences.urNetworkProvideNetwork,
+        onProvideNetworkChange = { network ->
+            if (desktopBackupRestoring || desktopBackupBusy || desktopBackupRecoveryRequired) false
+            else savePreferenceChange(userPreferences.copy(urNetworkProvideNetwork = network),
+                "Не удалось сохранить настройки режима URnetwork.")
+        },
         performanceEditable = !desktopBackupRestoring && !desktopBackupBusy && !desktopBackupRecoveryRequired,
         services = services,
         selectedLocation = userPreferences.urNetworkLocation,
@@ -774,6 +837,8 @@ internal fun DesktopAppState.AppSplitTunnel(modifier: Modifier) {
         modifier = modifier,
         scrollState = splitTunnelScrollState,
         state = routingEditor,
+        dnsPresetId = userPreferences.dnsPresetId,
+        onOpenDns = { navigationState.openDestinationFromCurrentTab(SettingsDestination.Dns) },
         availableEngineIds = proxyConnectionSnapshot.liveEngineIds + configuredProxyEngineIds()
             .filterNot {
                 it == "singbox" &&

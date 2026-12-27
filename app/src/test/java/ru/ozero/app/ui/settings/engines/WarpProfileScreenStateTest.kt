@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -54,13 +55,17 @@ class WarpProfileScreenStateTest {
                     canManage = mode.intValue != 2,
                     canGenerate = mode.intValue != 2,
                     contentHeader = { Text("Header") },
-                    actionNotice = { Text("Notice") },
-                    extraContent = { Text("Extra") },
                 )
             }
         }
         rule.onNodeWithText("Error").assertIsDisplayed()
         rule.onNodeWithText("Header").assertIsDisplayed()
+        rule.onNodeWithTag("warp_generate_cyberportal_button").assertDoesNotExist()
+        rule.onNodeWithTag("warp_cyberportal_consent_dialog").assertDoesNotExist()
+        rule.onNodeWithText("cyberportal.workers.dev", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Система не позволяет открывать ссылки из Ozero.").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithContentDescription("Info").performClick()
         rule.onNodeWithTag("warp_generate_button").performClick()
         rule.onNodeWithTag("warp_import_button_empty").performClick()
         rule.runOnIdle { mode.intValue = 1 }
@@ -76,6 +81,6 @@ class WarpProfileScreenStateTest {
         rule.runOnIdle { mode.intValue = 4 }
         rule.onNodeWithText("Progress").assertIsDisplayed()
         rule.onNodeWithTag("warp_cancel_button").performClick()
-        assertEquals(listOf("generate", "import", "cancel", "import", "cancel"), events)
+        assertEquals(listOf("back", "info", "generate", "import", "cancel", "import", "cancel"), events)
     }
 }

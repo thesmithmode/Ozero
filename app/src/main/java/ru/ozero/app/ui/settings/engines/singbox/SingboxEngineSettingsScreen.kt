@@ -107,7 +107,8 @@ fun SingboxEngineSettingsScreen(
             openAdvanced = onOpenAdvanced,
             selectAuto = { viewModel.onSetAutoSelect(true) },
             selectProfile = { id ->
-                state.allProfiles.firstOrNull { it.id.toString() == id }?.let(viewModel::onProfileSelect)
+                state.groupProfiles.values.asSequence().flatten()
+                    .firstOrNull { it.id.toString() == id }?.let(viewModel::onProfileSelect)
             },
             toggleGroup = { viewModel.onGroupExpand(it.toLong()) },
             refreshGroup = { viewModel.onRefresh(it.toLong()) },

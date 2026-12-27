@@ -29,7 +29,8 @@ class UrnetworkRuntimeReuseTest(unittest.TestCase):
         self.stager.mkdir()
         for name in ("stage.py", "lock.json", "ozero_bootstrap_dns_test.go", "ozero_control_pins.go",
                      "ozero_control_pins_cgo.go", "ozero_control_pins_test.go", "ozero_provider_ready.go",
-                     "ozero_provider_ready_cgo.go", "ozero_provider_ready_test.go"):
+                     "ozero_provider_ready_cgo.go", "ozero_provider_ready_test.go", "ozero_provide.go",
+                     "ozero_provide_cgo.go", "ozero_provide_test.go", "ozero_registration_cgo.go"):
             (self.stager / name).write_bytes(name.encode())
         binary, license_text, notices = b"fixture binary", b"license", b"notices"
         self.manifest = {
@@ -43,6 +44,10 @@ class UrnetworkRuntimeReuseTest(unittest.TestCase):
                 "urnetworkProviderSnapshotSdkSha256": digest(b"ozero_provider_ready.go"),
                 "urnetworkProviderSnapshotCgoSha256": digest(b"ozero_provider_ready_cgo.go"),
                 "urnetworkProviderSnapshotTestSha256": digest(b"ozero_provider_ready_test.go"),
+                "urnetworkProvideSdkSha256": digest(b"ozero_provide.go"),
+                "urnetworkProvideCgoSha256": digest(b"ozero_provide_cgo.go"),
+                "urnetworkProvideTestSha256": digest(b"ozero_provide_test.go"),
+                "urnetworkRegistrationCgoSha256": digest(b"ozero_registration_cgo.go"),
             }},
             "artifact": {"file": "libURnetworkSdk.so", "sha256": digest(binary), "sizeBytes": len(binary)},
             "sdk": {"licenseSha256": digest(license_text)},
@@ -104,6 +109,31 @@ class UrnetworkRuntimeReuseTest(unittest.TestCase):
         old_archive, checksum = self.archive()
         with self.assertRaisesRegex(ValueError, "provider snapshot input changed"):
             REUSE.extract_verified(old_archive, checksum, self.directory / "old-abi", self.stager)
+
+    def test_provide_inputs_are_verified_individually_and_required(self):
+        archive, checksum = self.archive()
+        for index, name in enumerate(("ozero_provide.go", "ozero_provide_cgo.go", "ozero_provide_test.go")):
+            path = self.stager / name
+            path.write_text("changed")
+            with self.assertRaisesRegex(ValueError, "provide input changed"):
+                REUSE.extract_verified(archive, checksum, self.directory / f"provide-{index}", self.stager)
+            path.write_bytes(name.encode())
+        del self.manifest["buildInputs"]["sourceFiles"]["urnetworkProvideSdkSha256"]
+        archive, checksum = self.archive()
+        with self.assertRaisesRegex(ValueError, "provide input changed"):
+            REUSE.extract_verified(archive, checksum, self.directory / "old-provide", self.stager)
+
+    def test_registration_bridge_is_required_and_verified(self):
+        archive, checksum = self.archive()
+        path = self.stager / "ozero_registration_cgo.go"
+        path.write_text("changed")
+        with self.assertRaisesRegex(ValueError, "registration input changed"):
+            REUSE.extract_verified(archive, checksum, self.directory / "registration-changed", self.stager)
+        path.write_bytes(b"ozero_registration_cgo.go")
+        del self.manifest["buildInputs"]["sourceFiles"]["urnetworkRegistrationCgoSha256"]
+        archive, checksum = self.archive()
+        with self.assertRaisesRegex(ValueError, "registration input changed"):
+            REUSE.extract_verified(archive, checksum, self.directory / "registration-missing", self.stager)
 
     def test_trusted_dot_job_and_exact_key_are_required(self):
         repo = "owner/repo"

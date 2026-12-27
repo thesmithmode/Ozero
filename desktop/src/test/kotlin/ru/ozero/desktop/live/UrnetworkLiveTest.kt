@@ -36,7 +36,7 @@ class UrnetworkLiveTest {
     @Timeout(180)
     fun `urnetwork connects and carries a DNS round trip`() {
         val tunnel = MemoryTunnel()
-        UrnetworkDesktopSdkSession.start(tunnel, AutoCloseable {}, storage, "ozero-live-test", termsAccepted = true)
+        UrnetworkDesktopSdkSession.start(tunnel, AutoCloseable {}, storage, "ozero-live-test")
             .use { session ->
                 assertTrue(session.isReady(), "URnetwork session must be ready after start")
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)

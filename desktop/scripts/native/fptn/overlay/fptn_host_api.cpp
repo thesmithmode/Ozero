@@ -23,6 +23,7 @@
 #error "The desktop host must use the Ozero owned TUN device"
 #endif
 #include "fptn-protocol-lib/https/connection_config.h"
+#include "censorship_strategy.h"
 #include "http/client.h"
 #include "vpn/vpn_manager.h"
 
@@ -203,7 +204,15 @@ void FillRoutePlan(fptn_host_session* session,
 extern "C" {
 fptn_host_session* fptn_host_session_create(
     const fptn_host_config_v1* config, fptn_host_error_v1* error) {
-  if (config == nullptr || config->struct_size < sizeof(*config) ||
+  return fptn_host_session_create_deferred(config, nullptr, nullptr, error);
+}
+
+fptn_host_session* fptn_host_session_create_deferred(
+    const fptn_host_config_v1* config, fptn_host_authenticated_callback callback,
+    void* user_data, fptn_host_error_v1* error) {
+  if (config == nullptr || config->struct_size < offsetof(fptn_host_config_v1, censorship_strategy) ||
+      (config->struct_size > offsetof(fptn_host_config_v1, censorship_strategy) &&
+       config->struct_size < sizeof(*config)) ||
       config->abi_version != FPTN_HOST_API_VERSION || config->server_port == 0U) {
     SetError(error, FPTN_HOST_ERROR_INVALID_ARGUMENT,
         "FPTN host configuration is invalid");
@@ -219,6 +228,14 @@ fptn_host_session* fptn_host_session_create(
     SensitiveStringWiper username_wiper(&username);
     SensitiveStringWiper password_wiper(&password);
     std::string interface_name;
+    std::string censorship_strategy;
+    if (config->struct_size >= sizeof(*config) &&
+        !CopyInput(config->censorship_strategy, config->censorship_strategy_size,
+            64, true, &censorship_strategy)) {
+      SetError(error, FPTN_HOST_ERROR_INVALID_ARGUMENT,
+          "FPTN host configuration contains an invalid field");
+      return nullptr;
+    }
     if (!CopyInput(config->server_host, config->server_host_size, kMaxHostLength,
             false, &host) ||
         !CopyInput(config->sni, config->sni_size, kMaxHostLength, true, &sni) ||
@@ -270,6 +287,7 @@ fptn_host_session* fptn_host_session_create(
                 .sni = std::move(sni),
                 .md5_fingerprint = std::move(fingerprint),
                 .client_version = FPTN_VERSION,
+                .censorship_strategy = fptn::wrapper::ParseCensorshipStrategy(censorship_strategy),
                 .tun_interface_address_ipv4 = tun_ipv4,
                 .tun_interface_address_ipv6 = tun_ipv6,
                 .on_connected_callback = [shared]() {
@@ -291,8 +309,14 @@ fptn_host_session* fptn_host_session_create(
     username.clear();
     password.clear();
     if (!login_ok) {
-      SetError(error, FPTN_HOST_ERROR_AUTHENTICATION_FAILED,
+      const auto code = http_client->LatestErrorCode();
+      SetError(error, (code == 401 || code == 403) ? FPTN_HOST_ERROR_CREDENTIAL_REJECTED
+                                                 : FPTN_HOST_ERROR_AUTHENTICATION_FAILED,
           "FPTN authentication failed");
+      return nullptr;
+    }
+    if (callback != nullptr && callback(user_data) != 1) {
+      SetError(error, FPTN_HOST_ERROR_TERMINATED, "FPTN authentication was not accepted");
       return nullptr;
     }
     const auto dns = http_client->GetDns();

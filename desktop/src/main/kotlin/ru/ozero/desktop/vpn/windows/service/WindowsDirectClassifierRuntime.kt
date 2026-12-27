@@ -2,6 +2,7 @@ package ru.ozero.desktop.vpn.windows.service
 
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
@@ -29,6 +30,10 @@ internal class WindowsStagedClassifierRuntime(
 /** Stages only bundled classifier files into a service-created, read-only-to-user directory. */
 internal class WindowsDirectClassifierRuntimeStager(
     private val prepareRoot: () -> Path,
+    private val createDirectory: (Path) -> Unit = { Files.createDirectory(it) },
+    private val createFile: (Path) -> OutputStream = {
+        Files.newOutputStream(it, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+    },
     private val protectSession: (Path, String) -> Unit,
     private val verifyDirectory: (Path) -> Unit,
     private val openResource: (String) -> InputStream,
@@ -58,7 +63,7 @@ internal class WindowsDirectClassifierRuntimeStager(
         val root = prepareRoot().toAbsolutePath().normalize()
         val directory = root.resolve(id.toString())
         require(directory.parent == root) { "Classifier runtime path escaped its root" }
-        Files.createDirectory(directory)
+        createDirectory(directory)
         val staged = WindowsStagedClassifierRuntime(directory.resolve("sing-box.exe"), directory) {
             deleteTree(directory)
         }
@@ -83,7 +88,7 @@ internal class WindowsDirectClassifierRuntimeStager(
     private fun copyBundled(resource: String, path: Path) {
         val digest = MessageDigest.getInstance("SHA-256")
         val size = openResource(resource).use { input ->
-            Files.newOutputStream(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { output ->
+            createFile(path).use { output ->
                 copyAndDigest(input, output, digest)
             }
         }

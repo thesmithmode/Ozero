@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import io.mockk.every
 import io.mockk.mockk
@@ -91,6 +92,7 @@ class EngineSettingsSharedScreenshotTest {
     @Test
     fun productionFptnAt360Dp() {
         lateinit var view: View
+        var backs = 0
         val model = mockk<FptnEngineSettingsViewModel>(relaxed = true) {
             every { uiState } returns MutableStateFlow(FptnSettingsUiState())
         }
@@ -98,7 +100,7 @@ class EngineSettingsSharedScreenshotTest {
             view = LocalView.current
             OzeroTheme {
                 Box(Modifier.size(360.dp, 640.dp).testTag("fptn-production-360")) {
-                    FptnEngineSettingsScreen(onBack = {}, viewModel = model)
+                    FptnEngineSettingsScreen(onBack = { backs++ }, viewModel = model)
                 }
             }
         }
@@ -106,8 +108,15 @@ class EngineSettingsSharedScreenshotTest {
         assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().right - viewport.getUnclippedBoundsInRoot().left)
         assertEquals(640.dp, viewport.getUnclippedBoundsInRoot().bottom - viewport.getUnclippedBoundsInRoot().top)
         rule.onNodeWithTag("fptn_token_card").assertIsDisplayed()
+        rule.onNodeWithTag("fptn_about_card").assertDoesNotExist()
+        rule.onNodeWithText("Импортировать токен").assertDoesNotExist()
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
         rule.runOnIdle { saveComparisonScreenshot(view, bounds, "fptn-production-360.png") }
+        rule.onNodeWithTag("fptn_bypass_card").performScrollTo().performClick()
+        rule.onNodeWithTag("fptn_sni_field").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("fptn_close").performScrollTo().performClick()
+        rule.onNodeWithTag("fptn_back").performClick()
+        rule.runOnIdle { assertEquals(1, backs) }
     }
 
     @Test

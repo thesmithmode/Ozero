@@ -188,7 +188,8 @@ private fun desktopHomeCardsModel(session: DesktopHomePageSession, onRefreshIp: 
         degradedText = null,
         degradedHint = null,
         ip = connectionIpMetadata?.let { metadata ->
-            val refreshable = session.access == DesktopHomeAccess.Confirmed && metadata.session != null && !metadata.loading
+            val refreshable =
+                session.access == DesktopHomeAccess.Confirmed && metadata.session != null && !metadata.loading
             desktopIpModel(metadata, if (refreshable) onRefreshIp else null)
         },
         proxy = endpoint?.let { desktopProxyModel(it) },

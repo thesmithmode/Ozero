@@ -63,10 +63,65 @@ check(request, "early", 7)
 check(request, "stop_fail", 8, [ready])
 check(request, "disconnect", 7, [ready, {"event": "TERMINAL"}])
 check(request, events=[ready, {"event": "STOPPED"}])
+check(request, "expect_sni", events=[ready, {"event": "STOPPED"}])
+check(dict(request, censorshipStrategy="SNI-REALITY-CHROME-149"), "expect_chrome",
+      events=[ready, {"event": "STOPPED"}])
+# Experimental reconnect preferences are stored locally, not sent to the runner.
+check(dict(request, maxReconnectAttempts=3), code=1)
+check(dict(request, reconnectPauseSeconds=2), code=1)
+check(dict(request, censorshipStrategy=[]), code=1)
+check(dict(request, censorshipStrategy="a" * 65), code=1)
+check(dict(request, censorshipStrategy="a\0b"), code=1)
 # A stop already in the same read as the start request must not wait for EOF.
 check(json.dumps(request) + "\nx", "buffered_stop", events=[ready, {"event": "STOPPED"}])
 check(request, "stdout_log", events=[ready, {"event": "STOPPED"}])
 check(request, "stdout_log_fail", code=3)
+
+# The preflight event precedes DNS and all TUN/manager construction. A
+# construction fault would produce code 9 if execution passed the boundary.
+preflight = dict(request, preflight=True)
+authenticated = {"event": "AUTHENTICATED"}
+for scenario in ("dns_throw", "interface_throw", "manager_throw"):
+    check(preflight, scenario, code=7, events=[authenticated])  # EOF
+check(json.dumps(preflight) + "\nx", "buffered_stop", code=7)
+
+def preflight_exchange(command, scenario=""):
+    child = subprocess.Popen([sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True,
+                             env=dict(os.environ, FPTN_TEST_CASE=scenario))
+    try:
+        child.stdin.write(json.dumps(preflight) + "\n")
+        child.stdin.flush()
+        assert json.loads(child.stdout.readline()) == authenticated
+        if command is None:
+            child.stdin.close()
+        else:
+            child.stdin.write(command)
+            child.stdin.flush()
+        events = [json.loads(child.stdout.readline())]
+        if command == "CONTINUE\n":
+            child.stdin.close()
+            events.append(json.loads(child.stdout.readline()))
+        assert child.wait(timeout=5) == (0 if command == "CONTINUE\n" else 1)
+        assert not child.stderr.read()
+        return events
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+
+assert preflight_exchange("CONTINUE\n") == [ready, {"event": "STOPPED"}]
+for command in (None, "NO\n", "CONTINUEx"):
+    events = preflight_exchange(command, "interface_throw")
+    assert events[0]["event"] == "ERROR" and events[0]["code"] == 7
+for invalid in (1, "true", None, []):
+    check(dict(request, preflight=invalid), code=1)
+for invalid in (0, 15001, True, 1.5, "1000"):
+    check(dict(preflight, loginTimeoutMs=invalid), code=1)
+check(dict(request, loginTimeoutMs=1000), code=1)
+timeout = run_fixture(json.dumps(dict(preflight, loginTimeoutMs=10)) + "\n",
+                      dict(os.environ, FPTN_TEST_CASE="slow_login"))
+assert timeout.returncode == 1 and not timeout.stdout and not timeout.stderr
 custom = dict(request, mtu=9000, sni="example.invalid", md5Fingerprint="00",
               interfaceName="ozero-fptn")
 check(json.dumps(custom) + "\nx", events=[dict(ready, mtu=9000), {"event": "STOPPED"}])

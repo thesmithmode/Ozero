@@ -14,6 +14,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -28,7 +30,7 @@ internal fun SingboxAutoSelectionRow(
     extraStatus: (@Composable () -> Unit)? = null,
 ) {
     Row(
-        modifier = modifier.fillMaxWidth().padding(vertical = 8.dp),
+        modifier = modifier.semantics { this.selected = selected }.fillMaxWidth().padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RadioButton(selected = selected, onClick = null, enabled = enabled)
@@ -56,7 +58,7 @@ internal fun SingboxProfileSelectionRow(
     status: @Composable () -> Unit,
 ) {
     Row(
-        modifier = modifier.fillMaxWidth().heightIn(min = 56.dp)
+        modifier = modifier.semantics { this.selected = selected }.fillMaxWidth().heightIn(min = 56.dp)
             .padding(start = 28.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

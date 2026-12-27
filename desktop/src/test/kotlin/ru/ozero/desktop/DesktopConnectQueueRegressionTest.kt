@@ -69,7 +69,7 @@ internal class DesktopConnectQueueRegressionTest : MainDesktopActionFixture() {
                 assertFalse(autoConnectPending)
                 assertNull(homeSwitchSelection)
                 assertEquals(
-                    autoConnectFeedback(result, failure, "SINGBOX", listOf("SINGBOX"), false, desktopEngineSupported),
+                    autoConnectFeedback(result, failure),
                     profileError,
                 )
             }

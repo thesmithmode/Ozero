@@ -7,10 +7,14 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.LockSupport
+import java.util.concurrent.locks.ReentrantLock
 import com.sun.jna.ptr.PointerByReference
 import org.json.JSONObject
 import ru.ozero.desktop.vpn.core.withCleanupFailure
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
+import ru.ozero.desktop.settings.DesktopPreferencesStore
 
 internal class UrnetworkDesktopSdkSession private constructor(
     private val nativeApi: UrnetworkNativeApi,
@@ -21,9 +25,14 @@ internal class UrnetworkDesktopSdkSession private constructor(
     private val packetBridgeFailure: CompletableFuture<Throwable>,
     routeLease: AutoCloseable,
     private val expectedLocation: UrnetworkDesktopLocationChoice?,
+    private val providePolicy: () -> Boolean,
+    private val providePolicyIntervalMillis: Long,
+    private val provideObservationTtlMillis: Long,
+    private val sdkLease: AutoCloseable,
 ) : UrnetworkDesktopRuntimeSession {
     private val running = AtomicBoolean(true)
     private val closed = AtomicBoolean(false)
+    private val nativeOwnershipLock = ReentrantLock()
     private var deviceHandle = deviceHandle
     private var connectController = connectController
     private var networkSpaceHandle = bootstrap.networkSpaceHandle
@@ -32,18 +41,36 @@ internal class UrnetworkDesktopSdkSession private constructor(
     private var routeLease: AutoCloseable? = routeLease
     private var serviceReader: UrnetworkDesktopServiceReader? = null
     private val exit = CompletableFuture<Throwable>()
+    private var providing = false
+    private data class ProvideObservation(val permitted: Boolean, val expiresAt: Long, val revision: Long)
+    private val observation = AtomicReference(ProvideObservation(false, 0L, -1L))
+    private val policyMonitor = Thread(::observeProvidePolicy, "ozero-urnetwork-policy-monitor").apply {
+        isDaemon = true
+    }
     private val monitor = Thread(::monitorSession, "ozero-urnetwork-session-monitor").apply {
         isDaemon = true
-        start()
+    }
+    private val preferenceObserver = DesktopPreferencesStore.observeChanges {
+        LockSupport.unpark(monitor)
+        LockSupport.unpark(policyMonitor)
+    }
+
+    internal fun startMonitoring() {
+        policyMonitor.start()
+        monitor.start()
     }
 
     override fun exitSignal(): CompletableFuture<Throwable> = exit
 
-    override fun isReady(): Boolean =
-        running.get() &&
-            !closed.get() &&
-            packetBridge.isHealthy() &&
-            hasConnectedProvider(nativeApi, connectController, expectedLocation)
+    override fun isReady(): Boolean {
+        if (!nativeOwnershipLock.tryLock()) return false
+        return try {
+            running.get() && !closed.get() && packetBridge.isHealthy() &&
+                hasConnectedProvider(nativeApi, connectController, expectedLocation)
+        } finally {
+            nativeOwnershipLock.unlock()
+        }
+    }
 
     @Synchronized
     override fun serviceSnapshot(query: String): UrnetworkDesktopServices? {
@@ -58,10 +85,26 @@ internal class UrnetworkDesktopSdkSession private constructor(
     override fun close() {
         if (closed.get()) return
         running.set(false)
+        preferenceObserver.close()
+        policyMonitor.interrupt()
         monitor.interrupt()
         monitor.join(MONITOR_STOP_TIMEOUT_MILLIS)
         check(!monitor.isAlive) { "URnetwork session monitor did not stop" }
 
+        nativeOwnershipLock.lock()
+        try {
+            closeOwnedResources()
+        } finally {
+            nativeOwnershipLock.unlock()
+        }
+    }
+
+    private fun closeOwnedResources() {
+        var provideFailure: Throwable? = null
+        if (deviceHandle != 0L && deviceHandle !in nativeClosedHandles) {
+            runCatching { setUrnetworkProviding(nativeApi, deviceHandle, false) }
+                .onFailure { provideFailure = it }
+        }
         val bridgeCloseFailure = runCatching { packetBridge.close() }.exceptionOrNull()
         if (bridgeCloseFailure != null) {
             closed.set(false)
@@ -109,6 +152,10 @@ internal class UrnetworkDesktopSdkSession private constructor(
                 .onSuccess { routeLease = null }
                 .onFailure { failure = it }
         }
+        if (provideFailure != null) failure = failure.withCleanupFailure(provideFailure!!)
+        if (failure == null) {
+            runCatching { sdkLease.close() }.onFailure { failure = it }
+        }
         if (failure == null) closed.set(true)
         if (failure != null) throw IllegalStateException("URnetwork session cleanup failed", failure)
     }
@@ -125,7 +172,29 @@ internal class UrnetworkDesktopSdkSession private constructor(
                     failSession(IOException("URnetwork connection ended unexpectedly"))
                     return
                 }
-                Thread.sleep(MONITOR_INTERVAL_MILLIS)
+                val latest = observation.get()
+                val permitted = latest.permitted && latest.revision != Long.MIN_VALUE && System.nanoTime() - latest.expiresAt < 0 &&
+                    latest.revision == DesktopPreferencesStore.revision()
+                if (!running.get()) return
+                if (permitted != providing) {
+                    try {
+                        setUrnetworkProviding(nativeApi, deviceHandle, permitted)
+                        providing = permitted
+                        if (permitted && latest.revision != DesktopPreferencesStore.revision()) {
+                            setUrnetworkProviding(nativeApi, deviceHandle, false)
+                            providing = false
+                        }
+                    } catch (failure: Throwable) {
+                        failSession(IOException("URnetwork provide mode failed", failure))
+                        Thread({ runCatching { close() } }, "ozero-urnetwork-failed-cleanup").apply {
+                            isDaemon = true
+                            start()
+                        }
+                        return
+                    }
+                }
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(MONITOR_INTERVAL_MILLIS))
+                if (Thread.interrupted()) return
             } catch (interrupted: InterruptedException) {
                 failSession(interrupted)
                 Thread.currentThread().interrupt()
@@ -139,8 +208,31 @@ internal class UrnetworkDesktopSdkSession private constructor(
 
     private fun failSession(error: Throwable) {
         if (!running.compareAndSet(true, false)) return
+        preferenceObserver.close()
+        policyMonitor.interrupt()
         packetBridge.stopPumping()
+        val disableFailure = runCatching { setUrnetworkProviding(nativeApi, deviceHandle, false) }.exceptionOrNull()
+        if (disableFailure != null) {
+            error.addSuppressed(disableFailure)
+            Thread({ runCatching { close() } }, "ozero-urnetwork-failed-cleanup").apply {
+                isDaemon = true
+                start()
+            }
+        }
         exit.complete(error)
+    }
+
+    private fun observeProvidePolicy() {
+        while (running.get()) {
+            val startedAt = System.nanoTime()
+            val revision = DesktopPreferencesStore.revision()
+            val permitted = try { providePolicy() } catch (_: Throwable) { false }
+            if (!running.get()) return
+            observation.set(ProvideObservation(permitted, startedAt + TimeUnit.MILLISECONDS.toNanos(provideObservationTtlMillis), revision))
+            LockSupport.unpark(monitor)
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(providePolicyIntervalMillis))
+            if (Thread.interrupted()) return
+        }
     }
 
     private fun closeDevice(handle: Long): Result<Unit> =
@@ -168,23 +260,30 @@ internal class UrnetworkDesktopSdkSession private constructor(
             routeLease: AutoCloseable,
             storageDirectory: Path,
             appVersion: String,
-            termsAccepted: Boolean,
             callerOwnsStartupResources: Boolean = false,
             performanceSettings: UrnetworkDesktopPerformanceSettings? = null,
             selectedLocation: UrnetworkDesktopLocationChoice? = null,
             controlPinsJson: String? = null,
+            providePolicy: () -> Boolean = { false },
+            providePolicyIntervalMillis: Long = 10_000L,
+            provideObservationTtlMillis: Long = 15_000L,
             sdkLoader: (String) -> UrnetworkNativeLibrary.Loaded = UrnetworkNativeLibrary::load,
+            credentialVault: UrnetworkCredentialVault = urnetworkCredentialVault(storageDirectory),
         ): UrnetworkDesktopSdkSession {
-            require(termsAccepted) { "URnetwork terms must be accepted before loading the SDK" }
+            var sdkLease: AutoCloseable? = null
             try {
+                sdkLease = urNetworkSdkOwnership.acquireActive()
                 return startSession(
-                    tunnel, routeLease, storageDirectory, appVersion, termsAccepted,
-                    performanceSettings, selectedLocation, controlPinsJson, sdkLoader,
+                    tunnel, routeLease, storageDirectory, appVersion,
+                    performanceSettings, selectedLocation, controlPinsJson, providePolicy, providePolicyIntervalMillis,
+                    provideObservationTtlMillis, sdkLoader, credentialVault, sdkLease,
                 )
             } catch (failure: Throwable) {
-                if (callerOwnsStartupResources) throw failure
                 val prior = (failure as? UrnetworkStartupCleanupException)?.pendingCleanup
-                val cleanup = SequentialStartupCleanup(listOfNotNull(prior, tunnel, routeLease))
+                val cleanup = SequentialStartupCleanup(
+                    listOfNotNull(prior, sdkLease) +
+                        if (callerOwnsStartupResources) emptyList() else listOf(tunnel, routeLease),
+                )
                 try {
                     cleanup.close()
                 } catch (cleanupFailure: Throwable) {
@@ -200,17 +299,20 @@ internal class UrnetworkDesktopSdkSession private constructor(
             routeLease: AutoCloseable,
             storageDirectory: Path,
             appVersion: String,
-            termsAccepted: Boolean,
             performanceSettings: UrnetworkDesktopPerformanceSettings?,
             selectedLocation: UrnetworkDesktopLocationChoice?,
             controlPinsJson: String?,
+            providePolicy: () -> Boolean,
+            providePolicyIntervalMillis: Long,
+            provideObservationTtlMillis: Long,
             sdkLoader: (String) -> UrnetworkNativeLibrary.Loaded,
+            credentialVault: UrnetworkCredentialVault,
+            sdkLease: AutoCloseable,
         ): UrnetworkDesktopSdkSession {
-            require(termsAccepted) { "URnetwork terms must be accepted before loading the SDK" }
             val loaded = sdkLoader(storageDirectory.toAbsolutePath().toString())
             val api = loaded.api
-            val bootstrap = UrnetworkDesktopAuthBootstrapper(api, storageDirectory, appVersion)
-                .bootstrap(termsAccepted, controlPinsJson)
+            val bootstrap = UrnetworkDesktopAuthBootstrapper(api, storageDirectory, appVersion, vault = credentialVault)
+                .bootstrap(controlPinsJson)
             var device = 0L
             var controller = 0L
             var bridge: UrnetworkPacketTunnelBridge? = null
@@ -231,6 +333,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
                     UrnetworkNativeLibrary.takeString(api, error.value)
                     "URnetwork device could not be created"
                 }
+                setUrnetworkProviding(api, device, false)
                 performanceSettings?.let { applyUrnetworkDesktopPerformance(api, device, it) }
                 controller = api.urnet_device_local_open_connect_view_controller(device)
                 check(controller != 0L) { "URnetwork connection controller could not be opened" }
@@ -253,8 +356,13 @@ internal class UrnetworkDesktopSdkSession private constructor(
                     pumpFailure,
                     routeLease,
                     selectedLocation,
+                    providePolicy,
+                    providePolicyIntervalMillis,
+                    provideObservationTtlMillis,
+                    sdkLease,
                 )
                 activeBridge.takeTunnelOwnership()
+                session.startMonitoring()
                 return session
             } catch (failure: Throwable) {
                 val cleanup = startupCleanup(api, bootstrap, bridge, controller, device)
@@ -349,6 +457,12 @@ private fun awaitUrnetworkProvider(
 
 private fun requireUrnetworkStartupNotInterrupted() {
     if (Thread.currentThread().isInterrupted) throw InterruptedException("URnetwork startup cancelled")
+}
+
+private fun setUrnetworkProviding(api: UrnetworkNativeApi, device: Long, enabled: Boolean) {
+    check(api.urnet_ozero_set_providing(device, if (enabled) 1 else 0) != 0.toByte()) {
+        "URnetwork provide mode could not be confirmed"
+    }
 }
 
 /** Native close and release are separate operations and may need separate retries. */

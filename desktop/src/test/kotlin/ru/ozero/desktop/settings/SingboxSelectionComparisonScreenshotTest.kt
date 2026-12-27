@@ -9,10 +9,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -105,32 +107,34 @@ class SingboxSelectionComparisonScreenshotTest {
                     color = OzeroDesktopPalette.Bg0,
                 ) {
                     SingboxProfileSettingsScreen(
-                            modifier = Modifier.fillMaxSize(),
-                            importInputs = SingboxImportInputs(
-                                profile = null,
-                                profileId = null,
-                                savedProfileId = null,
-                                importError = null,
-                                preferencesError = null,
-                            ),
-                            connectionSnapshot = SingboxDesktopConnection.Snapshot(
-                                DesktopVpnController.State.STOPPED, false, false, null,
-                            ),
-                            subscriptionState = SingboxSubscriptionState(subscriptions = listOf(group)),
-                            selection = SingboxSubscriptionSelection(
-                                selectedSubscriptionProfileId = "primary",
-                                chainProfileIds = listOf("berlin", "tokyo"),
-                            ),
-                            onImport = {},
-                            onSaveSelection = {},
-                        )
+                        modifier = Modifier.fillMaxSize(),
+                        importInputs = SingboxImportInputs(
+                            profile = null,
+                            profileId = null,
+                            savedProfileId = null,
+                            importError = null,
+                            preferencesError = null,
+                        ),
+                        connectionSnapshot = SingboxDesktopConnection.Snapshot(
+                            DesktopVpnController.State.STOPPED, false, false, null,
+                        ),
+                        subscriptionState = SingboxSubscriptionState(subscriptions = listOf(group)),
+                        selection = SingboxSubscriptionSelection(
+                            selectedSubscriptionProfileId = "primary",
+                            chainProfileIds = listOf("berlin", "tokyo"),
+                        ),
+                        onImport = {},
+                        onSaveSelection = {},
+                    )
                 }
             }
         }
         val viewport = onNodeWithTag("singbox_desktop_screen").assertIsDisplayed()
         onNodeWithText("Sing-box").assertIsDisplayed()
         onNodeWithText("Fixture subscription").assertIsDisplayed()
-        onNodeWithText("Berlin").assertIsDisplayed()
+        onAllNodesWithText("Berlin").assertCountEquals(2)
+        onAllNodesWithText("Berlin")[0].assertIsDisplayed()
+        onAllNodesWithText("Berlin")[1].assertIsDisplayed()
         onNodeWithTag("desktop-singbox-chain-berlin-down").assertIsDisplayed()
         saveComparisonScreenshot(viewport, "singbox-screen-360.png")
     }

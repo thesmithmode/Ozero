@@ -188,7 +188,10 @@ internal abstract class MainOrchestrationFixture {
     protected fun ComposeUiTest.singboxText(text: String) = locateSingbox(hasText(text))
 
     protected fun ComposeUiTest.dismissSingboxMenu() {
-        onRoot().performKeyInput { keyDown(Key.Escape); keyUp(Key.Escape) }
+        onRoot().performKeyInput {
+            keyDown(Key.Escape)
+            keyUp(Key.Escape)
+        }
         settle()
     }
 
@@ -220,11 +223,15 @@ internal abstract class MainOrchestrationFixture {
             )
             else -> {
                 click(onNodeWithTag("singbox-group-menu-${group.id}"))
-                onNode(hasText(when (text) {
-                    "↑" -> "Переместить вверх"
-                    "↓" -> "Переместить вниз"
-                    else -> text
-                }))
+                onNode(
+                    hasText(
+                        when (text) {
+                            "↑" -> "Переместить вверх"
+                            "↓" -> "Переместить вниз"
+                            else -> text
+                        },
+                    ),
+                )
             }
         }
     }

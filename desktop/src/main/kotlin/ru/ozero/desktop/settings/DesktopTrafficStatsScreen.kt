@@ -77,23 +77,38 @@ internal fun DesktopTrafficStatsScreen(
         val tx = session.txBytes
         TrafficStatsSessionItem(
             id = session.id,
-            title = "${dateFormat.format(Date(session.startedAt))} · ${session.engineId} · ${formatDuration(session.durationMs)}",
-            traffic = if (rx != null && tx != null) "↓ ${formatTrafficBytes(rx)}   ↑ ${formatTrafficBytes(tx)}"
-                else desktopString("desktop_stats_no_session_counters"),
-            status = if (session.status == DesktopSessionStatus.FAILED) desktopString("desktop_stats_session_failed") else null,
+            title = "${dateFormat.format(Date(session.startedAt))} · ${session.engineId} · " +
+                formatDuration(session.durationMs),
+            traffic = if (rx != null && tx != null) {
+                "↓ ${formatTrafficBytes(rx)}   ↑ ${formatTrafficBytes(tx)}"
+            } else {
+                desktopString("desktop_stats_no_session_counters")
+            },
+            status = if (session.status == DesktopSessionStatus.FAILED) {
+                desktopString("desktop_stats_session_failed")
+            } else {
+                null
+            },
         )
     }
     val labels = TrafficStatsLabels(
-        clearFilter = desktopString("stats_history_filter_clear"), allEngines = desktopString("stats_traffic_all_engines"),
+        clearFilter = desktopString("stats_history_filter_clear"),
+        allEngines = desktopString("stats_traffic_all_engines"),
         sessions = desktopString("stats_traffic_sessions"), clearDescription = desktopString("stats_history_clear_cd"),
-        clearTitle = desktopString("stats_history_clear_title"), clearMessage = desktopString("stats_history_clear_message"),
-        clearConfirm = desktopString("stats_history_clear_confirm"), clearCancel = desktopString("stats_history_clear_cancel"),
-        sortDescription = desktopString("stats_history_sort_cd"), deleteDescription = desktopString("stats_history_delete_cd"),
+        clearTitle = desktopString("stats_history_clear_title"),
+        clearMessage = desktopString("stats_history_clear_message"),
+        clearConfirm = desktopString("stats_history_clear_confirm"),
+        clearCancel = desktopString("stats_history_clear_cancel"),
+        sortDescription = desktopString("stats_history_sort_cd"),
+        deleteDescription = desktopString("stats_history_delete_cd"),
     )
     SharedTrafficStatsScreen(
         periods = DesktopTrafficTimeframe.entries, period = timeframe,
         periodLabel = { desktopString("stats_tf_" + it.name.lowercase()) },
-        onPeriod = { timeframe = it; engineFilter = emptySet() },
+        onPeriod = {
+            timeframe = it
+            engineFilter = emptySet()
+        },
         engines = stats.availableEngines, selectedEngines = engineFilter,
         onEngine = { engineFilter = toggleEngineFilter(engineFilter, it) },
         onClearEngines = { engineFilter = emptySet() }, colorForEngine = { engineColor(it, engineColors) },
@@ -101,49 +116,73 @@ internal fun DesktopTrafficStatsScreen(
         sent = if (countersUnavailable) "—" else formatTrafficBytes(stats.totalTxBytes),
         sessionCountText = "${stats.sessionCount} ${labels.sessions}",
         chart = if (stats.chartBuckets.size >= 2) desktopChartData(stats, timeframe, engineColors) else null,
-        engineSummaries = stats.engineSummaries.map { TrafficStatsEngineItem(it.engineId,
-            formatTrafficBytes(it.rxBytes), formatTrafficBytes(it.txBytes)) },
-        sessions = sessionItems, sessionsExpanded = sessionsExpanded, onToggleSessions = { sessionsExpanded = !sessionsExpanded },
-        sorts = DesktopSessionSort.entries, sort = sessionSort, sortLabel = { sortLabel(it) }, onSort = { sessionSort = it },
+        engineSummaries = stats.engineSummaries.map {
+            TrafficStatsEngineItem(it.engineId, formatTrafficBytes(it.rxBytes), formatTrafficBytes(it.txBytes))
+        },
+        sessions = sessionItems,
+        sessionsExpanded = sessionsExpanded,
+        onToggleSessions = { sessionsExpanded = !sessionsExpanded },
+        sorts = DesktopSessionSort.entries,
+        sort = sessionSort,
+        sortLabel = { sortLabel(it) },
+        onSort = { sessionSort = it },
         onClearSessions = onClearSessions, onDeleteSession = onDeleteSession, labels = labels,
         modifier = modifier.testTag(DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG), listState = listState,
         deleteTagPrefix = "desktop-traffic-session-delete-",
-        hasNotices = liveWarpSnapshot.state in setOf(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, DesktopWarpConnection.State.VERIFIED) ||
-            (liveEngineId != null && !removedDesktopEngine(liveEngineId) && !liveEngineId.equals("WARP", ignoreCase = true)) || error != null,
-        notices = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (liveWarpSnapshot.state in setOf(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, DesktopWarpConnection.State.VERIFIED)) {
-                    if (liveWarpSnapshot.receivedBytes != null && liveWarpSnapshot.sentBytes != null) {
-                        LiveTrafficRow(liveWarpSnapshot.receivedBytes, liveWarpSnapshot.sentBytes)
-                    } else {
-                        val status = LocalDesktopSessionStatus.current
-                        val message = when {
-                            status == null -> desktopString("desktop_stats_warp_no_counters")
-                            liveWarpSnapshot.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED -> desktopString("desktop_stats_warp_verifying")
-                            else -> desktopString("desktop_stats_warp_status", status)
-                        }
-                        TrafficInfoCard(message)
-                    }
-                }
-                if (liveEngineId != null && !removedDesktopEngine(liveEngineId) && !liveEngineId.equals("WARP", ignoreCase = true)) {
-                    TrafficInfoCard(desktopString("desktop_stats_active_engine", liveEngineId.uppercase(Locale.ROOT)))
-                }
-                error?.let { TrafficInfoCard(it) }
-            }
-        },
-        hasAfterSummary = true, afterSummary = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                TrafficInfoCard(desktopString("desktop_stats_counter_scope"))
-                if (stats.measuredSessionCount == 0) TrafficInfoCard(
-                    if (stats.sessionCount == 0) desktopString("desktop_stats_no_history")
-                    else desktopString("desktop_stats_no_measured", stats.sessionCount))
-                else if (stats.measuredSessionCount < stats.sessionCount) TrafficInfoCard(
-                    desktopString("desktop_stats_partial_measured", stats.measuredSessionCount, stats.sessionCount))
-            }
-        },
+        hasNotices = warpHasLiveTraffic(liveWarpSnapshot) || engineHasLiveTraffic(liveEngineId) || error != null,
+        notices = { TrafficNotices(liveWarpSnapshot, liveEngineId, error) },
+        hasAfterSummary = true,
+        afterSummary = { TrafficSummaryNotices(stats) },
         hasEmptySessions = true,
         emptySessions = { TrafficInfoCard(desktopString("desktop_stats_empty_period")) },
     )
+}
+
+private fun warpHasLiveTraffic(snapshot: DesktopWarpConnection.Snapshot): Boolean =
+    snapshot.state in setOf(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, DesktopWarpConnection.State.VERIFIED)
+
+private fun engineHasLiveTraffic(engineId: String?): Boolean =
+    engineId != null && !removedDesktopEngine(engineId) && !engineId.equals("WARP", ignoreCase = true)
+
+@Composable
+private fun TrafficNotices(snapshot: DesktopWarpConnection.Snapshot, engineId: String?, error: String?) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (warpHasLiveTraffic(snapshot)) {
+            if (snapshot.receivedBytes != null && snapshot.sentBytes != null) {
+                LiveTrafficRow(snapshot.receivedBytes, snapshot.sentBytes)
+            } else {
+                val status = LocalDesktopSessionStatus.current
+                val message = when {
+                    status == null -> desktopString("desktop_stats_warp_no_counters")
+                    snapshot.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED ->
+                        desktopString("desktop_stats_warp_verifying")
+                    else -> desktopString("desktop_stats_warp_status", status)
+                }
+                TrafficInfoCard(message)
+            }
+        }
+        if (engineId != null && engineHasLiveTraffic(engineId)) {
+            TrafficInfoCard(desktopString("desktop_stats_active_engine", engineId.uppercase(Locale.ROOT)))
+        }
+        error?.let { TrafficInfoCard(it) }
+    }
+}
+
+@Composable
+private fun TrafficSummaryNotices(stats: DesktopTrafficStats) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        TrafficInfoCard(desktopString("desktop_stats_counter_scope"))
+        if (stats.measuredSessionCount == 0) {
+            TrafficInfoCard(
+                if (stats.sessionCount == 0) desktopString("desktop_stats_no_history")
+                else desktopString("desktop_stats_no_measured", stats.sessionCount),
+            )
+        } else if (stats.measuredSessionCount < stats.sessionCount) {
+            TrafficInfoCard(
+                desktopString("desktop_stats_partial_measured", stats.measuredSessionCount, stats.sessionCount),
+            )
+        }
+    }
 }
 
 @Composable
@@ -183,8 +222,11 @@ private fun LiveTrafficRow(receivedBytes: Long, sentBytes: Long) {
 }
 
 @Composable
-private fun desktopChartData(stats: DesktopTrafficStats, timeframe: DesktopTrafficTimeframe,
-    engineColors: List<Color>): StatsChartData {
+private fun desktopChartData(
+    stats: DesktopTrafficStats,
+    timeframe: DesktopTrafficTimeframe,
+    engineColors: List<Color>,
+): StatsChartData {
     val niceMax = niceMaximum(stats.chartLines.values.flatten().maxOrNull()?.toDouble() ?: 0.0)
     val largeText = LocalDensity.current.fontScale > 1f
     val axes = if (largeText) 3 else 5
@@ -193,8 +235,13 @@ private fun desktopChartData(stats: DesktopTrafficStats, timeframe: DesktopTraff
         axisSteps = axes, axisLabels = (axes downTo 0).map { formatTrafficBytes((niceMax * it / axes).toLong()) },
         bucketLabels = visibleChartLabels(chartLabels(stats.chartBuckets, timeframe), largeText),
         colors = stats.chartLines.keys.associateWith { engine ->
-            if (engine == DesktopTrafficStatsModel.ALL_ENGINES) OzeroDesktopPalette.Text else engineColor(engine, engineColors)
-        }, axisColor = OzeroDesktopPalette.Text3,
+            if (engine == DesktopTrafficStatsModel.ALL_ENGINES) {
+                OzeroDesktopPalette.Text
+            } else {
+                engineColor(engine, engineColors)
+            }
+        },
+        axisColor = OzeroDesktopPalette.Text3,
     )
 }
 

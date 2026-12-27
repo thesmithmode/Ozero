@@ -3,6 +3,7 @@ package ru.ozero.app.ui.settings.engines
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -12,6 +13,7 @@ import kotlinx.coroutines.sync.withLock
 import ru.ozero.app.urnetwork.DayBytes
 import ru.ozero.app.urnetwork.UrnetworkSharedTrafficHistory
 import ru.ozero.engineurnetwork.UrnetworkSdkBridge
+import java.time.LocalDate
 import javax.inject.Inject
 
 @HiltViewModel
@@ -33,6 +35,17 @@ class UrnetworkSharedTrafficViewModel @Inject constructor(
 
     init {
         viewModelScope.launch { load() }
+        viewModelScope.launch {
+            var loadedDate = LocalDate.now()
+            while (true) {
+                delay(60_000)
+                val today = LocalDate.now()
+                if (today != loadedDate) {
+                    _dailyBytes.value = history.loadLast30Days(today)
+                    loadedDate = today
+                }
+            }
+        }
     }
 
     fun refresh() {

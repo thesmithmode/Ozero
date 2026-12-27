@@ -183,7 +183,7 @@ internal class DesktopConnectActionsBoundaryTest : MainDesktopActionFixture() {
 
     @Test
     fun `cancel reaches the URnetwork owner when no policy is starting`() {
-        val attempt = CompletableFuture.supplyAsync { desktop.urNetworkConnection.connect(termsAccepted = true) }
+        val attempt = CompletableFuture.supplyAsync { desktop.urNetworkConnection.connect() }
         try {
             assertTrue(urEntered.await(5, TimeUnit.SECONDS))
             assertTrue(desktop.cancelEngineStart("URNETWORK"))

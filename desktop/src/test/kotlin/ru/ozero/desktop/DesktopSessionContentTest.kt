@@ -28,8 +28,7 @@ class DesktopSessionContentTest {
                 OzeroDesktopTheme {
                     DesktopSessionContent(access, checkPolicy = true) {
                         ByeDpiDesktopSettingsScreen(
-                            available = true,
-                            unavailableReason = "",
+                            availability = ByeDpiScreenAvailability(true, ""),
                             state = DesktopVpnController.State.VERIFIED,
                             failure = null,
                             operationPending = false,
@@ -63,10 +62,10 @@ class DesktopSessionContentTest {
             OzeroDesktopTheme {
                 DesktopSessionContent(access, checkPolicy = true) {
                     UrnetworkDesktopSettingsScreen(
-                        termsAccepted = true,
+
                         connection = UrnetworkDesktopConnection.Snapshot(state, null),
                         runtimeSupported = true,
-                        onAcceptTerms = { error("already accepted") },
+
                     )
                 }
             }

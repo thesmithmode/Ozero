@@ -26,6 +26,8 @@ import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpAutoConfig
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpProfile
+import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.KaringHandover
@@ -34,6 +36,22 @@ internal class MainWarpRegistrationActionsTest : MainDesktopActionFixture() {
     private val starts = AtomicInteger()
     private val standaloneStarts = AtomicInteger()
     private val egressStarts = AtomicInteger()
+
+    @Test
+    fun `registered profile preserves existing catalog entries`() = runBlocking {
+        val existing = localWarpSlot("Existing")
+        val generated = DesktopWarpProfile.parse(
+            existing.profile.render().replace("198.51.100.11:2408", "198.51.100.12:2408"),
+        ) as DesktopWarpProfileResult.Parsed
+        desktop.warpProfiles = listOf(existing)
+        desktop.warpProfileStore.save(listOf(existing))
+
+        val added = desktop.persistRegisteredWarpProfile(generated.profile)
+
+        assertEquals(listOf(existing.id, added.id), desktop.warpProfiles.map { it.id })
+        assertEquals(listOf(existing.id, added.id), desktop.warpProfileStore.load().map { it.id })
+        assertEquals(existing.profile.render(), desktop.warpProfileStore.load().first().profile.render())
+    }
 
     @Test
     fun `cancellation after the catalog write publishes the profile without changing the selection`() {

@@ -80,8 +80,7 @@ internal class ByeDpiPackageUiSmoke(
         ) {
             ByeDpiDesktopSettingsScreen(
                 modifier = Modifier.fillMaxSize(),
-                available = true,
-                unavailableReason = "",
+                availability = ByeDpiScreenAvailability(true, ""),
                 state = DesktopVpnController.State.STOPPED,
                 failure = null,
                 operationPending = false,

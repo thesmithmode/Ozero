@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
@@ -46,14 +47,17 @@ internal class DesktopWarpPrerequisiteRetryTest : OzeroDesktopAppNavigationTestF
             runComposeUiTest {
                 mainClock.autoAdvance = false
                 try {
+                    val settingsScroll = LazyListState()
                     setContent {
                         CompositionLocalProvider(LocalDesktopWarpProbe provides probe) {
-                            fixture.Content(warpRuntimeSupport = null)
+                            fixture.Content(warpRuntimeSupport = null, settingsScrollState = settingsScroll)
                         }
                     }
                     settle()
                     clickDock("Настройки")
-                    clickText("WARP")
+                    scrollSettingsPageToTarget(settingsScroll, DesktopSettingsNavTestTags.WARP)
+                    onNodeWithTag(DesktopSettingsNavTestTags.WARP).performSemanticsAction(SemanticsActions.OnClick)
+                    settle()
                     waitUntil(timeoutMillis = 10_000) {
                         mainClock.advanceTimeByFrame()
                         onAllNodesWithText("Проверить снова").fetchSemanticsNodes().isNotEmpty()

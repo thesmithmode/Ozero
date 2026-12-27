@@ -74,6 +74,7 @@ internal fun ComposeUiTest.scrollToTarget(
     viewportTag: String,
     target: SemanticsNodeInteraction,
 ): SemanticsNodeInteraction {
+    onNodeWithTag(viewportTag).assertExists()
     if (runCatching { target.assertIsDisplayed() }.isSuccess) return target
     runOnIdle { scrollState.requestScrollToItem(0) }
     mainClock.advanceTimeBy(100)

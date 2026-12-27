@@ -51,8 +51,12 @@ class MainScreenChartTest {
     }
 
     @Test
-    fun `displayHistory вызывает bucketizeTimeAligned без position-based padding`() {
-        val block = screenSource.substringAfter("val selectedTf = trafficState.timeframe")
+    fun `displayHistory использует time-aligned buckets без position-based padding`() {
+        val shared = File(
+            System.getProperty("user.dir") ?: ".",
+            "../shared-ui/src/main/kotlin/ru/ozero/app/ui/components/HomeTrafficCard.kt",
+        ).readText()
+        val block = shared.substringAfter("val selected = state.timeframe")
             .substringBefore("TrafficCard(")
         val adapter = File(
             System.getProperty("user.dir") ?: ".", "src/main/java/ru/ozero/app/ui/SpeedSample.kt",
@@ -61,13 +65,22 @@ class MainScreenChartTest {
             System.getProperty("user.dir") ?: ".",
             "../shared-ui/src/main/kotlin/ru/ozero/app/ui/components/TrafficSamples.kt",
         ).readText()
-        assertTrue(screenSource.contains("rememberHomeTrafficState(sessionStartMs)"))
+        val status = File(
+            System.getProperty("user.dir") ?: ".",
+            "../shared-ui/src/main/kotlin/ru/ozero/app/ui/components/HomeStatus.kt",
+        ).readText()
+        assertTrue(screenSource.contains("traffic = homeTrafficModel(stats, speedHistory)"))
+        assertTrue(screenSource.contains("samples = speedHistory.map { HomeTrafficSample(it.tsMs, it.rxBps, it.txBps) }"))
+        assertTrue(status.contains("if (traffic != null) HomeTrafficCard(traffic, compact"))
+        assertTrue(shared.contains("rememberHomeTrafficState(model.sessionStartMs)"))
         assertTrue(adapter.contains("bucketizeTrafficSamples("))
         assertTrue(buckets.contains("samples.maxOfOrNull(timestamp)"))
         assertTrue(buckets.contains("Math.floorDiv(timestamp(sample) - firstBucketStart, bucketMs)"))
         assertTrue(
-            block.contains("bucketizeTimeAligned"),
-            "displayHistory обязан вызывать bucketizeTimeAligned — time-anchored buckets " +
+            block.contains("bucketizeTrafficSamples(") &&
+                block.contains("model.samples, selected.seconds * 1_000L, selected.buckets") &&
+                block.contains("HomeTrafficSample::timestampMs, HomeTrafficSample::rxBps, HomeTrafficSample::txBps"),
+            "displayHistory обязан вызывать bucketizeTrafficSamples — time-anchored buckets " +
                 "избавляют от деформации формы при сдвиге окна",
         )
         assertTrue(

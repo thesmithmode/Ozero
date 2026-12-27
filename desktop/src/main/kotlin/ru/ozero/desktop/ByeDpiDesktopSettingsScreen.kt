@@ -10,8 +10,7 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 @Composable
 internal fun ByeDpiDesktopSettingsScreen(
     modifier: Modifier = Modifier,
-    available: Boolean,
-    unavailableReason: String,
+    availability: ByeDpiScreenAvailability,
     state: DesktopVpnController.State,
     failure: String?,
     operationPending: Boolean,

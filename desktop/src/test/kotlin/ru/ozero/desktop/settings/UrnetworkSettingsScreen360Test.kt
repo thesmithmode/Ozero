@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -68,8 +69,7 @@ class UrnetworkSettingsScreen360Test {
     }
 
     @Test
-    fun `unsupported and unaccepted state remains explicit at 360dp`() = runComposeUiTest {
-        var accepted = 0
+    fun `unsupported state remains explicit at 360dp`() = runComposeUiTest {
         setContent {
             OzeroDesktopTheme {
                 Box(
@@ -78,36 +78,26 @@ class UrnetworkSettingsScreen360Test {
                         .testTag("ur_unavailable_360"),
                 ) {
                     UrnetworkDesktopSettingsScreen(
-                        termsAccepted = false,
-                        runtimeSupported = false,
+                            runtimeSupported = false,
                         connection = UrnetworkDesktopConnection.Snapshot(
                             UrnetworkDesktopConnection.State.STOPPED, null,
                         ),
-                        onAcceptTerms = {
-                            accepted++
-                            true
-                        },
-                    )
+                            )
                 }
             }
         }
         val viewport = onNodeWithTag("ur_unavailable_360").assertIsDisplayed()
         saveComparisonScreenshot(viewport, "urnetwork-unavailable-unaccepted-360.png")
-        val scroll = onNodeWithTag("urnetwork_desktop_settings")
-        scroll.performScrollToNode(hasTestTag("urnetwork_review_terms"))
-        onNodeWithText("Условия ещё не подтверждены.").assertIsDisplayed()
-        onNodeWithTag("urnetwork_review_terms").assertIsDisplayed()
-        saveComparisonScreenshot(viewport, "urnetwork-unaccepted-terms-360.png")
-        assertEquals(0, accepted)
+        onNodeWithText("Условия URnetwork").assertDoesNotExist()
     }
 
     @Test
     fun `offline and ready screens stay usable at 360dp`() = runComposeUiTest {
+        var loading by mutableStateOf(true)
         var connected by mutableStateOf(false)
         var query by mutableStateOf("")
         var selection by mutableStateOf<UrnetworkDesktopLocationChoice?>(null)
         var performance by mutableStateOf(UrnetworkDesktopPerformanceSettings())
-        var locationsLoaded by mutableStateOf(false)
         val location = UrnetworkDesktopLocationChoice(
             "11111111-1111-4111-8111-111111111111", "Germany", "country", "DE",
         )
@@ -122,17 +112,17 @@ class UrnetworkSettingsScreen360Test {
                         DesktopHeader("URnetwork") {}
                         UrnetworkDesktopSettingsScreen(
                             modifier = Modifier.weight(1f),
-                            termsAccepted = true,
                             runtimeSupported = true,
                             connection = UrnetworkDesktopConnection.Snapshot(
-                                if (connected) {
+                                if (loading) {
+                                    UrnetworkDesktopConnection.State.STARTING
+                                } else if (connected) {
                                     UrnetworkDesktopConnection.State.CONNECTED
                                 } else {
                                     UrnetworkDesktopConnection.State.STOPPED
                                 },
                                 null,
                             ),
-                            onAcceptTerms = { false },
                             performance = performance,
                             onPerformanceChange = {
                                 performance = it
@@ -140,11 +130,7 @@ class UrnetworkSettingsScreen360Test {
                             },
                             services = UrnetworkDesktopServices(
                                 selectedLocation = null,
-                                locations = if (locationsLoaded) {
-                                    listOf(UrnetworkDesktopLocationItem(location, 15))
-                                } else {
-                                    emptyList()
-                                },
+                                locations = listOf(UrnetworkDesktopLocationItem(location, 15)),
                                 locationLoad = UrnetworkServiceLoad.READY,
                                 balanceLoad = UrnetworkServiceLoad.READY,
                                 sharedTraffic = UrnetworkDesktopSharedTraffic(0, false),
@@ -166,6 +152,9 @@ class UrnetworkSettingsScreen360Test {
         val bounds = viewport.getUnclippedBoundsInRoot()
         assertEquals(360.dp, bounds.right - bounds.left)
         assertEquals(720.dp, bounds.bottom - bounds.top)
+        saveComparisonScreenshot(viewport, "urnetwork-loading-360.png")
+        runOnIdle { loading = false }
+        waitForIdle()
         val scroll = onNodeWithTag("urnetwork_desktop_settings")
         val title = onNodeWithText(DesktopStrings.get("urnetwork_balance_title", "en"))
         fun showFirstCard() {
@@ -175,29 +164,20 @@ class UrnetworkSettingsScreen360Test {
             waitForIdle()
             title.assertIsDisplayed()
         }
-        showFirstCard()
-        val titleTop = title.getUnclippedBoundsInRoot().top
+        title.assertIsDisplayed()
         onNodeWithText(DesktopStrings.get("urnetwork_balance_empty", "en")).assertIsDisplayed()
         val connectFirst = onNodeWithText(DesktopStrings.get("urnetwork_location_connect_first", "en"))
         connectFirst.assertIsDisplayed()
         onNodeWithTag("urnetwork-location-auto").assertDoesNotExist()
         saveComparisonScreenshot(viewport, "urnetwork-offline-360.png")
-        scroll.performScrollToNode(hasTestTag("urnetwork-mode-quality"))
-        onNodeWithTag("urnetwork-mode-quality")
-            .performScrollTo().assertIsDisplayed().performClick().assertIsSelected()
-        runOnIdle { assertEquals(UrnetworkDesktopWindow.QUALITY, performance.window) }
-        scroll.performScrollToNode(hasTestTag("urnetwork_check_ip"))
-        onNodeWithTag("urnetwork_check_ip").performScrollTo().assertIsDisplayed()
         runOnIdle {
             performance = UrnetworkDesktopPerformanceSettings()
             connected = true
         }
         showFirstCard()
-        assertEquals(titleTop, title.getUnclippedBoundsInRoot().top)
         onNodeWithText(DesktopStrings.get("urnetwork_balance_empty", "en")).assertIsDisplayed()
         connectFirst.assertDoesNotExist()
         saveComparisonScreenshot(viewport, "urnetwork-ready-360.png")
-        runOnIdle { locationsLoaded = true }
         scroll.performScrollToNode(hasTestTag("urnetwork-location-search"))
         onNodeWithTag("urnetwork-location-search").assertIsDisplayed().performTextInput("Germany")
         runOnIdle { assertEquals("Germany", query) }
@@ -205,6 +185,7 @@ class UrnetworkSettingsScreen360Test {
         scroll.performScrollToNode(hasTestTag(locationTag))
         onNodeWithTag(locationTag).assertIsDisplayed().performClick().assertIsSelected()
         runOnIdle { assertEquals(location, selection) }
+        onNodeWithTag("urnetwork-location-search").performTextClearance()
         scroll.performScrollToNode(hasTestTag("urnetwork-location-auto"))
         onNodeWithTag("urnetwork-location-auto").assertIsDisplayed().performClick().assertIsSelected()
         runOnIdle { assertEquals(null, selection) }

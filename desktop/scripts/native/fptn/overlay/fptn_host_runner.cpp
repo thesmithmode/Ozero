@@ -2,13 +2,17 @@
 
 #include <openssl/crypto.h>
 
+#include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -25,6 +29,10 @@
 #endif
 
 #include <nlohmann/json.hpp>
+
+#if defined(OZERO_FPTN_TEST_WINDOWS_PREFLIGHT) && !defined(_WIN32)
+extern "C" int fptn_host_windows_set_packet_channel(uint16_t port, const char* secret, size_t size);
+#endif
 
 namespace {
 using nlohmann::json;
@@ -174,6 +182,77 @@ void WriteEvent(const json& event) {
   }
 }
 
+#if defined(_WIN32) || defined(OZERO_FPTN_TEST_WINDOWS_PREFLIGHT)
+bool ConfigurePacketChannel(const json& request) {
+  if (!request.is_object() || !request.contains("packetPort") ||
+      !request.contains("packetSecret")) return false;
+  const auto& port = request.at("packetPort");
+  const auto& secret = request.at("packetSecret");
+  if (!IntegerInRange(port, 1U, std::numeric_limits<std::uint16_t>::max()) ||
+      !secret.is_string()) return false;
+  const auto& value = secret.get_ref<const std::string&>();
+  return fptn_host_windows_set_packet_channel(port.get<std::uint16_t>(),
+      value.data(), value.size()) != 0;
+}
+
+bool ReadWindowsContinue() {
+  std::string line;
+  SensitiveString line_scrubber(&line);
+  // Keep the frame small and leave subsequent control bytes in the pipe.
+  while (line.size() < 512U) {
+    char ch = '\0';
+    if (ReadInput(&ch, 1) != 1) return false;
+    if (ch == '\n') {
+      std::set<std::string> keys;
+      bool duplicate_key = false;
+      const auto callback = [&keys, &duplicate_key](int, json::parse_event_t event, json& value) {
+        if (event == json::parse_event_t::key &&
+            !keys.insert(value.get_ref<const std::string&>()).second) duplicate_key = true;
+        return true;
+      };
+      json command = json::parse(line, callback, false);
+      RequestSecretScrubber scrubber(&command);
+      return !duplicate_key && command.is_object() && command.size() == 3U &&
+          command.contains("command") && command.at("command").is_string() &&
+          command.at("command") == "CONTINUE" && ConfigurePacketChannel(command);
+    }
+    line.push_back(ch);
+  }
+  return false;
+}
+#endif
+
+struct PreflightControl {
+  std::shared_ptr<std::atomic<bool>> login_finished;
+  bool buffered_stop;
+  SensitiveString* username;
+  SensitiveString* password;
+  RequestSecretScrubber* request;
+  SensitiveString* input;
+};
+
+int32_t AwaitPreflightAcceptance(void* data) {
+  auto* control = static_cast<PreflightControl*>(data);
+  if (control->login_finished->exchange(true)) return 0;
+  control->username->clear();
+  control->password->clear();
+  control->request->clear();
+  control->input->clear();
+  if (control->buffered_stop) return 0;
+  WriteEvent({{"event", "AUTHENTICATED"}});
+#if defined(_WIN32) || defined(OZERO_FPTN_TEST_WINDOWS_PREFLIGHT)
+  return ReadWindowsContinue() ? 1 : 0;
+#else
+  // Read one byte at a time so a following stop byte remains in the pipe.
+  constexpr std::string_view command = "CONTINUE\n";
+  for (const char expected : command) {
+    char actual = '\0';
+    if (ReadInput(&actual, 1) != 1 || actual != expected) return 0;
+  }
+  return 1;
+#endif
+}
+
 void OnExit(void* user_data, fptn_host_state state) {
   auto* control = static_cast<ControlState*>(user_data);
   if (control == nullptr || state != FPTN_HOST_STATE_TERMINAL) {
@@ -247,10 +326,10 @@ int Run() {
   if (!request.is_object() || !request.contains("version") ||
       !IntegerInRange(request.at("version"), 1U, 1U) ||
       request.size() < 5U || request.size() >
-#ifdef _WIN32
-          11U) {
+#if defined(_WIN32) || defined(OZERO_FPTN_TEST_WINDOWS_PREFLIGHT)
+          14U) {
 #else
-          9U) {
+          12U) {
 #endif
     WriteEvent({{"event", "ERROR"}, {"code", FPTN_HOST_ERROR_INVALID_ARGUMENT},
         {"message", "FPTN start request is invalid"}});
@@ -260,8 +339,9 @@ int Run() {
     const auto& key = field.key();
     if (key != "version" && key != "serverHost" && key != "serverPort" &&
         key != "sni" && key != "md5Fingerprint" && key != "username" &&
-        key != "password" && key != "interfaceName" && key != "mtu"
-#ifdef _WIN32
+        key != "password" && key != "interfaceName" && key != "mtu" &&
+        key != "censorshipStrategy" && key != "preflight" && key != "loginTimeoutMs"
+#if defined(_WIN32) || defined(OZERO_FPTN_TEST_WINDOWS_PREFLIGHT)
         && key != "packetPort" && key != "packetSecret"
 #endif
         ) {
@@ -277,6 +357,7 @@ int Run() {
   std::string username;
   std::string password;
   std::string interface_name;
+  std::string censorship_strategy;
   SensitiveString server_host_scrubber(&server_host);
   SensitiveString sni_scrubber(&sni);
   SensitiveString fingerprint_scrubber(&fingerprint);
@@ -290,6 +371,7 @@ int Run() {
     username = request.at("username").get<std::string>();
     password = request.at("password").get<std::string>();
     interface_name = request.value("interfaceName", std::string("ozero-fptn"));
+    censorship_strategy = request.value("censorshipStrategy", std::string{});
   } catch (...) {
     WriteEvent({{"event", "ERROR"}, {"code", FPTN_HOST_ERROR_INVALID_ARGUMENT},
         {"message", "FPTN start request is invalid"}});
@@ -303,16 +385,25 @@ int Run() {
 
   std::uint32_t mtu = 1420U;
   std::uint16_t server_port = 0U;
+  bool preflight = false;
+  std::uint32_t login_timeout_ms = 10000U;
   try {
-#ifdef _WIN32
-    const auto& packet_port = request.at("packetPort");
-    const auto& packet_secret = request.at("packetSecret");
-    if (!IntegerInRange(packet_port, 1U, std::numeric_limits<std::uint16_t>::max()) ||
-        !packet_secret.is_string()) {
-      throw std::runtime_error("invalid packet channel");
+    if (request.contains("preflight")) {
+      if (!request.at("preflight").is_boolean()) throw std::runtime_error("invalid preflight");
+      preflight = request.at("preflight").get<bool>();
     }
-    const auto& secret = packet_secret.get_ref<const std::string&>();
-    if (!fptn_host_windows_set_packet_channel(packet_port.get<std::uint16_t>(), secret.data(), secret.size())) {
+    if (request.contains("loginTimeoutMs")) {
+      const auto& value = request.at("loginTimeoutMs");
+      if (!preflight || !IntegerInRange(value, 1U, 15000U)) {
+        throw std::runtime_error("invalid login timeout");
+      }
+      login_timeout_ms = value.get<std::uint32_t>();
+    }
+#if defined(_WIN32) || defined(OZERO_FPTN_TEST_WINDOWS_PREFLIGHT)
+    if (preflight && (request.contains("packetPort") || request.contains("packetSecret"))) {
+      throw std::runtime_error("packet channel must follow preflight");
+    }
+    if (!preflight && !ConfigurePacketChannel(request)) {
       throw std::runtime_error("invalid packet channel");
     }
 #endif
@@ -352,10 +443,27 @@ int Run() {
   config.interface_name = interface_name.data();
   config.interface_name_size = interface_name.size();
   config.mtu = mtu;
+  config.censorship_strategy = censorship_strategy.data();
+  config.censorship_strategy_size = censorship_strategy.size();
 
   fptn_host_error_v1 error{};
   error.struct_size = sizeof(error);
-  fptn_host_session* session = fptn_host_session_create(&config, &error);
+  PreflightControl preflight_control{nullptr, buffered_stop, &username_scrubber,
+      &password_scrubber, &secret_scrubber, &input_scrubber};
+  if (preflight) {
+    auto login_finished = std::make_shared<std::atomic<bool>>(false);
+    preflight_control.login_finished = login_finished;
+    // Login is synchronous and may ignore cancellation. Terminating this isolated
+    // process is safe here: no TUN or manager can exist before the callback.
+    std::thread([login_finished, login_timeout_ms]() {
+      std::this_thread::sleep_for(std::chrono::milliseconds(login_timeout_ms));
+      if (!login_finished->exchange(true)) std::_Exit(1);
+    }).detach();
+  }
+  fptn_host_session* session = preflight
+      ? fptn_host_session_create_deferred(&config, AwaitPreflightAcceptance, &preflight_control, &error)
+      : fptn_host_session_create(&config, &error);
+  if (preflight) preflight_control.login_finished->store(true);
   server_host_scrubber.clear();
   sni_scrubber.clear();
   fingerprint_scrubber.clear();
@@ -391,7 +499,7 @@ int Run() {
     }
     WriteEvent(RoutePlanJson(route_plan));
   }
-  if (!buffered_stop) AwaitStopOrExit(control);
+  if (preflight || !buffered_stop) AwaitStopOrExit(control);
 
   bool terminal = false;
   {

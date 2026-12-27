@@ -21,6 +21,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,8 +32,108 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import ru.ozero.app.ui.backup.SharedBackupScreen
 
 internal enum class OnboardingPage { Language, Intro, Backup, Permissions }
+
+internal data class OnboardingLabels(
+    val languageTitle: String,
+    val languageBody: String,
+    val introTitle: String,
+    val introBody: String,
+    val backupTitle: String,
+    val backupBody: String,
+    val permissionsTitle: String,
+    val permissionsBody: String,
+    val skip: String,
+    val next: String,
+    val finish: String,
+    val backupScreenTitle: String,
+    val backupImport: String,
+    val backupExport: String,
+)
+
+internal data class OnboardingActions(
+    val selectLocale: (String?) -> Unit,
+    val next: () -> Unit,
+    val skip: () -> Unit,
+    val finish: () -> Unit,
+    val importBackup: () -> Unit,
+)
+
+@Composable
+internal fun SharedOnboardingScreen(
+    pageIndex: Int,
+    currentLocaleTag: String?,
+    locales: List<Pair<String?, String>>,
+    labels: OnboardingLabels,
+    actions: OnboardingActions,
+    busy: Boolean,
+    importEnabled: Boolean,
+    navigationEnabled: Boolean,
+    snackbar: SnackbarHostState,
+    error: String? = null,
+) {
+    SharedOnboardingPager(
+        pageIndex = pageIndex,
+        enabled = navigationEnabled,
+        skipLabel = labels.skip,
+        nextLabel = labels.next,
+        finishLabel = labels.finish,
+        onSkip = actions.skip,
+        onNext = actions.next,
+        onFinish = actions.finish,
+        message = {
+            if (error != null) {
+                Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+    ) { page ->
+        when (page) {
+            OnboardingPage.Language -> OnboardingLanguage(
+                labels.languageTitle, labels.languageBody, locales, currentLocaleTag, actions.selectLocale,
+            )
+            OnboardingPage.Intro -> SetupExplanation(labels.introTitle, labels.introBody)
+            OnboardingPage.Backup -> OnboardingBackup(labels, actions.importBackup, busy, importEnabled, snackbar)
+            OnboardingPage.Permissions -> SetupExplanation(labels.permissionsTitle, labels.permissionsBody)
+        }
+    }
+}
+
+@Composable
+private fun OnboardingBackup(
+    labels: OnboardingLabels,
+    onImport: () -> Unit,
+    busy: Boolean,
+    enabled: Boolean,
+    snackbar: SnackbarHostState,
+) {
+    Column(modifier = Modifier.fillMaxSize(), horizontalAlignment = Alignment.Start) {
+        Text(labels.backupTitle, style = MaterialTheme.typography.headlineMedium)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            labels.backupBody,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(16.dp))
+        SharedBackupScreen(
+            title = labels.backupScreenTitle,
+            onBack = {},
+            warning = null,
+            exportLabel = labels.backupExport,
+            importLabel = labels.backupImport,
+            busy = busy,
+            enabled = enabled,
+            importOnly = true,
+            onExport = {},
+            onImport = onImport,
+            showTopBar = false,
+            modifier = Modifier.weight(1f),
+            snackbarHost = { SnackbarHost(snackbar, modifier = Modifier.padding(bottom = 80.dp)) },
+        )
+    }
+}
 
 @Composable
 internal fun SharedOnboardingPager(

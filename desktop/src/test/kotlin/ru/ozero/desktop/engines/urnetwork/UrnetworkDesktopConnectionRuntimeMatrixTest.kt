@@ -36,7 +36,7 @@ class UrnetworkDesktopConnectionRuntimeMatrixTest {
             }
             next
         }
-        val attempt = CompletableFuture.supplyAsync { connection.connect(true) }
+        val attempt = CompletableFuture.supplyAsync { connection.connect() }
         try {
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             val stopping = CompletableFuture.runAsync { connection.disconnect() }
@@ -46,7 +46,7 @@ class UrnetworkDesktopConnectionRuntimeMatrixTest {
             stopping.get(5, TimeUnit.SECONDS)
             assertEquals(UrnetworkDesktopConnection.ConnectResult.CANCELLED, attempt.get(5, TimeUnit.SECONDS))
             assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
-            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect(true))
+            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect())
         } finally {
             release.countDown()
             attempt.get(5, TimeUnit.SECONDS)
@@ -64,7 +64,7 @@ class UrnetworkDesktopConnectionRuntimeMatrixTest {
             assertFalse(Thread.currentThread().isInterrupted)
             session
         }
-        assertEquals(UrnetworkDesktopConnection.ConnectResult.CANCELLED, connection.connect(true))
+        assertEquals(UrnetworkDesktopConnection.ConnectResult.CANCELLED, connection.connect())
         assertEquals(1, session.closeCalls.get())
         assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
     }
@@ -85,7 +85,7 @@ class UrnetworkDesktopConnectionRuntimeMatrixTest {
             }
             session
         }
-        val attempt = CompletableFuture.supplyAsync { runCatching { connection.connect(true) } }
+        val attempt = CompletableFuture.supplyAsync { runCatching { connection.connect() } }
         try {
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             val stopping = CompletableFuture.runAsync { connection.disconnect() }
@@ -112,10 +112,10 @@ class UrnetworkDesktopConnectionRuntimeMatrixTest {
         }
 
         assertFalse(connection.cancelConnect())
-        assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect(true))
+        assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect())
         assertEquals(1, starts)
         assertFalse(connection.cancelConnect())
-        assertThrows(IllegalStateException::class.java) { connection.connect(true) }
+        assertThrows(IllegalStateException::class.java) { connection.connect() }
         assertEquals(1, starts)
         assertTrue(connection.stopAndClose())
         assertFalse(connection.cancelConnect())
@@ -138,7 +138,7 @@ class UrnetworkDesktopConnectionRuntimeMatrixTest {
                 nextSession
             }
         }
-        val attempt = CompletableFuture.supplyAsync { connection.connect(termsAccepted = true) }
+        val attempt = CompletableFuture.supplyAsync { connection.connect() }
 
         assertTrue(enteredStart.await(5, TimeUnit.SECONDS))
         assertTrue(connection.cancelConnect())
@@ -149,7 +149,7 @@ class UrnetworkDesktopConnectionRuntimeMatrixTest {
         assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
         assertFalse(connection.snapshot().cleanupPending)
         assertNull(connection.exitSignal())
-        assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect(true))
+        assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect())
         assertEquals(2, starts.get())
         connection.disconnect()
         assertEquals(1, nextSession.closeCalls.get())
@@ -167,7 +167,7 @@ class UrnetworkDesktopConnectionRuntimeMatrixTest {
             session
         }
         val attempt = CompletableFuture.supplyAsync {
-            runCatching { connection.connect(termsAccepted = true) }.exceptionOrNull()
+            runCatching { connection.connect() }.exceptionOrNull()
         }
 
         assertTrue(enteredStart.await(5, TimeUnit.SECONDS))
@@ -193,7 +193,7 @@ class UrnetworkDesktopConnectionRuntimeMatrixTest {
     fun `stop helper restores interruption and reports cleanup failures without losing ownership`() {
         val session = FakeSession(closeFailureOnFirstAttempt = InterruptedException("interrupted close"))
         val connection = connection { session }
-        assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect(true))
+        assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect())
 
         assertFalse(connection.stopAndClose())
         assertTrue(Thread.currentThread().isInterrupted)
@@ -214,7 +214,7 @@ class UrnetworkDesktopConnectionRuntimeMatrixTest {
 
         connection.disconnect()
         assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
-        assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect(true))
+        assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect())
         assertTrue(connection.markVerified())
         connection.disconnect()
         connection.disconnect()
@@ -225,7 +225,7 @@ class UrnetworkDesktopConnectionRuntimeMatrixTest {
         assertFalse(connection.snapshot().cleanupPending)
     }
 
-    private fun connection(start: (Boolean) -> UrnetworkDesktopRuntimeSession) =
+    private fun connection(start: () -> UrnetworkDesktopRuntimeSession) =
         UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(Path.of("."), "test"), startSession = start)
 
     private fun awaitIgnoringInterrupt(latch: CountDownLatch) {

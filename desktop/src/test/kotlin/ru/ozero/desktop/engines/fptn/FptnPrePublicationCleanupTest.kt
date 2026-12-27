@@ -58,11 +58,11 @@ class FptnPrePublicationCleanupTest {
             assertAll(
                 { assertSame(failure, connection.snapshot().diagnosticFailure) },
                 { assertFalse(Files.exists(workspace), "staged FPTN files remained after failed launch") },
-                { assertEquals(listOf("start", "stop"), operations()) },
+                { assertEquals(emptyList<String>(), operations()) },
                 { assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP, result) },
             )
             assertTrue(connection.stopAndClose())
-            assertEquals(listOf("start", "stop"), operations())
+            assertEquals(emptyList<String>(), operations())
         }
     }
 
@@ -73,9 +73,9 @@ class FptnPrePublicationCleanupTest {
         exercise(launch = { child }) { connection, result ->
             assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP, result)
             assertFalse(child.isAlive)
-            assertEquals(1, child.waits)
+            assertEquals(0, child.waits)
             assertFalse(Files.exists(workspace))
-            assertEquals(listOf("start", "stop"), operations())
+            assertEquals(emptyList<String>(), operations())
             assertEquals(null, connection.activeEgressTarget())
             assertTrue(connection.stopAndClose())
         }
@@ -111,7 +111,21 @@ class FptnPrePublicationCleanupTest {
             assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP, result)
             assertEquals("Проверьте токен и выбранный сервер FPTN.", connection.snapshot().errorMessage)
             assertEquals("FPTN authentication failed", connection.snapshot().diagnosticFailure?.message)
-            assertEquals(listOf("start", "stop"), operations())
+            assertEquals(emptyList<String>(), operations())
+            assertFalse(Files.exists(workspace))
+        }
+    }
+
+    @Test
+    fun `live authentication rejection retires the child before requesting a tunnel`() {
+        val child = ExitingHost(eventStream = """{"event":"ERROR","code":3}
+            |""".trimMargin().byteInputStream())
+        exercise(launch = { child }) { connection, result ->
+            assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP, result)
+            assertEquals("FPTN authentication failed", connection.snapshot().diagnosticFailure?.message)
+            assertTrue(child.request().getBoolean("preflight"))
+            assertEquals(emptyList<String>(), operations())
+            assertFalse(child.isAlive)
             assertFalse(Files.exists(workspace))
         }
     }
@@ -193,8 +207,8 @@ class FptnPrePublicationCleanupTest {
                 assertEquals(1, child.waits)
                 assertFalse(Files.exists(workspace))
             } else {
-                assertFalse(::workspace.isInitialized)
-                assertEquals(0, child.waits)
+                assertFalse(Files.exists(workspace))
+                assertEquals(1, child.waits)
             }
             assertTrue(connection.stopAndClose())
         }
@@ -204,8 +218,8 @@ class FptnPrePublicationCleanupTest {
     fun `refused TUN provisioning preserves the helper cleanup lease across failed rollbacks`() {
         startError = "provisioning refused"
         stopFailures = 3
-        exercise(launch = { error("host must not launch") }) { connection, result ->
-            assertFalse(::workspace.isInitialized)
+        exercise(launch = { ExitingHost() }) { connection, result ->
+            assertTrue(Files.exists(workspace))
             assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED, result)
             assertEquals(listOf("start", "stop", "stop", "stop"), operations())
             assertTrue(connection.stopAndClose())
@@ -222,6 +236,8 @@ class FptnPrePublicationCleanupTest {
             assertEquals("192.0.2.1", hostRequest.getString("serverHost"))
             assertEquals(443, hostRequest.getInt("serverPort"))
             assertEquals("example.test", hostRequest.getString("sni"))
+            assertTrue(hostRequest.getBoolean("preflight"))
+            assertEquals("CONTINUE", child.controlLines()[1])
             val target = checkNotNull(connection.activeEgressTarget())
             val request = JSONObject(broker.requestBytes.toString(Charsets.UTF_8))
             assertEquals(request.getString("leaseId"), target.parentHelperLeaseId)
@@ -265,6 +281,30 @@ class FptnPrePublicationCleanupTest {
 
     @Test
     @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `Windows authentication rejection never starts the tunnel or relay`() {
+        val os = System.getProperty("os.name")
+        val child = ExitingHost(eventStream = """{"event":"ERROR","code":3}
+            |""".trimMargin().byteInputStream())
+        try {
+            System.setProperty("os.name", "Windows 11")
+            FptnDesktopConnection.forWindowsPacketTesting(
+                tunInterfaceExists = { false },
+                resolveServerIpv4 = { "192.0.2.1" },
+                launch = { workspace = it; child },
+                tunnelFactory = { error("tunnel created before authentication") },
+                relayFactory = { _, _ -> error("relay created before authentication") },
+            ).use { connection ->
+                assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP, attempt(connection, null))
+                assertFalse(child.isAlive)
+                assertFalse(Files.exists(workspace))
+            }
+        } finally {
+            System.setProperty("os.name", os)
+        }
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
     fun `Windows egress uses the runner interface without requesting a Linux parent lease`() {
         val os = System.getProperty("os.name")
         val child = ExitingHost()
@@ -285,6 +325,8 @@ class FptnPrePublicationCleanupTest {
                     child
                 },
                 tunnelFactory = {
+                    assertTrue(child.request().getBoolean("preflight"))
+                    assertEquals(1, child.controlLines().size)
                     boundary += "service-tunnel"
                     WindowsFptnTunnel(device, AutoCloseable { boundary += "service-close" })
                 },
@@ -308,8 +350,10 @@ class FptnPrePublicationCleanupTest {
                 assertEquals(null, target.parentHelperLeaseId)
                 assertTrue(target.isReady())
                 assertEquals(listOf("192.0.2.1"), target.upstreamHosts)
-                assertEquals(24001, child.request().getInt("packetPort"))
-                assertEquals("a".repeat(64), child.request().getString("packetSecret"))
+                assertTrue(child.request().getBoolean("preflight"))
+                assertFalse(child.request().has("packetSecret"))
+                assertEquals(24001, child.continuation().getInt("packetPort"))
+                assertEquals("a".repeat(64), child.continuation().getString("packetSecret"))
             }
         } finally {
             System.setProperty("os.name", os)
@@ -320,8 +364,92 @@ class FptnPrePublicationCleanupTest {
     }
 
     @Test
-    fun `cancellation during host launch retains the TUN and workspace until stop succeeds`() {
-        stopFailures = 2
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `Windows automatic selection retires losing process before creating tunnel`() {
+        val os = System.getProperty("os.name")
+        val launched = CountDownLatch(2)
+        val loser = ExitingHost(eventStream = object : InputStream() {
+            override fun read(): Int {
+                launched.await()
+                CountDownLatch(1).await()
+                return -1
+            }
+        })
+        val ready = ("""{"event":"AUTHENTICATED"}
+{"event":"READY","interfaceName":"ozero-fptn","mtu":1420,"addresses":["10.7.0.2/32"],"tunnelRoutes":["0.0.0.0/1","128.0.0.0/1"],"bypassRoutes":["192.0.2.1/32"],"dnsServers":["1.1.1.1","8.8.8.8"]}
+""").byteInputStream()
+        val winner = ExitingHost(eventStream = object : InputStream() {
+            override fun read(): Int { launched.await(); return ready.read() }
+        })
+        val children = java.util.concurrent.ConcurrentLinkedQueue(listOf(loser, winner))
+        val device = object : PacketTunnelDevice {
+            override val name = "ozero-fptn"
+            override fun readPacket(): ByteArray? = null
+            override fun writePacket(packet: ByteArray) = Unit
+            override fun close() = Unit
+        }
+        try {
+            System.setProperty("os.name", "Windows 11")
+            FptnDesktopConnection.forWindowsPacketTesting(
+                tunInterfaceExists = { false },
+                resolveServerIpv4 = { "192.0.2.1" },
+                launch = { launched.countDown(); checkNotNull(children.poll()) },
+                tunnelFactory = {
+                    assertFalse(loser.isAlive)
+                    assertTrue(winner.isAlive)
+                    WindowsFptnTunnel(device, AutoCloseable {})
+                },
+                relayFactory = { _, observed ->
+                    assertSame(winner, observed)
+                    object : WindowsFptnRelay {
+                        override val port = 24001
+                        override val failure = CompletableFuture<Throwable>()
+                        override fun secretHex() = "a".repeat(64)
+                        override fun close() = Unit
+                    }
+                },
+            ).use { connection ->
+                val token = FptnDesktopToken(1, "user", "password", emptyList())
+                val server = FptnDesktopServer("one", "one.test", 443, "fingerprint", null)
+                val result = connection.connectEgressAsync(
+                    token, listOf(server, server.copy(name = "two")), "example.test", automatic = true,
+                ).get(5, TimeUnit.SECONDS)
+                assertEquals(FptnDesktopConnection.StartAttemptResult.ACTIVE, result)
+                assertEquals(1, loser.controlLines().size)
+                assertEquals(2, winner.controlLines().size)
+                assertEquals(10_000, winner.request().getInt("loginTimeoutMs"))
+            }
+        } finally {
+            System.setProperty("os.name", os)
+        }
+    }
+
+    @Test
+    fun `manual selection retries an early host EOF before creating a tunnel`() {
+        val first = ExitingHost(eventStream = InputStream.nullInputStream())
+        val second = ExitingHost()
+        val children = java.util.concurrent.ConcurrentLinkedQueue(listOf(first, second))
+        val client = LinuxHelperSessionBrokerClient(launchBroker = { broker }, expectedUid = { 1000L })
+        try {
+            LinuxHelperSessionBroker.installClientForPackageSmoke(client).use {
+                FptnDesktopConnection(
+                    tunInterfaceExists = { true },
+                    resolveServerIpv4 = { "192.0.2.1" },
+                    launchRunnerProcessForTesting = { checkNotNull(children.poll()) },
+                ).use { connection ->
+                    assertEquals(FptnDesktopConnection.StartAttemptResult.ACTIVE, attempt(connection, null))
+                    assertFalse(first.isAlive)
+                    assertEquals(1, first.controlLines().size)
+                    assertEquals(2, second.controlLines().size)
+                }
+            }
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun `cancellation during host launch leaves no TUN lease`() {
         val client = LinuxHelperSessionBrokerClient(launchBroker = { broker }, expectedUid = { 1000L })
         client.use {
             LinuxHelperSessionBroker.installClientForPackageSmoke(client).use {
@@ -331,7 +459,7 @@ class FptnPrePublicationCleanupTest {
     }
 
     @Test
-    fun `cancellation while waiting for native readiness releases the host and TUN`() {
+    fun `cancellation while waiting for authentication releases the host without acquiring a TUN`() {
         val client = LinuxHelperSessionBrokerClient(launchBroker = { broker }, expectedUid = { 1000L })
         lateinit var connection: FptnDesktopConnection
         val events = object : InputStream() {
@@ -356,7 +484,7 @@ class FptnPrePublicationCleanupTest {
                     assertFalse(child.isAlive)
                     assertEquals(1, child.waits)
                     assertFalse(Files.exists(workspace))
-                    assertEquals(listOf("start", "stop"), operations())
+                    assertEquals(emptyList<String>(), operations())
                     assertTrue(it.stopAndClose())
                 }
             }
@@ -377,16 +505,11 @@ class FptnPrePublicationCleanupTest {
         )
         try {
             val result = attempt(connection, null)
-            assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED, result)
-            assertEquals(listOf("start", "stop"), operations())
-            assertEquals("host launch failed", connection.snapshot().diagnosticFailure?.cause?.message)
-            assertTrue(Files.isDirectory(workspace))
-            assertFalse(connection.stopAndClose())
-            assertTrue(Files.isDirectory(workspace))
-            assertTrue(connection.stopAndClose())
+            assertEquals(FptnDesktopConnection.StartAttemptResult.CANCELLED, result)
+            assertEquals(emptyList<String>(), operations())
             assertFalse(Files.exists(workspace))
             assertTrue(connection.stopAndClose())
-            assertEquals(listOf("start", "stop", "stop", "stop"), operations())
+            assertEquals(emptyList<String>(), operations())
         } finally {
             connection.close()
             if (::workspace.isInitialized) Files.deleteIfExists(workspace)
@@ -396,8 +519,10 @@ class FptnPrePublicationCleanupTest {
     private fun operations(expectedLeases: Int = 1): List<String> {
         val requests = broker.requestBytes.toString(Charsets.UTF_8).lineSequence()
             .filter(String::isNotBlank).map(::JSONObject).toList()
-        assertEquals("fptn-tun", requests.first().getJSONObject("payload").getString("mode"))
-        assertEquals(expectedLeases, requests.map { it.getString("leaseId") }.distinct().size)
+        if (requests.isNotEmpty()) {
+            assertEquals("fptn-tun", requests.first().getJSONObject("payload").getString("mode"))
+            assertEquals(expectedLeases, requests.map { it.getString("leaseId") }.distinct().size)
+        }
         return requests.map { it.getString("operation") }
     }
 
@@ -453,11 +578,14 @@ class FptnPrePublicationCleanupTest {
         var alive = true
         private val control = ByteArrayOutputStream()
         fun request(): JSONObject = JSONObject(control.toString(Charsets.UTF_8).substringBefore('\n'))
+        fun controlLines(): List<String> = control.toString(Charsets.UTF_8).lineSequence().filter(String::isNotEmpty).toList()
+        fun continuation(): JSONObject = JSONObject(control.toString(Charsets.UTF_8).substringAfter('\n').substringBefore('\n'))
         private val exit = CompletableFuture<Process>()
         private val events = eventStream ?: if (errorCode != null) {
-            """{"event":"ERROR","code":$errorCode}""".byteInputStream()
+            ("""{"event":"AUTHENTICATED"}""" + "\n" + """{"event":"ERROR","code":$errorCode}""").byteInputStream()
         } else {
             """
+            {"event":"AUTHENTICATED"}
             {"event":"READY","interfaceName":"ozero-fptn","mtu":1420,"addresses":["10.7.0.2/32"],"tunnelRoutes":["0.0.0.0/1","128.0.0.0/1"],"bypassRoutes":["192.0.2.1/32"],"dnsServers":["1.1.1.1","8.8.8.8"]}
             """.trimIndent().byteInputStream()
         }

@@ -9,11 +9,6 @@ import ru.ozero.app.ui.settings.engines.MasqueLabels
 import ru.ozero.app.ui.settings.engines.MasqueScreenContent
 import ru.ozero.desktop.engines.masque.MasqueTransport
 
-data class DesktopMasqueHeader(
-    val onBack: () -> Unit = {},
-    val content: @Composable () -> Unit = {},
-)
-
 @Composable
 fun DesktopMasqueSettingsScreen(
     registered: Boolean,

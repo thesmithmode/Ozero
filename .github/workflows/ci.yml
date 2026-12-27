@@ -558,6 +558,11 @@ jobs:
       - name: testDebugUnitTest + coverage
         run: bash .github/scripts/gradle-retry.sh ./gradlew --no-configuration-cache --max-workers=3 --console=plain --build-cache --init-script .github/scripts/android-coverage.init.gradle -Pozero.gfvpn.unitTestsOnly=true :app:testDebugUnitTest :app:jacocoTestReport :app:jacocoTestCoverageVerification --stacktrace --continue
 
+      - name: Verify paired Android screenshots
+        run: |
+          python3 -m unittest scripts.coverage.test_screen_pairs
+          python3 -m scripts.coverage.screen_pairs android app/build/reports/ui-screens
+
       - name: Verify tests were discovered
         if: always()
         run: |

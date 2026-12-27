@@ -1,32 +1,28 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.runComposeUiTest
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 
@@ -53,12 +49,9 @@ class DesktopAppUrnetworkTermsPersistenceTest {
 
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
-    fun `URnetwork acceptance stays open after save failure and persists on retry`() {
+    fun `network selection persists without an extra dialog`() {
         val preferencesStore = DesktopPreferencesStore()
         preferencesStore.save(DesktopUserPreferences())
-        val settingsFile = DesktopPaths.current.preferences()
-        val displacedSettingsFile = settingsFile.resolveSibling("${settingsFile.fileName}.saved")
-
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
@@ -66,55 +59,14 @@ class DesktopAppUrnetworkTermsPersistenceTest {
                 setContent { fixture.Content(settingsScrollState = settingsScroll) }
                 settle()
                 openUrnetworkSettings(settingsScroll)
-                onNodeWithText("Условия ещё не подтверждены.").assertIsDisplayed()
-                onNodeWithText("Просмотреть и принять").performSemanticsAction(SemanticsActions.OnClick)
+                onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasText("В любой сети"))
+                onNodeWithText("В любой сети").performSemanticsAction(SemanticsActions.OnClick)
                 settle()
-                onNodeWithText("Условия URnetwork").assertIsDisplayed()
-
-                Files.move(settingsFile, displacedSettingsFile)
-                try {
-                    Files.createDirectory(settingsFile)
-                    Files.writeString(settingsFile.resolve("blocker"), "prevent replacement")
-                    onNodeWithTag("urnetwork_accept_terms").performSemanticsAction(SemanticsActions.OnClick)
-                    settle()
-                    onNodeWithText("Не удалось сохранить подтверждение условий.").assertIsDisplayed()
-                    onNodeWithText("Условия URnetwork").assertIsDisplayed()
-                    assertFalse(DesktopPreferencesStore(displacedSettingsFile).load().urNetworkTermsAccepted)
-
-                    Files.delete(settingsFile.resolve("blocker"))
-                    Files.delete(settingsFile)
-                    Files.move(displacedSettingsFile, settingsFile)
-                    onNodeWithTag("urnetwork_accept_terms").performSemanticsAction(SemanticsActions.OnClick)
-                    settle()
-                    scrollToTerms()
-                    onNodeWithText("Условия подтверждены.").assertIsDisplayed()
-                    assertEquals(0, onAllNodesWithText("Просмотреть и принять").fetchSemanticsNodes().size)
-                    assertTrue(
-                        onAllNodesWithText("Не удалось сохранить подтверждение условий.")
-                            .fetchSemanticsNodes().isEmpty(),
-                    )
-                    assertTrue(preferencesStore.load().urNetworkTermsAccepted)
-                } finally {
-                    if (Files.exists(displacedSettingsFile)) {
-                        Files.deleteIfExists(settingsFile.resolve("blocker"))
-                        Files.deleteIfExists(settingsFile)
-                        Files.move(displacedSettingsFile, settingsFile)
-                    }
-                }
-            }
-        }
-
-        DesktopAppTestFixture(home).use { fixture ->
-            runComposeUiTest {
-                mainClock.autoAdvance = false
-                val settingsScroll = LazyListState()
-                setContent { fixture.Content(settingsScrollState = settingsScroll) }
-                settle()
-                openUrnetworkSettings(settingsScroll)
-                scrollToTerms()
-                onNodeWithText("Условия подтверждены.").assertIsDisplayed()
-                assertEquals(0, onAllNodesWithText("Просмотреть и принять").fetchSemanticsNodes().size)
-                assertTrue(preferencesStore.load().urNetworkTermsAccepted)
+                assertEquals(0, onAllNodesWithText("Условия URnetwork").fetchSemanticsNodes().size)
+                assertEquals(
+                    ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopProvideNetwork.ALL,
+                    preferencesStore.load().urNetworkProvideNetwork,
+                )
             }
         }
     }
@@ -127,16 +79,6 @@ class DesktopAppUrnetworkTermsPersistenceTest {
         onNodeWithTag(DesktopSettingsNavTestTags.URNETWORK).assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
-    }
-
-    private fun ComposeUiTest.scrollToTerms() {
-        val list = onNodeWithTag("urnetwork_desktop_settings")
-        val indexForKey = list.fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
-        val index = runOnIdle { indexForKey("terms") }
-        assertTrue(index >= 0, "Missing URnetwork terms card")
-        list.performSemanticsAction(SemanticsActions.ScrollToIndex) { scroll -> assertTrue(scroll(index)) }
-        settle()
-        onNodeWithTag("urnetwork_terms_card").assertIsDisplayed()
     }
 
     private fun ComposeUiTest.settle() {

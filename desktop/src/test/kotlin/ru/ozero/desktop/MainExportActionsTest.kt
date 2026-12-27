@@ -1,7 +1,8 @@
 package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import java.awt.HeadlessException
@@ -14,7 +15,6 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.vpn.routing.DesktopRoutingConfigJson
-import ru.ozero.shared.routingui.SplitTunnelContentTags
 
 @OptIn(ExperimentalTestApi::class)
 internal class MainExportActionsTest : MainAppContentFixture() {
@@ -73,20 +73,18 @@ internal class MainExportActionsTest : MainAppContentFixture() {
             ui = ui.copy(copyText = { throw HeadlessException() })
             preferencesStore.save(userPreferences)
         }) { state ->
-            val prefix = SplitTunnelContentTags.MODE_SEGMENT_PREFIX
-            val all = onNodeWithTag(prefix + "all")
-            val bypass = onNodeWithTag(prefix + "bypass_lan")
+            val bypass = onNodeWithTag("split_tunnel_bypass_lan")
             val original = state.userPreferences
             val policy = state.routingEditor.config
             blockWrites(DesktopPaths.current.preferences()) {
                 click(bypass)
                 onNodeWithText("Не удалось сохранить режим раздельного туннелирования.").assertExists()
-                all.assertIsSelected()
+                bypass.assertIsOff()
                 assertEquals(original, state.userPreferences)
             }
             assertEquals(original, state.preferencesStore.load())
             click(bypass)
-            bypass.assertIsSelected()
+            bypass.assertIsOn()
             assertNull(state.splitTunnelError)
             assertEquals(DesktopSplitTunnelMode.BYPASS_LAN, state.preferencesStore.load().splitTunnelMode)
             click("Экспортировать")
@@ -97,8 +95,8 @@ internal class MainExportActionsTest : MainAppContentFixture() {
             onNodeWithText("Не удалось экспортировать правила маршрутизации.").assertDoesNotExist()
             onNodeWithText("JSON правил скопирован в буфер обмена.").assertExists()
             assertEquals(policy, DesktopRoutingConfigJson.fromJson(checkNotNull(copied)))
-            click(all)
-            all.assertIsSelected()
+            click(bypass)
+            bypass.assertIsOff()
             assertEquals(original, state.preferencesStore.load())
         }
     }

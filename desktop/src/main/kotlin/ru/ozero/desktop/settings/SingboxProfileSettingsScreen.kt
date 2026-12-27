@@ -134,14 +134,18 @@ internal class DesktopSingboxDialogsState {
     var statusDialog by mutableStateOf(false)
 }
 
+internal data class SingboxNavigationActions(
+    val onAdvancedBack: () -> Unit = {},
+    val onBack: () -> Unit = {},
+    val onOpenAdvanced: () -> Unit = {},
+)
+
 @Composable
 internal fun SingboxProfileSettingsScreen(
     modifier: Modifier = Modifier,
     scrollState: LazyListState = rememberLazyListState(),
     advanced: Boolean = false,
-    onAdvancedBack: () -> Unit = {},
-    onBack: () -> Unit = {},
-    onOpenAdvanced: () -> Unit = {},
+    navigation: SingboxNavigationActions = SingboxNavigationActions(),
     dnsPresetId: String = "cf",
     onDnsPresetSelected: (String) -> Unit = {},
     importInputs: SingboxImportInputs,
@@ -196,7 +200,7 @@ internal fun SingboxProfileSettingsScreen(
                 stop = desktopSingboxText("Отменить тест", "Cancel test"),
                 retryStop = desktopSingboxText("Повторить остановку", "Retry stopping"),
             ),
-            onBack = onAdvancedBack,
+            onBack = navigation.onAdvancedBack,
             onSort = selection.onSubscriptionProfileSortChanged,
             onDns = onDnsPresetSelected,
             onTimeout = subscriptionActions.onProbeTimeout,
@@ -213,11 +217,6 @@ internal fun SingboxProfileSettingsScreen(
         return
     }
     val dialogs = remember { DesktopSingboxDialogsState() }
-    val editor = dialogs.editor
-    val shareEditor = dialogs.shareEditor
-    val state = subscriptionState
-    val groups = state.subscriptions.sortedBy(DesktopSubscriptionGroup::userOrder)
-    val profiles = groups.flatMap { it.profiles }.associateBy { it.id }
     val inputs = DesktopSingboxMainInputs(importInputs, subscriptionState, selection, access)
     val actions = DesktopSingboxMainActions(
         subscriptionActions, onSelectImportedProfile, onImport, onSaveSelection, isCurrentImportedProfile,
@@ -227,118 +226,187 @@ internal fun SingboxProfileSettingsScreen(
         scrollState = scrollState,
         inputs = inputs,
         actions = actions,
-        onBack = onBack,
-        onOpenAdvanced = onOpenAdvanced,
+        onBack = navigation.onBack,
+        onOpenAdvanced = navigation.onOpenAdvanced,
         dialogs = dialogs,
         extraDialogs = {
-            if (dialogs.profileDialog) {
-                var unavailableProfile by remember(inputs.importInputs.profile?.sourceJson) { mutableStateOf(false) }
-                AlertDialog(
-                    onDismissRequest = { dialogs.profileDialog = false },
-                    title = { Text(desktopSingboxText("Локальный профиль", "Local profile")) },
-                    text = {
-                        Column(Modifier.fillMaxWidth()) {
-                            inputs.importInputs.importError?.let { ProfileMessageCard(it) }
-                            inputs.importInputs.preferencesError?.let { ProfileMessageCard(it) }
-                            val profile = inputs.importInputs.profile
-                            val profileId = inputs.importInputs.profileId
-                            if (unavailableProfile) {
-                                Text(desktopSingboxText("Локальный профиль недоступен.", "The local profile is unavailable."))
-                            }
-                            if (profile != null && profileId != null) {
-                                SingboxProfileSummary(
-                                    profile, inputs.importInputs.savedProfileId == profileId,
-                                    onSaveSelection = {
-                                        if (actions.isCurrentImportedProfile(profile)) actions.saveSelection() else unavailableProfile = true
-                                    },
-                                    canSave = access.canImport,
-                                    isCurrent = actions.isCurrentImportedProfile,
-                                )
-                            } else if (isMissingSelectedProfile(selection, inputs.importInputs.savedProfileId, state)) {
-                                ProfileMessageCard(desktopSingboxText(
-                                    "Ранее выбранный профиль sing-box недоступен. Импортируйте JSON или выберите сервер подписки.",
-                                    "The previously selected sing-box profile is unavailable. Import JSON or select a server.",
-                                ))
-                            } else {
-                                Text(desktopSingboxText("Локальный профиль недоступен.", "The local profile is unavailable."))
-                            }
-                        }
-                    },
-                    confirmButton = {
-                        TextButton(onClick = { dialogs.profileDialog = false }) { Text(desktopString("singbox_cancel")) }
-                    },
-                )
-            }
-            if (dialogs.statusDialog) {
-                AlertDialog(
-                    onDismissRequest = { dialogs.statusDialog = false },
-                    title = { Text(desktopSingboxText("Состояние", "Status")) },
-                    text = {
-                        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                            if (selection.automaticSelected && selection.automaticUnavailable) {
-                                Text(desktopString("desktop_singbox_auto_unavailable"))
-                            }
-                            when (state.refreshingSubscriptionId) {
-                                ALL_SUBSCRIPTIONS_REFRESH_ID -> ProfileMessageCard(desktopSingboxText(
-                                    "Обновляются все подписки…", "Refreshing all subscriptions…",
-                                ))
-                                AUTO_SUBSCRIPTIONS_REFRESH_ID -> ProfileMessageCard(desktopSingboxText(
-                                    "Выполняется автообновление подписок…", "Automatically refreshing subscriptions…",
-                                ))
-                            }
-                            if (selection.selectedSubscriptionProfileId == null && (profiles.isNotEmpty() || selection.chainProfileIds.isNotEmpty())) {
-                                Text(desktopSingboxText(
-                                    "Для цепочки сначала выберите основной профиль из подписки.",
-                                    "Select a primary subscription profile before configuring a chain.",
-                                ))
-                            }
-                            if (selection.chainProfileIds.size >= MAX_SINGBOX_CHAIN_PROFILES) {
-                                Text(desktopSingboxText(
-                                    "Достигнут лимит: $MAX_SINGBOX_CHAIN_PROFILES узлов.",
-                                    "The limit of $MAX_SINGBOX_CHAIN_PROFILES nodes has been reached.",
-                                ))
-                            }
-                            if (selection.chainProfileIds.any { it !in profiles }) {
-                                Text(desktopSingboxText(
-                                    "В подписках больше нет части узлов. Обновите подписку или явно уберите их, чтобы изменить маршрут.",
-                                    "Some nodes are no longer in subscriptions. Refresh or remove them to change the route.",
-                                ))
-                            }
-                            state.subscriptionError?.let { ProfileMessageCard(it) }
-                            state.tunStatusKey?.let { Text(desktopString(it)) }
-                        }
-                    },
-                    confirmButton = {
-                        TextButton(onClick = { dialogs.statusDialog = false }) { Text(desktopString("singbox_cancel")) }
-                    },
-                )
-            }
-            SingboxEditorDialog(editor, state, actions.subscriptions, access)
-            if (dialogs.manualDialog) {
-                AlertDialog(
-                    onDismissRequest = { dialogs.manualDialog = false },
-                    title = { Text(desktopSingboxText("Ссылки серверов", "Server links")) },
-                    text = { DesktopSingboxShareLinkImportSection(shareEditor, access.canImport) {
-                        actions.selectImported(it); dialogs.manualDialog = false; dialogs.profileDialog = true
-                    } },
-                    confirmButton = {},
-                    dismissButton = { TextButton(onClick = { dialogs.manualDialog = false }) { Text(desktopString("singbox_cancel")) } },
-                )
-            }
-            dialogs.detailsId?.let { id -> groups.firstOrNull { it.id == id }?.let { group ->
-                AlertDialog(
-                    onDismissRequest = { dialogs.detailsId = null },
-                    title = { Text(group.name) },
-                    text = { Column {
-                        SubscriptionDetails(group, access.canEditSubscriptions, editor, actions.subscriptions)
-                        state.subscriptionError?.let { ProfileMessageCard(it) }
-                    } },
-                    confirmButton = { TextButton(onClick = { dialogs.detailsId = null }) { Text(desktopString("singbox_cancel")) } },
-                )
-            } }
-            SubscriptionDialogs(editor, groups, access.canEditSubscriptions, actions.subscriptions)
+            DesktopSingboxDialogs(dialogs, inputs, actions)
         },
     )
+}
+
+@Composable
+private fun DesktopSingboxDialogs(
+    dialogs: DesktopSingboxDialogsState,
+    inputs: DesktopSingboxMainInputs,
+    actions: DesktopSingboxMainActions,
+) {
+    val editor = dialogs.editor
+    val shareEditor = dialogs.shareEditor
+    val state = inputs.subscriptions
+    val access = inputs.access
+    val groups = state.subscriptions.sortedBy(DesktopSubscriptionGroup::userOrder)
+    DesktopSingboxProfileDialog(dialogs, inputs, actions)
+    DesktopSingboxStatusDialog(dialogs, inputs)
+    SingboxEditorDialog(editor, state, actions.subscriptions, access)
+    if (dialogs.manualDialog) {
+        AlertDialog(
+            onDismissRequest = { dialogs.manualDialog = false },
+            title = { Text(desktopSingboxText("Ссылки серверов", "Server links")) },
+            text = {
+                DesktopSingboxShareLinkImportSection(shareEditor, access.canImport) {
+                    actions.selectImported(it)
+                    dialogs.manualDialog = false
+                    dialogs.profileDialog = true
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { dialogs.manualDialog = false }) { Text(desktopString("singbox_cancel")) }
+            },
+        )
+    }
+    dialogs.detailsId?.let { id ->
+        groups.firstOrNull { it.id == id }?.let { group ->
+            AlertDialog(
+                onDismissRequest = { dialogs.detailsId = null },
+                title = { Text(group.name) },
+                text = {
+                    Column {
+                        SubscriptionDetails(group, access.canEditSubscriptions, editor, actions.subscriptions)
+                        state.subscriptionError?.let { ProfileMessageCard(it) }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { dialogs.detailsId = null }) { Text(desktopString("singbox_cancel")) }
+                },
+            )
+        }
+    }
+    SubscriptionDialogs(editor, groups, access.canEditSubscriptions, actions.subscriptions)
+}
+
+@Composable
+private fun DesktopSingboxProfileDialog(
+    dialogs: DesktopSingboxDialogsState,
+    inputs: DesktopSingboxMainInputs,
+    actions: DesktopSingboxMainActions,
+) {
+    val selection = inputs.selection
+    val state = inputs.subscriptions
+    val access = inputs.access
+    if (dialogs.profileDialog) {
+        var unavailableProfile by remember(inputs.importInputs.profile?.sourceJson) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { dialogs.profileDialog = false },
+            title = { Text(desktopSingboxText("Локальный профиль", "Local profile")) },
+            text = {
+                Column(Modifier.fillMaxWidth()) {
+                    inputs.importInputs.importError?.let { ProfileMessageCard(it) }
+                    inputs.importInputs.preferencesError?.let { ProfileMessageCard(it) }
+                    val profile = inputs.importInputs.profile
+                    val profileId = inputs.importInputs.profileId
+                    if (unavailableProfile) {
+                        Text(desktopSingboxText("Локальный профиль недоступен.", "The local profile is unavailable."))
+                    }
+                    if (profile != null && profileId != null) {
+                        SingboxProfileSummary(
+                            profile, inputs.importInputs.savedProfileId == profileId,
+                            onSaveSelection = {
+                                if (actions.isCurrentImportedProfile(profile)) {
+                                    actions.saveSelection()
+                                } else {
+                                    unavailableProfile = true
+                                }
+                            },
+                            canSave = access.canImport,
+                            isCurrent = actions.isCurrentImportedProfile,
+                        )
+                    } else if (isMissingSelectedProfile(selection, inputs.importInputs.savedProfileId, state)) {
+                        ProfileMessageCard(
+                            desktopSingboxText(
+                                "Ранее выбранный профиль sing-box недоступен. " +
+                                    "Импортируйте JSON или выберите сервер подписки.",
+                                "The previously selected sing-box profile is unavailable. " +
+                                    "Import JSON or select a server.",
+                            ),
+                        )
+                    } else {
+                        Text(desktopSingboxText("Локальный профиль недоступен.", "The local profile is unavailable."))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { dialogs.profileDialog = false }) { Text(desktopString("singbox_cancel")) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun DesktopSingboxStatusDialog(
+    dialogs: DesktopSingboxDialogsState,
+    inputs: DesktopSingboxMainInputs,
+) {
+    val state = inputs.subscriptions
+    val selection = inputs.selection
+    val profiles = state.subscriptions.sortedBy(DesktopSubscriptionGroup::userOrder)
+        .flatMap { it.profiles }.associateBy { it.id }
+    if (dialogs.statusDialog) {
+        AlertDialog(
+            onDismissRequest = { dialogs.statusDialog = false },
+            title = { Text(desktopSingboxText("Состояние", "Status")) },
+            text = {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    if (selection.automaticSelected && selection.automaticUnavailable) {
+                        Text(desktopString("desktop_singbox_auto_unavailable"))
+                    }
+                    when (state.refreshingSubscriptionId) {
+                        ALL_SUBSCRIPTIONS_REFRESH_ID -> ProfileMessageCard(
+                            desktopSingboxText("Обновляются все подписки…", "Refreshing all subscriptions…"),
+                        )
+                        AUTO_SUBSCRIPTIONS_REFRESH_ID -> ProfileMessageCard(
+                            desktopSingboxText(
+                                "Выполняется автообновление подписок…", "Automatically refreshing subscriptions…",
+                            ),
+                        )
+                    }
+                    if (selection.selectedSubscriptionProfileId == null &&
+                        (profiles.isNotEmpty() || selection.chainProfileIds.isNotEmpty())
+                    ) {
+                        Text(
+                            desktopSingboxText(
+                                "Для цепочки сначала выберите основной профиль из подписки.",
+                                "Select a primary subscription profile before configuring a chain.",
+                            ),
+                        )
+                    }
+                    if (selection.chainProfileIds.size >= MAX_SINGBOX_CHAIN_PROFILES) {
+                        Text(
+                            desktopSingboxText(
+                                "Достигнут лимит: $MAX_SINGBOX_CHAIN_PROFILES узлов.",
+                                "The limit of $MAX_SINGBOX_CHAIN_PROFILES nodes has been reached.",
+                            ),
+                        )
+                    }
+                    if (selection.chainProfileIds.any { it !in profiles }) {
+                        val message = desktopSingboxText(
+                            "В подписках больше нет части узлов. " +
+                                "Обновите подписку или явно уберите их, чтобы изменить маршрут.",
+                            "Some nodes are no longer in subscriptions. " +
+                                "Refresh or remove them to change the route.",
+                        )
+                        Text(message)
+                    }
+                    state.subscriptionError?.let { ProfileMessageCard(it) }
+                    state.tunStatusKey?.let { Text(desktopString(it)) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { dialogs.statusDialog = false }) { Text(desktopString("singbox_cancel")) }
+            },
+        )
+    }
 }
 
 @Composable

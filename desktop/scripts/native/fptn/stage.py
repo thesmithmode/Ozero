@@ -513,7 +513,77 @@ def patch_vpn_manager(source: Path) -> None:
   return true;
 }"""
     text = text[:start] + stop_implementation + text[end:]
+    start = text.find("void VpnManager::Supervise() {")
+    end = text.find("\n}  // namespace fptn::vpn", start)
+    if start < 0 or end < 0:
+        raise RuntimeError("Pinned VpnManager supervisor markers changed")
+    text = text[:start] + '''void VpnManager::Supervise() {
+  while (running_) {
+    std::unique_lock<std::mutex> lock(reconnect_mutex_);
+    reconnect_cv_.wait_for(lock, std::chrono::milliseconds(100),
+        [this]() { return !running_ || !config_.http_client->IsStarted(); });
+    if (!running_) break;
+    if (!config_.http_client->IsStarted()) {
+      reconnecting_ = false;
+      gave_up_ = true;
+      break;
+    }
+    if (config_.http_client->IsConnected()) ever_connected_ = true;
+  }
+}
+''' + text[end:]
+    backoff_start = text.find("namespace {\nstd::chrono::seconds ReconnectBackoff(")
+    backoff_end = text.find("}  // namespace\n", backoff_start)
+    if backoff_start < 0 or backoff_end < 0:
+        raise RuntimeError("Pinned VpnManager backoff markers changed")
+    text = text[:backoff_start] + text[backoff_end + len("}  // namespace\n"):]
     implementation.write_text(text, encoding="utf-8", newline="\n")
+
+
+def patch_connection_retry(source: Path) -> None:
+    directory = source / "src/fptn-protocol-lib/connection/connection_manager"
+    header = directory / "connection_manager.h"
+    implementation = directory / "connection_manager.cpp"
+    replace_once(header, '#include <functional>\n',
+                 '#include <functional>\n#include "ozero_fptn_retry.h"\n')
+    replace_once(header, '  std::size_t reconnection_attempts_;\n',
+                 '  OzeroFptnRetry ozero_retry_;\n')
+    replace_once(implementation, '      reconnection_attempts_(0),\n', '')
+    replace_once(implementation, '      config_(std::move(config)) {}  // NOLINT', '''      config_(std::move(config)) {  // NOLINT
+  auto connected = config_.common.on_connected_callback;
+  config_.common.on_connected_callback = [this, connected]() {
+    ozero_retry_.Reset(OzeroFptnRetry::Clock::now());
+    if (connected) connected();
+  };
+}''')
+    text = implementation.read_text(encoding="utf-8")
+    start = text.find("  // Time window for counting attempts (1 minute)", text.find("void ConnectionManager::Run()"))
+    loop = text.find("    {\n      const std::unique_lock<std::mutex> lock(mutex_);", start)
+    tail = text.find("    // Calculate time since last window start", loop)
+    end = text.find("  running_ = false;\n}", tail)
+    if min(start, loop, tail, end) < 0:
+        raise RuntimeError("Pinned ConnectionManager retry markers changed")
+    attempt = text[loop:tail]
+    attempt_start = attempt.find('    {\n      const std::unique_lock<std::mutex> lock(mutex_);')
+    attempt_end = attempt.find('    if (!running_) {\n      break;\n    }', attempt_start)
+    if attempt_start != 0 or attempt_end < 0:
+        raise RuntimeError("Pinned ConnectionManager attempt markers changed")
+    attempt = ('    try {\n' + attempt[:attempt_end] + '''    } catch (const std::exception& ex) {
+      SPDLOG_ERROR("WebSocket client exception: {}", ex.what());
+    } catch (...) {
+      SPDLOG_ERROR("WebSocket client unknown exception");
+    }
+''' + attempt[attempt_end:])
+    text = (text[:start] + '''  ozero_retry_.Reset(OzeroFptnRetry::Clock::now());
+  while (running_) {
+''' + attempt + '''    if (!ozero_retry_.Failed(OzeroFptnRetry::Clock::now())) break;
+    if (running_) std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  }
+  if (running_) SPDLOG_ERROR("Connection failure: Could not establish connection");
+
+''' + text[end:])
+    implementation.write_text(text, encoding="utf-8", newline="\n")
+    shutil.copy2(OVERLAY / "ozero_fptn_retry.h", directory / "ozero_fptn_retry.h")
 
 
 def patch_login_source(source: Path) -> None:
@@ -609,6 +679,11 @@ def copy_overlay(source: Path) -> None:
         "windows_packet_fixture_smoke.py",
     ):
         shutil.copy2(OVERLAY / name, host_dir / name)
+
+    shutil.copy2(
+        ROOT.parents[3] / "engine-fptn/src/main/cpp/src/censorship_strategy.h",
+        host_dir / "censorship_strategy.h",
+    )
 
     client_cmake = source / "src/fptn-client/CMakeLists.txt"
     cmake_text = client_cmake.read_text(encoding="utf-8")
@@ -921,6 +996,7 @@ def build(
 
         patch_vpn_manager(source)
         patch_login_source(source)
+        patch_connection_retry(source)
         patch_local_time_source(source)
         patch_external_build_files(source, dependencies)
         copy_overlay(source)

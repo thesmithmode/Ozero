@@ -44,6 +44,13 @@ internal class DesktopAppNavigationState {
         settingsDestinationState.value = destination
     }
 
+    fun openDestinationFromCurrentTab(destination: SettingsDestination) {
+        revision++
+        settingsSource = selectedTabState.value
+        settingsDestinationState.value = destination
+        selectedTabState.value = DesktopTab.Settings
+    }
+
     fun openHomeDestination(destination: SettingsDestination) {
         revision++
         returnToSettings = false

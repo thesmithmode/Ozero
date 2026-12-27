@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.enginefptn.FptnBypassMethod
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.BackupCategory
@@ -103,9 +104,35 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
     }
 
     @Test
+    fun `encrypted FPTN settings restore to the production preference store`() {
+        val settings = DesktopUserPreferences(
+            fptnBypassMethod = FptnBypassMethod.OBFUSCATION,
+            fptnReconnectOnNetworkChange = false,
+            fptnReconnectOnIpChange = true,
+            fptnMaxReconnectAttempts = 10,
+            fptnReconnectPauseSeconds = 1,
+            fptnResetServerOnDisconnect = false,
+        )
+        val password = PASSWORD.toCharArray()
+        val encrypted = DesktopBackupArchive.encrypt(DesktopBackupData(settings, emptyList()), password)
+        val backup = DesktopBackupArchive.decrypt(encrypted, password)
+        DesktopAppTestFixture(home).use { fixture ->
+            val state = fixture.contentState()
+            val prepared = state.restoreDesktopBackup(backup, BackupCategory.entries.toSet(), onboardingImport = false)
+            state.applyDesktopRestore(prepared)
+            assertEquals(settings, state.userPreferences)
+            assertEquals(settings, DesktopPreferencesStore().load())
+        }
+    }
+
+    @Test
     fun `legacy import preserves absent stores but an explicitly empty current backup clears them`() {
         val group = cachedSource("Keep subscription")
-        DesktopPreferencesStore().save(DesktopUserPreferences(fptnSniDomain = "keep.example"))
+        DesktopPreferencesStore().save(DesktopUserPreferences(
+            fptnSniDomain = "keep.example", fptnBypassMethod = FptnBypassMethod.OBFUSCATION,
+            fptnReconnectOnNetworkChange = false, fptnReconnectOnIpChange = true,
+            fptnMaxReconnectAttempts = 7, fptnReconnectPauseSeconds = 4, fptnResetServerOnDisconnect = false,
+        ))
         val masque = saveLocalMasqueProfile()
         saveLocalFptnToken()
         val token = DesktopFptnTokenStore().load()?.rawToken
@@ -132,6 +159,12 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
             assertEquals(listOf(group), state.subscriptionGroups)
             assertEquals(token, state.fptnRawToken)
             assertEquals("keep.example", state.userPreferences.fptnSniDomain)
+            assertEquals(FptnBypassMethod.OBFUSCATION, state.userPreferences.fptnBypassMethod)
+            assertEquals(false, state.userPreferences.fptnReconnectOnNetworkChange)
+            assertEquals(true, state.userPreferences.fptnReconnectOnIpChange)
+            assertEquals(7, state.userPreferences.fptnMaxReconnectAttempts)
+            assertEquals(4, state.userPreferences.fptnReconnectPauseSeconds)
+            assertEquals(false, state.userPreferences.fptnResetServerOnDisconnect)
             assertEquals(listOf(group), DesktopSubscriptionStore().load())
             assertEquals(token, DesktopFptnTokenStore().load()?.rawToken)
             assertEquals(masque.exportJson(), DesktopMasqueProfileStore().load().profile?.exportJson())

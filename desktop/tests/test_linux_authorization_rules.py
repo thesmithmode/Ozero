@@ -31,6 +31,74 @@ class AuthorizationRulesTest(unittest.TestCase):
     def open_test_directory(self, create=False):
         return self.real_open(self.directory, os.O_RDONLY | os.O_DIRECTORY)
 
+    def test_vendor_rule_is_fixed_and_verifier_checks_identity(self):
+        linux = HELPER_PATH.parent
+        rule = (linux / "49-ozero-vpn.rules").read_text()
+        for expected in ('org.ozero.vpn.session.v2', '/usr/libexec/ozero/ozero-net-helper',
+                         '/usr/libexec/ozero/ozero-auth-verify', '!subject.local',
+                         '!subject.active', 'subject.user', '"root"'):
+            self.assertIn(expected, rule)
+        verifier_loader = importlib.machinery.SourceFileLoader(
+            'ozero_auth_verify', str(linux / 'ozero-auth-verify'))
+        verifier = types.ModuleType(verifier_loader.name)
+        verifier_loader.exec_module(verifier)
+        account = types.SimpleNamespace(pw_uid=1001, pw_name='alice')
+        grant = self.directory / helper.authorization_rule_name(1001)
+        grant.write_text(helper.authorization_rule_text(1001, 'alice'))
+        with mock.patch.object(verifier, 'open_directory', side_effect=self.open_test_directory), \
+             mock.patch.object(verifier.os, 'fstat', side_effect=self.root_owned_fstat), \
+             mock.patch.object(verifier.pwd, 'getpwnam', return_value=account):
+            self.assertTrue(verifier.verify('alice'))
+            grant.chmod(0o666)
+            self.assertFalse(verifier.verify('alice'))
+            grant.chmod(0o644)
+            account.pw_uid = 1002
+            self.assertFalse(verifier.verify('alice'))
+            account.pw_uid = 1001
+            grant.write_text('modified')
+            self.assertFalse(verifier.verify('alice'))
+            grant.unlink()
+            self.assertFalse(verifier.verify('alice'))
+            grant.symlink_to(self.directory / 'missing')
+            self.assertFalse(verifier.verify('alice'))
+        self.assertFalse(verifier.verify('../alice'))
+
+    def test_legacy_foreign_directory_is_only_accepted_when_no_matching_files(self):
+        legacy = self.directory / 'legacy'
+        legacy.mkdir()
+        fd = self.real_open(legacy, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+        with mock.patch.object(helper, 'open_legacy_authorization_directory',
+                               side_effect=lambda: (os.dup(fd), False)):
+            helper.revoke_legacy_authorizations(1001)
+            (legacy / helper.authorization_rule_name(1001)).write_text('unexpected')
+            with self.assertRaises(helper.HelperError):
+                helper.revoke_legacy_authorizations(1001)
+            self.assertTrue((legacy / helper.authorization_rule_name(1001)).exists())
+            with self.assertRaises(helper.HelperError):
+                helper.revoke_legacy_authorizations()
+
+    def test_root_owned_legacy_grants_are_revoked_without_touching_other_rules(self):
+        legacy = self.directory / 'legacy'
+        legacy.mkdir()
+        first = legacy / helper.authorization_rule_name(1001)
+        second = legacy / helper.authorization_rule_name(1002)
+        other = legacy / 'other.rules'
+        first.write_text(helper.authorization_rule_text(1001, 'alice'))
+        second.write_text(helper.authorization_rule_text(1002, 'bob'))
+        other.write_text('other')
+        fd = self.real_open(legacy, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+        with mock.patch.object(helper, 'open_legacy_authorization_directory',
+                               side_effect=lambda: (os.dup(fd), True)), \
+             mock.patch.object(helper.os, 'fstat', side_effect=self.root_owned_fstat):
+            helper.revoke_legacy_authorizations(1001)
+            self.assertFalse(first.exists())
+            self.assertTrue(second.exists())
+            helper.revoke_legacy_authorizations()
+            self.assertFalse(second.exists())
+            self.assertEqual('other', other.read_text())
+
     def test_uid_boundaries_and_supported_account_names(self):
         self.assertEqual("49-ozero-vpn-4294967295.rules", helper.authorization_rule_name(0xFFFFFFFF))
         for uid in (-1, 0, 0x100000000, True, "1001", None):
@@ -43,7 +111,7 @@ class AuthorizationRulesTest(unittest.TestCase):
                 helper.authorization_rule_text(1001, name)
 
     def test_open_directory_creates_rules_and_rejects_unsafe_parent(self):
-        (self.directory / "etc" / "polkit-1").mkdir(parents=True)
+        (self.directory / "var" / "lib").mkdir(parents=True)
         def redirected_open(path, flags, *args, **kwargs):
             if path == "/":
                 path = self.directory
@@ -52,10 +120,32 @@ class AuthorizationRulesTest(unittest.TestCase):
              mock.patch.object(helper.os, "fstat", side_effect=self.root_owned_fstat):
             fd = helper.open_authorization_directory(create=True)
             os.close(fd)
-            self.assertTrue((self.directory / "etc" / "polkit-1" / "rules.d").is_dir())
-            (self.directory / "etc" / "polkit-1").chmod(0o777)
+            self.assertTrue((self.directory / "var" / "lib" / "ozero" / "authorizations").is_dir())
+            (self.directory / "var" / "lib").chmod(0o777)
             with self.assertRaisesRegex(helper.HelperError, "Unsafe authorization directory"):
                 helper.open_authorization_directory()
+
+    def test_created_directories_are_traversable_despite_restrictive_umask(self):
+        (self.directory / "var" / "lib").mkdir(parents=True)
+        real_mkdir = os.mkdir
+        def masked_mkdir(path, mode=0o777, **kwargs):
+            return real_mkdir(path, mode & ~0o077, **kwargs)
+        def redirected_open(path, flags, *args, **kwargs):
+            if path == "/":
+                path = self.directory
+            return self.real_open(path, flags, *args, **kwargs)
+        with mock.patch.object(helper.os, "open", side_effect=redirected_open), \
+             mock.patch.object(helper.os, "mkdir", side_effect=masked_mkdir), \
+             mock.patch.object(helper.os, "fstat", side_effect=self.root_owned_fstat):
+            fd = helper.open_authorization_directory(create=True)
+            os.close(fd)
+            base = self.directory / "var" / "lib" / "ozero"
+            self.assertEqual(0o755, base.stat().st_mode & 0o777)
+            self.assertEqual(0o755, (base / "authorizations").stat().st_mode & 0o777)
+            (base / "authorizations").chmod(0o700)
+            fd = helper.open_authorization_directory(create=True)
+            os.close(fd)
+            self.assertEqual(0o700, (base / "authorizations").stat().st_mode & 0o777)
 
     def test_read_rejects_unsafe_links_permissions_and_oversized_data(self):
         path = self.directory / "rule"
@@ -130,6 +220,7 @@ class AuthorizationRulesTest(unittest.TestCase):
         second.write_text(helper.authorization_rule_text(1002, "bob"))
         unrelated.write_text("unrelated")
         with mock.patch.object(helper, "open_authorization_directory", side_effect=self.open_test_directory), \
+             mock.patch.object(helper, "revoke_legacy_authorizations"), \
              mock.patch.object(helper.os, "fstat", side_effect=self.root_owned_fstat):
             helper.revoke_user_authorizations(1001)
             self.assertFalse(first.exists())
@@ -142,7 +233,8 @@ class AuthorizationRulesTest(unittest.TestCase):
             helper.revoke_user_authorizations()
             self.assertFalse(second.exists())
             self.assertEqual("unrelated", unrelated.read_text())
-        with mock.patch.object(helper, "open_authorization_directory", side_effect=FileNotFoundError):
+        with mock.patch.object(helper, "open_authorization_directory", side_effect=FileNotFoundError), \
+             mock.patch.object(helper, "revoke_legacy_authorizations"):
             helper.revoke_user_authorizations()
 
 

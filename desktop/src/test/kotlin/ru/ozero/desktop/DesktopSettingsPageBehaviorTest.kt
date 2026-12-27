@@ -39,6 +39,7 @@ class DesktopSettingsPageBehaviorTest {
                         dnsPresetId = "cf",
                     ),
                     preferencesError = "Настройки прочитаны частично",
+                    onBack = {},
                     onOpenSplitTunnel = { splitTunnelOpened++ },
                     onNavigate = destinations::add,
                 )
@@ -47,17 +48,45 @@ class DesktopSettingsPageBehaviorTest {
 
         onNodeWithText("Режим интерфейса").assertDoesNotExist()
         onNodeWithText("Настройки прочитаны частично").assertIsDisplayed()
-        val modeBounds = scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithText("Авто")).fetchSemanticsNode().boundsInRoot
-        scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithText("ByeDPI")).performClick()
-        scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithText("Экспорт / Импорт")).performClick()
+        val modeBounds = scrollToTarget(
+            settingsScrollState,
+            DesktopSettingsNavTestTags.SCROLL_CONTAINER,
+            onNodeWithText("Авто"),
+        ).fetchSemanticsNode().boundsInRoot
+        scrollToTarget(
+            settingsScrollState,
+            DesktopSettingsNavTestTags.SCROLL_CONTAINER,
+            onNodeWithText("ByeDPI"),
+        ).performClick()
+        scrollToTarget(
+            settingsScrollState,
+            DesktopSettingsNavTestTags.SCROLL_CONTAINER,
+            onNodeWithText("Экспорт / Импорт"),
+        ).performClick()
         onNodeWithText("Серверы / Double-hop").assertDoesNotExist()
-        scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithText("Цепочка sing-box")).performClick()
-        scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithText("Раздельное туннелирование")).performClick()
-        scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithText("История сессий")).performClick()
+        scrollToTarget(
+            settingsScrollState,
+            DesktopSettingsNavTestTags.SCROLL_CONTAINER,
+            onNodeWithText("Цепочка sing-box"),
+        ).performClick()
+        scrollToTarget(
+            settingsScrollState,
+            DesktopSettingsNavTestTags.SCROLL_CONTAINER,
+            onNodeWithText("Раздельное туннелирование"),
+        ).performClick()
+        scrollToTarget(
+            settingsScrollState,
+            DesktopSettingsNavTestTags.SCROLL_CONTAINER,
+            onNodeWithText("История сессий"),
+        ).performClick()
         // Android has no theme section (OzeroTheme is always dark); the language row takes the same full width.
         onNodeWithText("Тема оформления").assertDoesNotExist()
         onNodeWithText("Светлая").assertDoesNotExist()
-        val languageBounds = scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithText("Язык")).fetchSemanticsNode().boundsInRoot
+        val languageBounds = scrollToTarget(
+            settingsScrollState,
+            DesktopSettingsNavTestTags.SCROLL_CONTAINER,
+            onNodeWithText("Язык"),
+        ).fetchSemanticsNode().boundsInRoot
         assertEquals(modeBounds.left, languageBounds.left)
         onNodeWithText("Язык").performClick()
 
@@ -99,15 +128,32 @@ class DesktopSettingsPageBehaviorTest {
                         dnsPresetId = "google",
                     ),
                     preferencesError = null,
+                    onBack = {},
                     onOpenSplitTunnel = {},
                     onNavigate = destinations::add,
                 )
             }
         }
 
-        scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithText("Auto-режим")).assertIsDisplayed()
-        scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithText("Автозапуск при загрузке")).assertIsDisplayed()
-        scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithText("Не удалось сохранить автозапуск")).assertIsDisplayed()
+        scrollToTarget(
+
+            settingsScrollState,
+
+            DesktopSettingsNavTestTags.SCROLL_CONTAINER,
+
+            onNodeWithText("Auto-режим"),
+
+        ).assertIsDisplayed()
+        scrollToTarget(
+            settingsScrollState,
+            DesktopSettingsNavTestTags.SCROLL_CONTAINER,
+            onNodeWithText("Автозапуск при загрузке"),
+        ).assertIsDisplayed()
+        scrollToTarget(
+            settingsScrollState,
+            DesktopSettingsNavTestTags.SCROLL_CONTAINER,
+            onNodeWithText("Не удалось сохранить автозапуск"),
+        ).assertIsDisplayed()
         val disabledToggles = onAllNodes(isToggleable() and !isEnabled())
         // Autostart and Killswitch are both disabled in this configuration.
         assertEquals(2, disabledToggles.fetchSemanticsNodes().size)

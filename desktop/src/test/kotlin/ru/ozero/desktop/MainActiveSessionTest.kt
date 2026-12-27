@@ -35,8 +35,7 @@ internal class MainActiveSessionTest : MainOrchestrationFixture() {
         }
         val closes = AtomicInteger()
         val exit = CompletableFuture<Throwable>()
-        val connection = UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(home, "test")) { consent ->
-            check(consent)
+        val connection = UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(home, "test")) {
             object : UrnetworkDesktopRuntimeSession {
                 override fun isReady() = true
                 override fun exitSignal() = exit
@@ -45,7 +44,7 @@ internal class MainActiveSessionTest : MainOrchestrationFixture() {
                 }
             }
         }
-        assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect(true))
+        assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect())
         assertTrue(connection.markVerified())
         app(fixture = DesktopAppTestFixture(home, policyRuntime = policy, urNetworkConnection = connection)) {
             click(onNodeWithContentDescription("Отключить VPN"))

@@ -23,8 +23,11 @@ class SingboxProfileTestingStateSentinelTest {
             root,
             "shared-ui/src/main/kotlin/ru/ozero/app/ui/settings/engines/SingboxSelectionRows.kt",
         ).readText(Charsets.UTF_8)
-        val profileRow = screenSource.substringAfter("private fun ProfileItem(")
-            .substringBefore("private fun subscriptionGroupStatusText(")
+        val mainSource = File(
+            root,
+            "shared-ui/src/main/kotlin/ru/ozero/app/ui/settings/engines/SingboxMainScreen.kt",
+        ).readText(Charsets.UTF_8)
+        val profileRow = mainSource.substringAfter("private fun SingboxMainProfileItem(")
         val sharedRow = sharedSource.substringAfter("internal fun SingboxProfileSelectionRow(")
         assertTrue(
             viewModelSource.contains("testingProfileIds") &&
@@ -32,20 +35,20 @@ class SingboxProfileTestingStateSentinelTest {
             "ViewModel must expose per-profile testing state, not only group-level ping state",
         )
         assertTrue(
-            screenSource.contains("isTesting = profile.id in state.testingProfileIds") &&
-                screenSource.contains("CircularProgressIndicator"),
+            screenSource.contains("testing = profile.id in state.testingProfileIds") &&
+                profileRow.contains("CircularProgressIndicator"),
             "Each profile row must show that the specific server is being tested",
         )
         assertTrue(
             profileRow.contains("SingboxProfileSelectionRow(") &&
-                profileRow.contains("subtitle = display.subtitle") &&
+                screenSource.contains("display.title, display.subtitle") &&
                 profileRow.contains("status = {") &&
-                profileRow.contains("isTesting -> CircularProgressIndicator") &&
-                profileRow.contains("isPending -> Unit") &&
-                profileRow.contains("profile.latencyMs >= 0") &&
-                profileRow.contains("profile.latencyMs == SingboxProbeService.LATENCY_FAILED") &&
-                profileRow.contains("singboxProbeErrorText(profile.probeError)") &&
-                profileRow.contains("singbox_latency_untested") &&
+                profileRow.contains("profile.testing -> CircularProgressIndicator") &&
+                profileRow.contains("profile.pending -> Unit") &&
+                screenSource.contains("profile.latencyMs >= 0") &&
+                screenSource.contains("profile.latencyMs == SingboxProbeService.LATENCY_FAILED") &&
+                screenSource.contains("singboxProbeErrorText(profile.probeError)") &&
+                screenSource.contains("singbox_latency_untested") &&
                 sharedRow.contains("heightIn(min = 56.dp)") &&
                 sharedRow.contains("subtitle.ifEmpty") &&
                 sharedRow.contains("Modifier.width(76.dp)") &&

@@ -49,6 +49,10 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopRelay
+import ru.ozero.desktop.engines.urnetwork.UrnetworkRelayDeviceFactory
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopProvideNetwork
+import ru.ozero.desktop.engines.urnetwork.UrnetworkNetworkCost
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopLogStore
@@ -60,6 +64,7 @@ import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.settings.checkSavedRegistrationAtLaunch
 import ru.ozero.desktop.settings.recoverPendingXdgDisable
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
+import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.linux.LinuxAuthPrompt
@@ -291,6 +296,7 @@ private fun rememberUrnetworkDesktopConnection() = remember {
             "desktop-1",
             performanceSettings = { DesktopPreferencesStore().load().urNetworkPerformance },
             selectedLocation = { DesktopPreferencesStore().load().urNetworkLocation },
+            provideSettings = { DesktopPreferencesStore().load().urNetworkProvideNetwork },
         ),
     )
 }
@@ -376,6 +382,34 @@ internal fun runDesktopApplication(
     val byeDpiRuntime = remember { LinuxDesktopVpnRuntime() }
     val fptnConnection = remember { FptnDesktopConnection() }
     val urNetworkConnection = rememberUrnetworkDesktopConnection()
+    val urNetworkRelay = remember {
+        val factory = UrnetworkRelayDeviceFactory(DesktopPaths.current.urNetwork(), "desktop-1")
+        UrnetworkDesktopRelay(
+            connected = {
+                fun connected(state: DesktopVpnController.State) =
+                    state == DesktopVpnController.State.ACTIVE_UNVERIFIED || state == DesktopVpnController.State.VERIFIED
+                val singbox = connection.refreshSnapshot()
+                val warp = warpConnection.snapshot()
+                val proxy = policyRuntime.snapshot()
+                val fptn = fptnConnection.snapshot()
+                urNetworkConnection.snapshot().state == UrnetworkDesktopConnection.State.STOPPED &&
+                    ((connected(singbox.state) && !singbox.operationPending && !singbox.disconnecting) ||
+                        ((warp.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED ||
+                            warp.state == DesktopWarpConnection.State.VERIFIED) && !warp.operationPending) ||
+                        (connected(proxy.state) && !proxy.operationPending && !proxy.disconnecting) ||
+                        connected(byeDpiRuntime.state) || (connected(fptn.state) && !fptn.operationPending))
+            },
+            policy = {
+                DesktopPreferencesStore().load().urNetworkProvideNetwork == UrnetworkDesktopProvideNetwork.ALL ||
+                    UrnetworkNetworkCost.unmetered()
+            },
+            open = factory::open,
+        )
+    }
+    DisposableEffect(urNetworkRelay) {
+        urNetworkRelay.start()
+        onDispose { urNetworkRelay.stopAndClose() }
+    }
     val trafficStatsStore = remember { DesktopTrafficStatsStore() }
     val autoConnectCoordinator = remember { DesktopAutoConnectCoordinator() }
     val desktopLogStore = remember { DesktopLogStore() }
@@ -399,6 +433,7 @@ internal fun runDesktopApplication(
                 val stopped = DesktopShutdownSequence(
                     stopPolicy = { policyRuntime.stopAndClose() },
                     stopEngines = listOf(
+                        urNetworkRelay::stopAndClose,
                         DesktopProxyEngineFactory::stopMasqueRegistrationAndClose,
                         DesktopProxyEngineFactory::stopOperaCatalogAndClose,
                         uiOverrides.singboxServerProbe::stopAndClose,

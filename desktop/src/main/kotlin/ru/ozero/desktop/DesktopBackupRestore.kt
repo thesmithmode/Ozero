@@ -111,6 +111,17 @@ private fun DesktopAppState.restoredPreferences(
         urNetworkTermsAccepted = !onboardingImport && source.urNetworkTermsAccepted,
         selectedServerId = source.selectedServerId.takeIf { selected },
         fptnSniDomain = if (backup.containsFptnTokenSection) source.fptnSniDomain else userPreferences.fptnSniDomain,
+        fptnBypassMethod = if (backup.containsFptnTokenSection) source.fptnBypassMethod else userPreferences.fptnBypassMethod,
+        fptnReconnectOnNetworkChange = if (backup.containsFptnTokenSection) source.fptnReconnectOnNetworkChange
+            else userPreferences.fptnReconnectOnNetworkChange,
+        fptnReconnectOnIpChange = if (backup.containsFptnTokenSection) source.fptnReconnectOnIpChange
+            else userPreferences.fptnReconnectOnIpChange,
+        fptnMaxReconnectAttempts = if (backup.containsFptnTokenSection) source.fptnMaxReconnectAttempts
+            else userPreferences.fptnMaxReconnectAttempts,
+        fptnReconnectPauseSeconds = if (backup.containsFptnTokenSection) source.fptnReconnectPauseSeconds
+            else userPreferences.fptnReconnectPauseSeconds,
+        fptnResetServerOnDisconnect = if (backup.containsFptnTokenSection) source.fptnResetServerOnDisconnect
+            else userPreferences.fptnResetServerOnDisconnect,
         fptnServerId = if (backup.containsFptnTokenSection) {
             FptnDesktopServerSelection.pinnedId(source.fptnServerId, token?.servers.orEmpty())
         } else {

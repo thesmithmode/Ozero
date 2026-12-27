@@ -73,13 +73,14 @@ class OnboardingContentTest {
         composeRule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f, fontScale)) {
                 OzeroTheme {
-                    OnboardingContent(
+                    OnboardingContentInternal(
                         pageIndex = pageIndex,
                         currentLocaleTag = currentLocaleTag,
                         onLocaleSelect = onLocaleSelect,
                         onNext = onNext,
                         onSkip = onSkip,
                         onFinish = onFinish,
+                        backup = null,
                     )
                 }
             }

@@ -7,42 +7,15 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
@@ -51,7 +24,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import ru.ozero.app.R
-import ru.ozero.app.ui.theme.OzeroPalette
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -84,19 +56,6 @@ fun WarpEngineSettingsScreen(
     val pickerScope = rememberCoroutineScope()
     var nameLookup by remember { mutableStateOf<Job?>(null) }
     var infoDialogVisible by remember { mutableStateOf(false) }
-    var importOverlayVisible by remember { mutableStateOf(false) }
-    LaunchedEffect(state.importSuccessCount) {
-        if (state.importSuccessCount > 0) {
-            importOverlayVisible = true
-            kotlinx.coroutines.delay(IMPORT_OVERLAY_HOLD_MS)
-            importOverlayVisible = false
-        }
-    }
-    val overlayAlpha by animateFloatAsState(
-        targetValue = if (importOverlayVisible) 1f else 0f,
-        animationSpec = tween(durationMillis = IMPORT_OVERLAY_FADE_MS),
-        label = "importOverlay",
-    )
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent(),
     ) { uri ->
@@ -158,20 +117,8 @@ fun WarpEngineSettingsScreen(
         onCancelGenerate = viewModel::onCancelGenerate,
         onImport = { filePickerLauncher.launch("*/*") },
         contentHeader = contentHeader,
-        overlay = {
-            if (overlayAlpha > 0f) {
-                ImportSuccessOverlay(modifier = Modifier.align(Alignment.Center).alpha(overlayAlpha))
-            }
-            if (state.isProvingEndpoints) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator()
-                        Spacer(Modifier.height(16.dp))
-                        Text(state.provingProgress, style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-            }
-        },
+        importSuccessCount = state.importSuccessCount,
+        provingProgress = state.provingProgress.takeIf { state.isProvingEndpoints },
     )
     if (infoDialogVisible) {
         WarpInfoDialogWithLinks(onDismiss = { infoDialogVisible = false })
@@ -182,6 +129,11 @@ fun WarpEngineSettingsScreen(
 private fun WarpInfoDialogWithLinks(onDismiss: () -> Unit) {
     val context = LocalContext.current
     WarpInfoDialog(
+        labels = WarpInfoLabels(
+            title = stringResource(R.string.warp_info_title),
+            intro = stringResource(R.string.warp_info_intro),
+            close = stringResource(R.string.warp_info_close),
+        ),
         onDismiss = onDismiss,
         onLinkClick = { url ->
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
@@ -198,65 +150,6 @@ private suspend fun warpImportDisplayName(resolver: ContentResolver, uri: Uri): 
         }
     } ?: "import"
 
-@Composable
-private fun WarpInfoDialog(onDismiss: () -> Unit, onLinkClick: (String) -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.warp_info_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.warp_info_intro),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                WARP_INFO_LINKS.forEach { url ->
-                    TextButton(
-                        onClick = { onLinkClick(url) },
-                        modifier = Modifier.fillMaxWidth().testTag("warp_info_link_$url"),
-                    ) {
-                        Text(
-                            text = url,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.warp_info_close))
-            }
-        },
-    )
-}
-
-private val WARP_INFO_LINKS = listOf(
-    "https://ptechgithub.github.io/wg/",
-    "https://warp-mirrors.vercel.app/",
-)
-
-@Composable
-private fun ImportSuccessOverlay(modifier: Modifier = Modifier) {
-    Surface(
-        modifier = modifier.size(IMPORT_OVERLAY_SIZE_DP.dp),
-        shape = RectangleShape,
-        color = Color.Transparent,
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = Icons.Filled.Check,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(IMPORT_OVERLAY_ICON_DP.dp),
-            )
-        }
-    }
-}
-
-private const val IMPORT_OVERLAY_HOLD_MS = 900L
-private const val IMPORT_OVERLAY_FADE_MS = 600
-private const val IMPORT_OVERLAY_SIZE_DP = 120
-private const val IMPORT_OVERLAY_ICON_DP = 96
 
 @Composable
 private fun androidWarpEditorPresentation() = WarpEditorPresentation(

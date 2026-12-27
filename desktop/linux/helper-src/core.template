@@ -377,10 +377,12 @@ def open_authorization_directory(create=False):
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     fd = os.open("/", flags)
     try:
-        for component in ("etc", "polkit-1", "rules.d"):
-            if create and component == "rules.d":
+        for component in ("var", "lib", "ozero", "authorizations"):
+            created = False
+            if create and component in ("ozero", "authorizations"):
                 try:
                     os.mkdir(component, 0o755, dir_fd=fd)
+                    created = True
                 except FileExistsError:
                     pass
             child = os.open(component, flags, dir_fd=fd)
@@ -389,7 +391,26 @@ def open_authorization_directory(create=False):
             info = os.fstat(fd)
             if info.st_uid != 0 or info.st_mode & 0o022:
                 raise HelperError("Unsafe authorization directory")
+            if created:
+                os.fchmod(fd, 0o755)
         return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def open_legacy_authorization_directory():
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd = os.open("/", flags)
+    try:
+        for component in ("etc", "polkit-1", "rules.d"):
+            child = os.open(component, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+            info = os.fstat(fd)
+            if info.st_mode & 0o022 or (component != "rules.d" and info.st_uid != 0):
+                raise HelperError("Unsafe legacy authorization directory")
+        return fd, info.st_uid == 0
     except BaseException:
         os.close(fd)
         raise
@@ -448,6 +469,7 @@ def install_user_authorization(uid):
 def revoke_user_authorizations(uid=None):
     if uid is not None:
         authorization_rule_name(uid)
+    revoke_legacy_authorizations(uid)
     try:
         directory = open_authorization_directory()
     except FileNotFoundError:
@@ -467,6 +489,33 @@ def revoke_user_authorizations(uid=None):
                 raise HelperError("Unrecognized authorization rule")
             os.unlink(name, dir_fd=directory)
         os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def revoke_legacy_authorizations(uid=None):
+    try:
+        directory, owned = open_legacy_authorization_directory()
+    except FileNotFoundError:
+        return
+    try:
+        names = [authorization_rule_name(uid)] if uid is not None else os.listdir(directory)
+        for name in names:
+            match = re.fullmatch(r"49-ozero-vpn-([1-9][0-9]{0,9})\.rules", name)
+            if not match:
+                continue
+            try:
+                data = read_authorization_rule(directory, name)
+            except FileNotFoundError:
+                continue
+            if not owned:
+                raise HelperError("Legacy authorization directory is not root-owned")
+            header = ("// Ozero VPN authorization v1 uid=" + match.group(1) + "\n").encode("ascii")
+            if not data.startswith(header):
+                raise HelperError("Unrecognized authorization rule")
+            os.unlink(name, dir_fd=directory)
+        if owned:
+            os.fsync(directory)
     finally:
         os.close(directory)
 

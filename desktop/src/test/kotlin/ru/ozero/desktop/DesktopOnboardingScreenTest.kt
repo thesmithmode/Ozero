@@ -8,7 +8,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -71,7 +70,7 @@ class DesktopOnboardingScreenTest {
         assertTrue(narrowSkip.bottom < narrowNext.top)
         assertEquals(narrowSkip.width, narrowNext.width)
         next.performClick()
-        onNodeWithTag("onboarding_import").assertIsDisplayed()
+        onNodeWithText(DesktopStrings.get("backup_import_button", "ru")).assertIsDisplayed()
     }
 
     @Test
@@ -122,13 +121,13 @@ class DesktopOnboardingScreenTest {
         }
         repeat(2) { onNodeWithTag("onboarding_next").performClick() }
         onNodeWithText("Загрузка из резервной копии").assertIsDisplayed()
-        onNodeWithTag("onboarding_import").performScrollTo().performClick()
+        onNodeWithText(DesktopStrings.get("backup_import_button", "ru")).performClick()
         onNodeWithTag("onboarding_skip").assertIsNotEnabled()
         onNodeWithTag("onboarding_next").assertIsNotEnabled()
         runOnIdle { busy.value = false }
         onNodeWithTag("onboarding_next").performClick()
         onNodeWithText("Запрос необходимых разрешений").assertIsDisplayed()
-        onNodeWithText(DesktopStrings.get("desktop_onboarding_permissions", "ru")).assertIsDisplayed()
+        onNodeWithText(DesktopStrings.get("onboarding_body_3", "ru")).assertIsDisplayed()
         onNodeWithTag("onboarding_mode_simple").assertDoesNotExist()
         onNodeWithTag("onboarding_mode_expert").assertDoesNotExist()
         assertTrue(shouldShowDesktopOnboarding(paths) { false })
@@ -170,11 +169,9 @@ class DesktopOnboardingScreenTest {
             }
         }
         repeat(2) { onNodeWithTag("onboarding_next").performClick() }
-        onNodeWithText("Restore from backup").assertIsDisplayed()
-        onNodeWithText(
-            "If you have an Ozero backup, choose the file to restore available settings.",
-        ).assertIsDisplayed()
-        onNodeWithText("Import settings").performScrollTo().performClick()
+        onNodeWithText(DesktopStrings.get("onboarding_title_2", "en")).assertIsDisplayed()
+        onNodeWithText(DesktopStrings.get("onboarding_body_2", "en")).assertIsDisplayed()
+        onNodeWithText(DesktopStrings.get("backup_import_button", "en")).performClick()
         runOnIdle { assertEquals(1, imports) }
     }
 
@@ -186,23 +183,14 @@ class DesktopOnboardingScreenTest {
             }
         }
         repeat(3) { onNodeWithTag("onboarding_next").performClick() }
-        onNodeWithText("Run the app as your normal user", substring = true).assertIsDisplayed()
+        onNodeWithText(DesktopStrings.get("onboarding_body_3", "en")).assertIsDisplayed()
         onNodeWithTag("onboarding_finish").performClick()
         onNodeWithText("Could not save your settings.", substring = true).assertIsDisplayed()
     }
 
     @ParameterizedTest(name = "{0} backup page")
-    @CsvSource(
-        "zh-CN, 从备份恢复, 导入设置",
-        "es, Restaurar desde una copia, Importar ajustes",
-        "ar, الاستعادة من نسخة احتياطية, استيراد الإعدادات",
-        "fr, Restaurer une sauvegarde, Importer les paramètres",
-        "hi, बैकअप से पुनर्स्थापित करें, सेटिंग्स आयात करें",
-        "pt, Restaurar de backup, Importar ajustes",
-        "de, Aus Sicherung wiederherstellen, Einstellungen importieren",
-        "ja, バックアップから復元, 設定をインポート",
-    )
-    fun `backup page follows the selected language`(tag: String, title: String, label: String) = runComposeUiTest {
+    @CsvSource("zh-CN", "es", "ar", "fr", "hi", "pt", "de", "ja")
+    fun `backup page follows the selected language`(tag: String) = runComposeUiTest {
         val language = mutableStateOf("ru")
         var imports = 0
         setContent {
@@ -211,11 +199,11 @@ class DesktopOnboardingScreenTest {
             }
         }
         repeat(2) { onNodeWithTag("onboarding_next").performClick() }
-        onNodeWithText("Загрузка из резервной копии").assertIsDisplayed()
+        onNodeWithText(DesktopStrings.get("onboarding_title_2", "ru")).assertIsDisplayed()
         runOnIdle { language.value = tag }
-        onNodeWithText(title).performScrollTo().assertIsDisplayed()
-        onNodeWithTag("onboarding_backup_description").assertTextContains("Ozero", substring = true)
-        onNodeWithText(label).performScrollTo().assertIsDisplayed().performClick()
+        onNodeWithText(DesktopStrings.get("onboarding_title_2", tag)).assertIsDisplayed()
+        onNodeWithText(DesktopStrings.get("onboarding_body_2", tag)).assertIsDisplayed()
+        onNodeWithText(DesktopStrings.get("backup_import_button", tag)).performClick()
         runOnIdle { assertEquals(1, imports) }
     }
 

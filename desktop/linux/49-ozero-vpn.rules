@@ -1,0 +1,10 @@
+// The verifier reads only root-owned Ozero authorization records.
+polkit.addRule(function(action, subject) {
+  if (action.id !== "org.ozero.vpn.session.v2" ||
+      action.lookup("program") !== "/usr/libexec/ozero/ozero-net-helper" ||
+      action.lookup("user") !== "root" || !subject.local || !subject.active) return;
+  try {
+    polkit.spawn(["/usr/libexec/ozero/ozero-auth-verify", subject.user]);
+    return polkit.Result.YES;
+  } catch (error) { }
+});

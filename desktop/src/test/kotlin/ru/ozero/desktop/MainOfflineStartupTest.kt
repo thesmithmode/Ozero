@@ -66,14 +66,13 @@ internal class MainOfflineStartupTest : MainOrchestrationFixture() {
 
     @Test
     fun `home interrupts standalone URnetwork startup without publishing a failure`() {
-        val ur = UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(home, "test")) { accepted ->
-            check(accepted)
+        val ur = UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(home, "test")) {
             entered.countDown()
             release.await(20, TimeUnit.SECONDS)
             throw IOException("offline session")
         }
         app(fixture = DesktopAppTestFixture(home, urNetworkConnection = ur)) {
-            val result = CompletableFuture.supplyAsync { ur.connect(true) }
+            val result = CompletableFuture.supplyAsync { ur.connect() }
             cancelStartup()
             assertEquals(UrnetworkDesktopConnection.ConnectResult.CANCELLED, result.get(5, TimeUnit.SECONDS))
             assertEquals(UrnetworkDesktopConnection.State.STOPPED, ur.snapshot().state)

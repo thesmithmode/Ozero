@@ -21,6 +21,13 @@ import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 
 class UrnetworkDesktopSdkSessionTest {
     @Test
+    fun `desktop ABI does not expose device preference loading`() {
+        assertFalse(UrnetworkNativeApi::class.java.methods.any {
+            it.name.contains("device_local_load", ignoreCase = true)
+        })
+    }
+
+    @Test
     @EnabledOnOs(OS.LINUX)
     fun `provider snapshot gates connecting readiness on current selected destination`() {
         var status = "CONNECTING"
@@ -235,13 +242,14 @@ class UrnetworkDesktopSdkSessionTest {
         bridge: UrnetworkPacketTunnelBridge,
         calls: MutableList<String>,
         pump: CompletableFuture<Throwable> = CompletableFuture(),
+        policy: () -> Boolean = { false },
         lease: AutoCloseable = AutoCloseable { calls += "route.close" },
     ): UrnetworkDesktopSdkSession {
         val constructor = UrnetworkDesktopSdkSession::class.java.declaredConstructors.single {
-            it.parameterCount == 8
+            it.parameterCount == 11
         }
         constructor.isAccessible = true
-        return constructor.newInstance(
+        return (constructor.newInstance(
             api,
             bootstrap,
             3L,
@@ -250,7 +258,10 @@ class UrnetworkDesktopSdkSessionTest {
             pump,
             lease,
             null,
-        ) as UrnetworkDesktopSdkSession
+            policy,
+            100L,
+            15_000L,
+        ) as UrnetworkDesktopSdkSession).also { it.startMonitoring() }
     }
 
     private fun nativeApi(
@@ -265,6 +276,7 @@ class UrnetworkDesktopSdkSessionTest {
                 "urnet_connect_view_controller_get_connected" -> 1.toByte()
                 "urnet_connect_view_controller_get_connection_status" -> Memory(10).apply { setString(0, "CONNECTED") }
                 "urnet_ozero_provider_ready" -> 1.toByte()
+                "urnet_ozero_set_providing" -> 1.toByte()
                 "urnet_free_string" -> (args?.first() as Memory).close()
                 "urnet_release" -> {
                     calls += "urnet_release:${args?.get(0)}"

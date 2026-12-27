@@ -5,15 +5,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -28,13 +23,9 @@ fun DesktopAutoModeSettingsScreen(
     proxyChainEnabled: Boolean,
     onProxyChainEnabledChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    urNetworkTermsAccepted: Boolean = false,
-    onEnableUrNetworkAuto: (() -> Boolean)? = null,
     saveError: String? = null,
     onBack: () -> Unit = {},
 ) {
-    val urIndex = priority.indexOf(DesktopEngineOption.URNETWORK.name)
-    val warpIndex = priority.indexOf(DesktopEngineOption.WARP.name)
     SharedAutoModeScreen(
         title = desktopString("auto_mode_screen_title"),
         backDescription = desktopString("settings_back"),
@@ -58,15 +49,6 @@ fun DesktopAutoModeSettingsScreen(
             }
         },
         after = {
-            if (warpIndex >= 0 && onEnableUrNetworkAuto != null) {
-                UrnetworkAutoFallback(
-                    inPriority = urIndex >= 0,
-                    afterWarp = urIndex > warpIndex,
-                    autoSelected = manualEngineId == null,
-                    termsAccepted = urNetworkTermsAccepted,
-                    enableAuto = onEnableUrNetworkAuto,
-                )
-            }
             Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -86,55 +68,4 @@ fun DesktopAutoModeSettingsScreen(
             }
         },
     )
-}
-
-@Composable
-private fun UrnetworkAutoFallback(
-    inPriority: Boolean,
-    afterWarp: Boolean,
-    autoSelected: Boolean,
-    termsAccepted: Boolean,
-    enableAuto: () -> Boolean,
-) {
-    var showTerms by remember { mutableStateOf(false) }
-    var saveFailed by remember { mutableStateOf(false) }
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(desktopString("desktop_auto_urnetwork_title"), style = MaterialTheme.typography.titleMedium)
-        Text(
-            when {
-                !inPriority ->
-                    desktopString("desktop_auto_urnetwork_add_hint")
-                !afterWarp -> desktopString("desktop_auto_urnetwork_order_hint")
-                !termsAccepted ->
-                    desktopString("desktop_auto_urnetwork_terms_hint")
-                !autoSelected -> desktopString("desktop_auto_urnetwork_auto_hint")
-                else ->
-                    desktopString("desktop_auto_urnetwork_ready_hint")
-            },
-            style = MaterialTheme.typography.bodySmall,
-        )
-        val warpFallbackIncomplete = afterWarp && (!termsAccepted || !autoSelected)
-        if (!inPriority || warpFallbackIncomplete) {
-            Button(
-                onClick = {
-                    if (termsAccepted) saveFailed = !enableAuto() else showTerms = true
-                },
-            ) {
-                Text(
-                    when {
-                        !inPriority -> desktopString("desktop_auto_urnetwork_add")
-                        termsAccepted -> desktopString("desktop_auto_urnetwork_choose_auto")
-                        else -> desktopString("desktop_auto_urnetwork_terms")
-                    },
-                )
-            }
-            if (saveFailed) Text(desktopString("desktop_auto_save_failed"), color = MaterialTheme.colorScheme.error)
-            if (showTerms && !termsAccepted) {
-                UrnetworkTermsDialog(enableAuto, onDismiss = { showTerms = false })
-            }
-        }
-    }
 }

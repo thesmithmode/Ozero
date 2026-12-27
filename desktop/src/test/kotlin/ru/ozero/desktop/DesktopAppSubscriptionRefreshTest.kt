@@ -9,6 +9,7 @@ import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performClick
@@ -85,8 +86,11 @@ class DesktopAppSubscriptionRefreshTest {
                     scrollToSubscription(cached.id)
                     awaitText("Сервер подписки вернул ошибку HTTP.")
                     onNodeWithText("Сервер подписки вернул ошибку HTTP.").assertIsDisplayed()
+                    onNodeWithTag("singbox-group-menu-${cached.id}").performClick()
+                    onNodeWithText("Сведения").performClick()
                     onNodeWithText("Показаны данные предыдущей загрузки: обновить серверы не удалось.")
                         .assertIsDisplayed()
+                    onNodeWithText("Отмена").performClick()
                     scrollToProfile(cached)
                     onNodeWithText("Cached primary").assertIsDisplayed()
                 }
@@ -169,7 +173,7 @@ class DesktopAppSubscriptionRefreshTest {
                     assertTrue(!attempted.await(250, TimeUnit.MILLISECONDS))
                     openSingboxSettings(settingsScroll)
                     scrollToSubscription(cached.id)
-                    onNodeWithText("Обновить").assertIsDisplayed().performClick()
+                    onNodeWithContentDescription("Обновить").assertIsDisplayed().performClick()
                     settle()
                     assertTrue(attempted.await(5, TimeUnit.SECONDS), "Manual refresh should reach loopback server")
                     awaitText("Сервер подписки вернул ошибку HTTP.")

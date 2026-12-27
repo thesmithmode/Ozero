@@ -174,27 +174,6 @@ internal fun DesktopAppState.saveIpv6Preference(enabled: Boolean) {
     )
 }
 
-internal fun DesktopAppState.enableUrnetworkAuto(): Boolean {
-    val priority = userPreferences.engineAutoPriority
-    val warpIndex = priority.indexOf(DesktopEngineOption.WARP.name)
-    val fallback = DesktopEngineOption.URNETWORK.name
-    val updated = userPreferences.copy(
-        manualEngineId = null,
-        urNetworkTermsAccepted = true,
-        engineAutoPriority = if (warpIndex >= 0 && fallback !in priority) {
-            priority.toMutableList().apply { add(warpIndex + 1, fallback) }
-        } else {
-            priority
-        },
-    )
-    return runCatching { preferencesStore.save(updated) }
-        .onSuccess {
-            userPreferences = updated
-            profileSaveError = null
-        }
-        .isSuccess
-}
-
 internal fun DesktopAppState.selectManualEngine(
     engineId: String?,
     startSwitch: () -> Unit = { connectDesktopEngine() },
@@ -230,8 +209,7 @@ private fun DesktopAppState.homeSelectionSwitchTarget(
     val target = homeSwitchTarget(
         previous, engineId, activeEngineId, running, userPreferences.engineAutoPriority,
     ) { candidate ->
-        val requiresTerms = engineId == null && candidate == DesktopEngineOption.URNETWORK.name
-        desktopEngineAvailable(candidate) && (!requiresTerms || userPreferences.urNetworkTermsAccepted)
+        desktopEngineAvailable(candidate)
     }
     return target?.takeUnless {
         it == DesktopEngineOption.WARP.name && resolveDesktopWarpProfile(warpProfiles, preferredWarpProfileId) == null
@@ -544,9 +522,12 @@ private fun DesktopAppState.DesktopHomeSessionContent(
                 SettingsDestination.AutoMode,
                 SettingsDestination.Opera,
                 SettingsDestination.ByeDpi,
+                SettingsDestination.Fptn,
             )
             val sharedHeaderPage = selectedTab == DesktopTab.Settings && settingsDestination in sharedHeaderDestinations
-            if (selectedTab != DesktopTab.Home && !warpPage && !sharedHeaderPage && !singboxPage) {
+            val settingsOverview = selectedTab == DesktopTab.Settings && settingsDestination == null
+            val usesPageHeader = warpPage || sharedHeaderPage || singboxPage || settingsOverview
+            if (selectedTab != DesktopTab.Home && !usesPageHeader) {
                 DesktopHeader(
                     title = desktopAdvancedTitleKey(singboxPage, singboxAdvanced, gfVpnPage, gfVpnAdvanced)
                         ?.let { desktopString(it) } ?: desktopScreenTitle(selectedTab, settingsDestination),

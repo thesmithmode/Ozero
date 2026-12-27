@@ -26,7 +26,7 @@ internal class MainSubscriptionEditorContentTest : MainAppContentFixture() {
             preferencesStore.save(userPreferences)
         }) { state ->
             scrollLazy("chain")
-            val remove = onNodeWithTag("desktop-singbox-chain-${missingId}-remove")
+            val remove = onNodeWithTag("desktop-singbox-chain-$missingId-remove")
             onNodeWithText("Недоступный узел 1").assertExists()
             remove.assertIsEnabled()
             assertEquals(listOf(missingId), state.preferencesStore.load().singboxChainProfileIds)

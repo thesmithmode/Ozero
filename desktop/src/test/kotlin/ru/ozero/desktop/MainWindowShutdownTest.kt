@@ -76,7 +76,7 @@ internal class MainWindowShutdownTest : MainOrchestrationFixture() {
                 listOf(DesktopTrafficSessionObservation("policy", "WARP", DesktopTrafficSessionPhase.ACTIVE, 71, 23)),
                 2_000L,
             )
-            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, ur.connect(true))
+            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, ur.connect())
         }
 
         private val shutdown = DesktopShutdownController(

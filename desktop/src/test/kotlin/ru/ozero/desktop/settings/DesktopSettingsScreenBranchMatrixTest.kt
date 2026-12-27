@@ -9,17 +9,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -174,18 +175,24 @@ class DesktopSettingsScreenBranchMatrixTest {
             }
         }
 
+        onNodeWithTag("singbox_more_button").performClick()
+        onNodeWithText("Состояние").performClick()
         singboxText("Обновляются все подписки…").assertExists()
         singboxText(
             "Для цепочки сначала выберите основной " +
                 "профиль из подписки.",
         ).assertExists()
+        onNodeWithText("Отмена").performClick()
         groups.forEach { group ->
             onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("subscription:${group.id}")
             onNodeWithTag("singbox-group-menu-${group.id}").performClick()
             onNodeWithText("Сведения").performClick()
             val expiry = onNodeWithText("Подписка до:", substring = true)
             if (group.expiryDate > 0) expiry.assertExists() else expiry.assertDoesNotExist()
-            onNodeWithText(if (group.lastRefreshErrorCode == null) "успешно" else "ошибка", substring = true).assertExists()
+            onNodeWithText(
+                if (group.lastRefreshErrorCode == null) "успешно" else "ошибка",
+                substring = true,
+            ).assertExists()
             onNodeWithText("Отмена").performClick()
         }
         listOf(
@@ -206,25 +213,32 @@ class DesktopSettingsScreenBranchMatrixTest {
         onNodeWithText("Обновить все").assertDoesNotExist()
         busyGroupId = AUTO_SUBSCRIPTIONS_REFRESH_ID
         waitForIdle()
+        onNodeWithTag("singbox_more_button").performClick()
+        onNodeWithText("Состояние").performClick()
         singboxText("Выполняется автообновление подписок…").assertExists()
+        onNodeWithText("Отмена").performClick()
 
         busyGroupId = null
         selectedProfileId = "main-profile"
         waitForIdle()
         singboxText("Main profile").assertIsSelected().assertIsNotEnabled()
-        singboxText("Узел 1").assertExists()
+        singboxText("Звено 1").assertExists()
+        onNodeWithTag("singbox_more_button").performClick()
+        onNodeWithText("Локальный профиль").performClick()
         onNodeWithText("Выбор сохранён").assertDoesNotExist()
         singboxText("Сохранить выбранный профиль").assertIsEnabled()
 
         singboxNode(androidx.compose.ui.test.hasTestTag("desktop-singbox-profile-actions")).performClick()
         onNodeWithText("Экспортировать JSON-профиль").performClick()
         onNodeWithText("Экспортировать профиль sing-box?").assertIsDisplayed()
-        onNodeWithText("Отмена").performClick()
+        onAllNodesWithText("Отмена").let { it[it.fetchSemanticsNodes().lastIndex].performClick() }
         savedProfileId = "main-profile"
         waitForIdle()
         singboxText("Выбор сохранён").assertExists()
+        onNodeWithText("Отмена").performClick()
 
-        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("subscription:source-tls_certificate")
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG)
+            .performScrollToKey("subscription:source-tls_certificate")
         onNodeWithTag("singbox-group-menu-source-tls_certificate").performClick()
         onNodeWithText("Сведения").performClick()
         onNodeWithText("Повторить без проверки сертификата").performClick()
@@ -233,12 +247,22 @@ class DesktopSettingsScreenBranchMatrixTest {
         waitForIdle()
         assertTrue("insecure:source-tls_certificate" in events, events.toString())
         onNodeWithText("Отмена").performClick()
+        onNodeWithTag("singbox_more_button").performClick()
+        onNodeWithText("Локальный профиль").performClick()
         singboxText("Import diagnostic").assertExists()
         singboxText("Preferences diagnostic").assertExists()
+        onNodeWithText("Отмена").performClick()
+        onNodeWithTag("singbox_more_button").performClick()
+        onNodeWithText("Состояние").performClick()
         singboxText("Global subscription diagnostic").assertExists()
+        onNodeWithText("Отмена").performClick()
 
+        verifySingboxShareLinkImport()
+    }
+
+    private fun ComposeUiTest.verifySingboxShareLinkImport() {
         onNodeWithTag("singbox_add_button").performClick()
-        onNodeWithText("Вставить ссылки серверов").performClick()
+        onNodeWithText("Добавить ссылки вручную").performClick()
         onNode(hasSetTextAction() and hasText("Ссылки серверов"))
             .performTextReplacement(
                 "vless://00000000-0000-4000-8000-000000000000@edge.example:443?" +

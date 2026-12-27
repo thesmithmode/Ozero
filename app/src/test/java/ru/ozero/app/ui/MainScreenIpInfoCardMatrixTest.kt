@@ -1,10 +1,12 @@
 package ru.ozero.app.ui
 
 import android.app.Application
+import androidx.compose.foundation.layout.Column
 import android.content.Context
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -24,6 +26,9 @@ import ru.ozero.app.ui.components.HomeIpModel
 import ru.ozero.app.ui.components.HomePeerValue
 import ru.ozero.app.ui.components.HomeProxyModel
 import ru.ozero.app.ui.components.HomeStatusCards
+import ru.ozero.app.ui.components.HomeTrafficCard
+import ru.ozero.app.ui.components.HomeTrafficModel
+import ru.ozero.app.ui.components.TrafficTimeframe
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.commonnet.IpInfo
 import kotlin.test.assertEquals
@@ -174,28 +179,30 @@ class MainScreenIpInfoCardMatrixTest {
         val visible = mutableStateOf(true)
         composeRule.setContent {
             OzeroTheme {
-                HomeStatusCards(
-                    killswitchText = null, stagnationText = null, degradedText = null, degradedHint = null,
-                    ip = if (visible.value) {
-                        HomeIpModel(
-                            title = "IP", status = ExitNodeStatus.Value("203.0.113.7", null, null, null),
-                            loadingText = "Loading", refreshText = "Refresh", unknownText = "Unknown",
-                            peer = HomePeerValue("Peers", "3", MainScreenTestTags.URNETWORK_PEER_COUNT),
-                            onRefresh = { refreshes.incrementAndGet() }, tagged = true,
-                        )
-                    } else {
-                        null
-                    },
-                    proxy = if (visible.value) {
-                        HomeProxyModel(
-                            title = "Proxy", type = "SOCKS", host = "127.0.0.1", port = "1080",
-                            copyLabel = "Copy", hint = "Local", copyValue = "127.0.0.1:1080",
-                        )
-                    } else {
-                        null
-                    },
-                    onCopyProxy = { copied = it }, traffic = null,
-                )
+                Column {
+                    HomeStatusCards(
+                        killswitchText = null, stagnationText = null, degradedText = null, degradedHint = null,
+                        ip = if (visible.value) {
+                            HomeIpModel(
+                                title = "IP", status = ExitNodeStatus.Value("203.0.113.7", null, null, null),
+                                loadingText = "Loading", refreshText = "Refresh", unknownText = "Unknown",
+                                peer = HomePeerValue("Peers", "3", MainScreenTestTags.URNETWORK_PEER_COUNT),
+                                onRefresh = { refreshes.incrementAndGet() }, tagged = true,
+                            )
+                        } else {
+                            null
+                        },
+                        proxy = if (visible.value) {
+                            HomeProxyModel(
+                                title = "Proxy", type = "SOCKS", host = "127.0.0.1", port = "1080",
+                                copyLabel = "Copy", hint = "Local", copyValue = "127.0.0.1:1080",
+                            )
+                        } else {
+                            null
+                        },
+                        onCopyProxy = { copied = it }, traffic = null,
+                    )
+                }
             }
         }
         composeRule.onNodeWithText("203.0.113.7").assertIsDisplayed()
@@ -209,6 +216,58 @@ class MainScreenIpInfoCardMatrixTest {
         }
         composeRule.onAllNodesWithText("203.0.113.7").assertCountEquals(0)
         composeRule.onAllNodesWithText("Proxy").assertCountEquals(0)
+    }
+
+    @Test
+    fun `traffic availability and periods update the rendered card`() {
+        val available = mutableStateOf(false)
+        composeRule.setContent {
+            OzeroTheme {
+                HomeTrafficCard(
+                    model = HomeTrafficModel(
+                        samples = emptyList(), sessionStartMs = 0L,
+                        rxBps = 12.0, txBps = 34.0, rxBytes = 56L, txBytes = 78L,
+                        totalsAvailable = available.value, speedAvailable = available.value,
+                        labels = TrafficTimeframe.entries.associateWith { it.name },
+                        formatSpeed = { "speed-$it" }, formatTotal = { "total-$it" },
+                        formatUptime = { "uptime-$it" },
+                    ),
+                    compact = true,
+                )
+            }
+        }
+        composeRule.onNodeWithText("↓ —  ↑ —").assertIsDisplayed()
+        composeRule.onAllNodesWithText("total-56", substring = true).assertCountEquals(0)
+        composeRule.runOnIdle { available.value = true }
+        composeRule.onNodeWithText("↓ speed-12.0  ↑ speed-34.0").assertIsDisplayed()
+        composeRule.onNodeWithText("uptime-0").assertIsDisplayed()
+        composeRule.onNodeWithText("total-56", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("total-78", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("M5").performClick()
+        composeRule.onNodeWithText("M5").assertIsSelected()
+    }
+
+    @Test
+    fun `status badges require their corresponding values`() {
+        val show = mutableStateOf(false)
+        composeRule.setContent {
+            OzeroTheme {
+                HomeStatusCards(
+                    killswitchText = if (show.value) "Blocked" else null,
+                    stagnationText = if (show.value) "Stalled" else null,
+                    degradedText = "Degraded", degradedHint = if (show.value) "Retrying" else null,
+                    ip = null, proxy = null, onCopyProxy = {}, traffic = null,
+                )
+            }
+        }
+        composeRule.onNodeWithTag(MainScreenTestTags.KILLSWITCH_BADGE).assertDoesNotExist()
+        composeRule.onNodeWithTag(MainScreenTestTags.STAGNATION_BADGE).assertDoesNotExist()
+        composeRule.onNodeWithTag(MainScreenTestTags.HEALTH_DEGRADED_BADGE).assertDoesNotExist()
+        composeRule.runOnIdle { show.value = true }
+        composeRule.onNodeWithText("Blocked").assertIsDisplayed()
+        composeRule.onNodeWithText("Stalled").assertIsDisplayed()
+        composeRule.onNodeWithText("Degraded").assertIsDisplayed()
+        composeRule.onNodeWithText("Retrying").assertIsDisplayed()
     }
 
     private data class Case(

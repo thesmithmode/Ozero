@@ -10,6 +10,8 @@ import kotlin.test.assertTrue
 class MainScreenUrnetworkTogglesSentinelTest {
 
     private val mainScreenSource: String by lazy { locateFile(MAIN_SCREEN).readText() }
+    private val sharedHomeSource: String by lazy { locateFile(SHARED_HOME).readText() }
+    private val exitNodeSource: String by lazy { locateFile(EXIT_NODE).readText() }
     private val engineSettingsSource: String by lazy { locateFile(ENGINE_SETTINGS).readText() }
     private val stringsSource: String by lazy { locateFile(STRINGS_RU).readText() }
 
@@ -92,13 +94,18 @@ class MainScreenUrnetworkTogglesSentinelTest {
 
     @Test
     fun `IpInfoCard разделён на две колонки — выходной узел слева, пиры справа`() {
+        val peerColumn = exitNodeSource.substringAfter("if (peerTitle != null)").substringBefore("} else {")
         assertTrue(
             mainScreenSource.contains("HomeIpCard("),
             "IpInfoCard обязан рендерить выходной узел через общий HomeIpCard",
         )
         assertTrue(
-            mainScreenSource.contains("IpCardPeerValue("),
-            "IpInfoCard обязан рендерить число пиров через IpCardPeerValue в правой колонке",
+            sharedHomeSource.contains("peerTitle = model.peer?.title") &&
+                sharedHomeSource.contains("text = peer.value") &&
+                sharedHomeSource.contains("Modifier.testTag(peer.tag)") &&
+                peerColumn.contains("Modifier.weight(1f)") &&
+                peerColumn.contains("text = peerTitle") && peerColumn.contains("peers()"),
+            "Общая карточка обязана рендерить число пиров в правой колонке",
         )
         assertTrue(
             mainScreenSource.contains("engine_status_peers_title"),
@@ -109,12 +116,16 @@ class MainScreenUrnetworkTogglesSentinelTest {
     @Test
     fun `IpInfoCard call-site использует isUrnetworkVisibleInMain — peer column виден и в auto-mode`() {
         val regex = Regex(
-            """IpInfoCard\([\s\S]*?urnetworkPeerCount\s*=\s*if\s*\(urnetworkActive\)""",
+            """ipInfoModel\([\s\S]*?urnetworkPeerCount\s*=\s*if\s*\(urnetworkActive\)""",
         )
         assertTrue(
             regex.containsMatchIn(mainScreenSource),
             "IpInfoCard call-site обязан гейтить peer column по isUrnetworkVisibleInMain(tunnelState, manualEngine), " +
                 "не по `manualEngine == EngineId.URNETWORK` — auto-mode иначе теряет правую колонку.",
+        )
+        assertTrue(
+            mainScreenSource.contains("urnetworkSearchSeconds = if (urnetworkActive) urnetworkPeerSearchSeconds else null"),
+            "Время поиска также должно зависеть от активности URnetwork",
         )
         assertTrue(
             mainScreenSource.contains("val urnetworkActive = isUrnetworkVisibleInMain("),
@@ -170,6 +181,8 @@ class MainScreenUrnetworkTogglesSentinelTest {
 
     private companion object {
         const val MAIN_SCREEN = "app/src/main/java/ru/ozero/app/ui/MainScreen.kt"
+        const val SHARED_HOME = "shared-ui/src/main/kotlin/ru/ozero/app/ui/components/HomeStatus.kt"
+        const val EXIT_NODE = "shared-ui/src/main/kotlin/ru/ozero/app/ui/components/ExitNodeCard.kt"
         const val ENGINE_SETTINGS =
             "app/src/main/java/ru/ozero/app/ui/settings/engines/UrnetworkEngineSettingsScreen.kt"
         const val STRINGS_RU = "app/src/main/res/values/strings.xml"

@@ -133,7 +133,9 @@ internal fun WarpActionRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Button(
-                onClick = onGenerate, enabled = canGenerate, modifier = Modifier.weight(1f).testTag("warp_generate_button"),
+                onClick = onGenerate,
+                enabled = canGenerate,
+                modifier = Modifier.weight(1f).testTag("warp_generate_button"),
             ) {
                 Text(generate)
             }

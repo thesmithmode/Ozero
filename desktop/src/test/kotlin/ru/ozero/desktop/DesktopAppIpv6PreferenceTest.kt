@@ -72,8 +72,7 @@ class DesktopAppIpv6PreferenceTest {
                 openSettings()
 
                 val warning = onNodeWithText(
-                    "Выбранный движок не маршрутизирует IPv6 через VPN. " +
-                        "Переключатель сохраняет настройку только для движков с поддержкой IPv6.",
+                    "Маршрутизировать IPv6 через VPN",
                 )
                 scrollTo(settingsScroll, warning)
                 warning.assertIsDisplayed()

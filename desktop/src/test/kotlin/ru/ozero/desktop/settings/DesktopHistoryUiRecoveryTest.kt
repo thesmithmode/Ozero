@@ -15,7 +15,6 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -170,8 +169,8 @@ class DesktopHistoryUiRecoveryTest {
                 }
             }
             val list = onNodeWithTag(DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG)
-            list.performScrollToNode(hasText("История сессий", substring = true))
-            onNodeWithText("История сессий", substring = true).performClick()
+            list.performScrollToNode(hasTestTag("sessions_toggle"))
+            onNodeWithTag("sessions_toggle").performClick()
             val remove = "desktop-traffic-session-delete-$interrupted"
             list.performScrollToNode(hasTestTag(remove))
             onNodeWithText("Сеанс завершился с ошибкой или приложение было закрыто.").assertExists()
@@ -180,9 +179,9 @@ class DesktopHistoryUiRecoveryTest {
             assertEquals(first, DesktopTrafficStatsStore(file).load().single().id)
 
             fun clear() {
-                list.performScrollToNode(hasText("Очистить"))
+                list.performScrollToNode(hasTestTag("clear_sessions"))
+                onNodeWithTag("clear_sessions").performClick()
                 onNodeWithText("Очистить").performClick()
-                onAllNodesWithText("Очистить")[1].performClick()
                 waitForIdle()
             }
             val old = Files.move(file, file.resolveSibling("old.json"))

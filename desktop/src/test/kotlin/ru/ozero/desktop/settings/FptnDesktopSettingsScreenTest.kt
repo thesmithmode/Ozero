@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -190,6 +191,8 @@ class FptnDesktopSettingsScreenTest {
         }
         onNodeWithText(ru.ozero.desktop.SHARED_POLICY_ENGINE_MESSAGE).assertDoesNotExist()
         onNodeWithTag("fptn_token_save").assertIsNotEnabled()
+        onNodeWithTag("fptn_bypass_card").performScrollTo().performClick()
+        onNodeWithTag("fptn_sni_field").assertIsNotEnabled()
         onNodeWithTag("fptn_sni_save").assertIsNotEnabled()
     }
 
@@ -299,7 +302,7 @@ class FptnDesktopSettingsScreenTest {
 
         onNodeWithText("Не удалось запустить FPTN.").assertExists()
         onNodeWithText("Не удалось поднять системный TUN").assertExists()
-        onNodeWithText("Ключ не задан").assertExists()
+        onNodeWithText("Обновление токена").assertExists()
         onNodeWithTag("fptn_token_save").assertIsNotEnabled()
         onNodeWithText("Отключить FPTN").assertDoesNotExist()
         assertEquals(0, disconnectCalls)
@@ -327,7 +330,7 @@ class FptnDesktopSettingsScreenTest {
                 }
             }
         }
-        onNodeWithText("Ключ сохранён").assertExists()
+        onNodeWithText("Обновление токена").assertExists()
         onNodeWithText("********").assertDoesNotExist()
         onNodeWithText("replacement").assertDoesNotExist()
         onNodeWithTag("fptn_token_field").assertIsNotEnabled()
@@ -346,6 +349,47 @@ class FptnDesktopSettingsScreenTest {
         state = DesktopVpnController.State.VERIFIED
         waitForIdle()
         onNodeWithTag("fptn_token_edit").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `saved token survives failed edit and leaving before save`() = runComposeUiTest {
+        val json = """{"username":"fixture","password":"test","servers":[{"name":"Sample","host":"node.example","port":443}]}"""
+        val original = "fptn:" + java.util.Base64.getEncoder().encodeToString(json.toByteArray())
+        val replacement = "fptn:" + java.util.Base64.getEncoder().encodeToString(json.replace("Sample", "Replacement").toByteArray())
+        val server = FptnDesktopServer("Sample", "node.example", 443, "fingerprint", null)
+        var saved by mutableStateOf(original)
+        var visible by mutableStateOf(true)
+        var accept = false
+        val submitted = mutableListOf<String>()
+        setContent {
+            OzeroDesktopTheme {
+                if (visible) Box(Modifier.size(460.dp, 560.dp)) {
+                    FptnDesktopSettingsScreen(
+                        servers = listOf(server), selectedServer = server,
+                        sniEditorState = FptnSniEditorUiState(DEFAULT_FPTN_SNI_DOMAIN, DEFAULT_FPTN_SNI_DOMAIN, null),
+                        sniEditorActions = FptnSniEditorUiActions({}, {}, {}),
+                        state = DesktopVpnController.State.STOPPED, operationPending = false, failure = null,
+                        onSelectServer = {}, onBack = { visible = false }, savedToken = saved,
+                        tokenActions = FptnTokenActions(save = { submitted.add(it); if (accept) saved = it; accept }),
+                    )
+                }
+            }
+        }
+        onNodeWithTag("fptn_token_edit").performScrollTo().performClick()
+        onNodeWithTag("fptn_token_field").performTextReplacement(replacement)
+        onNodeWithTag("fptn_token_save").performClick()
+        runOnIdle { assertEquals(original, saved) }
+        onNodeWithTag("fptn_back").performClick()
+        runOnIdle { visible = true }
+        onNodeWithTag("fptn_token_edit").performScrollTo().performClick()
+        onNodeWithTag("fptn_token_field").performTextReplacement("unsaved")
+        onNodeWithTag("fptn_back").performClick()
+        runOnIdle { assertEquals(original, saved); visible = true; accept = true }
+        onNodeWithTag("fptn_token_edit").performScrollTo().performClick()
+        onNodeWithTag("fptn_token_field").assertTextContains(original).performTextReplacement(replacement)
+        onNodeWithTag("fptn_token_save").performClick()
+        onNodeWithTag("fptn_token_edit").assertExists()
+        runOnIdle { assertEquals(listOf(replacement, replacement), submitted); assertEquals(replacement, saved) }
     }
 
     @Test

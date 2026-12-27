@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -104,9 +105,13 @@ class DesktopHomeScreenStateMatrixTest {
         val policySession = DesktopPolicyRuntime.PolicySession(
             DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()), "WARP", "1.1.1.1",
         )
-        val metadata = if (connected) DesktopConnectionIpMetadata(
-            "WARP", DesktopIpInfo("192.0.2.7", "Example", "DE", "Town"), session = policySession,
-        ) else null
+        val metadata = if (connected) {
+            DesktopConnectionIpMetadata(
+                "WARP", DesktopIpInfo("192.0.2.7", "Example", "DE", "Town"), session = policySession,
+            )
+        } else {
+            null
+        }
         setContent {
             OzeroDesktopTheme {
                 Box(Modifier.size(360.dp, 720.dp).testTag("home_comparison_viewport")) {
@@ -114,20 +119,7 @@ class DesktopHomeScreenStateMatrixTest {
                         if (connected) OzeroDesktopBackdropState.Connected else OzeroDesktopBackdropState.Off,
                     ) {
                         HomePage(
-                            model = model(
-                                otherSessionActive = connected,
-                                otherSessionLabel = if (connected) "WARP" else null,
-                                otherSessionState = if (connected) DesktopVpnController.State.VERIFIED
-                                else DesktopVpnController.State.STOPPED,
-                                retry = RetryScenario(
-                                    if (connected) DesktopVpnController.State.STOPPED
-                                    else DesktopVpnController.State.FAILED,
-                                    cleanupComplete = true,
-                                ),
-                                engineOrder = listOf("WARP", "SINGBOX"),
-                                ipMetadata = metadata,
-                                access = if (connected) DesktopHomeAccess.Confirmed else DesktopHomeAccess.Standard,
-                            ),
+                            model = comparisonModel(connected, metadata),
                             actions = actions(onConnect = { clicks++ }, onRefresh = { clicks++ }),
                             dock = desktopHomeDock(DesktopTab.Home) {},
                         )
@@ -137,6 +129,9 @@ class DesktopHomeScreenStateMatrixTest {
         }
         val viewport = onNodeWithTag("home_comparison_viewport").assertIsDisplayed()
         val name = if (connected) "connected" else "failed"
+        val selected = if (connected) "WARP" else "SINGBOX"
+        onNodeWithTag(DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX + selected).assertIsSelected()
+        onNodeWithTag("desktop_traffic_stats").assertExists()
         saveComparisonScreenshot(viewport, "home-$name-360x720.png")
         if (connected) {
             onNodeWithText("Подключено").assertIsDisplayed()
@@ -148,6 +143,21 @@ class DesktopHomeScreenStateMatrixTest {
         }
         runOnIdle { assertEquals(1, clicks) }
     }
+
+    private fun comparisonModel(connected: Boolean, metadata: DesktopConnectionIpMetadata?) = model(
+        otherSessionActive = connected,
+        otherSessionLabel = if (connected) "WARP" else null,
+        otherSessionState = if (connected) DesktopVpnController.State.VERIFIED else DesktopVpnController.State.STOPPED,
+        retry = RetryScenario(
+            if (connected) DesktopVpnController.State.STOPPED else DesktopVpnController.State.FAILED,
+            manualEngineId = if (connected) "WARP" else "SINGBOX",
+            cleanupComplete = true,
+        ),
+        engineOrder = listOf("WARP", "SINGBOX"),
+        ipMetadata = metadata,
+        access = if (connected) DesktopHomeAccess.Confirmed else DesktopHomeAccess.Standard,
+        liveTraffic = DesktopLiveTraffic(hasTrafficSample = true, hasSpeedSample = true),
+    )
 
     @Test
     fun `connected regular home keeps dock visible at 460 by 763 dp`() = runComposeUiTest {
@@ -350,6 +360,7 @@ class DesktopHomeScreenStateMatrixTest {
         engineOrder: List<String> = emptyList(),
         ipMetadata: DesktopConnectionIpMetadata? = null,
         access: DesktopHomeAccess = DesktopHomeAccess.Standard,
+        liveTraffic: DesktopLiveTraffic = DesktopLiveTraffic.EMPTY,
     ) = DesktopHomePageModel(
         profileError = null,
         session = DesktopHomePageSession(
@@ -378,7 +389,7 @@ class DesktopHomeScreenStateMatrixTest {
                 state = otherSessionState,
                 operationPending = otherSessionOperationPending,
             ),
-            liveTraffic = DesktopLiveTraffic.EMPTY,
+            liveTraffic = liveTraffic,
             access = access,
             switching = switching,
             switchingFrom = "WARP".takeIf { switching },

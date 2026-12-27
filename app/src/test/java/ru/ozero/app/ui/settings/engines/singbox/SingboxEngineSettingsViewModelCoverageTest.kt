@@ -1066,6 +1066,28 @@ class SingboxEngineSettingsViewModelCoverageTest {
     }
 
     @Test
+    fun `file import without a name appends a local group after existing subscription orders`() = runTest {
+        val harness = Harness(initialGroups = listOf(group(id = 7L, userOrder = 10)))
+        harness.startStateCollection(backgroundScope)
+        advanceUntilIdle()
+
+        harness.viewModel.onImportFromFile(
+            "vless://12345678-1234-1234-1234-123456789abc@host.example.com:443?type=tcp#Imported",
+            null,
+        )
+        advanceUntilIdle()
+
+        val imported = harness.insertedGroups.single()
+        assertEquals("Ozero-2", imported.name)
+        assertEquals("", imported.subscriptionUrl)
+        assertFalse(imported.autoUpdate)
+        assertEquals(11, imported.userOrder)
+        assertEquals("Imported", harness.profileDao.insertedProfiles.single().name)
+        assertEquals(harness.groupsFlow.value.single { it.name == imported.name }.id,
+            harness.profileDao.insertedProfiles.single().groupId)
+    }
+
+    @Test
     fun `onAutoSelectBest skips probe when no profiles exist`() = runTest {
         val harness = Harness(initialGroups = listOf(group(id = 1L, userOrder = 0)))
         harness.startStateCollection(backgroundScope)

@@ -28,7 +28,7 @@ class UrnetworkDesktopConnectionLifecycleTest {
         val session = FakeRuntimeSession()
         val connection = UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(directory, "test")) { session }
         try {
-            connection.connect(true)
+            connection.connect()
             if (cancelled) session.exit.cancel(false) else session.exit.completeExceptionally(cause)
             val snapshot = connection.snapshot()
             assertEquals(UrnetworkDesktopConnection.State.FAILED, snapshot.state)
@@ -51,7 +51,7 @@ class UrnetworkDesktopConnectionLifecycleTest {
         val connection = UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(directory, "test")) { session }
         val cause = IllegalStateException("private provider detail")
         try {
-            connection.connect(true)
+            connection.connect()
             assertTrue(connection.markVerified())
             session.exit.complete(cause)
             val snapshot = connection.snapshot()
@@ -73,7 +73,7 @@ class UrnetworkDesktopConnectionLifecycleTest {
         val session = FakeRuntimeSession(exitOnClose = true) { duringClose = connection.snapshot() }
         connection = UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(directory, "test")) { session }
         try {
-            connection.connect(true)
+            connection.connect()
             connection.disconnect()
             assertEquals(UrnetworkDesktopConnection.State.STOPPING, duringClose?.state)
             assertEquals(null, duringClose?.failure)
@@ -98,9 +98,9 @@ class UrnetworkDesktopConnectionLifecycleTest {
             if (starts++ == 0) old else current
         }
         try {
-            connection.connect(true)
+            connection.connect()
             connection.disconnect()
-            connection.connect(true)
+            connection.connect()
             assertTrue(connection.markVerified())
             old.exit.complete(IllegalStateException("old exit"))
             val snapshot = connection.snapshot()
@@ -121,7 +121,7 @@ class UrnetworkDesktopConnectionLifecycleTest {
         val session = FakeRuntimeSession()
         val connection = UrnetworkDesktopConnection(adapter) { session }
         try {
-            connection.connect(true)
+            connection.connect()
             session.exit.complete(IllegalStateException("session exited"))
             assertFalse(connection.markVerified())
             assertTrue(connection.snapshot().cleanupPending)
@@ -142,12 +142,12 @@ class UrnetworkDesktopConnectionLifecycleTest {
             if (starts++ == 0) unready else ready
         }
         try {
-            val failure = assertThrows(IllegalStateException::class.java) { connection.connect(true) }
+            val failure = assertThrows(IllegalStateException::class.java) { connection.connect() }
             assertEquals("URnetwork packet bridge is not ready", failure.message)
             assertEquals(1, unready.closeCalls)
             assertEquals(UrnetworkDesktopConnection.State.FAILED, connection.snapshot().state)
             assertFalse(connection.snapshot().cleanupPending)
-            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect(true))
+            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect())
             assertTrue(connection.markVerified())
             assertEquals(UrnetworkDesktopConnection.State.VERIFIED, connection.snapshot().state)
         } finally {
@@ -169,10 +169,10 @@ class UrnetworkDesktopConnectionLifecycleTest {
             unready
         }
         try {
-            val failure = assertThrows(IllegalStateException::class.java) { connection.connect(true) }
+            val failure = assertThrows(IllegalStateException::class.java) { connection.connect() }
             assertEquals(listOf(closeFailure), failure.suppressed.toList())
             assertTrue(connection.snapshot().cleanupPending)
-            assertThrows(IllegalStateException::class.java) { connection.connect(true) }
+            assertThrows(IllegalStateException::class.java) { connection.connect() }
             assertEquals(1, starts)
             assertTrue(connection.stopAndClose())
             assertEquals(2, unready.closeCalls)
@@ -205,13 +205,13 @@ class UrnetworkDesktopConnectionLifecycleTest {
 
         try {
             assertThrows(UrnetworkStartupCleanupException::class.java) {
-                connection.connect(termsAccepted = true)
+                connection.connect()
             }
             assertEquals(UrnetworkDesktopConnection.State.FAILED, connection.snapshot().state)
             assertTrue(connection.snapshot().cleanupPending)
             assertFalse(connection.startupCleanupComplete())
             assertThrows(IllegalStateException::class.java) {
-                connection.connect(termsAccepted = true)
+                connection.connect()
             }
             assertEquals(1, startCalls)
 
@@ -219,7 +219,7 @@ class UrnetworkDesktopConnectionLifecycleTest {
             assertEquals(1, cleanupCalls)
             assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
             assertTrue(connection.startupCleanupComplete())
-            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect(termsAccepted = true))
+            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect())
             assertEquals(2, startCalls)
             connection.disconnect()
             assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
@@ -238,7 +238,7 @@ class UrnetworkDesktopConnectionLifecycleTest {
         val connection = UrnetworkDesktopConnection(adapter) { session }
 
         try {
-            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect(termsAccepted = true))
+            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect())
             val exitSignal = connection.exitSignal()
             assertTrue(exitSignal != null)
             val unexpectedExit = IllegalStateException("session exited")

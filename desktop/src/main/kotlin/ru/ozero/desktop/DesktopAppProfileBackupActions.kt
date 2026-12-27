@@ -144,7 +144,10 @@ private fun DesktopAppState.applyWarpProfileImport(fileName: String, result: Des
                     name = fileLabel.ifBlank { nextDesktopWarpProfileSlotName(warpProfiles) },
                     profile = result.profile,
                 )
-                saveWarpProfiles(warpProfiles + slot) { saveWarpProfileSelection(slot.id) }
+                saveWarpProfiles(warpProfiles + slot) {
+                    saveWarpProfileSelection(slot.id)
+                    warpImportSuccessCount++
+                }
             }
         }
         DesktopWarpProfileResult.InvalidProfile -> {

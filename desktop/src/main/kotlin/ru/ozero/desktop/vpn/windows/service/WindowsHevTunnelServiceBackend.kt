@@ -41,6 +41,7 @@ internal class WindowsHevTunnelServiceBackend(
         awaitWindowsCommand(ProcessBuilder(command).redirectErrorStream(true).start(), 10_000)
     },
 ) : WindowsHevTunnelBackend {
+    private val classifierCreation by lazy { WindowsSystemOwnedCreation() }
     private val classifierSecurity = WindowsClassifierRuntimeSecurity(
         environment, ::requireSecureDirectory,
     ) { executable, directory, message, args -> runIcacls(executable, directory, message, args.toList()) }
@@ -95,13 +96,15 @@ internal class WindowsHevTunnelServiceBackend(
             secureDirectory(parent, create = true)
             classifierSecurity.requireDirectory(parent)
             val root = parent.resolve("ClassifierRuntime")
-            if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) Files.createDirectory(root)
+            if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) classifierCreation.createDirectory(root)
             classifierSecurity.requireDirectory(root)
             restrictDirectoryAcl(root)
             classifierSecurity.grantRead(root, "S-1-5-11", inherit = false)
             classifierSecurity.requireDirectory(root)
             root
         },
+        createDirectory = { classifierCreation.createDirectory(it) },
+        createFile = { classifierCreation.createFile(it) },
         protectSession = { directory, sid ->
             requireSecureDirectory(directory)
             restrictDirectoryAcl(directory)

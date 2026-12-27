@@ -10,11 +10,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -148,7 +150,9 @@ class SingboxSelectionComparisonScreenshotTest {
         val viewport = compose.onNodeWithTag("singbox_android_screen").assertIsDisplayed()
         compose.onNodeWithText("Sing-box").assertIsDisplayed()
         compose.onNodeWithText("Fixture subscription").assertIsDisplayed()
-        compose.onNodeWithText("Berlin").assertIsDisplayed()
+        compose.onAllNodesWithText("Berlin").assertCountEquals(2)
+        compose.onAllNodesWithText("Berlin")[0].assertIsDisplayed()
+        compose.onAllNodesWithText("Berlin")[1].assertIsDisplayed()
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
         compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-screen-360.png") }
     }

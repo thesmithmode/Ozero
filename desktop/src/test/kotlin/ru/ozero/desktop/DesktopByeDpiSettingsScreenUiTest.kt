@@ -25,8 +25,7 @@ class DesktopByeDpiSettingsScreenUiTest {
             OzeroDesktopTheme {
                 Box(Modifier.height(300.dp)) {
                     ByeDpiDesktopSettingsScreen(
-                        available = false,
-                        unavailableReason = reason,
+                        availability = ByeDpiScreenAvailability(false, reason),
                         state = DesktopVpnController.State.STOPPED,
                         failure = null,
                         operationPending = false,

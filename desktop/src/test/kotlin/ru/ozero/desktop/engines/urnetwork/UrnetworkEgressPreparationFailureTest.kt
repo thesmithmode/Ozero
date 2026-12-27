@@ -36,7 +36,7 @@ class UrnetworkEgressPreparationFailureTest {
         lateinit var connection: UrnetworkDesktopConnection
         connection = UrnetworkDesktopConnection(
             UrnetworkDesktopHostAdapter(directory, "test"),
-            prepareTarget = { _, _ ->
+            prepareTarget = { _ ->
                 connection.disconnect()
                 target
             },
@@ -48,7 +48,7 @@ class UrnetworkEgressPreparationFailureTest {
             assertSame(failure, snapshot.diagnosticFailure)
             assertTrue(snapshot.cleanupPending)
             assertEquals(1, closes)
-            assertThrows(IllegalStateException::class.java) { connection.connect(true) }
+            assertThrows(IllegalStateException::class.java) { connection.connect() }
             assertThrows(IllegalStateException::class.java) { connection.prepareEgressTarget(true) }
 
             connection.disconnect()
@@ -71,7 +71,7 @@ class UrnetworkEgressPreparationFailureTest {
         lateinit var connection: UrnetworkDesktopConnection
         connection = UrnetworkDesktopConnection(
             UrnetworkDesktopHostAdapter(directory, "test"),
-            prepareTarget = { _, _ ->
+            prepareTarget = { _ ->
                 attempts++
                 if (attempts == 2) {
                     val duringRetry = connection.snapshot()

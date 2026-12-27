@@ -130,6 +130,7 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileKotlin") {
             "../app/src/main/java/ru/ozero/app/ui/strategy/DomainListPolicy.kt",
             "../engine-byedpi/src/main/java/ru/ozero/enginebyedpi/strategy/ByeDpiStrategy.kt",
             "../engine-byedpi/src/main/java/ru/ozero/enginebyedpi/ByeDpiUiArgsBuilder.kt",
+            "../engine-fptn/src/main/java/ru/ozero/enginefptn/FptnBypassMethod.kt",
             "../engine-opera/src/main/java/ru/ozero/engineopera/OperaProxyConfig.kt",
             "../engine-opera/src/main/java/ru/ozero/engineopera/OperaProxyCommand.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/settings/ByeDpiUiSettings.kt",

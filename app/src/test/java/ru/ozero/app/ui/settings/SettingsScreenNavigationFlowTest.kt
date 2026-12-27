@@ -154,6 +154,19 @@ class SettingsScreenNavigationFlowTest {
     }
 
     @Test
+    fun remainingManualEnginesRoundTripThroughTheProductionRoute() {
+        render(expert.copy(manualEngine = null, warpTransport = EngineId.WARP))
+        listOf(EngineId.WARP, EngineId.SINGBOX, EngineId.OPERA, EngineId.GFVPN).forEach { engine ->
+            row(SettingsTestTags.MANUAL_ENGINE_PREFIX + engine.name).performClick()
+            row(SettingsTestTags.MANUAL_ENGINE_PREFIX + engine.name).assertIsSelected()
+            assertEquals(engine, repository.current.manualEngine)
+        }
+        row(SettingsTestTags.MANUAL_ENGINE_AUTO).performClick()
+        row(SettingsTestTags.MANUAL_ENGINE_AUTO).assertIsSelected()
+        assertEquals(null, repository.current.manualEngine)
+    }
+
+    @Test
     fun navigationDispatchesExactlyOneDestinationForEachShortcut() {
         render(expert)
         rule.onNodeWithTag("settings_masque_row").assertDoesNotExist()

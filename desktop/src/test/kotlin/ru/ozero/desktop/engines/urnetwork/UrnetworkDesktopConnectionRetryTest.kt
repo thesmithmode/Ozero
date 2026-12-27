@@ -16,11 +16,11 @@ class UrnetworkDesktopConnectionRetryTest {
         lateinit var connection: UrnetworkDesktopConnection
         val session = FakeSession()
         connection = UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(directory, "test")) {
-            val failure = assertThrows(IllegalStateException::class.java) { connection.connect(true) }
+            val failure = assertThrows(IllegalStateException::class.java) { connection.connect() }
             assertEquals("URnetwork is already starting or connected", failure.message)
             session
         }
-        assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect(true))
+        assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect())
         assertTrue(connection.stopAndClose())
         assertEquals(1, session.closeCalls)
     }
@@ -37,11 +37,11 @@ class UrnetworkDesktopConnectionRetryTest {
         }
 
         try {
-            assertThrows(IllegalStateException::class.java) { connection.connect(termsAccepted = true) }
+            assertThrows(IllegalStateException::class.java) { connection.connect() }
             assertEquals(UrnetworkDesktopConnection.State.FAILED, connection.snapshot().state)
             assertFalse(connection.snapshot().cleanupPending)
 
-            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect(termsAccepted = true))
+            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect())
             assertEquals(2, startCalls)
             assertTrue(connection.markVerified())
             assertEquals(UrnetworkDesktopConnection.State.VERIFIED, connection.snapshot().state)
@@ -63,7 +63,7 @@ class UrnetworkDesktopConnectionRetryTest {
         val connection = UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(directory, "test")) { session }
 
         try {
-            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect(termsAccepted = true))
+            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect())
             val exitSignal = connection.exitSignal()
 
             assertThrows(IllegalStateException::class.java) { connection.disconnect() }

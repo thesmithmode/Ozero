@@ -35,28 +35,8 @@ fun BackupScreen(
     showWarning: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val preview by viewModel.preview.collectAsStateWithLifecycle()
-    val receipt by viewModel.receipt.collectAsStateWithLifecycle()
-    val durableBlocked by viewModel.durableBlocked.collectAsStateWithLifecycle()
-    val snackbar = remember { SnackbarHostState() }
-
-    val exportSuccessMsg = stringResource(R.string.backup_export_success)
-    val importSuccessMsg = stringResource(R.string.backup_import_success)
-    val errorPrefix = stringResource(R.string.backup_error, "")
-    val filename = stringResource(R.string.backup_filename)
-
+    val backup = rememberOnboardingBackupController(viewModel)
     var showExportDialog by rememberSaveable { mutableStateOf(false) }
-    val documents = rememberBackupDocumentActions(viewModel, filename)
-
-    BackupResultEffects(
-        receipt = receipt,
-        snackbar = snackbar,
-        exportSuccessMsg = exportSuccessMsg,
-        importSuccessMsg = importSuccessMsg,
-        errorPrefix = errorPrefix,
-        viewModel = viewModel,
-    )
 
     SharedBackupScreen(
         title = stringResource(R.string.backup_title),
@@ -64,15 +44,15 @@ fun BackupScreen(
         backDescription = stringResource(R.string.settings_back),
         showTopBar = showTopBar,
         modifier = modifier,
-        snackbarHost = { SnackbarHost(snackbar, modifier = Modifier.padding(bottom = 80.dp)) },
+        snackbarHost = { SnackbarHost(backup.snackbar, modifier = Modifier.padding(bottom = 80.dp)) },
         warning = if (showWarning) stringResource(R.string.backup_warning) else null,
         exportLabel = stringResource(R.string.backup_export_button),
         importLabel = stringResource(R.string.backup_import_button),
-        busy = state == BackupUiState.InProgress,
-        enabled = state == BackupUiState.Idle && !durableBlocked,
+        busy = backup.busy,
+        enabled = backup.enabled,
         importOnly = importOnly,
         onExport = { showExportDialog = true },
-        onImport = documents.openImport,
+        onImport = backup.onImport,
     )
 
     if (showExportDialog) {
@@ -82,22 +62,59 @@ fun BackupScreen(
             initiallySelected = BackupCategory.ALL,
             onConfirm = { selected ->
                 showExportDialog = false
-                documents.openExport(selected)
+                backup.onExport(selected)
             },
             onDismiss = { showExportDialog = false },
         )
     }
 
-    preview?.let { pending ->
+    OnboardingBackupDialogs(backup)
+}
+
+internal class OnboardingBackupController(
+    val busy: Boolean,
+    val enabled: Boolean,
+    val durableBlocked: Boolean,
+    val snackbar: SnackbarHostState,
+    val onImport: () -> Unit,
+    val onExport: (Set<BackupCategory>) -> Unit,
+    val preview: BackupPreview?,
+    val viewModel: BackupViewModel,
+)
+
+@Composable
+internal fun rememberOnboardingBackupController(
+    viewModel: BackupViewModel = hiltViewModel(),
+): OnboardingBackupController {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val preview by viewModel.preview.collectAsStateWithLifecycle()
+    val receipt by viewModel.receipt.collectAsStateWithLifecycle()
+    val durableBlocked by viewModel.durableBlocked.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    val documents = rememberBackupDocumentActions(viewModel, stringResource(R.string.backup_filename))
+    BackupResultEffects(
+        receipt, snackbar, stringResource(R.string.backup_export_success),
+        stringResource(R.string.backup_import_success), stringResource(R.string.backup_error, ""), viewModel,
+    )
+    return OnboardingBackupController(
+        state == BackupUiState.InProgress,
+        state == BackupUiState.Idle && !durableBlocked,
+        durableBlocked, snackbar, documents.openImport, documents.openExport, preview, viewModel,
+    )
+}
+
+@Composable
+internal fun OnboardingBackupDialogs(controller: OnboardingBackupController) {
+    controller.preview?.let { pending ->
         key(pending.id) {
             CategoryPickerDialog(
                 title = stringResource(R.string.backup_select_import_title),
                 available = pending.categories,
                 initiallySelected = pending.categories,
                 warnSingboxReplacement = true,
-                onConfirm = { selected -> viewModel.confirmPreview(pending.id, selected) },
-                onDismiss = { viewModel.cancelPreview(pending.id) },
-                confirmEnabled = !durableBlocked,
+                onConfirm = { selected -> controller.viewModel.confirmPreview(pending.id, selected) },
+                onDismiss = { controller.viewModel.cancelPreview(pending.id) },
+                confirmEnabled = !controller.durableBlocked,
             )
         }
     }

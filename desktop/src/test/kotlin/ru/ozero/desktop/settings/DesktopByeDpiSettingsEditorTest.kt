@@ -26,7 +26,9 @@ import ru.ozero.desktop.OzeroDesktopTheme
 class DesktopByeDpiSettingsEditorTest {
     @Test
     fun `simple and command line modes keep saved args intact`() = runComposeUiTest {
-        val original = DesktopByeDpiSettings(args = "-Kt,h -o1", hostsMode = DesktopByeDpiHostsMode.BLACKLIST, hosts = listOf("example.org"))
+        val original = DesktopByeDpiSettings(
+            args = "-Kt,h -o1", hostsMode = DesktopByeDpiHostsMode.BLACKLIST, hosts = listOf("example.org"),
+        )
         var saved: DesktopByeDpiSettings? = null
         setContent {
             OzeroDesktopTheme {
@@ -68,5 +70,4 @@ class DesktopByeDpiSettingsEditorTest {
         commandLine.performScrollTo().performClick().assertIsSelected()
         onNode(hasSetTextAction() and hasText("-Kt,h -o2")).assertExists()
     }
-
 }

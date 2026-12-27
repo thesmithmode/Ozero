@@ -1,7 +1,6 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.ScrollState
 import androidx.compose.runtime.InternalComposeApi
 import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.tooling.CompositionData
@@ -20,7 +19,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
@@ -107,7 +105,7 @@ internal class MainLinuxFirstRunTest : MainOrchestrationFixture() {
     }
 
     @Test
-    fun `simple first run explains how to review the skipped alternative without changing consent`() {
+    fun `simple first run opens URnetwork settings without consent`() {
         session(ready = false, first = true) { fixture ->
             click(onNodeWithTag("onboarding_skip"))
             val store = DesktopPreferencesStore()
@@ -118,17 +116,15 @@ internal class MainLinuxFirstRunTest : MainOrchestrationFixture() {
             click("Настройки")
             scrollSettingsPageToTarget(scroll, DesktopSettingsNavTestTags.URNETWORK)
             click(onNodeWithTag(DesktopSettingsNavTestTags.URNETWORK))
-            click("Просмотреть и принять")
+            onNodeWithText("Условия URnetwork").assertDoesNotExist()
             assertFalse(store.load().urNetworkTermsAccepted)
-            click(onNodeWithTag("urnetwork_accept_terms"))
-            assertTrue(store.load().urNetworkTermsAccepted)
             assertNull(store.load().manualEngineId)
         }
     }
 
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
-    fun `fresh Auto skips unavailable WARP and tries URnetwork only after consent across restart`(ready: Boolean) {
+    fun `fresh Auto tries URnetwork across restart`(ready: Boolean) {
         val preferences = DesktopPreferencesStore()
         val leaseFailure = "Linux URnetwork requires the privileged TUN lease helper"
         session(ready, first = true) { fixture ->
@@ -144,18 +140,13 @@ internal class MainLinuxFirstRunTest : MainOrchestrationFixture() {
             assertFalse(before.urNetworkTermsAccepted)
             assertEquals(0, registrations.get())
             click(onNodeWithContentDescription("Подключить VPN"))
-            awaitState { fixture.logStore.readRecent().any { "Не удалось подключиться" in it } }
+            awaitState { fixture.logStore.readRecent().any { leaseFailure in it } }
             assertEquals(ready, registrations.get() > 0)
-            assertFalse(fixture.logStore.readRecent().any { leaseFailure in it })
-            runOnIdle { fixture.navigationState.openHomeDestination(SettingsDestination.AutoMode) }
-            settle()
-            click("Условия URnetwork и выбор Авто")
-            click(onNodeWithTag("urnetwork_accept_terms"))
-            assertEquals(before.copy(urNetworkTermsAccepted = true), preferences.load())
+            assertEquals(before, preferences.load())
         }
         registrations.set(0)
         session(ready, first = false) { fixture ->
-            assertTrue(preferences.load().urNetworkTermsAccepted)
+            assertFalse(preferences.load().urNetworkTermsAccepted)
             repeat(2) { attempt ->
                 click(onNodeWithContentDescription("Подключить VPN"))
                 awaitState {
@@ -169,7 +160,7 @@ internal class MainLinuxFirstRunTest : MainOrchestrationFixture() {
             assertEquals(ready, registrations.get() > 0)
             val saved = preferences.load()
             assertNull(saved.manualEngineId)
-            assertTrue(saved.urNetworkTermsAccepted)
+            assertFalse(saved.urNetworkTermsAccepted)
 
             // Exercise the same coordinator after recovery, without provisioning a real TUN or contacting the SDK.
             val available = DesktopEngineReadiness(warpSupported = ready, urNetworkSupported = true)

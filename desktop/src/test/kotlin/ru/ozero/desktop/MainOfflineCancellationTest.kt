@@ -3,8 +3,6 @@ package ru.ozero.desktop
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -15,9 +13,6 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntimeTestTarget
-import ru.ozero.desktop.settings.DesktopPaths
-import ru.ozero.desktop.settings.DesktopPreferencesStore
-import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
@@ -53,42 +48,4 @@ internal class MainOfflineCancellationTest : MainOrchestrationFixture() {
         assertEquals(listOf("target:$engine"), events.toList())
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = [false, true])
-    fun `URnetwork fallback changes manual selection and consent together only after a successful write`(
-        accepted: Boolean,
-    ) {
-        val initial = DesktopUserPreferences(
-            manualEngineId = "FPTN",
-            engineAutoPriority = listOf("WARP", "URNETWORK"),
-            urNetworkTermsAccepted = accepted,
-        )
-        val store = DesktopPreferencesStore()
-        store.save(initial)
-        app(SettingsDestination.AutoMode) {
-            val button = if (accepted) "Выбрать Авто" else "Условия URnetwork и выбор Авто"
-            if (!accepted) {
-                click(button)
-                click("Отмена")
-                onNodeWithText("Условия URnetwork").assertDoesNotExist()
-                assertEquals(initial, store.load())
-                click(button)
-            }
-            val confirm = if (accepted) onNodeWithText(button) else onNodeWithTag("urnetwork_accept_terms")
-            blockWrites(DesktopPaths.current.preferences()) {
-                click(confirm)
-                if (accepted) {
-                    onNodeWithText("Не удалось сохранить режим Авто.").assertExists()
-                } else {
-                    onNodeWithText("Условия URnetwork").assertExists()
-                    onNodeWithText("Не удалось сохранить подтверждение условий.").assertExists()
-                }
-            }
-            assertEquals(initial, store.load())
-            click(confirm)
-            onNodeWithText(button).assertDoesNotExist()
-            onNodeWithText("Условия URnetwork").assertDoesNotExist()
-            assertEquals(initial.copy(manualEngineId = null, urNetworkTermsAccepted = true), store.load())
-        }
-    }
 }

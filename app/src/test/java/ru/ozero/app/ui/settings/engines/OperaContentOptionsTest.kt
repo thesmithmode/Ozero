@@ -3,10 +3,15 @@ package ru.ozero.app.ui.settings.engines
 import android.app.Application
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -25,6 +30,47 @@ import ru.ozero.app.ui.theme.OzeroTheme
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class OperaContentOptionsTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test
+    fun screenRoutesBackAndAutoSwitchChanges() {
+        val automatic = mutableStateOf(false)
+        val events = mutableListOf<String>()
+        val labels = OperaLabels(
+            "Summary", "Auto mode", "Region", "Selection", "Automatic", "Servers",
+            "Loading", "Failure", "Retry", "Empty", listOf("EU" to "Europe"),
+            listOf("FIRST" to "First"), null,
+        )
+        rule.setContent {
+            OzeroTheme {
+                OperaSettingsScreen(
+                    backLabel = "Back",
+                    onBack = { events += "back" },
+                    labels = labels,
+                    autoEnabled = automatic.value,
+                    region = "EU",
+                    selection = "FIRST",
+                    serverAddress = null,
+                    loading = false,
+                    failed = false,
+                    servers = emptyList(),
+                    onAuto = {
+                        automatic.value = it
+                        events += "auto:$it"
+                    },
+                    onRegion = {},
+                    onSelection = {},
+                    onAddress = {},
+                    onRetry = {},
+                )
+            }
+        }
+        rule.onNodeWithText("Opera Proxy").assertIsDisplayed()
+        rule.onNode(isToggleable()).assertIsOff().performClick()
+        rule.onNode(isToggleable()).assertIsOn().performClick()
+        rule.onNode(isToggleable()).assertIsOff()
+        rule.onNodeWithContentDescription("Back").performClick()
+        assertEquals(listOf("auto:true", "auto:false", "back"), events)
+    }
 
     @Test
     fun defaultAndExplicitOptionsKeepLoadingFailureAndSelectionDistinct() {

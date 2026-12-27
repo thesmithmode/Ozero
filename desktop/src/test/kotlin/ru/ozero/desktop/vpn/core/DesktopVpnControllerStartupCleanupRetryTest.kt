@@ -17,6 +17,25 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class DesktopVpnControllerStartupCleanupRetryTest {
     @Test
+    fun `proxy startup failure never starts tunnel or activates routes`() {
+        val events = mutableListOf<String>()
+        val fixture = fixture(events) { error("routes must not be activated") }
+        val failure = IllegalStateException("proxy startup failed")
+        val engine = object : DesktopProxyEngine {
+            override val id = "failed-start"
+            override fun start(configJson: String): ProxyEngineSession = throw failure
+        }
+
+        assertSame(failure, assertThrows(IllegalStateException::class.java) {
+            fixture.controller.connect(engine, "{}", fixture.tunnelConfig, fixture.routePlan, fixture.provider)
+        })
+        assertEquals(DesktopVpnController.State.FAILED, fixture.controller.state)
+        assertSame(failure, fixture.controller.failure)
+        assertEquals(emptyList<String>(), events)
+        assertEquals(DesktopVpnController.State.STOPPED, fixture.controller.stop())
+    }
+
+    @Test
     fun `failed route cleanup is retried without closing the tunnel resources twice`() {
         val events = mutableListOf<String>()
         var cleanupAttempts = 0

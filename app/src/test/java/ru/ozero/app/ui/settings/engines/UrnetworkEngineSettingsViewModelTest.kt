@@ -178,7 +178,7 @@ class UrnetworkEngineSettingsViewModelTest {
             "src/main/java/ru/ozero/app/ui/settings/engines/UrnetworkEngineSettingsScreen.kt",
         ).readText()
         val checkIpBlock = source
-            .substringAfter("private fun CheckIpRow()")
+            .substringAfter("private fun SettingsCard(")
             .substringBefore("\nprivate fun ")
         assertTrue(checkIpBlock.contains("openUri"), "CheckIpRow обязан вызывать openUri")
         assertTrue(checkIpBlock.contains("https://ur.io/ip"), "CheckIpRow обязан передавать https://ur.io/ip")
@@ -192,7 +192,9 @@ class UrnetworkEngineSettingsViewModelTest {
             "src/main/java/ru/ozero/app/ui/settings/engines/UrnetworkEngineSettingsScreen.kt",
         ).readText()
         assertTrue(!source.contains("ProvideModeSection"))
-        assertTrue(source.contains("ProvideNetworkModeSection"))
+        assertTrue(source.contains("UrnetworkProvideState("))
+        assertTrue(source.contains("UrnetworkProvideNetworkMode.WIFI"))
+        assertTrue(source.contains("UrnetworkProvideNetworkMode.ALL"))
         assertTrue(!source.contains("urnetwork_provide_mode_never"))
         assertTrue(!source.contains("urnetwork_provide_mode_always"))
     }

@@ -7,10 +7,12 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -58,7 +60,9 @@ class SettingsScreenContentMatrixTest {
             composeRule.waitForIdle()
             locales.forEach { tag ->
                 val row = composeRule.onNodeWithTag(LanguageScreenTestTags.rowTag(tag))
-                row.performScrollTo().assertIsDisplayed()
+                composeRule.onNode(hasScrollToIndexAction())
+                    .performScrollToNode(hasTestTag(LanguageScreenTestTags.rowTag(tag)))
+                row.assertIsDisplayed()
                 if (tag == currentSelection) row.assertIsSelected() else row.assertIsNotSelected()
             }
         }

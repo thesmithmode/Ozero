@@ -11,11 +11,9 @@ import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -96,30 +94,21 @@ class DesktopSettingsScreenStateMatrixTest {
         setContent {
             OzeroDesktopTheme {
                 UrnetworkDesktopSettingsScreen(
-                    termsAccepted = true,
-                    connection = UrnetworkDesktopConnection.Snapshot(
+                            connection = UrnetworkDesktopConnection.Snapshot(
                         state,
                         if (state == UrnetworkDesktopConnection.State.FAILED) "private runtime detail" else null,
                     ),
                     runtimeSupported = true,
-                    onAcceptTerms = { error("Terms are already accepted") },
-                )
+                            )
             }
         }
 
         UrnetworkDesktopConnection.State.entries.forEach { nextState ->
             runOnIdle { state = nextState }
             waitForIdle()
-            if (nextState == UrnetworkDesktopConnection.State.FAILED) {
-                onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasTestTag("urnetwork_runtime_card"))
-                onNodeWithText("Ошибка. Подробности смотрите в журнале.").assertIsDisplayed()
-            } else {
-                onNodeWithTag("urnetwork_runtime_card").assertDoesNotExist()
-            }
+            onNodeWithTag("urnetwork_runtime_card").assertDoesNotExist()
             onNodeWithText("private runtime detail").assertDoesNotExist()
         }
-        onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasTestTag("urnetwork_terms_card"))
-        onNodeWithText("Условия подтверждены.").assertIsDisplayed()
-        onNodeWithText("Просмотреть и принять").assertDoesNotExist()
+        onNodeWithTag("urnetwork_terms_card").assertDoesNotExist()
     }
 }

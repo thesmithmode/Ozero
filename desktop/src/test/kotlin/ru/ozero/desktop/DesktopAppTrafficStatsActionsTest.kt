@@ -69,14 +69,14 @@ class DesktopAppTrafficStatsActionsTest {
 
                 scrollToNode("2 сессий")
                 onNodeWithText("2 сессий").assertIsDisplayed()
-                scrollToNode("История сессий")
-                onNodeWithText("История сессий", substring = true)
+                scrollToTag("sessions_toggle")
+                onNodeWithTag("sessions_toggle")
                     .performSemanticsAction(SemanticsActions.OnClick)
                 settle()
                 scrollToTag("desktop-traffic-session-delete-$deletableId")
                 onNodeWithTag("desktop-traffic-session-delete-$deletableId")
                     .performSemanticsAction(SemanticsActions.OnClick)
-                awaitHistoryHeader("⌃ История сессий (1)")
+                awaitHistoryHeader("сессий (1)")
                 org.junit.jupiter.api.Assertions.assertEquals(
                     listOf(clearableId),
                     store.load().map { it.id },
@@ -84,14 +84,14 @@ class DesktopAppTrafficStatsActionsTest {
                 scrollToNode("1 сессий")
                 onNodeWithText("1 сессий").assertIsDisplayed()
 
-                scrollToNode("История сессий")
-                onNodeWithText("Очистить").performSemanticsAction(SemanticsActions.OnClick)
+                scrollToTag("clear_sessions")
+                onNodeWithTag("clear_sessions").performSemanticsAction(SemanticsActions.OnClick)
                 settle()
                 onNodeWithText("Очистить историю сессий?").assertIsDisplayed()
-                onAllNodesWithText("Очистить")[1].performSemanticsAction(SemanticsActions.OnClick)
-                awaitHistoryHeader("⌃ История сессий")
-                scrollToNode("Нет сохранённых завершённых сессий")
-                onNodeWithText("Нет сохранённых завершённых сессий", substring = true).assertIsDisplayed()
+                onNodeWithText("Очистить").performSemanticsAction(SemanticsActions.OnClick)
+                awaitHistoryHeader("сессий")
+                scrollToNode("Нет сохранённых сессий за выбранный период.")
+                onNodeWithText("Нет сохранённых сессий за выбранный период.", substring = true).assertIsDisplayed()
             }
         }
 
@@ -116,7 +116,7 @@ class DesktopAppTrafficStatsActionsTest {
 
     private fun ComposeUiTest.awaitHistoryHeader(text: String) {
         // The IO operation can finish before its updated session list reaches the paused UI.
-        scrollToNode("История сессий")
+        scrollToTag("sessions_toggle")
         waitUntil(timeoutMillis = 10_000) {
             mainClock.advanceTimeByFrame()
             onAllNodesWithText(text).fetchSemanticsNodes().size == 1

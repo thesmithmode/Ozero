@@ -134,7 +134,7 @@ class UrnetworkPlatformBoundaryTest {
                 },
                 routePlanFactory = { _, _ -> throw cause },
             )
-            assertSame(cause, assertThrows(IllegalStateException::class.java) { adapter.start(true) })
+            assertSame(cause, assertThrows(IllegalStateException::class.java) { adapter.start() })
             assertEquals(listOf("data", "service"), events)
         } finally {
             if (previous == null) System.clearProperty("os.name") else System.setProperty("os.name", previous)

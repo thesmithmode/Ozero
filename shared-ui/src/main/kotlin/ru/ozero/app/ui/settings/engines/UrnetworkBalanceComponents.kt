@@ -137,3 +137,58 @@ fun UrnetworkBalanceDetails(
     }
     UrnetworkBalanceRow(dailyLabel, dailyValue)
 }
+
+data class UrnetworkBalanceDetailsState(
+    val usedBytes: Long,
+    val pendingBytes: Long,
+    val availableBytes: Long,
+    val totalBytes: Long,
+    val usedLabel: String,
+    val pendingLabel: String,
+    val availableLabel: String,
+    val dailyLabel: String,
+    val usedValue: String,
+    val pendingValue: String,
+    val availableValue: String,
+    val dailyValue: String,
+)
+
+enum class UrnetworkBalanceMessageStyle { SECONDARY, NORMAL, ERROR }
+
+data class UrnetworkBalanceCardState(
+    val title: String,
+    val details: UrnetworkBalanceDetailsState? = null,
+    val message: String? = null,
+    val messageStyle: UrnetworkBalanceMessageStyle = UrnetworkBalanceMessageStyle.SECONDARY,
+    val stats: List<Pair<String, String>> = emptyList(),
+)
+
+@Composable
+fun UrnetworkBalanceCard(state: UrnetworkBalanceCardState, modifier: Modifier = Modifier) {
+    UrnetworkBalanceFrame(title = state.title, modifier = modifier) {
+        state.details?.let { detail ->
+            UrnetworkBalanceDetails(
+                detail.usedBytes, detail.pendingBytes, detail.availableBytes, detail.totalBytes,
+                detail.usedLabel, detail.pendingLabel, detail.availableLabel, detail.dailyLabel,
+                detail.usedValue, detail.pendingValue, detail.availableValue, detail.dailyValue,
+            )
+        }
+        if (state.stats.isNotEmpty()) {
+            androidx.compose.material3.HorizontalDivider(color = OzeroPalette.Line)
+            state.stats.forEach { (label, value) ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, style = MaterialTheme.typography.bodyMedium, color = OzeroPalette.Text2)
+                    Text(value, style = MaterialTheme.typography.bodyMedium, color = OzeroPalette.Text2)
+                }
+            }
+        }
+        state.message?.let { message ->
+            when (state.messageStyle) {
+                UrnetworkBalanceMessageStyle.SECONDARY -> Text(message, style = MaterialTheme.typography.bodySmall, color = OzeroPalette.Text2)
+                UrnetworkBalanceMessageStyle.NORMAL -> Text(message)
+                UrnetworkBalanceMessageStyle.ERROR -> Text(message, color = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
+}

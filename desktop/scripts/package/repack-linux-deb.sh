@@ -34,6 +34,8 @@ singbox_license_source="$repo_root/desktop/src/main/resources/native/singbox/lin
 fptn_stager="$script_dir/stage-linux-fptn-runtime.py"
 fptn_source="$repo_root/desktop/src/main/resources/native/fptn/linux-x86_64"
 policy_source="$repo_root/desktop/linux/org.ozero.vpn.policy"
+vendor_rule_source="$repo_root/desktop/linux/49-ozero-vpn.rules"
+verifier_source="$repo_root/desktop/linux/ozero-auth-verify"
 auth_source="$repo_root/desktop/linux/ozero-auth-agent.c"
 tray_source="$repo_root/desktop/linux/ozero-tray.py"
 icon_source="$repo_root/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"
@@ -47,7 +49,7 @@ temporary_root="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 [[ -d "$deb_dir" && ! -L "$deb_dir" ]] || fail "Gradle Debian output directory is missing or is a symlink: $deb_dir"
 for source in "$helper_source" "$helper_assembler" "$hev_source" "$hev_sha256_source" "$awg_go_source" "$awg_tools_source" \
   "$awg_go_license_source" "$awg_tools_license_source" "$go_license_source" \
-  "$fptn_stager" "$awg_manifest_source" "$byedpi_source" "$singbox_source" "$singbox_library_source" "$singbox_license_source" "$policy_source" "$auth_source" "$auth_policy" "$tray_source" "$icon_source"; do
+  "$fptn_stager" "$awg_manifest_source" "$byedpi_source" "$singbox_source" "$singbox_library_source" "$singbox_license_source" "$policy_source" "$vendor_rule_source" "$verifier_source" "$auth_source" "$auth_policy" "$tray_source" "$icon_source"; do
   [[ -f "$source" && ! -L "$source" && -s "$source" ]] || fail "required payload file is missing, empty, or a symlink: $source"
 done
 python3 "$helper_assembler" --check || fail "generated Linux helper is stale"
@@ -439,7 +441,8 @@ for directory in \
   "$package_root/usr/share/applications" \
   "$package_root/usr/share/desktop-directories" \
   "$package_root/usr/share/polkit-1" \
-  "$package_root/usr/share/polkit-1/actions"; do
+  "$package_root/usr/share/polkit-1/actions" \
+  "$package_root/usr/share/polkit-1/rules.d"; do
   [[ ! -L "$directory" ]] || fail "package contains a symlink in a required path: ${directory#"$package_root"}"
   [[ ! -e "$directory" || -d "$directory" ]] || fail "package has a non-directory in a required path: ${directory#"$package_root"}"
 done
@@ -447,7 +450,8 @@ install -d -m 0755 \
   "$package_root/usr/libexec/ozero" \
   "$package_root/usr/share/applications" \
   "$package_root/usr/share/desktop-directories" \
-  "$package_root/usr/share/polkit-1/actions"
+  "$package_root/usr/share/polkit-1/actions" \
+  "$package_root/usr/share/polkit-1/rules.d"
 chmod 0755 \
   "$package_root/usr/libexec" \
   "$package_root/usr/libexec/ozero" \
@@ -458,6 +462,8 @@ chmod 0755 \
 
 for destination in \
   "$package_root/usr/libexec/ozero/ozero-net-helper" \
+  "$package_root/usr/libexec/ozero/ozero-auth-verify" \
+  "$package_root/usr/share/polkit-1/rules.d/49-ozero-vpn.rules" \
   "$package_root/usr/libexec/ozero/ozero-auth-agent" \
   "$package_root/usr/libexec/ozero/ozero-tray.py" \
   "$package_root/usr/libexec/ozero/hev-socks5-tunnel" \
@@ -495,6 +501,8 @@ install -m 0644 "$singbox_library_source" "$package_root/usr/libexec/ozero/libcr
 install -m 0644 "$singbox_license_source" "$package_root/usr/libexec/ozero/SING-BOX-LICENSE.txt"
 python3 "$fptn_stager" --source "$fptn_source" --package-root "$package_root" || fail "could not stage the exact immutable FPTN runtime"
 install -m 0644 "$policy_source" "$package_root/usr/share/polkit-1/actions/org.ozero.vpn.policy"
+install -m 0644 "$vendor_rule_source" "$package_root/usr/share/polkit-1/rules.d/49-ozero-vpn.rules"
+install -m 0755 "$verifier_source" "$package_root/usr/libexec/ozero/ozero-auth-verify"
 for directory in "$package_root/usr/lib" "$package_root/usr/lib/ozero" "$package_root/usr/lib/ozero/rulesets"; do
   [[ ! -L "$directory" ]] || fail "package contains a symlink in a required path: ${directory#"$package_root"}"
 done
@@ -528,6 +536,8 @@ expected = {
     "./usr/share/applications": ("drwxr-xr-x", "root/root"),
     "./usr/share/desktop-directories": ("drwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/ozero-net-helper": ("-rwxr-xr-x", "root/root"),
+    "./usr/libexec/ozero/ozero-auth-verify": ("-rwxr-xr-x", "root/root"),
+    "./usr/share/polkit-1/rules.d/49-ozero-vpn.rules": ("-rw-r--r--", "root/root"),
     "./usr/libexec/ozero/ozero-auth-agent": ("-rwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/ozero-tray.py": ("-rw-r--r--", "root/root"),
     "./opt/ozero/lib/Ozero.png": ("-rw-r--r--", "root/root"),

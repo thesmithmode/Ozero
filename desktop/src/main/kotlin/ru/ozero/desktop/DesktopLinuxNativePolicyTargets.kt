@@ -26,9 +26,7 @@ internal fun DesktopAppState.linuxConfiguredNativeTargetIds(
     if (isLinuxNativePolicyEngine("warp")) {
         if (warpSlot != null && warpRuntimeSupport.canConnect) add("warp")
         if (fptnToken != null && selectedFptnServer != null) add("fptn")
-        if (userPreferences.urNetworkTermsAccepted &&
-            UrnetworkDesktopHostAdapter.isSupportedPlatform()
-        ) {
+        if (UrnetworkDesktopHostAdapter.isSupportedPlatform()) {
             add("urnetwork")
         }
     }
@@ -134,10 +132,12 @@ private fun DesktopAppState.fptnPolicyFactory(group: String): PolicyTunTargetFac
     val token = checkNotNull(fptnToken)
     val candidates = fptnServerCandidates.also { check(it.isNotEmpty()) }
     val sni = fptnSni
+    val censorshipStrategy = userPreferences.fptnBypassMethod.strategyName
+    val automatic = fptnAutomaticSelection
     val owner = NativeAttemptOwner { check(fptnConnection.disconnectAndWait()) }
     return PolicyTunTargetFactory("fptn", owner) {
         val result = awaitNativeStart(
-            fptnConnection.connectEgressAsync(token, candidates, sni, group),
+            fptnConnection.connectEgressAsync(token, candidates, sni, group, censorshipStrategy, automatic),
             fptnConnection::cancelConnect,
         ) { outcome ->
             if (outcome == FptnDesktopConnection.StartAttemptResult.ACTIVE ||
@@ -166,7 +166,7 @@ private fun DesktopAppState.urNetworkPolicyFactory(group: String, ipv6: Boolean)
     }
     return PolicyTunTargetFactory("urnetwork", owner) {
         val target = urNetworkConnection.prepareEgressTarget(
-            termsAccepted = true, ipv6Enabled = ipv6, policyGroupId = group, onAdmission = owner::claim,
+            ipv6Enabled = ipv6, policyGroupId = group, onAdmission = owner::claim,
         )
         SwingUtilities.invokeLater { urNetworkSnapshot = urNetworkConnection.snapshot() }
         urNetworkConnection.reportOwnedExitOnEdt(target.exitSignal()) { profileError = it }

@@ -40,6 +40,7 @@ class DesktopSettingsSelectionCoverageMatrixTest {
                     onAutoStartToggle = {},
                     networkSettings = networkSettings(),
                     preferencesError = null,
+                    onBack = {},
                     onOpenSplitTunnel = {},
                     onNavigate = { destinations += it },
                 )
@@ -80,6 +81,7 @@ class DesktopSettingsSelectionCoverageMatrixTest {
                     onAutoStartToggle = {},
                     networkSettings = networkSettings(),
                     preferencesError = null,
+                    onBack = {},
                     onOpenSplitTunnel = {},
                     onNavigate = {},
                 )
@@ -113,6 +115,7 @@ class DesktopSettingsSelectionCoverageMatrixTest {
                     onAutoStartToggle = {},
                     networkSettings = networkSettings().copy(gfVpnSupported = gfVpnSupported),
                     preferencesError = null,
+                    onBack = {},
                     onOpenSplitTunnel = {},
                     onNavigate = {},
                 )

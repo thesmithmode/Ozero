@@ -29,8 +29,7 @@ class ByeDpiDesktopSettingsScreenMatrixTest {
         setContent {
             OzeroDesktopTheme {
                 ByeDpiDesktopSettingsScreen(
-                    available = true,
-                    unavailableReason = "",
+                    availability = ByeDpiScreenAvailability(true, ""),
                     state = state,
                     failure = "Tunnel failure",
                     operationPending = false,
@@ -61,8 +60,7 @@ class ByeDpiDesktopSettingsScreenMatrixTest {
             OzeroDesktopTheme {
                 Box(Modifier.size(700.dp, 900.dp)) {
                     ByeDpiDesktopSettingsScreen(
-                        available = false,
-                        unavailableReason = "ByeDPI cannot use the system tunnel",
+                        availability = ByeDpiScreenAvailability(false, "ByeDPI cannot use the system tunnel"),
                         state = DesktopVpnController.State.VERIFIED,
                         failure = null,
                         operationPending = false,

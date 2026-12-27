@@ -283,6 +283,11 @@ jobs:
         env:
           OZERO_LINUX_TEST_PROGRESS_DIR: ${{ runner.temp }}/ozero-linux-test-progress
         run: python3 .github/scripts/verify-linux-test-results.py
+      - name: Verify paired Linux screenshots
+        if: steps.desktop-coverage.outcome == 'success' && steps.linux-test-completeness.outcome == 'success'
+        run: |
+          python3 -m unittest scripts.coverage.test_screen_pairs
+          python3 -m scripts.coverage.screen_pairs desktop desktop/build/reports/ui-screens
       - name: Report Linux test progress
         if: always()
         shell: bash
@@ -3386,6 +3391,10 @@ jobs:
           if (-not (Get-ChildItem desktop/build/test-results/test -Filter 'TEST-*.xml' -File)) {
             throw 'Windows test shard produced no JUnit reports.'
           }
+          python -m unittest scripts.coverage.test_screen_pairs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m scripts.coverage.screen_pairs desktop desktop/build/reports/ui-screens --shard $env:WINDOWS_SHARD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Set-Content -LiteralPath desktop/build/jacoco/completed.txt -Value $env:WINDOWS_SHARD -Encoding ascii
       - name: Summarize slowest Windows test classes
         if: always()
@@ -3398,6 +3407,15 @@ jobs:
         with:
           name: desktop-test-reports-windows-${{ matrix.shard }}
           path: desktop/build/reports/tests/test/**
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Upload Windows UI screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        timeout-minutes: 10
+        with:
+          name: desktop-ui-screens-windows-${{ matrix.shard }}
+          path: desktop/build/reports/ui-screens/**/*.png
           if-no-files-found: ignore
           retention-days: 7
       - name: Record coverage run and commit

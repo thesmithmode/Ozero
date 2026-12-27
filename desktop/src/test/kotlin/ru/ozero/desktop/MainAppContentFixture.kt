@@ -36,7 +36,9 @@ internal abstract class MainAppContentFixture : MainOrchestrationFixture() {
                         setContent {
                             state.coroutineScope = rememberCoroutineScope()
                             scopeReady = true
-                            Box(Modifier.size(width, 800.dp).testTag("app_content_viewport")) { state.DesktopAppContent() }
+                            Box(Modifier.size(width, 800.dp).testTag("app_content_viewport")) {
+                                state.DesktopAppContent()
+                            }
                         }
                         settle()
                         scenario(state)

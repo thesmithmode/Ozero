@@ -12,6 +12,9 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.util.Properties
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.prefs.Preferences
 import org.json.JSONObject
 import ru.ozero.desktop.engines.fptn.isValidDesktopFptnSniDomain
@@ -19,6 +22,8 @@ import ru.ozero.desktop.engines.opera.OperaDesktopConfig
 import ru.ozero.desktop.engines.opera.OperaServerAddress
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationChoice
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopPerformanceSettings
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopProvideNetwork
+import ru.ozero.enginefptn.FptnBypassMethod
 import ru.ozero.enginewarp.DnsPresets
 
 private const val MAX_IDENTIFIER_LENGTH = 128
@@ -59,6 +64,12 @@ data class DesktopUserPreferences(
     val operaSelection: String = "FASTEST",
     val operaServerAddress: String? = null,
     val fptnSniDomain: String = DEFAULT_FPTN_SNI_DOMAIN,
+    val fptnBypassMethod: FptnBypassMethod = FptnBypassMethod.DEFAULT,
+    val fptnReconnectOnNetworkChange: Boolean = true,
+    val fptnReconnectOnIpChange: Boolean = false,
+    val fptnMaxReconnectAttempts: Int = 5,
+    val fptnReconnectPauseSeconds: Int = 2,
+    val fptnResetServerOnDisconnect: Boolean = true,
     val fptnServerId: String? = null,
     val singboxSortByName: Boolean = false,
     val urNetworkTermsAccepted: Boolean = false,
@@ -67,9 +78,11 @@ data class DesktopUserPreferences(
     val singboxProbeTimeoutSeconds: Int = 3,
     val urNetworkPerformance: UrnetworkDesktopPerformanceSettings? = null,
     val urNetworkLocation: UrnetworkDesktopLocationChoice? = null,
+    val urNetworkProvideNetwork: UrnetworkDesktopProvideNetwork = UrnetworkDesktopProvideNetwork.WIFI,
     val warpTransportId: String = if (manualEngineId == "MASQUE") "MASQUE" else "WARP",
 ) {
     init {
+        require(fptnMaxReconnectAttempts in 1..10 && fptnReconnectPauseSeconds in 1..10)
         require(singboxProbeTimeoutSeconds in 1..10) { "sing-box probe timeout must be 1–10 seconds" }
         require(DnsPresets.ALL.any { it.id == dnsPresetId }) { "dnsPresetId must match a supported DNS preset" }
         require(languageTag == null || isLanguageTag(languageTag)) {
@@ -284,6 +297,12 @@ class DesktopPreferencesStore(
             fptnSniDomain = properties.getProperty(KEY_FPTN_SNI_DOMAIN)
                 ?.takeIf(::isValidDesktopFptnSniDomain)
                 ?: DEFAULT_FPTN_SNI_DOMAIN,
+            fptnBypassMethod = FptnBypassMethod.fromStrategyName(properties.getProperty(KEY_FPTN_BYPASS_METHOD, "SNI")),
+            fptnReconnectOnNetworkChange = properties.getProperty("fptnReconnectOnNetworkChange") != "false",
+            fptnReconnectOnIpChange = properties.getProperty("fptnReconnectOnIpChange") == "true",
+            fptnMaxReconnectAttempts = properties.getProperty("fptnMaxReconnectAttempts")?.toIntOrNull()?.takeIf { it in 1..10 } ?: 5,
+            fptnReconnectPauseSeconds = properties.getProperty("fptnReconnectPauseSeconds")?.toIntOrNull()?.takeIf { it in 1..10 } ?: 2,
+            fptnResetServerOnDisconnect = properties.getProperty("fptnResetServerOnDisconnect") != "false",
             fptnServerId = properties.getProperty(KEY_FPTN_SERVER_ID)?.takeIf(::isFptnServerId),
             singboxSortByName = properties.getProperty(KEY_SINGBOX_SORT_BY_NAME) == "true",
             singboxProbeTimeoutSeconds = properties.getProperty(KEY_SINGBOX_PROBE_TIMEOUT_SECONDS)
@@ -294,6 +313,9 @@ class DesktopPreferencesStore(
                 runCatching { UrnetworkDesktopPerformanceSettings.decode(it) }.getOrNull()
             },
             urNetworkLocation = readUrnetworkLocation(properties),
+            urNetworkProvideNetwork = properties.getProperty(KEY_URNETWORK_PROVIDE_NETWORK)
+                ?.let { runCatching { UrnetworkDesktopProvideNetwork.valueOf(it) }.getOrNull() }
+                ?: UrnetworkDesktopProvideNetwork.WIFI,
             colorMode = properties.getProperty(KEY_COLOR_MODE)
                 ?.let { runCatching { DesktopColorMode.valueOf(it) }.getOrNull() }
                 ?: DesktopColorMode.DARK,
@@ -334,6 +356,12 @@ class DesktopPreferencesStore(
             setProperty(KEY_OPERA_SELECTION, preferences.operaSelection)
             preferences.operaServerAddress?.let { setProperty(KEY_OPERA_SERVER_ADDRESS, it) }
             setProperty(KEY_FPTN_SNI_DOMAIN, preferences.fptnSniDomain)
+            setProperty(KEY_FPTN_BYPASS_METHOD, preferences.fptnBypassMethod.strategyName)
+            setProperty("fptnReconnectOnNetworkChange", preferences.fptnReconnectOnNetworkChange.toString())
+            setProperty("fptnReconnectOnIpChange", preferences.fptnReconnectOnIpChange.toString())
+            setProperty("fptnMaxReconnectAttempts", preferences.fptnMaxReconnectAttempts.toString())
+            setProperty("fptnReconnectPauseSeconds", preferences.fptnReconnectPauseSeconds.toString())
+            setProperty("fptnResetServerOnDisconnect", preferences.fptnResetServerOnDisconnect.toString())
             preferences.fptnServerId?.let { setProperty(KEY_FPTN_SERVER_ID, it) }
             setProperty(KEY_SINGBOX_SORT_BY_NAME, preferences.singboxSortByName.toString())
             setProperty(KEY_SINGBOX_PROBE_TIMEOUT_SECONDS, preferences.singboxProbeTimeoutSeconds.toString())
@@ -341,6 +369,9 @@ class DesktopPreferencesStore(
             setProperty(KEY_URNETWORK_TERMS_ACCEPTED, preferences.urNetworkTermsAccepted.toString())
             preferences.urNetworkPerformance?.let { setProperty(KEY_URNETWORK_PERFORMANCE, it.encode()) }
             preferences.urNetworkLocation?.let { setProperty(KEY_URNETWORK_LOCATION, it.encode()) }
+            if (preferences.urNetworkProvideNetwork != UrnetworkDesktopProvideNetwork.WIFI) {
+                setProperty(KEY_URNETWORK_PROVIDE_NETWORK, preferences.urNetworkProvideNetwork.name)
+            }
             setProperty(KEY_COLOR_MODE, preferences.colorMode.name)
             if (onboardingPending) setProperty(KEY_ONBOARDING_PENDING, "true")
             pendingDisable?.let { setProperty(DesktopAutoStartDisableReceiptStore.KEY, it.encode()) }
@@ -358,7 +389,12 @@ class DesktopPreferencesStore(
             throw IOException("Desktop preferences path is not a regular file")
         }
         if (contents == null) {
-            Files.deleteIfExists(settingsFile)
+            preferencesWriteStarted()
+            try {
+                Files.deleteIfExists(settingsFile)
+            } finally {
+                preferencesWriteFinished()
+            }
         } else {
             replacePreferencesBytes(contents)
         }
@@ -368,27 +404,32 @@ class DesktopPreferencesStore(
         if (contents.size > MAX_FILE_SIZE_BYTES) {
             throw IOException("Desktop preferences file exceeds the size limit")
         }
-        Files.createDirectories(directory)
-        DesktopPrivateFiles.restrictDirectory(directory)
-        val temporaryFile = DesktopPrivateFiles.temporary(directory, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX)
+        preferencesWriteStarted()
         try {
-            FileChannel.open(temporaryFile, StandardOpenOption.WRITE).use { channel ->
-                val buffer = ByteBuffer.wrap(contents)
-                while (buffer.hasRemaining()) channel.write(buffer)
-                channel.force(true)
-            }
+            Files.createDirectories(directory)
+            DesktopPrivateFiles.restrictDirectory(directory)
+            val temporaryFile = DesktopPrivateFiles.temporary(directory, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX)
             try {
-                Files.move(
-                    temporaryFile,
-                    settingsFile,
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
-            } catch (unsupported: AtomicMoveNotSupportedException) {
-                throw IOException("Filesystem does not support atomic preference replacement", unsupported)
+                FileChannel.open(temporaryFile, StandardOpenOption.WRITE).use { channel ->
+                    val buffer = ByteBuffer.wrap(contents)
+                    while (buffer.hasRemaining()) channel.write(buffer)
+                    channel.force(true)
+                }
+                try {
+                    Files.move(
+                        temporaryFile,
+                        settingsFile,
+                        StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING,
+                    )
+                } catch (unsupported: AtomicMoveNotSupportedException) {
+                    throw IOException("Filesystem does not support atomic preference replacement", unsupported)
+                }
+            } finally {
+                Files.deleteIfExists(temporaryFile)
             }
         } finally {
-            Files.deleteIfExists(temporaryFile)
+            preferencesWriteFinished()
         }
     }
 
@@ -580,6 +621,34 @@ class DesktopPreferencesStore(
         }
 
     companion object {
+        private val changeRevision = AtomicLong()
+        private val activeWrites = AtomicInteger()
+        private val changeListeners = CopyOnWriteArrayList<() -> Unit>()
+
+        internal fun revision(): Long {
+            val before = changeRevision.get()
+            if (activeWrites.get() != 0) return Long.MIN_VALUE
+            val after = changeRevision.get()
+            return if (before == after && activeWrites.get() == 0) after else Long.MIN_VALUE
+        }
+
+        internal fun observeChanges(listener: () -> Unit): AutoCloseable {
+            changeListeners.add(listener)
+            return AutoCloseable { changeListeners.remove(listener) }
+        }
+
+        private fun preferencesWriteStarted() {
+            activeWrites.incrementAndGet()
+            changeRevision.incrementAndGet()
+            changeListeners.forEach { it() }
+        }
+
+        private fun preferencesWriteFinished() {
+            changeRevision.incrementAndGet()
+            activeWrites.decrementAndGet()
+            changeListeners.forEach { it() }
+        }
+
         internal fun hasLegacySetupMarker(): Boolean =
             Preferences.userRoot().node(LEGACY_PREFERENCES_NODE).get(LEGACY_APP_MODE_KEY, null) != null
 
@@ -612,6 +681,7 @@ class DesktopPreferencesStore(
         private const val KEY_OPERA_SELECTION = "operaSelection"
         private const val KEY_OPERA_SERVER_ADDRESS = "operaServerAddress"
         private const val KEY_FPTN_SNI_DOMAIN = "fptnSniDomain"
+        private const val KEY_FPTN_BYPASS_METHOD = "fptnBypassMethod"
         private const val KEY_FPTN_SERVER_ID = "fptnServerId"
         private const val KEY_SINGBOX_SORT_BY_NAME = "singboxSortByName"
         private const val KEY_SINGBOX_PROBE_TIMEOUT_SECONDS = "singboxProbeTimeoutSeconds"
@@ -619,6 +689,7 @@ class DesktopPreferencesStore(
         private const val KEY_URNETWORK_TERMS_ACCEPTED = "urNetworkTermsAccepted"
         private const val KEY_URNETWORK_PERFORMANCE = "urNetworkPerformance"
         private const val KEY_URNETWORK_LOCATION = "urNetworkLocation"
+        private const val KEY_URNETWORK_PROVIDE_NETWORK = "urNetworkProvideNetwork"
         private const val KEY_COLOR_MODE = "colorMode"
         private const val KEY_APP_MODE = "appMode"
         private const val LEGACY_PREFERENCES_NODE = "ru/ozero/desktop"

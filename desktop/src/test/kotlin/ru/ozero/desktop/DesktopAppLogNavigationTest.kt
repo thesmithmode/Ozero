@@ -8,8 +8,10 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
@@ -60,6 +62,7 @@ class DesktopAppLogNavigationTest {
                 waitForIdle()
                 onNode(hasText("Настройки") and hasClickAction()).performClick()
                 mainClock.advanceTimeBy(600)
+                onNodeWithTag(DesktopSettingsNavTestTags.SCROLL_CONTAINER).performScrollToNode(hasText("Логи"))
                 onAllNodesWithText("Логи").filterToOne(hasClickAction() and !isSelectable())
                     .performSemanticsAction(SemanticsActions.OnClick)
                 mainClock.advanceTimeBy(600)
@@ -95,6 +98,7 @@ class DesktopAppLogNavigationTest {
                 settle()
                 onNode(hasText("Настройки") and hasClickAction()).performClick()
                 settle()
+                onNodeWithTag(DesktopSettingsNavTestTags.SCROLL_CONTAINER).performScrollToNode(hasText("Логи"))
                 onAllNodesWithText("Логи").filterToOne(hasClickAction() and !isSelectable())
                     .performSemanticsAction(SemanticsActions.OnClick)
                 settle()

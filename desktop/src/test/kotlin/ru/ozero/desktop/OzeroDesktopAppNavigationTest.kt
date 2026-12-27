@@ -14,9 +14,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.filterToOne
-import androidx.compose.ui.test.hasAnySibling
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
@@ -63,7 +61,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             for (link in listOf("gfVPN", "Цепочка sing-box", "Раздельное туннелирование")) {
                 clickDock("Настройки")
                 clickText(link)
-                onNodeWithContentDescription("Назад").assertIsDisplayed()
+                backControl().assertIsDisplayed()
                 back()
                 onNodeWithTag("desktop-settings-list").assertIsDisplayed()
                 back()
@@ -187,7 +185,10 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                 clickDock("Настройки")
                 assertTrue(onAllNodesWithText("Внешний вид").fetchSemanticsNodes().isEmpty())
                 assertTrue(onAllNodesWithText("Тема оформления").fetchSemanticsNodes().isEmpty())
-                scrollToTarget(settingsScroll, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithTag(DesktopSettingsNavTestTags.LANGUAGE))
+                scrollToTarget(
+                    settingsScroll, DesktopSettingsNavTestTags.SCROLL_CONTAINER,
+                    onNodeWithTag(DesktopSettingsNavTestTags.LANGUAGE),
+                )
                 assertTrue(onAllNodesWithText("Язык").fetchSemanticsNodes().isNotEmpty())
                 assertTrue(onAllNodesWithText("Режим интерфейса").fetchSemanticsNodes().isEmpty())
                 back()
@@ -332,7 +333,10 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
         DesktopPreferencesStore().save(DesktopUserPreferences(manualEngineId = DesktopEngineOption.WARP.name))
         withApp {
             clickDock("Настройки")
-            scrollToTarget(checkNotNull(settingsOverviewScrollState), DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithTag("desktop-settings-engine-warp")).assertIsSelected()
+            scrollToTarget(
+                checkNotNull(settingsOverviewScrollState), DesktopSettingsNavTestTags.SCROLL_CONTAINER,
+                onNodeWithTag("desktop-settings-engine-warp"),
+            ).assertIsSelected()
             onNodeWithTag("desktop-settings-engine-masque").assertDoesNotExist()
             clickText("WARP")
             onNodeWithTag("warp_info_button").assertExists()
@@ -346,7 +350,10 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             assertEquals(DesktopEngineOption.WARP.name, DesktopPreferencesStore().load().manualEngineId)
             assertEquals(DesktopEngineOption.MASQUE.name, DesktopPreferencesStore().load().warpTransportId)
             back()
-            scrollToTarget(checkNotNull(settingsOverviewScrollState), DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithTag("desktop-settings-engine-warp")).assertIsSelected()
+            scrollToTarget(
+                checkNotNull(settingsOverviewScrollState), DesktopSettingsNavTestTags.SCROLL_CONTAINER,
+                onNodeWithTag("desktop-settings-engine-warp"),
+            ).assertIsSelected()
             clickText("WARP")
             onNodeWithTag("warp_transport_masque").assertIsSelected()
             onNodeWithTag("warp_transport_awg").performClick()
@@ -389,7 +396,8 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             clickDock("Параметры")
             settle()
 
-            onNodeWithText("Импортировать JSON-профиль").assertIsDisplayed()
+            onNodeWithTag("singbox_add_button").assertIsEnabled().performClick()
+            onNodeWithText("Загрузить из файла").assertIsDisplayed().assertIsEnabled()
             assertEquals(DesktopEngineOption.SINGBOX.name, DesktopPreferencesStore().load().manualEngineId)
         }
 
@@ -441,24 +449,18 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
         withApp(singboxSettingsScrollState = singboxScroll) {
             clickDock("Настройки")
             clickText("Sing-box")
+            openSingboxAdd("Добавить ссылки вручную")
             val shareLinks = onNode(hasSetTextAction() and hasText("Ссылки серверов"))
-            scrollTo(singboxScroll, shareLinks)
             shareLinks.performTextReplacement("not a supported link")
-            scrollTo(singboxScroll, onNodeWithText("Разобрать ссылки"))
             clickText("Разобрать ссылки")
             val invalidLinkError = onNodeWithText("Не найдены поддерживаемые серверы.")
-            scrollTo(singboxScroll, invalidLinkError)
             invalidLinkError.assertIsDisplayed()
 
-            scrollTo(singboxScroll, shareLinks)
             shareLinks.performTextReplacement("trojan://p@trojan.example:443#Trojan")
-            scrollTo(singboxScroll, onNodeWithText("Разобрать ссылки"))
             clickText("Разобрать ссылки")
             val importedProfile = onNodeWithText("Trojan")
-            scrollTo(singboxScroll, importedProfile)
             importedProfile.assertIsDisplayed()
             clickText("Выбрать")
-            scrollTo(singboxScroll, onNodeWithText("Сохранить выбранный профиль"))
             onNodeWithText("Сохранить выбранный профиль").assertIsEnabled().assertIsDisplayed()
             clickText("Сохранить выбранный профиль")
             settle()
@@ -477,11 +479,11 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
         withApp(singboxSettingsScrollState = reopenedScroll) {
             clickDock("Настройки")
             clickText("Sing-box")
+            onNodeWithTag("singbox_more_button").performClick()
+            onNodeWithText("Локальный профиль").performClick()
             val savedSelection = onNodeWithText("Выбор сохранён")
-            scrollTo(reopenedScroll, savedSelection)
             savedSelection.assertIsDisplayed().assertIsNotEnabled()
             val menu = onNodeWithTag("desktop-singbox-profile-actions")
-            scrollTo(reopenedScroll, menu)
             menu.performClick()
             onNodeWithText("Экспортировать JSON-профиль").assertIsEnabled().assertIsDisplayed()
         }
@@ -511,8 +513,8 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             )
             withApp {
                 clickDock("Параметры")
-                onNode(hasText(destinationTitle) and hasAnySibling(hasContentDescription("Назад")))
-                    .assertIsDisplayed()
+                onNodeWithText(destinationTitle).assertIsDisplayed()
+                backControl().assertIsDisplayed().assertIsEnabled()
                 back()
                 onNode(hasText("Главная") and hasClickAction()).assertExists()
                 assertTrue(onAllNodesWithText("Назад").fetchSemanticsNodes().isEmpty())

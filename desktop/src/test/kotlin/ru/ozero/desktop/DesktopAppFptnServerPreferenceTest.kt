@@ -8,11 +8,12 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
 import java.nio.file.Path
@@ -155,8 +156,8 @@ class DesktopAppFptnServerPreferenceTest {
         onAllNodesWithText("Настройки").filterToOne(hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
-        onAllNodesWithText("FPTN", substring = true)
-            .filterToOne(hasClickAction() and !isSelectable())
+        onNodeWithTag("desktop-settings-list").performScrollToNode(hasTestTag("settings_fptn_row"))
+        onNodeWithTag("settings_fptn_row")
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
     }

@@ -252,7 +252,7 @@ object UrnetworkDesktopAvailability {
             return Diagnostic(
                 code = Code.HOST_RUNTIME_READY,
                 target = target,
-                message = "URnetwork can connect on $target after visible terms acceptance.",
+                message = "URnetwork host runtime is available on $target.",
             )
         }
         return when (val validation = UrnetworkDesktopSessionConfig.validate(configJson)) {

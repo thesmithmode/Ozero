@@ -39,6 +39,8 @@ internal interface UrnetworkNativeApi : Library {
     fun urnet_api_network_create(api: Long, argsJson: String, callback: AuthCallback, userData: Pointer?)
     fun urnet_api_set_by_jwt(api: Long, byJwt: String)
     fun urnet_api_auth_network_client(api: Long, argsJson: String, callback: AuthCallback, userData: Pointer?)
+    fun urnet_ozero_registration_endpoint(api: Long, error: PointerByReference): Pointer?
+    fun urnet_ozero_register_client(api: Long, argsJson: String, timeoutMillis: Long, error: PointerByReference): Pointer?
     fun urnet_new_device_local_with_defaults(
         space: Long,
         clientJwt: String,
@@ -72,6 +74,7 @@ internal interface UrnetworkNativeApi : Library {
     fun urnet_connect_view_controller_get_connected(controller: Long): Byte
     fun urnet_connect_view_controller_get_connection_status(controller: Long): Pointer?
     fun urnet_ozero_provider_ready(controller: Long, expectedJson: String): Byte
+    fun urnet_ozero_set_providing(device: Long, enabled: Byte): Byte
     fun urnet_connect_view_controller_disconnect(controller: Long)
     fun urnet_connect_view_controller_close(controller: Long)
     fun urnet_device_local_add_receive_packet_batch(
@@ -126,6 +129,9 @@ internal object UrnetworkNativeLibrary {
             libraryPath.toFile().deleteOnExit()
             val api = bind(libraryPath)
             check(api.urnet_abi_version() == ABI_VERSION) { "URnetwork SDK ABI is incompatible" }
+            check(runCatching { api.urnet_ozero_set_providing(0L, 0) == 0.toByte() }.getOrDefault(false)) {
+                "URnetwork SDK provide ABI is incompatible"
+            }
             if (target.fileName == "libURnetworkSdk.so") {
                 val compatible = runCatching { api.urnet_ozero_provider_ready(0L, "{}") == 0.toByte() }
                     .getOrDefault(false)

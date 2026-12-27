@@ -33,10 +33,17 @@ internal class UrnetworkDesktopHostAdapter(
     private val endpointResolver: ((String) -> List<String>)? = null,
     private val performanceSettings: () -> UrnetworkDesktopPerformanceSettings? = { null },
     private val sdkLoader: (String) -> UrnetworkNativeLibrary.Loaded = UrnetworkNativeLibrary::load,
+    private val credentialVault: UrnetworkCredentialVault = urnetworkCredentialVault(storageDirectory),
     private val selectedLocation: () -> UrnetworkDesktopLocationChoice? = { null },
+    private val provideSettings: () -> UrnetworkDesktopProvideNetwork = { UrnetworkDesktopProvideNetwork.WIFI },
+    private val networkUnmetered: () -> Boolean = { UrnetworkNetworkCost.unmetered() },
+    private val providePolicyIntervalMillis: Long = 10_000L,
 ) {
-    fun start(termsAccepted: Boolean): UrnetworkDesktopSdkSession {
-        require(termsAccepted) { "URnetwork terms must be accepted before connecting" }
+    private fun mayProvide(): Boolean {
+        return provideSettings() == UrnetworkDesktopProvideNetwork.ALL || networkUnmetered()
+    }
+
+    fun start(): UrnetworkDesktopSdkSession {
         val performance = performanceSettings()
         val location = selectedLocation()
         val linux = isLinux()
@@ -57,11 +64,13 @@ internal class UrnetworkDesktopHostAdapter(
                 routeLease = CompositeRouteLease(routeLease, tunLease),
                 storageDirectory = storageDirectory,
                 appVersion = appVersion,
-                termsAccepted = termsAccepted,
                 callerOwnsStartupResources = true,
                 performanceSettings = performance,
                 selectedLocation = location,
+                providePolicy = ::mayProvide,
+                providePolicyIntervalMillis = providePolicyIntervalMillis,
                 sdkLoader = sdkLoader,
+                credentialVault = credentialVault,
             )
         } catch (failure: Throwable) {
             val pendingRoutes = routeLease ?: (failure as? RouteConfigurationException)?.pendingCleanup
@@ -86,11 +95,9 @@ internal class UrnetworkDesktopHostAdapter(
     }
 
     fun prepareEgressTarget(
-        termsAccepted: Boolean,
         ipv6Enabled: Boolean = true,
         policyGroupId: String? = null,
     ): UrnetworkDesktopEgressTarget {
-        require(termsAccepted) { "URnetwork terms must be accepted before connecting" }
         val performance = performanceSettings()
         val location = selectedLocation()
         val linux = isLinux()
@@ -125,11 +132,13 @@ internal class UrnetworkDesktopHostAdapter(
                     routeLease = CompositeRouteLease(null, activeTunLease),
                     storageDirectory = storageDirectory,
                     appVersion = appVersion,
-                    termsAccepted = termsAccepted,
                     callerOwnsStartupResources = true,
                     performanceSettings = performance,
                     selectedLocation = location,
+                    providePolicy = ::mayProvide,
+                    providePolicyIntervalMillis = providePolicyIntervalMillis,
                     sdkLoader = sdkLoader,
+                    credentialVault = credentialVault,
                     controlPinsJson = if (linux) controlPlanePinsJson(metadata.controlPlaneEndpoints) else null,
                 )
             }

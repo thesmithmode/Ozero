@@ -60,6 +60,7 @@ internal class MainProfileBackupContentTest : MainAppContentFixture() {
         }) { state ->
             click("Импорт из файла .conf")
             awaitState { state.warpProfiles.size == 2 }
+            assertEquals(1, state.warpImportSuccessCount)
             val imported = state.warpProfileStore.load()
             assertEquals(listOf("Ozero-1", "Ozero-2"), imported.map { it.name })
             val selected = imported.last().id
@@ -72,6 +73,7 @@ internal class MainProfileBackupContentTest : MainAppContentFixture() {
             settle()
             click("Импорт из файла .conf")
             awaitMessage("Достигнут лимит сохранённых WARP-профилей.")
+            assertEquals(1, state.warpImportSuccessCount)
             assertEquals(limit.map { it.id }, state.warpProfileStore.load().map { it.id })
             assertEquals(selected, state.preferredWarpProfileId)
         }

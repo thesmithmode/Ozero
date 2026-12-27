@@ -1,6 +1,7 @@
 package ru.ozero.desktop.engines.urnetwork
 
 import com.sun.jna.Pointer
+import com.sun.jna.ptr.PointerByReference
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.nio.ByteBuffer
@@ -11,6 +12,8 @@ import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.Signature
+import java.security.SecureRandom
+import java.util.UUID
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
@@ -28,10 +31,10 @@ internal class UrnetworkDesktopAuthBootstrapper(
     private val storageDirectory: Path,
     private val appVersion: String,
     private val authTimeoutMillis: Long = TimeUnit.SECONDS.toMillis(AUTH_TIMEOUT_SECONDS),
+    private val vault: UrnetworkCredentialVault = urnetworkCredentialVault(storageDirectory),
     private val randomName: () -> String = ::newNetworkName,
 ) {
-    fun bootstrap(termsAccepted: Boolean, controlPinsJson: String? = null): BootstrapResult {
-        require(termsAccepted) { "URnetwork terms must be accepted before account bootstrap" }
+    fun bootstrap(controlPinsJson: String? = null): BootstrapResult {
         Files.createDirectories(storageDirectory)
         DesktopPrivateFiles.restrictOwnedDirectory(storageDirectory)
         if ("posix" !in storageDirectory.fileSystem.supportedFileAttributeViews()) setOwnerOnlyAcl(storageDirectory)
@@ -61,10 +64,7 @@ internal class UrnetworkDesktopAuthBootstrapper(
             val api = nativeApi.urnet_network_space_get_api(space)
             check(api != 0L) { "URnetwork authentication API is unavailable" }
             val clientJwt = try {
-                val identity = DeviceIdentity.loadOrCreate(storageDirectory.resolve(IDENTITY_FILE))
-                val byJwt = authenticateNetwork(api, identity)
-                nativeApi.urnet_api_set_by_jwt(api, byJwt)
-                acquireClientJwt(api)
+                credentials(api)
             } finally {
                 nativeApi.urnet_release(api)
             }
@@ -91,6 +91,131 @@ internal class UrnetworkDesktopAuthBootstrapper(
             }
             throw failure
         }
+    }
+
+    private fun credentials(api: Long): String = synchronized(CREDENTIAL_LOCK) {
+        val cacheKey = storageDirectory.toAbsolutePath().normalize()
+        var record = try {
+            vault.load()?.let { JSONObject(String(it, Charsets.UTF_8)) }
+        } catch (failure: UrnetworkVaultUnavailable) {
+            val cached = AUTHORIZED[cacheKey]?.let(::JSONObject) ?: throw failure
+            val client = cached.optString("clientJwt").takeIf(String::isNotBlank) ?: throw failure
+            cached.optString("byJwt").takeIf(String::isNotBlank)?.let { nativeApi.urnet_api_set_by_jwt(api, it) }
+            return@synchronized client
+        }
+        if (record == null) {
+            val legacy = storageDirectory.resolve(IDENTITY_FILE)
+            val hasLegacy = Files.exists(legacy, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+            val identity = if (hasLegacy) DeviceIdentity.loadLegacy(legacy) else DeviceIdentity.generate()
+            record = JSONObject().put("identity", Base64.getEncoder().encodeToString(identity.encode()))
+                .put("signupAllowed", !hasLegacy)
+            saveRecord(record)
+            if (hasLegacy) Files.delete(legacy)
+        } else {
+            // Old draft records may contain session data; never write it back.
+            if (listOf("byJwt", "clientJwt", "networkSpaceJson", "instanceId", "appVersion").any(record::has)) {
+                saveRecord(record)
+            }
+        }
+        val stored = record
+        val cached = AUTHORIZED[cacheKey]?.let(::JSONObject)
+        if (cached != null && cached.optString("identity") == stored.optString("identity") &&
+            cached.optString("clientId") == stored.optString("clientId")
+        ) {
+            cached.optString("clientJwt").takeIf(String::isNotBlank)?.let {
+                cached.optString("byJwt").takeIf(String::isNotBlank)?.let { token -> nativeApi.urnet_api_set_by_jwt(api, token) }
+                return@synchronized it
+            }
+        }
+        val identity = DeviceIdentity.decode(Base64.getDecoder().decode(stored.getString("identity")))
+        val byJwt = authenticateNetwork(api, identity, stored.optBoolean("signupAllowed", false)) {
+            stored.put("signupAllowed", false)
+            saveRecord(stored)
+        }
+        if (stored.optBoolean("signupAllowed", false)) {
+            stored.put("signupAllowed", false)
+            saveRecord(stored)
+        }
+        nativeApi.urnet_api_set_by_jwt(api, byJwt)
+        val clientId = stored.optString("clientId").takeIf(String::isNotBlank)
+        val clientJwt = if (clientId != null) {
+            acquireClientJwt(api, clientId)
+        } else {
+            registerClient(api, stored)
+        }
+        AUTHORIZED[cacheKey] = JSONObject().put("identity", stored.getString("identity"))
+            .put("clientId", stored.getString("clientId")).put("byJwt", byJwt).put("clientJwt", clientJwt).toString()
+        clientJwt
+    }
+
+    private fun saveRecord(record: JSONObject) {
+        val durable = JSONObject()
+        listOf("identity", "signupAllowed", "clientId", "pendingRegistration").forEach { key ->
+            if (record.has(key)) durable.put(key, record.get(key))
+        }
+        vault.save(durable.toString().toByteArray(Charsets.UTF_8))
+    }
+
+    private fun registrationCall(call: (PointerByReference) -> Pointer?): String {
+        val error = PointerByReference()
+        val result = call(error)
+        val detail = UrnetworkNativeLibrary.takeString(nativeApi, error.value)
+        val value = UrnetworkNativeLibrary.takeString(nativeApi, result)
+        if (detail != null || value.isNullOrBlank()) {
+            throw IllegalStateException(authMessage(UrnetworkAuthAction.CLIENT, UrnetworkAuthCategory.UNAVAILABLE))
+        }
+        return value
+    }
+
+    private fun registerClient(api: Long, record: JSONObject): String {
+        val endpoint = registrationCall { nativeApi.urnet_ozero_registration_endpoint(api, it) }
+        var pending = record.optJSONObject("pendingRegistration")
+        if (pending == null) {
+            fun nonce(): String = ByteArray(32).also { SecureRandom().nextBytes(it) }
+                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            val request = JSONObject().put("schema", "urnetwork-client-registration-v1")
+                .put("registration_id", nonce()).put("scope_sha256", nonce())
+                .put("description", DEVICE_DESCRIPTION).put("device_spec", DEVICE_SPEC)
+            pending = JSONObject().put("endpoint", endpoint).put("request", request)
+            record.put("pendingRegistration", pending)
+            saveRecord(record)
+        }
+        val operation = requireNotNull(pending)
+        check(operation.getString("endpoint") == endpoint) { "URnetwork client registration endpoint changed" }
+        check(!operation.optBoolean("blocked", false)) { "URnetwork client registration requires recovery" }
+        val error = PointerByReference()
+        val result = nativeApi.urnet_ozero_register_client(api, operation.getJSONObject("request").toString(),
+            authTimeoutMillis.coerceIn(1L, 300_000L), error)
+        val outcome = UrnetworkNativeLibrary.takeString(nativeApi, error.value)
+        val response = UrnetworkNativeLibrary.takeString(nativeApi, result)
+        if (outcome != null || response == null) {
+            if (outcome != "transient") {
+                operation.put("blocked", true)
+                saveRecord(record)
+            }
+            throw IllegalStateException(authMessage(UrnetworkAuthAction.CLIENT, UrnetworkAuthCategory.UNAVAILABLE))
+        }
+        val token: String
+        val id: String
+        try {
+            val payload = parseAuthResponse(response, UrnetworkAuthAction.CLIENT)
+            token = parseClientCredential(response)
+            id = payload.optString("client_id")
+            val parsed = UUID.fromString(id)
+            require(parsed.toString() == id.lowercase() && parsed != UUID(0, 0))
+        } catch (failure: IllegalStateException) {
+            operation.put("blocked", true)
+            saveRecord(record)
+            throw failure
+        } catch (failure: IllegalArgumentException) {
+            operation.put("blocked", true)
+            saveRecord(record)
+            throw IllegalStateException("URnetwork client registration returned an invalid identity")
+        }
+        record.put("clientId", id)
+        record.remove("pendingRegistration")
+        saveRecord(record)
+        return token
     }
 
     private fun validatedSessionConfig(clientJwt: String): UrnetworkDesktopSessionConfig {
@@ -129,7 +254,7 @@ internal class UrnetworkDesktopAuthBootstrapper(
             )
     }
 
-    private fun authenticateNetwork(api: Long, identity: DeviceIdentity): String {
+    private fun authenticateNetwork(api: Long, identity: DeviceIdentity, allowSignup: Boolean, beforeSignup: () -> Unit): String {
         val loginMessage = requestWalletChallenge(api, identity.walletAddress)
         val loginProof = identity.walletAuth(loginMessage)
         try {
@@ -137,45 +262,17 @@ internal class UrnetworkDesktopAuthBootstrapper(
         } catch (failure: AuthTransportException) {
             throw failure
         } catch (failure: IllegalStateException) {
-            return retryAsGuest(api, failure)
+            throw failure
         }
+        check(allowSignup) { "URnetwork existing identity could not be authenticated" }
 
         // Login consumes its challenge even for an unbound wallet. A challenge failure
         // must stop here before either wallet signup or the legacy guest fallback.
         val createMessage = requestWalletChallenge(api, identity.walletAddress)
         check(createMessage != loginMessage) { "URnetwork wallet challenge was already used" }
         val createProof = identity.walletAuth(createMessage)
-        return try {
-            createWalletNetwork(api, createProof)
-        } catch (failure: AuthTransportException) {
-            throw failure
-        } catch (failure: IllegalStateException) {
-            retryAsGuest(api, failure)
-        }
-    }
-
-    private fun retryAsGuest(api: Long, walletFailure: IllegalStateException): String = try {
-        createGuestNetwork(api)
-    } catch (guestFailure: IllegalStateException) {
-        guestFailure.addSuppressed(walletFailure)
-        throw IllegalStateException("${guestFailure.message} (wallet: ${walletFailure.message})", guestFailure)
-    }
-
-    private fun createGuestNetwork(api: Long): String {
-        val createResult = callAuth(UrnetworkAuthAction.CREATE) { callback, context ->
-            nativeApi.urnet_api_network_create(
-                api,
-                JSONObject().put("terms", true).put("guest_mode", true).toString(),
-                callback,
-                context,
-            )
-        }
-        val create = parseAuthResponse(createResult, UrnetworkAuthAction.CREATE)
-        create.optJSONObject("error")?.let {
-            throw IllegalStateException(authMessage(UrnetworkAuthAction.CREATE, UrnetworkAuthCategory.REJECTED))
-        }
-        return create.optJSONObject("network")?.credential("by_jwt")
-            ?: throw IllegalStateException("URnetwork guest network returned no credential")
+        beforeSignup()
+        return createWalletNetwork(api, createProof)
     }
 
     private fun loginWallet(api: Long, walletAuth: JSONObject): String? {
@@ -217,17 +314,22 @@ internal class UrnetworkDesktopAuthBootstrapper(
             ?: throw IllegalStateException("URnetwork network creation returned no credential")
     }
 
-    private fun acquireClientJwt(api: Long): String {
+    private fun acquireClientJwt(api: Long, clientId: String): String {
         val response = callAuth(UrnetworkAuthAction.CLIENT) { callback, context ->
             nativeApi.urnet_api_auth_network_client(
                 api,
                 JSONObject()
                     .put("description", DEVICE_DESCRIPTION)
                     .put("device_spec", DEVICE_SPEC)
+                    .put("client_id", clientId)
                     .toString(),
                 callback,
                 context,
             )
+        }
+        val payload = parseAuthResponse(response, UrnetworkAuthAction.CLIENT)
+        if (payload.has("client_id")) check(payload.optString("client_id") == clientId) {
+            "URnetwork client identity changed"
         }
         return parseClientCredential(response)
     }
@@ -318,72 +420,48 @@ internal class UrnetworkDesktopAuthBootstrapper(
                 .put("blockchain", WALLET_BLOCKCHAIN)
         }
 
+        fun encode(): ByteArray = ByteArrayOutputStream().use { bytes ->
+            DataOutputStream(bytes).use { output ->
+                output.writeInt(keyPair.private.encoded.size)
+                output.write(keyPair.private.encoded)
+                output.write(keyPair.public.encoded)
+            }
+            bytes.toByteArray()
+        }
+
         companion object {
-            fun loadOrCreate(path: Path): DeviceIdentity {
-                if (Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                    require(Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                        "Stored URnetwork identity is not a regular file"
-                    }
-                    require(Files.size(path) <= MAX_IDENTITY_FILE_BYTES) { "Stored URnetwork identity is too large" }
-                    DesktopPrivateFiles.requirePrivateOwnedFile(path)
-                    val bytes = Files.readAllBytes(path)
-                    try {
-                        val input = ByteBuffer.wrap(bytes)
-                        require(input.remaining() >= Int.SIZE_BYTES) { "Stored URnetwork identity is invalid" }
-                        val privateLength = input.int
-                        require(privateLength in 1..MAX_KEY_BYTES && input.remaining() > privateLength) {
-                            "Stored URnetwork identity is invalid"
-                        }
-                        val privateBytes = ByteArray(privateLength).also(input::get)
-                        val publicBytes = ByteArray(input.remaining()).also(input::get)
-                        val factory = KeyFactory.getInstance("Ed25519")
-                        return try {
-                            DeviceIdentity(
-                                KeyPair(
-                                    factory.generatePublic(X509EncodedKeySpec(publicBytes)),
-                                    factory.generatePrivate(PKCS8EncodedKeySpec(privateBytes)),
-                                ),
-                            )
-                        } finally {
-                            privateBytes.fill(0)
-                            publicBytes.fill(0)
-                        }
-                    } finally {
-                        bytes.fill(0)
-                    }
+            fun generate() = DeviceIdentity(KeyPairGenerator.getInstance("Ed25519").generateKeyPair())
+
+            fun loadLegacy(path: Path): DeviceIdentity {
+                require(Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    "Stored URnetwork identity is not a regular file"
                 }
-                val keyPair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
-                val payload = ByteArrayOutputStream().use { bytes ->
-                    DataOutputStream(bytes).use { output ->
-                        output.writeInt(keyPair.private.encoded.size)
-                        output.write(keyPair.private.encoded)
-                        output.write(keyPair.public.encoded)
-                    }
-                    bytes.toByteArray()
-                }
-                try {
-                    writePrivateAtomically(path, payload)
-                } finally {
-                    payload.fill(0)
-                }
-                return DeviceIdentity(keyPair)
+                require(Files.size(path) <= MAX_IDENTITY_FILE_BYTES) { "Stored URnetwork identity is too large" }
+                DesktopPrivateFiles.requirePrivateOwnedFile(path)
+                return decode(Files.readAllBytes(path))
             }
 
-            private fun writePrivateAtomically(path: Path, bytes: ByteArray) {
-                Files.createDirectories(path.parent)
-                DesktopPrivateFiles.restrictOwnedDirectory(path.parent)
-                val temporary = DesktopPrivateFiles.temporary(path.parent, ".ozero-urnetwork-key-", ".tmp")
+            fun decode(bytes: ByteArray): DeviceIdentity {
                 try {
-                    DesktopPrivateFiles.secureOwnedFile(temporary)
-                    Files.write(temporary, bytes)
-                    try {
-                        Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE)
-                    } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                        Files.move(temporary, path)
+                    val input = ByteBuffer.wrap(bytes)
+                    require(input.remaining() >= Int.SIZE_BYTES) { "Stored URnetwork identity is invalid" }
+                    val privateLength = input.int
+                    require(privateLength in 1..MAX_KEY_BYTES && input.remaining() > privateLength) {
+                        "Stored URnetwork identity is invalid"
                     }
-                } finally {
-                    Files.deleteIfExists(temporary)
-                }
+                    val privateBytes = ByteArray(privateLength).also(input::get)
+                    val publicBytes = ByteArray(input.remaining()).also(input::get)
+                    try {
+                        val factory = KeyFactory.getInstance("Ed25519")
+                        return DeviceIdentity(KeyPair(
+                            factory.generatePublic(X509EncodedKeySpec(publicBytes)),
+                            factory.generatePrivate(PKCS8EncodedKeySpec(privateBytes)),
+                        ))
+                    } finally {
+                        privateBytes.fill(0)
+                        publicBytes.fill(0)
+                    }
+                } finally { bytes.fill(0) }
             }
         }
     }
@@ -391,6 +469,8 @@ internal class UrnetworkDesktopAuthBootstrapper(
     private companion object {
         // The SDK may call back after timeout. Keep one JNA trampoline alive and pass
         // a unique opaque userData token, never a pointer into per-request storage.
+        val CREDENTIAL_LOCK = Any()
+        val AUTHORIZED = ConcurrentHashMap<Path, String>()
         val NEXT_TOKEN = AtomicLong(0x1_0000_0000L)
         val PENDING = ConcurrentHashMap<Long, CompletableFuture<AuthResponse>>()
         val AUTH_CALLBACK = UrnetworkNativeApi.AuthCallback { context, json, error ->

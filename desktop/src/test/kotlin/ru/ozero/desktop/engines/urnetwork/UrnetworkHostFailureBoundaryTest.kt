@@ -37,14 +37,14 @@ class UrnetworkHostFailureBoundaryTest {
             assertEquals("URnetwork is already starting or connected", preparing.message)
             assertTrue(connection.cancelConnect())
             assertFalse(Thread.currentThread().isInterrupted)
-            val retry = assertThrows(IllegalStateException::class.java) { connection.connect(true) }
+            val retry = assertThrows(IllegalStateException::class.java) { connection.connect() }
             assertEquals("URnetwork startup cleanup is still pending", retry.message)
             val egressRetry = assertThrows(IllegalStateException::class.java) { connection.prepareEgressTarget(true) }
             assertEquals("URnetwork startup cleanup is still pending", egressRetry.message)
             throw pending
         }
         try {
-            assertSame(pending, assertThrows(UrnetworkStartupCleanupException::class.java) { connection.connect(true) })
+            assertSame(pending, assertThrows(UrnetworkStartupCleanupException::class.java) { connection.connect() })
             assertFalse(connection.startupCleanupComplete())
             assertEquals(UrnetworkDesktopConnection.State.FAILED, connection.snapshot().state)
             assertSame(pending, connection.snapshot().diagnosticFailure)
@@ -86,7 +86,7 @@ class UrnetworkHostFailureBoundaryTest {
             assertEquals("unknown unknown", diagnostic.target)
             assertEquals(UrnetworkDesktopAvailability.Code.UNSUPPORTED_PLATFORM, diagnostic.code)
             val host = UrnetworkDesktopHostAdapter(Path.of("."), "fixture")
-            assertThrows(UnsupportedOperationException::class.java) { host.start(true) }
+            assertThrows(UnsupportedOperationException::class.java) { host.start() }
             assertThrows(UnsupportedOperationException::class.java) { host.prepareEgressTarget(true) }
         } finally {
             System.setProperty("os.name", os)
@@ -103,7 +103,7 @@ class UrnetworkHostFailureBoundaryTest {
             assertNull(target.metadata.parentHelperLeaseId)
             assertEquals(UrnetworkDesktopConnection.State.STARTING, connection.snapshot().state)
             assertThrows(IllegalStateException::class.java) { connection.prepareEgressTarget(true) }
-            assertThrows(IllegalStateException::class.java) { connection.connect(true) }
+            assertThrows(IllegalStateException::class.java) { connection.connect() }
             assertThrows(IllegalArgumentException::class.java) { target.start(emptyList()) }
             assertFalse(target.isReady)
             assertFalse(connection.markVerified())
@@ -164,7 +164,7 @@ class UrnetworkHostFailureBoundaryTest {
             }
         }
         try {
-            assertSame(failure, assertThrows(IOException::class.java) { connection.connect(true) })
+            assertSame(failure, assertThrows(IOException::class.java) { connection.connect() })
             assertTrue(connection.snapshot().cleanupPending)
             assertSame(failure, connection.snapshot().diagnosticFailure)
             assertThrows(IllegalStateException::class.java) { connection.prepareEgressTarget(true) }

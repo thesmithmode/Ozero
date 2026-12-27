@@ -21,6 +21,27 @@ import org.junit.jupiter.api.parallel.Resources
 
 class UrnetworkNativeLibraryTest {
     @Test
+    fun `missing provide ABI rejects both platforms before creating storage`(@TempDir temp: Path) {
+        for (os in listOf("Linux", "Windows")) {
+            val storage = temp.resolve(os)
+            val sdk = api { method, _ ->
+                when (method) {
+                    "urnet_abi_version" -> 2
+                    "urnet_ozero_set_providing" -> throw UnsatisfiedLinkError("missing native symbol")
+                    else -> error(method)
+                }
+            }
+            val failure = assertThrows(IllegalStateException::class.java) {
+                UrnetworkNativeLibrary.loadOnce(storage.toString(),
+                    target = UrnetworkNativeLibrary.target(os, "amd64"),
+                    openResource = { "fixture".byteInputStream() }, bind = { sdk })
+            }
+            assertEquals("URnetwork SDK provide ABI is incompatible", failure.message)
+            assertFalse(Files.exists(storage))
+        }
+    }
+
+    @Test
     fun `isolated SDK initialization stages its resource and owns the returned version string`(@TempDir temp: Path) {
         for (version in listOf(null, "2.1")) {
             val storage = temp.resolve("storage")
@@ -30,6 +51,7 @@ class UrnetworkNativeLibraryTest {
                 val sdk = api { method, args ->
                     when (method) {
                         "urnet_abi_version" -> 2
+                        "urnet_ozero_set_providing" -> 0.toByte()
                         "urnet_set_log_dir" -> {
                             assertEquals(storage.toString(), args!![0])
                             assertTrue(Files.isDirectory(storage))
@@ -85,6 +107,7 @@ class UrnetworkNativeLibraryTest {
                 val sdk = api { method, args ->
                     when (method) {
                         "urnet_abi_version" -> if (mode == "abi") 3 else 2
+                        "urnet_ozero_set_providing" -> 0.toByte()
                         "urnet_ozero_provider_ready" -> 0.toByte()
                         "urnet_set_log_dir" -> {
                             if (mode == "detail") (args!![1] as PointerByReference).value = memory
@@ -129,6 +152,7 @@ class UrnetworkNativeLibraryTest {
         val sdk = api { method, _ ->
             when (method) {
                 "urnet_abi_version" -> 2
+                "urnet_ozero_set_providing" -> 0.toByte()
                 "urnet_ozero_provider_ready" -> throw UnsatisfiedLinkError("missing native symbol")
                 else -> error("Unexpected call: $method")
             }

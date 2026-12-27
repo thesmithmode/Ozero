@@ -88,7 +88,7 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
         var original: RoutingGroup? = null
         withApp {
             clickDock("Туннелирование")
-            onNodeWithText("Обход локальной сети").performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithTag("split_tunnel_bypass_lan").performSemanticsAction(SemanticsActions.OnClick)
             settle()
             assertEquals(DesktopSplitTunnelMode.BYPASS_LAN, preferences.load().splitTunnelMode)
             before = policies.loadConfig().groups
@@ -126,7 +126,7 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
                     "Для остальных действуют правила и маршрут по умолчанию.",
             )
                 .assertExists()
-            onNodeWithText("Все приложения").performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithTag("split_tunnel_bypass_lan").performSemanticsAction(SemanticsActions.OnClick)
             settle()
             assertEquals(DesktopSplitTunnelMode.ALL, preferences.load().splitTunnelMode)
             val added = checkNotNull(original)
@@ -232,11 +232,10 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
         withApp(singboxSettingsScrollState = singboxScroll) {
             clickDock("Настройки")
             clickText("Sing-box")
+            openSingboxAdd("Добавить подписку")
             val nameField = onNode(hasSetTextAction() and hasText("Название"))
-            scrollTo(singboxScroll, nameField)
             nameField.performTextReplacement("Offline subscription")
             val urlField = onNode(hasSetTextAction() and hasText("URL подписки"))
-            scrollTo(singboxScroll, urlField)
             urlField.performTextReplacement("file:///no-network")
             val updatedNameField = onNode(hasSetTextAction() and hasText("Offline subscription"))
             val updatedUrlField = onNode(hasSetTextAction() and hasText("file:///no-network"))
@@ -249,12 +248,10 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
                 updatedUrlField.fetchSemanticsNode().config[SemanticsProperties.EditableText].text,
             )
             settle()
-            val addButton = onNodeWithText("Добавить подписку")
-            scrollTo(singboxScroll, addButton)
+            val addButton = onNodeWithTag("singbox_add_group_confirm")
             addButton.assertIsDisplayed().assertIsEnabled().performClick()
             settle()
             val validationError = onNodeWithText("Введите полный URL подписки, начинающийся с http:// или https://.")
-            scrollTo(singboxScroll, validationError)
             validationError.assertIsDisplayed()
             updatedNameField.assertExists()
             updatedUrlField.assertExists()
@@ -288,7 +285,9 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
                     onNodeWithText(text).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
                 }
 
-                setContent { fixture.Content() }
+                val settingsScroll = LazyListState()
+                settingsOverviewScrollState = settingsScroll
+                setContent { fixture.Content(settingsScrollState = settingsScroll) }
                 settle()
                 clickDock("Настройки")
                 clickText("Логи")

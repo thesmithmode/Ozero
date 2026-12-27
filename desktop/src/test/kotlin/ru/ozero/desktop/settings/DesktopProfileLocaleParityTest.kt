@@ -88,7 +88,6 @@ internal class DesktopProfileLocaleParityTest : WarpProfileSettingsScreenTestFix
                         onMove = { _, _ -> error("Unexpected priority change") },
                         proxyChainEnabled = false,
                         onProxyChainEnabledChange = { error("Unexpected chain change") },
-                        onEnableUrNetworkAuto = { error("Unexpected selection") },
                     )
                 }
             }

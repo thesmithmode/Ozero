@@ -1,7 +1,6 @@
 package ru.ozero.app.ui.settings.engines
 
 import android.app.Application
-import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.test.assertCountEquals
@@ -27,38 +26,6 @@ import ru.ozero.app.ui.theme.OzeroTheme
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SharedLocationAndProfileListComposeTest {
     @get:Rule val rule = createComposeRule()
-
-    @Test
-    fun `location screen replaces balance and settings when disconnected and preserves surrounding content`() {
-        val disconnected = mutableStateOf(false)
-        rule.setContent {
-            OzeroTheme {
-                UrnetworkLocationScreen(
-                    balance = { Text("Balance") },
-                    settings = { Text("Location settings") },
-                    locations = { item { Text("Location list") } },
-                    before = { item { Text("Before locations") } },
-                    after = { item { Text("After locations") } },
-                    disconnected = if (disconnected.value) ({ Text("Disconnected") }) else null,
-                )
-            }
-        }
-        listOf("Before locations", "Balance", "Location settings", "Location list", "After locations")
-            .forEach { rule.onNodeWithText(it).assertIsDisplayed() }
-        rule.onAllNodesWithText("Disconnected").assertCountEquals(0)
-
-        rule.runOnIdle { disconnected.value = true }
-        rule.onNodeWithText("Disconnected").assertIsDisplayed()
-        rule.onAllNodesWithText("Balance").assertCountEquals(0)
-        rule.onAllNodesWithText("Location settings").assertCountEquals(0)
-        listOf("Before locations", "Location list", "After locations")
-            .forEach { rule.onNodeWithText(it).assertIsDisplayed() }
-
-        rule.runOnIdle { disconnected.value = false }
-        rule.onNodeWithText("Balance").assertIsDisplayed()
-        rule.onNodeWithText("Location settings").assertIsDisplayed()
-        rule.onAllNodesWithText("Disconnected").assertCountEquals(0)
-    }
 
     @Test
     fun `lazy profile list displays error and forwards selection edit and delete to the correct profile`() {

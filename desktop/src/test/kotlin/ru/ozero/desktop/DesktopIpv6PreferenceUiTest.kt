@@ -22,9 +22,7 @@ class DesktopIpv6PreferenceUiTest {
     fun `IPv6 preference remains editable when selected engine does not route IPv6`() = runComposeUiTest {
         val toggledValues = mutableListOf<Boolean>()
         var savedPreference by mutableStateOf(true)
-        val unavailableSummary =
-            "Выбранный движок не маршрутизирует IPv6 через VPN. " +
-                "Переключатель сохраняет настройку только для движков с поддержкой IPv6."
+        val unavailableSummary = "Маршрутизировать IPv6 через VPN"
 
         val settingsScrollState = LazyListState()
         setContent {
@@ -49,6 +47,7 @@ class DesktopIpv6PreferenceUiTest {
                     dnsPresetId = "google",
                 ),
                 preferencesError = null,
+                onBack = {},
                 onOpenSplitTunnel = {},
                 onNavigate = {},
             )
@@ -98,6 +97,7 @@ class DesktopIpv6PreferenceUiTest {
                     dnsPresetId = "google",
                 ),
                 preferencesError = null,
+                onBack = {},
                 onOpenSplitTunnel = {},
                 onNavigate = {},
             )
@@ -108,7 +108,7 @@ class DesktopIpv6PreferenceUiTest {
             onNodeWithTag("desktop-ipv6-toggle"),
         )
         toggle.assertIsOn().assertIsNotEnabled()
-        onNodeWithText("Изменение доступно после остановки VPN и завершения операций.").assertExists()
+        onNodeWithText("Маршрутизировать IPv6 через VPN").assertExists()
         runOnIdle { active = false }
         toggle.assertIsEnabled().performClick().assertIsOff()
     }

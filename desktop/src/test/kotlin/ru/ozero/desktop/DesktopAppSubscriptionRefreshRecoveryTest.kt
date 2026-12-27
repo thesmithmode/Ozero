@@ -9,6 +9,7 @@ import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performClick
@@ -139,7 +140,7 @@ class DesktopAppSubscriptionRefreshRecoveryTest {
                     onNodeWithText("Cached primary").assertIsDisplayed()
                     onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("subscription:$groupId")
                     onNodeWithText("Сервер подписки вернул ошибку HTTP.").assertIsDisplayed()
-                    onNodeWithText("Обновить").performClick()
+                    onNodeWithContentDescription("Обновить").performClick()
                     settle()
                     assertTrue(
                         responseWritten.await(5, TimeUnit.SECONDS),

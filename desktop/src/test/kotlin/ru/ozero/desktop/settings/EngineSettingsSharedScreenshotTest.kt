@@ -16,6 +16,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -32,6 +35,7 @@ import ru.ozero.desktop.desktopScreenTitle
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.saveComparisonScreenshot
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.enginefptn.FptnBypassMethod
 
 @OptIn(ExperimentalTestApi::class)
 class EngineSettingsSharedScreenshotTest {
@@ -89,15 +93,14 @@ class EngineSettingsSharedScreenshotTest {
 
     @Test
     fun productionFptnAt360Dp() = runComposeUiTest {
+        var backs = 0
+        val bypass = mutableStateOf(FptnBypassMethod.SNI)
         setContent {
             OzeroDesktopTheme(languageTag = "ru") {
                 CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
                     Column(Modifier.size(360.dp, 640.dp).testTag("fptn-production-360")) {
-                        DesktopHeader(
-                            title = desktopScreenTitle(DesktopTab.Settings, SettingsDestination.Fptn),
-                            onBack = {},
-                        )
                         FptnDesktopSettingsScreen(
+                            onBack = { backs++ },
                             modifier = Modifier.weight(1f),
                             servers = emptyList(),
                             selectedServer = null,
@@ -109,6 +112,8 @@ class EngineSettingsSharedScreenshotTest {
                             operationPending = false,
                             failure = null,
                             onSelectServer = {},
+                            bypassMethod = bypass.value,
+                            onBypassMethodChange = { bypass.value = it },
                         )
                     }
                 }
@@ -118,7 +123,56 @@ class EngineSettingsSharedScreenshotTest {
         assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().right - viewport.getUnclippedBoundsInRoot().left)
         assertEquals(640.dp, viewport.getUnclippedBoundsInRoot().bottom - viewport.getUnclippedBoundsInRoot().top)
         onNodeWithTag("fptn_token_card").assertIsDisplayed()
+        onNodeWithTag("fptn_about_card").assertDoesNotExist()
+        onNodeWithText("Импортировать токен").assertDoesNotExist()
         saveComparisonScreenshot(viewport, "fptn-production-360.png")
+        onNodeWithTag("fptn_bypass_card").performScrollTo().performClick()
+        onNodeWithTag("fptn_bypass_reality").performScrollTo().performClick()
+        onNodeWithTag("fptn_bypass_reality_sni_reality_chrome_149").performScrollTo().performClick()
+        runOnIdle { assertEquals(FptnBypassMethod.SNI_REALITY_CHROME_149, bypass.value) }
+        onNodeWithTag("fptn_sni_field").performScrollTo().assertIsDisplayed()
+        onNodeWithTag("fptn_close").performScrollTo().performClick()
+        onNodeWithTag("fptn_back").performClick()
+        runOnIdle { assertEquals(1, backs) }
+    }
+
+    @Test
+    fun productionFptnExperimentalSaveAndCancel() = runComposeUiTest {
+        val preferences = mutableStateOf(DesktopUserPreferences())
+        var saves = 0
+        setContent {
+            OzeroDesktopTheme(languageTag = "ru") {
+                FptnDesktopSettingsScreen(
+                    servers = emptyList(), selectedServer = null,
+                    sniEditorState = FptnSniEditorUiState(DEFAULT_FPTN_SNI_DOMAIN, DEFAULT_FPTN_SNI_DOMAIN, null),
+                    sniEditorActions = FptnSniEditorUiActions({}, {}, {}),
+                    state = DesktopVpnController.State.STOPPED, operationPending = false, failure = null,
+                    onSelectServer = {}, preferences = preferences.value,
+                    onExperimentalSave = { network, ip, attempts, pause, reset ->
+                        saves++
+                        preferences.value = preferences.value.copy(
+                            fptnReconnectOnNetworkChange = network, fptnReconnectOnIpChange = ip,
+                            fptnMaxReconnectAttempts = attempts, fptnReconnectPauseSeconds = pause,
+                            fptnResetServerOnDisconnect = reset,
+                        )
+                    },
+                )
+            }
+        }
+        onNodeWithTag("fptn_experimental_button").performScrollTo().performClick()
+        onNodeWithTag("fptn_exp_max_attempts").performSemanticsAction(SemanticsActions.SetProgress) { it(10f) }
+        onNodeWithTag("fptn_exp_cancel").performClick()
+        runOnIdle { assertEquals(0, saves); assertEquals(5, preferences.value.fptnMaxReconnectAttempts) }
+        onNodeWithTag("fptn_experimental_button").performScrollTo().performClick()
+        onNodeWithText("Число попыток: 5").assertExists()
+        onNodeWithTag("fptn_exp_max_attempts").performSemanticsAction(SemanticsActions.SetProgress) { it(7f) }
+        onNodeWithTag("fptn_exp_pause_seconds").performSemanticsAction(SemanticsActions.SetProgress) { it(4f) }
+        onNodeWithTag("fptn_exp_save").performClick()
+        runOnIdle {
+            assertEquals(1, saves)
+            assertEquals(7, preferences.value.fptnMaxReconnectAttempts)
+            assertEquals(4, preferences.value.fptnReconnectPauseSeconds)
+        }
     }
 
     @Test

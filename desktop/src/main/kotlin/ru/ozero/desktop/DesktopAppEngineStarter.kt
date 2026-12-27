@@ -35,7 +35,6 @@ private const val FPTN_SETUP = "Импортируйте токен и выбе�
 private const val MASQUE_SETUP = "Зарегистрируйте MASQUE-профиль перед подключением."
 private const val SINGBOX_SETUP = "Импортируйте профиль sing-box в настройках движка."
 private const val BYEDPI_CONFIG = "Параметры ByeDPI некорректны."
-private const val URNETWORK_TERMS = "Подтвердите условия URnetwork перед Auto-подключением."
 internal const val LAN_BYPASS_CONFLICT = "Обход локальной сети несовместим с запретом прямого доступа к ней."
 
 private fun invalidLanBypass(config: RoutingConfig, bypassLan: Boolean): Boolean =
@@ -135,7 +134,6 @@ internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String
         .exceptionOrNull()?.let {
             it.message ?: DesktopGfVpnController.MISSING_NODES_MESSAGE
         }
-    DesktopEngineOption.URNETWORK.name -> URNETWORK_TERMS.takeIf { !userPreferences.urNetworkTermsAccepted }
     DesktopEngineOption.SINGBOX.name -> resolveConfiguredSingbox().exceptionOrNull()?.let {
         it.message ?: SINGBOX_SETUP
     }
@@ -349,13 +347,6 @@ private fun DesktopAppState.startUrnetworkEngine(
         val worker = Thread.currentThread()
         if (cancellation?.isCancelled == true) {
             CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
-        } else if (!userPreferences.urNetworkTermsAccepted) {
-            CompletableFuture.completedFuture(
-                DesktopEngineStartOutcome.Failed(
-                    true,
-                    URNETWORK_TERMS,
-                ),
-            )
         } else if (cancellation != null && !cancellation.onCancel { worker.interrupt() }) {
             CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
         } else {
@@ -363,7 +354,6 @@ private fun DesktopAppState.startUrnetworkEngine(
             try {
                 val ipv6Enabled = userPreferences.ipv6Enabled
                 val target = urNetworkConnection.prepareEgressTarget(
-                    termsAccepted = true,
                     ipv6Enabled = ipv6Enabled,
                 )
                 prepared = true
@@ -544,6 +534,8 @@ private fun DesktopAppState.startFptnEngine(
             token,
             candidates,
             fptnSni,
+            censorshipStrategy = userPreferences.fptnBypassMethod.strategyName,
+            automatic = fptnAutomaticSelection,
         ).thenComposeAsync({ result ->
             when (result) {
                 FptnDesktopConnection.StartAttemptResult.ACTIVE -> {

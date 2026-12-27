@@ -156,8 +156,8 @@ class WarpProfilesComposeTest {
         compose.onNodeWithText("hidden").assertDoesNotExist()
         tag("warp_generate_button").performClick()
         verify(exactly = 2) { model.onGenerate() }
-        update(configured.copy(isRegistering = true, progressMirror = "3/5", progressCurrent = 3, progressTotal = 5))
-        compose.onNodeWithText(app.getString(R.string.warp_progress_mirror_fmt, "3/5")).assertIsDisplayed()
+        update(configured.copy(isRegistering = true, progressMirror = "Регистрация устройства", progressCurrent = 2, progressTotal = 5))
+        compose.onNodeWithText(app.getString(R.string.warp_progress_mirror_fmt, "Регистрация устройства")).assertIsDisplayed()
         tag("warp_import_button").assertDoesNotExist()
         remaining.assertDoesNotExist()
         tag("warp_cancel_button").performClick()
@@ -176,6 +176,9 @@ class WarpProfilesComposeTest {
     @Test
     fun `import and endpoint checks keep the configured profile while help opens and closes`() {
         render(configured)
+        tag("warp_generate_cyberportal_button").assertDoesNotExist()
+        tag("warp_cyberportal_consent_dialog").assertDoesNotExist()
+        compose.onNodeWithText("cyberportal.workers.dev", substring = true).assertDoesNotExist()
         tag("warp_info_button").performClick()
         text(R.string.warp_info_title).assertIsDisplayed()
         text(R.string.warp_info_intro).assertIsDisplayed()
@@ -184,11 +187,24 @@ class WarpProfilesComposeTest {
         text(R.string.warp_info_close).performClick()
         text(R.string.warp_info_title).assertDoesNotExist()
 
+        compose.mainClock.autoAdvance = false
+        tag("warp_import_success").assertDoesNotExist()
         update(configured.copy(importSuccessCount = 1, isProvingEndpoints = true, provingProgress = "Checking 1/2"))
+        compose.mainClock.advanceTimeBy(650)
+        tag("warp_import_success").assertExists()
+        tag("warp_generate_cyberportal_button").assertDoesNotExist()
+        tag("warp_cyberportal_consent_dialog").assertDoesNotExist()
         compose.onNodeWithText("Checking 1/2").assertIsDisplayed()
         compose.onNodeWithText(primary.name).assertIsSelected()
         compose.mainClock.advanceTimeBy(1_600)
         update(configured.copy(importSuccessCount = 1))
+        tag("warp_import_success").assertDoesNotExist()
+        update(configured.copy(importSuccessCount = 1, errorMessage = "Import failed"))
+        compose.onNodeWithText("Import failed").assertExists()
+        tag("warp_import_success").assertDoesNotExist()
+        update(configured.copy(importSuccessCount = 2))
+        compose.mainClock.advanceTimeBy(650)
+        tag("warp_import_success").assertExists()
         compose.onNodeWithText("Checking 1/2").assertDoesNotExist()
         compose.onNodeWithText(primary.name).assertIsSelected()
         verify(exactly = 0) { model.onSetActive(any()) }

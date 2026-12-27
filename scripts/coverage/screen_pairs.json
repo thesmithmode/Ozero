@@ -1,0 +1,8 @@
+[
+  {"file": "home-idle-360x640.png", "width": 360, "height": 640, "desktop_class": "ru.ozero.desktop.DesktopHomeScreenStateMatrixTest"},
+  {"file": "home-idle-360x720.png", "width": 360, "height": 720, "desktop_class": "ru.ozero.desktop.DesktopHomeScreenStateMatrixTest"},
+  {"file": "home-connected-360x720.png", "width": 360, "height": 720, "desktop_class": "ru.ozero.desktop.DesktopHomeScreenStateMatrixTest"},
+  {"file": "home-failed-360x720.png", "width": 360, "height": 720, "desktop_class": "ru.ozero.desktop.DesktopHomeScreenStateMatrixTest"},
+  {"file": "language-system-360.png", "width": 360, "height": 640, "desktop_class": "ru.ozero.desktop.settings.LanguageComparisonScreenshotTest"},
+  {"file": "language-russian-360.png", "width": 360, "height": 640, "desktop_class": "ru.ozero.desktop.settings.LanguageComparisonScreenshotTest"}
+]

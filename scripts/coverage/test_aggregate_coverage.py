@@ -170,6 +170,11 @@ class AggregateTest(unittest.TestCase):
         self.assertEqual(shards, list(coverage.WINDOWS_SHARDS))
         self.assertEqual(len(shards), len(set(shards)))
         self.assertIn("fail-fast: false", job)
+        screenshots = job.split("      - name: Upload Windows UI screenshots", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("if: always()", screenshots)
+        self.assertIn("name: desktop-ui-screens-windows-${{ matrix.shard }}", screenshots)
+        self.assertIn("path: desktop/build/reports/ui-screens/**/*.png", screenshots)
+        self.assertIn("if-no-files-found: ignore", screenshots)
         groups = coverage.WINDOWS_SHARDS
         self.assertEqual([name for name, pattern in groups.items() if not pattern], [f"remaining-tests-{i}" for i in range(1, 7)])
         self.assertEqual({name: pattern for name, pattern in groups.items() if pattern}, {

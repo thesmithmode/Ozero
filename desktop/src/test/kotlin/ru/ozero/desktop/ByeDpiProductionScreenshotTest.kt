@@ -26,7 +26,7 @@ class ByeDpiProductionScreenshotTest {
             OzeroDesktopTheme(languageTag = "ru") {
                 Box(Modifier.size(360.dp, 640.dp).testTag("byedpi-production-viewport")) {
                     ByeDpiDesktopSettingsScreen(
-                        available = true, unavailableReason = "", state = DesktopVpnController.State.STOPPED,
+                        availability = ByeDpiScreenAvailability(true, ""), state = DesktopVpnController.State.STOPPED,
                         failure = null, operationPending = false, settings = DesktopByeDpiSettings(useUiMode = true),
                         settingsError = null, settingsEditable = true, onSaveSettings = {},
                         onConnect = {}, onDisconnect = {}, onBack = { backs++ }, onOpenStrategy = {},

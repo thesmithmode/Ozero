@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.opera.OperaServerAddress
+import ru.ozero.enginefptn.FptnBypassMethod
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -16,6 +17,31 @@ import java.util.Properties
 class DesktopPreferencesStoreTest {
     @TempDir
     lateinit var temporaryDirectory: Path
+
+    @Test
+    fun `FPTN bypass method persists and old preferences default to SNI`() {
+        val file = temporaryDirectory.resolve("fptn.properties")
+        val store = DesktopPreferencesStore(file)
+        assertEquals(FptnBypassMethod.SNI, store.load().fptnBypassMethod)
+        val selected = store.load().copy(fptnBypassMethod = FptnBypassMethod.SNI_REALITY_CHROME_149)
+        store.save(selected)
+        assertEquals(FptnBypassMethod.SNI_REALITY_CHROME_149, store.load().fptnBypassMethod)
+    }
+
+    @Test
+    fun `FPTN reconnect preferences default and persist`() {
+        val store = DesktopPreferencesStore(temporaryDirectory.resolve("fptn-reconnect.properties"))
+        val defaults = store.load()
+        assertTrue(defaults.fptnReconnectOnNetworkChange)
+        assertFalse(defaults.fptnReconnectOnIpChange)
+        assertEquals(5, defaults.fptnMaxReconnectAttempts)
+        assertEquals(2, defaults.fptnReconnectPauseSeconds)
+        assertTrue(defaults.fptnResetServerOnDisconnect)
+        val selected = defaults.copy(fptnReconnectOnNetworkChange = false, fptnReconnectOnIpChange = true,
+            fptnMaxReconnectAttempts = 7, fptnReconnectPauseSeconds = 4, fptnResetServerOnDisconnect = false)
+        store.save(selected)
+        assertEquals(selected, store.load())
+    }
 
     @Test
     fun `restore refuses nonregular paths and oversized snapshots without changing existing data`() {
@@ -162,6 +188,7 @@ class DesktopPreferencesStoreTest {
             urNetworkLocation = ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationChoice(
                 "11111111-1111-4111-8111-111111111111", "Germany", "country", "DE",
             ),
+            urNetworkProvideNetwork = ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopProvideNetwork.ALL,
             urNetworkTermsAccepted = true,
         )
 
@@ -176,7 +203,7 @@ class DesktopPreferencesStoreTest {
                 "singboxChainProfileIds", "operaRegion", "operaSelection", "operaServerAddress",
                 "fptnSniDomain", "fptnServerId",
                 "singboxSortByName", "urNetworkTermsAccepted", "colorMode", "singboxProbeTimeoutSeconds",
-                "urNetworkPerformance", "urNetworkLocation",
+                "urNetworkPerformance", "urNetworkLocation", "urNetworkProvideNetwork", "warpTransportId",
             ),
             properties.stringPropertyNames(),
         )
@@ -435,7 +462,7 @@ class DesktopPreferencesStoreTest {
                 "splitTunnelMode", "ipv6Enabled", "dnsPresetId", "manualEngineId", "engineAutoPriority",
                 "desktopProxyChainEnabled",
                 "singboxChainProfileIds", "operaRegion", "operaSelection", "operaServerAddress",
-                "fptnSniDomain",
+                "fptnSniDomain", "warpTransportId",
                 "singboxSortByName", "urNetworkTermsAccepted", "colorMode", "singboxProbeTimeoutSeconds",
             ),
             readProperties(settingsFile).stringPropertyNames(),

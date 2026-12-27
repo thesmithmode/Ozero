@@ -2,6 +2,7 @@ package ru.ozero.desktop.engines.urnetwork
 
 import com.sun.jna.Memory
 import com.sun.jna.Pointer
+import com.sun.jna.ptr.PointerByReference
 import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
 import java.nio.file.Files
@@ -14,6 +15,7 @@ import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -21,6 +23,13 @@ import org.junit.jupiter.api.io.TempDir
 class UrnetworkDesktopAuthBootstrapperTest {
     @TempDir
     lateinit var storage: Path
+    private val vault = object : UrnetworkCredentialVault {
+        var value: ByteArray? = null
+        var unavailable = false
+        override fun load(): ByteArray? { if (unavailable) throw UrnetworkVaultUnavailable(); return value?.clone() }
+        override fun save(value: ByteArray) { if (unavailable) throw UrnetworkVaultUnavailable(); this.value = value.clone() }
+        override fun clear() { value = null }
+    }
 
     internal class FakeNative(
         val loginError: String? = null,
@@ -29,8 +38,11 @@ class UrnetworkDesktopAuthBootstrapperTest {
         val managerHandle: Long = 1L,
         val spaceHandle: Long = 2L,
         val apiHandle: Long = 3L,
-        val clientResult: String? = """{"by_client_jwt":"client-jwt"}""",
+        val clientResult: String? = """{"by_client_jwt":"client-jwt","client_id":"d34db33f-0000-4000-8000-000000000001"}""",
         val clientError: String? = null,
+        val registrationError: String? = null,
+        val createError: String? = null,
+        val registrationEndpoint: String = "https://example.invalid/network/register-client-v1",
     ) {
         val challenges = mutableListOf<JSONObject>()
         val events = mutableListOf<String>()
@@ -39,6 +51,8 @@ class UrnetworkDesktopAuthBootstrapperTest {
         val loginArgs = mutableListOf<JSONObject>()
         val createArgs = mutableListOf<JSONObject>()
         val byJwts = mutableListOf<String>()
+        val clientArgs = mutableListOf<JSONObject>()
+        val registrationArgs = mutableListOf<JSONObject>()
         val closedSpaces = mutableListOf<Long>()
         val closedManagers = mutableListOf<Long>()
         val released = mutableListOf<Long>()
@@ -103,7 +117,7 @@ class UrnetworkDesktopAuthBootstrapperTest {
                     val proof = create.optJSONObject("wallet_auth")
                     val replay = proof != null && loginArgs.any { proof.similar(it.optJSONObject("wallet_auth")) }
                     val result = if (replay) """{"error":{"message":"challenge already used"}}""" else guestResult
-                    (args[2] as UrnetworkNativeApi.AuthCallback).invoke(args[3] as Pointer?, result, null)
+                    (args[2] as UrnetworkNativeApi.AuthCallback).invoke(args[3] as Pointer?, if (createError == null) result else null, createError)
                     null
                 }
                 "urnet_api_set_by_jwt" -> {
@@ -111,8 +125,18 @@ class UrnetworkDesktopAuthBootstrapperTest {
                     null
                 }
                 "urnet_api_auth_network_client" -> {
+                    clientArgs += JSONObject(args[1] as String)
                     (args[2] as UrnetworkNativeApi.AuthCallback).invoke(args[3] as Pointer?, clientResult, clientError)
                     null
+                }
+                "urnet_ozero_registration_endpoint" -> text(registrationEndpoint)
+                "urnet_ozero_register_client" -> {
+                    registrationArgs += JSONObject(args[1] as String)
+                    val error = registrationError ?: clientError
+                    if (error != null) {
+                        (args[3] as PointerByReference).value = text(if (error == "terminal") "terminal" else "transient")
+                        null
+                    } else clientResult?.let(::text)
                 }
                 "urnet_new_id" -> text("instance-1")
                 "urnet_release" -> {
@@ -132,7 +156,7 @@ class UrnetworkDesktopAuthBootstrapperTest {
     fun `failed pin installation stops before authentication and releases space`() {
         val native = FakeNative().apply { pinResult = 0 }
         val failure = assertThrows(IllegalStateException::class.java) {
-            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(true, "{}")
+            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0", vault = vault).bootstrap("{}")
         }
         assertEquals("URnetwork control-plane pin installation failed", failure.message)
         assertEquals(listOf("{}"), native.installedPins)
@@ -150,7 +174,7 @@ class UrnetworkDesktopAuthBootstrapperTest {
             failSpaceClose = true
         }
         val failure = assertThrows(UrnetworkStartupCleanupException::class.java) {
-            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(true, "{}")
+            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0", vault = vault).bootstrap("{}")
         }
         assertTrue(native.challenges.isEmpty())
         assertTrue(native.closedManagers.isEmpty())
@@ -163,7 +187,7 @@ class UrnetworkDesktopAuthBootstrapperTest {
     @Test
     fun `JNA pin entry is invoked before the first wallet challenge`() {
         val native = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""")
-        UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(true, "{\"test\":[]}")
+        UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0", vault = vault).bootstrap("{\"test\":[]}")
         assertEquals(listOf("pinned-manager", "pins", "challenge"), native.events)
         assertEquals(listOf("{\"test\":[]}"), native.installedPins)
     }
@@ -172,7 +196,7 @@ class UrnetworkDesktopAuthBootstrapperTest {
     fun `failed pinned manager creation stops before space creation and authentication`() {
         val native = FakeNative(managerHandle = 0L)
         val failure = assertThrows(IllegalStateException::class.java) {
-            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(true, "{}")
+            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0", vault = vault).bootstrap("{}")
         }
         assertEquals("URnetwork network-space manager could not be created", failure.message)
         assertEquals(listOf("pinned-manager"), native.events)
@@ -182,20 +206,10 @@ class UrnetworkDesktopAuthBootstrapperTest {
     }
 
     @Test
-    fun `pins are never installed before explicit terms acceptance`() {
-        val native = FakeNative()
-        assertThrows(IllegalArgumentException::class.java) {
-            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(false, "{}")
-        }
-        assertTrue(native.installedPins.isEmpty())
-        assertTrue(native.challenges.isEmpty())
-    }
-
-    @Test
     fun `wallet sign-in uses the SDK wallet field names`() {
         val native = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""")
 
-        UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(termsAccepted = true)
+        UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0", vault = vault).bootstrap()
 
         val wallet = native.loginArgs.single().getJSONObject("wallet_auth")
         assertEquals(
@@ -213,22 +227,10 @@ class UrnetworkDesktopAuthBootstrapperTest {
     }
 
     @Test
-    fun `rejected wallet sign-in falls back to a guest network like Android`() {
-        val native = FakeNative(loginError = "400 Bad Request: invalid wallet address")
-
-        UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(termsAccepted = true)
-
-        val guest = native.createArgs.single()
-        assertEquals(true, guest.getBoolean("terms"))
-        assertEquals(true, guest.getBoolean("guest_mode"))
-        assertEquals(listOf("guest-jwt"), native.byJwts)
-    }
-
-    @Test
     fun `auth transport failure releases native handles without guest registration`() {
         val native = FakeNative(loginError = "connection timeout; private endpoint")
         val error = assertThrows(IllegalStateException::class.java) {
-            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(termsAccepted = true)
+            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0", vault = vault).bootstrap()
         }
         assertEquals("AuthTransportException", error.javaClass.simpleName)
         assertEquals("URnetwork auth: action=login category=timeout", error.message)
@@ -239,43 +241,11 @@ class UrnetworkDesktopAuthBootstrapperTest {
     }
 
     @Test
-    fun `failed guest fallback reports both causes`() {
-        val native = FakeNative(
-            loginError = "400 Bad Request: invalid wallet address",
-            guestResult = """{"error":{"message":"denied"}}""",
-        )
-
-        val error = assertThrows(IllegalStateException::class.java) {
-            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(termsAccepted = true)
-        }
-
-        assertEquals(
-            "URnetwork auth: action=create category=rejected " +
-                "(wallet: URnetwork auth: action=login category=http status=400)",
-            error.message,
-        )
-    }
-
-    @Test
-    fun `terms must be accepted before storage or native calls`() {
-        val native = FakeNative()
-
-        val error = assertThrows(IllegalArgumentException::class.java) {
-            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(termsAccepted = false)
-        }
-
-        assertEquals("URnetwork terms must be accepted before account bootstrap", error.message)
-        assertTrue(native.challenges.isEmpty())
-        assertTrue(native.loginArgs.isEmpty())
-        assertTrue(native.activeSpaces.isEmpty())
-    }
-
-    @Test
     fun `manager creation failure stops before allocating other native handles`() {
         val native = FakeNative(managerHandle = 0L)
 
         val error = assertThrows(IllegalStateException::class.java) {
-            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(termsAccepted = true)
+            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0", vault = vault).bootstrap()
         }
 
         assertEquals("URnetwork network-space manager could not be created", error.message)
@@ -289,7 +259,7 @@ class UrnetworkDesktopAuthBootstrapperTest {
         val native = FakeNative(spaceHandle = 0L)
 
         val error = assertThrows(IllegalStateException::class.java) {
-            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(termsAccepted = true)
+            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0", vault = vault).bootstrap()
         }
 
         assertEquals("URnetwork network space could not be initialized", error.message)
@@ -304,7 +274,7 @@ class UrnetworkDesktopAuthBootstrapperTest {
         val native = FakeNative(apiHandle = 0L)
 
         val error = assertThrows(IllegalStateException::class.java) {
-            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(termsAccepted = true)
+            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0", vault = vault).bootstrap()
         }
 
         assertEquals("URnetwork authentication API is unavailable", error.message)
@@ -316,10 +286,10 @@ class UrnetworkDesktopAuthBootstrapperTest {
 
     @Test
     fun `client authentication error releases api then rolls back network space`() {
-        val native = FakeNative(clientError = "client token denied")
+        val native = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""", clientError = "client token denied")
 
         val error = assertThrows(IllegalStateException::class.java) {
-            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(termsAccepted = true)
+            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0", vault = vault).bootstrap()
         }
 
         assertEquals("URnetwork auth: action=client category=unavailable", error.message)
@@ -336,7 +306,7 @@ class UrnetworkDesktopAuthBootstrapperTest {
         java.nio.file.Files.createDirectory(storage.resolve("device-keypair.bin"))
 
         val error = assertThrows(IllegalArgumentException::class.java) {
-            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(termsAccepted = true)
+            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0", vault = vault).bootstrap()
         }
 
         assertEquals("Stored URnetwork identity is not a regular file", error.message)
@@ -360,7 +330,7 @@ class UrnetworkDesktopAuthBootstrapperTest {
             val native = FakeNative()
 
             assertThrows(Exception::class.java) {
-                UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(termsAccepted = true)
+                UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0", vault = vault).bootstrap()
             }
             assertEquals(listOf(3L, 2L, 1L), native.released)
             assertEquals(listOf(2L), native.closedSpaces)
@@ -374,7 +344,7 @@ class UrnetworkDesktopAuthBootstrapperTest {
         val native = FakeNative()
 
         val error = assertThrows(IllegalArgumentException::class.java) {
-            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(termsAccepted = true)
+            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0", vault = vault).bootstrap()
         }
 
         assertEquals("Stored URnetwork identity is too large", error.message)
@@ -385,32 +355,34 @@ class UrnetworkDesktopAuthBootstrapperTest {
     @Test
     fun `bootstrap reuses the saved device identity and deterministic wallet signature`() {
         val firstNative = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""")
-        UrnetworkDesktopAuthBootstrapper(firstNative.api, storage, "1.0").bootstrap(termsAccepted = true)
+        UrnetworkDesktopAuthBootstrapper(firstNative.api, storage, "1.0", vault = vault).bootstrap()
         val firstWallet = firstNative.loginArgs.single().getJSONObject("wallet_auth")
 
+        vault.save(JSONObject(String(vault.load()!!, Charsets.UTF_8)).apply { remove("byJwt"); remove("clientJwt") }.toString().toByteArray())
         val secondNative = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""")
-        UrnetworkDesktopAuthBootstrapper(secondNative.api, storage, "1.0").bootstrap(termsAccepted = true)
+        UrnetworkDesktopAuthBootstrapper(secondNative.api, storage.resolve("second"), "1.0", vault = vault).bootstrap()
         val secondWallet = secondNative.loginArgs.single().getJSONObject("wallet_auth")
 
         assertEquals(firstWallet.getString("wallet_address"), secondWallet.getString("wallet_address"))
         assertEquals(firstWallet.getString("wallet_signature"), secondWallet.getString("wallet_signature"))
-        assertTrue(Files.size(storage.resolve("device-keypair.bin")) > 0)
+        assertTrue(JSONObject(String(vault.load()!!, Charsets.UTF_8)).getString("identity").isNotEmpty())
     }
 
     @Test
     fun `the device signs each fresh challenge verbatim with its saved Ed25519 identity`() {
-        fun login(message: String): JSONObject {
+        fun login(message: String, directory: Path = storage): JSONObject {
             val native = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""")
             native.challengeResult = JSONObject().put("message_template", message).toString()
-            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(true)
+            UrnetworkDesktopAuthBootstrapper(native.api, directory, "1.0", vault = vault).bootstrap()
             return native.loginArgs.single().getJSONObject("wallet_auth")
         }
 
         val first = login("  URnetwork\nChallenge one — 1  ")
-        val second = login("URnetwork\nChallenge two")
+        vault.save(JSONObject(String(vault.load()!!, Charsets.UTF_8)).apply { remove("byJwt"); remove("clientJwt") }.toString().toByteArray())
+        val second = login("URnetwork\nChallenge two", storage.resolve("second"))
         assertEquals(first.getString("wallet_address"), second.getString("wallet_address"))
         assertNotEquals(first.getString("wallet_signature"), second.getString("wallet_signature"))
-        val encoded = ByteBuffer.wrap(Files.readAllBytes(storage.resolve("device-keypair.bin")))
+        val encoded = ByteBuffer.wrap(Base64.getDecoder().decode(JSONObject(String(vault.load()!!, Charsets.UTF_8)).getString("identity")))
         encoded.position(Int.SIZE_BYTES + encoded.int)
         val publicBytes = ByteArray(encoded.remaining()).also(encoded::get)
         val publicKey = KeyFactory.getInstance("Ed25519").generatePublic(X509EncodedKeySpec(publicBytes))
@@ -428,7 +400,7 @@ class UrnetworkDesktopAuthBootstrapperTest {
             val native = FakeNative()
             native.challengeResult = result
             assertThrows(IllegalStateException::class.java) {
-                UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(true)
+                UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0", vault = vault).bootstrap()
             }
             assertEquals(1, native.challenges.size)
             assertTrue(native.loginArgs.isEmpty())
@@ -437,4 +409,245 @@ class UrnetworkDesktopAuthBootstrapperTest {
             assertEquals(listOf(2L, 0L), native.activeSpaces)
         }
     }
+    @Test
+    fun `runtime session fields are never persisted to the credential vault`() {
+        val native = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""")
+        UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0", vault = vault).bootstrap()
+        val persisted = JSONObject(String(vault.load()!!, Charsets.UTF_8))
+        assertFalse(persisted.has("clientJwt"))
+        assertFalse(persisted.has("byJwt"))
+        assertFalse(persisted.has("networkSpaceJson"))
+        assertFalse(persisted.has("instanceId"))
+        assertFalse(persisted.has("appVersion"))
+        assertTrue(persisted.has("identity"))
+    }
+
+    @Test
+    fun `legacy persisted runtime session fields are removed on startup`() {
+        val first = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""")
+        UrnetworkDesktopAuthBootstrapper(first.api, storage, "1.0", vault = vault).bootstrap()
+        val old = JSONObject(String(vault.load()!!, Charsets.UTF_8)).put("clientJwt", "old-client")
+            .put("instanceId", "old-instance").put("networkSpaceJson", "old-space").put("appVersion", "old-version")
+        vault.save(old.toString().toByteArray())
+        val second = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""")
+        UrnetworkDesktopAuthBootstrapper(second.api, storage.resolve("second"), "1.0", vault = vault).bootstrap()
+        val persisted = JSONObject(String(vault.load()!!, Charsets.UTF_8))
+        for (field in listOf("clientJwt", "instanceId", "networkSpaceJson", "appVersion")) {
+            assertFalse(persisted.has(field))
+        }
+        assertTrue(persisted.has("identity"))
+    }
+
+    @Test
+    fun `authorized session is reused if vault becomes unavailable`() {
+        val first = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""")
+        UrnetworkDesktopAuthBootstrapper(first.api, storage, "1.0", vault = vault).bootstrap()
+        vault.unavailable = true
+        val second = FakeNative(loginError = "temporary failure")
+        UrnetworkDesktopAuthBootstrapper(second.api, storage, "1.0", vault = vault).bootstrap()
+        assertTrue(second.loginArgs.isEmpty())
+        assertTrue(second.createArgs.isEmpty())
+        assertEquals(listOf("wallet-jwt"), second.byJwts)
+    }
+
+    @Test
+    fun `unavailable vault without session never signs up`() {
+        vault.unavailable = true
+        val native = FakeNative()
+        assertThrows(UrnetworkVaultUnavailable::class.java) {
+            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0", vault = vault).bootstrap()
+        }
+        assertTrue(native.loginArgs.isEmpty())
+        assertTrue(native.createArgs.isEmpty())
+    }
+
+    @Test
+    fun `failed existing identity login cannot create guest`() {
+        val first = FakeNative(loginError = "connection timeout")
+        assertThrows(IllegalStateException::class.java) {
+            UrnetworkDesktopAuthBootstrapper(first.api, storage, "1.0", vault = vault).bootstrap()
+        }
+        val second = FakeNative(loginError = "400 Bad Request")
+        assertThrows(IllegalStateException::class.java) {
+            UrnetworkDesktopAuthBootstrapper(second.api, storage, "1.0", vault = vault).bootstrap()
+        }
+        assertTrue(second.createArgs.isEmpty())
+    }
+
+    @Test
+    fun `restart authenticates the same client without persisting session tokens`() {
+        val first = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""")
+        UrnetworkDesktopAuthBootstrapper(first.api, storage, "1.0", vault = vault).bootstrap()
+        val persisted = JSONObject(String(vault.load()!!, Charsets.UTF_8))
+        assertEquals("d34db33f-0000-4000-8000-000000000001", persisted.getString("clientId"))
+        assertFalse(persisted.has("clientJwt"))
+        assertFalse(persisted.has("byJwt"))
+        val second = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""")
+        UrnetworkDesktopAuthBootstrapper(second.api, storage.resolve("restart"), "1.0", vault = vault).bootstrap()
+        assertEquals(persisted.getString("clientId"), second.clientArgs.single().getString("client_id"))
+        assertTrue(second.createArgs.isEmpty())
+    }
+
+    @Test
+    fun `failed wallet login never creates an unrecoverable guest account`() {
+        val native = FakeNative(loginError = "400 Bad Request")
+        assertThrows(IllegalStateException::class.java) {
+            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0", vault = vault).bootstrap()
+        }
+        assertTrue(native.createArgs.isEmpty())
+    }
+
+    @Test
+    fun `unknown client registration retries the identical durable operation`() {
+        val first = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""", registrationError = "timeout")
+        assertThrows(IllegalStateException::class.java) {
+            UrnetworkDesktopAuthBootstrapper(first.api, storage, "1.0", vault = vault).bootstrap()
+        }
+        val saved = JSONObject(String(vault.load()!!, Charsets.UTF_8))
+        assertFalse(saved.has("byJwt"))
+        assertFalse(saved.has("clientJwt"))
+        val second = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""")
+        UrnetworkDesktopAuthBootstrapper(second.api, storage.resolve("restart"), "1.0", vault = vault).bootstrap()
+        assertTrue(first.registrationArgs.single().similar(second.registrationArgs.single()))
+        assertTrue(second.clientArgs.isEmpty())
+    }
+
+    @Test
+    fun `ambiguous wallet creation is recovered by login without another signup`() {
+        val first = FakeNative(loginResult = """{"wallet_auth":{}}""", createError = "timeout")
+        first.challengeResponse = { number -> """{"message_template":"challenge-$number"}""" }
+        assertThrows(IllegalStateException::class.java) {
+            UrnetworkDesktopAuthBootstrapper(first.api, storage, "1.0", vault = vault).bootstrap()
+        }
+        assertEquals(1, first.createArgs.size)
+        val second = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""")
+        UrnetworkDesktopAuthBootstrapper(second.api, storage.resolve("restart"), "1.0", vault = vault).bootstrap()
+        assertTrue(second.createArgs.isEmpty())
+    }
+
+    @Test
+    fun `temporary login failure before signup allows a later first signup`() {
+        val first = FakeNative(loginError = "timeout")
+        assertThrows(IllegalStateException::class.java) {
+            UrnetworkDesktopAuthBootstrapper(first.api, storage, "1.0", vault = vault).bootstrap()
+        }
+        val second = FakeNative(loginResult = """{"wallet_auth":{}}""")
+        second.challengeResponse = { number -> """{"message_template":"challenge-$number"}""" }
+        UrnetworkDesktopAuthBootstrapper(second.api, storage.resolve("restart"), "1.0", vault = vault).bootstrap()
+        assertEquals(1, second.createArgs.size)
+    }
+
+    @Test
+    fun `revoked client never triggers a new registration`() {
+        val first = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""")
+        UrnetworkDesktopAuthBootstrapper(first.api, storage, "1.0", vault = vault).bootstrap()
+        val second = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""", clientResult = """{"error":{"message":"revoked"}}""")
+        assertThrows(IllegalStateException::class.java) {
+            UrnetworkDesktopAuthBootstrapper(second.api, storage.resolve("restart"), "1.0", vault = vault).bootstrap()
+        }
+        assertTrue(second.registrationArgs.isEmpty())
+        assertEquals(1, second.clientArgs.size)
+    }
+
+    @Test
+    fun `pending registration never moves to a different endpoint`() {
+        val first = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""", registrationError = "timeout")
+        assertThrows(IllegalStateException::class.java) {
+            UrnetworkDesktopAuthBootstrapper(first.api, storage, "1.0", vault = vault).bootstrap()
+        }
+        val second = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""", registrationEndpoint = "https://other.invalid/network/register-client-v1")
+        assertThrows(IllegalStateException::class.java) {
+            UrnetworkDesktopAuthBootstrapper(second.api, storage.resolve("restart"), "1.0", vault = vault).bootstrap()
+        }
+        assertTrue(second.registrationArgs.isEmpty())
+    }
+
+    @Test
+    fun `conflicting registration response is retained and cannot be retried`() {
+        val first = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""", registrationError = "terminal")
+        assertThrows(IllegalStateException::class.java) {
+            UrnetworkDesktopAuthBootstrapper(first.api, storage, "1.0", vault = vault).bootstrap()
+        }
+        val saved = JSONObject(String(vault.load()!!, Charsets.UTF_8))
+        assertTrue(saved.getJSONObject("pendingRegistration").getBoolean("blocked"))
+        val second = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""")
+        assertThrows(IllegalStateException::class.java) {
+            UrnetworkDesktopAuthBootstrapper(second.api, storage.resolve("restart"), "1.0", vault = vault).bootstrap()
+        }
+        assertTrue(second.registrationArgs.isEmpty())
+        assertTrue(second.createArgs.isEmpty())
+    }
+
+    @Test
+    fun `ambiguous wallet creation with unbound login does not repeat signup`() {
+        val first = FakeNative(loginResult = """{"wallet_auth":{}}""", createError = "timeout")
+        first.challengeResponse = { number -> """{"message_template":"challenge-$number"}""" }
+        assertThrows(IllegalStateException::class.java) {
+            UrnetworkDesktopAuthBootstrapper(first.api, storage, "1.0", vault = vault).bootstrap()
+        }
+        val second = FakeNative(loginResult = """{"wallet_auth":{}}""")
+        assertThrows(IllegalStateException::class.java) {
+            UrnetworkDesktopAuthBootstrapper(second.api, storage.resolve("restart"), "1.0", vault = vault).bootstrap()
+        }
+        assertEquals(1, first.createArgs.size)
+        assertTrue(second.createArgs.isEmpty())
+        assertEquals(1, second.loginArgs.size)
+    }
+
+    @Test
+    fun `cached session installs network credential for another API`() {
+        val first = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""")
+        UrnetworkDesktopAuthBootstrapper(first.api, storage, "1.0", vault = vault).bootstrap()
+        val second = FakeNative(loginError = "offline")
+        UrnetworkDesktopAuthBootstrapper(second.api, storage, "1.0", vault = vault).bootstrap()
+        assertEquals(listOf("wallet-jwt"), second.byJwts)
+        assertTrue(second.loginArgs.isEmpty())
+    }
+
+    @Test
+    fun `failed saving client identity retains request for exact retry`() {
+        var saved: ByteArray? = null
+        var failClientSave = true
+        val failingVault = object : UrnetworkCredentialVault {
+            override fun load() = saved?.clone()
+            override fun save(value: ByteArray) {
+                if (failClientSave && JSONObject(String(value, Charsets.UTF_8)).has("clientId")) {
+                    failClientSave = false
+                    throw UrnetworkVaultUnavailable()
+                }
+                saved = value.clone()
+            }
+            override fun clear() { saved = null }
+        }
+        val first = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""")
+        assertThrows(UrnetworkVaultUnavailable::class.java) {
+            UrnetworkDesktopAuthBootstrapper(first.api, storage, "1.0", vault = failingVault).bootstrap()
+        }
+        assertTrue(JSONObject(String(saved!!, Charsets.UTF_8)).has("pendingRegistration"))
+        val second = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""")
+        UrnetworkDesktopAuthBootstrapper(second.api, storage.resolve("retry"), "1.0", vault = failingVault).bootstrap()
+        assertTrue(first.registrationArgs.single().similar(second.registrationArgs.single()))
+        assertTrue(second.createArgs.isEmpty())
+        assertTrue(JSONObject(String(saved!!, Charsets.UTF_8)).has("clientId"))
+    }
+
+    @Test
+    fun `legacy device key is migrated before login and preserves wallet`() {
+        val first = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""")
+        UrnetworkDesktopAuthBootstrapper(first.api, storage.resolve("source"), "1.0", vault = vault).bootstrap()
+        val identity = JSONObject(String(vault.load()!!, Charsets.UTF_8)).getString("identity")
+        val legacyDir = storage.resolve("legacy")
+        Files.createDirectories(legacyDir)
+        val key = legacyDir.resolve("device-keypair.bin")
+        Files.write(key, Base64.getDecoder().decode(identity))
+        ru.ozero.desktop.settings.DesktopPrivateFiles.secureOwnedFile(key)
+        vault.clear()
+        val next = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""")
+        UrnetworkDesktopAuthBootstrapper(next.api, legacyDir, "1.0", vault = vault).bootstrap()
+        assertEquals(first.loginArgs.single().getJSONObject("wallet_auth").getString("wallet_address"),
+            next.loginArgs.single().getJSONObject("wallet_auth").getString("wallet_address"))
+        assertFalse(Files.exists(key))
+        assertTrue(next.createArgs.isEmpty())
+    }
+
 }

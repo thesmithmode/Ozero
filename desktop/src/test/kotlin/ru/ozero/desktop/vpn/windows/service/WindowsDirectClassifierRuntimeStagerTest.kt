@@ -66,6 +66,45 @@ class WindowsDirectClassifierRuntimeStagerTest {
         assertTrue(Files.exists(unexpected))
     }
 
+    @Test
+    fun `new runtime objects use system owned creation before protection and verification`(@TempDir root: Path) {
+        val events = mutableListOf<String>()
+        val stager = WindowsDirectClassifierRuntimeStager(
+            prepareRoot = { root },
+            createDirectory = { path -> events += "create-directory"; Files.createDirectory(path) },
+            createFile = { path ->
+                events += "create-${path.fileName}"
+                Files.newOutputStream(path, java.nio.file.StandardOpenOption.CREATE_NEW)
+            },
+            protectSession = { _, _ -> events += "protect" },
+            verifyDirectory = { events += "verify-directory" },
+            openResource = { "payload".byteInputStream() },
+            verifyFile = { path, _ -> events += "verify-${path.fileName}"; true },
+            deleteTree = ::deleteTree,
+        )
+        val runtime = stager.stage(caller, UUID.randomUUID())
+        assertEquals(
+            listOf(
+                "create-directory", "protect", "verify-directory", "create-sing-box.exe",
+                "verify-sing-box.exe", "create-libcronet.dll", "verify-libcronet.dll", "verify-directory",
+            ),
+            events,
+        )
+        runtime.close()
+    }
+
+    @Test
+    fun `existing session directory is never overwritten or removed`(@TempDir root: Path) {
+        val id = UUID.randomUUID()
+        val existing = Files.createDirectory(root.resolve(id.toString()))
+        val marker = Files.writeString(existing.resolve("foreign"), "keep")
+        val events = mutableListOf<String>()
+        val stager = stager(root, events)
+        assertThrows(java.nio.file.FileAlreadyExistsException::class.java) { stager.stage(caller, id) }
+        assertEquals("keep", Files.readString(marker))
+        assertEquals(listOf("root"), events)
+    }
+
     private fun stager(
         root: Path,
         events: MutableList<String>,

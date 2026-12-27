@@ -3,11 +3,13 @@ package ru.ozero.desktop.settings
 import ru.ozero.desktop.vpn.routing.DesktopRoutingConfigJson
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.enginescore.settings.ByeDpiUiSettings
+import ru.ozero.enginefptn.FptnBypassMethod
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopProvideNetwork
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.engines.warp.UnsupportedDesktopWarpPeerException
@@ -116,12 +118,21 @@ internal object DesktopBackupArchive {
             ROUTING_VERSION.takeIf { selected.routingConfig != null },
             GFVPN_VERSION.takeIf { BackupCategory.GFVPN in selected.categories },
             AUTOMATIC_SELECTION_VERSION.takeIf { selected.preferences.singboxAutoSelect },
+            FPTN_SETTINGS_VERSION.takeIf {
+                val p = selected.preferences
+                p.fptnBypassMethod != FptnBypassMethod.DEFAULT || !p.fptnReconnectOnNetworkChange ||
+                    p.fptnReconnectOnIpChange || p.fptnMaxReconnectAttempts != 5 ||
+                    p.fptnReconnectPauseSeconds != 2 || !p.fptnResetServerOnDisconnect
+            },
             SAVED_BYEDPI_VERSION.takeIf { selected.byeDpiSettings.savedStrategies.isNotEmpty() },
             WARP_METADATA_VERSION.takeIf {
                 selected.warpProfiles.any { DesktopWarpProfileMetadata.hasStoredValues(it.profile) }
             },
             BYEDPI_UI_VERSION.takeIf {
                 selected.byeDpiSettings.useUiMode || selected.byeDpiSettings.uiSettings != ByeDpiUiSettings.DEFAULT
+            },
+            URNETWORK_PROVIDE_NETWORK_VERSION.takeIf {
+                selected.preferences.urNetworkProvideNetwork != UrnetworkDesktopProvideNetwork.WIFI
             },
             WARP_TRANSPORT_CHOICE_VERSION.takeIf {
                 val legacyChoice = if (selected.preferences.manualEngineId == "MASQUE") "MASQUE" else "WARP"
@@ -281,6 +292,9 @@ internal object DesktopBackupArchive {
         if (preferences.singboxAutoSelect) preferenceJson.put("singboxAutoSelect", true)
         preferences.urNetworkPerformance?.let { preferenceJson.put("urNetworkPerformance", it.encode()) }
         preferences.urNetworkLocation?.let { preferenceJson.put("urNetworkLocation", it.encode()) }
+        if (preferences.urNetworkProvideNetwork != UrnetworkDesktopProvideNetwork.WIFI) {
+            preferenceJson.put("urNetworkProvideNetwork", preferences.urNetworkProvideNetwork.name)
+        }
         preferences.languageTag?.let { preferenceJson.put("languageTag", it) }
         preferences.lastTabId?.let { preferenceJson.put("lastTabId", it) }
         preferences.lastEngineId?.let { preferenceJson.put("lastEngineId", it) }
@@ -349,7 +363,17 @@ internal object DesktopBackupArchive {
             .put(
                 "preferences",
                 encodePreferences(data.preferences).apply {
-                    if (version >= WARP_TRANSPORT_CHOICE_VERSION) put("warpTransportId", data.preferences.warpTransportId)
+                    if (version >= WARP_TRANSPORT_CHOICE_VERSION) {
+                        put("warpTransportId", data.preferences.warpTransportId)
+                    }
+                    if (version >= FPTN_SETTINGS_VERSION) {
+                        put("fptnBypassMethod", data.preferences.fptnBypassMethod.name)
+                        put("fptnReconnectOnNetworkChange", data.preferences.fptnReconnectOnNetworkChange)
+                        put("fptnReconnectOnIpChange", data.preferences.fptnReconnectOnIpChange)
+                        put("fptnMaxReconnectAttempts", data.preferences.fptnMaxReconnectAttempts.toString())
+                        put("fptnReconnectPauseSeconds", data.preferences.fptnReconnectPauseSeconds.toString())
+                        put("fptnResetServerOnDisconnect", data.preferences.fptnResetServerOnDisconnect)
+                    }
                 },
             )
             .put("warpProfiles", profiles)
@@ -387,7 +411,14 @@ internal object DesktopBackupArchive {
         if (!PREFERENCE_FIELDS.containsAll(preferencesJson.keys().asSequence().toSet())) {
             throw IOException("Backup preferences contain unsupported fields")
         }
+        val fptnFieldsPresent = preferencesJson.keys().asSequence().filter { it in FPTN_SETTINGS_FIELDS }.toSet()
+        if (fptnFieldsPresent != if (version >= FPTN_SETTINGS_VERSION) FPTN_SETTINGS_FIELDS else emptySet()) {
+            throw IOException("Backup preferences contain unsupported fields")
+        }
         if (preferencesJson.has("warpTransportId") != (version >= WARP_TRANSPORT_CHOICE_VERSION)) {
+            throw IOException("Backup preferences contain unsupported fields")
+        }
+        if (version < URNETWORK_PROVIDE_NETWORK_VERSION && preferencesJson.has("urNetworkProvideNetwork")) {
             throw IOException("Backup preferences contain unsupported fields")
         }
         if (version < AUTOMATIC_SELECTION_VERSION && preferencesJson.has("singboxAutoSelect")) {
@@ -433,6 +464,14 @@ internal object DesktopBackupArchive {
                 fptnServerId = preferencesJson.optString("fptnServerId")
                     .takeIf { preferencesJson.has("fptnServerId") },
                 fptnSniDomain = preferencesJson.optString("fptnSniDomain", DEFAULT_FPTN_SNI_DOMAIN),
+                fptnBypassMethod = if (version >= FPTN_SETTINGS_VERSION) {
+                    FptnBypassMethod.valueOf(preferencesJson.getString("fptnBypassMethod"))
+                } else FptnBypassMethod.DEFAULT,
+                fptnReconnectOnNetworkChange = preferencesJson.optBoolean("fptnReconnectOnNetworkChange", true),
+                fptnReconnectOnIpChange = preferencesJson.optBoolean("fptnReconnectOnIpChange", false),
+                fptnMaxReconnectAttempts = preferencesJson.optString("fptnMaxReconnectAttempts", "5").toInt(),
+                fptnReconnectPauseSeconds = preferencesJson.optString("fptnReconnectPauseSeconds", "2").toInt(),
+                fptnResetServerOnDisconnect = preferencesJson.optBoolean("fptnResetServerOnDisconnect", true),
                 autoConnect = allowAutoConnect && preferencesJson.optBoolean("autoConnect", false),
                 ipv6Enabled = preferencesJson.optBoolean("ipv6Enabled", false),
                 dnsPresetId = preferencesJson.optString("dnsPresetId", "cf"),
@@ -466,6 +505,10 @@ internal object DesktopBackupArchive {
                 urNetworkLocation = preferencesJson.optString("urNetworkLocation").takeIf {
                     preferencesJson.has("urNetworkLocation")
                 }?.let(ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationChoice::decode),
+                urNetworkProvideNetwork = preferencesJson.optString("urNetworkProvideNetwork").takeIf {
+                    preferencesJson.has("urNetworkProvideNetwork")
+                }?.let(ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopProvideNetwork::valueOf)
+                    ?: UrnetworkDesktopProvideNetwork.WIFI,
                 colorMode = if (preferencesJson.has("colorMode")) {
                     DesktopColorMode.valueOf(preferencesJson.getString("colorMode"))
                 } else {
@@ -958,6 +1001,8 @@ internal object DesktopBackupArchive {
     private const val WARP_METADATA_VERSION = 16
     private const val BYEDPI_UI_VERSION = 17
     private const val WARP_TRANSPORT_CHOICE_VERSION = 18
+    private const val URNETWORK_PROVIDE_NETWORK_VERSION = 19
+    private const val FPTN_SETTINGS_VERSION = 20
     private const val SALT_BYTES = 16
     private const val NONCE_BYTES = 12
     private const val TAG_BYTES = 16
@@ -1011,6 +1056,8 @@ internal object DesktopBackupArchive {
             WARP_METADATA_VERSION to setOf(gfVpn),
             BYEDPI_UI_VERSION to setOf(gfVpn),
             WARP_TRANSPORT_CHOICE_VERSION to setOf(gfVpn),
+            URNETWORK_PROVIDE_NETWORK_VERSION to setOf(gfVpn),
+            FPTN_SETTINGS_VERSION to setOf(gfVpn),
         )
     }
     private val BYEDPI_SETTINGS_FIELDS = setOf("args", "hostsMode", "hosts")
@@ -1023,17 +1070,22 @@ internal object DesktopBackupArchive {
     )
     private val SUBSCRIPTION_PROFILE_FIELDS = setOf("id", "name", "profileJson")
     private val APP_MODES = setOf("SIMPLE", "EXPERT")
-    private val PREFERENCE_FIELDS = setOf(
+    private val FPTN_SETTINGS_FIELDS = setOf(
+        "fptnBypassMethod", "fptnReconnectOnNetworkChange", "fptnReconnectOnIpChange",
+        "fptnMaxReconnectAttempts", "fptnReconnectPauseSeconds", "fptnResetServerOnDisconnect",
+    )
+    private val PREFERENCE_FIELDS = FPTN_SETTINGS_FIELDS + setOf(
         "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "fptnServerId", "fptnSniDomain", "autoConnect",
         "ipv6Enabled", "dnsPresetId",
         "splitTunnelMode", "manualEngineId", "singboxChainProfileIds", "engineAutoPriority",
         "desktopProxyChainEnabled", "operaRegion", "operaSelection", "operaServerAddress",
         "singboxSortByName", "urNetworkTermsAccepted", "colorMode", "singboxAutoSelect", "singboxProbeTimeoutSeconds",
-        "urNetworkPerformance", "urNetworkLocation", "warpTransportId",
+        "urNetworkPerformance", "urNetworkLocation", "urNetworkProvideNetwork", "warpTransportId",
     )
     private val BOOLEAN_PREFERENCE_FIELDS = setOf(
         "autoConnect", "ipv6Enabled", "desktopProxyChainEnabled", "singboxSortByName", "urNetworkTermsAccepted",
-        "singboxAutoSelect",
+        "singboxAutoSelect", "fptnReconnectOnNetworkChange", "fptnReconnectOnIpChange",
+        "fptnResetServerOnDisconnect",
     )
     private val PROFILE_FIELDS = setOf("id", "name", "config")
 }

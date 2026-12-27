@@ -16,7 +16,7 @@ class UrnetworkReadinessFailureMatrixTest {
         for (readinessFailure in listOf(null, IllegalStateException("readiness failed"))) {
             val session = Session().apply { failure = readinessFailure }
             val connection = connection { session }
-            val failure = assertThrows(IllegalStateException::class.java) { connection.connect(true) }
+            val failure = assertThrows(IllegalStateException::class.java) { connection.connect() }
 
             if (readinessFailure == null) {
                 assertEquals("URnetwork packet bridge is not ready", failure.message)
@@ -39,12 +39,12 @@ class UrnetworkReadinessFailureMatrixTest {
             closeFailure = cleanup
         }
         val connection = connection { session }
-        val failure = assertThrows(IllegalStateException::class.java) { connection.connect(true) }
+        val failure = assertThrows(IllegalStateException::class.java) { connection.connect() }
 
         assertSame(readiness, failure)
         assertSame(cleanup, failure.suppressed.single())
         assertTrue(connection.snapshot().cleanupPending)
-        assertThrows(IllegalStateException::class.java) { connection.connect(true) }
+        assertThrows(IllegalStateException::class.java) { connection.connect() }
         session.closeFailure = null
         assertTrue(connection.stopAndClose())
         assertEquals(2, session.closes)
@@ -56,7 +56,7 @@ class UrnetworkReadinessFailureMatrixTest {
         val session = Session().apply { ready = true }
         val connection = connection { session }
         try {
-            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect(true))
+            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect())
             session.failure = IllegalStateException("bridge unavailable")
             assertFalse(connection.markVerified())
             assertEquals(UrnetworkDesktopConnection.State.CONNECTED, connection.snapshot().state)
@@ -70,7 +70,7 @@ class UrnetworkReadinessFailureMatrixTest {
         assertEquals(1, session.closes)
     }
 
-    private fun connection(start: (Boolean) -> UrnetworkDesktopRuntimeSession) =
+    private fun connection(start: () -> UrnetworkDesktopRuntimeSession) =
         UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(Path.of("."), "test"), startSession = start)
 
     private class Session : UrnetworkDesktopRuntimeSession {

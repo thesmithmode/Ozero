@@ -1,7 +1,6 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -32,6 +31,7 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
+import ru.ozero.desktop.settings.warpProfileAction
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
@@ -75,18 +75,16 @@ class DesktopAppWarpProfileEditTest {
             runComposeUiTest {
                 mainClock.autoAdvance = false
                 val settingsScroll = LazyListState()
-                val warpScroll = ScrollState(0)
                 setContent {
                     fixture.Content(
                         settingsScrollState = settingsScroll,
-                        warpSettingsScrollState = warpScroll,
                     )
                 }
                 settle()
                 openWarpSettings(settingsScroll)
 
-                scrollToWarpTarget(warpScroll, onNodeWithText("Изменить"))
-                onNodeWithText("Изменить").performClick()
+                scrollToWarpTarget(warpProfileAction("Saved WARP", edit = true))
+                warpProfileAction("Saved WARP", edit = true).performClick()
                 settle()
                 editMtu("1280", "invalid")
                 onNodeWithText("Сохранить").assertIsDisplayed().performClick()
@@ -98,16 +96,16 @@ class DesktopAppWarpProfileEditTest {
                 settle()
                 onNodeWithText("Проверьте поля профиля WARP и повторите сохранение.").assertExists()
 
-                scrollToWarpTarget(warpScroll, onNodeWithText("Изменить"))
-                onNodeWithText("Изменить").performClick()
+                scrollToWarpTarget(warpProfileAction("Saved WARP", edit = true))
+                warpProfileAction("Saved WARP", edit = true).performClick()
                 settle()
                 editMtu("1280", "1360")
                 onNodeWithText("Сохранить").assertIsDisplayed().performClick()
                 settle()
                 assertEquals(1360, DesktopWarpProfileStore().load().single().profile.config.mtu)
 
-                scrollToWarpTarget(warpScroll, onNodeWithText("Изменить"))
-                onNodeWithText("Изменить").performClick()
+                scrollToWarpTarget(warpProfileAction("Saved WARP", edit = true))
+                warpProfileAction("Saved WARP", edit = true).performClick()
                 settle()
                 editMtu("1360", "1400")
                 onNodeWithText("Отмена").performClick()
@@ -142,11 +140,14 @@ class DesktopAppWarpProfileEditTest {
         settle()
     }
 
-    private fun ComposeUiTest.scrollToWarpTarget(
-        scrollState: ScrollState,
-        target: androidx.compose.ui.test.SemanticsNodeInteraction,
-    ) {
-        scrollToTarget(scrollState, DESKTOP_WARP_SETTINGS_SCROLL_TEST_TAG, target)
+    private fun ComposeUiTest.scrollToWarpTarget(target: androidx.compose.ui.test.SemanticsNodeInteraction) {
+        val viewport = onNodeWithTag(DESKTOP_WARP_SETTINGS_SCROLL_TEST_TAG)
+        val bounds = viewport.fetchSemanticsNode().boundsInRoot
+        val node = target.fetchSemanticsNode()
+        val delta = node.positionInRoot.y + node.size.height / 2f - bounds.center.y
+        viewport.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, delta) }
+        settle()
+        target.assertIsDisplayed()
     }
 
     private fun ComposeUiTest.settle() {

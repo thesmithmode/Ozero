@@ -119,7 +119,7 @@ class DesktopAppSubscriptionRemovalTest {
                 assertEquals(null, preferencesStore.load().selectedServerId)
                 assertEquals(emptyList<DesktopSubscriptionGroup>(), DesktopSubscriptionStore().load())
 
-                onNodeWithContentDescription("Назад").performClick()
+                onNodeWithTag("singbox_back_button").performClick()
                 settle()
                 onNodeWithContentDescription("Назад").performClick()
                 settle()

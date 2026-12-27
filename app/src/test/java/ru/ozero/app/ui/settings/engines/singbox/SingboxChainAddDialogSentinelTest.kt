@@ -12,7 +12,7 @@ class SingboxChainAddDialogSentinelTest {
             .first { File(it, "settings.gradle.kts").exists() }
         val source = File(
             root,
-            "app/src/main/java/ru/ozero/app/ui/settings/engines/singbox/SingboxEngineSettingsScreen.kt",
+            "shared-ui/src/main/kotlin/ru/ozero/app/ui/settings/engines/SingboxMainScreen.kt",
         ).readText(Charsets.UTF_8)
 
         assertTrue(

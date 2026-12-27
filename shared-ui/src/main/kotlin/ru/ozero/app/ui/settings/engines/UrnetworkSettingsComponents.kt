@@ -265,3 +265,37 @@ fun UrnetworkConnectFirstCard(message: String) {
         )
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun UrnetworkProvideNetworkSection(
+    title: String,
+    modeTitle: String,
+    description: String?,
+    choices: List<Pair<String, String>>,
+    selected: String,
+    onSelect: (String) -> Unit,
+) {
+    Text(title.uppercase(), style = MaterialTheme.typography.labelSmall, color = OzeroPalette.Text3)
+    Text(modeTitle.uppercase(), style = MaterialTheme.typography.labelSmall, color = OzeroPalette.Text3)
+    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        choices.forEachIndexed { index, (value, label) ->
+            SegmentedButton(
+                selected = value == selected,
+                onClick = { onSelect(value) },
+                shape = SegmentedButtonDefaults.itemShape(index = index, count = choices.size),
+            ) {
+                Text(label)
+            }
+        }
+    }
+    description?.let {
+        Text(
+            text = it,
+            style = MaterialTheme.typography.bodySmall,
+            color = OzeroPalette.Text3,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+    UrnetworkSectionDivider()
+}

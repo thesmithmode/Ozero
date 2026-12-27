@@ -5,7 +5,6 @@ import java.util.concurrent.CompletionException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import javax.swing.JOptionPane
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -867,46 +866,6 @@ internal val DesktopAppState.connectFptn: () -> Unit get() = {
     }
 }
 
-internal fun DesktopAppState.acceptUrnetworkTerms(): Boolean {
-    val updated = userPreferences.copy(urNetworkTermsAccepted = true)
-    return runCatching { preferencesStore.save(updated) }
-        .onSuccess { userPreferences = updated }
-        .isSuccess
-}
-
-internal fun DesktopAppState.confirmManualEngineTerms(
-    engineId: String?,
-    userInitiated: Boolean = true,
-    confirm: () -> Int = {
-        JOptionPane.showConfirmDialog(
-            null,
-            "URnetwork использует отдельную учётную запись и сетевой runtime. Продолжая, вы принимаете условия URnetwork.",
-            "Условия URnetwork",
-            JOptionPane.OK_CANCEL_OPTION,
-            JOptionPane.INFORMATION_MESSAGE,
-        )
-    },
-): Boolean {
-    if (engineId != DesktopEngineOption.URNETWORK.name || userPreferences.urNetworkTermsAccepted) return true
-    if (!userInitiated) {
-        // An unattended login must not open a blocking native modal or accept terms on the user's behalf.
-        val message = "Автоподключение пропущено. Откройте Настройки → URnetwork и ознакомьтесь с условиями."
-        profileError = message
-        recordDesktopEvent(DesktopLogStore.Level.WARN, "URnetwork", message)
-        return false
-    }
-    val answer = try {
-        confirm()
-    } catch (_: java.awt.HeadlessException) {
-        profileError = "Не удалось показать условия URnetwork."
-        return false
-    }
-    if (answer != JOptionPane.OK_OPTION) return false
-    if (acceptUrnetworkTerms()) return true
-    profileError = "Не удалось сохранить подтверждение условий URnetwork."
-    return false
-}
-
 internal val DesktopAppState.connectDesktopEngine: () -> Unit get() = desktopConnectAction(userInitiated = true)
 
 internal val DesktopAppState.autoConnectDesktopEngine: () -> Unit get() = desktopConnectAction(userInitiated = false)
@@ -946,7 +905,6 @@ private fun DesktopAppState.desktopConnectAction(
             return@connectDesktopEngine
         }
     }
-    if (!confirmManualEngineTerms(manualEngineId, userInitiated)) return@connectDesktopEngine
     val priority = manualEngineId?.let(::listOf) ?: userPreferences.engineAutoPriority.toList()
     startDesktopSelection(priority, manualEngineId, allowVerifiedKaring = userInitiated && manualEngineId != null)
 }
@@ -978,8 +936,7 @@ private fun DesktopAppState.startDesktopSelection(
                     candidate == DesktopEngineOption.WARP.name &&
                         System.getProperty("os.name").startsWith("Windows", ignoreCase = true) &&
                         !isWindowsStandaloneWarpConfig(routingEditor.config)
-                    ) &&
-                (candidate != DesktopEngineOption.URNETWORK.name || userPreferences.urNetworkTermsAccepted)
+                    )
         },
         allowFallback = selection.autoPriority != null,
         noEligibleEngineMessage = DesktopAutoConnectCoordinator.noEligibleEngineMessage(
@@ -1036,10 +993,6 @@ internal fun DesktopAppState.finishDesktopConnect(
     profileError = autoConnectFeedback(
         result,
         failure,
-        manualEngineId,
-        priority,
-        userPreferences.urNetworkTermsAccepted,
-        desktopEngineSupported,
     ) ?: if (result is DesktopAutoConnectCoordinator.Result.Connected &&
         policyRuntime.currentPolicySession?.ipv4Only == true
     ) {
@@ -1072,10 +1025,6 @@ private fun DesktopAppState.resumeQueuedHomeSwitch(
 internal fun autoConnectFeedback(
     result: DesktopAutoConnectCoordinator.Result?,
     failure: Throwable?,
-    manualEngineId: String?,
-    priority: List<String>,
-    termsAccepted: Boolean,
-    desktopEngineSupported: (String) -> Boolean,
 ): String? = when {
     failure != null ->
         "Не удалось получить безопасный результат подключения. " +
@@ -1083,18 +1032,7 @@ internal fun autoConnectFeedback(
     result is DesktopAutoConnectCoordinator.Result.Connected -> null
     result == DesktopAutoConnectCoordinator.Result.Cancelled -> null
     result is DesktopAutoConnectCoordinator.Result.Exhausted -> {
-        val message = "Не удалось подключиться: ${result.lastFailure}"
-        val alternative = DesktopEngineOption.URNETWORK.name
-        val shouldOfferUrnetwork = manualEngineId == null &&
-            alternative in priority &&
-            desktopEngineSupported(alternative) &&
-            !termsAccepted
-        if (shouldOfferUrnetwork) {
-            "$message Для попытки через URnetwork откройте Настройки → URnetwork " +
-                "и ознакомьтесь с условиями."
-        } else {
-            message
-        }
+        "Не удалось подключиться: ${result.lastFailure}"
     }
     result is DesktopAutoConnectCoordinator.Result.Blocked ->
         result.message

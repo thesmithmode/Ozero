@@ -1,6 +1,5 @@
 package ru.ozero.desktop.settings
 
-import ru.ozero.desktop.windowsWarpSupport
 import java.net.URI
 import java.util.Base64
 import androidx.compose.foundation.layout.Box
@@ -13,6 +12,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -24,8 +29,17 @@ import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
-import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 import ru.ozero.enginewarp.WarpEditDraft
+
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.warpProfileAction(name: String, edit: Boolean): SemanticsNodeInteraction {
+    val buttons = onAllNodes(
+        hasClickAction() and hasAnyAncestor(isSelectable() and hasAnyDescendant(hasText(name))),
+        useUnmergedTree = true,
+    )
+    buttons.assertCountEquals(2)
+    return buttons[if (edit) 0 else 1]
+}
 
 @OptIn(ExperimentalTestApi::class)
 internal abstract class WarpProfileSettingsScreenTestFixture {
@@ -51,6 +65,7 @@ internal abstract class WarpProfileSettingsScreenTestFixture {
         val selected: String?,
         val snapshot: DesktopWarpConnection.Snapshot,
         val importError: String? = null,
+        val importSuccessCount: Int = 0,
         val registering: Boolean = false,
         val progress: String? = null,
         val current: Int = 0,
@@ -58,7 +73,6 @@ internal abstract class WarpProfileSettingsScreenTestFixture {
         val cooldownMs: Long = 0L,
         val sessionStatus: String? = null,
         val access: DesktopHomeAccess = DesktopHomeAccess.Standard,
-        val runtime: DesktopWarpRuntimeSupport? = null,
         val sharedPolicy: Boolean = false,
     )
 
@@ -66,7 +80,6 @@ internal abstract class WarpProfileSettingsScreenTestFixture {
         initial: State,
         calls: Calls,
         canOpenInfoLinks: Boolean = true,
-        serviceAvailable: Boolean = true,
         languageTag: String = "ru",
         openInfoLink: ((URI) -> Unit)? = null,
     ): (State) -> Unit {
@@ -77,8 +90,8 @@ internal abstract class WarpProfileSettingsScreenTestFixture {
                     LocalDesktopSessionStatus provides state.sessionStatus,
                     LocalDesktopHomeAccess provides state.access,
                     LocalWarpInfoLinkEnvironment provides WarpInfoLinkEnvironment(
-                        canOpenLinks = canOpenInfoLinks,
                         openLink = openInfoLink ?: { uri ->
+                            if (!canOpenInfoLinks) error("browser unavailable")
                             calls.openedInfoLinks.add(uri)
                             Unit
                         },
@@ -86,10 +99,10 @@ internal abstract class WarpProfileSettingsScreenTestFixture {
                 ) {
                     OzeroDesktopTheme(languageTag = languageTag) {
                         WarpProfileSettingsScreen(
-                            runtimeSupport = state.runtime ?: windowsWarpSupport(serviceAvailable),
                             profiles = state.profiles,
                             selectedProfileId = state.selected,
                             importError = state.importError,
+                            importSuccessCount = state.importSuccessCount,
                             connectionSnapshot = state.snapshot,
                             registrationInProgress = state.registering,
                             registrationProgress = state.progress,
@@ -101,7 +114,6 @@ internal abstract class WarpProfileSettingsScreenTestFixture {
                                 onGenerate = { calls.events += "generate" },
                                 onCancelGenerate = { calls.events += "cancel" },
                                 onImport = { calls.events += "import" },
-                                onCreateCopy = { calls.events += "copy" },
                                 onSelect = { calls.events += "select:$it" },
                                 onEdit = { draft ->
                                     calls.edits += draft

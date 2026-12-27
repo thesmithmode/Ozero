@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
@@ -77,8 +78,20 @@ internal abstract class OzeroDesktopAppNavigationTestFixture {
         settle()
     }
 
+    protected fun ComposeUiTest.backControl(): SemanticsNodeInteraction {
+        val tags = listOf("singbox_advanced_back", "singbox_back_button", "byedpi_back", "fptn_back")
+        val tag = tags.firstOrNull { onAllNodesWithTag(it).fetchSemanticsNodes().isNotEmpty() }
+        return if (tag != null) onNodeWithTag(tag) else onNode(hasContentDescription("Назад"))
+    }
+
     protected fun ComposeUiTest.back() {
-        onNode(hasContentDescription("Назад")).performClick()
+        backControl().assertIsDisplayed().assertIsEnabled().performClick()
+        settle()
+    }
+
+    protected fun ComposeUiTest.openSingboxAdd(label: String) {
+        onNodeWithTag("singbox_add_button").assertIsEnabled().performClick()
+        onNodeWithText(label).assertIsEnabled().performClick()
         settle()
     }
 

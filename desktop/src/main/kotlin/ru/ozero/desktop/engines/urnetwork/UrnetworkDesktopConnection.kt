@@ -8,10 +8,10 @@ import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 
 internal class UrnetworkDesktopConnection(
     private val hostAdapter: UrnetworkDesktopHostAdapter,
-    private val prepareTarget: (Boolean, Boolean) -> UrnetworkDesktopEgressTarget = { terms, ipv6 ->
-        hostAdapter.prepareEgressTarget(terms, ipv6)
+    private val prepareTarget: (Boolean) -> UrnetworkDesktopEgressTarget = { ipv6 ->
+        hostAdapter.prepareEgressTarget(ipv6)
     },
-    private val startSession: (Boolean) -> UrnetworkDesktopRuntimeSession = hostAdapter::start,
+    private val startSession: () -> UrnetworkDesktopRuntimeSession = hostAdapter::start,
 ) {
     enum class State { STOPPED, STARTING, CONNECTED, VERIFIED, STOPPING, FAILED }
     enum class ConnectResult { CONNECTED, CANCELLED }
@@ -45,7 +45,7 @@ internal class UrnetworkDesktopConnection(
     private var startupCleanupInProgress = false
 
     @Synchronized
-    fun connect(termsAccepted: Boolean): ConnectResult {
+    fun connect(): ConnectResult {
         val completion = CompletableFuture<Unit>()
         check(session == null && egressTarget == null && pendingStartupCleanup == null) {
             "URnetwork cleanup must complete before another start"
@@ -55,7 +55,7 @@ internal class UrnetworkDesktopConnection(
         diagnosticFailure = null
         verified = false
         try {
-            val started = startSession(termsAccepted)
+            val started = startSession()
             if (!cancelConnectRequested) validateStartedSession(started)
             val cancelled = synchronized(startupLock) {
                 if (!cancelConnectRequested) {
@@ -249,7 +249,6 @@ internal class UrnetworkDesktopConnection(
     }
 
     fun prepareEgressTarget(
-        termsAccepted: Boolean,
         ipv6Enabled: Boolean = true,
         policyGroupId: String? = null,
         onAdmission: () -> Unit = {},
@@ -266,7 +265,7 @@ internal class UrnetworkDesktopConnection(
         }
         return try {
             onAdmission()
-            prepareTargetAfterAdmission(termsAccepted, ipv6Enabled, policyGroupId)
+            prepareTargetAfterAdmission(ipv6Enabled, policyGroupId)
         } finally {
             synchronized(startupLock) {
                 if (startupThread === Thread.currentThread()) startupThread = null
@@ -295,15 +294,14 @@ internal class UrnetworkDesktopConnection(
     }
 
     private fun prepareTargetAfterAdmission(
-        termsAccepted: Boolean,
         ipv6Enabled: Boolean,
         policyGroupId: String?,
     ): UrnetworkDesktopEgressTarget {
         val target = try {
             if (policyGroupId == null) {
-                prepareTarget(termsAccepted, ipv6Enabled)
+                prepareTarget(ipv6Enabled)
             } else {
-                hostAdapter.prepareEgressTarget(termsAccepted, ipv6Enabled, policyGroupId)
+                hostAdapter.prepareEgressTarget(ipv6Enabled, policyGroupId)
             }
         } catch (failure: Throwable) {
             synchronized(this) {

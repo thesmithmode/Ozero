@@ -41,8 +41,8 @@ class DesktopAboutScreenTest {
         }
 
         onNodeWithText("Версия 1.2.3").assertIsDisplayed()
-        onNodeWithText("Telegram-канал Ozero").assertIsDisplayed()
-        onNodeWithTag("about_version").performClick()
+        onNodeWithText("Telegram-канал Ozero").performScrollTo().assertIsDisplayed()
+        onNodeWithTag("about_version").performScrollTo().performClick()
         onNodeWithText("Java runtime:", substring = true).performScrollTo().assertIsDisplayed()
     }
 

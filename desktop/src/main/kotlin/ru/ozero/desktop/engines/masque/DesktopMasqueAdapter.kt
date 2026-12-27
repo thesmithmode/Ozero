@@ -51,6 +51,10 @@ internal fun readMasqueRevision(readyMarker: Path): String? {
     }
 }
 
+private fun throwIfInterrupted() {
+    if (Thread.currentThread().isInterrupted) throw InterruptedException()
+}
+
 private val MASQUE_REVISION = Regex("[0-9a-f]{32}")
 
 /**
@@ -310,10 +314,6 @@ class DesktopMasqueAdapter internal constructor(
         }
         onFailure(detail, false)
         return null
-    }
-
-    private fun throwIfInterrupted() {
-        if (Thread.currentThread().isInterrupted) throw InterruptedException()
     }
 
     private fun awaitReady(child: Process, marker: Path, port: Int, timeoutMs: Long): Boolean {

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
@@ -67,6 +68,8 @@ class DesktopAppSubscriptionLoadTest {
                 }
                 settle()
                 openSingboxSettings(settingsScroll)
+                onNodeWithTag("singbox_more_button").performClick()
+                onNodeWithText("Состояние").performClick()
                 onNodeWithText("Не удалось загрузить подписки sing-box.").assertIsDisplayed()
             }
         }

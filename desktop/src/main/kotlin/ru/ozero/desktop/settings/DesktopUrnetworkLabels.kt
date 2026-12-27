@@ -2,6 +2,8 @@ package ru.ozero.desktop.settings
 
 /** Desktop-only runtime and privacy explanations; missing translations fall back to English. */
 internal val desktopUrnetworkLabels = mapOf(
+    "ur_unmetered_network" to mapOf("ru" to "Только в нетарифицируемой сети", "en" to "Only on an unmetered network"),
+    "ur_any_network" to mapOf("ru" to "В любой сети", "en" to "On any network"),
     "ur_traffic_unavailable" to mapOf(
         "ru" to "Нет данных",
         "en" to "Unavailable",
@@ -69,22 +71,6 @@ internal val desktopUrnetworkLabels = mapOf(
         "ru" to "Ошибка. Подробности смотрите в журнале.",
         "en" to "An error occurred. See the log for details.",
     ),
-    "ur_terms_title" to mapOf(
-        "ru" to "Условия сервиса",
-        "en" to "Service terms",
-    ),
-    "ur_terms_accepted" to mapOf(
-        "ru" to "Условия подтверждены.",
-        "en" to "Terms accepted.",
-    ),
-    "ur_terms_missing" to mapOf(
-        "ru" to "Условия ещё не подтверждены.",
-        "en" to "Terms have not been accepted.",
-    ),
-    "ur_terms_review" to mapOf(
-        "ru" to "Просмотреть и принять",
-        "en" to "Review and accept",
-    ),
     "ur_location_next" to mapOf(
         "ru" to "При следующем подключении",
         "en" to "On next connection",
@@ -129,20 +115,6 @@ internal val desktopUrnetworkLabels = mapOf(
         "ru" to "Не удалось сохранить настройки режима.",
         "en" to "Could not save mode settings.",
     ),
-    "ur_direct_title" to mapOf(
-        "ru" to "Разрешить прямой IP?",
-        "en" to "Allow direct IP?",
-    ),
-    "ur_direct_warning" to mapOf(
-        "ru" to (
-            "При отключении усиленной анонимизации провайдер URnetwork может увидеть ваш " +
-                "исходный IP."
-            ),
-        "en" to (
-            "If enhanced anonymization is disabled, the URnetwork provider may see your " +
-                "original IP."
-            ),
-    ),
     "ur_allow" to mapOf(
         "ru" to "Разрешить",
         "en" to "Allow",
@@ -150,28 +122,6 @@ internal val desktopUrnetworkLabels = mapOf(
     "ur_cancel" to mapOf(
         "ru" to "Отмена",
         "en" to "Cancel",
-    ),
-    "ur_terms_dialog" to mapOf(
-        "ru" to "Условия URnetwork",
-        "en" to "URnetwork terms",
-    ),
-    "ur_terms_description" to mapOf(
-        "ru" to (
-            "URnetwork использует отдельную учётную запись и сетевой компонент. " +
-                "Продолжая, вы принимаете условия URnetwork."
-            ),
-        "en" to (
-            "URnetwork uses a separate account and network component. Continuing means " +
-                "accepting URnetwork terms."
-            ),
-    ),
-    "ur_terms_save_failed" to mapOf(
-        "ru" to "Не удалось сохранить подтверждение условий.",
-        "en" to "Could not save acceptance of the terms.",
-    ),
-    "ur_accept" to mapOf(
-        "ru" to "Принять",
-        "en" to "Accept",
     ),
     "ur_state_stopped" to mapOf(
         "ru" to "отключён",

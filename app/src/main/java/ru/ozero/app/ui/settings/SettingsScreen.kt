@@ -5,33 +5,24 @@ package ru.ozero.app.ui.settings
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Card
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -99,7 +90,6 @@ fun SettingsScreen(
 }
 
 @Suppress("LongParameterList")
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreenContent(
     state: SettingsUiState,
@@ -112,68 +102,42 @@ fun SettingsScreenContent(
     onManualEngineSelect: (EngineId?) -> Unit,
     onTrafficModeSelect: (TrafficMode) -> Unit = {},
 ) {
-    Scaffold(
-        modifier = Modifier.testTag(SettingsTestTags.SCREEN),
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.settings_title)) },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag(SettingsTestTags.BACK),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.settings_back),
-                        )
-                    }
-                },
-            )
+    val model = (state as? SettingsUiState.Content)?.model
+    val overview = model?.let {
+        settingsOverviewModel(
+            model = it,
+            nav = nav,
+            onIpv6Toggle = onIpv6Toggle,
+            onAutoStartToggle = onAutoStartToggle,
+            onKillswitchToggle = onKillswitchToggle,
+            onManualEngineSelect = onManualEngineSelect,
+            onTrafficModeSelect = onTrafficModeSelect,
+        )
+    }
+    SettingsScreenRenderer(
+        title = stringResource(R.string.settings_title),
+        backLabel = stringResource(R.string.settings_back),
+        onBack = onBack,
+        model = overview,
+        scrollState = rememberLazyListState(),
+        securityBanner = {
+            if (model != null && model.killswitchEnabled && !model.alwaysOnBannerDismissed) {
+                AlwaysOnVpnBanner(onAlwaysOnBannerDismissed)
+            }
         },
-    ) { padding ->
-        when (state) {
-            SettingsUiState.Loading -> LoadingBody(padding)
-            is SettingsUiState.Content ->
-                ContentBody(
-                    padding = padding,
-                    model = state.model,
-                    nav = nav,
-                    onIpv6Toggle = onIpv6Toggle,
-                    onAutoStartToggle = onAutoStartToggle,
-                    onKillswitchToggle = onKillswitchToggle,
-                    onAlwaysOnBannerDismissed = onAlwaysOnBannerDismissed,
-                    onManualEngineSelect = onManualEngineSelect,
-                    onTrafficModeSelect = onTrafficModeSelect,
-                )
-        }
-    }
+    )
 }
 
 @Composable
-private fun LoadingBody(padding: PaddingValues) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(padding),
-        contentAlignment = Alignment.Center,
-    ) {
-        CircularProgressIndicator(modifier = Modifier.testTag(SettingsTestTags.LOADING))
-    }
-}
-
-@Suppress("LongParameterList")
-@Composable
-private fun ContentBody(
-    padding: PaddingValues,
+private fun settingsOverviewModel(
     model: SettingsModel,
     nav: SettingsNavActions,
     onIpv6Toggle: (Boolean) -> Unit,
     onAutoStartToggle: (Boolean) -> Unit,
     onKillswitchToggle: (Boolean) -> Unit = {},
-    onAlwaysOnBannerDismissed: () -> Unit = {},
     onManualEngineSelect: (EngineId?) -> Unit,
     onTrafficModeSelect: (TrafficMode) -> Unit = {},
-) {
+): SettingsOverviewModel {
     val connection = connectionModel(
         model.manualEngine, model.warpTransport, model.trafficMode,
         onManualEngineSelect, onTrafficModeSelect, nav.onOpenServers,
@@ -184,85 +148,76 @@ private fun ContentBody(
         nav.onOpenAutoModeSettings,
         SettingsTestTags.AUTO_MODE_OPEN_ROW,
     )
-    SettingsOverviewContent(
-        model = SettingsOverviewModel(
-            connection = connection.copy(links = connection.links + autoLink),
-            engines = SettingsEngineLinks(
-                byeDpi = EngineSettingsLink(
-                    stringResource(R.string.settings_byedpi_title),
-                    stringResource(R.string.settings_byedpi_summary),
-                    onOpen = nav.onOpenByeDpiEngineSettings,
-                ),
-                urnetwork = EngineSettingsLink(
-                    stringResource(R.string.settings_urnetwork_title),
-                    stringResource(R.string.settings_urnetwork_summary),
-                    onOpen = nav.onOpenUrnetworkSettings,
-                ),
-                warp = EngineSettingsLink(
-                    stringResource(R.string.settings_warp_title),
-                    stringResource(R.string.settings_warp_summary),
-                    onOpen = nav.onOpenWarpSettings,
-                ),
-                masque = null,
-                fptn = EngineSettingsLink(
-                    stringResource(R.string.settings_fptn_title),
-                    stringResource(R.string.settings_fptn_summary),
-                    onOpen = nav.onOpenFptnSettings,
-                ),
-                singbox = EngineSettingsLink(
-                    stringResource(R.string.settings_singbox_title),
-                    stringResource(R.string.settings_singbox_summary),
-                    onOpen = nav.onOpenSingboxSettings,
-                ),
-                opera = EngineSettingsLink(
-                    "Opera Proxy",
-                    stringResource(R.string.settings_opera_summary),
-                    onOpen = nav.onOpenOperaSettings,
-                ),
-                gfVpn = EngineSettingsLink(
-                    EngineId.GFVPN.displayName,
-                    stringResource(R.string.gfvpn_summary),
-                    onOpen = nav.onOpenGfVpnSettings,
-                ),
+    return SettingsOverviewModel(
+        connection = connection.copy(links = connection.links + autoLink),
+        engines = SettingsEngineLinks(
+            byeDpi = EngineSettingsLink(
+                stringResource(R.string.settings_byedpi_title),
+                stringResource(R.string.settings_byedpi_summary),
+                onOpen = nav.onOpenByeDpiEngineSettings,
             ),
-            network = networkModel(model.ipv6Enabled, onIpv6Toggle, nav.onOpenAllowedApps),
-            security = securityModel(model.autoStart, model.killswitchEnabled, onAutoStartToggle, onKillswitchToggle),
-            links = SettingsOverviewLinks(
-                history = SettingsOverviewLink(
-                    stringResource(R.string.stats_history_title),
-                    stringResource(R.string.stats_history_summary),
-                    nav.onOpenStatsHistory,
-                    "settings_stats_history_row",
-                ),
-                backup = SettingsOverviewLink(
-                    stringResource(R.string.backup_title),
-                    stringResource(R.string.backup_summary),
-                    nav.onOpenBackup,
-                    "settings_backup_row",
-                ),
-                language = SettingsOverviewLink(
-                    stringResource(R.string.settings_language_title),
-                    languageLabel(model.uiLocaleTag),
-                    nav.onOpenLanguage,
-                    SettingsTestTags.LANGUAGE_ROW,
-                ),
-                logs = SettingsOverviewLink(
-                    stringResource(R.string.settings_logs), "", nav.onOpenLogs, SettingsTestTags.LOGS_ROW,
-                ),
-                about = SettingsOverviewLink(
-                    stringResource(R.string.about_title), "", nav.onOpenAbout, "settings_about_row",
-                ),
-                aboutHeading = stringResource(R.string.settings_section_about),
-                aboutHeadingTag = SettingsTestTags.SECTION_ABOUT,
+            urnetwork = EngineSettingsLink(
+                stringResource(R.string.settings_urnetwork_title),
+                stringResource(R.string.settings_urnetwork_summary),
+                onOpen = nav.onOpenUrnetworkSettings,
+            ),
+            warp = EngineSettingsLink(
+                stringResource(R.string.settings_warp_title),
+                stringResource(R.string.settings_warp_summary),
+                onOpen = nav.onOpenWarpSettings,
+            ),
+            masque = null,
+            fptn = EngineSettingsLink(
+                stringResource(R.string.settings_fptn_title),
+                stringResource(R.string.settings_fptn_summary),
+                onOpen = nav.onOpenFptnSettings,
+            ),
+            singbox = EngineSettingsLink(
+                stringResource(R.string.settings_singbox_title),
+                stringResource(R.string.settings_singbox_summary),
+                onOpen = nav.onOpenSingboxSettings,
+            ),
+            opera = EngineSettingsLink(
+                "Opera Proxy",
+                stringResource(R.string.settings_opera_summary),
+                onOpen = nav.onOpenOperaSettings,
+            ),
+            gfVpn = EngineSettingsLink(
+                EngineId.GFVPN.displayName,
+                stringResource(R.string.gfvpn_summary),
+                onOpen = nav.onOpenGfVpnSettings,
             ),
         ),
-        scrollState = rememberLazyListState(),
-        modifier = Modifier.padding(padding),
-        securityBanner = {
-            if (model.killswitchEnabled && !model.alwaysOnBannerDismissed) {
-                AlwaysOnVpnBanner(onAlwaysOnBannerDismissed)
-            }
-        },
+        network = networkModel(model.ipv6Enabled, onIpv6Toggle, nav.onOpenAllowedApps),
+        security = securityModel(model.autoStart, model.killswitchEnabled, onAutoStartToggle, onKillswitchToggle),
+        links = SettingsOverviewLinks(
+            history = SettingsOverviewLink(
+                stringResource(R.string.stats_history_title),
+                stringResource(R.string.stats_history_summary),
+                nav.onOpenStatsHistory,
+                "settings_stats_history_row",
+            ),
+            backup = SettingsOverviewLink(
+                stringResource(R.string.backup_title),
+                stringResource(R.string.backup_summary),
+                nav.onOpenBackup,
+                "settings_backup_row",
+            ),
+            language = SettingsOverviewLink(
+                stringResource(R.string.settings_language_title),
+                languageLabel(model.uiLocaleTag),
+                nav.onOpenLanguage,
+                SettingsTestTags.LANGUAGE_ROW,
+            ),
+            logs = SettingsOverviewLink(
+                stringResource(R.string.settings_logs), "", nav.onOpenLogs, SettingsTestTags.LOGS_ROW,
+            ),
+            about = SettingsOverviewLink(
+                stringResource(R.string.about_title), "", nav.onOpenAbout, "settings_about_row",
+            ),
+            aboutHeading = stringResource(R.string.settings_section_about),
+            aboutHeadingTag = SettingsTestTags.SECTION_ABOUT,
+        ),
     )
 }
 

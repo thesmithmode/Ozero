@@ -62,6 +62,25 @@ fptn_host_session* Create() {
   return session;
 }
 
+using Strategy = fptn::protocol::https::CensorshipStrategy;
+Strategy observed_strategy = Strategy::kSni;
+void StrategySelection() {
+  fixture::observe_strategy = +[](Strategy value) { observed_strategy = value; };
+  auto config = Config();
+  config.struct_size = offsetof(fptn_host_config_v1, censorship_strategy);
+  auto* old = fptn_host_session_create(&config, &error);
+  assert(old && observed_strategy == Strategy::kSni);
+  assert(fptn_host_session_destroy(old, &error));
+  config = Config();
+  const char strategy[] = "SNI-REALITY-CHROME-149";
+  config.censorship_strategy = strategy;
+  config.censorship_strategy_size = sizeof(strategy) - 1;
+  auto* selected = fptn_host_session_create(&config, &error);
+  assert(selected && observed_strategy == Strategy::kSniRealityModeChrome149);
+  assert(fptn_host_session_destroy(selected, &error));
+  fixture::observe_strategy = nullptr;
+}
+
 void InvalidArguments() {
   assert(!fptn_host_session_create(nullptr, nullptr));
   assert(!fptn_host_session_set_exit_callback(nullptr, nullptr, nullptr));
@@ -77,7 +96,9 @@ void InvalidArguments() {
     assert(!fptn_host_session_create(&config, &error));
     assert(error.code == FPTN_HOST_ERROR_INVALID_ARGUMENT);
   };
-  invalid([](auto& c) { --c.struct_size; });
+  invalid([](auto& c) { c.struct_size = offsetof(fptn_host_config_v1, censorship_strategy) - 1; });
+  invalid([](auto& c) { c.struct_size = offsetof(fptn_host_config_v1, censorship_strategy) + 1; });
+  invalid([](auto& c) { c.censorship_strategy_size = 65; });
   invalid([](auto& c) { ++c.abi_version; });
   invalid([](auto& c) { c.server_port = 0; });
   invalid([](auto& c) { c.server_host = nullptr; });
@@ -208,6 +229,19 @@ void CredentialCleanup() {
     assert(message.find(std::string_view(password).substr(0, 8)) == std::string_view::npos);
     assert(message.find(std::string_view(username).substr(0, 8)) == std::string_view::npos);
   }
+  scenario = {};
+}
+
+void CredentialRejection() {
+  auto config = Config();
+  for (auto mode : {"login_401", "login_403"}) {
+    scenario = mode;
+    assert(!fptn_host_session_create(&config, &error));
+    assert(error.code == FPTN_HOST_ERROR_CREDENTIAL_REJECTED);
+  }
+  scenario = "login_500";
+  assert(!fptn_host_session_create(&config, &error));
+  assert(error.code == FPTN_HOST_ERROR_AUTHENTICATION_FAILED);
   scenario = {};
 }
 
@@ -452,11 +486,13 @@ void StartFailure(std::string_view mode, int code) {
 int main() {
   scenario = {};
   InvalidArguments();
+  StrategySelection();
   Lifecycle();
   StopBeforeStart();
   InitializationAllocationFailures();
   InputAllocationFailures();
   CredentialCleanup();
+  CredentialRejection();
   AddressFailures();
   RouteAllocationFailures();
   MonitorCreationFailure();

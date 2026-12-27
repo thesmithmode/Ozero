@@ -38,10 +38,12 @@ import ru.ozero.app.R
 import ru.ozero.app.ui.settings.engines.UrnetworkEngineSettingsScreen
 import ru.ozero.app.ui.settings.engines.UrnetworkEngineSettingsViewModel
 import ru.ozero.app.ui.settings.engines.UrnetworkLocationsViewModel
+import ru.ozero.app.ui.settings.engines.UrnetworkLocationItem
 import ru.ozero.app.ui.settings.engines.UrnetworkSettingsUiState
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.app.urnetwork.UrnetworkBalanceState
 import ru.ozero.engineurnetwork.UrnetworkProvideNetworkMode
+import ru.ozero.engineurnetwork.UrnetworkSdkBridge
 import ru.ozero.engineurnetwork.UrnetworkWindowType
 
 @RunWith(RobolectricTestRunner::class)
@@ -95,18 +97,21 @@ class UrnetworkSettingsScreen360Test {
         every { settings.provideNetworkMode } returns MutableStateFlow(UrnetworkProvideNetworkMode.WIFI)
         every { settings.balanceState } returns MutableStateFlow(UrnetworkBalanceState.INITIAL)
         every { settings.sharedTrafficBytes } returns MutableStateFlow(0L)
-        val state = MutableStateFlow<UrnetworkSettingsUiState>(UrnetworkSettingsUiState.NotConnected)
+        val germany = object : UrnetworkSdkBridge.LocationToken { override val countryCode = "DE" }
+        val country = UrnetworkLocationItem(germany, "Germany", "Germany", "DE", "🇩🇪", 15)
+        val state = MutableStateFlow<UrnetworkSettingsUiState>(UrnetworkSettingsUiState.Loading)
         val query = MutableStateFlow("")
         val locations = mockk<UrnetworkLocationsViewModel>(relaxed = true)
         every { locations.uiState } returns state
         every { locations.searchQuery } returns query
         every { locations.setSearchQuery(any()) } answers { query.value = firstArg() }
         lateinit var view: View
+        var trafficOpens = 0
         rule.setContent {
             view = LocalView.current
             OzeroTheme {
                 Box(Modifier.size(360.dp, 720.dp).testTag("ur_screen_360")) {
-                    UrnetworkEngineSettingsScreen({}, {}, settings, locations)
+                    UrnetworkEngineSettingsScreen({}, { trafficOpens++ }, settings, locations)
                 }
             }
         }
@@ -115,19 +120,29 @@ class UrnetworkSettingsScreen360Test {
         val bounds = viewport.getUnclippedBoundsInRoot()
         assertEquals(360.dp, bounds.right - bounds.left)
         assertEquals(720.dp, bounds.bottom - bounds.top)
+        val loadingBounds = viewport.fetchSemanticsNode().boundsInRoot
+        rule.runOnIdle {
+            saveComparisonScreenshot(view, loadingBounds, "urnetwork-loading-360.png")
+            state.value = UrnetworkSettingsUiState.NotConnected
+        }
+        rule.waitForIdle()
         rule.onNodeWithText(app.getString(R.string.urnetwork_balance_empty)).assertIsDisplayed()
         rule.onNodeWithText(app.getString(R.string.urnetwork_location_connect_first)).assertIsDisplayed()
         val offlineBounds = viewport.fetchSemanticsNode().boundsInRoot
         rule.runOnIdle {
             saveComparisonScreenshot(view, offlineBounds, "urnetwork-offline-360.png")
             state.value = UrnetworkSettingsUiState.Ready(
-                emptyList(), emptyList(), emptyList(), emptyList(), selectedLocation = null, providePaused = false,
+                listOf(country), emptyList(), emptyList(), emptyList(), selectedLocation = null, providePaused = false,
             )
         }
         rule.waitForIdle()
         val readyBounds = viewport.fetchSemanticsNode().boundsInRoot
         rule.runOnIdle { saveComparisonScreenshot(view, readyBounds, "urnetwork-ready-360.png") }
         val scroll = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+        val traffic = app.getString(R.string.urnetwork_shared_traffic_title)
+        scroll.performScrollToNode(hasText(traffic))
+        rule.onNodeWithText(traffic).performClick()
+        rule.runOnIdle { assertEquals(1, trafficOpens) }
         scroll.performScrollToNode(hasSetTextAction())
         rule.onNode(hasSetTextAction()).performTextReplacement("Berlin")
         rule.runOnIdle { assertEquals("Berlin", query.value) }
@@ -136,5 +151,8 @@ class UrnetworkSettingsScreen360Test {
         scroll.performScrollToNode(hasText(auto))
         rule.onNodeWithText(auto).assertIsSelected().performClick()
         verify(exactly = 1) { locations.selectLocation(null) }
+        scroll.performScrollToNode(hasText("Germany"))
+        rule.onNodeWithText("Germany").performClick()
+        verify(exactly = 1) { locations.selectLocation(germany) }
     }
 }

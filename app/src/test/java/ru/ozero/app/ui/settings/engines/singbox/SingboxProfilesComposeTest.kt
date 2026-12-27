@@ -461,4 +461,64 @@ class SingboxProfilesComposeTest {
         hint.assertDoesNotExist()
         compose.onNodeWithText(fresh.name).assertExists()
     }
+
+    @Test
+    fun removingGroupWhileDeleteConfirmationIsOpenDisablesConfirmation() {
+        render()
+        compose.onNodeWithTag("singbox_delete_group_${group.id}").performClick()
+        val confirm = compose.onNode(
+            hasText(app.getString(R.string.singbox_group_delete)) and hasAnyAncestor(isDialog()),
+        )
+        confirm.assertIsEnabled()
+        update { copy(groups = emptyList()) }
+        confirm.assertIsNotEnabled()
+        text(R.string.singbox_cancel).performClick()
+        verify(exactly = 0) { model.onDeleteGroup(any()) }
+        text(R.string.singbox_group_delete_confirm_title).assertDoesNotExist()
+    }
+
+    @Test
+    fun localAndRemoteGroupsKeepIndependentRefreshAndSelectionActions() {
+        val local = group.copy(id = 9, name = "Local", subscriptionUrl = "")
+        val localProfile = profile(21, "Imported").copy(groupId = local.id)
+        render(
+            state.value.copy(
+                groups = listOf(local, group),
+                expandedGroupId = local.id,
+                groupProfiles = mapOf(local.id to listOf(localProfile)),
+                allProfiles = listOf(localProfile),
+                isAutoSelectMode = true,
+            ),
+        )
+        compose.onAllNodesWithContentDescription(app.getString(R.string.singbox_group_refresh))
+            .assertCountEquals(1)
+        compose.onNodeWithTag("singbox_refresh_all_button").assertIsEnabled().performClick()
+        verify(exactly = 1) { model.onRefresh() }
+        compose.onNodeWithText(localProfile.name).performClick()
+        verify(exactly = 1) { model.onProfileSelect(localProfile) }
+        update { copy(isAutoSelectMode = false, selectedProfileId = localProfile.id) }
+        compose.onNodeWithText(app.getString(R.string.singbox_current_server, localProfile.name)).assertExists()
+        compose.onNodeWithTag("singbox_auto_mode_item").performClick()
+        verify(exactly = 1) { model.onSetAutoSelect(true) }
+        update { copy(isAutoSelectMode = true) }
+        compose.onNodeWithText(app.getString(R.string.singbox_current_server, localProfile.name)).assertDoesNotExist()
+    }
+
+    @Test
+    fun mainScreenNavigationDispatchesBackAndAdvancedIndependently() {
+        var backs = 0
+        var advanced = 0
+        every { model.state } returns state
+        compose.setContent {
+            OzeroTheme {
+                SingboxEngineSettingsScreen(onBack = { backs++ }, onOpenAdvanced = { advanced++ }, viewModel = model)
+            }
+        }
+        compose.onNodeWithTag("singbox_advanced_settings_button").performClick()
+        compose.onNodeWithTag("singbox_back_button").performClick()
+        compose.runOnIdle {
+            org.junit.Assert.assertEquals(1, advanced)
+            org.junit.Assert.assertEquals(1, backs)
+        }
+    }
 }

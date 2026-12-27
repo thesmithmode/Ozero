@@ -1,7 +1,6 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -16,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Path
 import java.util.UUID
@@ -29,6 +29,7 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
+import ru.ozero.desktop.settings.warpProfileAction
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
@@ -75,49 +76,50 @@ class DesktopAppWarpProfileLifecycleTest {
             runComposeUiTest {
                 mainClock.autoAdvance = false
                 val settingsScroll = LazyListState()
-                val warpScroll = ScrollState(0)
                 setContent {
                     fixture.Content(
                         settingsScrollState = settingsScroll,
-                        warpSettingsScrollState = warpScroll,
                     )
                 }
                 settle()
                 openWarpSettings(settingsScroll)
-                assertWarpSelection("Home WARP", warpScroll)
+                assertWarpSelection("Home WARP")
 
                 val travelProfile = onAllNodesWithText("Travel WARP").filterToOne(isSelectable())
-                scrollToWarpTarget(warpScroll, travelProfile)
+                scrollToWarpTarget(travelProfile)
                 travelProfile.performSemanticsAction(SemanticsActions.OnClick)
                 settle()
-                assertWarpSelection("Travel WARP", warpScroll)
+                assertWarpSelection("Travel WARP")
                 assertEquals("warp-profile-${second.id}", preferencesStore.load().selectedServerId)
 
                 val homeProfile = onAllNodesWithText("Home WARP").filterToOne(isSelectable())
-                scrollToWarpTarget(warpScroll, homeProfile)
+                scrollToWarpTarget(homeProfile)
                 homeProfile.performSemanticsAction(SemanticsActions.OnClick)
                 settle()
-                assertWarpSelection("Home WARP", warpScroll)
+                assertWarpSelection("Home WARP")
 
-                clickDeleteButton(0, warpScroll)
-                onNodeWithText("Удалить профиль?").assertIsDisplayed()
+                val edit = warpProfileAction("Home WARP", edit = true)
+                scrollToWarpTarget(edit)
+                edit.performClick()
+                onNodeWithTag("warp_edit_name").performTextReplacement("Discarded")
                 onNodeWithText("Отмена").performClick()
                 settle()
-                assertWarpSelection("Home WARP", warpScroll)
+                assertWarpSelection("Home WARP")
                 assertEquals(listOf(first.id, second.id), profileStore.load().map(DesktopWarpProfileSlot::id))
+                assertEquals(listOf(first.name, second.name), profileStore.load().map(DesktopWarpProfileSlot::name))
 
-                clickDeleteButton(0, warpScroll)
-                confirmDelete()
+                clickDeleteButton("Home WARP")
+                onNodeWithText("Удалить профиль?").assertDoesNotExist()
                 settle()
-                assertWarpSelection("Travel WARP", warpScroll)
+                assertWarpSelection("Travel WARP")
                 assertEquals(listOf(second.id), profileStore.load().map(DesktopWarpProfileSlot::id))
                 assertEquals("warp-profile-${second.id}", preferencesStore.load().selectedServerId)
 
-                clickDeleteButton(0, warpScroll)
-                confirmDelete()
+                clickDeleteButton("Travel WARP")
+                onNodeWithText("Удалить профиль?").assertDoesNotExist()
                 settle()
                 val emptyMessage = onNodeWithText("Конфиг не сгенерирован")
-                scrollToWarpTarget(warpScroll, emptyMessage)
+                scrollToWarpTarget(emptyMessage)
                 emptyMessage.assertIsDisplayed()
                 assertEquals(emptyList<DesktopWarpProfileSlot>(), profileStore.load())
                 assertEquals(null, preferencesStore.load().selectedServerId)
@@ -128,17 +130,15 @@ class DesktopAppWarpProfileLifecycleTest {
             runComposeUiTest {
                 mainClock.autoAdvance = false
                 val settingsScroll = LazyListState()
-                val warpScroll = ScrollState(0)
                 setContent {
                     fixture.Content(
                         settingsScrollState = settingsScroll,
-                        warpSettingsScrollState = warpScroll,
                     )
                 }
                 settle()
                 openWarpSettings(settingsScroll)
                 val emptyMessage = onNodeWithText("Конфиг не сгенерирован")
-                scrollToWarpTarget(warpScroll, emptyMessage)
+                scrollToWarpTarget(emptyMessage)
                 emptyMessage.assertIsDisplayed()
                 assertEquals(emptyList<DesktopWarpProfileSlot>(), profileStore.load())
                 assertEquals(null, preferencesStore.load().selectedServerId)
@@ -146,30 +146,24 @@ class DesktopAppWarpProfileLifecycleTest {
         }
     }
 
-    private fun ComposeUiTest.assertWarpSelection(name: String, scrollState: ScrollState) {
+    private fun ComposeUiTest.assertWarpSelection(name: String) {
         val selected = onAllNodesWithText(name).filterToOne(isSelectable())
-        scrollToWarpTarget(scrollState, selected)
+        scrollToWarpTarget(selected)
         selected.assertIsSelected()
         listOf("Home WARP", "Travel WARP").filterNot { it == name }.forEach { otherName ->
             if (onAllNodesWithText(otherName).fetchSemanticsNodes().isNotEmpty()) {
                 val other = onAllNodesWithText(otherName).filterToOne(isSelectable())
-                scrollToWarpTarget(scrollState, other)
+                scrollToWarpTarget(other)
                 other.assertIsNotSelected()
             }
         }
     }
 
-    private fun ComposeUiTest.clickDeleteButton(index: Int, scrollState: ScrollState) {
-        val button = onAllNodesWithText("Удалить")[index]
-        scrollToWarpTarget(scrollState, button)
+    private fun ComposeUiTest.clickDeleteButton(name: String) {
+        val button = warpProfileAction(name, edit = false)
+        scrollToWarpTarget(button)
         button.performClick()
         settle()
-    }
-
-    private fun ComposeUiTest.confirmDelete() {
-        onNodeWithText("Удалить профиль?").assertIsDisplayed()
-        val deleteButtons = onAllNodesWithText("Удалить")
-        deleteButtons[deleteButtons.fetchSemanticsNodes().size - 1].assertIsDisplayed().performClick()
     }
 
     private fun ComposeUiTest.openWarpSettings(settingsScroll: LazyListState) {
@@ -187,11 +181,14 @@ class DesktopAppWarpProfileLifecycleTest {
         waitForIdle()
     }
 
-    private fun ComposeUiTest.scrollToWarpTarget(
-        scrollState: ScrollState,
-        target: androidx.compose.ui.test.SemanticsNodeInteraction,
-    ) {
-        scrollToTarget(scrollState, DESKTOP_WARP_SETTINGS_SCROLL_TEST_TAG, target)
+    private fun ComposeUiTest.scrollToWarpTarget(target: androidx.compose.ui.test.SemanticsNodeInteraction) {
+        val viewport = onNodeWithTag(DESKTOP_WARP_SETTINGS_SCROLL_TEST_TAG)
+        val bounds = viewport.fetchSemanticsNode().boundsInRoot
+        val node = target.fetchSemanticsNode()
+        val delta = node.positionInRoot.y + node.size.height / 2f - bounds.center.y
+        viewport.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, delta) }
+        settle()
+        target.assertIsDisplayed()
     }
 
     private fun profileSlot(name: String, endpoint: String): DesktopWarpProfileSlot {

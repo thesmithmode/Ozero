@@ -38,7 +38,7 @@ internal class DesktopWarpSettingsInteractionTest : WarpProfileSettingsScreenTes
         val calls = Calls().apply { acceptEdit = true }
         val state = State(listOf(slot("dns", "DNS WARP", ipv6 = false)), "dns", stopped)
         val update = render(state, calls)
-        click("Изменить")
+        warpProfileAction("DNS WARP", edit = true).performClick()
         onNodeWithTag("warp_edit_dns").performSemanticsAction(SemanticsActions.SetText) { setText ->
             assertTrue(setText(AnnotatedString("192.0.2.53")))
         }

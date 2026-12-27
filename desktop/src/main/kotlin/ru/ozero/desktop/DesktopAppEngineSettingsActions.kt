@@ -10,6 +10,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import ru.ozero.enginefptn.FptnBypassMethod
 import ru.ozero.desktop.engines.fptn.FptnDesktopServer
 import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
 import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
@@ -116,6 +117,9 @@ internal fun DesktopAppState.startFptnTokenImport(read: (File) -> String = ::rea
     }
 }
 
+internal val DesktopAppState.fptnAutomaticSelection: Boolean
+    get() = FptnDesktopServerSelection.pinnedId(userPreferences.fptnServerId, fptnToken?.servers.orEmpty()) == null
+
 internal val DesktopAppState.fptnServerCandidates: List<FptnDesktopServer>
     get() = if (selectedFptnServer == null) {
         emptyList()
@@ -144,6 +148,28 @@ private fun DesktopAppState.saveFptnServerSelection(server: FptnDesktopServer?) 
             fptnServerPreferenceError = null
         }
         .onFailure { fptnServerPreferenceError = "Не удалось сохранить сервер FPTN." }
+}
+
+internal fun DesktopAppState.updateFptnBypassMethod(method: FptnBypassMethod) {
+    if (fptnSettingsChangeBlocked()) return
+    val updated = userPreferences.copy(fptnBypassMethod = method)
+    runCatching { preferencesStore.save(updated) }
+        .onSuccess { userPreferences = updated; fptnServerPreferenceError = null }
+        .onFailure { fptnServerPreferenceError = "Не удалось сохранить метод обхода FPTN." }
+}
+
+internal fun DesktopAppState.updateFptnExperimentalSettings(
+    network: Boolean, ip: Boolean, attempts: Int, pause: Int, reset: Boolean,
+) {
+    if (desktopBackupBusy || preferenceGenerationBlocked) return
+    val updated = userPreferences.copy(
+        fptnReconnectOnNetworkChange = network, fptnReconnectOnIpChange = ip,
+        fptnMaxReconnectAttempts = attempts, fptnReconnectPauseSeconds = pause,
+        fptnResetServerOnDisconnect = reset,
+    )
+    runCatching { preferencesStore.save(updated) }
+        .onSuccess { userPreferences = updated; fptnServerPreferenceError = null }
+        .onFailure { fptnServerPreferenceError = "Не удалось сохранить настройки FPTN." }
 }
 
 internal val DesktopAppState.updateFptnSni: (String) -> Unit get() = save@{ candidate ->

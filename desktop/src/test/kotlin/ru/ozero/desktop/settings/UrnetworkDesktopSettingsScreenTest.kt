@@ -9,24 +9,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -38,6 +34,7 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationChoice
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationItem
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopPerformanceSettings
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopProvideNetwork
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopServices
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopSharedTraffic
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopWindow
@@ -46,121 +43,59 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkServiceLoad
 @OptIn(ExperimentalTestApi::class)
 class UrnetworkDesktopSettingsScreenTest {
     @Test
+    fun `provide network selection is passed to the settings owner`() = runComposeUiTest {
+        var selected by mutableStateOf(UrnetworkDesktopProvideNetwork.WIFI)
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(460.dp, 900.dp)) {
+                    UrnetworkDesktopSettingsScreen(
+                        connection = UrnetworkDesktopConnection.Snapshot(UrnetworkDesktopConnection.State.CONNECTED, null),
+                        runtimeSupported = true,
+                        provideNetwork = selected,
+                        onProvideNetworkChange = { selected = it; true },
+                    )
+                }
+            }
+        }
+        onNodeWithText("В любой сети").performClick()
+        runOnIdle { assertEquals(UrnetworkDesktopProvideNetwork.ALL, selected) }
+        onNodeWithText("Только в нетарифицируемой сети").performClick()
+        runOnIdle { assertEquals(UrnetworkDesktopProvideNetwork.WIFI, selected) }
+    }
+
+    @Test
     fun `supported platform with failed session does not claim runtime availability`() = runComposeUiTest {
         setContent {
             OzeroDesktopTheme {
                 Box(Modifier.size(460.dp, 900.dp)) {
                     UrnetworkDesktopSettingsScreen(
-                        termsAccepted = true,
                         connection = UrnetworkDesktopConnection.Snapshot(
                             UrnetworkDesktopConnection.State.FAILED,
                             "engine failure detail",
                         ),
                         runtimeSupported = true,
-                        onAcceptTerms = { true },
                     )
                 }
             }
         }
 
         onNodeWithText("Встроенный runtime доступен на Windows и Linux x64.").assertDoesNotExist()
-        onNodeWithText("Сеанс: ошибка").assertIsDisplayed()
-        onNodeWithText("Ошибка. Подробности смотрите в журнале.").assertIsDisplayed()
+        onNodeWithText("Сеанс: ошибка").assertDoesNotExist()
+        onNodeWithText("Ошибка. Подробности смотрите в журнале.").assertDoesNotExist()
     }
 
     @Test
-    fun `unsupported failed runtime shows safe status and keeps terms dialog open after save failure`() =
-        runComposeUiTest {
-            var acceptanceAttempts = 0
-            setContent {
-                OzeroDesktopTheme {
-                    Box(Modifier.size(460.dp, 900.dp)) {
-                        UrnetworkDesktopSettingsScreen(
-                            termsAccepted = false,
-                            connection = UrnetworkDesktopConnection.Snapshot(
-                                UrnetworkDesktopConnection.State.FAILED,
-                                "engine failure detail",
-                            ),
-                            runtimeSupported = false,
-                            onAcceptTerms = {
-                                acceptanceAttempts++
-                                false
-                            },
-                        )
-                    }
-                }
-            }
-
-            onNodeWithText(
-                "Встроенный runtime поддерживает только Windows и Linux x64; " +
-                    "на этой системе он недоступен.",
-            ).assertIsDisplayed()
-            onNodeWithText("Сеанс: ошибка").assertIsDisplayed()
-            onNodeWithText("Ошибка. Подробности смотрите в журнале.").assertIsDisplayed()
-            onAllNodesWithText("engine failure detail").assertCountEquals(0)
-
-            onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasTestTag("urnetwork_check_ip"))
-            onNodeWithTag("urnetwork_check_ip").assertIsNotEnabled()
-            onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasTestTag("urnetwork_review_terms"))
-            onNodeWithTag("urnetwork_review_terms").performSemanticsAction(SemanticsActions.OnClick)
-            onNodeWithText("Условия URnetwork").assertIsDisplayed()
-            onNodeWithTag("urnetwork_accept_terms").performSemanticsAction(SemanticsActions.OnClick)
-
-            onNodeWithText("Не удалось сохранить подтверждение условий.").assertIsDisplayed()
-            onNodeWithText("Условия URnetwork").assertIsDisplayed()
-            onNodeWithText("Отмена").performClick()
-            onNodeWithText("Не удалось сохранить подтверждение условий.").assertDoesNotExist()
-            runOnIdle { assertEquals(1, acceptanceAttempts) }
-        }
-
-    @Test
-    fun `terms are saved only after explicit review and acceptance`() = runComposeUiTest {
-        var acceptanceCount = 0
-        setContent {
-            OzeroDesktopTheme {
-                UrnetworkDesktopSettingsScreen(
-                    termsAccepted = false,
-                    connection = UrnetworkDesktopConnection.Snapshot(
-                        UrnetworkDesktopConnection.State.STOPPED,
-                        null,
-                    ),
-                    runtimeSupported = true,
-                    onAcceptTerms = {
-                        acceptanceCount++
-                        true
-                    },
-                )
-            }
-        }
-
-        assertEquals(0, acceptanceCount)
-        onNodeWithText("Условия ещё не подтверждены.").assertExists()
-        onNodeWithText("Просмотреть и принять").performClick()
-        onNodeWithText(
-            "Продолжая, вы принимаете условия URnetwork.",
-            substring = true,
-        ).assertExists()
-        assertEquals(0, acceptanceCount)
-
-        onNodeWithTag("urnetwork_accept_terms").performClick()
-
-        assertEquals(1, acceptanceCount)
-    }
-
-    @Test
-    fun `fixed mode and privacy changes are real preferences and direct IP requires explicit confirmation`() =
+    fun `fixed mode and privacy changes update preferences immediately`() =
         runComposeUiTest {
             var settings by mutableStateOf(UrnetworkDesktopPerformanceSettings())
             setContent {
                 OzeroDesktopTheme {
                     Box(Modifier.size(460.dp, 900.dp)) {
                         UrnetworkDesktopSettingsScreen(
-                            termsAccepted = true,
-                            connection = UrnetworkDesktopConnection.Snapshot(
+                        connection = UrnetworkDesktopConnection.Snapshot(
                                 UrnetworkDesktopConnection.State.STOPPED, null,
                             ),
                             runtimeSupported = true,
-                            onAcceptTerms = { error("Terms already confirmed") },
                             performance = settings,
                             onPerformanceChange = {
                                 settings = it
@@ -170,19 +105,13 @@ class UrnetworkDesktopSettingsScreenTest {
                     }
                 }
             }
-            onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasTestTag("urnetwork-mode-auto"))
-            onNodeWithTag("urnetwork-mode-auto").performScrollTo().assertIsSelected()
+            onNodeWithTag("urnetwork-mode-auto").assertIsSelected()
             onNodeWithTag("urnetwork_toggle_fixed_ip").performClick()
             onNodeWithTag("urnetwork-mode-quality").assertIsSelected()
             onNodeWithTag("urnetwork_toggle_fixed_ip").assertIsOn()
             onNodeWithTag("urnetwork-mode-auto").performClick()
             onNodeWithTag("urnetwork_toggle_fixed_ip").assertIsOff()
             onNodeWithTag("urnetwork_toggle_enhanced_anonymization").assertIsOn().performClick()
-            onNodeWithText("Разрешить прямой IP?").assertExists()
-            runOnIdle { assertEquals(false, settings.allowDirect) }
-            onNodeWithText("Отмена").performClick()
-            onNodeWithTag("urnetwork_toggle_enhanced_anonymization").assertIsOn().performClick()
-            onNodeWithTag("urnetwork_allow_direct_confirm").performClick()
             onNodeWithTag("urnetwork_toggle_enhanced_anonymization").assertIsOff()
             runOnIdle {
                 assertEquals(UrnetworkDesktopWindow.AUTO, settings.window)
@@ -195,13 +124,11 @@ class UrnetworkDesktopSettingsScreenTest {
         setContent {
             OzeroDesktopTheme {
                 UrnetworkDesktopSettingsScreen(
-                    termsAccepted = true,
                     connection = UrnetworkDesktopConnection.Snapshot(
                         UrnetworkDesktopConnection.State.CONNECTED,
                         null,
                     ),
                     runtimeSupported = true,
-                    onAcceptTerms = { error("Terms are already accepted") },
                 )
             }
         }
@@ -210,12 +137,11 @@ class UrnetworkDesktopSettingsScreenTest {
         onNodeWithTag("urnetwork_runtime_card").assertDoesNotExist()
         val limitation = "Неоплаченный трафик по данным сервиса, не локальный трафик ПК. " +
             "Предоставление трафика и история пока недоступны."
-        onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasText(limitation))
-        onNodeWithText(limitation).performScrollTo().assertIsDisplayed()
+        onNodeWithText(limitation).assertDoesNotExist()
     }
 
     @Test
-    fun `IP check remains disabled until terms are accepted`() = runComposeUiTest {
+    fun `IP check opens without an extra dialog`() = runComposeUiTest {
         val opened = mutableListOf<String>()
         val handler = object : UriHandler {
             override fun openUri(uri: String) {
@@ -225,26 +151,25 @@ class UrnetworkDesktopSettingsScreenTest {
         setContent {
             CompositionLocalProvider(LocalUriHandler provides handler) {
                 OzeroDesktopTheme {
-                    Box(Modifier.size(460.dp, 760.dp)) {
+                    Box(Modifier.size(460.dp, 1200.dp)) {
                         UrnetworkDesktopSettingsScreen(
-                            termsAccepted = false,
                             runtimeSupported = true,
                             connection = UrnetworkDesktopConnection.Snapshot(
                                 UrnetworkDesktopConnection.State.STOPPED, null,
                             ),
-                            onAcceptTerms = { false },
                         )
                     }
                 }
             }
         }
         onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasTestTag("urnetwork_check_ip"))
-        onNodeWithTag("urnetwork_check_ip").assertIsNotEnabled()
-        runOnIdle { assertEquals(emptyList<String>(), opened) }
+        onNodeWithTag("urnetwork_check_ip").performClick()
+        onNodeWithText("Условия URnetwork").assertDoesNotExist()
+        runOnIdle { assertEquals(listOf("https://ur.io/ip"), opened) }
     }
 
     @Test
-    fun `IP check opens only on a deliberate click and unknown traffic is not displayed as zero`() = runComposeUiTest {
+    fun `IP check opens only on a deliberate click and traffic remains available`() = runComposeUiTest {
         val opened = mutableListOf<String>()
         var services by mutableStateOf(UrnetworkDesktopServices(null))
         var connection by mutableStateOf(UrnetworkDesktopConnection.State.VERIFIED)
@@ -258,19 +183,20 @@ class UrnetworkDesktopSettingsScreenTest {
                 OzeroDesktopTheme {
                     Box(Modifier.size(460.dp, 760.dp)) {
                         UrnetworkDesktopSettingsScreen(
-                            termsAccepted = true, runtimeSupported = true,
+                            runtimeSupported = true,
                             connection = UrnetworkDesktopConnection.Snapshot(
                                 connection, null,
                             ),
-                            onAcceptTerms = { false }, services = services,
+                            services = services,
                         )
                     }
                 }
             }
         }
         val scroll = onNodeWithTag("urnetwork_desktop_settings")
-        scroll.performScrollToNode(hasText("Загружаем статистику…"))
-        onNodeWithText(DesktopStrings.get("urnetwork_shared_traffic_title", "ru")).assertHasNoClickAction()
+        scroll.performScrollToNode(hasText(DesktopStrings.get("urnetwork_shared_traffic_title", "ru")))
+        onNodeWithText(DesktopStrings.get("urnetwork_shared_traffic_title", "ru")).assertHasClickAction()
+        onNodeWithText("Загружаем статистику…").assertDoesNotExist()
         onNodeWithTag("urnetwork_shared_traffic_value").assertDoesNotExist()
         runOnIdle {
             assertEquals(emptyList<String>(), opened)
@@ -287,7 +213,7 @@ class UrnetworkDesktopSettingsScreenTest {
             assertEquals(listOf("https://ur.io/ip"), opened)
             connection = UrnetworkDesktopConnection.State.STOPPED
         }
-        scroll.performScrollToNode(hasText("Нет данных"))
+        onNodeWithText("Нет данных").assertExists()
         onNodeWithTag("urnetwork_shared_traffic_value").assertDoesNotExist()
     }
 
@@ -302,12 +228,10 @@ class UrnetworkDesktopSettingsScreenTest {
                 OzeroDesktopTheme {
                     Box(Modifier.size(460.dp, 760.dp)) {
                         UrnetworkDesktopSettingsScreen(
-                            termsAccepted = true,
                             runtimeSupported = true,
                             connection = UrnetworkDesktopConnection.Snapshot(
                                 UrnetworkDesktopConnection.State.VERIFIED, null,
                             ),
-                            onAcceptTerms = { error("Already accepted") },
                             services = UrnetworkDesktopServices(
                                 selectedLocation = null,
                                 locations = listOf(UrnetworkDesktopLocationItem(germany, 15)),
@@ -327,9 +251,8 @@ class UrnetworkDesktopSettingsScreenTest {
                 }
             }
             val scroll = onNodeWithTag("urnetwork_desktop_settings")
-            scroll.performScrollToNode(hasText("0 B"))
-            onNodeWithText("0 B").assertIsDisplayed()
-            onNodeWithText("20 B").assertIsDisplayed()
+            scroll.performScrollToNode(hasText(DesktopStrings.get("urnetwork_balance_title", "ru")))
+            onNodeWithText(DesktopStrings.get("urnetwork_balance_title", "ru")).assertIsDisplayed()
             scroll.performScrollToNode(hasTestTag("urnetwork-location-search"))
             onNodeWithTag("urnetwork-location-search").performTextInput("Germany")
             runOnIdle { assertEquals("Germany", query) }
@@ -337,8 +260,8 @@ class UrnetworkDesktopSettingsScreenTest {
             scroll.performScrollToNode(hasTestTag(tag))
             onNodeWithTag(tag).performClick().assertIsSelected()
             runOnIdle { assertEquals(germany, chosen) }
-            scroll.performScrollToNode(hasText("При следующем подключении: Germany"))
-            onNodeWithText("При следующем подключении: Germany").assertIsDisplayed()
+            onNodeWithText("При следующем подключении: Germany").assertDoesNotExist()
+            onNodeWithTag("urnetwork-location-search").performTextClearance()
             scroll.performScrollToNode(hasTestTag("urnetwork-location-auto"))
             onNodeWithTag("urnetwork-location-auto").performClick().assertIsSelected()
             runOnIdle { assertEquals(null, chosen) }

@@ -36,6 +36,7 @@ class DesktopSettingsPageDestinationMatrixTest {
                     onAutoStartToggle = {},
                     networkSettings = networkSettings(available = true),
                     preferencesError = null,
+                    onBack = {},
                     onOpenSplitTunnel = {},
                     onNavigate = destinations::add,
                 )
@@ -71,11 +72,7 @@ class DesktopSettingsPageDestinationMatrixTest {
         engineRows.forEach {
             scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, it).performClick()
         }
-        scrollToTarget(
-            settingsScrollState,
-            DesktopSettingsNavTestTags.SCROLL_CONTAINER,
-            onNodeWithText("DNS для TUN"),
-        ).performClick()
+        onNodeWithText("DNS для TUN").assertDoesNotExist()
         scrollToTarget(
             settingsScrollState,
             DesktopSettingsNavTestTags.SCROLL_CONTAINER,
@@ -114,7 +111,6 @@ class DesktopSettingsPageDestinationMatrixTest {
                     SettingsDestination.Singbox,
                     SettingsDestination.Opera,
                     SettingsDestination.GfVpn,
-                    SettingsDestination.Dns,
                     SettingsDestination.TrafficStats,
                     SettingsDestination.Backup,
                     SettingsDestination.Language,
@@ -144,6 +140,7 @@ class DesktopSettingsPageDestinationMatrixTest {
                     onAutoStartToggle = {},
                     networkSettings = networkSettings(available = false).copy(gfVpnSupported = gfVpnSupported.value),
                     preferencesError = "Preferences warning",
+                    onBack = {},
                     onOpenSplitTunnel = {},
                     onNavigate = {},
                 )
@@ -178,7 +175,7 @@ class DesktopSettingsPageDestinationMatrixTest {
         scrollToTarget(
             settingsScrollState,
             DesktopSettingsNavTestTags.SCROLL_CONTAINER,
-            onNodeWithText("Выбранный движок не маршрутизирует IPv6 через VPN", substring = true),
+            onNodeWithText("Маршрутизировать IPv6 через VPN"),
         )
         scrollToTarget(
             settingsScrollState,

@@ -16,18 +16,18 @@ class UrnetworkPeerBadgeGatingTest {
     @Test
     fun `IpCardPeerValue показывает время поиска только после порога`() {
         val body = source
-            .substringAfter("private fun IpCardPeerValue")
-            .substringBefore("\n}")
+            .substringAfter("private fun ipInfoModel(")
+            .substringBefore("return HomeIpModel(")
         assertTrue(
             body.contains("URNETWORK_PEER_SEARCH_VISIBLE_THRESHOLD_S"),
             "IpCardPeerValue должен учитывать порог отображения времени поиска. Body:\n$body",
         )
         assertTrue(
-            body.contains("count > 0 ->"),
+            body.contains("urnetworkPeerCount != null && urnetworkPeerCount > 0 ->"),
             "Branch для count > 0 обязан существовать (count=положительный сценарий). Body:\n$body",
         )
         assertTrue(
-            body.contains("searchSeconds >= URNETWORK_PEER_SEARCH_VISIBLE_THRESHOLD_S"),
+            body.contains("urnetworkSearchSeconds >= URNETWORK_PEER_SEARCH_VISIBLE_THRESHOLD_S"),
             "Branch для searchSeconds >= threshold обязан существовать. Body:\n$body",
         )
     }

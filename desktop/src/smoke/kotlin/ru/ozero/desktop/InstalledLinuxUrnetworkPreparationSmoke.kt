@@ -49,7 +49,7 @@ internal object InstalledLinuxUrnetworkPreparationSmoke {
         before: List<String>,
         ipv6Enabled: Boolean,
     ): String {
-        val target = adapter.prepareEgressTarget(termsAccepted = true, ipv6Enabled = ipv6Enabled)
+        val target = adapter.prepareEgressTarget(ipv6Enabled = ipv6Enabled)
         val identity = target.use {
             requireAttached(dependencies)
             val metadata = target.metadata
@@ -101,11 +101,7 @@ internal object InstalledLinuxUrnetworkPreparationSmoke {
                 emptyList()
             },
         )
-        val denied = runCatching { adapter.prepareEgressTarget(termsAccepted = false) }
-        denied.getOrNull()?.use { error("URnetwork prepared a tunnel before accepting terms") }
-        check(denied.exceptionOrNull() is IllegalArgumentException && !resolverInvoked.get())
-        requireRetired(dependencies, before)
-        val failed = runCatching { adapter.prepareEgressTarget(termsAccepted = true) }
+        val failed = runCatching { adapter.prepareEgressTarget() }
         failed.getOrNull()?.use { error("URnetwork ignored the controlled resolver failure") }
         val failure = failed.exceptionOrNull()
         check(
@@ -119,7 +115,7 @@ internal object InstalledLinuxUrnetworkPreparationSmoke {
     }
 
     private fun verifyDuplicateDenied(adapter: UrnetworkDesktopHostAdapter, dependencies: RunDependencies) {
-        val duplicate = runCatching { adapter.prepareEgressTarget(termsAccepted = true) }
+        val duplicate = runCatching { adapter.prepareEgressTarget() }
         duplicate.getOrNull()?.use { error("URnetwork admitted a duplicate live TUN lease") }
         check(duplicate.exceptionOrNull() is RouteConfigurationException)
         requireAttached(dependencies)

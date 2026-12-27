@@ -146,12 +146,16 @@ class MainTimelineRecoveryComposeTest {
         val state = if (connectedState) {
             connected.copy(
                 tunnelState = TunnelState.Connected(EngineId.WARP, 1080),
+                manualEngine = EngineId.WARP,
+                stats = TunnelStats(0L, 0L, 0L, 0L, 0L),
                 ipInfo = IpInfoState.Loaded(IpInfo("192.0.2.7", "Example", "DE", "Town", 1)),
                 engineAutoPriority = listOf(EngineId.WARP, EngineId.SINGBOX),
             )
         } else {
             connected.copy(
                 tunnelState = TunnelState.Failed(EngineId.SINGBOX, "offline"),
+                manualEngine = EngineId.SINGBOX,
+                stats = TunnelStats(0L, 0L, 0L, 0L, 0L),
                 isConnected = false,
                 powerState = PowerDiscState.Off,
                 engineAutoPriority = listOf(EngineId.WARP, EngineId.SINGBOX),
@@ -172,6 +176,9 @@ class MainTimelineRecoveryComposeTest {
         val viewport = rule.onNodeWithTag("home_comparison_viewport").assertIsDisplayed()
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
         val name = if (connectedState) "connected" else "failed"
+        val selected = if (connectedState) "WARP" else "SINGBOX"
+        rule.onNodeWithTag(MainScreenTestTags.ENGINE_CHIP_PREFIX + selected).assertIsSelected()
+        rule.onNodeWithTag(MainScreenTestTags.TRAFFIC_STATS).assertExists()
         rule.runOnIdle { saveComparisonScreenshot(view, bounds, "home-$name-360x720.png") }
         if (connectedState) {
             text(R.string.main_status_connected).assertIsDisplayed()

@@ -23,11 +23,11 @@ internal class MainProfileFileImportTest : MainOrchestrationFixture() {
         val prefs = DesktopPreferencesStore()
         app(SettingsDestination.Singbox) { fixture ->
             fixture.singboxProfileFile = file
-            openSingboxAdd("Импортировать JSON-профиль")
+            openSingboxAdd("Загрузить из файла")
             awaitMessage("Сохранить выбранный профиль")
             fixture.singboxProfileFile = null
             closeSingboxDialog()
-            openSingboxAdd("Импортировать JSON-профиль")
+            openSingboxAdd("Загрузить из файла")
             onNodeWithText("Сохранить выбранный профиль").assertExists()
             blockWrites(DesktopPaths.current.preferences()) {
                 click("Сохранить выбранный профиль")
@@ -60,7 +60,7 @@ internal class MainProfileFileImportTest : MainOrchestrationFixture() {
         app(SettingsDestination.Singbox) { fixture ->
             val invalid = home.resolve("invalid.json").toFile()
             fixture.singboxProfileFile = invalid
-            openSingboxAdd("Импортировать JSON-профиль")
+            openSingboxAdd("Загрузить из файла")
             awaitMessage("Не удалось прочитать JSON-файл профиля.")
             assertEquals(listOf(source), store.load())
             assertEquals(initial, prefs.load())
@@ -68,13 +68,13 @@ internal class MainProfileFileImportTest : MainOrchestrationFixture() {
             profileAction(source, selected, "Выбран").assertIsNotEnabled()
             singboxText(selected.name).assertExists()
             invalid.writeText("")
-            openSingboxAdd("Импортировать JSON-профиль")
+            openSingboxAdd("Загрузить из файла")
             awaitMessage("The sing-box JSON profile is empty.")
             closeSingboxDialog()
             profileAction(source, selected, "Выбран").assertIsNotEnabled()
             assertEquals(initial, prefs.load())
             invalid.writeText(selected.profileJson.replace("node0.example", "manual.example"))
-            openSingboxAdd("Импортировать JSON-профиль")
+            openSingboxAdd("Загрузить из файла")
             awaitMessage("Сохранить выбранный профиль")
             onNodeWithText("The sing-box JSON profile is empty.").assertDoesNotExist()
             assertEquals(initial, prefs.load())

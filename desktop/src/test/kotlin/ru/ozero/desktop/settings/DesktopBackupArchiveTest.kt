@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.warp.UnsupportedDesktopWarpPeerException
 import ru.ozero.enginescore.settings.ByeDpiUiSettings
+import ru.ozero.enginefptn.FptnBypassMethod
 import ru.ozero.shared.routingui.RoutingConfig
 
 @Suppress("LargeClass")
@@ -46,6 +47,9 @@ class DesktopBackupArchiveTest {
             17 to combined,
             18 to base.copy(preferences = DesktopUserPreferences(warpTransportId = "MASQUE")),
             18 to combined.copy(preferences = combined.preferences.copy(warpTransportId = "MASQUE")),
+            19 to base.copy(preferences = DesktopUserPreferences(
+                urNetworkProvideNetwork = ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopProvideNetwork.ALL,
+            )),
             10 to combined.copy(categories = setOf(BackupCategory.MASQUE)),
         )
         cases.forEach { (expected, data) ->
@@ -54,6 +58,7 @@ class DesktopBackupArchiveTest {
             val restored = DesktopBackupArchive.decrypt(archive, password)
             assertEquals(data.categories, restored.categories)
             assertEquals(data.selectedData().byeDpiSettings, restored.byeDpiSettings)
+            assertEquals(data.selectedData().preferences.urNetworkProvideNetwork, restored.preferences.urNetworkProvideNetwork)
         }
     }
 
@@ -61,8 +66,8 @@ class DesktopBackupArchiveTest {
     fun `historical version remains readable and next unknown version is rejected`() {
         val password = "file-test-password".toCharArray()
         val historical = versionSixDocument()
-        val unsupported = JSONObject(historical.toString()).put("version", 19)
-        val cases = listOf(6 to historical, 19 to unsupported)
+        val unsupported = JSONObject(historical.toString()).put("version", 21)
+        val cases = listOf(6 to historical, 21 to unsupported)
         cases.forEach { (version, document) ->
             val archive = legacyArchive(document.toString(), version, password)
             if (version == 6) {
@@ -71,6 +76,80 @@ class DesktopBackupArchiveTest {
                 assertThrows(java.io.IOException::class.java) { DesktopBackupArchive.decrypt(archive, password) }
             }
         }
+    }
+
+    @Test
+    fun `FPTN settings round trip and legacy archives use defaults`() {
+        val password = "file-test-password".toCharArray()
+        for (limit in listOf(1, 10)) {
+            for (method in FptnBypassMethod.entries) {
+                val preferences = DesktopUserPreferences(
+                    fptnBypassMethod = method,
+                    fptnReconnectOnNetworkChange = false,
+                    fptnReconnectOnIpChange = true,
+                    fptnMaxReconnectAttempts = limit,
+                    fptnReconnectPauseSeconds = limit,
+                    fptnResetServerOnDisconnect = false,
+                )
+                val archive = DesktopBackupArchive.encrypt(DesktopBackupData(preferences, emptyList()), password)
+                assertEquals(20, archive[4].toInt())
+                assertEquals(preferences, DesktopBackupArchive.decrypt(archive, password).preferences)
+            }
+        }
+        val legacy = legacyArchive(versionSixDocument().toString(), 6, password)
+        val restored = DesktopBackupArchive.decrypt(legacy, password).preferences
+        assertEquals(DesktopUserPreferences(), restored)
+        val excluded = DesktopBackupData(
+            DesktopUserPreferences(fptnReconnectOnIpChange = true), emptyList(),
+            categories = setOf(BackupCategory.MASQUE),
+        )
+        val archive = DesktopBackupArchive.encrypt(excluded, password)
+        assertEquals(10, archive[4].toInt())
+        assertEquals(DesktopUserPreferences(), DesktopBackupArchive.decrypt(archive, password).preferences)
+    }
+
+    @Test
+    fun `version twenty rejects missing wrong typed and out of range FPTN fields`() {
+        val password = "file-test-password".toCharArray()
+        fun document(): JSONObject = versionSixDocument().apply {
+            remove("appMode")
+            put("version", 20)
+            put("categories", JSONArray().put("CORE"))
+            put("localSingboxProfile", JSONObject.NULL)
+            put("masqueTransport", "AUTO")
+            put("routingPolicy", JSONObject.NULL)
+            put("gfVpn", JSONObject.NULL)
+            getJSONObject("preferences")
+                .put("warpTransportId", "WARP")
+                .put("fptnBypassMethod", "SNI")
+                .put("fptnReconnectOnNetworkChange", true)
+                .put("fptnReconnectOnIpChange", false)
+                .put("fptnMaxReconnectAttempts", "5")
+                .put("fptnReconnectPauseSeconds", "2")
+                .put("fptnResetServerOnDisconnect", true)
+        }
+        fun decode(doc: JSONObject, version: Int = 20) =
+            DesktopBackupArchive.decrypt(legacyArchive(doc.toString(), version, password), password)
+        assertEquals(DesktopUserPreferences(), decode(document()).preferences)
+        val invalid = listOf(
+            document().also { it.getJSONObject("preferences").remove("fptnBypassMethod") },
+            document().also { it.getJSONObject("preferences").put("fptnBypassMethod", "unknown") },
+            document().also { it.getJSONObject("preferences").put("fptnReconnectOnIpChange", "true") },
+            document().also { it.getJSONObject("preferences").put("fptnMaxReconnectAttempts", "0") },
+            document().also { it.getJSONObject("preferences").put("fptnMaxReconnectAttempts", "11") },
+            document().also { it.getJSONObject("preferences").put("fptnReconnectPauseSeconds", "0") },
+            document().also { it.getJSONObject("preferences").put("fptnReconnectPauseSeconds", "11") },
+            document().also { it.getJSONObject("preferences").put("fptnReconnectPauseSeconds", 2) },
+            document().put("categories", JSONArray().put("MASQUE")),
+        )
+        invalid.forEach { assertThrows(java.io.IOException::class.java) { decode(it) } }
+        val oldWithNewField = document().put("version", 19)
+        assertThrows(java.io.IOException::class.java) { decode(oldWithNewField, 19) }
+        val preferences = oldWithNewField.getJSONObject("preferences")
+        listOf("fptnBypassMethod", "fptnReconnectOnNetworkChange", "fptnReconnectOnIpChange",
+            "fptnMaxReconnectAttempts", "fptnReconnectPauseSeconds", "fptnResetServerOnDisconnect")
+            .forEach(preferences::remove)
+        assertEquals(DesktopUserPreferences(), decode(oldWithNewField, 19).preferences)
     }
 
     @Test

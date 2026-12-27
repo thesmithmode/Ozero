@@ -1,23 +1,17 @@
 package ru.ozero.app.ui.onboarding
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.R
-import ru.ozero.app.ui.backup.BackupScreen
+import ru.ozero.app.ui.backup.OnboardingBackupController
+import ru.ozero.app.ui.backup.OnboardingBackupDialogs
+import ru.ozero.app.ui.backup.rememberOnboardingBackupController
 import ru.ozero.app.ui.settings.LocaleApplier
 
 @Composable
@@ -49,50 +43,20 @@ fun OnboardingContent(
     onSkip: () -> Unit,
     onFinish: () -> Unit,
 ) {
-    SharedOnboardingPager(
-        pageIndex = pageIndex,
-        enabled = true,
-        skipLabel = stringResource(R.string.onboarding_skip),
-        nextLabel = stringResource(R.string.onboarding_next),
-        finishLabel = stringResource(R.string.onboarding_finish),
-        onSkip = onSkip,
-        onNext = onNext,
-        onFinish = onFinish,
-    ) { page ->
-        when (page) {
-            OnboardingPage.Language -> LanguageStep(currentTag = currentLocaleTag, onSelect = onLocaleSelect)
-            OnboardingPage.Intro -> StaticPage(R.string.onboarding_title_1, R.string.onboarding_body_1)
-            OnboardingPage.Backup -> BackupImportStep()
-            OnboardingPage.Permissions -> StaticPage(R.string.onboarding_title_3, R.string.onboarding_body_3)
-        }
-    }
+    val backup = if (pageIndex == 2) rememberOnboardingBackupController() else null
+    OnboardingContentInternal(pageIndex, currentLocaleTag, onLocaleSelect, onNext, onSkip, onFinish, backup)
+    if (backup != null) OnboardingBackupDialogs(backup)
 }
 
 @Composable
-private fun BackupImportStep() {
-    Column(modifier = Modifier.fillMaxSize(), horizontalAlignment = Alignment.Start) {
-        Text(text = stringResource(R.string.onboarding_title_2), style = MaterialTheme.typography.headlineMedium)
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = stringResource(R.string.onboarding_body_2),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        BackupScreen(
-            onBack = {},
-            importOnly = true,
-            showTopBar = false,
-            showWarning = false,
-            modifier = Modifier.weight(1f),
-        )
-    }
-}
-
-@Composable
-private fun LanguageStep(
-    currentTag: String?,
-    onSelect: (String?) -> Unit,
+internal fun OnboardingContentInternal(
+    pageIndex: Int,
+    currentLocaleTag: String?,
+    onLocaleSelect: (String?) -> Unit,
+    onNext: () -> Unit,
+    onSkip: () -> Unit,
+    onFinish: () -> Unit,
+    backup: OnboardingBackupController?,
 ) {
     val allLocales = remember {
         listOf(
@@ -111,16 +75,32 @@ private fun LanguageStep(
     }
     val supported = LocaleApplier.SUPPORTED_TAGS.toSet()
     val locales = allLocales.filter { (tag, _) -> (tag ?: "") in supported }
-    OnboardingLanguage(
-        title = stringResource(R.string.onboarding_language_title),
-        description = stringResource(R.string.onboarding_language_body),
-        locales = locales.map { (tag, res) -> tag to stringResource(res) },
-        currentTag = currentTag,
-        onSelect = onSelect,
+        .map { (tag, res) -> tag to stringResource(res) }
+    val fallbackSnackbar = remember { SnackbarHostState() }
+    SharedOnboardingScreen(
+        pageIndex = pageIndex,
+        currentLocaleTag = currentLocaleTag,
+        locales = locales,
+        labels = OnboardingLabels(
+            languageTitle = stringResource(R.string.onboarding_language_title),
+            languageBody = stringResource(R.string.onboarding_language_body),
+            introTitle = stringResource(R.string.onboarding_title_1),
+            introBody = stringResource(R.string.onboarding_body_1),
+            backupTitle = stringResource(R.string.onboarding_title_2),
+            backupBody = stringResource(R.string.onboarding_body_2),
+            permissionsTitle = stringResource(R.string.onboarding_title_3),
+            permissionsBody = stringResource(R.string.onboarding_body_3),
+            skip = stringResource(R.string.onboarding_skip),
+            next = stringResource(R.string.onboarding_next),
+            finish = stringResource(R.string.onboarding_finish),
+            backupScreenTitle = stringResource(R.string.backup_title),
+            backupImport = stringResource(R.string.backup_import_button),
+            backupExport = stringResource(R.string.backup_export_button),
+        ),
+        actions = OnboardingActions(onLocaleSelect, onNext, onSkip, onFinish, backup?.onImport ?: {}),
+        busy = backup?.busy ?: false,
+        importEnabled = backup?.enabled ?: true,
+        navigationEnabled = true,
+        snackbar = backup?.snackbar ?: fallbackSnackbar,
     )
-}
-
-@Composable
-private fun StaticPage(titleRes: Int, bodyRes: Int) {
-    SetupExplanation(stringResource(titleRes), stringResource(bodyRes))
 }

@@ -211,17 +211,13 @@ internal class MainDesktopActionRecoveryCoverageTest : MainDesktopActionFixture(
     }
 
     @Test
-    fun `cancelled and unaccepted URnetwork attempts release their ownership`() {
+    fun `cancelled URnetwork attempts release their ownership`() {
         with(desktop) {
             userPreferences = userPreferences.copy(urNetworkTermsAccepted = false)
             val cancelled = DesktopEngineSwitch.Cancellation("URNETWORK").apply { cancel() }
             assertEquals(
                 DesktopEngineStartOutcome.Cancelled,
                 startIdleDesktopEngineAttempt("URNETWORK", false, null, cancelled).get(5, TimeUnit.SECONDS),
-            )
-            assertEquals(
-                DesktopEngineStartOutcome.Failed(true, "Подтвердите условия URnetwork перед Auto-подключением."),
-                startIdleDesktopEngineAttempt("URNETWORK", false, null, null).get(5, TimeUnit.SECONDS),
             )
             assertNull(policyRuntime.currentPolicySession)
             assertNull(activeEngineId)

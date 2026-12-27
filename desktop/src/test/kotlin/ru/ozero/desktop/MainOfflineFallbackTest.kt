@@ -29,7 +29,7 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 internal class MainOfflineFallbackTest : MainOrchestrationFixture() {
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
-    fun `automatic fallback after FPTN failure only considers URnetwork with saved consent`(accepted: Boolean) {
+    fun `automatic fallback after FPTN failure considers URnetwork regardless of legacy setting`(accepted: Boolean) {
         saveLocalFptnToken()
         val preferences = DesktopUserPreferences(
             engineAutoPriority = listOf("FPTN", "URNETWORK"),
@@ -59,7 +59,6 @@ internal class MainOfflineFallbackTest : MainOrchestrationFixture() {
             ),
         ) { fixture ->
             val failure = when {
-                !accepted -> "Не удалось подключиться к серверу FPTN."
                 System.getProperty("os.name").startsWith("Linux", true) ->
                     "Linux URnetwork requires the privileged TUN lease helper"
                 else -> "offline URnetwork tunnel"
@@ -68,7 +67,7 @@ internal class MainOfflineFallbackTest : MainOrchestrationFixture() {
             awaitState { fixture.logStore.readRecent().any { "Не удалось подключиться: $failure" in it } }
             assertEquals(1, starts.get())
             assertEquals(
-                if (accepted) UrnetworkDesktopConnection.State.FAILED else UrnetworkDesktopConnection.State.STOPPED,
+                UrnetworkDesktopConnection.State.FAILED,
                 ur.snapshot().state,
             )
             assertFalse(ur.snapshot().cleanupPending)

@@ -23,7 +23,6 @@ internal data class SettingsNetworkContentModel(
     val headingTag: String? = null,
     val ipv6: SettingsSwitchOption,
     val error: String? = null,
-    val extraLinks: List<SettingsOverviewLink> = emptyList(),
     val allowedApps: SettingsOverviewLink,
 )
 
@@ -44,7 +43,7 @@ internal fun SettingsNetworkContent(model: SettingsNetworkContentModel) {
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
     }
-    (model.extraLinks + model.allowedApps).forEach { link ->
+    model.allowedApps.let { link ->
         NavRow(link.title, link.summary, tag = link.tag, onClick = link.onClick)
     }
 }
