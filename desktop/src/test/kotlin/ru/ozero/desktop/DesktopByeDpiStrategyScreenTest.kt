@@ -215,16 +215,24 @@ internal class DesktopByeDpiStrategyScreenTest {
     }
 
     @Test
-    fun `idle screen has no scan summary`() = runComposeUiTest {
+    fun `scan summary appears when a run starts but is absent in idle`() = runComposeUiTest {
+        val state = mutableStateOf(DesktopByeDpiStrategyState())
+        val summary = DesktopStrings.get("domain_lists_title", "en") +
+            " (${DesktopByeDpiStrategyCatalog.defaultGroups.size})"
         setContent {
             OzeroDesktopTheme(languageTag = "en") {
-                DesktopByeDpiStrategyScreen(
-                    Modifier, DesktopByeDpiStrategyState(), canStart = true, canApply = true,
-                    onBack = {}, onStart = {}, onStop = {}, onApply = {},
-                )
+                Box(Modifier.size(560.dp, 800.dp)) {
+                    DesktopByeDpiStrategyScreen(
+                        Modifier, state.value, canStart = true, canApply = true,
+                        onBack = {}, onStart = { state.value = DesktopByeDpiStrategyState(running = true) },
+                        onStop = {}, onApply = {},
+                    )
+                }
             }
         }
-        onNodeWithText(DesktopStrings.get("domain_lists_title", "en") + " (5)").assertDoesNotExist()
+        onNodeWithText(summary, substring = true).assertDoesNotExist()
+        onNodeWithTag("strategy_test_start_btn").performClick()
+        onNodeWithText(summary, substring = true).assertIsDisplayed()
     }
 
     @Test

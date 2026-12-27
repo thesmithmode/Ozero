@@ -60,11 +60,7 @@ internal fun DesktopByeDpiStrategyScreen(
     var failedCommand by remember { mutableStateOf<String?>(null) }
     val failure = desktopString("desktop_bye_strategy_library_failed")
     val ranked = remember(state.results) { state.results.sortedWith(desktopByeDpiStrategyRank) }
-    val library = remember(saved.entries) {
-        saved.entries.map {
-            SavedStrategy(it.id, it.args, it.name.ifBlank { null }, it.pinned, it.addedAtMillis)
-        }
-    }
+    val library = remember(saved.entries) { savedStrategies(saved) }
     val currentIncomplete = state.groupId != null && state.completedAtMillis == null
     val saveFailed = state.historyWarning == DesktopByeDpiStrategyState.HistoryWarning.SAVE_FAILED
     val showDetails = desktopString("desktop_bye_strategy_details")
@@ -97,9 +93,7 @@ internal fun DesktopByeDpiStrategyScreen(
         },
         onToggleSave = { command ->
             if (presentation[command]?.saveEnabled == true && presentation[command]?.actionsAvailable == true) {
-                val existing = saved.entries.firstOrNull { it.args == command }
-                val success = if (existing == null) saved.edit(null, "", command) else saved.delete(existing.id)
-                failedCommand = if (success) null else command
+                failedCommand = if (toggleSavedStrategy(saved, command)) null else command
             }
         },
         resultPresentation = presentation,
@@ -162,6 +156,15 @@ internal fun DesktopByeDpiStrategyScreen(
             actionError = failure.takeIf { actionFailed },
         )
     }
+}
+
+private fun savedStrategies(saved: DesktopSavedByeDpiPanel): List<SavedStrategy> = saved.entries.map {
+    SavedStrategy(it.id, it.args, it.name.ifBlank { null }, it.pinned, it.addedAtMillis)
+}
+
+private fun toggleSavedStrategy(saved: DesktopSavedByeDpiPanel, command: String): Boolean {
+    val existing = saved.entries.firstOrNull { it.args == command }
+    return if (existing == null) saved.edit(null, "", command) else saved.delete(existing.id)
 }
 
 private fun strategyResults(
