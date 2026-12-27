@@ -1,6 +1,7 @@
 package ru.ozero.desktop.engines.singbox
 
 import java.io.File
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -204,7 +205,7 @@ class DesktopSingboxProcess(
                 failStartup(operation, "Sing-box validation failed (InterruptedException).", config)
                 return false
             } catch (error: Exception) {
-                failStartup(operation, "Could not validate config (${error.javaClass.simpleName}).", config)
+                failStartup(operation, "Could not validate config (${safeProcessFailure(error)}).", config)
                 return false
             }
             if (check == null || !isCurrent(operation)) {
@@ -236,7 +237,7 @@ class DesktopSingboxProcess(
                 failStartup(operation, "Sing-box startup failed (InterruptedException).", config)
                 return null
             } catch (error: Exception) {
-                failStartup(operation, "Could not start sing-box (${error.javaClass.simpleName}).", config)
+                failStartup(operation, "Could not start sing-box (${safeProcessFailure(error)}).", config)
                 return null
             }
             if (!attachProcess(operation, process)) {
@@ -276,7 +277,7 @@ class DesktopSingboxProcess(
                 return failStartup(operation, "Sing-box startup failed (InterruptedException).", config)
             } catch (error: Exception) {
                 terminateProcess(process, config)
-                return failStartup(operation, "Could not start sing-box (${error.javaClass.simpleName}).", config)
+                return failStartup(operation, "Could not start sing-box (${safeProcessFailure(error)}).", config)
             }
 
             val exitSignal = CompletableFuture<Int>()
@@ -579,6 +580,18 @@ class DesktopSingboxProcess(
 
 private fun captureOutput(process: Process, onLine: (String) -> Unit = {}): Thread =
     drainSingboxOutput(process.inputStream, onLine)
+
+/** Retain only a bounded Windows error code; process errors can contain private paths. */
+internal fun safeProcessFailure(error: Exception): String {
+    val name = error.javaClass.simpleName
+    val code = if (error is IOException) {
+        Regex("\\bCreateProcess error=([0-9]{1,5})(?:,|$)").find(error.message.orEmpty())
+            ?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 1..65_535 }
+    } else {
+        null
+    }
+    return if (code == null) name else "$name; win32=$code"
+}
 
 private fun configuredProcessBuilder(executable: Path, workingDirectory: Path, vararg command: String): ProcessBuilder {
     val builder = ProcessBuilder(parentBoundCommand(command.toList()))
