@@ -528,6 +528,18 @@ class DesktopRuleSetStoreTest {
         assertFalse(isSafeRuleSetUri(URI("https://100.64.0.1/rules.srs")))
     }
 
+    @Test
+    fun `rule set URL admission rejects unsafe authorities without resolving them`() {
+        val blocked = listOf(
+            "/relative.srs", "http://example.com/a", "https:///a", "https://example.com./a",
+            "https://example.com:0/a", "https://example.com:65536/a", "https://example.com/a#fragment",
+            "https://user:secret@example.com/a", "https://192.168.1.1/a", "https://[::1]/a",
+        )
+        blocked.forEach { value -> assertFalse(isSafeRuleSetUri(URI(value)), value) }
+        assertTrue(isSafeRuleSetUri(URI("HTTPS://example.com/a")))
+        assertTrue(isSafeRuleSetUri(URI("https://8.8.8.8/a")))
+    }
+
     /** Live: the real list from runetfreedom downloads, passes the checks and matches telegram.org in sing-box. */
     @Tag("native")
     @Test
