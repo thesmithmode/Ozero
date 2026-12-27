@@ -471,12 +471,38 @@ class SharedRoutes(unittest.TestCase):
                 require_call(shared, caller, callee)
                 require_call_mutations(shared, caller, callee)
 
+    def test_singbox_advanced_route_rejects_lost_or_reordered_arguments(self):
+        source = read(DESKTOP + 'DesktopAppSettingsContent.kt')
+        args = ['modifier', 'singboxAdvanced', 'onSingboxAdvancedBack', 'onSingboxBack', 'onSingboxAdvancedOpen']
+        original = 'AppSettingsSingbox(' + ', '.join(args) + ')'
+        self.assertIn(original, source)
+        self.require_singbox_advanced_route(source)
+        for index in range(1, len(args)):
+            mutated = args[:index] + args[index + 1:]
+            with self.subTest(missing=args[index]), self.assertRaises(AssertionError):
+                self.require_singbox_advanced_route(source.replace(original, 'AppSettingsSingbox(' + ', '.join(mutated) + ')', 1))
+        for index in range(1, len(args) - 1):
+            mutated = args.copy()
+            mutated[index], mutated[index + 1] = mutated[index + 1], mutated[index]
+            with self.subTest(swapped=index), self.assertRaises(AssertionError):
+                self.require_singbox_advanced_route(source.replace(original, 'AppSettingsSingbox(' + ', '.join(mutated) + ')', 1))
+        for assignment in ('advanced = advanced,', 'onAdvancedBack = onAdvancedBack,',
+                           'onBack = onBack,', 'onOpenAdvanced = onAdvancedOpen,'):
+            self.assertIn(assignment, source)
+            with self.subTest(assignment=assignment), self.assertRaises(AssertionError):
+                self.require_singbox_advanced_route(source.replace(assignment, '', 1))
+
     def test_singbox_advanced_branch(self):
-        nav = body(read(DESKTOP + 'DesktopAppSettingsContent.kt'), 'AppSettings')
-        self.assertRegex(nav, r'AppSettingsSingbox\s*\(\s*modifier\s*,\s*singboxAdvanced\s*,\s*onSingboxAdvancedBack\s*\)')
-        adapter = body(read(DESKTOP + 'DesktopAppSettingsContent.kt'), 'AppSettingsSingbox')
-        self.assertRegex(adapter, r'SingboxProfileSettingsScreen\s*\([\s\S]*?advanced\s*=\s*advanced\s*,')
+        self.require_singbox_advanced_route(read(DESKTOP + 'DesktopAppSettingsContent.kt'))
         self.require_singbox_advanced(read(DESKTOP + 'settings/SingboxProfileSettingsScreen.kt'))
+
+    def require_singbox_advanced_route(self, source):
+        nav = body(source, 'AppSettings')
+        self.assertRegex(nav, r'AppSettingsSingbox\s*\(\s*modifier\s*,\s*singboxAdvanced\s*,\s*onSingboxAdvancedBack\s*,\s*onSingboxBack\s*,\s*onSingboxAdvancedOpen\s*\)')
+        adapter = body(source, 'AppSettingsSingbox')
+        self.assertRegex(adapter, r'SingboxProfileSettingsScreen\s*\([\s\S]*?advanced\s*=\s*advanced\s*,')
+        for assignment in ('onAdvancedBack = onAdvancedBack,', 'onBack = onBack,', 'onOpenAdvanced = onAdvancedOpen,'):
+            self.assertIn(assignment, adapter)
 
     def require_singbox_advanced(self, source):
         code = body(source, 'SingboxProfileSettingsScreen')
