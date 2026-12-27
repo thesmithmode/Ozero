@@ -14,7 +14,7 @@ def clean(source):
     return re.sub(pattern, lambda m: re.sub(r'[^\n]', ' ', m.group()), source)
 
 
-def body(source, name):
+def body_span(source, name):
     source = clean(source)
     pattern = r'\bfun\s+(?:<(?:[^<>]|<[^<>]*>)*>\s*)?(?:[\w.]+\.)?' + re.escape(name) + r'\s*\('
     matches = list(re.finditer(pattern, source))
@@ -35,7 +35,12 @@ def body(source, name):
         i += 1
     if depth:
         raise AssertionError(f'unbalanced body of {name}')
-    return source[opening + 1:i - 1]
+    return opening + 1, i - 1
+
+
+def body(source, name):
+    start, end = body_span(source, name)
+    return clean(source)[start:end]
 
 
 def remove_dead_blocks(code):
@@ -44,10 +49,9 @@ def remove_dead_blocks(code):
                          r'\bfun\s+(?:<[^>]*>\s*)?[\w.]+\s*\([^)]*\)'
                          r'\s*(?::\s*[\w?.<>]+\s*)?\{')
     chars = list(code)
-    while True:
-        match = pattern.search(''.join(chars))
-        if not match:
-            break
+    for match in pattern.finditer(code):
+        if chars[match.start()].isspace():
+            continue
         pos = match.end()
         depth = 1
         while pos < len(chars) and depth:
@@ -56,6 +60,13 @@ def remove_dead_blocks(code):
         if depth:
             raise AssertionError('unbalanced unreachable block')
         for index in range(match.start(), pos):
+            if chars[index] != '\n':
+                chars[index] = ' '
+    # Kotlin also permits an unbraced if body. Mask the complete statement,
+    # retaining offsets for mutation checks on the original source.
+    unbraced = re.compile(r'\bif\s*\(\s*false\s*\)\s*(?![\s{])[^;\n]*')
+    for match in unbraced.finditer(''.join(chars)):
+        for index in range(match.start(), match.end()):
             if chars[index] != '\n':
                 chars[index] = ' '
     return ''.join(chars)
@@ -69,7 +80,7 @@ def require_call(source, function, callee):
 
 def require_call_mutations(source, function, callee):
     code = body(source, function)
-    start = clean(source).index(code)
+    start, _ = body_span(source, function)
     match = re.search(r'(?<![\w.])' + re.escape(callee) + r'\s*(?=[({])', code)
     if match is None:
         raise AssertionError(f'{function}: cannot mutate {callee}')
@@ -79,6 +90,7 @@ def require_call_mutations(source, function, callee):
         'LocalContractRenderer',
         '/* ' + callee + '() */ LocalContractRenderer',
         'if (false) { ' + callee + '() }; LocalContractRenderer',
+        'if (false) ' + callee + '(); LocalContractRenderer',
         'fun unusedContractCall() { ' + callee + '() }; LocalContractRenderer',
     ):
         changed = source[:position] + replacement + source[end:]
@@ -98,6 +110,9 @@ def require_root_renderer(source, function, renderer, allowed=()):
         token = match.group()
         if match.group(1):
             if braces == 0 and parens == 0:
+                prefix = code[:match.start()]
+                if re.search(r'\bif\s*\([^{};]*\)\s*$', prefix):
+                    raise AssertionError(f'{function}: conditional root renderer')
                 calls.append(match.group(1))
         elif token == '{':
             braces += 1
@@ -109,6 +124,52 @@ def require_root_renderer(source, function, renderer, allowed=()):
             parens -= 1
     if calls.count(renderer) != 1 or set(calls) - {renderer, *allowed}:
         raise AssertionError(f'{function}: unexpected root renderers {calls}')
+
+
+def require_singbox_adapter_layout(source, function):
+    """Reject platform screen layouts, allowing only desktop dialogs."""
+    code = remove_dead_blocks(body(source, function))
+    chars = list(code)
+    if re.search(r'\b(?:extraContent|extraTopActions)\b', code):
+        raise AssertionError(f'{function}: obsolete inline screen extension')
+    if function == 'SingboxProfileSettingsScreen':
+        call = re.search(r'(?<![\w.])DesktopSingboxMain\s*\(', code)
+        if call is None:
+            raise AssertionError('missing shared screen')
+        depth, end = 1, call.end()
+        while end < len(code) and depth:
+            depth += (code[end] == '(') - (code[end] == ')')
+            end += 1
+        if depth:
+            raise AssertionError('unbalanced shared screen call')
+        for slot in ('extraDialogs',):
+            match = re.search(r'\b' + slot + r'\s*=\s*\{', code[call.end():end])
+            if match is None:
+                raise AssertionError(f'missing desktop {slot} slot')
+            start = call.end() + match.start()
+            pos = call.end() + match.end()
+            nesting = 1
+            while pos < end and nesting:
+                nesting += (code[pos] == '{') - (code[pos] == '}')
+                pos += 1
+            if nesting:
+                raise AssertionError(f'unbalanced {slot} slot')
+            for index in range(start, pos):
+                if chars[index] != '\n':
+                    chars[index] = ' '
+    if function == 'DesktopSingboxMain':
+        call = re.search(r'(?<![\w.])SingboxMainScreen\s*\(', code)
+        if call is None:
+            raise AssertionError('missing shared screen')
+        depth, end = 1, call.end()
+        while end < len(code) and depth:
+            depth += (code[end] == '(') - (code[end] == ')')
+            end += 1
+        if depth or not re.search(r'\bextraDialogs\s*=\s*extraDialogs\s*,', code[call.end():end]):
+            raise AssertionError('missing desktop dialog forwarding')
+    layouts = r'(?<![\w.])(?:Column|Row|Box|LazyColumn|LazyRow|Scaffold|Surface|Card|FlowRow|SubcomposeLayout)\s*(?=[({])'
+    if re.search(layouts, ''.join(chars)):
+        raise AssertionError(f'{function}: platform screen layout outside allowed slots')
 
 
 def require_route(source, function, route, callee):
@@ -141,6 +202,7 @@ class SharedRoutes(unittest.TestCase):
                               ('ByeDpiEngineSettings', 'ByeDpiEngineSettingsScreen'),
                               ('GfVpnSettings', 'GfVpnSettingsScreen'),
                               ('UrnetworkEngineSettings', 'UrnetworkEngineSettingsScreen'),
+                              ('SingboxSettings', 'SingboxEngineSettingsScreen'),
                               ('SingboxAdvancedSettings', 'SingboxAdvancedSettingsScreen'), ('StatsHistory', 'TrafficStatsScreen')]:
             with self.subTest(route=route):
                 route_pattern = r'TopScreen\.' + route
@@ -267,7 +329,7 @@ class SharedRoutes(unittest.TestCase):
                 source = read(path)
                 require_root_renderer(source, function, renderer, allowed)
                 code = body(source, function)
-                start = clean(source).index(code)
+                start, _ = body_span(source, function)
                 match = re.search(r'(?<![\w.@])' + re.escape(renderer) + r'\s*(?=[({])', code)
                 self.assertIsNotNone(match, f'{function}: renderer not found')
                 position = start + match.start()
@@ -287,6 +349,12 @@ class SharedRoutes(unittest.TestCase):
         owners = {'SettingsOverviewContent': 'settings/SettingsOverviewContent.kt',
                   'SharedTrafficStatsScreen': 'stats/SharedTrafficStatsScreen.kt',
                   'SingboxAdvancedScreen': 'settings/engines/SingboxAdvancedScreen.kt',
+                  'SingboxMainScreen': 'settings/engines/SingboxMainScreen.kt',
+                  'SingboxMainGroupItem': 'settings/engines/SingboxMainScreen.kt',
+                  'SingboxMainProfileItem': 'settings/engines/SingboxMainScreen.kt',
+                  'SingboxSettingsContent': 'settings/engines/SingboxSettingsContent.kt',
+                  'SingboxSubscriptionHeader': 'settings/engines/SingboxSubscriptionHeader.kt',
+                  'SingboxProfileSelectionRow': 'settings/engines/SingboxSelectionRows.kt',
                   'SharedLogsScreen': 'logs/SharedLogsScreen.kt',
                   'BackupScreenContent': 'backup/BackupScreenContent.kt',
                   'SharedBackupScreen': 'backup/BackupScreenContent.kt',
@@ -353,6 +421,56 @@ class SharedRoutes(unittest.TestCase):
                 self.assertNotRegex(code, r'\bfun\s+WarpEditScreen\s*\(')
                 self.assertNotRegex(code, r'(?<![\w.])WarpEditorFields\s*\(')
 
+    def test_singbox_main_branch(self):
+        android = read(ANDROID + 'settings/engines/singbox/SingboxEngineSettingsScreen.kt')
+        desktop = read(DESKTOP + 'settings/SingboxProfileSettingsScreen.kt')
+        adapter = read(DESKTOP + 'settings/DesktopSingboxMainAdapter.kt')
+        shared = read(SHARED + 'settings/engines/SingboxMainScreen.kt')
+        self.assertNotRegex(clean(shared), r'\b(?:extraContent|extraTopActions)\b')
+        for source, function, renderer, allowed in (
+            (android, 'SingboxEngineSettingsScreen', 'SingboxMainScreen', ()),
+            (desktop, 'SingboxProfileSettingsScreen', 'DesktopSingboxMain',
+             ('DesktopSingboxMainInputs', 'DesktopSingboxMainActions')),
+            (adapter, 'DesktopSingboxMain', 'SingboxMainScreen', ('LaunchedEffect',)),
+        ):
+            with self.subTest(function=function):
+                require_call(source, function, renderer)
+                require_call_mutations(source, function, renderer)
+                require_root_renderer(source, function, renderer, allowed)
+                require_singbox_adapter_layout(source, function)
+                code = body(source, function)
+                start, _ = body_span(source, function)
+                match = re.search(r'(?<![\w.@])' + re.escape(renderer) + r'\s*(?=[({])', code)
+                position = start + match.start()
+                for replacement in (
+                    'if (false) ' + renderer + '(); LocalContractRenderer',
+                    renderer + '(); if (condition) Column {}',
+                    renderer + '(); if (condition) { Column {} }',
+                ):
+                    changed = source[:position] + replacement + source[position + len(renderer):]
+                    with self.assertRaises(AssertionError):
+                        require_root_renderer(changed, function, renderer, allowed)
+                        require_singbox_adapter_layout(changed, function)
+        with self.assertRaises(AssertionError):
+            require_singbox_adapter_layout(
+                adapter.replace('extraDialogs = extraDialogs,', 'extraDialogs = {},', 1),
+                'DesktopSingboxMain',
+            )
+        for replacement in ('Column {}', 'if (enabled) { Column {} }'):
+            changed = desktop.replace('DesktopSingboxMain(', replacement + '\n    DesktopSingboxMain(', 1)
+            with self.assertRaises(AssertionError):
+                require_singbox_adapter_layout(changed, 'SingboxProfileSettingsScreen')
+        for caller, callee in (
+            ('SingboxMainScreen', 'SingboxSettingsContent'),
+            ('SingboxMainScreen', 'SingboxMainGroupItem'),
+            ('SingboxMainScreen', 'SingboxMainProfileItem'),
+            ('SingboxMainGroupItem', 'SingboxSubscriptionHeader'),
+            ('SingboxMainProfileItem', 'SingboxProfileSelectionRow'),
+        ):
+            with self.subTest(caller=caller, callee=callee):
+                require_call(shared, caller, callee)
+                require_call_mutations(shared, caller, callee)
+
     def test_singbox_advanced_branch(self):
         nav = body(read(DESKTOP + 'DesktopAppSettingsContent.kt'), 'AppSettings')
         self.assertRegex(nav, r'AppSettingsSingbox\s*\(\s*modifier\s*,\s*singboxAdvanced\s*,\s*onSingboxAdvancedBack\s*\)')
@@ -399,6 +517,20 @@ class SharedRoutes(unittest.TestCase):
                       r'DesktopTab\.Settings', 'AppSettings')
 
     def test_negative_fixtures(self):
+        for dead in ('if (false) SharedAboutScreen()', 'if (false)\n SharedAboutScreen()',
+                     'if (false) { SharedAboutScreen() }'):
+            with self.assertRaises(AssertionError):
+                require_call('fun Adapter() { ' + dead + '; LocalScreen() }', 'Adapter', 'SharedAboutScreen')
+        with self.assertRaises(AssertionError):
+            require_root_renderer('fun Adapter() { if (false) SharedAboutScreen() }', 'Adapter', 'SharedAboutScreen')
+        repeated = 'fun Before() { SharedAboutScreen() }\nfun Adapter() { SharedAboutScreen() }'
+        require_call_mutations(repeated, 'Adapter', 'SharedAboutScreen')
+        for replacement in ('Column {}', 'if (enabled) Column {}', 'if (enabled) { Column {} }'):
+            with self.assertRaises(AssertionError):
+                require_singbox_adapter_layout('fun Adapter() { SingboxMainScreen(); ' + replacement + ' }', 'Adapter')
+        for slot in ('extraContent', 'extraTopActions'):
+            with self.assertRaises(AssertionError):
+                require_singbox_adapter_layout('fun Adapter() { SingboxMainScreen(' + slot + ' = {}) }', 'Adapter')
         overview = 'fun Adapter() { SettingsOverviewContent() }'
         require_root_renderer(overview, 'Adapter', 'SettingsOverviewContent')
         for changed in (overview.replace('SettingsOverviewContent()', 'LocalOverview()'),
