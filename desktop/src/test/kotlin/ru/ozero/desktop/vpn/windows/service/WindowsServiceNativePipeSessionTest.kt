@@ -134,6 +134,7 @@ class WindowsServiceNativePipeSessionTest {
                 "GetNamedPipeClientProcessId" -> (arguments[1] as Memory).setInt(0, 42)
                 "SetNamedPipeHandleState" -> assertEquals(0, (arguments[1] as Memory).getInt(0))
                 "ProcessIdToSessionId" -> (arguments[1] as Memory).setInt(0, session)
+                "GetProcessTimes" -> (arguments[1] as Memory).setLong(0, 123456L)
                 "QueryFullProcessImageNameW" -> {
                     (arguments[2] as Memory).setWideString(0, "C:/Program Files/Ozero/Ozero.exe")
                 }

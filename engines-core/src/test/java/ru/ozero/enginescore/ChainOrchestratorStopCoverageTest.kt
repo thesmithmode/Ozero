@@ -26,7 +26,7 @@ class ChainOrchestratorStopCoverageTest {
     }
 
     @Test
-    fun `stop timeout clears active list and does not call engine twice`() = runTest {
+    fun `stop timeout clears active list and retries unfinished cleanup`() = runTest {
         val plugin = SlowStopPlugin()
         val orchestrator = ChainOrchestrator(setOf(plugin))
 
@@ -35,7 +35,7 @@ class ChainOrchestratorStopCoverageTest {
         orchestrator.stop()
         orchestrator.stop()
 
-        assertEquals(1, plugin.stopCalls)
+        assertEquals(2, plugin.stopCalls)
         assertEquals(emptyList(), orchestrator.activeEngines())
     }
 

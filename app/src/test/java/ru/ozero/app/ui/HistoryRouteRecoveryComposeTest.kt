@@ -126,7 +126,7 @@ class HistoryRouteRecoveryComposeTest {
         val state = MutableStateFlow(LogsUiState(entries = listOf(sample)))
         every { model.uiState } returns state
         val callbacks = mutableListOf<(File?) -> Unit>()
-        every { model.createFilteredFile(LogLevel.ERROR, any()) } answers { callbacks += secondArg<(File?) -> Unit>() }
+        every { model.createFilteredFile(LogLevel.ERROR, any(), any()) } answers { callbacks += thirdArg<(File?) -> Unit>() }
         val restoration = render(TopScreen.Logs, model)
         val share = tag(LogsScreenTestTags.SHARE_MENU)
         share.performClick()
@@ -147,7 +147,7 @@ class HistoryRouteRecoveryComposeTest {
             rule.onNodeWithText("sample", substring = true).assertExists()
         }
         assertEquals(2, backs)
-        verify(exactly = 2) { model.createFilteredFile(LogLevel.ERROR, any()) }
+        verify(exactly = 2) { model.createFilteredFile(LogLevel.ERROR, any(), any()) }
     }
 
     @Test

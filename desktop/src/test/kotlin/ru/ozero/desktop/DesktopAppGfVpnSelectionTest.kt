@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -10,7 +11,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -18,7 +18,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Path
 import org.junit.jupiter.api.AfterEach
@@ -79,13 +78,14 @@ class DesktopAppGfVpnSelectionTest {
             DesktopAppTestFixture(home).use { fixture ->
                 runComposeUiTest {
                     mainClock.autoAdvance = false
-                    setContent { fixture.Content() }
+                    val overviewScrollState = LazyListState()
+                    setContent { fixture.Content(settingsScrollState = overviewScrollState) }
                     settle()
                     if (pass == 0) {
                         runOnIdle { fixture.navigationState.openSettingsTab(DesktopTab.Servers) }
                         settle()
                     } else {
-                        openGfVpnSettings()
+                        openGfVpnSettings(overviewScrollState)
                     }
                     val autoTag = DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "auto"
                     val choiceTag = DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + node.key
@@ -152,11 +152,11 @@ class DesktopAppGfVpnSelectionTest {
         settle()
     }
 
-    private fun ComposeUiTest.openGfVpnSettings() {
+    private fun ComposeUiTest.openGfVpnSettings(overviewScrollState: LazyListState) {
         onAllNodesWithText("Настройки").filterToOne(hasClickAction() and isSelectable())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
-        onNodeWithTag("desktop-settings-list").performScrollToNode(hasTestTag("settings_gfvpn_row"))
+        scrollSettingsPageToTarget(overviewScrollState, "settings_gfvpn_row")
         onNodeWithTag("settings_gfvpn_row")
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()

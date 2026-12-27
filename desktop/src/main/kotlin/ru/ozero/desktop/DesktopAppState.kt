@@ -18,6 +18,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopCapabilities
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopSupport
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
@@ -97,6 +98,7 @@ internal class DesktopAppState(
     val byeDpiCapabilities: ByeDpiDesktopCapabilities = ByeDpiDesktopSupport.currentCapabilities(),
     val routingEditor: DesktopRoutingEditorState = DesktopRoutingEditorState(routingPolicyStore),
     factories: DesktopAppFactories = DesktopAppFactories(),
+    val manualProxyOwner: DesktopManualProxyOwner = DesktopManualProxyOwner(),
 ) {
     var karingHandover = defaultKaringHandover
     val takeoverBaseline = MutableStateFlow<DesktopTakeoverBaseline?>(null)
@@ -146,6 +148,7 @@ internal class DesktopAppState(
         }
     var policyProbe by mutableStateOf<DesktopPolicyProbe?>(null)
     lateinit var coroutineScope: CoroutineScope
+    val autoContinuation = AtomicReference<DesktopAutoContinuation?>()
     var selectedTab by navigationState.selectedTabState
     val ruleSetStore = run { DesktopRuleSetStore(DesktopPaths.current.ruleSets()) }
     val routingBackupBoundary = run { DesktopRoutingBackupBoundary(routingPolicyStore) }
@@ -470,9 +473,15 @@ internal class DesktopAppState(
             ),
         )
     }
+    var manualProxySnapshot by mutableStateOf(manualProxyOwner.snapshot())
     val engineSwitch = run { DesktopEngineSwitch() }
     val switchSessionsByOwner = run {
         linkedMapOf(
+            "MANUAL_PROXY" to DesktopEngineSwitch.Session(
+                readState = { manualProxyOwner.snapshot().state },
+                cancelStart = { manualProxyOwner.cancelStart() },
+                stop = { withContext(Dispatchers.IO) { manualProxyOwner.stop() }; Unit },
+            ),
             "POLICY" to DesktopEngineSwitch.Session(
                 readState = { policyRuntime.snapshot().state },
                 cancelStart = { policyRuntime.cancelConnect() },

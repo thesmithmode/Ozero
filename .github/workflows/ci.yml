@@ -24,12 +24,17 @@ on:
         type: string
         required: false
   workflow_call:
+    inputs:
+      desktop-validation:
+        type: boolean
+        required: false
+        default: false
 
 env:
   GH_TOKEN: ${{ github.token }}
 
 concurrency:
-  group: android-ci-${{ github.ref }}-${{ github.event_name }}-${{ (inputs.compare_android_run != '' || inputs.compare_desktop_run != '') && 'ui-comparison' || 'build' }}
+  group: android-ci-${{ github.ref }}-${{ github.event_name }}-${{ inputs.desktop-validation && 'desktop' || (inputs.compare_android_run != '' || inputs.compare_desktop_run != '') && 'ui-comparison' || 'build' }}
   cancel-in-progress: true
 
 jobs:
@@ -419,6 +424,7 @@ jobs:
           key: masque-go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/actions/build-masque/action.yml', 'scripts/build-masque-binary.sh', 'scripts/patch-masque-upstream.py') }}
 
       - name: Build MASQUE native transport
+        id: masque
         uses: ./.github/actions/build-masque
 
       - name: Verify Adaptive VPN SDK configuration cache
@@ -430,14 +436,21 @@ jobs:
           grep -F "Reusing configuration cache." "$RUNNER_TEMP/adaptive-sdk-cache.log"
           bash .github/scripts/gradle-retry.sh ./gradlew "${args[@]}" -Pozero.gfvpn.sdkArchive="$GITHUB_WORKSPACE/engine-gfvpn/vendor/runtime-bundle-1.0.6.zip"
 
+      - name: Stage manual connection runtimes for arm64-v8a
+        uses: ./.github/actions/stage-manual-runtimes
+        with:
+          target: arm64-v8a
+          ndk-path: ${{ steps.masque.outputs.ndk-path }}
+
       - name: assembleDebug
         run: bash .github/scripts/gradle-retry.sh ./gradlew assembleDebug :app:assembleDebugAndroidTest --stacktrace
 
-      - name: Verify packaged MASQUE transport
+      - name: Verify packaged MASQUE and manual connection runtimes
         run: |
           set -euo pipefail
           APK=$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)
           bash scripts/verify-masque-apk.sh "$APK" arm64-v8a
+          python3 scripts/verify_manual_runtimes.py "$APK" arm64-v8a
 
       - name: Verify bundled gfVPN SDK
         run: |

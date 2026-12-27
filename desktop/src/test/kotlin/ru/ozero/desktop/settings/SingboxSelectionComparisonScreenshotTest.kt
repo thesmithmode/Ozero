@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -87,8 +88,8 @@ class SingboxSelectionComparisonScreenshotTest {
     fun sharedChainAt360Dp() = runComposeUiTest {
         val order = mutableStateOf(listOf("Berlin", "Tokyo"))
         setContent { OzeroDesktopTheme(languageTag = "en") { SingboxChainComparisonFixture(order) } }
-        val viewport = onNodeWithTag("singbox_chain_viewport").assertIsDisplayed()
-        saveComparisonScreenshot(viewport, "singbox-chain-360.png")
+        onNodeWithTag("singbox_chain_viewport").assertIsDisplayed()
+        onNodeWithText("The first profile is closest to the internet. The selected sing-box server connects through this chain.").assertDoesNotExist()
         onNodeWithTag("chain-Berlin-down").performClick()
         assertEquals(listOf("Tokyo", "Berlin"), order.value)
     }
@@ -154,6 +155,7 @@ class SingboxSelectionComparisonScreenshotTest {
         }
         val viewport = onNodeWithTag("singbox_desktop_screen").assertIsDisplayed()
         onNodeWithText("Sing-box").assertIsDisplayed()
+        onNodeWithText("Connects to the server with lowest ping, switches automatically when latency degrades").assertDoesNotExist()
         onNodeWithText("Sing-box → ByeDPI").assertIsDisplayed()
         onNodeWithText("Fixture subscription").assertIsDisplayed()
         onAllNodesWithText("Berlin").assertCountEquals(2)
@@ -165,7 +167,7 @@ class SingboxSelectionComparisonScreenshotTest {
         onNodeWithTag("singbox_bye_dpi_chain").performClick()
         assertEquals(true, chainEnabled.value)
         saveComparisonScreenshot(viewport, "singbox-chain-enabled-360.png")
-        selectAutomaticGroup(group.id)
+        selectAutomaticGroup(group.id, "primary")
         assertEquals(listOf("pin:primary:true", "auto:fixture"), actions)
         checkAutomaticGroup(group.id)
         saveComparisonScreenshot(viewport, "singbox-group-auto-360.png")

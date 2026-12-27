@@ -109,6 +109,34 @@ class DesktopSingboxProcess(
         onStartupOutput,
     )
 
+    /** The endpoint CLI accepts "-c stdin". Never persist the VPN credentials with the executable. */
+    internal fun startFromStdin(
+        configJson: String,
+        privateDataDirectory: Path,
+        readinessProbe: () -> Boolean,
+        readinessTimeoutMillis: Long,
+    ): State = startupCoordinator.start(
+        configJson,
+        privateDataDirectory,
+        readinessProbe,
+        readinessTimeoutMillis,
+        onStartupOutput = {},
+        useStdin = true,
+    )
+
+    private class LaunchConfig(val directory: Path, val file: Path?, private val stdin: String?) {
+        val argument: String get() = file?.toString() ?: "stdin"
+
+        fun deliver(process: Process) {
+            val bytes = stdin?.toByteArray(StandardCharsets.UTF_8) ?: return
+            try {
+                process.outputStream.use { it.write(bytes) }
+            } finally {
+                bytes.fill(0)
+            }
+        }
+    }
+
     private val startupCoordinator = StartupCoordinator()
 
     private inner class StartupCoordinator {
@@ -122,6 +150,7 @@ class DesktopSingboxProcess(
             readinessProbe: (() -> Boolean)?,
             readinessTimeoutMillis: Long,
             onStartupOutput: (String) -> Unit,
+            useStdin: Boolean = false,
         ): State {
             val reservation = reserveStart() ?: return state()
             try {
@@ -134,6 +163,7 @@ class DesktopSingboxProcess(
                     readinessProbe,
                     readinessTimeoutMillis,
                     onStartupOutput,
+                    useStdin,
                 )
             } finally {
                 synchronized(lock) { startInFlight = false }
@@ -170,20 +200,24 @@ class DesktopSingboxProcess(
             readinessProbe: (() -> Boolean)?,
             readinessTimeoutMillis: Long,
             onStartupOutput: (String) -> Unit,
+            useStdin: Boolean,
         ): State {
             val availability = availability()
             if (!availability.canStart) return failStartup(operation, availability.reason ?: "sing-box is unavailable.")
-            val config = prepareConfig(operation, configJson, privateDataDirectory) ?: return cancelledStartupSnapshot()
+            if (configJson.isBlank()) return failStartup(operation, "sing-box configuration is empty.")
+            val config = if (useStdin) {
+                LaunchConfig(privateDataDirectory, null, configJson)
+            } else {
+                val path = prepareConfig(operation, configJson, privateDataDirectory)
+                    ?: return cancelledStartupSnapshot()
+                LaunchConfig(privateDataDirectory, path, null)
+            }
             if (!validateConfig(operation, config)) return cancelledStartupSnapshot()
-            val process = launchProcess(operation, config, privateDataDirectory) ?: return cancelledStartupSnapshot()
+            val process = launchProcess(operation, config) ?: return cancelledStartupSnapshot()
             return activateProcess(operation, process, config, readinessProbe, readinessTimeoutMillis, onStartupOutput)
         }
 
         private fun prepareConfig(operation: StartupOperation, configJson: String, privateDataDirectory: Path): Path? {
-            if (configJson.isBlank()) {
-                failStartup(operation, "sing-box configuration is empty.")
-                return null
-            }
             val config = try {
                 writePrivateConfig(configJson, privateDataDirectory)
             } catch (error: Exception) {
@@ -197,9 +231,16 @@ class DesktopSingboxProcess(
             return config
         }
 
-        private fun validateConfig(operation: StartupOperation, config: Path): Boolean {
+        private fun attachConfig(operation: StartupOperation, config: Path): Boolean = synchronized(lock) {
+            if (!isCurrentLocked(operation)) return@synchronized false
+            operation.config = config
+            true
+        }
+
+        private fun validateConfig(operation: StartupOperation, input: LaunchConfig): Boolean {
+            val config = input.file
             val check = try {
-                runCheck(config, operation)
+                runCheck(input, operation)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 failStartup(operation, "Sing-box validation failed (InterruptedException).", config)
@@ -209,7 +250,7 @@ class DesktopSingboxProcess(
                 return false
             }
             if (check == null || !isCurrent(operation)) {
-                deleteConfigUnlessRetained(config)
+                config?.let(::deleteConfigUnlessRetained)
                 return false
             }
             if (check.timedOut || check.exitCode != 0) {
@@ -220,16 +261,17 @@ class DesktopSingboxProcess(
             return true
         }
 
-        private fun launchProcess(operation: StartupOperation, config: Path, privateDataDirectory: Path): Process? {
+        private fun launchProcess(operation: StartupOperation, input: LaunchConfig): Process? {
+            val config = input.file
             val process = try {
                 processStarter(
                     configuredProcessBuilder(
                         executable,
-                        privateDataDirectory,
+                        input.directory,
                         executable.toString(),
                         "run",
                         "-c",
-                        config.toString(),
+                        input.argument,
                     ),
                 )
             } catch (_: InterruptedException) {
@@ -241,7 +283,7 @@ class DesktopSingboxProcess(
                 return null
             }
             if (!attachProcess(operation, process)) {
-                if (terminateProcess(process, config)) deleteConfig(config)
+                if (terminateProcess(process, config)) config?.let(::deleteConfig)
                 return null
             }
             return process
@@ -250,15 +292,17 @@ class DesktopSingboxProcess(
         private fun activateProcess(
             operation: StartupOperation,
             process: Process,
-            config: Path,
+            input: LaunchConfig,
             readinessProbe: (() -> Boolean)?,
             readinessTimeoutMillis: Long,
             onStartupOutput: (String) -> Unit,
         ): State {
+            val config = input.file
             val pid: Long
             val observer: CompletableFuture<Int>
             try {
                 val outputReader = captureOutput(process, onStartupOutput)
+                input.deliver(process)
                 if (!awaitReadiness(operation, process, readinessProbe, readinessTimeoutMillis)) {
                     val exitCode = runCatching { process.exitValue() }.getOrNull()
                     val reason = exitCode?.let { "sing-box exited during startup (exit $it)." }
@@ -296,7 +340,7 @@ class DesktopSingboxProcess(
                 }
             }
             if (!started) {
-                if (terminateProcess(process, config)) deleteConfig(config)
+                if (terminateProcess(process, config)) config?.let(::deleteConfig)
                 return cancelledStartupSnapshot()
             }
             watchExit(process, observer, exitSignal)
@@ -426,15 +470,16 @@ class DesktopSingboxProcess(
         }
     }
 
-    private fun runCheck(config: Path, operation: StartupOperation): CheckResult? {
+    private fun runCheck(input: LaunchConfig, operation: StartupOperation): CheckResult? {
+        val config = input.file
         val process = processStarter(
             configuredProcessBuilder(
                 executable,
-                config.parent,
+                input.directory,
                 executable.toString(),
                 "check",
                 "-c",
-                config.toString(),
+                input.argument,
             ),
         )
         if (!attachProcess(operation, process)) {
@@ -444,6 +489,7 @@ class DesktopSingboxProcess(
         val timedOut = try {
             captureOutput(process)
             throwIfInterrupted()
+            input.deliver(process)
             !process.waitFor(startupTimeoutSeconds, TimeUnit.SECONDS)
         } catch (error: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -456,12 +502,6 @@ class DesktopSingboxProcess(
         if (timedOut) terminateProcess(process, config)
         clearStartupProcess(operation, process)
         return if (timedOut) CheckResult(true, null) else CheckResult(false, process.exitValue())
-    }
-
-    private fun attachConfig(operation: StartupOperation, config: Path): Boolean = synchronized(lock) {
-        if (!isCurrentLocked(operation)) return@synchronized false
-        operation.config = config
-        true
     }
 
     private fun attachProcess(operation: StartupOperation, process: Process): Boolean = synchronized(lock) {

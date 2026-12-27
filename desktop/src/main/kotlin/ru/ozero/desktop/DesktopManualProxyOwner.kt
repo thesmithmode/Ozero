@@ -1,0 +1,141 @@
+package ru.ozero.desktop
+
+import ru.ozero.desktop.engines.singbox.DesktopManualProxyRuntime
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.vpn.core.DesktopVpnController.State
+import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
+
+internal interface DesktopManualProxyService : AutoCloseable {
+    fun start(profile: SingboxDesktopProfile): Int
+    fun recheck(): Boolean
+    fun cancelStart()
+}
+
+/** Owns only the application's loopback listener and its upstream helper. */
+internal class DesktopManualProxyOwner(
+    private val create: () -> DesktopManualProxyService = { DesktopManualProxyRuntime() },
+) {
+    data class Snapshot(val state: State, val endpoint: SocksEndpoint?)
+
+    private val lock = Any()
+    private var service: DesktopManualProxyService? = null
+    private var state = State.STOPPED
+    private var endpoint: SocksEndpoint? = null
+    private var cancelled = false
+    private var checking = false
+    private var revision = 0L
+
+    fun snapshot(): Snapshot = synchronized(lock) { Snapshot(state, endpoint) }
+
+    fun start(profile: SingboxDesktopProfile, publish: () -> Boolean = { true }): Boolean {
+        val (current, generation) = synchronized(lock) {
+            check(service == null && state == State.STOPPED)
+            val created = create()
+            service = created
+            state = State.STARTING
+            cancelled = false
+            revision++
+            created to revision
+        }
+        try {
+            val port = current.start(profile)
+            synchronized(lock) {
+                if (!cancelled && revision == generation && publish()) {
+                    this.port = port
+                    endpoint = SocksEndpoint("127.0.0.1", port)
+                    state = State.VERIFIED
+                    return true
+                }
+            }
+        } catch (failure: Throwable) {
+            stopAfterStart(current)
+            if (failure is java.util.concurrent.CancellationException &&
+                synchronized(lock) { cancelled && state == State.STOPPED }
+            ) return false
+            throw failure
+        }
+        stopAfterStart(current)
+        return false
+    }
+
+    fun cancelStart(): Boolean {
+        val current = synchronized(lock) {
+            if (state != State.STARTING) return false
+            cancelled = true
+            service
+        }
+        current?.cancelStart()
+        return true
+    }
+
+    private fun stopAfterStart(current: DesktopManualProxyService) {
+        synchronized(lock) { if (service === current) state = State.STOPPING }
+        closeCurrent(current)
+    }
+
+    fun stop(): Boolean {
+        val (current, starting) = synchronized(lock) {
+            endpoint = null
+            revision++
+            val active = service ?: run { state = State.STOPPED; return true }
+            if (state == State.STARTING) {
+                cancelled = true
+                active to true
+            } else {
+                if (state == State.STOPPING) return false
+                state = State.STOPPING
+                active to false
+            }
+        }
+        if (starting) {
+            current.cancelStart()
+            return false
+        }
+        return closeCurrent(current)
+    }
+
+    private fun closeCurrent(current: DesktopManualProxyService): Boolean {
+        val closed = runCatching { current.close() }.isSuccess
+        synchronized(lock) {
+            if (service === current) {
+                if (closed) service = null
+                endpoint = null
+                state = if (closed) State.STOPPED else State.FAILED
+            }
+        }
+        return closed
+    }
+
+    fun networkChanged() = synchronized(lock) {
+        if (state == State.STARTING) {
+            revision++
+        } else if (state == State.VERIFIED || state == State.ACTIVE_UNVERIFIED) {
+            endpoint = null
+            state = State.ACTIVE_UNVERIFIED
+            revision++
+        }
+    }
+
+    fun recheck(): Boolean {
+        val (current, generation) = synchronized(lock) {
+            val active = service ?: return false
+            if (checking || state !in setOf(State.VERIFIED, State.ACTIVE_UNVERIFIED)) return false
+            checking = true
+            endpoint = null
+            state = State.ACTIVE_UNVERIFIED
+            active to revision
+        }
+        val valid = runCatching { current.recheck() }.getOrDefault(false)
+        synchronized(lock) {
+            checking = false
+            if (service !== current || state != State.ACTIVE_UNVERIFIED || revision != generation) return false
+            if (valid) {
+                endpoint = SocksEndpoint("127.0.0.1", port)
+                state = State.VERIFIED
+            } else state = State.FAILED
+            return valid
+        }
+    }
+
+    private var port = 0
+}

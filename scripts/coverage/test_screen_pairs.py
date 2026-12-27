@@ -133,6 +133,23 @@ class ScreenPairTest(unittest.TestCase):
 
 
 class ProductionScreenPairsTest(unittest.TestCase):
+    def test_additional_routing_and_engine_views_require_both_platforms(self):
+        self.assert_route_pairs(700, {
+            'routing-360.png': 'ru.ozero.desktop.settings.DesktopRoutingNarrowLayoutTest',
+        })
+        self.assert_route_pairs(208, {
+            'singbox-confirm-dialog-360.png': 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest',
+        })
+        self.assert_route_pairs(200, {
+            'singbox-subscription-fields-360.png': 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest',
+        })
+        self.assert_route_pairs(720, {
+            'singbox-chain-360.png': 'ru.ozero.desktop.settings.SingboxConnectedChoicesComposeTest',
+            'singbox-connected-chain-after-360.png': 'ru.ozero.desktop.settings.SingboxConnectedChoicesComposeTest',
+            'fptn-servers-shared-360.png': 'ru.ozero.desktop.settings.FptnProductionComparisonScreenshotTest',
+            'fptn-production-south-360.png': 'ru.ozero.desktop.settings.FptnProductionComparisonScreenshotTest',
+        })
+
     def test_singbox_enabled_chain_requires_both_route_screenshots(self):
         self.assert_route_pairs(720, {
             'singbox-screen-360.png': 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest',

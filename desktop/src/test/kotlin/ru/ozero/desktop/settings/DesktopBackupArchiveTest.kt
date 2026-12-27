@@ -90,8 +90,8 @@ class DesktopBackupArchiveTest {
         val password = "file-test-password".toCharArray()
         val historical = versionSixDocument()
         val missingDns = JSONObject(historical.toString()).put("version", 21)
-        val unsupported = JSONObject(historical.toString()).put("version", 22)
-        val cases = listOf(6 to historical, 21 to missingDns, 22 to unsupported)
+        val unsupported = JSONObject(historical.toString()).put("version", 23)
+        val cases = listOf(6 to historical, 21 to missingDns, 23 to unsupported)
         cases.forEach { (version, document) ->
             val archive = legacyArchive(document.toString(), version, password)
             if (version == 6) {

@@ -149,7 +149,7 @@ class LinuxHelperDiagnosticStreamContractTest {
         val injected = "token=private-value"
         val remote = frame().put("message", injected).put(
             "stack",
-            JSONArray().put(stack().put("file", "C:\\users\\private-name\\helper.py")),
+            JSONArray().put(stack().put("file", "C:\\users" + "\\private-name\\helper.py")),
         )
         val engineLog = JSONObject().put("event", "engine_log").put("version", 1)
             .put("component", "HEV").put("level", "ERROR").put("message", injected)

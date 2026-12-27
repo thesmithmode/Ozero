@@ -2,6 +2,7 @@ package ru.ozero.commonvpn
 
 import android.os.ParcelFileDescriptor
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -701,6 +702,27 @@ class EngineWatchdogCoordinatorCoverageTest {
         }
 
         assertEquals(1, plugin.recoverCalls)
+    }
+
+    @Test
+    fun `stagnation recovery cancellation terminates watcher without retry`() = runTest {
+        val plugin = mockk<EnginePlugin>()
+        every { plugin.id } returns EngineId.WARP
+        coEvery { plugin.recover() } throws kotlinx.coroutines.CancellationException("cancelled")
+        val watchdog = watchdog(
+            plugins = setOf(plugin),
+            controller = stagnantController(plugin.id),
+            tunFd = mockk(relaxed = true),
+            killswitch = true,
+        )
+
+        watchdog.startStagnationWatchdog(plugin.id)
+        advanceTimeBy(EngineWatchdogCoordinator.STAGNATION_RECOVER_THRESHOLD_MS * 3)
+        runCurrent()
+
+        assertTrue(watchdog.currentJob("stagnationWatchJobRef").isCancelled)
+        coVerify(exactly = 1) { plugin.recover() }
+        watchdog.cancelWatchers()
     }
 
     @Test

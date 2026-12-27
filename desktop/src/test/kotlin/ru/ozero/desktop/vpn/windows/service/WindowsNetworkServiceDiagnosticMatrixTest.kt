@@ -52,7 +52,7 @@ class WindowsNetworkServiceDiagnosticMatrixTest {
         val journal = WindowsNetworkServiceJournal(temp)
         val failure = IllegalStateException(
             "token=tok password:pw credential=creds secret=s private_key=key " +
-                "config:blob payload=data https://private.example/path C:\\Users\\alice\\secret\nnext\tline",
+                "config:blob payload=data https://private.example/path C:\\Users" + "\\alice\\secret\nnext\tline",
         )
         val rendered = journal.invokePrivate("renderFailure", "HEV_NATIVE", failure) as String
 

@@ -241,6 +241,12 @@ jobs:
         with:
           ndk-path: ${{ steps.ndk.outputs.ndk-path }}
 
+      - name: Stage manual connection runtimes for arm64-v8a
+        uses: ./.github/actions/stage-manual-runtimes
+        with:
+          target: arm64-v8a
+          ndk-path: ${{ steps.ndk.outputs.ndk-path }}
+
       - name: Build signed release APK
         env:
           OZERO_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
@@ -249,11 +255,12 @@ jobs:
           OZERO_VERSION_NAME: ${{ needs.resolve-version.outputs.tag }}
         run: ./gradlew :app:assembleRelease --stacktrace
 
-      - name: Verify packaged MASQUE transport
+      - name: Verify packaged MASQUE and manual connection runtimes
         run: |
           set -euo pipefail
           APK=$(find app/build/outputs/apk/release -name '*.apk' -print -quit)
           bash scripts/verify-masque-apk.sh "$APK" arm64-v8a
+          python3 scripts/verify_manual_runtimes.py "$APK" arm64-v8a
           unzip -Z1 "$APK" | awk '/^lib\// && $0 !~ /^lib\/arm64-v8a\// { invalid=1 } END { exit invalid }'
 
       - name: Verify bundled gfVPN SDK
@@ -469,12 +476,16 @@ jobs:
         env:
           GPG_PRIVATE_KEY: ${{ secrets.RELEASE_GPG_PRIVATE_KEY }}
         run: |
+          set -euo pipefail
           if [ -z "$GPG_PRIVATE_KEY" ]; then
             echo "::warning::RELEASE_GPG_PRIVATE_KEY not set — skipping GPG signature"
             echo "GPG_AVAILABLE=false" >> "$GITHUB_ENV"
             exit 0
           fi
-          printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --yes --import
+          if ! printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --yes --import >/dev/null 2>&1; then
+            echo "::error::GPG key import failed"
+            exit 1
+          fi
           echo "GPG_AVAILABLE=true" >> "$GITHUB_ENV"
 
       - name: GPG-sign APKs
@@ -485,11 +496,14 @@ jobs:
           set -euo pipefail
           cd release-out
           for apk in *.apk; do
-            printf '%s\n' "$GPG_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback \
+            if ! printf '%s\n' "$GPG_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback \
                 --passphrase-fd 0 \
                 --detach-sign --armor \
                 --output "${apk}.asc" \
-                "$apk"
+                "$apk" >/dev/null 2>&1; then
+              echo "::error::GPG signing failed"
+              exit 1
+            fi
           done
 
       - name: Verify APK artifacts

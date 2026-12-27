@@ -19,6 +19,7 @@ import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 import ru.ozero.desktop.vpn.routing.DesktopRuleSetPreparation
 import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
 import ru.ozero.desktop.vpn.routing.LinuxRouteHandoverIdentity
+import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.RoutingRuleSetFiles
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.vpn.core.DesktopInternetVerifier
@@ -52,6 +53,7 @@ internal class DesktopPolicyRuntime(
         Thread(task, "ozero-desktop-policy-runtime").apply { isDaemon = true }
     }
     private var runner: SingboxPolicyTunRunner? = null
+    private val autoProtection = PolicyAutoProtection()
     private var pendingTargets: List<PolicyTargetCleanup> = emptyList()
     private var startingTargetIds: List<String> = emptyList()
     private var engineId: String? = null
@@ -78,6 +80,7 @@ internal class DesktopPolicyRuntime(
         val probeResult: LinuxPolicyProbeResult? get() = evidence.result
 
         internal var probe: Job? = null
+        internal var everVerified = false
         internal val networkProof = PolicyNetworkProof()
 
         @Volatile internal var networkRecovery = PolicyNetworkRecovery.NONE
@@ -101,11 +104,18 @@ internal class DesktopPolicyRuntime(
     fun snapshot(): DesktopProxyConnection.Snapshot = synchronized(lock) {
         policyRuntimeSnapshot(
             runner, pendingTargets, startingTargetIds, engineId, liveEngineIds, activeProxyEndpoint,
-            verified, proofGeneration, operationPending, disconnecting, errorMessage, diagnostics,
+            verified, proofGeneration, operationPending, disconnecting, errorMessage, diagnostics, autoProtection.held,
         )
     }
 
     val currentPolicySession: PolicySession? get() = synchronized(lock) { policySession }
+
+    fun confirmedAutoLoss(expected: PolicySession): AutoPolicyLoss? = synchronized(lock) {
+        if (policySession !== expected || !autoProtection.held || shutdown.closed ||
+            operationPending || disconnecting || classifierRecovery.inFlight || expected.probe?.isActive == true
+        ) return@synchronized null
+        runner?.let { expected.confirmedLoss(it) }
+    }
 
     val ownsVerifiedEvidence: EvidenceCheck = { session, expected, result ->
         synchronized(lock) {
@@ -232,6 +242,7 @@ internal class DesktopPolicyRuntime(
             session.networkRecovery = session.networkProof.recovery(now)
             session.evidence = PolicySession.Evidence(++proofGeneration, result)
             verified = result is LinuxPolicyProbeResult.Verified
+            if (verified) session.everVerified = true
             classifierRecovery.recordProofValidity(verified)
         }
     }
@@ -264,6 +275,7 @@ internal class DesktopPolicyRuntime(
             } else {
                 verified = true
             }
+            if (verified && result is LinuxPolicyProbeResult.Verified) expected?.everVerified = true
             classifierRecovery.recordProofValidity(
                 verified && expected != null && result is LinuxPolicyProbeResult.Verified
             )
@@ -282,13 +294,14 @@ internal class DesktopPolicyRuntime(
         ipv6Enabled: Boolean = true,
         dnsServerAddress: String = SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS,
         handoverIdentity: LinuxRouteHandoverIdentity? = null,
+        autoStart: ProtectedAutoStart? = null,
         onCancelledCleanup: () -> Unit = {},
     ): CompletableFuture<DesktopProxyConnection.StartOutcome> = connectPolicyWithOutcome(
         engine, configJson, upstreamHosts, routingEngineId, additionalTargetFactories,
     ) { targets, factories ->
         startTargets(
             targets, bypassLan, factories, routingEngineId, consentHandover,
-            ipv6Enabled, dnsServerAddress, handoverIdentity, onCancelledCleanup,
+            ipv6Enabled, dnsServerAddress, handoverIdentity, autoStart, onCancelledCleanup,
         )
     }
 
@@ -301,6 +314,7 @@ internal class DesktopPolicyRuntime(
         ipv6Enabled: Boolean = true,
         dnsServerAddress: String = SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS,
         handoverIdentity: LinuxRouteHandoverIdentity? = null,
+        autoStart: ProtectedAutoStart? = null,
         onCancelledCleanup: () -> Unit = {},
     ): CompletableFuture<DesktopProxyConnection.StartOutcome> {
         val outcome = CompletableFuture<DesktopProxyConnection.StartOutcome>()
@@ -310,7 +324,7 @@ internal class DesktopPolicyRuntime(
         synchronized(lock) {
             val busy = shutdown.closed || operationPending || runner != null || pendingTargets.isNotEmpty()
             val noTargets = targets.isEmpty() && targetFactories.isEmpty()
-            if (busy || noTargets) {
+            if (busy || noTargets || !autoProtection.admit(autoStart)) {
                 outcome.complete(DesktopProxyConnection.StartOutcome.Rejected)
                 return outcome
             }
@@ -331,7 +345,7 @@ internal class DesktopPolicyRuntime(
         }
         executeTargetStartup(
             targets, targetFactories, bypassLan, reservedEngineId, consentHandover,
-            ipv6Enabled, dnsServerAddress, handoverIdentity, outcome,
+            ipv6Enabled, dnsServerAddress, handoverIdentity, autoStart, outcome,
         )
         // A coroutine cancelling its await must not complete the operation tracked for shutdown.
         return outcome.thenApply { result ->
@@ -350,6 +364,7 @@ internal class DesktopPolicyRuntime(
         ipv6Enabled: Boolean,
         dnsServerAddress: String,
         handoverIdentity: LinuxRouteHandoverIdentity?,
+        autoStart: ProtectedAutoStart?,
         outcome: CompletableFuture<DesktopProxyConnection.StartOutcome>,
     ) {
         executor.execute {
@@ -359,6 +374,15 @@ internal class DesktopPolicyRuntime(
             val liveTargets = targets.toMutableList()
             val startupResources = targets.map { PolicyTargetCleanup(it.engineId, it) }.toMutableList()
             var targetOwnershipTransferred = false
+            val bootstrapFirst = autoStart?.previous == null && (activeEngineId == "masque" || activeEngineId == "opera")
+            fun prepareGuard(request: ProtectedAutoStart) {
+                try {
+                    autoProtection.prepare(request)
+                } catch (failure: RouteConfigurationException) {
+                    failure.pendingCleanup?.let { startupResources += PolicyTargetCleanup(checkNotNull(activeEngineId), it) }
+                    throw failure
+                }
+            }
             val startupOutcome = try {
                 val stored = preparePolicyTargets(
                     targetFactories, liveTargets, startupResources, activeEngineId,
@@ -375,7 +399,12 @@ internal class DesktopPolicyRuntime(
                         ) {
                             "The routing policy requires manual VPN handover before native targets start."
                         }
-                        loadCompatibleRoutingSnapshot(policyStore, bypassLan, ruleSetFiles)
+                        val snapshot = loadCompatibleRoutingSnapshot(policyStore, bypassLan, ruleSetFiles)
+                        if (autoStart != null) {
+                            require(!consentHandover && handoverIdentity == null && planned.size == 1)
+                            if (!bootstrapFirst) prepareGuard(autoStart)
+                        }
+                        snapshot
                     },
                     isCancelled = { cancelStartRequested },
                 )
@@ -384,7 +413,8 @@ internal class DesktopPolicyRuntime(
                 }
                 val routing = stored.config
                 requireCurrentRouting(policyStore, routing)
-                val startedRunner = runnerFactory()
+                if (autoStart != null && bootstrapFirst) prepareGuard(autoStart)
+                val startedRunner = if (autoStart == null) runnerFactory() else autoProtection.runner()
                 activeRunner = startedRunner
                 val policy = stored.legacy ?: publicHealthProbePolicy(
                     routing,
@@ -415,7 +445,7 @@ internal class DesktopPolicyRuntime(
                             policySession = PolicySession(
                                 policy,
                                 checkNotNull(activeEngineId),
-                                dnsServerAddress,
+                                policyProbeDnsAddress(liveTargets.first(), dnsServerAddress),
                                 policyRevisionProof(liveTargets, activeEngineId),
                                 !checkNotNull(startedRunner.effectiveIpv6Enabled) && ipv6Enabled,
                                 windowsLeaseVerifier,
@@ -445,13 +475,14 @@ internal class DesktopPolicyRuntime(
                     }
                     activeRunner = null
                 }
-                policyStartupOutcome(result, snapshot(), cleanupComplete = runner == null)
+                finishAutoStartup(policyStartupOutcome(result, snapshot(), cleanupComplete = runner == null), activeEngineId)
             } catch (failure: Throwable) {
-                handleStartupFailure(
+                val failed = handleStartupFailure(
                     failure,
                     activeRunner,
                     if (targetOwnershipTransferred) emptyList() else startupResources,
                 )
+                finishAutoStartup(failed, activeEngineId)
             } finally {
                 synchronized(lock) {
                     operationPending = false
@@ -463,6 +494,24 @@ internal class DesktopPolicyRuntime(
             }
             outcome.complete(startupOutcome)
         }
+    }
+
+    private fun finishAutoStartup(
+        result: DesktopProxyConnection.StartOutcome,
+        attemptedEngineId: String?,
+    ): DesktopProxyConnection.StartOutcome {
+        if (!autoProtection.held || result == DesktopProxyConnection.StartOutcome.Started) return result
+        if (!autoProtection.continuing && runner == null && pendingTargets.isEmpty()) {
+            runCatching { autoProtection.release() }.onFailure(diagnostics::record)
+        }
+        if (!autoProtection.held) return result
+        val failed = result as? DesktopProxyConnection.StartOutcome.Failed
+        val message = failed?.message ?: "Состояние защиты не подтверждено. Нажмите «Отключить»."
+        synchronized(lock) {
+            engineId = attemptedEngineId
+            errorMessage = message
+        }
+        return DesktopProxyConnection.StartOutcome.Failed(message, false, failed?.failure)
     }
 
     private fun handleStartupFailure(
@@ -521,6 +570,9 @@ internal class DesktopPolicyRuntime(
     fun disconnectSession(expected: PolicySession?): CompletableFuture<Boolean> =
         checkNotNull(beginDisconnect(expected, null))
 
+    fun disconnectForAutoLoss(expected: PolicySession): CompletableFuture<Boolean> =
+        checkNotNull(beginDisconnect(expected, null, transfer = true))
+
     /** Claims this exact session before marking its leases for takeover. The callback must not perform IO. */
     fun disconnectSessionForTakeover(
         expected: PolicySession,
@@ -535,10 +587,12 @@ internal class DesktopPolicyRuntime(
         expected: PolicySession?,
         owner: String?,
         prepareTakeover: (() -> Boolean)? = null,
+        transfer: Boolean = false,
     ): CompletableFuture<Boolean>? {
         val result = CompletableFuture<Boolean>()
         val pendingProbe: Job?
         val cancelRecovery: Boolean
+        val retainGuard: Boolean
         synchronized(lock) {
             if (owner != null && engineId != owner) return null
             if (operationPending || (expected != null && expected !== policySession)) {
@@ -546,7 +600,11 @@ internal class DesktopPolicyRuntime(
                 result.complete(false)
                 return result
             }
-            if (runner == null && pendingTargets.isEmpty()) {
+            if (transfer && (expected == null || confirmedAutoLoss(expected) == null)) {
+                return CompletableFuture.completedFuture(false)
+            }
+            retainGuard = transfer || (expected != null && prepareTakeover == null && autoProtection.continuing)
+            if (runner == null && pendingTargets.isEmpty() && !autoProtection.held) {
                 // A cleaned-up failed attempt can retain its engine ID for diagnostics, not ownership.
                 // Its standalone engine must still receive the caller's disconnect action.
                 if (owner != null || prepareTakeover != null) return null
@@ -574,19 +632,25 @@ internal class DesktopPolicyRuntime(
         // Keep the protected routes in place until the bound probe has stopped using them.
         if (pendingProbe != null && !pendingProbe.isCompleted) {
             pendingProbe.cancel()
-            pendingProbe.invokeOnCompletion { scheduleDisconnect(result) }
+            pendingProbe.invokeOnCompletion { scheduleDisconnect(result, expected.takeIf { transfer }, retainGuard) }
         } else {
-            scheduleDisconnect(result)
+            scheduleDisconnect(result, expected.takeIf { transfer }, retainGuard)
         }
         // Timed-out callers can abandon this view while cleanup continues to own the leases.
         return result.copy()
     }
 
-    private fun scheduleDisconnect(result: CompletableFuture<Boolean>) {
+    private fun scheduleDisconnect(
+        result: CompletableFuture<Boolean>,
+        transferFrom: PolicySession?,
+        retainGuard: Boolean,
+    ) {
         executor.execute {
             var stopped = false
             try {
                 val active = synchronized(lock) { runner }
+                if (transferFrom != null) autoProtection.beforeTransfer()
+                if (!retainGuard) autoProtection.beforeStop()
                 active?.close()
                 if (active == null || active.state() == SingboxPolicyTunRunner.State.Stopped) {
                     val remaining = synchronized(lock) { pendingTargets }
@@ -594,14 +658,23 @@ internal class DesktopPolicyRuntime(
                     synchronized(lock) {
                         runner = null
                         pendingTargets = retainedTargets
-                        stopped = retainedTargets.isEmpty()
+                    }
+                    if (retainedTargets.isEmpty() && !retainGuard) autoProtection.release()
+                    if (retainedTargets.isEmpty() && transferFrom != null) autoProtection.transfer(transferFrom)
+                    synchronized(lock) {
+                        stopped = retainedTargets.isEmpty() && (!autoProtection.held || transferFrom != null)
                         if (stopped) {
-                            engineId = null
+                            if (!autoProtection.held) engineId = null
                             liveEngineIds = emptyList()
                             activeProxyEndpoint = null
                             verified = false
                         }
-                        errorMessage = if (stopped) null else "Policy target cleanup failed; retry disconnect."
+                        errorMessage = when {
+                            autoProtection.held && retainedTargets.isEmpty() ->
+                                "Проверьте состояние защиты. Для завершения нажмите «Отключить»."
+                            stopped -> null
+                            else -> "Policy target cleanup failed; retry disconnect."
+                        }
                     }
                 } else {
                     synchronized(lock) {
@@ -682,6 +755,7 @@ private fun policyRuntimeSnapshot(
     disconnecting: Boolean,
     errorMessage: String?,
     diagnostics: PolicyRuntimeDiagnostics,
+    guardHeld: Boolean,
 ): DesktopProxyConnection.Snapshot {
     val state = runner?.state()
     val vpnState = when {
@@ -692,10 +766,10 @@ private fun policyRuntimeSnapshot(
         state == SingboxPolicyTunRunner.State.Starting -> DesktopVpnController.State.STARTING
         state == SingboxPolicyTunRunner.State.Stopping -> DesktopVpnController.State.STOPPING
         state is SingboxPolicyTunRunner.State.Failed -> DesktopVpnController.State.FAILED
-        pendingTargets.isNotEmpty() -> DesktopVpnController.State.FAILED
+        pendingTargets.isNotEmpty() || guardHeld -> DesktopVpnController.State.FAILED
         else -> DesktopVpnController.State.STOPPED
     }
-    val owner = engineId.takeIf { operationPending || runner != null || pendingTargets.isNotEmpty() }
+    val owner = engineId.takeIf { operationPending || runner != null || pendingTargets.isNotEmpty() || guardHeld }
     return DesktopProxyConnection.Snapshot(
         state = vpnState,
         operationPending = operationPending,
@@ -1018,3 +1092,6 @@ private fun policyStartupOutcome(
         failure = snapshot.diagnosticFailure,
     )
 }
+
+internal fun policyProbeDnsAddress(target: DesktopPolicyTunOutboundTarget, defaultAddress: String): String =
+    if (target.enterpriseDns) ENTERPRISE_DNS_ADDRESS else defaultAddress

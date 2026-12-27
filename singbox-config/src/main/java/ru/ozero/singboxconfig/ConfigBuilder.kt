@@ -10,7 +10,10 @@ import ru.ozero.singboxfmt.AbstractBean
 import ru.ozero.singboxfmt.AnyTlsBean
 import ru.ozero.singboxfmt.BeanCanonicalizer
 import ru.ozero.singboxfmt.CanonicalizationResult
+import ru.ozero.singboxfmt.EnterpriseVpnBean
 import ru.ozero.singboxfmt.Hysteria2Bean
+import ru.ozero.singboxfmt.ManualProfileBean
+import ru.ozero.singboxfmt.LocalProxyBean
 import ru.ozero.singboxfmt.ModernTlsBean
 import ru.ozero.singboxfmt.ShadowsocksBean
 import ru.ozero.singboxfmt.StandardV2RayBean
@@ -80,22 +83,53 @@ object ConfigBuilder {
     private const val MAX_AUTO_CONFIG_BYTES = 512 * 1024
 
     /** Wrap an engine's loopback SOCKS endpoint without changing its own network configuration. */
+    fun buildLocalProxyConfig(listenPort: Int, upstreamPort: Int): String {
+        require(listenPort in 1..65535 && upstreamPort in 1..65535 && listenPort != upstreamPort)
+        return """{"log":{"disabled":true},"inbounds":[{"type":"socks","tag":"in","listen":"127.0.0.1","listen_port":$listenPort}],"outbounds":[{"type":"socks","tag":"proxy","server":"127.0.0.1","server_port":$upstreamPort,"version":"5"}],"route":{"final":"proxy"}}"""
+    }
+
     fun buildLocalSocksBridgeConfig(
         socksPort: Int,
         listenPort: Int? = null,
         probeSocksPort: Int? = null,
         dnsServers: List<String> = EngineConfig.Singbox.DEFAULT_DNS_SERVERS,
         ipv6Enabled: Boolean = true,
+        socksUsername: String = "",
+        socksPassword: String = "",
     ): String {
         require(socksPort in MIN_PORT..MAX_PORT)
         require(listenPort == null || (listenPort in MIN_PORT..MAX_PORT && listenPort != socksPort))
         require(probeSocksPort == null || (probeSocksPort in MIN_PORT..MAX_PORT && probeSocksPort != socksPort))
         require(listenPort == null || probeSocksPort == null)
-        val outbound = listOf(socksOutbound("proxy", "127.0.0.1", socksPort))
+        val authenticated = socksUsername.isNotEmpty() || socksPassword.isNotEmpty()
+        if (authenticated) requireSocksCredentials(socksUsername, socksPassword)
+        val outbound = listOf(socksOutbound("proxy", "127.0.0.1", socksPort, socksUsername, socksPassword))
         return if (listenPort == null) {
-            buildFullConfig(outbound, probeSocksPort, dnsServers, ipv6Enabled)
+            buildFullConfig(outbound, probeSocksPort, dnsServers, ipv6Enabled, tunnelDnsOnly = authenticated)
         } else {
-            buildChainFullConfig(listenPort, outbound, null, dnsServers, ipv6Enabled)
+            buildChainFullConfig(listenPort, outbound, null, dnsServers, ipv6Enabled, tunnelDnsOnly = authenticated)
+        }
+    }
+
+    /** DNS requests use a TCP sentinel through the authenticated endpoint, never a public resolver. */
+    fun buildEnterpriseSocksBridgeConfig(
+        socksPort: Int,
+        listenPort: Int?,
+        probeSocksPort: Int?,
+        ipv6Enabled: Boolean,
+        socksUsername: String,
+        socksPassword: String,
+    ): String {
+        require(socksPort in MIN_PORT..MAX_PORT)
+        require(listenPort == null || (listenPort in MIN_PORT..MAX_PORT && listenPort != socksPort))
+        require(probeSocksPort == null || (probeSocksPort in MIN_PORT..MAX_PORT && probeSocksPort != socksPort))
+        require(listenPort == null || probeSocksPort == null)
+        requireSocksCredentials(socksUsername, socksPassword)
+        val outbound = listOf(socksOutbound("proxy", "127.0.0.1", socksPort, socksUsername, socksPassword))
+        return if (listenPort == null) {
+            buildFullConfig(outbound, probeSocksPort, emptyList(), ipv6Enabled, enterpriseDns = true)
+        } else {
+            buildChainFullConfig(listenPort, outbound, null, emptyList(), ipv6Enabled, enterpriseDns = true)
         }
     }
 
@@ -138,7 +172,9 @@ object ConfigBuilder {
         dnsServers: List<String> = EngineConfig.Singbox.DEFAULT_DNS_SERVERS,
         ipv6Enabled: Boolean = true,
     ): String {
-        val supported = beans.map(AbstractBean::canonicalBeanOrThrow).filter { isSupportedBean(it) }
+        val supported = beans.filterNot { it is ManualProfileBean }
+            .map(AbstractBean::canonicalBeanOrThrow)
+            .filter { isSupportedBean(it) }
         require(supported.size <= MAX_AUTO_OUTBOUNDS) { "auto-select supports at most $MAX_AUTO_OUTBOUNDS outbounds" }
         require(supported.isNotEmpty()) { "no beans with supported transport types" }
         val proxyOutbounds = supported.mapIndexed { index, bean -> beanOutbound(bean, "proxy-$index") }
@@ -163,6 +199,8 @@ object ConfigBuilder {
     fun supportDecisionCanonical(bean: CanonicalBean): BeanSupportDecision = supportDecisionCanonicalValue(bean.value)
 
     private fun supportDecisionCanonicalValue(bean: AbstractBean): BeanSupportDecision {
+        if (bean is LocalProxyBean) return if (bean.isValid()) BeanSupportDecision.Supported
+        else unsupported(BeanSupportError.UNSUPPORTED_CORE_FEATURE)
         if (bean.serverPort !in MIN_PORT..MAX_PORT) return unsupported(BeanSupportError.INVALID_PORT)
         if (!bean.hasRoutableServerAddress()) return unsupported(BeanSupportError.INVALID_SERVER)
         if (!bean.hasRequiredOutboundCredentials()) return unsupported(BeanSupportError.MISSING_CREDENTIALS)
@@ -171,6 +209,11 @@ object ConfigBuilder {
             is VMessBean -> supportDecision(bean)
             is TrojanBean -> supportDecision(bean)
             is ShadowsocksBean -> supportDecision(bean)
+            is EnterpriseVpnBean -> if (bean.isValid()) {
+                BeanSupportDecision.Supported
+            } else {
+                unsupported(BeanSupportError.UNSUPPORTED_CORE_FEATURE)
+            }
             is ModernTlsBean -> if (bean.hasSupportedModernOptions()) {
                 BeanSupportDecision.Supported
             } else {
@@ -263,7 +306,9 @@ object ConfigBuilder {
         ipv6Enabled: Boolean = true,
     ): String {
         require(beans.isNotEmpty()) { "beans must not be empty for auto-select chain config" }
-        val supported = beans.map(AbstractBean::canonicalBeanOrThrow).filter { isSupportedBean(it) }
+        val supported = beans.filterNot { it is ManualProfileBean }
+            .map(AbstractBean::canonicalBeanOrThrow)
+            .filter { isSupportedBean(it) }
         require(supported.size <= MAX_AUTO_OUTBOUNDS) { "auto-select supports at most $MAX_AUTO_OUTBOUNDS outbounds" }
         require(supported.isNotEmpty()) { "no beans with supported transport types" }
         val detourTag = upstream?.let { "upstream" }
@@ -473,6 +518,7 @@ object ConfigBuilder {
         is TrojanBean -> trojanOutbound(bean, tag, detour)
         is ShadowsocksBean -> shadowsocksOutbound(bean, tag, detour)
         is ModernTlsBean -> modernOutbound(bean, tag, detour)
+        is ManualProfileBean -> throw IllegalArgumentException("Manual profile requires a dedicated runtime")
         else -> error("Unsupported bean type: ${bean::class.simpleName}")
     }
 
@@ -481,6 +527,8 @@ object ConfigBuilder {
         probeSocksPort: Int? = null,
         dnsServers: List<String>,
         ipv6Enabled: Boolean,
+        tunnelDnsOnly: Boolean = false,
+        enterpriseDns: Boolean = false,
     ): String {
         val sb = StringBuilder()
         sb.append('{')
@@ -499,9 +547,9 @@ object ConfigBuilder {
         }
         sb.append(""",{"type":"direct","tag":"direct"}""")
         sb.append("""],""")
-        sb.append(dnsConfig(dnsServers, detour = "proxy", ipv6Enabled = ipv6Enabled))
+        sb.append(if (enterpriseDns) enterpriseDnsConfig(ipv6Enabled) else dnsConfig(dnsServers, "proxy", ipv6Enabled, tunnelDnsOnly))
         sb.append("\"route\":{")
-        sb.append(defaultDomainResolver(ipv6Enabled))
+        sb.append(defaultDomainResolver(ipv6Enabled, if (tunnelDnsOnly || enterpriseDns) "dns-0" else DNS_LOCAL_TAG))
         sb.append(""""final":"proxy",""")
         sb.append(""""auto_detect_interface":true,""")
         sb.append(""""rules":[{"action":"sniff"},{"protocol":"dns","action":"hijack-dns"}]""")
@@ -516,6 +564,8 @@ object ConfigBuilder {
         upstream: Upstream?,
         dnsServers: List<String>,
         ipv6Enabled: Boolean,
+        tunnelDnsOnly: Boolean = false,
+        enterpriseDns: Boolean = false,
     ): String {
         val sb = StringBuilder()
         sb.append('{')
@@ -534,9 +584,9 @@ object ConfigBuilder {
         }
         sb.append(""",{"type":"direct","tag":"direct"}""")
         sb.append("""],""")
-        sb.append(dnsConfig(dnsServers, detour = "proxy", ipv6Enabled = ipv6Enabled))
+        sb.append(if (enterpriseDns) enterpriseDnsConfig(ipv6Enabled) else dnsConfig(dnsServers, "proxy", ipv6Enabled, tunnelDnsOnly))
         sb.append("\"route\":{")
-        sb.append(defaultDomainResolver(ipv6Enabled))
+        sb.append(defaultDomainResolver(ipv6Enabled, if (tunnelDnsOnly || enterpriseDns) "dns-0" else DNS_LOCAL_TAG))
         sb.append(""""final":"proxy",""")
         sb.append(""""auto_detect_interface":true,""")
         sb.append(""""rules":[{"action":"sniff"},{"protocol":"dns","action":"hijack-dns"}]""")
@@ -575,11 +625,25 @@ object ConfigBuilder {
         return sb.toString()
     }
 
-    private fun dnsConfig(dnsServers: List<String>, detour: String?, ipv6Enabled: Boolean): String {
+    private fun enterpriseDnsConfig(ipv6Enabled: Boolean): String {
+        val strategy = if (ipv6Enabled) "" else ",\"strategy\":\"ipv4_only\""
+        return "\"dns\":{\"servers\":[{\"type\":\"tcp\",\"tag\":\"dns-0\",\"server\":\"203.0.113.53\",\"detour\":\"proxy\"}],\"final\":\"dns-0\"$strategy},"
+    }
+
+    private fun dnsConfig(
+        dnsServers: List<String>,
+        detour: String?,
+        ipv6Enabled: Boolean,
+        tunnelDnsOnly: Boolean = false,
+    ): String {
         val endpoints = dnsServers.mapNotNull { DnsEndpoint.parse(it, ipv6Enabled) }
+        if (tunnelDnsOnly) {
+            require(endpoints.isNotEmpty() && endpoints.size == dnsServers.size)
+            require(endpoints.all { it.hasCanonicalLiteral() })
+        }
         val finalTag = endpoints.indices.firstOrNull()?.let { "dns-$it" } ?: DNS_LOCAL_TAG
         val servers = buildList {
-            add("{\"type\":\"local\",\"tag\":\"$DNS_LOCAL_TAG\"}")
+            if (!tunnelDnsOnly) add("{\"type\":\"local\",\"tag\":\"$DNS_LOCAL_TAG\"}")
             endpoints.mapIndexedTo(this) { index, endpoint -> dnsServer(endpoint, "dns-$index", detour) }
         }.joinToString(",")
         val strategy = if (ipv6Enabled) "" else ",\"strategy\":\"ipv4_only\""
@@ -645,6 +709,12 @@ object ConfigBuilder {
         fun needsDomainResolver(): Boolean =
             server.isDnsHostname()
 
+        fun hasCanonicalLiteral(): Boolean {
+            if (needsDomainResolver() || server.any { it.code > 127 }) return false
+            if ('.' !in server) return true
+            return server.substringAfterLast(':').split('.').all { it.toIntOrNull()?.toString() == it }
+        }
+
         companion object {
             fun parse(value: String, ipv6Enabled: Boolean): DnsEndpoint? {
                 val input = value.trim()
@@ -679,11 +749,11 @@ object ConfigBuilder {
 
     private fun String.isDnsHostname(): Boolean = !isValidIpv4Dns() && !isValidPlainIpv6Dns()
 
-    private fun defaultDomainResolver(ipv6Enabled: Boolean): String =
+    private fun defaultDomainResolver(ipv6Enabled: Boolean, tag: String = DNS_LOCAL_TAG): String =
         if (ipv6Enabled) {
-            "\"default_domain_resolver\":\"$DNS_LOCAL_TAG\","
+            "\"default_domain_resolver\":\"$tag\","
         } else {
-            "\"default_domain_resolver\":{\"server\":\"$DNS_LOCAL_TAG\",\"strategy\":\"ipv4_only\"},"
+            "\"default_domain_resolver\":{\"server\":\"$tag\",\"strategy\":\"ipv4_only\"},"
         }
 
     private fun tunInbound(ipv6Enabled: Boolean): String {
@@ -704,7 +774,7 @@ object ConfigBuilder {
         return sb.toString()
     }
 
-    private fun socksInbound(
+    internal fun socksInbound(
         port: Int,
         tag: String = "socks-in",
         username: String? = null,
@@ -718,9 +788,19 @@ object ConfigBuilder {
         append('}')
     }
 
-    private fun socksOutbound(tag: String, host: String, port: Int): String = buildString {
+    private fun socksOutbound(
+        tag: String,
+        host: String,
+        port: Int,
+        username: String = "",
+        password: String = "",
+    ): String = buildString {
         append("""{"type":"socks","tag":${jsonString(tag)},""")
-        append(""""server":${jsonString(host)},"server_port":$port}""")
+        append(""""server":${jsonString(host)},"server_port":$port""")
+        if (username.isNotEmpty()) {
+            append(""","username":${jsonString(username)},"password":${jsonString(password)}""")
+        }
+        append('}')
     }
 
     private fun wireGuardOutbound(wg: WireGuardOutboundConfig, tag: String, detour: String? = null): String =
@@ -1074,7 +1154,7 @@ private fun buildMap(vararg pairs: Pair<String, String>): String {
     return "{$fields}"
 }
 
-private fun jsonString(s: String): String {
+internal fun jsonString(s: String): String {
     val sb = StringBuilder(s.length + 2)
     sb.append('"')
     for (c in s) {

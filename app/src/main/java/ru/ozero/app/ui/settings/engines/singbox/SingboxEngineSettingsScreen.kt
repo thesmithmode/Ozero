@@ -220,6 +220,7 @@ private fun singboxMainState(state: SingboxSettingsUiState): SingboxMainState {
                 stringResource(R.string.singbox_chain_step, index + 1),
                 enabled = chainPresentation.canReorder,
                 removeEnabled = true,
+                testTagPrefix = "android-singbox-chain-${item.id}-",
             )
         },
         chainAddable = chainPresentation.addable.map { SingboxMainChainEntry(it.id.toString(), it.name) },
@@ -260,7 +261,6 @@ private fun singboxMainLabels(): SingboxMainLabels {
         title = stringResource(R.string.settings_singbox_title),
         groupSettings = stringResource(R.string.settings_title),
         autoTitle = stringResource(R.string.singbox_auto_mode_title),
-        autoDescription = stringResource(R.string.singbox_auto_mode_desc),
         chainTitle = stringResource(R.string.singbox_chain_title),
         chainSummary = stringResource(R.string.singbox_chain_summary),
         chainEmpty = stringResource(R.string.singbox_chain_empty),

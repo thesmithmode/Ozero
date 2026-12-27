@@ -117,7 +117,7 @@ class EngineProviderRecoveryTest {
         every { db.proxyProfileDao() } returns mockk()
         every { db.subscriptionGroupDao() } returns mockk()
         assertSame(db.proxyChainDao(), SingboxModule.provideProxyChainDao(db))
-        assertSame(db.proxyProfileDao(), SingboxModule.provideProxyProfileDao(db))
-        assertSame(db.subscriptionGroupDao(), SingboxModule.provideSubscriptionGroupDao(db))
+        assertTrue(SingboxModule.provideProxyProfileDao(db) is ProtectedProxyProfileDao)
+        assertTrue(SingboxModule.provideSubscriptionGroupDao(db) is ProtectedSubscriptionGroupDao)
     }
 }

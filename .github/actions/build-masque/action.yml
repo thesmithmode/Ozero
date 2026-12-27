@@ -9,6 +9,10 @@ inputs:
     description: Existing Android NDK r27c path; install pinned NDK when omitted
     required: false
     default: ''
+outputs:
+  ndk-path:
+    description: NDK used by the Android native build
+    value: ${{ inputs.ndk-path || steps.masque-ndk.outputs.ndk-path }}
 runs:
   using: composite
   steps:

@@ -74,6 +74,19 @@ class WindowsEgressGuardFilterCompositionTest {
         }
     }
 
+    @Test
+    fun `transfer guard permits only loopback and blocks both IP families at packet layers`() {
+        val filters = WindowsEgressGuard.buildTransferFiltersForTest()
+        assertEquals(8, filters.size)
+        for (family in listOf(4, 6)) {
+            val familyFilters = filters.filter { it.label.endsWith("IPv$family") }
+            assertEquals(2, familyFilters.count { it.action == WindowsEgressGuard.FWP_ACTION_PERMIT })
+            assertEquals(2, familyFilters.count { it.action == WindowsEgressGuard.FWP_ACTION_BLOCK })
+            assertTrue(familyFilters.all { filter -> filter.conditions.none { it.fieldKey.toString() == INTERFACE_CONDITION } })
+            assertTrue(familyFilters.all { filter -> filter.conditions.none { it.fieldKey.toString() == REMOTE_ADDRESS_CONDITION } })
+        }
+    }
+
     private fun interfaceLuid(filter: WindowsEgressGuard.FilterSpec): Long = filter.conditions
         .single { it.fieldKey.toString() == INTERFACE_CONDITION }
         .value.pointer!!.getLong(0L)

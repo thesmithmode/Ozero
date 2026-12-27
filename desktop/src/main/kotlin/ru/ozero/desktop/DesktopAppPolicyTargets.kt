@@ -8,6 +8,7 @@ import ru.ozero.desktop.settings.DesktopGfVpnStartFailure
 import ru.ozero.desktop.engines.byedpi.BundledByeDpiRuntime
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
+import ru.ozero.desktop.engines.singbox.DesktopEnterpriseVpnEngine
 import ru.ozero.desktop.engines.singbox.DesktopPolicyEnginePlan
 import ru.ozero.desktop.engines.singbox.PolicyTunTarget
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetFactory
@@ -143,7 +144,9 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
         // Resolve the same subscription wrappers as the primary target before any native runtime
         // is allocated. Never substitute the unwrapped profile for a missing configured hop.
         val selected = if ("singbox" in needed || "byedpi-singbox" in needed) {
-            resolveConfiguredSingbox(requireChainConfig = false).getOrThrow()
+            resolveConfiguredSingbox(requireChainConfig = false).getOrThrow().also {
+                require(!it.manualOnly) { "Ручной профиль не может быть дополнительным маршрутом." }
+            }
         } else {
             null
         }
@@ -238,7 +241,7 @@ internal fun DesktopAppState.connectPolicyProxyEngine(
     val resources = listOfNotNull(engine as? AutoCloseable)
     if (!routingEditor.valid) return rejectInvalidRouting(resources)
     val runtimeConfig = try {
-        if (routingEngineId == "singbox" && !ipv6Enabled) {
+        if (routingEngineId == "singbox" && !ipv6Enabled && engine !is DesktopEnterpriseVpnEngine) {
             SingboxDesktopProfile.parse(config).runtimeJson(false)
         } else {
             config
@@ -278,6 +281,7 @@ internal fun DesktopAppState.connectPolicyProxyEngine(
         ipv6Enabled,
         dnsServerAddress,
         handoverIdentity,
+        autoStart = cancellation?.protectedAutoStart,
         onCancelledCleanup = { cancellation?.confirmCancelledStartupCleanup() },
     ).thenApply { result ->
         result.toPolicyOutcome(resources, "Не удалось закрыть неиспользованный runtime движка.")

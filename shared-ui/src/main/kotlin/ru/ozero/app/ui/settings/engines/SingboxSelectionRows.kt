@@ -25,7 +25,6 @@ internal fun SingboxAutoSelectionRow(
     selected: Boolean,
     enabled: Boolean,
     title: String,
-    description: String,
     modifier: Modifier = Modifier,
     extraStatus: (@Composable () -> Unit)? = null,
 ) {
@@ -37,11 +36,6 @@ internal fun SingboxAutoSelectionRow(
         Spacer(Modifier.width(4.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyMedium)
-            Text(
-                description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             extraStatus?.invoke()
         }
     }

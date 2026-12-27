@@ -61,7 +61,7 @@ internal fun DesktopSingboxMain(
             emptySet()
         },
     )
-    val canReorder = access.canEditSubscriptions && chainPresentation.canReorder
+    val canReorder = access.canEditChain && chainPresentation.canReorder
     val chain = chainPresentation.chain.mapIndexed { index, item ->
         SingboxMainChainEntry(
             id = item.id,
@@ -69,7 +69,7 @@ internal fun DesktopSingboxMain(
                 ?: desktopSingboxText("Недоступный узел ${index + 1}", "Unavailable node ${index + 1}"),
             stepLabel = desktopString("singbox_chain_step", index + 1),
             enabled = canReorder,
-            removeEnabled = access.canEditSubscriptions,
+            removeEnabled = access.canEditChain,
             testTagPrefix = "desktop-singbox-chain-${item.id}-",
         )
     }
@@ -94,7 +94,7 @@ internal fun DesktopSingboxMain(
                     it.id, it.name,
                     enabled = canToggleChainProfile(
                         it.id, selection.selectedSubscriptionProfileId, -1,
-                        selection.chainProfileIds.size >= MAX_SINGBOX_CHAIN_PROFILES, access.canEditSubscriptions,
+                        selection.chainProfileIds.size >= MAX_SINGBOX_CHAIN_PROFILES, access.canEditChain,
                     ),
                 )
             },
@@ -116,11 +116,11 @@ internal fun DesktopSingboxMain(
             missingPinnedProfileId = selection.pinnedProfileId?.takeIf { it !in profiles },
             unpinMissingEnabled = access.canSelectAutomatic,
             autoEnabled = access.canSelectAutomatic,
-            chainEnabled = access.canEditSubscriptions,
+            chainEnabled = access.canEditChain,
             byeDpiChainEnabled = selection.byeDpiChainEnabled,
             byeDpiChainAvailable = selection.byeDpiChainAvailable,
             byeDpiChainEditable = access.sessionIdle,
-            pingAllEnabled = access.canEditSubscriptions && groups.isNotEmpty(),
+            pingAllEnabled = access.canProbe && groups.isNotEmpty(),
             addEnabled = access.canImport || access.canEditSubscriptions,
             addSubscriptionEnabled = access.canEditSubscriptions,
             manualLinksEnabled = access.canEditSubscriptions,
@@ -146,7 +146,7 @@ private fun removeChainProfile(
     selection: SingboxSubscriptionSelection,
     profiles: Map<String, DesktopSubscriptionProfile>,
 ) {
-    if (access.canEditSubscriptions) {
+    if (access.canEditChain) {
         if (id in profiles) {
             selection.onChainProfileToggle(id, false)
         } else {
@@ -182,7 +182,7 @@ private fun desktopSingboxActions(
 ): SingboxMainActions {
     val selection = inputs.selection
     val access = inputs.access
-    val canReorder = access.canEditSubscriptions &&
+    val canReorder = access.canEditChain &&
         singboxChainPresentation(
             profiles.values.toList(), { it.id }, selection.selectedSubscriptionProfileId, selection.chainProfileIds,
         ).canReorder
@@ -198,7 +198,7 @@ private fun desktopSingboxActions(
         pinProfile = { id, pin -> pinDesktopSingboxProfile(id, pin, groups, profiles, access, selection) },
         toggleGroup = toggleGroup,
         refreshGroup = { id -> if (access.canEditSubscriptions) actions.subscriptions.onRefreshSubscription(id) },
-        pingGroup = { id -> if (access.canEditSubscriptions) actions.subscriptions.onProbe(id) },
+        pingGroup = { id -> if (access.canProbe) actions.subscriptions.onProbe(id) },
         deleteGroup = { id ->
             if (access.canEditSubscriptions && groups.any { it.id == id }) {
                 actions.subscriptions.onRemoveSubscription(id)
@@ -207,7 +207,7 @@ private fun desktopSingboxActions(
         cancelRefresh = {},
         cancelPing = actions.subscriptions.onStopProbe,
         refreshAll = { if (access.canEditSubscriptions) actions.subscriptions.onRefreshAllSubscriptions() },
-        pingAll = { if (access.canEditSubscriptions) actions.subscriptions.onProbe(null) },
+        pingAll = { if (access.canProbe) actions.subscriptions.onProbe(null) },
         chainAdd = { id -> addDesktopSingboxChainProfile(id, chainSize, access, selection) },
         byeDpiChainChange = { enabled ->
             if (access.sessionIdle && (!enabled || selection.byeDpiChainAvailable)) {
@@ -282,7 +282,7 @@ private fun addDesktopSingboxChainProfile(
     if (
         canToggleChainProfile(
             id, selection.selectedSubscriptionProfileId, -1,
-            chainSize >= MAX_SINGBOX_CHAIN_PROFILES, access.canEditSubscriptions,
+            chainSize >= MAX_SINGBOX_CHAIN_PROFILES, access.canEditChain,
         )
     ) {
         selection.onChainProfileToggle(id, true)
@@ -416,7 +416,7 @@ private fun desktopSingboxGroups(
                 )
             },
             extraActions = options,
-            pingEnabled = access.canEditSubscriptions && group.profiles.isNotEmpty(),
+            pingEnabled = access.canProbe && group.profiles.isNotEmpty(),
             refreshEnabled = access.canEditSubscriptions,
             deleteEnabled = access.canEditSubscriptions,
             testTag = DESKTOP_SUBSCRIPTION_GROUP_TEST_TAG_PREFIX + group.id,
@@ -433,7 +433,6 @@ private fun desktopSingboxMainLabels(): SingboxMainLabels {
         title = desktopString("settings_singbox_title"),
         groupSettings = desktopString("settings_title"),
         autoTitle = desktopString("singbox_auto_mode_title"),
-        autoDescription = desktopString("singbox_auto_mode_desc"),
         chainTitle = desktopString("singbox_chain_title"),
         chainSummary = desktopString("singbox_chain_summary"),
         chainEmpty = desktopString("singbox_chain_empty"),

@@ -14,9 +14,9 @@ import android.os.PersistableBundle
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
@@ -32,7 +32,6 @@ import kotlinx.coroutines.withContext
 import ru.ozero.app.R
 import ru.ozero.app.logging.LogEntry
 import ru.ozero.app.logging.LogLevel
-import ru.ozero.enginescore.LogSanitizer
 import ru.ozero.enginescore.RouteLogEvent
 import ru.ozero.enginescore.decodeRouteLogEvent
 import ru.ozero.enginesingbox.ISingboxEngineProcess
@@ -41,9 +40,19 @@ import java.io.File
 
 @Composable
 fun LogsScreen(onBack: () -> Unit, viewModel: LogsViewModel = hiltViewModel()) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
     val (routeEventState, clearRouteEvents) = rememberRouteEvents()
     val routeEvents by routeEventState
+    LogsScreenWithRouteEvents(onBack, viewModel, routeEvents, clearRouteEvents)
+}
+
+@Composable
+internal fun LogsScreenWithRouteEvents(
+    onBack: () -> Unit,
+    viewModel: LogsViewModel,
+    routeEvents: List<RouteLogEvent>,
+    clearRouteEvents: () -> Unit,
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
     BackHandler(onBack = onBack)
     LogsScreenContent(
         state.withRouteEvents(routeEvents), onBack,
@@ -51,8 +60,9 @@ fun LogsScreen(onBack: () -> Unit, viewModel: LogsViewModel = hiltViewModel()) {
             clearRouteEvents()
             viewModel.clear()
         },
-        viewModel::copyAll, viewModel::copyFiltered,
-        viewModel::createFilteredFile, viewModel::onTagFilter, viewModel::onLevelFilter,
+        { viewModel.copyAll(routeEvents) }, { level -> viewModel.copyFiltered(level, routeEvents) },
+        { level, onReady -> viewModel.createFilteredFile(level, routeEvents, onReady) },
+        viewModel::onTagFilter, viewModel::onLevelFilter,
     )
 }
 
@@ -151,7 +161,7 @@ internal fun copyToClipboard(context: Context, label: String, text: String) {
     ).show()
 }
 
-internal fun sanitizeClipboardLogText(text: String): String = LogSanitizer.sanitize(text)
+internal fun sanitizeClipboardLogText(text: String): String = sanitizeExportLogText(text)
 
 private fun scheduleClipboardClear(cm: ClipboardManager, label: String, text: String) {
     Handler(Looper.getMainLooper()).postDelayed({
@@ -190,7 +200,8 @@ private fun rememberRouteEvents(): Pair<androidx.compose.runtime.State<List<Rout
     val context = LocalContext.current.applicationContext
     val remote = remember { mutableStateOf<ISingboxEngineProcess?>(null) }
     val scope = rememberCoroutineScope()
-    val events = produceState<List<RouteLogEvent>>(emptyList(), context) {
+    val snapshots = remember(context) { RouteEventSnapshots() }
+    LaunchedEffect(context) {
         var bound = false
         var bindingDied = false
         val connection = object : ServiceConnection {
@@ -215,14 +226,16 @@ private fun rememberRouteEvents(): Pair<androidx.compose.runtime.State<List<Rout
                 if (!bound) {
                     bound = context.bindService(Intent(context, SingboxEngineService::class.java), connection, 0)
                 }
+                val version = snapshots.generation
                 val current = remote.value
-                value = if (current == null) {
+                val snapshot = if (current == null) {
                     emptyList()
                 } else {
                     withContext(Dispatchers.IO) {
                         runCatching { current.routeEvents.mapNotNull(::decodeRouteLogEvent) }.getOrDefault(emptyList())
                     }
                 }
+                snapshots.update(version, snapshot)
                 delay(1_000)
             }
         } finally {
@@ -230,8 +243,15 @@ private fun rememberRouteEvents(): Pair<androidx.compose.runtime.State<List<Rout
             remote.value = null
         }
     }
-    return events to {
+    return snapshots.events to {
         val current = remote.value
-        scope.launch(Dispatchers.IO) { runCatching { current?.clearRouteEvents() } }
+        snapshots.beginClear()
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { runCatching { current?.clearRouteEvents() } }
+            } finally {
+                snapshots.finishClear()
+            }
+        }
     }
 }

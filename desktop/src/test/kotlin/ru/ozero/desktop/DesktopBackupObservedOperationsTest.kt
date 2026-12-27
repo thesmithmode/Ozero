@@ -71,6 +71,28 @@ internal class DesktopBackupObservedOperationsTest : MainDesktopActionFixture() 
     }
 
     @Test
+    fun `profile choices permit a stable session but block operations and transitions`() {
+        with(desktop) {
+            val idle = connectionSnapshot
+            connectionSnapshot = idle.copy(state = State.VERIFIED)
+            assertFalse(singboxChoicesBlocked(includeLive = false))
+            assertTrue(cachedSingboxSelectionBlocked(includeLive = false))
+            for (state in listOf(State.STARTING, State.STOPPING, State.FAILED)) {
+                connectionSnapshot = idle.copy(state = state)
+                assertTrue(singboxChoicesBlocked(includeLive = false))
+            }
+            connectionSnapshot = idle.copy(state = State.VERIFIED, operationPending = true)
+            assertTrue(singboxChoicesBlocked(includeLive = false))
+            connectionSnapshot = idle.copy(state = State.VERIFIED, disconnecting = true)
+            assertTrue(singboxChoicesBlocked(includeLive = false))
+            connectionSnapshot = idle
+            desktopBackupRestoring = true
+            assertTrue(singboxChoicesBlocked(includeLive = false))
+            desktopBackupRestoring = false
+        }
+    }
+
+    @Test
     fun `subscription refresh blocks restore while cached selection remains available`() {
         with(desktop) {
             refreshingSubscriptionId = "refreshing"

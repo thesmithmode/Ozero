@@ -299,6 +299,7 @@ private fun DesktopAppState.AppSettingsSingbox(
             subscriptionError = subscriptionError,
             manualImportError = manualImportError,
             anotherSessionActive = cachedSingboxSelectionBlocked(includeLive = false),
+            profileChoicesBlocked = singboxChoicesBlocked(includeLive = false),
             tunStatusKey = singboxTunStatusKey(
                 proxyConnectionSnapshot.engineId,
                 desktopHomeAccess(

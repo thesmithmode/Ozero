@@ -75,7 +75,7 @@ class DesktopAppBackupRestoreMatrixTest {
         val decoded = DesktopBackupArchive.read(archive, PASSWORD.toCharArray())
         assertEquals(categories, decoded.categories)
         assertEquals(null, decoded.fptnToken)
-        val current = DesktopUserPreferences(autoConnect = true)
+        val current = DesktopUserPreferences(ipv6Enabled = true)
         DesktopPreferencesStore().save(current)
         openBackupScreen(FakeBackupDialogLauncher(archive, PASSWORD.toCharArray())) {
             confirmBackupImport()
@@ -152,7 +152,7 @@ class DesktopAppBackupRestoreMatrixTest {
             DesktopBackupData(DesktopUserPreferences(), emptyList()),
             PASSWORD.toCharArray(),
         )
-        val current = DesktopUserPreferences(autoConnect = true)
+        val current = DesktopUserPreferences(ipv6Enabled = true)
         DesktopPreferencesStore().save(current)
         val launcher = FakeBackupDialogLauncher(archive, WRONG_PASSWORD.toCharArray())
 

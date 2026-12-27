@@ -682,6 +682,8 @@ internal object DesktopBackupArchive {
             (version >= WARP_METADATA_VERSION && byeDpiObject?.has("savedStrategies") == true)
         val hasUiState = version == BYEDPI_UI_VERSION ||
             (version >= WARP_TRANSPORT_CHOICE_VERSION && byeDpiObject?.has("useUiMode") == true)
+        val hasDns = version == BYEDPI_DNS_VERSION ||
+            (version >= SINGBOX_POLICY_VERSION && byeDpiObject?.has("dnsServers") == true)
         if (hasUiState && !hasSavedStrategies) {
             throw IOException("Backup ByeDPI settings are invalid")
         }
@@ -692,7 +694,7 @@ internal object DesktopBackupArchive {
                 byeDpiObject ?: throw IOException("Backup ByeDPI settings are invalid"),
                 hasSavedStrategies,
                 hasUiState,
-                version >= BYEDPI_DNS_VERSION,
+                hasDns,
             )
         }
         val categories = if (version == PARTIAL_VERSION || version >= LOCAL_PROFILE_PARTIAL_VERSION) {

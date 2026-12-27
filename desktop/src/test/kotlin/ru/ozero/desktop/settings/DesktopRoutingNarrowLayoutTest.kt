@@ -58,7 +58,7 @@ class DesktopRoutingNarrowLayoutTest {
         store.saveConfig(RoutingConfig(groups = groups))
         val state = DesktopRoutingEditorState(store, "Linux")
         setContent {
-            OzeroDesktopTheme {
+            OzeroDesktopTheme(languageTag = "ru") {
                 Surface(
                     modifier = Modifier.size(360.dp, 700.dp).testTag("routing_360_capture"),
                     color = OzeroDesktopPalette.Bg0,

@@ -315,6 +315,7 @@ class EngineScreenRecompositionTest {
             }
         }
         val advanced = tag("singbox_advanced_settings_button")
+        tag("singbox_more_button").performClick()
         advanced.performClick()
         rule.onNodeWithText(old.name).performClick()
         rule.onNodeWithContentDescription(label(R.string.singbox_group_refresh)).performClick()
@@ -329,6 +330,7 @@ class EngineScreenRecompositionTest {
                 isPinging = setOf(local.id),
             )
         }
+        tag("singbox_more_button").performClick()
         advanced.performClick()
         rule.onNodeWithText(old.name).assertDoesNotExist()
         rule.onNodeWithText(fresh.name).performClick()

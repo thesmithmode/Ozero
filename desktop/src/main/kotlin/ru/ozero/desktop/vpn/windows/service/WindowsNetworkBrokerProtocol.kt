@@ -35,6 +35,8 @@ internal object WindowsNetworkBrokerProtocol {
     private const val STOP_CLASSIFIER = 17
     private const val START_DIRECT = 18
     private const val STOP_DIRECT = 19
+    private const val TRANSFER_HEV_TO_GUARD = 20
+    private const val STOP_HEV_GUARD = 21
     private const val MAX_WARP_CONFIG_BYTES = MAX_FRAME_BYTES - 64
 
     data class DirectIdentity(val uiPort: Int, val classifierPort: Int, val classifierUdpPort: Int?)
@@ -52,6 +54,8 @@ internal object WindowsNetworkBrokerProtocol {
             val kind: WindowsPacketTunnelKind,
         ) : Request
         data class StopPacket(override val requestId: UUID, override val leaseId: UUID) : Request
+        data class TransferHevToGuard(override val requestId: UUID, override val leaseId: UUID) : Request
+        data class StopHevGuard(override val requestId: UUID, override val leaseId: UUID) : Request
         data class PrepareClassifier(override val requestId: UUID, override val leaseId: UUID) : Request
         data class ClassifierState(override val requestId: UUID, override val leaseId: UUID) : Request
         data class RegisterClassifier(
@@ -115,6 +119,8 @@ internal object WindowsNetworkBrokerProtocol {
             val wintunRingCapacityBytes: Long,
             val startupGraceMillis: Long,
             val routePlan: RoutePlan,
+            val guardToken: UUID? = null,
+            val autoProtected: Boolean = false,
         ) : Request
         data class AttachWarpPolicy(
             override val requestId: UUID,
@@ -227,6 +233,16 @@ internal object WindowsNetworkBrokerProtocol {
             }
             is Request.StartWarp -> writeWarp(out, request)
             is Request.StartHev -> writeHev(out, request)
+            is Request.TransferHevToGuard -> {
+                out.writeByte(TRANSFER_HEV_TO_GUARD)
+                writeUuid(out, request.requestId)
+                writeUuid(out, request.leaseId)
+            }
+            is Request.StopHevGuard -> {
+                out.writeByte(STOP_HEV_GUARD)
+                writeUuid(out, request.requestId)
+                writeUuid(out, request.leaseId)
+            }
             is Request.AttachWarpPolicy -> {
                 require(request.attachmentId != request.leaseId) { "WARP attachment identity must be distinct" }
                 require(
@@ -301,6 +317,11 @@ internal object WindowsNetworkBrokerProtocol {
         out.writeLong(request.wintunRingCapacityBytes)
         out.writeLong(request.startupGraceMillis)
         writePlan(out, request.routePlan)
+        if (request.autoProtected) {
+            out.writeBoolean(true)
+            out.writeBoolean(request.guardToken != null)
+            request.guardToken?.let { writeUuid(out, it) }
+        }
     }
 
     fun decodeRequest(bytes: ByteArray): Request {
@@ -309,7 +330,7 @@ internal object WindowsNetworkBrokerProtocol {
         require(input.readInt() == MAGIC) { "Invalid broker request signature" }
         require(input.readUnsignedShort() == VERSION) { "Unsupported broker protocol version" }
         val opcode = input.readUnsignedByte()
-        val request = if (opcode in START_PACKET..STOP_DIRECT) {
+        val request = if (opcode in START_PACKET..STOP_HEV_GUARD) {
             readModernRequest(opcode, input)
         } else {
             readLegacyRequest(opcode, input)
@@ -347,6 +368,8 @@ internal object WindowsNetworkBrokerProtocol {
             ),
         ).also(::validateDirectRequest)
         STOP_DIRECT -> Request.StopDirect(readUuid(input), readUuid(input), readUuid(input))
+        TRANSFER_HEV_TO_GUARD -> Request.TransferHevToGuard(readUuid(input), readUuid(input))
+        STOP_HEV_GUARD -> Request.StopHevGuard(readUuid(input), readUuid(input))
         VERIFY_LEASE -> Request.VerifyLease(
             readUuid(input), readUuid(input),
             when (input.readUnsignedByte()) {
@@ -376,18 +399,26 @@ internal object WindowsNetworkBrokerProtocol {
         RELEASE_WARP_FLOW -> Request.ReleaseWarpFlow(readUuid(input), readUuid(input), readUuid(input))
         HEALTH -> Request.Health(readUuid(input), readUuid(input))
         START_WARP -> readWarp(input)
-        START_HEV -> Request.StartHev(
-            readUuid(input), readUuid(input), readString(input, 64), input.readInt(),
-            if (input.readBoolean()) SocksCredentials(readString(input, 255), readString(input, 255)) else null,
-            readString(input, 64), input.readInt(), readString(input, 64),
-            readString(input, 64).ifEmpty { null }, input.readBoolean(), input.readLong(), input.readLong(),
-            readPlan(input),
-        ).also(::validateHevRequest)
+        START_HEV -> readHev(input)
         ATTACH_WARP_POLICY -> readWarpAttachment(input)
         DETACH_WARP_POLICY -> Request.DetachWarpPolicy(readUuid(input), readUuid(input), readUuid(input)).also {
             require(it.attachmentId != it.leaseId) { "WARP attachment identity must be distinct" }
         }
         else -> throw IllegalArgumentException("Unsupported broker operation")
+    }
+
+    private fun readHev(input: DataInputStream): Request.StartHev {
+        val request = Request.StartHev(
+            readUuid(input), readUuid(input), readString(input, 64), input.readInt(),
+            if (input.readBoolean()) SocksCredentials(readString(input, 255), readString(input, 255)) else null,
+            readString(input, 64), input.readInt(), readString(input, 64),
+            readString(input, 64).ifEmpty { null }, input.readBoolean(), input.readLong(), input.readLong(),
+            readPlan(input),
+        )
+        if (input.available() == 0) return request.also(::validateHevRequest)
+        require(input.readBoolean()) { "Invalid Windows Auto protection flag" }
+        val token = if (input.readBoolean()) readUuid(input) else null
+        return request.copy(guardToken = token, autoProtected = true).also(::validateHevRequest)
     }
 
     private fun readWarp(input: DataInputStream): Request.StartWarp = Request.StartWarp(
@@ -536,6 +567,8 @@ internal object WindowsNetworkBrokerProtocol {
     }
 
     private fun validateHevRequest(request: Request.StartHev) {
+        require(request.autoProtected || request.guardToken == null) { "HEV guard requires Auto protection" }
+        require(request.guardToken != request.leaseId) { "HEV guard identity must be distinct" }
         require(request.proxyPort in 1..65_535) { "HEV SOCKS port is invalid" }
         val proxy = runCatching { RouteInputs.ip(request.proxyHost) }.getOrNull()
         require(proxy != null && (proxy.family == 4 && proxy.literal.startsWith("127.") || proxy.literal == "::1")) {

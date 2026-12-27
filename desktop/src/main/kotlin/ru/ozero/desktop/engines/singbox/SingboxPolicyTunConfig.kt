@@ -241,7 +241,9 @@ internal class SingboxPolicyTunConfig private constructor(
                 )
             // sing-box 1.14 needs a real (non-fakeip) default DNS server and an explicit
             // domain resolver. Both go through the active engine, never physical egress.
-            val realDns = if (usesOperaEngineDns(activeTarget) && dnsServerAddress == RESOLVE_DNS_ADDRESS) {
+            val realDns = if (activeTarget.enterpriseDns) {
+                enterpriseDns(realDnsTag)
+            } else if (usesOperaEngineDns(activeTarget) && dnsServerAddress == RESOLVE_DNS_ADDRESS) {
                 operaEngineDns(realDnsTag)
             } else {
                 JSONObject()
@@ -533,16 +535,22 @@ internal class SingboxPolicyTunConfig private constructor(
             val dialKey = if (resolveServer.has("bind_interface")) "bind_interface" else "detour"
             val protectedUdp = resolveServer.keySet() == legacyKeys + dialKey &&
                 resolveServer.optString("type") == "udp"
-            val validLegacyDns = protectedUdp &&
+            val validEnterpriseDns = target.enterpriseDns && resolveServer.keySet() == legacyKeys + "detour" &&
+                resolveServer.optString("type") == "tcp" && dnsServerAddress == ENTERPRISE_DNS_ADDRESS &&
+                resolveServer.policyInt("server_port") == 53 && resolveServer.optString("detour") == "engine"
+            val validLegacyDns = !target.enterpriseDns && protectedUdp &&
                 isIpv4Literal(dnsServerAddress) &&
                 resolveServer.policyInt("server_port") == 53
-            val validProtectedDoh = DnsProvider.entries.any { it.matchesSingboxServer(resolveServer) }
-            require((validLegacyDns || validProtectedDoh) && dns.optString("final") == realDnsTag) {
+            val validProtectedDoh = !target.enterpriseDns && DnsProvider.entries.any { it.matchesSingboxServer(resolveServer) }
+            require((validEnterpriseDns || validLegacyDns || validProtectedDoh) && dns.optString("final") == realDnsTag) {
                 "The policy DNS resolver configuration is invalid."
             }
             val directDns = serverObjects.singleOrNull { it.optString("tag") == DIRECT_DNS_TAG }
             val operaDefaultDns = usesOperaEngineDns(target) &&
                 DnsProvider.CLOUDFLARE.matchesSingboxServer(resolveServer)
+            require(!target.enterpriseDns || directDns == null && !hasDirectDns(dns)) {
+                "Enterprise DNS cannot use direct resolvers."
+            }
             if (directDns != null) {
                 validateDirectDnsProfile(directDns, resolveServer, validLegacyDns || operaDefaultDns, legacyKeys)
             }
@@ -786,6 +794,9 @@ private fun buildRoutingConfig(
         probeHosts = probeHosts,
         directAllowed = !isWindowsHost() || allowWindowsDirect,
     )
+    require(!activeTarget.enterpriseDns || !compiled.usesDirectDns && config.dnsProvider == DnsProvider.ENGINE) {
+        "Enterprise DNS requires the VPN resolver and cannot use direct DNS rules."
+    }
     val routeRules = withNumericByeDpiResolution(compiled.routeRules, tagsByEngineId["byedpi"], realDnsTag)
     val usedTags = compiledOutboundTags(routeRules) + compiled.finalTag
     val effectiveTags = usedTags + "engine"
@@ -796,7 +807,9 @@ private fun buildRoutingConfig(
     require(!activeTarget.isBridge || activeTarget.interfaceName != null) {
         "The active bridge must provide its protected DNS interface."
     }
-    val realDns = if (
+    val realDns = if (activeTarget.enterpriseDns) {
+        enterpriseDns(realDnsTag)
+    } else if (
         config.dnsProvider == DnsProvider.ENGINE &&
         usesOperaEngineDns(activeTarget) &&
         dnsServerAddress == SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS
@@ -912,6 +925,7 @@ internal interface DesktopPolicyTunOutboundTarget {
     val linuxByeDpiLeaseId: String? get() = null
     val policyGroupId: String? get() = null
     val supportsIpv6: Boolean get() = false
+    val enterpriseDns: Boolean get() = false
     fun outboundJson(): JSONObject
 }
 
@@ -1218,3 +1232,12 @@ private fun requirePolicyDnsHijack(rules: JSONArray?) {
             0,
     ) { "Policy DNS interception must precede all routing rules." }
 }
+
+internal const val ENTERPRISE_DNS_ADDRESS = "203.0.113.53"
+
+private fun enterpriseDns(tag: String): JSONObject = JSONObject()
+    .put("type", "tcp")
+    .put("tag", tag)
+    .put("server", ENTERPRISE_DNS_ADDRESS)
+    .put("server_port", 53)
+    .put("detour", "engine")

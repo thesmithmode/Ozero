@@ -15,6 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
@@ -251,6 +252,19 @@ internal fun DesktopAppState.cachedSingboxSelectionBlocked(includeLive: Boolean)
         subscriptionCatalogCommitting ||
         backupImportBlocked(includeLive, includeSubscriptionRefresh = false)
 
+internal fun DesktopAppState.singboxChoicesBlocked(includeLive: Boolean): Boolean =
+    desktopBackupRecoveryRequired || desktopBackupRestoring || subscriptionCatalogCommitting ||
+        backupImportBlocked(includeLive, includeSubscriptionRefresh = false, vpnStates = ::stableChoiceStates)
+
+private fun stableChoiceStates(states: Collection<DesktopVpnController.State>): Collection<DesktopVpnController.State> =
+    states.map { state ->
+        when (state) {
+            DesktopVpnController.State.ACTIVE_UNVERIFIED, DesktopVpnController.State.VERIFIED ->
+                DesktopVpnController.State.STOPPED
+            else -> state
+        }
+    }
+
 private fun DesktopAppState.observedBackupOperationPending(): Boolean =
     desktopProbeBlocksConnection ||
         connectionSnapshot.operationPending ||
@@ -264,6 +278,7 @@ private fun DesktopAppState.observedBackupOperationPending(): Boolean =
 private fun DesktopAppState.backupImportBlocked(
     includeLive: Boolean,
     includeSubscriptionRefresh: Boolean = true,
+    vpnStates: (Collection<DesktopVpnController.State>) -> Collection<DesktopVpnController.State> = { it },
 ): Boolean {
     // The monitor may not have published the latest state when an action is requested.
     // Rendering uses the observed snapshots and never waits on controller locks.
@@ -279,10 +294,12 @@ private fun DesktopAppState.backupImportBlocked(
     }
     val liveByeDpi = if (includeLive) byeDpiRuntime.state else byeDpiState
     return desktopBackupImportBlocked(
-        vpnStates = listOf(
+        vpnStates = vpnStates(listOf(
+            manualProxySnapshot.state,
+            if (includeLive) manualProxyOwner.snapshot().state else manualProxySnapshot.state,
             connectionSnapshot.state, liveConnection.state, proxyConnectionSnapshot.state, liveProxy.state,
             byeDpiState, liveByeDpi, fptnSnapshot.state, liveFptn.state,
-        ),
+        )),
         operationPending = desktopBackupBusy ||
             gfVpnBusy ||
             gfVpnAutoRefreshPending ||

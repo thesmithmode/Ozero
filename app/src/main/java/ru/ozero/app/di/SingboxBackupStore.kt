@@ -29,6 +29,8 @@ import ru.ozero.singboxfmt.KryoSerializer
 import ru.ozero.singboxfmt.PortableProfileJson
 import ru.ozero.singboxfmt.StandardV2RayBean
 import ru.ozero.singboxroom.SingboxDatabase
+import ru.ozero.singboxroom.dao.ProxyProfileDao
+import ru.ozero.singboxroom.dao.SubscriptionGroupDao
 import ru.ozero.singboxroom.entity.ProxyProfile
 import ru.ozero.singboxroom.entity.RestoreCommit
 import ru.ozero.singboxroom.entity.SubscriptionGroup
@@ -42,9 +44,9 @@ class SingboxBackupStore @Inject constructor(
     private val db: SingboxDatabase,
     @SingboxPrefs private val prefs: DataStore<Preferences>,
     @ApplicationContext private val context: Context,
+    private val profileDao: ProxyProfileDao = db.proxyProfileDao(),
+    private val groupDao: SubscriptionGroupDao = db.subscriptionGroupDao(),
 ) : SingboxBackupProvider {
-    private val groupDao get() = db.subscriptionGroupDao()
-    private val profileDao get() = db.proxyProfileDao()
     private val chainDao get() = db.proxyChainDao()
 
     override suspend fun export(): BackupSingbox? {

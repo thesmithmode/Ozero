@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
+import ru.ozero.desktop.engines.singbox.ProtectedAutoStart
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
@@ -21,6 +22,7 @@ internal class DesktopEngineSwitch(
 
     /** Each reservation is a unique attempt identity, even on a retry of the same engine. */
     class Cancellation internal constructor(val engineId: String) {
+        internal var protectedAutoStart: ProtectedAutoStart? = null
         private val callbackLock = Any()
         private var cancelCallback: (() -> Unit)? = null
 
@@ -112,6 +114,10 @@ internal class DesktopEngineSwitch(
     /** Swing may deliver completed feedback after a newer switch has already finished. */
     fun ifLatestAttempt(owner: Cancellation, publish: () -> Unit): Unit = synchronized(lock) {
         if (latestAdmittedOwner === owner && !owner.isCancelled) publish()
+    }
+
+    fun isLatestAttempt(owner: Cancellation): Boolean = synchronized(lock) {
+        latestAdmittedOwner === owner && !owner.isCancelled
     }
 
     fun retryGuard(owner: Cancellation?, sessions: List<Session>): RetryGuard =

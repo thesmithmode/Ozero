@@ -197,10 +197,11 @@ class RootNavigationScreensFlowTest {
         }
         rule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "settings").performClick()
         open("settings_singbox_row")
+        rule.onNodeWithTag("singbox_more_button").performClick()
         rule.onNodeWithTag("singbox_advanced_settings_button").performClick()
         rule.onNodeWithText(rule.activity.getString(R.string.singbox_advanced_title)).assertExists()
         back()
-        rule.onNodeWithTag("singbox_advanced_settings_button").assertExists()
+        rule.onNodeWithTag("singbox_more_button").assertExists()
         back()
         open("settings_warp_row")
         rule.onNodeWithTag("warp_settings").assertExists()
@@ -335,6 +336,7 @@ class RootNavigationScreensFlowTest {
         every { model.state } returns MutableStateFlow(SingboxSettingsUiState())
         register(model)
         render(TopScreen.SingboxSettings)
+        rule.onNodeWithTag("singbox_more_button").performClick()
         rule.onNodeWithTag("singbox_advanced_settings_button").performClick()
         rule.runOnIdle { assertEquals(listOf(TopScreen.SingboxAdvancedSettings), events) }
     }

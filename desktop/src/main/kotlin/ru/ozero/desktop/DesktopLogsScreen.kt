@@ -78,8 +78,8 @@ internal fun DesktopLogsScreen(
         actions = SharedLogsActions(
             onComponent = { selectedComponent = it },
             onLevel = { selectedLevel = it },
-            onCopy = { level -> onCopy(exportLogs(entries, level, false)) },
-            onShare = { level -> onExport(exportLogs(entries, level, true)) },
+            onCopy = { level -> onCopy(exportLogs(displayEntries, level, false)) },
+            onShare = { level -> onExport(exportLogs(displayEntries, level, true)) },
             onClear = {
                 RouteLogs.buffer.clear()
                 onClear()

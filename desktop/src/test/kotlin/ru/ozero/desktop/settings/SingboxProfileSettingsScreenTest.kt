@@ -534,9 +534,10 @@ class SingboxSubscriptionPolicyScreenTest {
         onNodeWithText("Состояние").performClick()
         onNodeWithText("failure").assertExists()
         onNodeWithText("Отмена").performClick()
-        onNodeWithTag("singbox_advanced_settings_button").assertExists()
+        onNodeWithTag("singbox_more_button").assertExists()
         update(initial.copy(advanced = false, probe = initial.probe.copy(running = false, cleanupPending = true)))
         onNodeWithTag("singbox_cancel_ping_button").performClick()
+        onNodeWithTag("singbox_more_button").performClick()
         onNodeWithTag("singbox_advanced_settings_button").performClick()
         onNodeWithTag("singbox_adv_ping_all").performScrollTo().assertIsNotEnabled()
         onNodeWithTag("singbox-sort-name").performScrollTo().assertIsNotEnabled()
@@ -572,6 +573,7 @@ class SingboxSubscriptionPolicyScreenTest {
                 )
             }
         }
+        onNodeWithTag("singbox_more_button").performClick()
         onNodeWithTag("singbox_advanced_settings_button").performClick()
         onNodeWithTag("singbox_advanced_back").performClick()
         assertEquals(listOf("open", "back"), events)
@@ -842,7 +844,7 @@ class SingboxSubscriptionSettingsScreenTest {
         update(active)
         onNodeWithText("Доступ в интернет не подтверждён").assertDoesNotExist()
         onNodeWithText("Подключено").assertDoesNotExist()
-        onNodeWithTag("singbox_add_button").assertIsNotEnabled()
+        onNodeWithTag("singbox_add_button").assertIsEnabled()
         update(
             active.copy(
                 snapshot = stopped.copy(state = DesktopVpnController.State.VERIFIED),

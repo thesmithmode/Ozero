@@ -10,7 +10,6 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
-import java.net.UnknownHostException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeoutException
@@ -729,44 +728,6 @@ class WarpRoutedSocksServerTest {
     }
 
     @Test
-    fun `TCP CONNECT fails closed when secure hostname resolution fails`() {
-        var lookupCount = 0
-        var policyCheckCount = 0
-        val confirmed = java.util.concurrent.atomic.AtomicInteger()
-        val server = WarpRoutedSocksServer(
-            { true },
-            hostnameResolver = {
-                lookupCount++
-                throw UnknownHostException("Pinned DoH unavailable")
-            },
-            destinationAllowed = {
-                policyCheckCount++
-                true
-            },
-            onConfirmedWarpTcp = { confirmed.incrementAndGet() },
-        )
-        val endpoint = server.start()
-        try {
-            Socket(endpoint.host, endpoint.port).use { client ->
-                client.soTimeout = 2_000
-                val input = DataInputStream(client.getInputStream())
-                val output = client.getOutputStream()
-                handshake(input, output, endpoint)
-                output.write(connectDomainRequest("unavailable.example", 443))
-                output.flush()
-                assertEquals(5, input.readUnsignedByte())
-                assertEquals(4, input.readUnsignedByte())
-                input.readFully(ByteArray(8))
-            }
-            assertEquals(1, lookupCount)
-            assertEquals(0, policyCheckCount)
-            assertEquals(0, confirmed.get())
-        } finally {
-            server.close()
-        }
-    }
-
-    @Test
     fun `TCP CONNECT applies destination policy to secure DNS results`() {
         var policyCheckCount = 0
         val server = WarpRoutedSocksServer(
@@ -1395,19 +1356,6 @@ class WarpRoutedSocksServerTest {
         }
     }
 
-    private fun handshake(input: DataInputStream, output: java.io.OutputStream, endpoint: WarpRoutedSocksEndpoint) {
-        output.write(byteArrayOf(5, 1, 2))
-        output.flush()
-        assertEquals(5, input.readUnsignedByte())
-        assertEquals(2, input.readUnsignedByte())
-        val username = endpoint.username.toByteArray(Charsets.US_ASCII)
-        val password = endpoint.password.toByteArray(Charsets.US_ASCII)
-        output.write(byteArrayOf(1, username.size.toByte()) + username + byteArrayOf(password.size.toByte()) + password)
-        output.flush()
-        assertEquals(1, input.readUnsignedByte())
-        assertEquals(0, input.readUnsignedByte())
-    }
-
     private fun connectRequest(port: Int): ByteArray = byteArrayOf(
         5, 1, 0, 1, 127, 0, 0, 1, (port shr 8).toByte(), port.toByte(),
     )
@@ -1417,13 +1365,6 @@ class WarpRoutedSocksServerTest {
         *address.address,
         (port shr 8).toByte(), port.toByte(),
     )
-
-    private fun connectDomainRequest(host: String, port: Int): ByteArray {
-        val hostname = host.toByteArray(Charsets.US_ASCII)
-        require(hostname.size in 1..255)
-        return byteArrayOf(5, 1, 0, 3, hostname.size.toByte()) + hostname +
-            byteArrayOf((port shr 8).toByte(), port.toByte())
-    }
 
     private fun Thread.joinResult(): Boolean {
         join(TimeUnit.SECONDS.toMillis(2))

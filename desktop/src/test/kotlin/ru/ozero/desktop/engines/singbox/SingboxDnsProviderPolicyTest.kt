@@ -26,6 +26,37 @@ class SingboxDnsProviderPolicyTest {
 
     @Test
     @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `enterprise DNS is resolved only by the endpoint over TCP and SOCKS`() = withRoutingHost("Linux") {
+        val enterprise = object : DesktopPolicyTunOutboundTarget by target {
+            override val enterpriseDns = true
+        }
+        val policy = DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList())
+        val generated = SingboxPolicyTunConfig.build(policy, enterprise, ipv6Enabled = false)
+        val parsed = SingboxPolicyTunConfig.parse(generated, enterprise, ipv6Enabled = false)
+        assertEquals("203.0.113.53", parsed.dnsServerAddress)
+        assertEquals(parsed.dnsServerAddress, policyProbeDnsAddress(enterprise, "1.1.1.1"))
+        assertEquals("1.1.1.1", policyProbeDnsAddress(target, "1.1.1.1"))
+        val dns = JSONObject(generated).getJSONObject("dns")
+        val server = dns.getJSONArray("servers").getJSONObject(1)
+        assertEquals("tcp", server.getString("type"))
+        assertEquals("203.0.113.53", server.getString("server"))
+        assertEquals("engine", server.getString("detour"))
+        for (mutate in listOf<(JSONObject) -> Unit>(
+            { it.put("server", "8.8.8.8") }, { it.put("type", "udp") }, { it.put("detour", "direct") },
+        )) {
+            val altered = JSONObject(generated)
+            mutate(altered.getJSONObject("dns").getJSONArray("servers").getJSONObject(1))
+            assertThrows(IllegalArgumentException::class.java) {
+                SingboxPolicyTunConfig.parse(altered.toString(), enterprise, ipv6Enabled = false)
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SingboxPolicyTunConfig.build(config, enterprise, ipv6Enabled = false)
+        }
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
     fun `Opera engine DNS uses protected HTTPS and leaves direct DNS unchanged`() = withRoutingHost("Linux") {
         val opera = DesktopPolicyRuntimeTestTarget("opera", 24011, mutableListOf())
         val json = SingboxPolicyTunConfig.build(config, opera, ipv6Enabled = false)

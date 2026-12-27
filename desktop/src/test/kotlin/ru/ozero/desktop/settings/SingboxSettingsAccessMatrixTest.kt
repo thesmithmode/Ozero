@@ -16,7 +16,7 @@ class SingboxSettingsAccessMatrixTest {
     )
 
     @Test
-    fun `every active or pending session locks profile changes and cached selection`() {
+    fun `pending and unstable sessions lock catalog and cached selection`() {
         for (state in DesktopVpnController.State.values()) {
             assertSessionAccess(state)
         }
@@ -32,10 +32,31 @@ class SingboxSettingsAccessMatrixTest {
                     )
                     val idle = state == DesktopVpnController.State.STOPPED && !pending && !disconnecting && !other
                     assertEquals(idle, access.canImport)
-                    assertEquals(idle, access.canEditSubscriptions)
-                    assertEquals(idle, access.canSelectCached("a"))
+                    val choices = state in setOf(
+                        DesktopVpnController.State.STOPPED, DesktopVpnController.State.ACTIVE_UNVERIFIED,
+                        DesktopVpnController.State.VERIFIED,
+                    ) && !pending && !disconnecting && !other
+                    assertEquals(choices, access.canEditSubscriptions)
+                    assertEquals(choices, access.canSelectCached("a"))
+                    assertEquals(idle, access.canProbe)
                 }
             }
+        }
+    }
+
+    @Test
+    fun `connected singbox permits catalog and next connection choices but not a probe`() {
+        for (state in listOf(DesktopVpnController.State.ACTIVE_UNVERIFIED, DesktopVpnController.State.VERIFIED)) {
+            val snapshot = stopped.copy(state = state)
+            val access = SingboxSettingsAccess.from(snapshot, SingboxSubscriptionState())
+            assertTrue(access.canSelectAutomatic)
+            assertTrue(access.canEditChain)
+            assertTrue(access.canEditSubscriptions)
+            assertTrue(access.canSelectCached("a"))
+            assertFalse(access.canProbe)
+            assertFalse(access.canImport)
+            assertFalse(SingboxSettingsAccess.from(snapshot.copy(operationPending = true), SingboxSubscriptionState()).canEditChain)
+            assertFalse(SingboxSettingsAccess.from(snapshot, SingboxSubscriptionState(profileChoicesBlocked = true)).canSelectAutomatic)
         }
     }
 

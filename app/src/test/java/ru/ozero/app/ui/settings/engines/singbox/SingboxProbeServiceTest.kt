@@ -32,6 +32,8 @@ import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.SettingsRepository
 import ru.ozero.enginescore.settings.SplitTunnelMode
 import ru.ozero.enginescore.settings.TrafficMode
+import ru.ozero.singboxconfig.PersistedProtocol
+import ru.ozero.singboxfmt.EnterpriseVpnBean
 import ru.ozero.singboxfmt.AbstractBean
 import ru.ozero.singboxfmt.KryoSerializer
 import ru.ozero.singboxfmt.VLESSBean
@@ -208,6 +210,81 @@ class SingboxProbeServiceTest {
 
         assertEquals(SingboxProbeService.LATENCY_FAILED, dao.latencies[8L])
         assertEquals(7L, prefsFlow.value[selectedProfileKey])
+    }
+
+    @Test
+    fun `batch checks skip manual endpoints and still probe ordinary profiles`() = runTest {
+        val prefs = MutableStateFlow<Preferences>(mutablePreferencesOf())
+        val dao = FakeProxyProfileDao()
+        val manual = ProxyProfile(
+            id = 910L, groupId = 1L, name = "manual",
+            protocolType = PersistedProtocol.ENTERPRISE_VPN.id,
+            beanBlob = KryoSerializer.serialize(EnterpriseVpnBean().apply {
+                protocol = "ikev2"
+                serverAddress = "192.0.2.1"
+                serverPort = 500
+                serverName = "vpn.example.org"
+                username = "user"
+                password = "password"
+            }),
+        )
+        knownProfiles[manual.id] = manual
+        val ordinary = makeProfile(911L, "valid.example", 443)
+        val probe = SettingsRecordingProfileProbe()
+        val completed = mutableListOf<Long>()
+        SingboxProbeService(dao, flowDataStore(prefs), probe).probeAndAutoSelect(
+            profiles = listOf(manual, ordinary), onProfileCompleted = { completed += it },
+        )
+        assertEquals(1, probe.settings.size)
+        assertEquals(listOf(manual.id, ordinary.id), completed)
+        assertNull(dao.latencies[manual.id])
+        assertEquals(ordinary.id, prefs.value[selectedProfileKey])
+    }
+
+    @Test
+    fun `batch probe keeps explicitly selected manual endpoint even when it is outside the batch`() = runTest {
+        val dao = FakeProxyProfileDao()
+        val manual = ProxyProfile(
+            id = 912L, groupId = 1L, name = "manual",
+            protocolType = PersistedProtocol.ENTERPRISE_VPN.id,
+            beanBlob = KryoSerializer.serialize(EnterpriseVpnBean().apply {
+                protocol = "ikev2"
+                serverAddress = "192.0.2.1"
+                serverPort = 500
+                serverName = "vpn.example.org"
+                username = "user"
+                password = "password"
+            }),
+        )
+        knownProfiles[manual.id] = manual
+        val prefs = MutableStateFlow<Preferences>(mutablePreferencesOf(
+            selectedProfileKey to manual.id, beanKey to manual.beanBlob,
+        ))
+        val ordinary = makeProfile(913L, "valid.example", 443)
+        SingboxProbeService(dao, flowDataStore(prefs), FakeProfileProbe(mapOf("valid.example:443" to 1)))
+            .probeAndAutoSelect(listOf(ordinary))
+        assertEquals(manual.id, prefs.value[selectedProfileKey])
+        assertTrue(prefs.value[beanKey]!!.contentEquals(manual.beanBlob))
+        assertEquals(1, dao.latencies[ordinary.id])
+    }
+
+    @Test
+    fun `batch probe does not replace a damaged selected manual endpoint`() = runTest {
+        val dao = FakeProxyProfileDao()
+        val manual = ProxyProfile(
+            id = 914L, groupId = 1L, name = "manual",
+            protocolType = PersistedProtocol.LOCAL_PROXY.id,
+            beanBlob = byteArrayOf(1, 2, 3),
+        )
+        knownProfiles[manual.id] = manual
+        val prefs = MutableStateFlow<Preferences>(mutablePreferencesOf(
+            selectedProfileKey to manual.id, beanKey to manual.beanBlob,
+        ))
+        val ordinary = makeProfile(915L, "valid.example", 443)
+        SingboxProbeService(dao, flowDataStore(prefs), FakeProfileProbe(mapOf("valid.example:443" to 1)))
+            .probeAndAutoSelect(listOf(ordinary))
+        assertEquals(manual.id, prefs.value[selectedProfileKey])
+        assertTrue(prefs.value[beanKey]!!.contentEquals(manual.beanBlob))
     }
 
     @Test

@@ -214,13 +214,14 @@ internal class DesktopHomePageConnection(
     val activeProxyEndpoint: SocksEndpoint?,
     val ipMetadata: DesktopConnectionIpMetadata?,
     val proxyMode: Boolean = false,
+    val proxyState: DesktopVpnController.State = snapshot.state,
 )
 
 internal fun DesktopHomePageConnection.visibleProxyEndpoint(switching: Boolean): SocksEndpoint? =
     activeProxyEndpoint?.takeIf {
         proxyMode &&
             !switching &&
-            snapshot.state == DesktopVpnController.State.VERIFIED &&
+            proxyState == DesktopVpnController.State.VERIFIED &&
             !snapshot.disconnecting &&
             it.port in 1..65535
     }
@@ -346,7 +347,7 @@ private fun homeDesktopConnectionStatusModel(
     )
 }
 
-private fun homeDesktopConnectionStatus(
+internal fun homeDesktopConnectionStatus(
     snapshot: SingboxDesktopConnection.Snapshot,
     otherSessionLabel: String?,
     otherSessionState: DesktopVpnController.State,
@@ -365,6 +366,7 @@ private fun homeDesktopConnectionStatus(
     otherSessionOperationPending -> "Подключение…"
     otherSessionState == DesktopVpnController.State.ACTIVE_UNVERIFIED ->
         if (otherSessionLabel == "WARP") "Подключение к WARP…" else "Подключение…"
+    otherSessionState == DesktopVpnController.State.VERIFIED && otherSessionLabel == "Proxy" -> "Локальный SOCKS5 запущен"
     otherSessionState == DesktopVpnController.State.VERIFIED -> "Подключено"
     otherSessionState == DesktopVpnController.State.FAILED -> "Ошибка"
     else -> "Подключение…"
@@ -387,6 +389,7 @@ internal fun desktopHomeStatusKey(status: String): String? = when (status) {
     "Ошибка" -> "main_status_failed"
     "Проверка подключения…" -> "desktop_status_checking"
     "Локальный режим" -> "desktop_status_local_mode"
+    "Локальный SOCKS5 запущен" -> "main_proxy_endpoint_title"
     "Доступ в интернет не подтверждён" -> "desktop_status_unconfirmed"
     else -> null
 }

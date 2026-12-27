@@ -13,6 +13,8 @@ object PortableProfileJson {
     private val fieldCache = ConcurrentHashMap<Class<*>, Map<String, Field>>()
 
     fun encode(bean: AbstractBean): JSONObject {
+        require(bean !is LocalProxyBean || bean.isValid()) { "Invalid local proxy" }
+        require(bean !is EnterpriseVpnBean || bean.isValid()) { "Invalid VPN endpoint" }
         require(bean.serverPort in 1..65535 && bean.serverAddress.isNotBlank()) { "Invalid profile endpoint" }
         val kind = when (bean) {
             is VLESSBean -> "vless"
@@ -22,6 +24,8 @@ object PortableProfileJson {
             is Hysteria2Bean -> "hysteria2"
             is TuicBean -> "tuic"
             is AnyTlsBean -> "anytls"
+            is EnterpriseVpnBean -> "enterprise-vpn"
+            is LocalProxyBean -> "local-proxy"
             else -> throw IllegalArgumentException("Unsupported local profile type")
         }
         val defaults = newBean(kind)
@@ -53,6 +57,8 @@ object PortableProfileJson {
             }
             field.set(bean, parsed)
         }
+        require(bean !is LocalProxyBean || bean.isValid()) { "Invalid local proxy" }
+        require(bean !is EnterpriseVpnBean || bean.isValid()) { "Invalid VPN endpoint" }
         require(bean.serverPort in 1..65535 && bean.serverAddress.isNotBlank()) { "Invalid profile endpoint" }
         return bean
     }
@@ -71,6 +77,8 @@ object PortableProfileJson {
         "hysteria2" -> Hysteria2Bean()
         "tuic" -> TuicBean()
         "anytls" -> AnyTlsBean()
+        "enterprise-vpn" -> EnterpriseVpnBean()
+        "local-proxy" -> LocalProxyBean()
         else -> throw IllegalArgumentException("Unsupported local profile type")
     }
 

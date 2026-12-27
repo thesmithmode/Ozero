@@ -144,6 +144,12 @@
     "desktop_class": "ru.ozero.desktop.settings.WarpMasqueSettingsScreenshotTest"
   },
   {
+    "file": "singbox-confirm-dialog-360.png",
+    "width": 360,
+    "height": 208,
+    "desktop_class": "ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest"
+  },
+  {
     "file": "singbox-screen-360.png",
     "width": 360,
     "height": 720,
@@ -196,5 +202,41 @@
     "width": 360,
     "height": 800,
     "desktop_class": "ru.ozero.desktop.TrafficHistoryPairScreenshotTest"
+  },
+  {
+    "file": "routing-360.png",
+    "width": 360,
+    "height": 700,
+    "desktop_class": "ru.ozero.desktop.settings.DesktopRoutingNarrowLayoutTest"
+  },
+  {
+    "file": "fptn-servers-shared-360.png",
+    "width": 360,
+    "height": 720,
+    "desktop_class": "ru.ozero.desktop.settings.FptnProductionComparisonScreenshotTest"
+  },
+  {
+    "file": "fptn-production-south-360.png",
+    "width": 360,
+    "height": 720,
+    "desktop_class": "ru.ozero.desktop.settings.FptnProductionComparisonScreenshotTest"
+  },
+  {
+    "file": "singbox-subscription-fields-360.png",
+    "width": 360,
+    "height": 200,
+    "desktop_class": "ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest"
+  },
+  {
+    "file": "singbox-chain-360.png",
+    "width": 360,
+    "height": 720,
+    "desktop_class": "ru.ozero.desktop.settings.SingboxConnectedChoicesComposeTest"
+  },
+  {
+    "file": "singbox-connected-chain-after-360.png",
+    "width": 360,
+    "height": 720,
+    "desktop_class": "ru.ozero.desktop.settings.SingboxConnectedChoicesComposeTest"
   }
 ]

@@ -15,7 +15,6 @@ import org.junit.jupiter.api.Test
 import ru.ozero.app.ui.FptnServersComparisonFixture
 import ru.ozero.app.ui.settings.engines.fptnCountryFlag
 import ru.ozero.desktop.OzeroDesktopTheme
-import ru.ozero.desktop.saveComparisonScreenshot
 
 @OptIn(ExperimentalTestApi::class)
 class FptnServersComparisonScreenshotTest {
@@ -32,7 +31,6 @@ class FptnServersComparisonScreenshotTest {
         setContent { OzeroDesktopTheme(languageTag = "en") { FptnServersComparisonFixture(selected) } }
         val viewport = onNodeWithTag("fptn_servers_viewport").assertIsDisplayed()
         assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().right - viewport.getUnclippedBoundsInRoot().left)
-        saveComparisonScreenshot(viewport, "fptn-servers-shared-360.png")
         onNodeWithTag("fptn_server_auto").assertIsSelected()
         onNodeWithTag("fptn_fixture_South").performClick().assertIsSelected()
         assertEquals("South", selected.value)

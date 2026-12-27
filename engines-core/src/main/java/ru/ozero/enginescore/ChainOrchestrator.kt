@@ -12,7 +12,6 @@ class ChainOrchestrator(
 ) {
     private val started = mutableListOf<EnginePlugin>()
     private val pendingCleanup = mutableListOf<EnginePlugin>()
-    private var retryCleanupRequired = false
     private val mutex = Mutex()
 
     suspend fun start(steps: List<ChainStep>): ChainResult = mutex.withLock {
@@ -106,24 +105,16 @@ class ChainOrchestrator(
 
     suspend fun stop() {
         mutex.withLock {
-            if (!retryCleanupRequired) pendingCleanup.clear()
-            try {
-                val stopped = stopInternal()
-                if (retryCleanupRequired && stopped) retryCleanupRequired = false
-            } finally {
-                if (!retryCleanupRequired) pendingCleanup.clear()
-            }
+            stopInternal()
         }
     }
 
     /** A retry may proceed only when every owned chain element was stopped successfully. */
     suspend fun stopForRetry(): Boolean = mutex.withLock {
         if (pendingCleanup.isNotEmpty()) {
-            retryCleanupRequired = true
             return@withLock false
         }
-        retryCleanupRequired = true
-        stopInternal().also { retryCleanupRequired = !it }
+        stopInternal()
     }
 
     fun activeEngines(): List<EnginePlugin> = synchronized(started) { started.toList() }

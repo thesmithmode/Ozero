@@ -36,6 +36,10 @@ import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
 import ru.ozero.singboxfmt.AbstractBean
 import ru.ozero.singboxfmt.KryoSerializer
+import ru.ozero.singboxconfig.PersistedProfileRecovery
+import ru.ozero.singboxconfig.PersistedProtocol
+import ru.ozero.singboxconfig.RecoveryResult
+import ru.ozero.singboxfmt.LocalProxyBean
 import ru.ozero.singboxfmt.VLESSBean
 import ru.ozero.singboxroom.entity.ProxyChainStep
 import ru.ozero.singboxroom.entity.ProxyProfile
@@ -51,6 +55,78 @@ import kotlin.test.assertTrue
 
 @Suppress("LargeClass")
 class SingboxEngineSettingsViewModelCoverageTest {
+
+    @Test
+    fun `manual proxy imports through dialog and file remain recoverable and selectable`() = runTest {
+        val harness = Harness()
+        harness.startStateCollection(backgroundScope)
+        advanceUntilIdle()
+        val tor = """{"type":"tor","port":9050}"""
+        val entry = """192.0.2.1    {"ipAddress":"192.0.2.1"}""".toByteArray()
+            .joinToString("") { "%02x".format(it) }
+        val psiphon = """{"type":"psiphon","PropagationChannelId":"channel","SponsorId":"sponsor","TargetServerEntry":"$entry"}"""
+
+        harness.viewModel.onManualLinksFieldChanged(input = tor)
+        harness.viewModel.onConfirmManualLinks()?.join()
+        harness.viewModel.onImportFromFile(psiphon, "proxy.json")
+        advanceUntilIdle()
+
+        assertEquals(2, harness.profileDao.insertedProfiles.size)
+        harness.profileDao.insertedProfiles.forEach { profile ->
+            assertEquals(PersistedProtocol.LOCAL_PROXY.id, profile.protocolType)
+            assertTrue(PersistedProfileRecovery.recover(profile.beanBlob, profile.protocolType) is RecoveryResult.Success)
+        }
+        harness.profilesFlow.value.forEach { selected ->
+            harness.viewModel.onProfileSelect(selected)
+            advanceUntilIdle()
+            assertEquals(selected.id, harness.prefsFlow.value[SingboxProbeService.SELECTED_PROFILE_KEY])
+            assertTrue(harness.prefsFlow.value[SingboxProbeService.BEAN_KEY]!!.contentEquals(selected.beanBlob))
+        }
+    }
+
+    @Test
+    fun `manual profiles cannot be added to chain`() = runTest {
+        val manual = profile(9L, 1L, "manual", 0).copy(
+            protocolType = PersistedProtocol.LOCAL_PROXY.id,
+            beanBlob = KryoSerializer.serialize(LocalProxyBean().apply { protocol = "tor"; serverPort = 9050 }),
+        )
+        val enterprise = profile(10L, 1L, "enterprise", 1).copy(
+            protocolType = PersistedProtocol.ENTERPRISE_VPN.id,
+        )
+        val harness = Harness(initialProfiles = listOf(manual, enterprise))
+        harness.viewModel.onChainProfileAdd(manual)
+        harness.viewModel.onChainProfileAdd(enterprise)
+        advanceUntilIdle()
+        assertTrue(harness.chainDao.replaceCalls.isEmpty())
+    }
+
+    @Test
+    fun `enterprise profiles import from dialog and file with recoverable selection`() = runTest {
+        val harness = Harness()
+        harness.startStateCollection(backgroundScope)
+        advanceUntilIdle()
+        val ike = """{"endpoints":[{"type":"ikev2-client","server":"192.0.2.1","server_port":500,
+            "remote_id":"vpn.example.org","username":"identity","password":"password"}]}"""
+        val open = """{"endpoints":[{"type":"openconnect","server":"https://198.51.100.2:8443",
+            "tls":{"server_name":"vpn.example.org"},"username":"identity","password":"password"}]}"""
+
+        harness.viewModel.onManualLinksFieldChanged(input = ike)
+        harness.viewModel.onConfirmManualLinks()?.join()
+        harness.viewModel.onImportFromFile(open, "enterprise.json")
+        advanceUntilIdle()
+
+        assertEquals(2, harness.profileDao.insertedProfiles.size)
+        harness.profileDao.insertedProfiles.forEach { profile ->
+            assertEquals(PersistedProtocol.ENTERPRISE_VPN.id, profile.protocolType)
+            assertTrue(PersistedProfileRecovery.recover(profile.beanBlob, profile.protocolType) is RecoveryResult.Success)
+        }
+        harness.profilesFlow.value.forEach { selected ->
+            harness.viewModel.onProfileSelect(selected)
+            advanceUntilIdle()
+            assertEquals(selected.id, harness.prefsFlow.value[SingboxProbeService.SELECTED_PROFILE_KEY])
+            assertTrue(harness.prefsFlow.value[SingboxProbeService.BEAN_KEY]!!.contentEquals(selected.beanBlob))
+        }
+    }
 
     private val sortOrderKey = intPreferencesKey("singbox_sort_order")
     private val dispatcher = StandardTestDispatcher()

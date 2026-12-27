@@ -18,6 +18,8 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import ru.ozero.desktop.engines.gfvpn.isPublicSourceAddress
+import ru.ozero.desktop.settings.DESKTOP_SUBSCRIPTION_SOCKS_PORT
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopExecutableWorkspace
 import ru.ozero.desktop.settings.DesktopLogStore
@@ -32,12 +34,16 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.linux.linuxHelperInstallHint
 import ru.ozero.desktop.vpn.routing.DesktopRoutePlanFactory
 import ru.ozero.desktop.vpn.windows.WindowsHevPrivilegedProvider
+import ru.ozero.singboxconfig.EnterpriseVpnConfig
+import ru.ozero.singboxfmt.LocalProxyBean
+import ru.ozero.singboxsubscription.parser.EnterpriseVpnParser
 
 class BundledSingboxRuntime internal constructor(
     internal val executable: Path,
     internal val runtimeDirectory: Path,
 ) : AutoCloseable {
     fun createEngine(profile: SingboxDesktopProfile): SingboxDesktopProxyEngine {
+        require(!profile.manualOnly) { "A manual profile requires its own runtime." }
         require(profile.socksHost == LOOPBACK_SOCKS_HOST) {
             "The sing-box profile must listen on 127.0.0.1."
         }
@@ -58,16 +64,25 @@ class BundledSingboxRuntime internal constructor(
         private const val MAX_EXECUTABLE_BYTES = 256L * 1024 * 1024
         private const val MAX_LIBRARY_BYTES = 256L * 1024 * 1024
 
-        fun extract(): BundledSingboxRuntime {
+        fun extract(): BundledSingboxRuntime = extractRuntime(endpoint = false)
+
+        internal fun extractEnterpriseVpn(): BundledSingboxRuntime = extractRuntime(endpoint = true)
+
+        private fun extractRuntime(endpoint: Boolean): BundledSingboxRuntime {
             val target = runtimeTarget()
             val directory = createPrivateDirectory()
             try {
                 val executable = directory.resolve(target.executableName)
-                val library = directory.resolve(target.libraryName)
-                copyResource(target.executableResource, executable, MAX_EXECUTABLE_BYTES)
-                copyResource(target.libraryResource, library, MAX_LIBRARY_BYTES)
+                val resource = if (endpoint) {
+                    target.executableResource.replace("/native/singbox/", "/native/endpoint/")
+                } else {
+                    val library = directory.resolve(target.libraryName)
+                    copyResource(target.libraryResource, library, MAX_LIBRARY_BYTES)
+                    setPermissions(library, PRIVATE_FILE_PERMISSIONS)
+                    target.executableResource
+                }
+                copyResource(resource, executable, MAX_EXECUTABLE_BYTES)
                 setPermissions(executable, EXECUTABLE_PERMISSIONS)
-                setPermissions(library, PRIVATE_FILE_PERMISSIONS)
                 return BundledSingboxRuntime(executable, directory)
             } catch (failure: Throwable) {
                 runCatching { deleteTree(directory) }.onFailure(failure::addSuppressed)
@@ -161,7 +176,11 @@ class SingboxDesktopProfile private constructor(
     val socksPort: Int,
     val upstreamHosts: List<String>,
     internal val sourceJson: String,
+    internal val isEnterpriseVpn: Boolean = false,
+    internal val isLocalProxy: Boolean = false,
 ) {
+    internal val manualOnly: Boolean get() = isEnterpriseVpn || isLocalProxy
+
     override fun toString(): String = "SingboxDesktopProfile(redacted)"
 
     companion object {
@@ -191,6 +210,27 @@ class SingboxDesktopProfile private constructor(
             require(json.isNotBlank()) { "The sing-box JSON profile is empty." }
             require(json.toByteArray(Charsets.UTF_8).size <= MAX_PROFILE_BYTES) {
                 "The sing-box JSON profile is too large."
+            }
+            EnterpriseVpnParser.parse(json)?.let { bean ->
+                require(':' !in bean.serverAddress && isPublicSourceAddress(bean.serverAddress)) {
+                    "Для подключения требуется публичный IPv4-адрес VPN-сервера."
+                }
+                return SingboxDesktopProfile(
+                    socksHost = "127.0.0.1",
+                    socksPort = DESKTOP_SUBSCRIPTION_SOCKS_PORT,
+                    upstreamHosts = listOf(bean.serverAddress),
+                    sourceJson = EnterpriseVpnConfig.profile(bean),
+                    isEnterpriseVpn = true,
+                )
+            }
+            LocalProxyBean.fromJson(json)?.let { bean ->
+                return SingboxDesktopProfile(
+                    socksHost = "127.0.0.1",
+                    socksPort = DESKTOP_SUBSCRIPTION_SOCKS_PORT,
+                    upstreamHosts = emptyList(),
+                    sourceJson = bean.toJson(),
+                    isLocalProxy = true,
+                )
             }
             val inspected = SingboxDesktopConfigInspector.inspect(json)
             require(inspected.socksHost == "127.0.0.1") {

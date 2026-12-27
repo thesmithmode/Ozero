@@ -36,6 +36,7 @@ import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
 import ru.ozero.singboxsubscription.GroupSeeder
 import ru.ozero.singboxsubscription.RawUpdater
+import java.io.File
 import javax.inject.Singleton
 
 @Module
@@ -49,10 +50,15 @@ object SingboxModule {
         @ApplicationContext context: Context,
         database: SingboxDatabase,
     ): DataStore<Preferences> =
-        PreferenceDataStoreFactory.create(
-            migrations = listOf(SingboxRestoreRecovery(database.restoreCommitDao())),
-            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-            produceFile = { context.preferencesDataStoreFile("singbox_prefs") },
+        ProtectedSingboxPreferences(
+            PreferenceDataStoreFactory.create(
+                migrations = listOf(
+                    ProtectedSingboxRestoreMigration(SingboxRestoreRecovery(database.restoreCommitDao())),
+                    ProtectedSingboxLegacyMigration(),
+                ),
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                produceFile = { context.preferencesDataStoreFile("singbox_prefs") },
+            ),
         )
 
     @Provides
@@ -69,17 +75,18 @@ object SingboxModule {
                 SingboxDatabase.MIGRATION_5_6,
                 SingboxDatabase.MIGRATION_6_7,
             )
+            .addCallback(SingboxStorageUpgradeCallback())
             .build()
 
     @Provides
     @Singleton
     fun provideSubscriptionGroupDao(db: SingboxDatabase): SubscriptionGroupDao =
-        db.subscriptionGroupDao()
+        ProtectedSubscriptionGroupDao(db.subscriptionGroupDao())
 
     @Provides
     @Singleton
     fun provideProxyProfileDao(db: SingboxDatabase): ProxyProfileDao =
-        db.proxyProfileDao()
+        ProtectedProxyProfileDao(db.proxyProfileDao())
 
     @Provides
     @Singleton
@@ -139,6 +146,7 @@ object SingboxModule {
         profileDao = profileDao,
         proxyChainDao = proxyChainDao,
         routingAdapter = routingAdapter,
+        endpointBinary = File(context.applicationInfo.nativeLibraryDir, "libozero_endpoint.so"),
         onProcessDied = { runtimeFailureRouter.handleEngineFailure(EngineId.SINGBOX, "binder-died") },
     )
 

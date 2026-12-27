@@ -1,19 +1,18 @@
 package ru.ozero.desktop
 
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
 import java.nio.file.Path
@@ -82,10 +81,13 @@ class DesktopAppFptnServerPreferenceTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 val settingsScrollState = ScrollState(0)
+                val overviewScrollState = LazyListState()
                 mainClock.autoAdvance = false
-                setContent { fixture.Content(fptnSettingsScrollState = settingsScrollState) }
+                setContent {
+                    fixture.Content(settingsScrollState = overviewScrollState, fptnSettingsScrollState = settingsScrollState)
+                }
                 settle()
-                openFptnSettings()
+                openFptnSettings(overviewScrollState)
                 assertSelectedFptnServer(primary, settingsScrollState)
 
                 Files.move(settingsFile, displacedSettingsFile)
@@ -125,10 +127,13 @@ class DesktopAppFptnServerPreferenceTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 val settingsScrollState = ScrollState(0)
+                val overviewScrollState = LazyListState()
                 mainClock.autoAdvance = false
-                setContent { fixture.Content(fptnSettingsScrollState = settingsScrollState) }
+                setContent {
+                    fixture.Content(settingsScrollState = overviewScrollState, fptnSettingsScrollState = settingsScrollState)
+                }
                 settle()
-                openFptnSettings()
+                openFptnSettings(overviewScrollState)
                 assertSelectedFptnServer(fallback, settingsScrollState)
                 assertEquals(FptnDesktopServerSelection.serverId(fallback), preferencesStore.load().fptnServerId)
                 onNodeWithTag("fptn_server_auto").performSemanticsAction(SemanticsActions.OnClick)
@@ -141,10 +146,13 @@ class DesktopAppFptnServerPreferenceTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 val settingsScrollState = ScrollState(0)
+                val overviewScrollState = LazyListState()
                 mainClock.autoAdvance = false
-                setContent { fixture.Content(fptnSettingsScrollState = settingsScrollState) }
+                setContent {
+                    fixture.Content(settingsScrollState = overviewScrollState, fptnSettingsScrollState = settingsScrollState)
+                }
                 settle()
-                openFptnSettings()
+                openFptnSettings(overviewScrollState)
                 openFptnServerPicker(settingsScrollState)
                 onNodeWithTag("fptn_server_auto").assertIsSelected()
                 assertNull(preferencesStore.load().fptnServerId)
@@ -152,11 +160,11 @@ class DesktopAppFptnServerPreferenceTest {
         }
     }
 
-    private fun ComposeUiTest.openFptnSettings() {
+    private fun ComposeUiTest.openFptnSettings(overviewScrollState: LazyListState) {
         onAllNodesWithText("Настройки").filterToOne(hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
-        onNodeWithTag("desktop-settings-list").performScrollToNode(hasTestTag("settings_fptn_row"))
+        scrollSettingsPageToTarget(overviewScrollState, "settings_fptn_row")
         onNodeWithTag("settings_fptn_row")
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
@@ -164,11 +172,12 @@ class DesktopAppFptnServerPreferenceTest {
 
     private fun ComposeUiTest.settle() {
         mainClock.advanceTimeBy(600)
+        waitForIdle()
     }
 
     private fun ComposeUiTest.scrollToEnd(scrollState: ScrollState) {
         mainClock.advanceTimeBy(100)
-        scrollState.dispatchRawDelta(scrollState.maxValue.toFloat())
+        runOnIdle { scrollState.dispatchRawDelta(scrollState.maxValue.toFloat()) }
         mainClock.advanceTimeBy(100)
     }
 

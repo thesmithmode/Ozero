@@ -5,7 +5,9 @@ import ru.ozero.singboxfmt.AbstractBean
 import ru.ozero.singboxfmt.AnyTlsBean
 import ru.ozero.singboxfmt.BeanBlobSchema
 import ru.ozero.singboxfmt.DecodedCandidate
+import ru.ozero.singboxfmt.EnterpriseVpnBean
 import ru.ozero.singboxfmt.Hysteria2Bean
+import ru.ozero.singboxfmt.LocalProxyBean
 import ru.ozero.singboxfmt.KryoSerializer
 import ru.ozero.singboxfmt.ShadowsocksBean
 import ru.ozero.singboxfmt.TrojanBean
@@ -21,6 +23,8 @@ enum class PersistedProtocol(val id: Int, val label: String) {
     HYSTERIA2(4, "Hysteria 2"),
     TUIC(5, "TUIC"),
     ANYTLS(6, "AnyTLS"),
+    ENTERPRISE_VPN(7, "IKEv2 / OpenConnect"),
+    LOCAL_PROXY(8, "Tor / Psiphon"),
     ;
 
     fun matches(bean: AbstractBean): Boolean = when (this) {
@@ -31,6 +35,8 @@ enum class PersistedProtocol(val id: Int, val label: String) {
         HYSTERIA2 -> bean is Hysteria2Bean
         TUIC -> bean is TuicBean
         ANYTLS -> bean is AnyTlsBean
+        ENTERPRISE_VPN -> bean is EnterpriseVpnBean
+        LOCAL_PROXY -> bean is LocalProxyBean
     }
 
     companion object {
@@ -115,7 +121,11 @@ object PersistedProfileRecovery {
         }
         val generated = supported.mapNotNull { (candidate, bean) ->
             runCatching {
-                val json = ConfigBuilder.buildSingboxConfigFromCanonical(bean)
+                val json = when (val value = bean.value) {
+                    is EnterpriseVpnBean -> EnterpriseVpnConfig.profile(value)
+                    is LocalProxyBean -> value.toJson()
+                    else -> ConfigBuilder.buildSingboxConfigFromCanonical(bean)
+                }
                 JSONObject(json)
                 RecoveredCandidate(candidate, bean.value, json)
             }.getOrNull()

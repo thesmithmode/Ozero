@@ -4,7 +4,17 @@ plugins {
     id("org.jetbrains.kotlin.multiplatform")
     alias(libs.plugins.compose.multiplatform)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.detekt)
     jacoco
+}
+
+extensions.configure<io.gitlab.arturbosch.detekt.extensions.DetektExtension> {
+    config.setFrom(rootProject.files("../detekt.yml"))
+    source.setFrom("src")
+    buildUponDefaultConfig = true
+    allRules = false
+    autoCorrect = false
+    parallel = true
 }
 
 jacoco {

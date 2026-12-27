@@ -231,6 +231,7 @@ private fun homePolicyEngineMatches(policyEngineId: String, homeEngineId: String
 
 internal fun DesktopAppState.homeShowsCancel(access: DesktopHomeAccess): Boolean {
     return autoConnectPending ||
+        manualProxySnapshot.state == DesktopVpnController.State.STARTING ||
         access == DesktopHomeAccess.Checking ||
         warpRegistrationInProgress ||
         (

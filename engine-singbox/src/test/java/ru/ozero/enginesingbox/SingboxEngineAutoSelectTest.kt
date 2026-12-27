@@ -604,6 +604,21 @@ class SingboxEngineAutoSelectTest {
     }
 
     @Test
+    fun `group auto excludes manual profiles before scan limit`() = kotlinx.coroutines.test.runTest {
+        val manual = (1L..2000L).map {
+            makeProfile(it, 1L, "unused.example", 443).copy(protocolType = PersistedProtocol.LOCAL_PROXY.id)
+        }
+        val allowed = makeProfile(2001L, 1L, "allowed.example", 443)
+        val prefs = mutablePreferencesOf(
+            selectedProfileKey to SingboxEngine.SELECTED_AUTO,
+            SINGBOX_AUTO_GROUP_KEY to 1L,
+        )
+        val engine = buildEngine(prefs, mapOf(1L to manual + allowed))
+        val config = assertIs<EngineConfig.Singbox>(engine.buildProxyConfigAwaitingStorage(null))
+        assertEquals(listOf(allowed.id), config.autoSelectProfileIds)
+    }
+
+    @Test
     fun `should aggregate profiles from multiple groups in auto mode`() {
         val profiles1 = listOf(makeProfile(1L, 1L, "s1.example.com", 443))
         val profiles2 = listOf(

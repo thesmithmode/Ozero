@@ -12,6 +12,7 @@ import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 
 /** Called by the local connection monitor. Traffic probes require changed evidence or a network event. */
 internal fun DesktopAppState.scheduleDesktopPolicyRecheck() {
+    scheduleDesktopAutoContinuation()
     val probe = policyProbe ?: return
     policyRuntime.schedulePolicyRecheck(probe, coroutineScope, onResult = { recordLinuxProbeReason(it) })
 }

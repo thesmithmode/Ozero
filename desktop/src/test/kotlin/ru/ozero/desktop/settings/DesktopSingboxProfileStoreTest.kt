@@ -50,10 +50,11 @@ class DesktopSingboxProfileStoreTest {
         assertThrows(IOException::class.java) { store.load() }
         val snapshot = checkNotNull(store.snapshot())
         try {
+            assertArrayEquals(damaged, DesktopProtectedStoreCodec.current().decode(snapshot))
             store.save(SingboxDesktopProfile.parse(PROFILE))
             assertEquals(PROFILE, store.load()?.sourceJson)
             store.restore(snapshot)
-            assertArrayEquals(damaged, Files.readAllBytes(path))
+            assertArrayEquals(snapshot, Files.readAllBytes(path))
             assertThrows(IOException::class.java) { store.load() }
         } finally {
             snapshot.fill(0)

@@ -292,6 +292,20 @@ class WindowsNetworkServiceHostServeOnePipeMatrixTest {
         assertEquals(listOf("discover", "create", "await", "pid", "disconnect", "close", "clear"), events)
     }
 
+    @Test
+    fun `guard operations retain the authenticated caller and HEV identity`(@TempDir root: Path) {
+        val id = UUID.randomUUID()
+        val operations = OperationsFake()
+        val requests = listOf(
+            Request.TransferHevToGuard(UUID.randomUUID(), id),
+            Request.StopHevGuard(UUID.randomUUID(), id),
+        )
+        val responses = serve(root, operations, requests)
+        assertTrue(responses.all { it.ok })
+        assertEquals(listOf("transfer:$id", "stopGuard:$id"), operations.calls)
+        assertEquals(listOf(operations.disconnectedCaller, operations.disconnectedCaller), operations.guardCallers)
+    }
+
     private fun serve(
         root: Path,
         operations: OperationsFake,
@@ -401,6 +415,7 @@ class WindowsNetworkServiceHostServeOnePipeMatrixTest {
     private class OperationsFake : WindowsNetworkBrokerOperations {
         val calls = mutableListOf<String>()
         var disconnectedCaller: WindowsPipeCaller? = null
+        val guardCallers = mutableListOf<WindowsPipeCaller>()
         var onStart: (WindowsPipeCaller, UUID, RoutePlan) -> Unit = { _, _, _ -> }
         var onStartWarp: WarpStartHandler = { _, _, _, _, _, _ -> "ozero123" }
 
@@ -421,6 +436,14 @@ class WindowsNetworkServiceHostServeOnePipeMatrixTest {
         }
         override fun startHev(caller: WindowsPipeCaller, request: WindowsNetworkBrokerProtocol.Request.StartHev) {
             calls += "startHev"
+        }
+        override fun transferHevToGuard(caller: WindowsPipeCaller, leaseId: UUID) {
+            calls += "transfer:$leaseId"
+            guardCallers += caller
+        }
+        override fun stopHevGuard(caller: WindowsPipeCaller, leaseId: UUID) {
+            calls += "stopGuard:$leaseId"
+            guardCallers += caller
         }
         override fun attachWarpPolicy(caller: WindowsPipeCaller, leaseId: UUID, attachmentId: UUID, plan: RoutePlan) {
             calls += "attach"

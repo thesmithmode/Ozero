@@ -338,25 +338,9 @@ class DesktopWarpConnection internal constructor(
                 throw failure
             }
             val created = try {
-                WarpRoutedSocksServer(
-                    ::isRoutedSocksLeaseActive,
-                    warpTargetSocketConnector = targetConnector,
-                    onConfirmedWarpUdp = {
-                        ru.ozero.enginescore.RouteLogs.buffer.record(
-                            ru.ozero.enginescore.RouteNetwork.UDP,
-                            ru.ozero.enginescore.RoutePath.PROXY,
-                            ru.ozero.enginescore.RouteOutbound.WARP,
-                        )
-                    },
-                    onConfirmedWarpTcp = {
-                        ru.ozero.enginescore.RouteLogs.buffer.record(
-                            ru.ozero.enginescore.RouteNetwork.TCP,
-                            ru.ozero.enginescore.RoutePath.PROXY,
-                            ru.ozero.enginescore.RouteOutbound.WARP,
-                        )
-                    },
-                    // The legacy scoped connector remains IPv4-only. Egress
-                    // family capability is advertised only to the explicit full relay.
+                createLoggedWarpSocksServer(
+                    routeActive = ::isRoutedSocksLeaseActive,
+                    targetConnector = targetConnector,
                     ipv4Only = routedSocksIpv4Only || (activeEgressTarget != null && !fullLinuxFallback),
                 )
             } catch (failure: Throwable) {

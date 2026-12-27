@@ -49,9 +49,11 @@ data class DesktopSubscriptionGroup(
 }
 
 /** Stores subscription URLs and generated proxy credentials in a private, atomic file. */
-class DesktopSubscriptionStore(
-    file: Path = defaultDesktopSubscriptionFile(),
+class DesktopSubscriptionStore internal constructor(
+    file: Path,
+    private val codec: DesktopProtectedStoreCodec,
 ) {
+    constructor(file: Path = defaultDesktopSubscriptionFile()) : this(file, DesktopProtectedStoreCodec.current())
     private val path = file.toAbsolutePath().normalize()
     private val directory = path.parent ?: throw IllegalArgumentException("Subscription file requires a parent")
 
@@ -62,15 +64,25 @@ class DesktopSubscriptionStore(
 
     /** Capture the exact bounded file, even when an earlier load could not decode it. */
     internal fun snapshot(): ByteArray? {
+        val stored = readStored() ?: return null
+        return try {
+            codec.encode(stored).also {
+                if (it.size > MAX_STORED_BYTES) throw IOException("Desktop subscription store exceeds the size limit")
+            }
+        } finally {
+            stored.fill(0)
+        }
+    }
+
+    private fun readStored(): ByteArray? {
         if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return null
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
             throw IOException("Desktop subscription path is not a regular file")
         }
-        if (Files.size(path) > MAX_STORE_BYTES) throw IOException("Desktop subscription store exceeds the size limit")
         val bytes = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use {
-            it.readNBytes(MAX_STORE_BYTES.toInt() + 1)
+            it.readNBytes(MAX_STORED_BYTES + 1)
         }
-        if (bytes.size > MAX_STORE_BYTES) {
+        if (bytes.size > MAX_STORED_BYTES || (!codec.isProtected(bytes) && bytes.size > MAX_STORE_BYTES)) {
             bytes.fill(0)
             throw IOException("Desktop subscription store exceeds the size limit")
         }
@@ -79,27 +91,36 @@ class DesktopSubscriptionStore(
 
     @Throws(IOException::class)
     fun load(): List<DesktopSubscriptionGroup> {
-        val bytes = snapshot() ?: return emptyList()
-        val root = try {
-            JSONObject(bytes.toString(Charsets.UTF_8))
-        } catch (_: JSONException) {
-            throw IOException("Desktop subscription store is malformed")
+        val stored = readStored() ?: return emptyList()
+        val wasProtected = codec.isProtected(stored)
+        val bytes = try { codec.decode(stored) } finally { stored.fill(0) }
+        if (bytes.size > MAX_STORE_BYTES) {
+            bytes.fill(0)
+            throw IOException("Desktop subscription store exceeds the size limit")
+        }
+        try {
+            val root = try {
+                JSONObject(bytes.toString(Charsets.UTF_8))
+            } catch (_: JSONException) {
+                throw IOException("Desktop subscription store is malformed")
+            }
+            if (root.keys().asSequence().toSet() != setOf("version", "groups") || requiredInt(root, "version") != VERSION) {
+                throw IOException("Desktop subscription store format is not supported")
+            }
+            val groupsJson = root.optJSONArray("groups") ?: throw IOException("Desktop subscription list is invalid")
+            if (groupsJson.length() > MAX_GROUPS) throw IOException("Too many desktop subscriptions")
+            val groups = try {
+                buildList {
+                    for (index in 0 until groupsJson.length()) add(decodeGroup(groupsJson.optJSONObject(index)))
+                }.sortedBy(DesktopSubscriptionGroup::userOrder).also(::validateGroups)
+            } catch (failure: IllegalArgumentException) {
+                throw IOException("Desktop subscription store contains invalid entries", failure)
+            }
+            if (codec.enabled && !wasProtected) restore(bytes)
+            return groups
         } finally {
             bytes.fill(0)
         }
-        if (root.keys().asSequence().toSet() != setOf("version", "groups") || requiredInt(root, "version") != VERSION) {
-            throw IOException("Desktop subscription store format is not supported")
-        }
-        val groupsJson = root.optJSONArray("groups") ?: throw IOException("Desktop subscription list is invalid")
-        if (groupsJson.length() > MAX_GROUPS) throw IOException("Too many desktop subscriptions")
-        val groups = try {
-            buildList {
-                for (index in 0 until groupsJson.length()) add(decodeGroup(groupsJson.optJSONObject(index)))
-            }.sortedBy(DesktopSubscriptionGroup::userOrder).also(::validateGroups)
-        } catch (failure: IllegalArgumentException) {
-            throw IOException("Desktop subscription store contains invalid entries", failure)
-        }
-        return groups
     }
 
     @Throws(IOException::class)
@@ -173,12 +194,24 @@ class DesktopSubscriptionStore(
             Files.delete(path)
             return
         }
-        if (contents.size > MAX_STORE_BYTES) throw IOException("Desktop subscription store exceeds the size limit")
+        if (contents.size > MAX_STORED_BYTES || (!codec.isProtected(contents) && contents.size > MAX_STORE_BYTES)) {
+            throw IOException("Desktop subscription store exceeds the size limit")
+        }
+        codec.requireWritableOver(path, contents)
+        val encoded = codec.encode(contents)
+        try {
+            if (encoded.size > MAX_STORED_BYTES) throw IOException("Desktop subscription store exceeds the size limit")
+            writeStored(encoded)
+        } finally {
+            encoded.fill(0)
+        }
+    }
+
+    private fun writeStored(contents: ByteArray) {
         Files.createDirectories(directory)
         setPrivateDirectoryPermissions(directory)
         val temp = createPrivateTempFile(directory)
         try {
-            // Secure the empty file before it receives any subscription URL or proxy credential.
             DesktopPrivateFiles.secureOwnedFile(temp)
             FileChannel.open(temp, StandardOpenOption.WRITE).use { channel ->
                 val buffer = ByteBuffer.wrap(contents)
@@ -290,7 +323,8 @@ class DesktopSubscriptionStore(
             require(profile.profileJson.toByteArray(Charsets.UTF_8).size <= MAX_PROFILE_BYTES) {
                 "Subscription profile exceeds the size limit"
             }
-            SingboxDesktopProfile.parse(profile.profileJson)
+            val parsed = SingboxDesktopProfile.parse(profile.profileJson)
+            require(group.local || !parsed.manualOnly) { "Remote subscriptions cannot contain manual profiles" }
         }
     }
 
@@ -335,6 +369,7 @@ class DesktopSubscriptionStore(
     companion object {
         const val VERSION = 1
         const val MAX_STORE_BYTES = 12L * 1024 * 1024
+        private const val MAX_STORED_BYTES = 12 * 1024 * 1024 + DesktopProtectedStoreCodec.OVERHEAD
         const val MAX_GROUPS = 50
         const val MAX_PROFILES_PER_GROUP = 50
         const val MAX_PROFILE_BYTES = 2 * 1024 * 1024

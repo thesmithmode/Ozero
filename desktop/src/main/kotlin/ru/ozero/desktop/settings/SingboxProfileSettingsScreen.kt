@@ -48,6 +48,7 @@ internal data class SingboxSubscriptionState(
     val subscriptionError: String? = null,
     val manualImportError: String? = null,
     val anotherSessionActive: Boolean = false,
+    val profileChoicesBlocked: Boolean = anotherSessionActive,
     val probe: SingboxProbePresentation = SingboxProbePresentation(),
     val tunStatusKey: String? = null,
 )
@@ -107,13 +108,16 @@ internal data class SingboxSettingsAccess(
     val sessionIdle: Boolean,
     val refreshingId: String?,
     val storeAvailable: Boolean,
+    val choicesAvailable: Boolean = sessionIdle,
 ) {
     val canImport: Boolean get() = sessionIdle && refreshingId == null
-    val canSelectAutomatic: Boolean get() = sessionIdle && storeAvailable
-    val canEditSubscriptions: Boolean get() = canImport && storeAvailable
+    val canSelectAutomatic: Boolean get() = choicesAvailable && storeAvailable
+    val canEditChain: Boolean get() = choicesAvailable && storeAvailable && refreshingId == null
+    val canEditSubscriptions: Boolean get() = canEditChain
+    val canProbe: Boolean get() = canImport && storeAvailable
 
     fun canSelectCached(groupId: String): Boolean =
-        sessionIdle && storeAvailable && refreshingId != groupId
+        choicesAvailable && storeAvailable && refreshingId != groupId
 
     companion object {
         fun from(snapshot: SingboxDesktopConnection.Snapshot, state: SingboxSubscriptionState): SingboxSettingsAccess =
@@ -126,9 +130,17 @@ internal data class SingboxSettingsAccess(
                     !snapshot.disconnecting,
                 state.refreshingSubscriptionId,
                 state.subscriptionStoreAvailable,
+                choicesAvailable(snapshot, state),
             )
     }
 }
+
+private fun choicesAvailable(snapshot: SingboxDesktopConnection.Snapshot, state: SingboxSubscriptionState): Boolean =
+    !state.profileChoicesBlocked && !state.probe.running && !state.probe.cleanupPending &&
+        snapshot.state in setOf(
+            DesktopVpnController.State.STOPPED, DesktopVpnController.State.ACTIVE_UNVERIFIED,
+            DesktopVpnController.State.VERIFIED,
+        ) && !snapshot.operationPending && !snapshot.disconnecting
 
 internal fun canToggleChainProfile(
     profileId: String,
@@ -185,8 +197,8 @@ internal fun SingboxProfileSettingsScreen(
                 dnsPresetId = dns.presetId,
                 dnsOptions = DnsPresets.ALL.map { it.id to it.name },
                 timeoutSeconds = subscriptionState.probe.timeoutSeconds,
-                canEdit = access.canEditSubscriptions,
-                canPing = access.canEditSubscriptions && subscriptionState.subscriptions.isNotEmpty(),
+                canEdit = access.canProbe,
+                canPing = access.canProbe && subscriptionState.subscriptions.isNotEmpty(),
                 canRefresh = access.canEditSubscriptions && subscriptionState.subscriptions.any { !it.local },
                 commitTimeoutOnRelease = true,
             ),

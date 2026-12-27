@@ -138,6 +138,23 @@ class SharedRoutingEditorComposeTest {
     }
 
     @Test
+    fun automaticActionHasNoExplanatoryHint() {
+        compose.setContent {
+            OzeroTheme {
+                RoutingActionSelector(
+                    selected = RoutingGroupAction.Auto,
+                    engines = emptyList(),
+                    directAllowed = true,
+                    label = ::defaultRoutingActionLabel,
+                    onSelect = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Используется выбранный профиль текущего движка.", substring = true)
+            .assertDoesNotExist()
+    }
+
+    @Test
     fun unavailableActionsRemainVisibleAndCannotBeSelected() {
         val selected = mutableStateOf(RoutingGroupAction.engine("missing"))
         compose.setContent {

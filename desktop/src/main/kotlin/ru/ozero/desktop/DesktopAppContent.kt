@@ -40,6 +40,8 @@ private fun DesktopAppState.cancelHomeConnect(access: DesktopHomeAccess) {
     val cancelled = when {
         autoConnectPending -> autoConnectCoordinator.cancel()
         cancelCurrentKaringHandover() -> true
+        manualProxyOwner.snapshot().state == DesktopVpnController.State.STARTING ->
+            cancelEngineStart(DesktopEngineOption.SINGBOX.name)
         access == DesktopHomeAccess.Checking -> policyRuntime.cancelConnect()
         engineSwitch.cancelDuringCleanup() -> true
         proxyConnectionSnapshot.operationPending &&
@@ -73,7 +75,13 @@ internal fun DesktopAppState.disconnectHomeOther() {
     // The monitor may still show a previous owner after a completed rollback.
     val policy = policyRuntime.snapshot()
     val owner = policy.engineId
-    if (owner == "fptn") {
+    if (manualProxyOwner.snapshot().state != DesktopVpnController.State.STOPPED) {
+        coroutineScope.launch {
+            val stopped = withContext(Dispatchers.IO) { manualProxyOwner.stop() }
+            manualProxySnapshot = manualProxyOwner.snapshot()
+            if (!stopped) profileError = "Не удалось остановить локальный прокси. Повторите отключение."
+        }
+    } else if (owner == "fptn") {
         disconnectFptn()
     } else if (owner != null) {
         policyRuntime.disconnectIfOwnedBy(owner)
@@ -104,7 +112,8 @@ internal fun DesktopAppState.disconnectHomeOther() {
 
 internal fun DesktopAppState.homeOtherSession(): DesktopHomeOtherSession {
     val proxy = proxyConnectionSnapshot
-    val pending = fptnSnapshot.operationPending ||
+    val pending = manualProxySnapshot.state == DesktopVpnController.State.STARTING ||
+        fptnSnapshot.operationPending ||
         byeDpiOperationPending ||
         warpConnectionSnapshot.operationPending ||
         proxy.operationPending ||
@@ -126,6 +135,8 @@ internal fun DesktopAppState.homeOtherSession(): DesktopHomeOtherSession {
     )
 
     return when {
+        manualProxySnapshot.state != DesktopVpnController.State.STOPPED ->
+            session("Proxy", manualProxySnapshot.state)
         autoConnectPending ->
             session(desktopEngineLogLabel(userPreferences.manualEngineId), DesktopVpnController.State.STARTING)
         urNetworkSnapshot.state != UrnetworkDesktopConnection.State.STOPPED ->
@@ -297,6 +308,7 @@ private fun DesktopHomeOtherSession.visibleOnHome(
 }
 
 private fun DesktopAppState.homeRetryCleanupComplete(): Boolean {
+    if (manualProxyOwner.snapshot().state != DesktopVpnController.State.STOPPED) return false
     if (urNetworkSnapshot.state != UrnetworkDesktopConnection.State.FAILED) return homeFailureCleanupComplete
     // A failed URnetwork startup can release its last target after the attempt result has been
     // published. The next selection may proceed only after both the target and policy are free.
@@ -322,7 +334,8 @@ private fun DesktopAppState.homeRetryHasNoPendingOperation(policyDisconnecting: 
         !policyDisconnecting
 
 private fun DesktopAppState.homeRetryOtherSessionsStopped(): Boolean =
-    connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+    manualProxyOwner.snapshot().state == DesktopVpnController.State.STOPPED &&
+        connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
         fptnSnapshot.state == DesktopVpnController.State.STOPPED &&
         byeDpiState == DesktopVpnController.State.STOPPED &&
         !warpSessionBusy
@@ -368,7 +381,9 @@ internal fun DesktopAppState.homeModel(
         session = DesktopHomePageSession(
             connection = DesktopHomePageConnection(
                 snapshot = visibleConnection,
-                activeProxyEndpoint = proxyConnectionSnapshot.activeProxyEndpoint.takeUnless { dismissedFailure },
+                activeProxyEndpoint = manualProxySnapshot.endpoint.takeUnless { dismissedFailure },
+                proxyMode = manualProxySnapshot.state != DesktopVpnController.State.STOPPED,
+                proxyState = manualProxySnapshot.state,
                 ipMetadata = desktopHomeIpMetadata(
                     access,
                     runtime,

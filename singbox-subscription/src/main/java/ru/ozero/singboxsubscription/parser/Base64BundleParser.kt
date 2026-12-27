@@ -7,7 +7,7 @@ object Base64BundleParser {
     fun parse(encoded: String, onRejectedModern: () -> Unit = {}): List<AbstractBean> {
         val cleaned = encoded.trim()
         val decoded = decodeVariants(cleaned) ?: return emptyList()
-        return RawShareLinksParser.parse(decoded, onRejectedModern)
+        return RawShareLinksParser.parseSubscription(decoded, onRejectedModern)
     }
 
     private fun decodeVariants(text: String): String? {

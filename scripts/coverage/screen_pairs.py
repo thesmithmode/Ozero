@@ -37,6 +37,7 @@ EXPECTED_PAIRS = (
     ('warp-production-360.png', 360, 640, 'ru.ozero.desktop.settings.WarpMasqueSettingsScreenshotTest'),
     ('masque-preview-production-360.png', 360, 640, 'ru.ozero.desktop.settings.WarpMasqueSettingsScreenshotTest'),
     ('warp-masque-settings-360.png', 360, 720, 'ru.ozero.desktop.settings.WarpMasqueSettingsScreenshotTest'),
+    ('singbox-confirm-dialog-360.png', 360, 208, 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest'),
     ('singbox-screen-360.png', 360, 720, 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest'),
     ('singbox-chain-enabled-360.png', 360, 720, 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest'),
     ('singbox-group-auto-360.png', 360, 720, 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest'),
@@ -46,6 +47,12 @@ EXPECTED_PAIRS = (
     ('logs-route-360.png', 360, 500, 'ru.ozero.desktop.LogComparisonScreenshotTest'),
     ('traffic-route-empty-360.png', 360, 800, 'ru.ozero.desktop.TrafficRouteComparisonScreenshotTest'),
     ('traffic-route-history-all-360.png', 360, 800, 'ru.ozero.desktop.TrafficHistoryPairScreenshotTest'),
+    ('routing-360.png', 360, 700, 'ru.ozero.desktop.settings.DesktopRoutingNarrowLayoutTest'),
+    ('fptn-servers-shared-360.png', 360, 720, 'ru.ozero.desktop.settings.FptnProductionComparisonScreenshotTest'),
+    ('fptn-production-south-360.png', 360, 720, 'ru.ozero.desktop.settings.FptnProductionComparisonScreenshotTest'),
+    ('singbox-subscription-fields-360.png', 360, 200, 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest'),
+    ('singbox-chain-360.png', 360, 720, 'ru.ozero.desktop.settings.SingboxConnectedChoicesComposeTest'),
+    ('singbox-connected-chain-after-360.png', 360, 720, 'ru.ozero.desktop.settings.SingboxConnectedChoicesComposeTest'),
 )
 
 

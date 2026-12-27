@@ -28,11 +28,10 @@ import ru.ozero.desktop.settings.isSupportedSubscriptionUrl
 import ru.ozero.desktop.settings.refreshDesktopSubscriptionBatch
 import ru.ozero.desktop.settings.removeDesktopSubscriptionGroup
 import ru.ozero.desktop.settings.updateDesktopSubscriptionSource
-import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 internal fun DesktopAppState.singboxProfileChangeBlocked(cachedSelection: Boolean = false): Boolean {
     val blocked = if (cachedSelection) {
-        cachedSingboxSelectionBlocked(includeLive = true)
+        singboxChoicesBlocked(includeLive = true)
     } else {
         desktopBackupRestoring || backupImportBlocked
     }
@@ -123,7 +122,7 @@ internal fun persistDesktopSingboxSelection(
     val previous = store.snapshot()
     val next = localProfile?.sourceJson?.toByteArray(Charsets.UTF_8)
     try {
-        if (previous.contentEquals(next)) {
+        if (store.snapshotMatches(previous, next)) {
             savePreferences()
         } else {
             DesktopBackupStoreTransaction.runDurable {
@@ -168,7 +167,7 @@ internal val DesktopAppState.singboxConfiguredForStart: Boolean
     get() = if (singboxAutomaticSelected) singboxAutomaticPlan.isSuccess else manualSingboxProfileForStart != null
 
 internal fun DesktopAppState.selectAutomaticSingbox(groupId: String? = null) {
-    if (!subscriptionStoreAvailable || singboxProfileChangeBlocked(cachedSelection = true)) return
+    if (!subscriptionStoreAvailable || singboxChoicesBlocked(includeLive = true)) return
     if (groupId != null && subscriptionGroups.none { it.id == groupId }) return
     val preferences = userPreferences.copy(
         singboxSelectionId = SINGBOX_AUTOMATIC_SELECTION_ID,
@@ -210,7 +209,7 @@ internal fun DesktopAppState.unpinSingboxProfile(profileId: String) {
 // A row may have been rendered before the last toggle, a refresh, or a restore.
 internal fun DesktopAppState.changeSingboxChainMember(id: String, add: Boolean, missingOnly: Boolean = false) {
     if (desktopBackupRestoring || refreshingSubscriptionId != null || !subscriptionStoreAvailable) return
-    if (singboxProfileChangeBlocked()) return
+    if (singboxChoicesBlocked(includeLive = true)) return
     val ids = userPreferences.singboxChainProfileIds
     val present = subscriptionGroups.any { group -> group.profiles.any { it.id == id } }
     if (missingOnly && present) return
@@ -239,10 +238,10 @@ internal fun DesktopAppState.changeSingboxChainMember(id: String, add: Boolean, 
     )
 }
 
-/** A stale row cannot reorder a live route or a chain with missing profiles. */
+/** A stale row cannot reorder during an operation or with missing profiles. */
 internal fun DesktopAppState.moveSingboxChainMember(id: String, delta: Int) {
     if (delta !in setOf(-1, 1) || desktopBackupRestoring || refreshingSubscriptionId != null) return
-    if (!subscriptionStoreAvailable || singboxProfileChangeBlocked(cachedSelection = true)) return
+    if (!subscriptionStoreAvailable || singboxChoicesBlocked(includeLive = true)) return
     val ids = userPreferences.singboxChainProfileIds
     val present = subscriptionGroups.flatMap { it.profiles }.map { it.id }.toSet()
     if (ids.any { it !in present } || selectedSubscriptionProfileId?.let { it in ids } == true) return
@@ -696,10 +695,7 @@ internal val DesktopAppState.toggleSubscriptionAutoUpdate: (String, Boolean) -> 
 }
 
 internal fun DesktopAppState.selectSubscriptionProfile(selected: DesktopSubscriptionProfile, pin: Boolean = false) {
-    if (connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-        !connectionSnapshot.operationPending &&
-        !connectionSnapshot.disconnecting
-    ) {
+    if (!singboxChoicesBlocked(includeLive = true)) {
         if (!subscriptionStoreAvailable || singboxProfileChangeBlocked(cachedSelection = true)) return
         val source = subscriptionGroups.firstOrNull { group ->
             group.profiles.any { it.id == selected.id && it.profileJson == selected.profileJson }

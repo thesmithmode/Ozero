@@ -534,6 +534,93 @@ class WindowsNetworkBrokerClientActivationMatrixTest {
         }
     }
 
+    @Test
+    fun `protected HEV transfers before the handle closes and stop removes the guard`() {
+        val first = RecordingTransport()
+        val cleanup = RecordingTransport()
+        val pipes = ArrayDeque(listOf(first, cleanup))
+        val client = WindowsNetworkBrokerClient { pipes.removeFirst() }
+        val guard = client.newAutoGuard()
+        val request = hevRequest().copy(autoProtected = true)
+        assertEquals(null, guard.beginStart(request.leaseId))
+        val handle = client.startHevSession(request, guard)
+
+        guard.transfer()
+        handle.close()
+        guard.close()
+
+        assertEquals(listOf("StartHev", "TransferHevToGuard"), first.requests.map { it::class.simpleName })
+        assertEquals(
+            request.leaseId, (cleanup.requests.single() as WindowsNetworkBrokerProtocol.Request.StopHevGuard).leaseId,
+        )
+    }
+
+    @Test
+    fun `lost transfer response retries using the same lease id`() {
+        val first = RecordingTransport()
+        val retry = RecordingTransport()
+        val cleanup = RecordingTransport()
+        val pipes = ArrayDeque(listOf(first, retry, cleanup))
+        val client = WindowsNetworkBrokerClient { pipes.removeFirst() }
+        val guard = client.newAutoGuard()
+        val request = hevRequest().copy(autoProtected = true)
+        guard.beginStart(request.leaseId)
+        val handle = client.startHevSession(request, guard)
+        first.failure = IOException("response lost")
+        assertThrows(IOException::class.java) { guard.transfer() }
+        guard.transfer()
+        handle.close()
+        guard.close()
+        assertEquals(
+            request.leaseId, (retry.requests.single() as WindowsNetworkBrokerProtocol.Request.TransferHevToGuard).leaseId,
+        )
+        assertEquals(
+            request.leaseId, (cleanup.requests.single() as WindowsNetworkBrokerProtocol.Request.StopHevGuard).leaseId,
+        )
+    }
+
+    @Test
+    fun `confirmed transfer can retry a failed pipe close without repeating the request`() {
+        val first = RecordingTransport().apply { closeFailures = 1 }
+        val cleanup = RecordingTransport()
+        val pipes = ArrayDeque(listOf(first, cleanup))
+        val client = WindowsNetworkBrokerClient { pipes.removeFirst() }
+        val guard = client.newAutoGuard()
+        val request = hevRequest().copy(autoProtected = true)
+        guard.beginStart(request.leaseId)
+        val handle = client.startHevSession(request, guard)
+        assertThrows(IOException::class.java) { guard.transfer() }
+        guard.transfer()
+        handle.close()
+        guard.close()
+        assertEquals(1, first.requests.count { it is WindowsNetworkBrokerProtocol.Request.TransferHevToGuard })
+        assertEquals(2, first.closeCalls)
+        assertEquals(
+            request.leaseId, (cleanup.requests.single() as WindowsNetworkBrokerProtocol.Request.StopHevGuard).leaseId,
+        )
+    }
+
+    @Test
+    fun `explicit stop can retire a pipe after confirmed transfer close failed`() {
+        val first = RecordingTransport().apply { closeFailures = 1 }
+        val stop = RecordingTransport()
+        val cleanup = RecordingTransport()
+        val pipes = ArrayDeque(listOf(first, stop, cleanup))
+        val client = WindowsNetworkBrokerClient { pipes.removeFirst() }
+        val guard = client.newAutoGuard()
+        val request = hevRequest().copy(autoProtected = true)
+        guard.beginStart(request.leaseId)
+        val handle = client.startHevSession(request, guard)
+        assertThrows(IOException::class.java) { guard.transfer() }
+        guard.prepareStop()
+        handle.close()
+        guard.close()
+        assertEquals(request.leaseId, (stop.requests.single() as WindowsNetworkBrokerProtocol.Request.Stop).leaseId)
+        assertEquals(
+            request.leaseId, (cleanup.requests.single() as WindowsNetworkBrokerProtocol.Request.StopHevGuard).leaseId,
+        )
+    }
+
     private fun plan() = RoutePlan(
         interfaceName = "ozero-policy",
         fwmark = null,
@@ -565,6 +652,7 @@ class WindowsNetworkBrokerClientActivationMatrixTest {
         val requests = mutableListOf<WindowsNetworkBrokerProtocol.Request>()
         var closeCalls = 0
             private set
+        var closeFailures = 0
 
         override fun exchange(
             request: WindowsNetworkBrokerProtocol.Request,
@@ -592,6 +680,10 @@ class WindowsNetworkBrokerClientActivationMatrixTest {
 
         override fun close() {
             closeCalls++
+            if (closeFailures > 0) {
+                closeFailures--
+                throw IOException("pipe close failed")
+            }
         }
     }
 }

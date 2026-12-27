@@ -206,6 +206,7 @@ class EngineWatchdogCoordinator(
                                 "stagnation watchdog: traffic flat ${STAGNATION_RECOVER_THRESHOLD_MS / 1000}s → recover",
                             )
                             val result = runCatching { plugin.recover() }.getOrElse { t ->
+                                if (t is CancellationException) throw t
                                 EnginePlugin.RecoverResult.Failed("recover threw: ${t.message}")
                             }
                             when (result) {

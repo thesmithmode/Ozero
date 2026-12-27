@@ -21,9 +21,70 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import kotlinx.coroutines.flow.MutableStateFlow
+import ru.ozero.enginescore.RouteLogEvent
+import ru.ozero.enginescore.RouteNetwork
+import ru.ozero.enginescore.RoutePath
+import ru.ozero.enginescore.RouteLogs
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopLogsScreenTest {
+    @Test
+    fun `clearing routes removes them from subsequent copy`() = runComposeUiTest {
+        RouteLogs.buffer.reset()
+        RouteLogs.buffer.record(RouteNetwork.TCP, RoutePath.DIRECT)
+        val copied = mutableListOf<String>()
+        try {
+            setContent {
+                OzeroDesktopTheme {
+                    DesktopLogsScreen(
+                        modifier = Modifier.size(700.dp, 700.dp), entries = emptyList(),
+                        error = null, actionMessage = null, logLocation = "logs/app.log",
+                        onRefresh = {}, onClear = {}, onCopy = { copied += it }, onExport = {},
+                    )
+                }
+            }
+            onNodeWithText("#1 TCP DIRECT").assertIsDisplayed()
+            onNodeWithTag("logs_clear_top").performClick()
+            onNodeWithText("#1 TCP DIRECT").assertDoesNotExist()
+            onNodeWithTag("logs_copy_menu").performClick()
+            onNodeWithTag("logs_copy_level_INFO").performClick()
+            runOnIdle { assertEquals("", copied.single()) }
+        } finally {
+            RouteLogs.buffer.reset()
+        }
+    }
+    @Test
+    fun `route only events are copied and exported at info but excluded at warn`() = runComposeUiTest {
+        val routes = MutableStateFlow(listOf(
+            RouteLogEvent(1, RouteNetwork.TCP, RoutePath.DIRECT, 0),
+            RouteLogEvent(2, RouteNetwork.UDP, RoutePath.PROXY, 1),
+        ))
+        val copied = mutableListOf<String>()
+        val exported = mutableListOf<String>()
+        setContent {
+            OzeroDesktopTheme {
+                DesktopLogsScreen(
+                    modifier = Modifier.size(700.dp, 700.dp), entries = emptyList(),
+                    error = null, actionMessage = null, logLocation = "logs/app.log",
+                    onRefresh = {}, onClear = {}, onCopy = { copied += it }, onExport = { exported += it },
+                    routeEventFlow = routes,
+                )
+            }
+        }
+        onNodeWithTag("logs_copy_menu").performClick()
+        onNodeWithTag("logs_copy_level_INFO").performClick()
+        onNodeWithTag("logs_export_footer").performClick()
+        onNodeWithTag("logs_share_level_INFO").performClick()
+        onNodeWithTag("logs_copy_menu").performClick()
+        onNodeWithTag("logs_copy_level_WARN").performClick()
+        runOnIdle {
+            assertTrue(copied[0].contains("#1 TCP DIRECT"))
+            assertTrue(copied[0].indexOf("#1 TCP DIRECT") < copied[0].indexOf("#2 UDP PROXY"))
+            assertEquals(copied[0] + "\n", exported.single())
+            assertEquals("", copied[1])
+        }
+    }
     @ParameterizedTest
     @ValueSource(ints = [320, 340, 460])
     fun `severity filters remain reachable in narrow windows`(width: Int) = runComposeUiTest {

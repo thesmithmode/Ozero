@@ -83,7 +83,7 @@ class ChainOrchestratorConcurrencyTest {
     }
 
     @Test
-    fun stopTimeout_releasesMutexForNextEngineStart() = runTest(StandardTestDispatcher()) {
+    fun stopTimeout_releasesMutexButBlocksStartUntilCleanup() = runTest(StandardTestDispatcher()) {
         val wedgedByeDpi = WedgedStopPlugin(EngineId.BYEDPI)
         val nextEngine = CountingPlugin(EngineId.WARP)
         val orch = ChainOrchestrator(setOf(wedgedByeDpi, nextEngine))
@@ -93,9 +93,13 @@ class ChainOrchestratorConcurrencyTest {
 
         val result = orch.start(listOf(ChainStep(EngineId.WARP, EngineConfig.Warp)))
 
-        assertIs<ChainResult.Success>(result)
-        assertEquals(1, nextEngine.startCount)
+        assertIs<ChainResult.Failure>(result)
+        assertEquals(0, nextEngine.startCount)
         assertEquals(1, wedgedByeDpi.stopCount)
+        wedgedByeDpi.shouldStop = true
+        orch.stop()
+        assertIs<ChainResult.Success>(orch.start(listOf(ChainStep(EngineId.WARP, EngineConfig.Warp))))
+        assertEquals(1, nextEngine.startCount)
     }
 
     private class CountingPlugin(
@@ -128,6 +132,7 @@ class ChainOrchestratorConcurrencyTest {
             EngineCapabilities(true, false, false, false, false, true)
 
         var stopCount = 0
+        var shouldStop = false
 
         override fun stopTimeoutMs(): Long = 1L
 
@@ -136,7 +141,7 @@ class ChainOrchestratorConcurrencyTest {
 
         override suspend fun stop() {
             stopCount++
-            awaitCancellation()
+            if (!shouldStop) awaitCancellation()
         }
 
         override suspend fun probe(): ProbeResult = ProbeResult.Failure("not used")

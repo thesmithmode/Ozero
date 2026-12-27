@@ -123,11 +123,107 @@ class ChainOrchestratorRetryCleanupTest {
         }
     }
 
+    @Test
+    fun manualStopRetainsUnconfirmedCleanupUntilConfirmed() = runTest {
+        val plugin = Stoppable { }
+        plugin.confirmed = false
+        val orchestrator = ChainOrchestrator(setOf(plugin))
+        val step = ChainStep(plugin.id, EngineConfig.ByeDpi())
+        assertTrue(orchestrator.start(listOf(step)) is ChainResult.Success)
+        orchestrator.stop()
+        assertTrue(orchestrator.start(listOf(step)) is ChainResult.Failure)
+        orchestrator.stop()
+        assertEquals(2, plugin.stopCalls)
+        assertTrue(orchestrator.start(listOf(step)) is ChainResult.Failure)
+        plugin.confirmed = true
+        orchestrator.stop()
+        assertTrue(orchestrator.start(listOf(step)) is ChainResult.Success)
+    }
+
+    @Test
+    fun rollbackCleanupIsRetriedByNormalStopUntilConfirmed() = runTest {
+        var stops = 0
+        var confirmed = false
+        var starts = 0
+        val plugin = StartingFailure(
+            onStart = { starts++; StartResult.Failure("failed") },
+            onStop = { stops++ },
+            isStopped = { confirmed },
+        )
+        val orchestrator = ChainOrchestrator(setOf(plugin))
+        val step = ChainStep(plugin.id, EngineConfig.ByeDpi())
+        assertTrue(orchestrator.start(listOf(step)) is ChainResult.Failure)
+        orchestrator.stop()
+        assertEquals(2, stops)
+        assertTrue(orchestrator.start(listOf(step)) is ChainResult.Failure)
+        assertEquals(1, starts)
+        confirmed = true
+        orchestrator.stop()
+        assertEquals(3, stops)
+        assertTrue(orchestrator.start(listOf(step)) is ChainResult.Failure)
+        assertEquals(2, starts)
+    }
+
+    @Test
+    fun cancelledStopRetainsCleanupUntilAnotherStopCompletes() = runTest {
+        val plugin = Stoppable { attempt -> if (attempt == 1) throw CancellationException("cancelled") }
+        val orchestrator = ChainOrchestrator(setOf(plugin))
+        val step = ChainStep(plugin.id, EngineConfig.ByeDpi())
+        assertTrue(orchestrator.start(listOf(step)) is ChainResult.Success)
+        assertFailsWith<CancellationException> { orchestrator.stop() }
+        assertTrue(orchestrator.start(listOf(step)) is ChainResult.Failure)
+        orchestrator.stop()
+        assertEquals(2, plugin.stopCalls)
+        assertTrue(orchestrator.start(listOf(step)) is ChainResult.Success)
+    }
+
+    @Test
+    fun cancelledStartRetainsUnconfirmedRollbackUntilStopSucceeds() = runTest {
+        var confirmed = false
+        var stops = 0
+        val plugin = StartingFailure(
+            onStart = { throw CancellationException("cancelled") },
+            onStop = { stops++ },
+            isStopped = { confirmed },
+        )
+        val orchestrator = ChainOrchestrator(setOf(plugin))
+        val step = ChainStep(plugin.id, EngineConfig.ByeDpi())
+        assertFailsWith<CancellationException> { orchestrator.start(listOf(step)) }
+        orchestrator.stop()
+        assertEquals(2, stops)
+        assertTrue(orchestrator.start(listOf(step)) is ChainResult.Failure)
+        confirmed = true
+        orchestrator.stop()
+        assertFailsWith<CancellationException> { orchestrator.start(listOf(step)) }
+    }
+
+    @Test
+    fun activePluginDoesNotNeedToReportStoppedToContinueChain() = runTest {
+        val head = Stoppable { }
+        head.confirmed = false
+        val tail = StartingFailure(
+            id = EngineId.FPTN,
+            onStart = { StartResult.Success(1081) },
+            onStop = { },
+        )
+        val orchestrator = ChainOrchestrator(setOf(head, tail))
+        assertTrue(
+            orchestrator.start(
+                listOf(
+                    ChainStep(head.id, EngineConfig.ByeDpi()),
+                    ChainStep(tail.id, EngineConfig.Fptn()),
+                ),
+            ) is ChainResult.Success,
+        )
+    }
+
     private class StartingFailure(
         private val onStart: suspend () -> StartResult,
         private val onStop: suspend () -> Unit,
+        private val isStopped: () -> Boolean = { true },
+        override val id: EngineId = EngineId.BYEDPI,
     ) : EnginePlugin {
-        override val id = EngineId.BYEDPI
+        override fun isStoppedForRetry() = isStopped()
         override val capabilities = EngineCapabilities(true, false, false, false, false, true)
         override suspend fun start(config: EngineConfig, upstream: Upstream): StartResult = onStart()
         override suspend fun stop() = onStop()

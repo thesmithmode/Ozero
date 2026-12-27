@@ -1,0 +1,24 @@
+name: Shared routing detekt regression
+
+on:
+  pull_request:
+  push:
+    branches: [PC]
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+      - run: python3 -m unittest discover -s scripts/quality -p 'test_*.py' -v

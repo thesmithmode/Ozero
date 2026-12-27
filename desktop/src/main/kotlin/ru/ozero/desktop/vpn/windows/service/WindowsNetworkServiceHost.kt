@@ -269,6 +269,10 @@ internal object WindowsNetworkServiceHost {
                     }
                     leases.startHev(authenticatedCaller, request)
                 }
+                is WindowsNetworkBrokerProtocol.Request.TransferHevToGuard ->
+                    leases.transferHevToGuard(authenticatedCaller, request.leaseId)
+                is WindowsNetworkBrokerProtocol.Request.StopHevGuard ->
+                    leases.stopHevGuard(authenticatedCaller, request.leaseId)
                 is WindowsNetworkBrokerProtocol.Request.StartPacket ->
                     leases.startPacket(authenticatedCaller, request.leaseId, request.kind)
                 is WindowsNetworkBrokerProtocol.Request.StopPacket ->
@@ -891,12 +895,19 @@ internal object WindowsNetworkServiceHost {
                     if (process == null || Pointer.nativeValue(process) == 0L) {
                         throw win32Failure("open-caller-process", nativeCalls.lastError())
                     }
-                    try {
+                    val processCreationTime = try {
                         verifyInstalledUiProcess(process)
+                        val created = Memory(8)
+                        requireWin32Success(
+                            "get-caller-process-times",
+                            nativeCalls.kernelInt("GetProcessTimes", arrayOf(process, created, Memory(8), Memory(8), Memory(8))),
+                        )
+                        created.getLong(0)
                     } finally {
                         nativeCalls.kernelInt("CloseHandle", arrayOf(process))
                     }
-                    WindowsPipeCaller(sidText, session.getInt(0), pid, local = true).also {
+                    WindowsPipeCaller(sidText, session.getInt(0), pid, local = true,
+                        processCreationTime100ns = processCreationTime).also {
                         it.requireInteractiveLocal()
                     }
                 } finally {

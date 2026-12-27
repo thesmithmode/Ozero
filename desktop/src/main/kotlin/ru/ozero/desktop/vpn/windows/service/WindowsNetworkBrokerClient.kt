@@ -476,12 +476,15 @@ class WindowsNetworkBrokerClient internal constructor(
         }
     }
 
-    internal fun startHevSession(request: WindowsNetworkBrokerProtocol.Request.StartHev): HevProcessHandle {
+    internal fun startHevSession(
+        request: WindowsNetworkBrokerProtocol.Request.StartHev,
+        guard: WindowsAutoGuard? = null,
+    ): HevProcessHandle {
         val borrowed = reserveNetworkConnection()
         return withReservedPacketCleanup(borrowed) { consume ->
             withNativeHandover(nativeHandoverEnabled, handover, consent = false, egressOnly = false) {
                 consume()
-                startHevSessionAfterNativeHandover(request, borrowed)
+                startHevSessionAfterNativeHandover(request, borrowed, guard)
             }
         }
     }
@@ -489,9 +492,11 @@ class WindowsNetworkBrokerClient internal constructor(
     private fun startHevSessionAfterNativeHandover(
         request: WindowsNetworkBrokerProtocol.Request.StartHev,
         borrowed: WindowsBrokerPipe?,
+        guard: WindowsAutoGuard?,
     ): HevProcessHandle {
         val connection = borrowed ?: pipeFactory {}
         try {
+            guard?.requestIssued(request.leaseId)
             connection.exchange(request)
             val ownedConnection = borrowed ?: WindowsSharedBrokerPipe(connection).acquire()
             val lease = BrokerLease(this, ownedConnection, request.leaseId, reconnect = { pipeFactory {} })
@@ -499,10 +504,47 @@ class WindowsNetworkBrokerClient internal constructor(
                 check(activeLease == null) { "A Windows network service lease is already connected" }
                 activeLease = lease
             }
-            return BrokerHevProcessHandle(lease)
+            guard?.started(request.leaseId)
+            return BrokerHevProcessHandle(lease, guard)
         } catch (failure: Throwable) {
             retireFailedPipe(connection, failure)
             throw RouteConfigurationException("Windows network service could not start HEV", failure)
+        }
+    }
+
+    internal fun newAutoGuard(): WindowsAutoGuard = WindowsAutoGuard(object : WindowsAutoGuardBroker {
+        override fun transfer(id: UUID) {
+            val lease = synchronized(this@WindowsNetworkBrokerClient) { activeLease?.takeIf { it.leaseId == id } }
+            if (lease != null) lease.transferToGuard() else guardExchange(
+                WindowsNetworkBrokerProtocol.Request.TransferHevToGuard(UUID.randomUUID(), id),
+            )
+        }
+
+        override fun stopHev(id: UUID) {
+            val lease = synchronized(this@WindowsNetworkBrokerClient) { activeLease?.takeIf { it.leaseId == id } }
+            if (lease != null) lease.close() else {
+                val connection = pipeFactory {}
+                try {
+                    check(connection.stop(WindowsNetworkBrokerProtocol.Request.Stop(UUID.randomUUID(), id))) {
+                        "Windows network service rejected the stop request"
+                    }
+                } finally {
+                    connection.close()
+                }
+            }
+        }
+
+        override fun stopGuard(id: UUID) = guardExchange(
+            WindowsNetworkBrokerProtocol.Request.StopHevGuard(UUID.randomUUID(), id),
+        )
+    })
+
+    private fun guardExchange(request: WindowsNetworkBrokerProtocol.Request) {
+        val connection = pipeFactory {}
+        try {
+            connection.exchange(request)
+        } finally {
+            connection.close()
         }
     }
 
@@ -576,6 +618,7 @@ class WindowsNetworkBrokerClient internal constructor(
         private val healthProbe = WindowsBrokerHealthProbe()
         private var stopOutcomeUnknown = false
         private var stopConfirmed = false
+        private var transferConfirmed = false
         private val flows = linkedMapOf<UUID, FlowLease>()
         private var policyAttachment: BrokerPolicyAttachment? = null
 
@@ -719,9 +762,52 @@ class WindowsNetworkBrokerClient internal constructor(
         }
 
         @Synchronized
+        fun transferToGuard() {
+            check(!stopConfirmed) { "Windows network service lease is closed" }
+            closing = true
+            if (!transferConfirmed) {
+                if (verificationRevoked) {
+                    connection.close()
+                    verificationRevoked = false
+                    stopOutcomeUnknown = true
+                }
+                if (stopOutcomeUnknown) {
+                    connection = reconnect()
+                    stopOutcomeUnknown = false
+                }
+                try {
+                    connection.exchange(
+                        WindowsNetworkBrokerProtocol.Request.TransferHevToGuard(UUID.randomUUID(), leaseId),
+                    )
+                } catch (failure: Throwable) {
+                    stopOutcomeUnknown = true
+                    retireFailedPipe(connection, failure)
+                    throw failure
+                }
+                transferConfirmed = true
+                healthProbe.close()
+            }
+            try {
+                connection.close()
+            } catch (failure: Throwable) {
+                stopOutcomeUnknown = true
+                throw failure
+            }
+            stopConfirmed = true
+            synchronized(client) {
+                if (client.activeLease === this) client.activeLease = null
+            }
+        }
+
+        @Synchronized
         override fun close() {
             if (stopConfirmed) return
             closing = true
+            if (transferConfirmed) {
+                connection.close()
+                transferConfirmed = false
+                stopOutcomeUnknown = true
+            }
             if (verificationRevoked) {
                 connection.close()
                 verificationRevoked = false
@@ -776,7 +862,10 @@ class WindowsNetworkBrokerClient internal constructor(
         }
     }
 
-    internal class BrokerHevProcessHandle(private val lease: BrokerLease) : HevProcessHandle {
+    internal class BrokerHevProcessHandle(
+        private val lease: BrokerLease,
+        private val guard: WindowsAutoGuard? = null,
+    ) : HevProcessHandle {
         private val exit = CompletableFuture<Int>()
         private val stateLock = Any()
         private var stopping = false
@@ -851,7 +940,7 @@ class WindowsNetworkBrokerClient internal constructor(
             synchronized(stateLock) { stopping = true }
             poll.cancel(false)
             poller.shutdown()
-            lease.close()
+            if (guard != null) guard.closeHev(lease.leaseId) else lease.close()
             val publish = synchronized(stateLock) {
                 if (outcomeClaimed) return@synchronized false
                 outcomeClaimed = true

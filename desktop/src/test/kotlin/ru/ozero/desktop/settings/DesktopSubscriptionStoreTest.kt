@@ -9,6 +9,7 @@ import java.nio.file.attribute.PosixFilePermission
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -220,13 +221,13 @@ class DesktopSubscriptionStoreTest {
         val path = temp.resolve("subscriptions.json")
         val store = DesktopSubscriptionStore(path)
         store.save(listOf(group()))
-        val before = Files.readString(path)
+        val before = Files.readAllBytes(path)
 
         assertThrows(IllegalArgumentException::class.java) {
             store.save(listOf(group().copy(url = "ftp://example.com")))
         }
 
-        assertEquals(before, Files.readString(path))
+        assertArrayEquals(before, Files.readAllBytes(path))
         assertEquals(listOf(group()), store.load())
     }
 
@@ -346,10 +347,10 @@ class DesktopSubscriptionStoreTest {
             original.copy(profiles = List(DesktopSubscriptionStore.MAX_PROFILES_PER_GROUP + 1) { node }),
         ) + invalidProfiles.map { original.copy(profiles = listOf(it)) }
         store.save(listOf(original))
-        val before = Files.readString(path)
+        val before = Files.readAllBytes(path)
         invalidGroups.forEachIndexed { index, candidate ->
             assertThrows(IllegalArgumentException::class.java, { store.save(listOf(candidate)) }, "case $index")
-            assertEquals(before, Files.readString(path), "case $index")
+            assertArrayEquals(before, Files.readAllBytes(path), "case $index")
         }
         assertEquals(listOf(original), store.load())
     }

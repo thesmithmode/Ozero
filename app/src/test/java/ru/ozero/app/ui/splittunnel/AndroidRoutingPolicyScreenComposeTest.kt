@@ -117,6 +117,8 @@ class AndroidRoutingPolicyScreenComposeTest {
                 )
             }
         }
+        compose.onNodeWithText("Проверка идёт сверху вниз. Первое совпавшее правило задаёт маршрут.")
+            .assertDoesNotExist()
         fun preview(expected: String) {
             compose.onNodeWithText("Проверить").performScrollTo().performClick()
             compose.waitUntil(5_000) { compose.onAllNodesWithText(expected).fetchSemanticsNodes().isNotEmpty() }
@@ -437,6 +439,7 @@ class AndroidRoutingPolicyScreenComposeTest {
     }
 
     @Test
+    @Config(qualifiers = "ru-w360dp-h800dp-mdpi")
     fun narrowPolicyShowsPrioritiesAndEditsDnsWithoutSavingTheDraft() {
         val groups = (1..8).map {
             RoutingGroup(

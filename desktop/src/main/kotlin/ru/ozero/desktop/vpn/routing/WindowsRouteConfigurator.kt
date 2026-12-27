@@ -18,6 +18,16 @@ import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 import ru.ozero.desktop.vpn.windows.WindowsLibraryCalls
 import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
 
+internal interface WindowsTransferableEgressGuard : AutoCloseable {
+    fun hold()
+    fun stage(request: WindowsEgressGuardRequest)
+    fun resume(request: WindowsEgressGuardRequest)
+}
+
+internal interface WindowsTransferableRouteLease : AutoCloseable {
+    fun transferGuard(): WindowsTransferableEgressGuard
+}
+
 internal object WindowsBridgeAdapterResolver {
     fun interfaceIndexForEgress(interfaceName: String, output: String): Int {
         if (!interfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,10}"))) {
@@ -160,7 +170,12 @@ class WindowsRouteConfigurator internal constructor(
         ) { "WARP egress interface or physical peer route is not ready" }
     }
 
-    override fun activate(plan: RoutePlan): AutoCloseable {
+    override fun activate(plan: RoutePlan): AutoCloseable = activateInternal(plan, null)
+
+    internal fun activateUnderGuard(plan: RoutePlan, guard: WindowsTransferableEgressGuard): AutoCloseable =
+        activateInternal(plan, guard)
+
+    private fun activateInternal(plan: RoutePlan, heldGuard: WindowsTransferableEgressGuard?): AutoCloseable {
         require(isWindows()) {
             "Windows route configurator can only run on Windows"
         }
@@ -170,7 +185,10 @@ class WindowsRouteConfigurator internal constructor(
         require(plan.interfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}"))) {
             "Invalid Windows Wintun interface alias"
         }
-        routeDelegate?.let { return it.activate(plan) }
+        routeDelegate?.let {
+            require(heldGuard == null) { "A delegated route cannot consume a service-owned guard" }
+            return it.activate(plan)
+        }
 
         val tunnelRoutes = plan.tunnelRoutes.map(RouteInputs::network)
         val bypassRoutes = plan.bypassRoutes.map(RouteInputs::network)
@@ -186,6 +204,7 @@ class WindowsRouteConfigurator internal constructor(
 
         val fullTunnel = WindowsRouteSafety.isFullTunnel(plan)
         val needsEgressGuard = fullTunnel || plan.bypassLan
+        require(heldGuard == null || needsEgressGuard) { "A held guard requires protected routes" }
         require(plan.warpTelegramRoutes.isEmpty() || needsEgressGuard) {
             "WARP scoped routes require the protected full-tunnel route lease"
         }
@@ -217,7 +236,9 @@ class WindowsRouteConfigurator internal constructor(
             WarpRouteTarget(network.prefix, interfaceIndex)
         }
         val addedRoutes = mutableListOf<RouteEntry>()
-        var egressGuard: AutoCloseable? = null
+        var egressGuard: AutoCloseable? = heldGuard
+        var resumedGuard = false
+        var stagedGuardRequest: WindowsEgressGuardRequest? = null
         var dnsLease: AutoCloseable? = null
         try {
             val upstreams = mutableListOf<UpstreamRoute>()
@@ -293,8 +314,7 @@ class WindowsRouteConfigurator internal constructor(
             }
 
             if (needsEgressGuard) {
-                egressGuard = acquireEgressGuard(
-                    WindowsEgressGuardRequest(
+                val guardRequest = WindowsEgressGuardRequest(
                         tunnelInterfaceIndex = tunnelIfIndex,
                         bypassEndpoints = bypassRoutes.mapIndexed { index, network ->
                             WindowsEgressGuard.BypassEndpoint(
@@ -339,8 +359,13 @@ class WindowsRouteConfigurator internal constructor(
                                 ),
                             )
                         },
-                    ),
-                )
+                    )
+                if (heldGuard == null) {
+                    egressGuard = acquireEgressGuard(guardRequest)
+                } else {
+                    heldGuard.stage(guardRequest)
+                    stagedGuardRequest = guardRequest
+                }
             }
 
             if (plan.dnsServers.isNotEmpty()) {
@@ -384,8 +409,24 @@ class WindowsRouteConfigurator internal constructor(
                 }
             }
 
+            if (heldGuard != null) {
+                resumedGuard = true
+                heldGuard.resume(checkNotNull(stagedGuardRequest))
+            }
             return WindowsRouteLease(addedRoutes.toList(), runner, egressGuard, dnsLease)
         } catch (failure: Throwable) {
+            if (heldGuard != null && resumedGuard) {
+                try {
+                    heldGuard.hold()
+                } catch (holdFailure: Throwable) {
+                    failure.addSuppressed(holdFailure)
+                    throw RouteConfigurationException(
+                        "Windows route activation could not restore its guard; cleanup is retained for retry",
+                        failure,
+                        WindowsRouteLease(addedRoutes.toList(), runner, heldGuard, dnsLease),
+                    )
+                }
+            }
             val remainingRoutes = rollback(addedRoutes, runner, failure)
             if (remainingRoutes.isEmpty()) {
                 try {
@@ -394,7 +435,7 @@ class WindowsRouteConfigurator internal constructor(
                 } catch (cleanupFailure: Throwable) {
                     failure.addSuppressed(cleanupFailure)
                 }
-                if (dnsLease == null && egressGuard != null) {
+                if (dnsLease == null && egressGuard != null && heldGuard == null) {
                     try {
                         egressGuard?.close()
                         egressGuard = null
@@ -403,7 +444,7 @@ class WindowsRouteConfigurator internal constructor(
                     }
                 }
             }
-            if (remainingRoutes.isNotEmpty() || dnsLease != null || egressGuard != null) {
+            if (remainingRoutes.isNotEmpty() || dnsLease != null || (egressGuard != null && heldGuard == null)) {
                 throw RouteConfigurationException(
                     "Windows route activation failed and rollback is incomplete; cleanup is retained for retry",
                     failure,
@@ -444,15 +485,42 @@ class WindowsRouteConfigurator internal constructor(
         private val runner: WindowsRouteBackend,
         private val egressGuard: AutoCloseable?,
         private val dnsLease: AutoCloseable?,
-    ) : AutoCloseable {
+    ) : WindowsTransferableRouteLease {
         private val remainingEntries = entries.toMutableList()
         private var dnsClosed = dnsLease == null
         private var egressGuardClosed = egressGuard == null
         private var closed = false
+        private var transferred = false
+        private var held = false
+
+        @Synchronized
+        override fun transferGuard(): WindowsTransferableEgressGuard {
+            check(!closed || transferred) { "Windows route lease is closed" }
+            val guard = egressGuard as? WindowsTransferableEgressGuard
+                ?: throw IllegalStateException("Windows route lease has no transferable guard")
+            if (transferred) return guard
+            if (!held) {
+                guard.hold()
+                held = true
+            }
+            removeRoutesAndDns()
+            transferred = true
+            closed = true
+            return guard
+        }
 
         @Synchronized
         override fun close() {
             if (closed) return
+            removeRoutesAndDns()
+            if (!egressGuardClosed) {
+                egressGuard?.close()
+                egressGuardClosed = true
+            }
+            closed = true
+        }
+
+        private fun removeRoutesAndDns() {
             val failures = mutableListOf<Throwable>()
             remainingEntries.asReversed().toList().forEach { entry ->
                 try {
@@ -474,11 +542,6 @@ class WindowsRouteConfigurator internal constructor(
                 dnsLease?.close()
                 dnsClosed = true
             }
-            if (!egressGuardClosed) {
-                egressGuard?.close()
-                egressGuardClosed = true
-            }
-            closed = true
         }
     }
 

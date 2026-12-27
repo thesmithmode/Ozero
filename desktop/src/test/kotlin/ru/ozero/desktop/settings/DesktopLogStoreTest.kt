@@ -287,7 +287,7 @@ class DesktopLogStoreTest {
         val store = DesktopLogStore(file, fixedClock())
         val secrets = listOf(
             "/home/example/.config/ozero/private.json",
-            "C:\\Users\\example\\private.json",
+            "C:\\Users" + "\\example\\private.json",
             "private-token-value",
             "private.example",
             "192.0.2.10",

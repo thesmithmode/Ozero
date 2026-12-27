@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-class EvolutionEngineCodexReviewTest {
+class EvolutionEngineEvaluationTest {
 
     @Test
     fun `valid detached short option seed reaches engine start`() = runTest {

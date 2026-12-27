@@ -7,6 +7,7 @@ import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopArguments
 import ru.ozero.desktop.engines.byedpi.startStandaloneByeDpi
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
+import ru.ozero.desktop.engines.singbox.DesktopEnterpriseVpnEngine
 import ru.ozero.desktop.engines.singbox.DesktopSingboxChainConfig
 import ru.ozero.desktop.engines.singbox.PolicyTunTarget
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetBridge
@@ -621,6 +622,21 @@ internal fun DesktopAppState.resolveConfiguredSingbox(
 ): Result<SingboxDesktopProfile> = runCatching {
     if (singboxAutomaticSelected) return@runCatching singboxAutomaticPlan.getOrThrow().profile
     val selected = checkNotNull(manualSingboxProfileForStart) { SINGBOX_SETUP }
+    if (selected.isLocalProxy) {
+        require(desktopManualProxyAllowed(
+            userPreferences.effectiveManualEngineId(), requireChainConfig,
+            userPreferences.desktopProxyChainEnabled, userPreferences.singboxChainProfileIds.isNotEmpty(),
+        )) { "Выберите sing-box вручную и отключите цепочку для локального прокси." }
+        return@runCatching selected
+    }
+    if (selected.isEnterpriseVpn) {
+        require(
+            userPreferences.effectiveManualEngineId() == DesktopEngineOption.SINGBOX.name &&
+                !requireChainConfig && !userPreferences.desktopProxyChainEnabled &&
+                userPreferences.singboxChainProfileIds.isEmpty()
+        ) { "Выберите sing-box вручную и отключите цепочку для подключения к VPN-серверу." }
+        return@runCatching selected
+    }
     val selectedId = selectedSubscriptionProfileId
     val wrapperIds = if (selectedId == null) {
         emptyList()
@@ -651,14 +667,25 @@ private fun DesktopAppState.startConfiguredSingbox(
     val composed = resolveConfiguredSingbox().getOrElse {
         return failedBeforeStart(it.message ?: SINGBOX_SETUP)
     }
+    if (composed.isEnterpriseVpn) {
+        runCatching { DesktopEnterpriseVpnEngine.requireSupported(composed) }.getOrElse {
+            return failedBeforeStart(it.message ?: SINGBOX_SETUP)
+        }
+    }
     if (userPreferences.desktopProxyChainEnabled) {
         return startConfiguredByeDpiChain(composed, consentHandover, handoverRoute, cancellation)
     }
-    val runtime = runCatching { BundledSingboxRuntime.extract() }.getOrElse {
+    val runtime = runCatching {
+        if (composed.isEnterpriseVpn) BundledSingboxRuntime.extractEnterpriseVpn() else BundledSingboxRuntime.extract()
+    }.getOrElse {
         return failedBeforeStart(it.message ?: "Не удалось подготовить sing-box runtime.")
     }
-    val ownedEngine = try {
-        OwnedSingboxProxyEngine(runtime, composed)
+    val ownedEngine: ru.ozero.desktop.vpn.core.DesktopProxyEngine = try {
+        if (composed.isEnterpriseVpn) {
+            DesktopEnterpriseVpnEngine(runtime, composed, userPreferences.ipv6Enabled)
+        } else {
+            OwnedSingboxProxyEngine(runtime, composed)
+        }
     } catch (failure: Throwable) {
         return CompletableFuture.completedFuture(
             DesktopEngineStartOutcome.Failed(
@@ -670,7 +697,7 @@ private fun DesktopAppState.startConfiguredSingbox(
     // Once handed to the policy runtime, a thrown start has unknown cleanup status.
     return connectPolicyProxyEngine(
         ownedEngine,
-        composed.sourceJson,
+        if (composed.isEnterpriseVpn) "" else composed.sourceJson,
         composed.upstreamHosts,
         userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
         "singbox",
@@ -688,6 +715,7 @@ internal fun desktopLinuxHandoverIdentity(route: DesktopVpnRouteOwner): LinuxRou
 }
 
 internal val DesktopAppState.activeEngineId get() = when {
+    manualProxySnapshot.state != DesktopVpnController.State.STOPPED -> DesktopEngineOption.SINGBOX.name
     proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED ->
         proxyConnectionSnapshot.engineId?.uppercase()?.let { id ->
             if (id == "BYEDPI-SINGBOX") DesktopEngineOption.SINGBOX.name else id
@@ -699,3 +727,6 @@ internal val DesktopAppState.activeEngineId get() = when {
     urNetworkSnapshot.state != UrnetworkDesktopConnection.State.STOPPED -> DesktopEngineOption.URNETWORK.name
     else -> null
 }
+
+internal fun desktopManualProxyAllowed(engineId: String?, requireChain: Boolean, chainEnabled: Boolean, hasChain: Boolean): Boolean =
+    engineId == DesktopEngineOption.SINGBOX.name && !requireChain && !chainEnabled && !hasChain

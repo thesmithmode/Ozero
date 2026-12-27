@@ -977,6 +977,29 @@ class RawUpdaterTest {
     }
 
     @Test
+    fun manualVpnRefreshPreservesLastUsableSubscription() = runBlocking {
+        val profile = """
+            {"endpoints":[{"type":"ikev2-client","server":"192.0.2.1","server_port":500,
+            "remote_id":"vpn.example.org","username":"user","password":"password"}]}
+        """.trimIndent()
+        assertEquals(7, RawUpdater.protocolTypeOf(RawShareLinksParser.parse(profile).single()))
+        val g = group()
+        server.enqueue(MockResponse().setBody(vless1))
+        rawUpdater.refresh(g)
+        val first = profileDao.profiles.single()
+
+        for (body in listOf(profile, Base64.getEncoder().encodeToString(profile.toByteArray()))) {
+            server.enqueue(MockResponse().setBody(body))
+            assertTrue(rawUpdater.refresh(g).isFailure)
+            assertEquals(first, profileDao.profiles.single())
+            assertEquals(
+                SubscriptionRefreshErrorCode.NO_PROFILES,
+                groupDao.groups.first { it.id == g.id }.lastRefreshErrorCode,
+            )
+        }
+    }
+
+    @Test
     fun `unsupported-only refresh keeps last usable subscription`() = runBlocking {
         val unsupported =
             "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@s1.example.com:443" +

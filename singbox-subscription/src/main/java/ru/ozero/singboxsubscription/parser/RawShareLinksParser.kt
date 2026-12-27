@@ -2,6 +2,7 @@ package ru.ozero.singboxsubscription.parser
 
 import org.json.JSONObject
 import ru.ozero.singboxfmt.AbstractBean
+import ru.ozero.singboxfmt.LocalProxyBean
 import ru.ozero.singboxfmt.ModernTlsBean
 import ru.ozero.singboxfmt.ShadowsocksBean
 import ru.ozero.singboxfmt.StandardV2RayBean
@@ -19,6 +20,21 @@ object RawShareLinksParser {
     private const val MAX_PORT = 65_535
 
     fun parse(text: String, onRejectedModern: () -> Unit = {}): List<AbstractBean> {
+        if (EnterpriseVpnParser.matches(text)) return listOfNotNull(EnterpriseVpnParser.parse(text))
+        LocalProxyBean.fromJson(text)?.let { return listOf(it) }
+        return parseStandardProfiles(text, onRejectedModern)
+    }
+
+    fun parseSubscription(text: String, onRejectedModern: () -> Unit = {}): List<AbstractBean> {
+        if (EnterpriseVpnParser.matches(text) || isLocalProxyDocument(text)) return emptyList()
+        return parseStandardProfiles(text, onRejectedModern)
+    }
+
+    private fun isLocalProxyDocument(text: String): Boolean = runCatching {
+        text.length <= 128 * 1024 && JSONObject(text).optString("type") in setOf("tor", "psiphon")
+    }.getOrDefault(false)
+
+    private fun parseStandardProfiles(text: String, onRejectedModern: () -> Unit): List<AbstractBean> {
         val links = parseShareLinks(text, onRejectedModern)
         return links.ifEmpty { parseSingboxJson(text, onRejectedModern) }
             .ifEmpty { ClashYamlParser.parse(text, onRejectedModern) }

@@ -112,7 +112,7 @@ class RawUpdater(
 
             var rejectedModern = 0
             val parsedBeans = Base64BundleParser.parse(body) { rejectedModern++ }
-                .ifEmpty { RawShareLinksParser.parse(body) { rejectedModern++ } }
+                .ifEmpty { RawShareLinksParser.parseSubscription(body) { rejectedModern++ } }
             if (rejectedModern > 0) {
                 Log.w(TAG, "subscription rejected unsupported modern profiles count=$rejectedModern")
             }
@@ -366,6 +366,8 @@ class RawUpdater(
         const val PROTOCOL_HYSTERIA2 = 4
         const val PROTOCOL_TUIC = 5
         const val PROTOCOL_ANYTLS = 6
+        const val PROTOCOL_ENTERPRISE_VPN = 7
+        const val PROTOCOL_LOCAL_PROXY = 8
 
         private const val USER_AGENT = "mihomo/1.19.23"
         private const val MAX_PROFILES_PER_GROUP = 2_000
@@ -493,6 +495,8 @@ class RawUpdater(
             is ru.ozero.singboxfmt.Hysteria2Bean -> PROTOCOL_HYSTERIA2
             is ru.ozero.singboxfmt.TuicBean -> PROTOCOL_TUIC
             is ru.ozero.singboxfmt.AnyTlsBean -> PROTOCOL_ANYTLS
+            is ru.ozero.singboxfmt.EnterpriseVpnBean -> PROTOCOL_ENTERPRISE_VPN
+            is ru.ozero.singboxfmt.LocalProxyBean -> PROTOCOL_LOCAL_PROXY
             else -> PROTOCOL_VLESS
         }
     }

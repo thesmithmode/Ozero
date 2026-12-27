@@ -1,0 +1,28 @@
+name: Stage manual connection runtimes
+description: Verify the pinned endpoint CLI and build Psiphon for one packaging target
+inputs:
+  target:
+    description: Android ABI or desktop target
+    required: true
+  ndk-path:
+    description: Android NDK r27c for Android targets
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+      with:
+        go-version: '1.26.11'
+        cache: false
+    - name: Stage manual connection runtimes
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        ANDROID_NDK_HOME: ${{ inputs.ndk-path }}
+      run: |
+        set -euo pipefail
+        python=python3
+        if [[ "$RUNNER_OS" == Windows ]]; then python=python; fi
+        "$python" -m scripts.stage_endpoint --target "$TARGET"
+        "$python" scripts/stage-psiphon.py --target "$TARGET"

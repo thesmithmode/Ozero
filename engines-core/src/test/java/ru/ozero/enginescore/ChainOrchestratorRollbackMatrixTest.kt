@@ -12,9 +12,10 @@ class ChainOrchestratorRollbackMatrixTest {
     @Test
     fun `invalid tail port rolls back all started engines despite stop failures`() = runTest {
         val events = mutableListOf<String>()
+        var cleanupSucceeds = false
         val head = RecordingPlugin(EngineId.BYEDPI, events)
-        val middle = RecordingPlugin(EngineId.URNETWORK, events) { error("stop failed") }
-        val tail = RecordingPlugin(EngineId.SINGBOX, events, port = 0) { awaitCancellation() }
+        val middle = RecordingPlugin(EngineId.URNETWORK, events) { if (!cleanupSucceeds) error("stop failed") }
+        val tail = RecordingPlugin(EngineId.SINGBOX, events, port = 0) { if (!cleanupSucceeds) awaitCancellation() }
         val orchestrator = ChainOrchestrator(setOf(head, middle, tail))
         val result = assertIs<ChainResult.Failure>(
             orchestrator.start(
@@ -41,7 +42,11 @@ class ChainOrchestratorRollbackMatrixTest {
         )
         assertEquals(emptyList(), orchestrator.activeEngines())
         orchestrator.stop()
-        assertEquals(6, events.size)
+        assertEquals(listOf("stop:SINGBOX", "stop:URNETWORK"), events.takeLast(2))
+        assertIs<ChainResult.Failure>(orchestrator.start(listOf(ChainStep(head.id, EngineConfig.ByeDpi()))))
+        cleanupSucceeds = true
+        orchestrator.stop()
+        assertEquals(listOf("stop:SINGBOX", "stop:URNETWORK"), events.takeLast(2))
         assertIs<ChainResult.Success>(orchestrator.start(listOf(ChainStep(head.id, EngineConfig.ByeDpi()))))
         orchestrator.stop()
     }

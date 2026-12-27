@@ -17,9 +17,11 @@ import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.parallel.ResourceLock
 import org.junit.jupiter.api.parallel.Resources
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDataProtector
 import ru.ozero.desktop.settings.DesktopBackupRollbackException
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopProtectedStoreCodec
 import ru.ozero.desktop.settings.DesktopSingboxProfileStore
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -31,6 +33,28 @@ internal class DesktopBackupRecoveryJournalTest {
     lateinit var home: Path
 
     private class InterruptedProcess : Error()
+
+    @Test
+    fun `unchanged protected local selection only saves preferences`() {
+        withIsolatedHome {
+            val protector = object : UrnetworkDataProtector {
+                override fun protect(value: ByteArray) = value.reversedArray()
+                override fun unprotect(value: ByteArray) = value.reversedArray()
+            }
+            val store = DesktopSingboxProfileStore(codec = DesktopProtectedStoreCodec(protector))
+            val preferences = DesktopPreferencesStore()
+            val local = SingboxDesktopProfile.parse(cachedSource("Local").profiles.first().profileJson)
+            store.save(local)
+            val original = Files.readAllBytes(DesktopPaths.current.singboxProfile())
+            var saved = false
+            persistDesktopSingboxSelection(store, preferences, local) {
+                assertFalse(Files.exists(DesktopPaths.current.backupRollbackJournal()))
+                saved = true
+            }
+            assertTrue(saved)
+            assertArrayEquals(original, Files.readAllBytes(DesktopPaths.current.singboxProfile()))
+        }
+    }
 
     @Test
     fun `restart restores complete original selection and catalog after interrupted replacement`() {

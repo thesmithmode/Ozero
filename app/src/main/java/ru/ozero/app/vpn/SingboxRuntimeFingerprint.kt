@@ -11,9 +11,13 @@ import ru.ozero.enginesingbox.prioritizeSingboxAutoProfiles
 import ru.ozero.singboxconfig.BeanSupportDecision
 import ru.ozero.singboxconfig.ConfigBuilder
 import ru.ozero.singboxconfig.PersistedProfileRecovery
+import ru.ozero.singboxconfig.PersistedProtocol
 import ru.ozero.singboxconfig.RecoveryResult
+import ru.ozero.singboxfmt.KryoSerializer
+import ru.ozero.singboxfmt.ManualProfileBean
 import ru.ozero.singboxroom.entity.ProxyChainStep
 import ru.ozero.singboxroom.entity.ProxyProfile
+import java.security.MessageDigest
 
 internal data class SingboxRuntimeFingerprint(
     val selectedProfileId: Long?,
@@ -56,7 +60,7 @@ internal fun singboxRuntimeFingerprint(
     val autoGroupId = prefs[SINGBOX_AUTO_GROUP_KEY].takeIf { selectedProfileId == SingboxEngine.SELECTED_AUTO }
     val excludedCountries = autoGroupId?.let { prefs[singboxExcludedCountriesKey(it)] }.orEmpty()
     val exclusionsByGroup = if (selectedProfileId == SingboxEngine.SELECTED_AUTO && autoGroupId == null) {
-        profiles.map(ProxyProfile::groupId).distinct().associateWith {
+        profiles.filterNot(::isManualProtocol).map(ProxyProfile::groupId).distinct().associateWith {
             prefs[singboxExcludedCountriesKey(it)].orEmpty()
         }.filterValues { it.isNotEmpty() }
     } else {
@@ -67,13 +71,14 @@ internal fun singboxRuntimeFingerprint(
             autoProfiles
         } else {
             filterSingboxAutomaticProfilesByGroup(
-                profiles, autoGroupId,
+                profiles.filterNot(::isManualProtocol), autoGroupId,
                 if (autoGroupId == null) exclusionsByGroup else mapOf(autoGroupId to excludedCountries),
                 MAX_AUTO_SELECT_FINGERPRINT_SCAN, ProxyProfile::groupId, ProxyProfile::name,
             )
         }
         candidates
             .asSequence()
+            .filterNot(::isManualProtocol)
             .take(MAX_AUTO_SELECT_FINGERPRINT_SCAN)
             .filter(::isSupportedRoutableProfile)
             .toList()
@@ -111,6 +116,12 @@ private fun ProxyProfile.toRuntimePayload(): RuntimeProfilePayload =
 internal fun ProxyProfile.runtimeBeanPayload(): List<Byte> =
     when (val recovered = PersistedProfileRecovery.recover(beanBlob, protocolType)) {
         is RecoveryResult.Success -> runCatching {
+            val manual = recovered.bean as? ManualProfileBean
+            if (manual != null) {
+                // Recovery created a fresh bean. Ignore label edits and retain only a digest.
+                manual.name = ""
+                return@runCatching MessageDigest.getInstance("SHA-256").digest(KryoSerializer.serialize(manual)).toList()
+            }
             ConfigBuilder.buildSingboxConfigFromCanonical(
                 ConfigBuilder.canonicalBean(recovered.bean),
                 dnsServers = emptyList(),
@@ -125,10 +136,14 @@ private val SINGBOX_DNS_SERVERS_KEY = stringSetPreferencesKey("singbox_dns_serve
 private const val MAX_AUTO_SELECT_FINGERPRINT_SCAN = 2_000
 private const val MAX_AUTO_SELECT_FINGERPRINT_PROFILES = 50
 
+private fun isManualProtocol(profile: ProxyProfile): Boolean =
+    profile.protocolType == PersistedProtocol.LOCAL_PROXY.id ||
+        profile.protocolType == PersistedProtocol.ENTERPRISE_VPN.id
+
 private fun isSupportedRoutableProfile(profile: ProxyProfile): Boolean =
     (PersistedProfileRecovery.recover(profile.beanBlob, profile.protocolType) as? RecoveryResult.Success)
         ?.bean
-        ?.let { ConfigBuilder.supportDecision(it) is BeanSupportDecision.Supported }
+        ?.let { it !is ManualProfileBean && ConfigBuilder.supportDecision(it) is BeanSupportDecision.Supported }
         ?: false
 
 internal suspend fun singboxRuntimeFingerprint(

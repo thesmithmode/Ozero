@@ -36,6 +36,8 @@ class DesktopAutoHistoryTest {
         first.record("WARP", DesktopEngineStartOutcome.Failed(true, "offline", "EGRESS_UNREACHABLE"))
         assertEquals(emptyList<String>(), history.selection(listOf("link-a"), listOf("WARP")).candidates)
         first.record("WARP", DesktopEngineStartOutcome.Started)
+        assertEquals(emptyList<String>(), history.selection(listOf("link-a"), listOf("WARP")).candidates)
+        first.record("WARP", DesktopEngineStartOutcome.Started, verified = true)
         assertEquals(listOf("WARP"), history.selection(listOf("link-a"), listOf("WARP")).candidates)
     }
 

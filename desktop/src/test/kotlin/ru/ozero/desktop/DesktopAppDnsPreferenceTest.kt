@@ -1,6 +1,8 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.filterToOne
@@ -12,7 +14,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
-import androidx.compose.ui.semantics.SemanticsActions
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.settings.DESKTOP_SPLIT_TUNNEL_SCROLL_TAG
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 
 @OptIn(ExperimentalTestApi::class)
@@ -55,10 +57,13 @@ class DesktopAppDnsPreferenceTest {
             runComposeUiTest {
                 mainClock.autoAdvance = false
                 val settingsScroll = LazyListState()
-                setContent { fixture.Content(settingsScrollState = settingsScroll) }
+                val splitTunnelScroll = ScrollState(0)
+                setContent {
+                    fixture.Content(settingsScrollState = settingsScroll, splitTunnelScrollState = splitTunnelScroll)
+                }
                 settle()
                 openSettings(settingsScroll)
-                openDnsSettings()
+                openDnsSettings(splitTunnelScroll)
                 onNodeWithText("DNS-сервер").performClick()
                 onNodeWithTag("desktop-dns-preset-google").performClick()
                 settle()
@@ -71,10 +76,13 @@ class DesktopAppDnsPreferenceTest {
             runComposeUiTest {
                 mainClock.autoAdvance = false
                 val settingsScroll = LazyListState()
-                setContent { fixture.Content(settingsScrollState = settingsScroll) }
+                val splitTunnelScroll = ScrollState(0)
+                setContent {
+                    fixture.Content(settingsScrollState = settingsScroll, splitTunnelScrollState = splitTunnelScroll)
+                }
                 settle()
                 openSettings(settingsScroll)
-                openDnsSettings()
+                openDnsSettings(splitTunnelScroll)
                 onNodeWithText("Google · 8.8.8.8").assertExists()
             }
         }
@@ -88,9 +96,13 @@ class DesktopAppDnsPreferenceTest {
         settle()
     }
 
-    private fun ComposeUiTest.openDnsSettings() {
-        onAllNodesWithText("DNS для TUN").filterToOne(hasClickAction() and !isSelectable())
+    private fun ComposeUiTest.openDnsSettings(splitTunnelScroll: ScrollState) {
+        onAllNodesWithText("Раздельное туннелирование").filterToOne(hasClickAction() and !isSelectable())
             .performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        val dns = onAllNodesWithText("DNS для TUN").filterToOne(hasClickAction() and !isSelectable())
+        scrollToTarget(splitTunnelScroll, DESKTOP_SPLIT_TUNNEL_SCROLL_TAG, dns)
+        dns.performSemanticsAction(SemanticsActions.OnClick)
         settle()
     }
 

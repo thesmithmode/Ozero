@@ -17,6 +17,7 @@ import okhttp3.Response
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.singboxfmt.AbstractBean
+import ru.ozero.singboxfmt.ManualProfileBean
 import ru.ozero.singboxconfig.ConfigBuilder
 import ru.ozero.singboxsubscription.parser.Base64BundleParser
 import ru.ozero.singboxsubscription.parser.RawShareLinksParser
@@ -163,7 +164,8 @@ class DesktopSubscriptionClient(
         var rejectedModern = 0
         val beans = try {
             Base64BundleParser.parse(responseBody) { rejectedModern++ }
-                .ifEmpty { RawShareLinksParser.parse(responseBody) { rejectedModern++ } }
+                .ifEmpty { RawShareLinksParser.parseSubscription(responseBody) { rejectedModern++ } }
+                .filterNot { it is ManualProfileBean }
         } catch (failure: Exception) {
             throw DesktopSubscriptionRefreshException(
                 ERROR_NO_PROFILES,

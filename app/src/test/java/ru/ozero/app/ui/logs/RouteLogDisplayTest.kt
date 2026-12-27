@@ -11,6 +11,27 @@ import ru.ozero.enginescore.RoutePath
 
 class RouteLogDisplayTest {
     @Test
+    fun `clear prevents an in flight poll from restoring old events`() {
+        val state = RouteEventSnapshots()
+        val oldEvent = RouteLogEvent(1, RouteNetwork.TCP, RoutePath.DIRECT, 0)
+        val oldGeneration = state.generation
+        state.update(oldGeneration, listOf(oldEvent))
+        state.beginClear()
+        assertEquals(emptyList<RouteLogEvent>(), state.events.value)
+        state.update(oldGeneration, listOf(oldEvent))
+        state.update(state.generation, listOf(oldEvent))
+        assertEquals(emptyList<RouteLogEvent>(), state.events.value)
+        val duringClear = state.generation
+        state.finishClear()
+        state.update(oldGeneration, listOf(oldEvent))
+        state.update(duringClear, listOf(oldEvent))
+        assertEquals(emptyList<RouteLogEvent>(), state.events.value)
+        val newEvent = RouteLogEvent(2, RouteNetwork.UDP, RoutePath.PROXY, 1)
+        state.update(state.generation, listOf(newEvent))
+        assertEquals(listOf(newEvent), state.events.value)
+    }
+
+    @Test
     fun `chain appears in the route filter only when an event exists`() {
         val original = LogsUiState(tagFilter = "route")
         val event = RouteLogEvent(

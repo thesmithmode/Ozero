@@ -19,8 +19,6 @@ internal fun SingboxChainComparisonFixture(order: MutableState<List<String>>) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 SingboxChainHeading(
                     "sing-box chain",
-                    "The first profile is closest to the internet. " +
-                        "The selected sing-box server connects through this chain.",
                     null,
                 )
                 order.value.forEachIndexed { index, name ->

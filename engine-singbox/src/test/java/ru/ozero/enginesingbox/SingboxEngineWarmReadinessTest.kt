@@ -7,9 +7,13 @@ import android.content.ServiceConnection
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.mutablePreferencesOf
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
@@ -18,6 +22,7 @@ import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.EnginePlugin
 import ru.ozero.enginescore.StartResult
 import ru.ozero.enginescore.Upstream
+import ru.ozero.singboxconfig.PersistedProtocol
 import ru.ozero.singboxfmt.KryoSerializer
 import ru.ozero.singboxfmt.VLESSBean
 import ru.ozero.singboxroom.dao.ProxyChainDao
@@ -87,6 +92,61 @@ class SingboxEngineWarmReadinessTest {
             assertEquals(true, engine.privateBooleanField("activeAutoSelect"))
         }
         verify(exactly = 0) { process.stopAndWait(any(), any()) }
+    }
+
+    @Test
+    fun `a live libbox and SOCKS listener cannot make a failed manual route ready`() = runTest {
+        val engine = buildEngine()
+        val process = mockk<ISingboxEngineProcess>()
+        every { process.startProxyMode(any(), any(), any()) } returns Unit
+        every { process.runtimeRunning() } returns true
+        every { process.stopAndWait(any(), any()) } returns true
+        engine.setPrivateField("proxy", process)
+        val session = mockk<ManualProfileSession>()
+        coEvery { session.start(any()) } returns "{}"
+        every { session.isReady() } returns true
+        coEvery { session.stop() } returns Unit
+        engine.manualSessionFactory = { _, _ -> session }
+        val config = EngineConfig.Singbox(
+            KryoSerializer.serialize(testEnterpriseBean()), PersistedProtocol.ENTERPRISE_VPN.id,
+            profileId = 12L, proxyMode = true,
+        )
+        assertIs<StartResult.Success>(engine.start(config, Upstream.None))
+        openLocalSocksListener().use { listener ->
+            engine.setPrivateField("activeSocksPort", listener.localPort)
+            coEvery { session.probe(listener.localPort, any()) } returns
+                RoutedProbeResult.Failure(RoutedProbeResult.Reason.CONNECT)
+            assertIs<EnginePlugin.ReadyResult.Timeout>(engine.awaitReady())
+            coVerify(exactly = 1) { session.probe(listener.localPort, any()) }
+        }
+        engine.stop()
+        coVerify(exactly = 1) { session.stop() }
+    }
+
+    @Test
+    fun `cancellation during AIDL startup stops both the bridge and manual process`() = runTest {
+        val engine = buildEngine()
+        val owner = Job()
+        val process = mockk<ISingboxEngineProcess>()
+        every { process.startProxyMode(any(), any(), any()) } answers { owner.cancel() }
+        every { process.runtimeRunning() } returns true
+        every { process.stopAndWait(any(), any()) } returns true
+        engine.setPrivateField("proxy", process)
+        val session = mockk<ManualProfileSession>()
+        coEvery { session.start(any()) } returns "{}"
+        every { session.isReady() } returns true
+        coEvery { session.stop() } returns Unit
+        engine.manualSessionFactory = { _, _ -> session }
+        val config = EngineConfig.Singbox(
+            KryoSerializer.serialize(testEnterpriseBean()), PersistedProtocol.ENTERPRISE_VPN.id,
+            profileId = 12L, proxyMode = true,
+        )
+        val attempt = launch(owner) { engine.start(config, Upstream.None) }
+        attempt.join()
+        assertTrue(attempt.isCancelled)
+        verify(exactly = 1) { process.stopAndWait(any(), any()) }
+        coVerify(exactly = 1) { session.stop() }
+        assertEquals(0, engine.privateIntField("activeSocksPort"))
     }
 
     private fun openLocalSocksListener(): ServerSocket {

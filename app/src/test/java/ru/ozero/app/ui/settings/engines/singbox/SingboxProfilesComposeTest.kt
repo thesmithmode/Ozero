@@ -628,6 +628,7 @@ class SingboxProfilesComposeTest {
                 )
             }
         }
+        compose.onNodeWithTag("singbox_more_button").performClick()
         compose.onNodeWithTag("singbox_advanced_settings_button").performClick()
         compose.onNodeWithTag("singbox_back_button").performClick()
         compose.runOnIdle {

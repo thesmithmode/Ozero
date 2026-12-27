@@ -11,11 +11,14 @@ abstract class AbstractBean {
     fun displayName(): String = if (name.isNotEmpty()) name else displayAddress()
 }
 
+abstract class ManualProfileBean : AbstractBean()
+
 fun AbstractBean.hasRequiredOutboundCredentials(): Boolean = when (this) {
     is VLESSBean -> uuid.isNotBlank()
     is VMessBean -> uuid.isNotBlank()
     is TrojanBean -> password.isNotBlank()
     is ShadowsocksBean -> method.isNotBlank() && password.isNotBlank()
+    is EnterpriseVpnBean -> username.isNotBlank() && password.isNotBlank()
     is TuicBean -> uuid.isNotBlank() && password.isNotBlank()
     is ModernTlsBean -> password.isNotBlank()
     else -> true

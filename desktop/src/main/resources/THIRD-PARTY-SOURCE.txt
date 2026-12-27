@@ -11,6 +11,13 @@ License text: https://www.gnu.org/licenses/gpl-3.0.html
 Bundled runtime files include sing-box and the libcronet shared library.
 Runtime asset pin: desktop/scripts/native/singbox/manifest.json
 
+sing-box 1.15.0-beta.6 for manual IKEv2 and OpenConnect profiles
+License: GPL-3.0-or-later
+Source: https://github.com/SagerNet/sing-box/tree/ad93cbc1c4088f025dcc57842f66e76cb8c29085
+License notice: https://github.com/SagerNet/sing-box/blob/ad93cbc1c4088f025dcc57842f66e76cb8c29085/LICENSE
+Runtime asset pins: scripts/stage_endpoint.py
+The endpoint runtime includes only the CLI and its license.
+
 Cronet bindings and libcronet
 License for cronet-go bindings: GPL-3.0-or-later
 Bindings commit: ccefd17767e7b91299e0d54a6b1bb0468cf9173f
@@ -80,3 +87,8 @@ Existing Russian GeoIP/GeoSite rule-sets: runetfreedom/russia-v2ray-rules-dat co
 China and Iran GeoSite rule-sets: MetaCubeX/meta-rules-dat commit 96515f9ae379c7d22e6a0c6d09ce1c744dc73968; upstream paths geo/geosite/cn.srs and geo/geosite/category-ir.srs; source: https://github.com/MetaCubeX/meta-rules-dat/tree/96515f9ae379c7d22e6a0c6d09ce1c744dc73968/geo/geosite
 The deterministic archive and per-entry source manifest are in desktop/rulesets/vendor/region-rule-sets.zip. Verify desktop/rulesets/vendor/region-rule-sets.zip.sha256 before staging. Upstream commit, path, Git blob object ID, byte size and SHA-256 are recorded for each unmodified .srs file.
 Loyalsoldier/geoip declares CC-BY-SA-4.0 and GPL-3.0 for its sing-box rule-set data. The runetfreedom and MetaCubeX projects are GPL-3.0. This product includes GeoLite2 data created by MaxMind, available from https://www.maxmind.com
+
+Psiphon Tunnel Core local proxy client
+Upstream source: https://github.com/Psiphon-Labs/psiphon-tunnel-core/tree/f58f61c2c117bb1ae93b23c4330d6a9cb1c2b109
+License: GPL-3.0-or-later; bundled at native/psiphon/<target>/LICENSE.
+The wrapper and build instructions are in scripts/psiphon and scripts/stage-psiphon.py in Ozero source. Dependency versions and license notices are bundled at native/psiphon/<target>/dependencies/.

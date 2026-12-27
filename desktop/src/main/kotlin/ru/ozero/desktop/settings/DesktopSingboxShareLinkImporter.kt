@@ -2,6 +2,10 @@ package ru.ozero.desktop.settings
 
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.singboxconfig.ConfigBuilder
+import ru.ozero.singboxconfig.EnterpriseVpnConfig
+import ru.ozero.singboxfmt.EnterpriseVpnBean
+import ru.ozero.singboxfmt.LocalProxyBean
+import ru.ozero.singboxfmt.ManualProfileBean
 import ru.ozero.singboxfmt.StandardV2RayBean
 import ru.ozero.singboxsubscription.parser.Base64BundleParser
 import ru.ozero.singboxsubscription.parser.RawShareLinksParser
@@ -47,6 +51,22 @@ internal object DesktopSingboxShareLinkImporter {
                 ERROR_TOO_MANY,
                 "За один раз можно импортировать не более $MAX_PROFILES серверов.",
             )
+        }
+
+        if (beans.any { it is ManualProfileBean }) {
+            val imported = try {
+                val bean = beans.single()
+                val (label, json) = when (bean) {
+                    is EnterpriseVpnBean -> bean.serverName to EnterpriseVpnConfig.profile(bean)
+                    is LocalProxyBean -> (if (bean.protocol == "tor") "Tor" else "Psiphon") to bean.toJson()
+                    else -> error("Unsupported manual profile")
+                }
+                val profile = SingboxDesktopProfile.parse(json)
+                DesktopImportedSingboxProfile(label, profile)
+            } catch (_: Exception) {
+                throw DesktopSingboxShareImportException(ERROR_INVALID, "Проверьте параметры ручного профиля.")
+            }
+            return DesktopSingboxShareImportResult(listOf(imported), 0)
         }
 
         if (beans.any { (it as? StandardV2RayBean)?.allowInsecure == true }) {

@@ -20,7 +20,13 @@ import ru.ozero.app.logging.LogLevel
 import ru.ozero.app.logging.LogcatReader
 import ru.ozero.app.logging.UnifiedLogFileParser
 import ru.ozero.app.logging.UnifiedLogger
+import ru.ozero.enginescore.LogSanitizer
+import ru.ozero.enginescore.RouteLogEvent
+import ru.ozero.enginescore.formatRouteLogEvent
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import javax.inject.Inject
 import kotlin.coroutines.CoroutineContext
 
@@ -91,18 +97,39 @@ class LogsViewModel @Inject constructor(
         _levelFilter.value = level
     }
 
-    fun copyAll(): String = UnifiedLogger.read()
+    fun copyAll(routeEvents: List<RouteLogEvent> = emptyList()): String =
+        exportText(LogLevel.TRACE, routeEvents, includeUnparsed = true)
 
-    fun copyFiltered(minLevel: LogLevel): String {
+    fun copyFiltered(minLevel: LogLevel, routeEvents: List<RouteLogEvent> = emptyList()): String =
+        exportText(minLevel, routeEvents)
+
+    private fun exportText(
+        minLevel: LogLevel,
+        routeEvents: List<RouteLogEvent>,
+        includeUnparsed: Boolean = false,
+    ): String {
         val text = UnifiedLogger.read()
-        return UnifiedLogFileParser.filterByLevel(text, minLevel)
+        val filtered = if (includeUnparsed) text else UnifiedLogFileParser.filterByLevel(text, minLevel)
+        val routeLines = if (minLevel.severity <= LogLevel.INFO.severity) {
+            val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
+            routeEvents.joinToString("") { event ->
+                "${dateFormat.format(Date(event.timestampMs))} INFO [route] route: ${formatRouteLogEvent(event)}\n"
+            }
+        } else {
+            ""
+        }
+        val separator = if (filtered.isNotEmpty() && !filtered.endsWith('\n') && routeLines.isNotEmpty()) "\n" else ""
+        return sanitizeExportLogText(filtered + separator + routeLines)
     }
 
-    fun createFilteredFile(minLevel: LogLevel, onReady: (File?) -> Unit) {
+    fun createFilteredFile(
+        minLevel: LogLevel,
+        routeEvents: List<RouteLogEvent> = emptyList(),
+        onReady: (File?) -> Unit,
+    ) {
         viewModelScope.launch(ioContext) {
             val file = runCatching {
-                val text = UnifiedLogger.read()
-                val filtered = UnifiedLogFileParser.filterByLevel(text, minLevel)
+                val filtered = exportText(minLevel, routeEvents)
                 if (filtered.isBlank()) return@runCatching null
                 val src = UnifiedLogger.file() ?: return@runCatching null
                 val dir = src.parentFile ?: return@runCatching null
@@ -158,6 +185,9 @@ class LogsViewModel @Inject constructor(
         const val POLL_INTERVAL_MS = 500L
     }
 }
+
+internal fun sanitizeExportLogText(text: String): String =
+    text.split('\n').joinToString("\n") { LogSanitizer.sanitize(it) }
 
 internal fun LogsUiState.withRouteEvents(events: List<ru.ozero.enginescore.RouteLogEvent>): LogsUiState =
     copy(

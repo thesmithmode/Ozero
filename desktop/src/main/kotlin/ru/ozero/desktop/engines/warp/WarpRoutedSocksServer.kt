@@ -330,7 +330,7 @@ internal class WarpRoutedSocksServer(
             connected.soTimeout = ROUTE_POLL_TIMEOUT_MS
             client.soTimeout = ROUTE_POLL_TIMEOUT_MS
             reply(output, SOCKS_OK)
-            if (warpTargetSocketConnector != null) runCatching { onConfirmedWarpTcp() }
+            confirmScopedWarpTcp(warpTargetSocketConnector, onConfirmedWarpTcp)
             val down = startTrackedThread("ozero-warp-socks-down") {
                 try {
                     copy(connected, client)

@@ -433,6 +433,7 @@ internal fun runDesktopApplication(
     val trafficStatsStore = remember { DesktopTrafficStatsStore() }
     val autoConnectCoordinator = remember { DesktopAutoConnectCoordinator() }
     val desktopLogStore = remember { DesktopLogStore() }
+    val manualProxyOwner = remember { DesktopManualProxyOwner() }
     val shutdownExecutor = remember { desktopShutdownExecutor() }
     val shutdownScope = rememberCoroutineScope()
     val shutdownState = remember { mutableStateOf(DesktopShutdownUiState.IDLE) }
@@ -453,6 +454,7 @@ internal fun runDesktopApplication(
                 val stopped = DesktopShutdownSequence(
                     stopPolicy = { policyRuntime.stopAndClose() },
                     stopEngines = listOf(
+                        manualProxyOwner::stop,
                         urNetworkRelay::stopAndClose,
                         DesktopProxyEngineFactory::stopMasqueRegistrationAndClose,
                         DesktopProxyEngineFactory::stopOperaCatalogAndClose,
@@ -520,6 +522,7 @@ internal fun runDesktopApplication(
                         policyRuntime,
                         routingPolicyStore,
                         desktopLogStore,
+                        manualProxyOwner,
                     )
                     DesktopShutdownDialog(
                         shutdownState.value,
@@ -585,7 +588,9 @@ internal fun OzeroDesktopApp(
     policyRuntime: DesktopPolicyRuntime,
     routingPolicyStore: DesktopRoutingPolicyStore,
     desktopLogStore: DesktopLogStore,
+    suppliedManualProxyOwner: DesktopManualProxyOwner? = null,
 ) {
+    val manualProxyOwner = remember(suppliedManualProxyOwner) { suppliedManualProxyOwner ?: DesktopManualProxyOwner() }
     val ui = LocalDesktopAppUiOverrides.current
     val settingsScrollState = ui.settingsScrollState ?: rememberLazyListState()
     val singboxSettingsScrollState = ui.singboxSettingsScrollState ?: rememberLazyListState()
@@ -613,6 +618,7 @@ internal fun OzeroDesktopApp(
             routingPolicyStore,
             desktopLogStore,
             navigationState,
+            manualProxyOwner,
         ) {
             DesktopAppState(
                 connection,
@@ -627,6 +633,7 @@ internal fun OzeroDesktopApp(
                 desktopLogStore,
                 navigationState,
                 initialOnboarding,
+                manualProxyOwner = manualProxyOwner,
             )
         }
     state.ui = ui
@@ -731,14 +738,32 @@ private fun DesktopAppState.MonitorDesktopConnections() {
         }
         launch(Dispatchers.IO) {
             DesktopVpnNetworkChanges.policyEvents().drop(1).collect {
+                manualProxyOwner.networkChanged()
+                withContext(Dispatchers.Main) { manualProxySnapshot = manualProxyOwner.snapshot() }
+                launch {
+                    manualProxyOwner.recheck()
+                    withContext(Dispatchers.Main) { manualProxySnapshot = manualProxyOwner.snapshot() }
+                }
                 policyRuntime.networkChanged()
                 warpNetworkObserver.recheck()
+            }
+        }
+        launch(Dispatchers.IO) {
+            while (isActive) {
+                delay(30_000)
+                manualProxyOwner.recheck()
             }
         }
         val wakeDetector = PolicyWakeDetector()
         connectionMonitor.run { tick ->
             if (wakeDetector.observe(PolicyTime.now())) {
                 policyRuntime.networkChanged()
+                manualProxyOwner.networkChanged()
+                manualProxySnapshot = manualProxyOwner.snapshot()
+                launch(Dispatchers.IO) {
+                    manualProxyOwner.recheck()
+                    withContext(Dispatchers.Main) { manualProxySnapshot = manualProxyOwner.snapshot() }
+                }
                 warpNetworkObserver.recheck()
             }
             withContext(Dispatchers.IO) { scheduleDesktopPolicyRecheck() }
@@ -752,6 +777,7 @@ private fun DesktopAppState.MonitorDesktopConnections() {
             }
             tick.transition.profileError?.let { profileError = it }
             publishTrafficHistoryUpdate(tick.traffic)
+            manualProxySnapshot = manualProxyOwner.snapshot()
             connectionSnapshot = tick.snapshots.singbox
             warpConnectionSnapshot = tick.snapshots.warp
             proxyConnectionSnapshot = tick.snapshots.proxy

@@ -10,6 +10,7 @@ import com.sun.jna.Union
 import ru.ozero.desktop.engines.warp.isScopedWarpTargetAddress
 import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.vpn.routing.WindowsEgressGuardRequest
+import ru.ozero.desktop.vpn.routing.WindowsTransferableEgressGuard
 import java.lang.ref.Reference
 import java.nio.ByteBuffer
 import java.util.UUID
@@ -58,9 +59,9 @@ internal object WindowsEgressGuard {
     private val providerKey = Guid.from("57a74d0b-7835-4d4e-8d45-747a7dbb6d91")
     private val subLayerKey = Guid.from("78f469e2-e566-42ee-9f1a-6bc72d5d09bb")
     private val testUniversalSubLayerKey = Guid.from("eebecc03-ced4-4380-819a-2734397b2b74")
-    internal const val MARKER_FILTER_KEY = "c5099349-905b-49ce-a765-58b77f2b48a1"
-    private val markerFilterKey = Guid.from(MARKER_FILTER_KEY)
-
+    internal val markerFilterId: UUID = UUID.fromString("c5099349-905b-49ce-a765-58b77f2b48a1")
+    internal val MARKER_FILTER_KEY: String = markerFilterId.toString()
+    private val markerFilterKey = Guid.from(markerFilterId)
     private val layerOutboundV4 = Guid.from("1e5c9fae-8a84-4135-a331-950b54229ecd")
     private val layerOutboundV6 = Guid.from("a3b3ab6b-3564-488c-9117-f34e82142763")
     private val layerTransportOutboundV4 = Guid.from("09e61aea-d214-46e2-9b21-b26b0b2f28c8")
@@ -526,6 +527,44 @@ internal object WindowsEgressGuard {
 
     private fun sublayerExists(engine: WfpEngine): Boolean =
         engine.sublayerExists()
+
+    /** A transfer has no trusted tunnel or endpoint; only loopback remains usable. */
+    internal fun buildTransferFiltersForTest(): List<FilterSpec> = buildTransferFilters()
+
+    private fun buildTransferFilters(): List<FilterSpec> = buildList {
+        for (family in listOf(4, 6)) {
+            val networkLayer = if (family == 4) layerOutboundV4 else layerOutboundV6
+            val transportLayer = if (family == 4) layerTransportOutboundV4 else layerTransportOutboundV6
+            for (layer in listOf(networkLayer, transportLayer)) {
+                add(
+                    FilterSpec(
+                        UUID.randomUUID(), layer, "transfer permit loopback IPv$family", FWP_ACTION_PERMIT,
+                        FWP_UINT8, WEIGHT_GENERAL_PERMIT, FWPM_FILTER_FLAG_PERSISTENT,
+                        listOf(loopbackCondition(FWP_MATCH_FLAGS_ALL_SET)),
+                    ),
+                )
+            }
+            add(
+                FilterSpec(
+                    UUID.randomUUID(), networkLayer, "transfer block non-loopback IPv$family", FWP_ACTION_BLOCK,
+                    FWP_UINT8, 1, FWPM_FILTER_FLAG_PERSISTENT or FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
+                    listOf(
+                        loopbackCondition(FWP_MATCH_FLAGS_NONE_SET),
+                        protocolCondition(IPPROTO_TCP, FWP_MATCH_NOT_EQUAL),
+                        protocolCondition(IPPROTO_UDP, FWP_MATCH_NOT_EQUAL),
+                    ),
+                ),
+            )
+            add(
+                FilterSpec(
+                    UUID.randomUUID(), transportLayer, "transfer block non-loopback TCP/UDP IPv$family",
+                    FWP_ACTION_BLOCK, FWP_UINT8, 1,
+                    FWPM_FILTER_FLAG_PERSISTENT or FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
+                    listOf(loopbackCondition(FWP_MATCH_FLAGS_NONE_SET)),
+                ),
+            )
+        }
+    }
 
     private fun buildFilters(
         tunnelInterfaceIndex: Int,
@@ -1200,11 +1239,12 @@ internal object WindowsEgressGuard {
 
     private class GuardLease(
         private val lifecycleLease: WindowsGuardLifecycle.Lease,
-        private val tunnelInterfaceIndex: Int,
-        val underlayInterfaceIndex: Int,
-        private val warpTelegramInterfaces: Map<String, Int>,
-    ) : AutoCloseable {
+        private var tunnelInterfaceIndex: Int,
+        var underlayInterfaceIndex: Int,
+        private var warpTelegramInterfaces: Map<String, Int>,
+    ) : WindowsTransferableEgressGuard {
         private var closed = false
+        private var held = false
         private val underlayFlowLeases = WindowsScopedFlowLeaseRegistry<UnderlayFlow, WfpEngine>(
             resourceFactory = { WfpEngine(dynamicSession = true) },
             installResource = { engine, flow ->
@@ -1233,7 +1273,7 @@ internal object WindowsEgressGuard {
 
         @Synchronized
         fun permitUnderlayFlow(flow: UnderlayFlow): AutoCloseable {
-            check(!closed && !lifecycleLease.isFiltersRemoved) { "The Windows egress guard is closing" }
+            check(!closed && !held && !lifecycleLease.isFiltersRemoved) { "The Windows egress guard is unavailable" }
             return underlayFlowLeases.acquire(
                 flow,
                 validate = {
@@ -1245,7 +1285,7 @@ internal object WindowsEgressGuard {
 
         @Synchronized
         fun prepareUnderlayFlow(flow: UnderlayFlow): WindowsPreparedScopedPermit {
-            check(!closed && !lifecycleLease.isFiltersRemoved) { "The Windows egress guard is closing" }
+            check(!closed && !held && !lifecycleLease.isFiltersRemoved) { "The Windows egress guard is unavailable" }
             return underlayFlowLeases.prepare(flow) {
                 it.validate(tunnelInterfaceIndex)
                 it.validatePhysicalInterface()
@@ -1257,7 +1297,7 @@ internal object WindowsEgressGuard {
 
         @Synchronized
         fun prepareDirectFlow(flow: DirectFlow): WindowsPreparedScopedPermit {
-            check(!closed && !lifecycleLease.isFiltersRemoved) { "The Windows egress guard is closing" }
+            check(!closed && !held && !lifecycleLease.isFiltersRemoved) { "The Windows egress guard is unavailable" }
             return directFlowLeases.prepare(flow) {
                 it.validate(tunnelInterfaceIndex)
                 it.validatePhysicalInterface()
@@ -1267,9 +1307,57 @@ internal object WindowsEgressGuard {
 
         @Synchronized
         fun permitWarpTelegramFlow(flow: WarpTelegramFlow): AutoCloseable {
-            check(!closed && !lifecycleLease.isFiltersRemoved) { "The Windows egress guard is closing" }
+            check(!closed && !held && !lifecycleLease.isFiltersRemoved) { "The Windows egress guard is unavailable" }
             return warpTelegramFlowLeases.acquire(flow) {
                 validateWarpTelegramFlow(it, warpTelegramInterfaces)
+            }
+        }
+
+        @Synchronized
+        override fun hold() {
+            check(!closed && !lifecycleLease.isFiltersRemoved) { "The Windows egress guard is closing" }
+            if (held) return
+            underlayFlowLeases.requireNoLiveLeases()
+            directFlowLeases.requireNoLiveLeases()
+            warpTelegramFlowLeases.requireNoLiveLeases()
+            underlayFlowLeases.closePendingResources()
+            directFlowLeases.closePendingResources()
+            warpTelegramFlowLeases.closePendingResources()
+            WfpEngine().use { it.replaceGuardFilters(buildTransferFilters(), null) }
+            held = true
+        }
+
+        @Synchronized
+        override fun stage(request: WindowsEgressGuardRequest) = with(request) {
+            check(!closed && held && !lifecycleLease.isFiltersRemoved) { "The Windows guard is not held" }
+            validateRequest(tunnelInterfaceIndex, bypassEndpoints, ownedRoutes, protectedNetworks, warpTelegramEndpoints)
+            require(permittedEgressInterfaceIndices.size <= 16 &&
+                permittedEgressInterfaceIndices.distinct().size == permittedEgressInterfaceIndices.size &&
+                permittedEgressInterfaceIndices.all { it > 0 && it != tunnelInterfaceIndex })
+            // Persist route ownership while both sides of the transaction still block all non-loopback traffic.
+            WfpEngine().use { it.replaceGuardFilters(buildTransferFilters(), ownedRoutes) }
+        }
+
+        @Synchronized
+        override fun resume(request: WindowsEgressGuardRequest) = with(request) {
+            check(!closed && held && !lifecycleLease.isFiltersRemoved) { "The Windows guard is not held" }
+            validateRequest(tunnelInterfaceIndex, bypassEndpoints, ownedRoutes, protectedNetworks, warpTelegramEndpoints)
+            require(permittedEgressInterfaceIndices.size <= 16 &&
+                permittedEgressInterfaceIndices.distinct().size == permittedEgressInterfaceIndices.size &&
+                permittedEgressInterfaceIndices.all { it > 0 && it != tunnelInterfaceIndex })
+            val nextUnderlay = ipv4UnderlayIndex(bypassEndpoints)
+            val filters = buildFilters(tunnelInterfaceIndex, permittedEgressInterfaceIndices, bypassEndpoints,
+                protectedNetworks, warpTelegramEndpoints)
+            // Treat a failed commit as uncertain; keep the guard unavailable until it can be re-held.
+            held = false
+            try {
+                WfpEngine().use { it.replaceGuardFilters(filters, ownedRoutes) }
+                this@GuardLease.tunnelInterfaceIndex = tunnelInterfaceIndex
+                this@GuardLease.underlayInterfaceIndex = nextUnderlay
+                this@GuardLease.warpTelegramInterfaces = warpTelegramEndpoints.associate { it.address to it.interfaceIndex }
+            } catch (failure: Throwable) {
+                try { hold() } catch (cleanupFailure: Throwable) { failure.addSuppressed(cleanupFailure) }
+                throw failure
             }
         }
 
@@ -1416,7 +1504,7 @@ internal object WindowsEgressGuard {
                 "Invalid WFP recovery filter key count"
             }
             val uniqueKeys = keys.distinctBy { it.toString() }
-            uniqueKeys.forEach(::requireOwnedFilter)
+            uniqueKeys.forEach { requireOwnedFilter(it) }
             transaction {
                 uniqueKeys.forEach { key ->
                     val status = api.fwpm("FwpmFilterDeleteByKey0", handle, key.pointer)
@@ -1424,6 +1512,33 @@ internal object WindowsEgressGuard {
                         check("FwpmFilterDeleteByKey0", status)
                     }
                 }
+            }
+        }
+
+        /** Replace the owned persistent guard without exposing an unprotected interval. */
+        fun replaceGuardFilters(filters: List<FilterSpec>, routes: List<OwnedRoute>?) {
+            transaction {
+                val record = readMarker() ?: throw WindowsEgressGuardException("Windows WFP recovery marker is missing")
+                val keys = record.filterKeys.map { Guid.from(it) }
+                require(keys.isNotEmpty() && keys.size <= WindowsEgressGuardLimits.MAX_FILTERS)
+                require(keys.distinctBy { it.toString() }.size == keys.size)
+                require(filters.isNotEmpty() && filters.size <= WindowsEgressGuardLimits.MAX_FILTERS)
+                val nextKeys = filters.dropLast(1).map { it.key.toString() } + markerFilterKey.toString()
+                val next = RecoveryRecord(record.owner, nextKeys, routes ?: record.routes)
+                replaceFiltersInTransaction(keys, attachRecoveryMarker(filters, next.encode()))
+            }
+        }
+
+        private fun replaceFiltersInTransaction(keys: List<Guid>, replacements: List<FilterSpec>) {
+            keys.forEach { requireOwnedFilter(it, requirePresent = true) }
+            keys.forEach { key ->
+                check("FwpmFilterDeleteByKey0", api.fwpm("FwpmFilterDeleteByKey0", handle, key.pointer))
+            }
+            replacements.forEach { spec ->
+                val (filter, retained) = filterStructure(spec, providerKey, subLayerKey)
+                check("FwpmFilterAdd0", api.fwpm("FwpmFilterAdd0", handle, filter.pointer, null, null))
+                Reference.reachabilityFence(retained)
+                Reference.reachabilityFence(filter)
             }
         }
 
@@ -1439,11 +1554,14 @@ internal object WindowsEgressGuard {
             return true
         }
 
-        private fun requireOwnedFilter(key: Guid) {
+        private fun requireOwnedFilter(key: Guid, requirePresent: Boolean = false) {
             val output = Memory(Native.POINTER_SIZE.toLong())
             output.clear()
             val status = api.fwpm("FwpmFilterGetByKey0", handle, key.pointer, output)
-            if (Integer.toUnsignedLong(status) == FWP_E_FILTER_NOT_FOUND) return
+            if (Integer.toUnsignedLong(status) == FWP_E_FILTER_NOT_FOUND) {
+                if (requirePresent) throw WindowsEgressGuardException("Owned WFP filter disappeared before replacement")
+                return
+            }
             check("FwpmFilterGetByKey0", status)
             val pointer = output.getPointer(0L)
                 ?: throw WindowsEgressGuardException("WFP returned an empty filter while verifying ownership")

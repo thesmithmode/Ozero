@@ -208,6 +208,25 @@ class StartSequenceCoordinatorBehaviorTest {
     }
 
     @Test
+    fun `cancellation while establishing custom TUN does not retry or report failure`() = runTest {
+        val first = CustomTunEngine(EngineId.BYEDPI, 2102)
+        val second = FakeEnginePlugin(EngineId.WARP, capabilities = tunnelCapabilities())
+        val fixture = startFixture(
+            first, second,
+            settings = SettingsModel(manualEngine = null, engineAutoPriority = listOf(first.id, second.id)),
+        )
+        val builder = mockk<VpnService.Builder>(relaxed = true) {
+            every { establish() } throws kotlinx.coroutines.CancellationException("cancelled")
+        }
+        every { fixture.tunBuilderHelper.applyEngineTunSpec(any(), any()) } returns builder
+
+        assertFailsWith<kotlinx.coroutines.CancellationException> { fixture.coordinator.run() }
+        assertEquals(0, first.attachedFds.size)
+        assertEquals(0, second.startedConfigs.size)
+        verify(exactly = 0) { fixture.engineWatchdog.handleEngineFailure(any(), any()) }
+    }
+
+    @Test
     fun `cancellation while attaching TUN does not retry`() = runTest {
         val first = CustomTunEngine(EngineId.BYEDPI, 2102, onAttach = {
             throw kotlinx.coroutines.CancellationException("cancelled")
@@ -220,7 +239,7 @@ class StartSequenceCoordinatorBehaviorTest {
         val tun = mockk<ParcelFileDescriptor>(relaxed = true)
         val duplicate = mockk<ParcelFileDescriptor>(relaxed = true) { every { detachFd() } returns 2103 }
         every { tun.dup() } returns duplicate
-        val builder = mockk<VpnService.Builder> { every { establish() } returns tun }
+        val builder = mockk<VpnService.Builder>(relaxed = true) { every { establish() } returns tun }
         every { fixture.tunBuilderHelper.applyEngineTunSpec(any(), any()) } returns builder
         fixture.establishedTunFd(tun)
 
@@ -858,7 +877,8 @@ class StartSequenceCoordinatorBehaviorTest {
 
         assertEquals(1, splitRules.allowlistReads)
         assertEquals(0, splitRules.blocklistReads)
-        assertEquals(1, fixture.settingsRepository.reads)
+        // Initial snapshot plus the post-start selection check.
+        assertEquals(2, fixture.settingsRepository.reads)
         verify(exactly = 1) {
             fixture.tunBuilderHelper.buildTunBuilder(
                 match {
@@ -924,7 +944,8 @@ class StartSequenceCoordinatorBehaviorTest {
 
         assertEquals(0, splitRules.allowlistReads)
         assertEquals(1, splitRules.blocklistReads)
-        assertEquals(1, fixture.settingsRepository.reads)
+        // Initial snapshot plus the post-start selection check.
+        assertEquals(2, fixture.settingsRepository.reads)
         verify(exactly = 1) {
             fixture.tunBuilderHelper.buildTunBuilder(
                 match {
@@ -2209,6 +2230,317 @@ class StartSequenceCoordinatorBehaviorTest {
         assertTrue(history.candidates(1, listOf(first.id)).isEmpty())
     }
 
+    @Test
+    fun `manual engine startup failure never falls back to another available engine`() = runTest {
+        val first = FakeEnginePlugin(
+            EngineId.BYEDPI,
+            capabilities = standaloneProxyCapabilities(),
+            startResult = StartResult.Failure("failed"),
+        )
+        val second = FakeEnginePlugin(EngineId.WARP, capabilities = standaloneProxyCapabilities())
+        val fixture = startFixture(
+            first, second,
+            settings = SettingsModel(
+                trafficMode = TrafficMode.PROXY,
+                manualEngine = first.id,
+                engineAutoPriority = listOf(first.id, second.id),
+            ),
+            network = { 1 },
+        )
+
+        fixture.coordinator.run()
+
+        assertEquals(1, first.startedConfigs.size)
+        assertEquals(0, second.startedConfigs.size)
+        assertEquals(null, fixture.coordinator.claimConfirmedFailure(first.id))
+        verify(exactly = 1) { fixture.engineWatchdog.handleEngineFailure(first.id, any()) }
+    }
+
+    @Test
+    fun `changing automatic priority during successful startup rejects the stale connection`() = runTest {
+        val initial = SettingsModel(
+            trafficMode = TrafficMode.PROXY,
+            engineAutoPriority = listOf(EngineId.BYEDPI, EngineId.WARP),
+        )
+        val settings = MutableStateFlow(initial)
+        val history = EngineAttemptHistory { 0L }
+        val first = FakeEnginePlugin(
+            EngineId.BYEDPI,
+            capabilities = standaloneProxyCapabilities(),
+            onStart = { settings.value = initial.copy(engineAutoPriority = initial.engineAutoPriority.reversed()) },
+        )
+        val second = FakeEnginePlugin(EngineId.WARP, capabilities = standaloneProxyCapabilities())
+        val fixture = startFixture(
+            first, second, settings = initial, settingsFlow = settings, history = history, network = { 1 },
+        )
+
+        fixture.coordinator.run()
+
+        assertTrue(fixture.stopRequested.get())
+        assertEquals(0, second.startedConfigs.size)
+        assertEquals(null, history.lastSucceeded(1))
+        assertEquals(null, fixture.coordinator.claimConfirmedFailure(first.id))
+        verify(exactly = 1) {
+            fixture.engineWatchdog.handleEngineFailure(first.id, "connection changed during startup")
+        }
+    }
+
+    @Test
+    fun `configuration revision changed during startup rejects the stale connection`() = runTest {
+        var revision = 1L
+        val history = EngineAttemptHistory { 0L }
+        val first = FakeEnginePlugin(
+            EngineId.BYEDPI,
+            capabilities = standaloneProxyCapabilities(),
+            onStart = { revision++ },
+        )
+        val second = FakeEnginePlugin(EngineId.WARP, capabilities = standaloneProxyCapabilities())
+        val fixture = startFixture(
+            first, second,
+            settings = SettingsModel(trafficMode = TrafficMode.PROXY, engineAutoPriority = listOf(first.id, second.id)),
+            history = history,
+            network = { 1 },
+            configRevision = { revision },
+        )
+
+        fixture.coordinator.run()
+
+        assertTrue(fixture.stopRequested.get())
+        assertEquals(null, history.lastSucceeded(1))
+        assertEquals(null, fixture.coordinator.claimConfirmedFailure(first.id))
+        assertEquals(0, second.startedConfigs.size)
+    }
+
+    @Test
+    fun `configuration revision changed during a failed startup prevents retry and history updates`() = runTest {
+        var revision = 1L
+        val history = EngineAttemptHistory { 0L }
+        val first = FakeEnginePlugin(
+            EngineId.BYEDPI,
+            capabilities = standaloneProxyCapabilities(),
+            startResult = StartResult.Failure("failed"),
+            onStart = { revision++ },
+        )
+        val second = FakeEnginePlugin(EngineId.WARP, capabilities = standaloneProxyCapabilities())
+        val fixture = startFixture(
+            first, second,
+            settings = SettingsModel(trafficMode = TrafficMode.PROXY, engineAutoPriority = listOf(first.id, second.id)),
+            history = history,
+            network = { 1 },
+            configRevision = { revision },
+        )
+
+        fixture.coordinator.run()
+
+        assertEquals(0, second.startedConfigs.size)
+        assertEquals(listOf(first.id), history.candidates(1, listOf(first.id)))
+        verify(exactly = 1) {
+            fixture.engineWatchdog.handleEngineFailure(first.id, "automatic retry interrupted")
+        }
+    }
+
+    @Test
+    fun `failure for another engine cannot claim the active automatic retry`() = runTest {
+        val first = FakeEnginePlugin(EngineId.BYEDPI, capabilities = standaloneProxyCapabilities())
+        val second = FakeEnginePlugin(EngineId.WARP, capabilities = standaloneProxyCapabilities())
+        val fixture = startFixture(
+            first, second,
+            settings = SettingsModel(trafficMode = TrafficMode.PROXY, engineAutoPriority = listOf(first.id, second.id)),
+            network = { 1 },
+        )
+        fixture.coordinator.run()
+
+        assertEquals(null, fixture.coordinator.claimConfirmedFailure(second.id))
+        val retry = fixture.coordinator.claimConfirmedFailure(first.id)
+        assertTrue(retry != null)
+        retry()
+
+        assertEquals(1, first.stopCalls)
+        assertEquals(1, second.startedConfigs.size)
+    }
+
+    @Test
+    fun `disconnecting session cannot claim an automatic retry`() = runTest {
+        val first = FakeEnginePlugin(EngineId.BYEDPI, capabilities = standaloneProxyCapabilities())
+        val second = FakeEnginePlugin(EngineId.WARP, capabilities = standaloneProxyCapabilities())
+        val fixture = startFixture(
+            first, second,
+            settings = SettingsModel(trafficMode = TrafficMode.PROXY, engineAutoPriority = listOf(first.id, second.id)),
+            network = { 1 },
+        )
+        fixture.coordinator.run()
+        fixture.tunnelController.onDisconnecting()
+
+        assertEquals(null, fixture.coordinator.claimConfirmedFailure(first.id))
+        assertEquals(0, first.stopCalls)
+        assertEquals(0, second.startedConfigs.size)
+    }
+
+    @Test
+    fun `network change after retry claim reports interruption without starting another engine`() = runTest {
+        var network = 1
+        val history = EngineAttemptHistory { 0L }
+        val first = FakeEnginePlugin(EngineId.BYEDPI, capabilities = standaloneProxyCapabilities())
+        val second = FakeEnginePlugin(EngineId.WARP, capabilities = standaloneProxyCapabilities())
+        val fixture = startFixture(
+            first, second,
+            settings = SettingsModel(trafficMode = TrafficMode.PROXY, engineAutoPriority = listOf(first.id, second.id)),
+            history = history,
+            network = { network },
+        )
+        fixture.coordinator.run()
+        val retry = fixture.coordinator.claimConfirmedFailure(first.id)
+        assertTrue(retry != null)
+        network = 2
+
+        retry()
+
+        assertEquals(0, first.stopCalls)
+        assertEquals(0, second.startedConfigs.size)
+        assertEquals(listOf(first.id), history.candidates(1, listOf(first.id)))
+        verify(exactly = 1) {
+            fixture.engineWatchdog.handleEngineFailure(first.id, "automatic retry interrupted")
+        }
+    }
+
+    @Test
+    fun `failed engine cleanup blocks auto retry and does not cache an unconfirmed failure`() = runTest {
+        var stopAttempts = 0
+        val history = EngineAttemptHistory { 0L }
+        val first = FakeEnginePlugin(
+            EngineId.BYEDPI,
+            capabilities = standaloneProxyCapabilities(),
+            onStop = {
+                stopAttempts++
+                error("stop failed")
+            },
+        )
+        val second = FakeEnginePlugin(EngineId.WARP, capabilities = standaloneProxyCapabilities())
+        val fixture = startFixture(
+            first, second,
+            settings = SettingsModel(trafficMode = TrafficMode.PROXY, engineAutoPriority = listOf(first.id, second.id)),
+            history = history,
+            network = { 1 },
+        )
+        fixture.coordinator.run()
+        val retry = fixture.coordinator.claimConfirmedFailure(first.id)
+        assertTrue(retry != null)
+
+        retry()
+
+        assertEquals(1, stopAttempts)
+        assertEquals(0, second.startedConfigs.size)
+        assertEquals(listOf(first.id), history.candidates(1, listOf(first.id)))
+        verify(exactly = 1) {
+            fixture.engineWatchdog.handleEngineFailure(first.id, "automatic cleanup failed")
+        }
+    }
+
+    @Test
+    fun `cancellation during engine cleanup propagates without retry or failed engine history`() = runTest {
+        val history = EngineAttemptHistory { 0L }
+        val first = FakeEnginePlugin(
+            EngineId.BYEDPI,
+            capabilities = standaloneProxyCapabilities(),
+            onStop = { throw kotlinx.coroutines.CancellationException("cancel cleanup") },
+        )
+        val second = FakeEnginePlugin(EngineId.WARP, capabilities = standaloneProxyCapabilities())
+        val fixture = startFixture(
+            first, second,
+            settings = SettingsModel(trafficMode = TrafficMode.PROXY, engineAutoPriority = listOf(first.id, second.id)),
+            history = history,
+            network = { 1 },
+        )
+        fixture.coordinator.run()
+        val retry = fixture.coordinator.claimConfirmedFailure(first.id)
+        assertTrue(retry != null)
+
+        assertFailsWith<kotlinx.coroutines.CancellationException> { retry() }
+
+        assertEquals(0, second.startedConfigs.size)
+        assertEquals(listOf(first.id), history.candidates(1, listOf(first.id)))
+        verify(exactly = 0) { fixture.engineWatchdog.handleEngineFailure(any(), any()) }
+    }
+
+    @Test
+    fun `stop during auto cleanup prevents the next engine and does not record failure`() = runTest {
+        lateinit var fixture: StartFixture
+        val history = EngineAttemptHistory { 0L }
+        val first = FakeEnginePlugin(
+            EngineId.BYEDPI,
+            capabilities = standaloneProxyCapabilities(),
+            onStop = { fixture.state.stopping.set(true) },
+        )
+        val second = FakeEnginePlugin(EngineId.WARP, capabilities = standaloneProxyCapabilities())
+        fixture = startFixture(
+            first, second,
+            settings = SettingsModel(trafficMode = TrafficMode.PROXY, engineAutoPriority = listOf(first.id, second.id)),
+            history = history,
+            network = { 1 },
+        )
+        fixture.coordinator.run()
+        val retry = fixture.coordinator.claimConfirmedFailure(first.id)
+        assertTrue(retry != null)
+
+        retry()
+
+        assertEquals(1, first.stopCalls)
+        assertEquals(0, second.startedConfigs.size)
+        assertEquals(listOf(first.id), history.candidates(1, listOf(first.id)))
+        verify(exactly = 0) { fixture.engineWatchdog.handleEngineFailure(any(), any()) }
+    }
+
+    @Test
+    fun `configuration revision changed during cleanup interrupts automatic continuation`() = runTest {
+        var revision = 1L
+        val history = EngineAttemptHistory { 0L }
+        val first = FakeEnginePlugin(
+            EngineId.BYEDPI,
+            capabilities = standaloneProxyCapabilities(),
+            onStop = { revision++ },
+        )
+        val second = FakeEnginePlugin(EngineId.WARP, capabilities = standaloneProxyCapabilities())
+        val fixture = startFixture(
+            first, second,
+            settings = SettingsModel(trafficMode = TrafficMode.PROXY, engineAutoPriority = listOf(first.id, second.id)),
+            history = history,
+            network = { 1 },
+            configRevision = { revision },
+        )
+        fixture.coordinator.run()
+        val retry = fixture.coordinator.claimConfirmedFailure(first.id)
+        assertTrue(retry != null)
+
+        retry()
+
+        assertEquals(1, first.stopCalls)
+        assertEquals(0, second.startedConfigs.size)
+        assertEquals(listOf(first.id), history.candidates(1, listOf(first.id)))
+        verify(exactly = 1) {
+            fixture.engineWatchdog.handleEngineFailure(first.id, "automatic retry interrupted")
+        }
+    }
+
+    @Test
+    fun `permission check failure after TUN establishment error does not start another engine`() = runTest {
+        val first = FakeEnginePlugin(EngineId.BYEDPI, capabilities = tunnelCapabilities())
+        val second = FakeEnginePlugin(EngineId.WARP, capabilities = tunnelCapabilities())
+        val fixture = startFixture(
+            first, second,
+            settings = SettingsModel(manualEngine = null, engineAutoPriority = listOf(first.id, second.id)),
+            vpnPermissionGranted = { error("permission service unavailable") },
+        )
+        val failedBuilder = mockk<VpnService.Builder> { every { establish() } returns null }
+        every { fixture.tunBuilderHelper.buildTunBuilder(any(), any(), any()) } returns failedBuilder
+
+        fixture.coordinator.run()
+
+        assertEquals(1, first.startedConfigs.size)
+        assertEquals(0, second.startedConfigs.size)
+        verify(exactly = 1) { fixture.engineWatchdog.handleEngineFailure(first.id, "VPN interface unavailable") }
+        assertTrue(fixture.stopRequested.get())
+    }
+
     private fun startFixture(
         vararg engines: EnginePlugin,
         settings: SettingsModel,
@@ -2218,6 +2550,7 @@ class StartSequenceCoordinatorBehaviorTest {
         chainOrchestrator: ChainOrchestrator = ChainOrchestrator(engines.toSet()),
         history: EngineAttemptHistory? = null,
         network: () -> Any? = { null },
+        configRevision: () -> Long = { 0L },
         vpnPermissionGranted: () -> Boolean = { true },
     ): StartFixture {
         val tunnelController = TunnelController()
@@ -2269,6 +2602,7 @@ class StartSequenceCoordinatorBehaviorTest {
             stopVpnRequest = { stopRequested.set(true) },
             attemptHistory = history,
             physicalNetwork = network,
+            configRevision = configRevision,
             vpnPermissionGranted = vpnPermissionGranted,
         )
         return StartFixture(

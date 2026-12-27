@@ -34,7 +34,7 @@ class DesktopCiProcessTest(unittest.TestCase):
         gate = self.job_block("desktop-final-gate")
         self.assertIn("- compare-ui", gate)
         self.assertIn("needs.compare-ui.result", gate)
-        self.assertIn('"UI comparison:$UI_COMPARISON_RESULT"', gate)
+        self.assertIn('"$UI_COMPARISON_REQUIRED" == true && "$UI_COMPARISON_RESULT" != success', gate)
         self.assertIn("uses: ./.github/workflows/compare-ui.yml", self.ci_workflow)
         for platform in ("android", "desktop"):
             self.assertIn(f"compare_{platform}_run:", self.ci_workflow)

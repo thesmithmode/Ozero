@@ -164,6 +164,10 @@ object SingboxDesktopConfigInspector {
     }
 
     private fun collectUpstreamHosts(outbound: JSONObject, hosts: MutableSet<String>) {
+        val protocol = outbound.optString("type").lowercase(Locale.ROOT)
+        require(protocol != "openconnect" && protocol != "ikev2-client") {
+            "Import a single VPN endpoint without native sing-box configuration"
+        }
         val pending = ArrayDeque<Any>()
         pending.addLast(outbound)
         while (pending.isNotEmpty()) {

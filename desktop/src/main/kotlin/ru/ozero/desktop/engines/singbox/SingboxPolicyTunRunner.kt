@@ -1,5 +1,8 @@
 package ru.ozero.desktop.engines.singbox
 
+import ru.ozero.desktop.vpn.windows.WindowsHevPrivilegedProvider
+import ru.ozero.desktop.vpn.windows.service.WindowsAutoGuard
+import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 import java.io.IOException
 import java.io.InputStream
 import java.net.InetAddress
@@ -85,6 +88,15 @@ internal class SingboxPolicyTunRunner(
         private set
 
     fun state(): State = currentState
+
+    fun primaryTargetExited(): Boolean {
+        if (currentState !is State.Failed) return false
+        val target = targets.firstOrNull() ?: return false
+        return runCatching {
+            val exit = target.exitSignal()?.toCompletableFuture() ?: return false
+            exit.isDone && !exit.isCompletedExceptionally && target.isExited()
+        }.getOrDefault(false)
+    }
 
     val retainedTargetIds: List<String> get() = targets.map(PolicyTunTarget::engineId)
 
@@ -533,9 +545,13 @@ internal class SingboxPolicyTunRunner(
         internal fun extractGuardedBundled(guard: LinuxStartupGuardLease): SingboxPolicyTunRunner =
             extractWithStartupGuard(guard, directSmoke = false)
 
+        internal fun extractWindowsGuardedBundled(guard: WindowsAutoGuard): SingboxPolicyTunRunner =
+            extractWithStartupGuard(null, directSmoke = false, windowsAutoGuard = guard)
+
         private fun extractWithStartupGuard(
             startupGuard: LinuxStartupGuardLease?,
             directSmoke: Boolean,
+            windowsAutoGuard: WindowsAutoGuard? = null,
         ): SingboxPolicyTunRunner =
             extractBundled(
                 runtimeExtractor = BundledSingboxRuntime::extract,
@@ -551,6 +567,7 @@ internal class SingboxPolicyTunRunner(
                 },
                 startupGuard = startupGuard,
                 directSmoke = directSmoke,
+                windowsAutoGuard = windowsAutoGuard,
             )
 
         internal fun resolveStartupGuardedUpstreams(hosts: List<String>, ipv6Enabled: Boolean): List<String> {
@@ -627,7 +644,7 @@ internal class SingboxPolicyTunRunner(
             runtimeExtractor: () -> BundledSingboxRuntime,
             operatingSystem: String,
             processFactory: (linux: Boolean, runtime: BundledSingboxRuntime) -> PolicyTunProcess,
-        ): SingboxPolicyTunRunner = extractBundled(runtimeExtractor, operatingSystem, processFactory, null, false)
+        ): SingboxPolicyTunRunner = extractBundled(runtimeExtractor, operatingSystem, processFactory, null, false, null)
 
         private fun extractBundled(
             runtimeExtractor: () -> BundledSingboxRuntime,
@@ -635,8 +652,10 @@ internal class SingboxPolicyTunRunner(
             processFactory: (linux: Boolean, runtime: BundledSingboxRuntime) -> PolicyTunProcess,
             startupGuard: LinuxStartupGuardLease?,
             directSmoke: Boolean,
+            windowsAutoGuard: WindowsAutoGuard?,
         ): SingboxPolicyTunRunner {
             require(startupGuard == null || operatingSystem.startsWith("Linux", ignoreCase = true))
+            require(windowsAutoGuard == null || operatingSystem.startsWith("Windows", ignoreCase = true))
             val runtime = runtimeExtractor()
             try {
                 val os = operatingSystem
@@ -657,12 +676,17 @@ internal class SingboxPolicyTunRunner(
                 } else {
                     PolicyTunDeviceLeaseFactory { AutoCloseable {} }
                 }
-                val windowsPolicyHev = if (windows) WindowsPolicyHevBridge() else null
+                val windowsPolicyHev = if (windows) {
+                    WindowsPolicyHevBridge(
+                        WindowsHevPrivilegedProvider(WindowsNetworkBrokerClient.shared, windowsAutoGuard),
+                    )
+                } else null
                 val policyProcess = processFactory(linux, runtime)
                 val routeFactory = object : PolicyTunRouteLeaseFactory {
                     override fun activate(config: SingboxPolicyTunConfig, consentHandover: Boolean): AutoCloseable =
                         activatePolicyRoute(
                             config, consentHandover, linux, startupGuard, windowsPolicyHev, policyProcess, null,
+                            windowsAutoGuard?.guarded == true,
                         )
 
                     override fun activate(
@@ -671,6 +695,7 @@ internal class SingboxPolicyTunRunner(
                         identity: LinuxRouteHandoverIdentity?,
                     ): AutoCloseable = activatePolicyRoute(
                         config, consentHandover, linux, startupGuard, windowsPolicyHev, policyProcess, identity,
+                        windowsAutoGuard?.guarded == true,
                     )
                 }
                 return SingboxPolicyTunRunner(
@@ -696,12 +721,14 @@ internal class SingboxPolicyTunRunner(
             windowsPolicyHev: WindowsPolicyTunBridge?,
             process: PolicyTunProcess,
             handoverIdentity: LinuxRouteHandoverIdentity?,
+            guardedWindows: Boolean,
         ): ResolvedPolicyTunRouteLease {
             val hosts = when {
                 linux &&
                     config.upstreamHosts.isEmpty() &&
                     isMarkedStandaloneByeDpi("byedpi", config.linuxByeDpiLeaseId) -> emptyList()
-                startupGuard != null -> resolveStartupGuardedUpstreams(config.upstreamHosts, config.upstreamIpv6Enabled)
+                startupGuard != null || guardedWindows ->
+                    resolveStartupGuardedUpstreams(config.upstreamHosts, config.upstreamIpv6Enabled)
                 else -> UpstreamBypassResolver().resolve(config.upstreamHosts, config.upstreamIpv6Enabled)
             }
             val plan = policyRoutePlan(config, hosts, linux, consentHandover, handoverIdentity)
@@ -954,6 +981,7 @@ internal class PolicyTunTargetProxy private constructor(
     private val engineOwner: AutoCloseable?,
     private val routingTarget: ru.ozero.desktop.vpn.routing.DesktopRoutingProxyTarget,
     private val markedByeDpiSupportsIpv6: Boolean,
+    override val enterpriseDns: Boolean,
 ) : PolicyTunTarget {
     private var closed = false
 
@@ -1038,6 +1066,11 @@ internal class PolicyTunTargetProxy private constructor(
             require((engine.id == "byedpi") == (routingEngineId == "byedpi")) {
                 "Standalone ByeDPI cannot masquerade as another policy target."
             }
+            if (engine is DesktopEnterpriseVpnEngine) {
+                require(routingEngineId == engine.id && upstreamHosts == engine.upstreamHosts) {
+                    "A manual VPN target must use its own endpoint."
+                }
+            }
             val automaticOpera = engine.id == ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory.OPERA_ID &&
                 routingEngineId == "opera" &&
                 ru.ozero.desktop.engines.opera.OperaDesktopConfig.parse(configJson).serverAddress == null
@@ -1080,6 +1113,7 @@ internal class PolicyTunTargetProxy private constructor(
             }
             val (routingTarget, protectedHosts) = try {
                 val selectedHosts = when {
+                    engine is DesktopEnterpriseVpnEngine -> engine.upstreamHosts
                     engine is ru.ozero.desktop.engines.gfvpn.StagedGfVpnV2Engine ->
                         engine.engine.policyUpstreamHosts(upstreamHosts)
                     engine.id == ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory.OPERA_ID ->
@@ -1102,6 +1136,7 @@ internal class PolicyTunTargetProxy private constructor(
                 session = session,
                 engineOwner = owner,
                 routingTarget = routingTarget,
+                enterpriseDns = engine is DesktopEnterpriseVpnEngine,
                 markedByeDpiSupportsIpv6 = isMarkedStandaloneByeDpi(routingEngineId, session.linuxByeDpiLeaseId) &&
                     supportsByeDpiPolicyIpv6(configJson),
             )

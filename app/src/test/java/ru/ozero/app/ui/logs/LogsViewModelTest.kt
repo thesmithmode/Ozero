@@ -22,6 +22,9 @@ import ru.ozero.app.logging.LogEntry
 import ru.ozero.app.logging.LogLevel
 import ru.ozero.app.logging.LogcatReader
 import ru.ozero.app.logging.UnifiedLogger
+import ru.ozero.enginescore.RouteLogEvent
+import ru.ozero.enginescore.RouteNetwork
+import ru.ozero.enginescore.RoutePath
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -121,6 +124,15 @@ class LogsViewModelTest {
         assertTrue(!result.contains("abcdefghijklmnopqrstuvwxyzABCDEF0123456789"))
         assertTrue(!result.contains("vless://secret@example.com/path"))
         assertTrue(!result.contains("user:pass"))
+    }
+
+    @Test
+    fun `clipboard sanitization preserves separate lines and complete long journals`() {
+        val source = (1..100).joinToString("\n", postfix = "\n") { "entry-$it password=example" }
+        val result = sanitizeClipboardLogText(source)
+        assertEquals(100, result.lineSequence().count { it.isNotEmpty() })
+        assertTrue(result.contains("entry-100 password=<redacted-token>"))
+        assertTrue(result.endsWith("\n"))
     }
 
     @Test
@@ -246,6 +258,25 @@ class LogsViewModelTest {
         val result = vm.copyFiltered(LogLevel.ERROR)
 
         assertEquals("", result)
+    }
+
+    @Test
+    fun `copy and share include typed route events at their info severity`() = runTest(dispatcher) {
+        initUnifiedLogger()
+        val events = listOf(
+            RouteLogEvent(1, RouteNetwork.TCP, RoutePath.DIRECT, 0),
+            RouteLogEvent(2, RouteNetwork.UDP, RoutePath.PROXY, 1),
+        )
+        val all = vm.copyAll(events)
+        assertTrue(all.contains("#1 TCP DIRECT"))
+        assertTrue(all.indexOf("#1 TCP DIRECT") < all.indexOf("#2 UDP PROXY"))
+        assertEquals(all, vm.copyFiltered(LogLevel.INFO, events))
+        assertEquals("", vm.copyFiltered(LogLevel.WARN, events))
+        var ready: File? = null
+        vm.createFilteredFile(LogLevel.INFO, events) { ready = it }
+        runCurrent()
+        assertEquals(all, assertNotNull(ready).readText())
+        assertTrue(!all.contains("secret.example"))
     }
 
     @Test

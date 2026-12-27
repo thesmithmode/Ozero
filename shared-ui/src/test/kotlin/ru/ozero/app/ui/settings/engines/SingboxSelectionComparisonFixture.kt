@@ -33,14 +33,12 @@ internal fun SingboxSelectionComparisonFixture(automatic: Boolean, onAutomatic: 
                     selected = automatic,
                     enabled = true,
                     title = "Automatic selection",
-                    description = "Select the fastest available server",
                     modifier = Modifier.testTag("comparison_auto").selectable(
                         selected = automatic, role = Role.RadioButton, onClick = { onAutomatic(true) },
                     ),
                 )
                 SingboxChainHeading(
                     title = "sing-box chain",
-                    summary = "The selected server connects through this chain.",
                     empty = "No chain configured",
                 )
                 SingboxSubscriptionHeader(

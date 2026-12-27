@@ -34,7 +34,11 @@ interface ProxyProfileDao {
     @Query("SELECT * FROM proxy_profiles ORDER BY groupId ASC, userOrder ASC, id ASC LIMIT :limit")
     fun getAllLimitedFlow(limit: Int): Flow<List<ProxyProfile>>
 
-    @Query("SELECT * FROM proxy_profiles ORDER BY groupId ASC, userOrder ASC, id ASC LIMIT :limit")
+    // Persisted protocol ids 7 and 8 are manual-only endpoints.
+    @Query("""
+        SELECT * FROM proxy_profiles WHERE protocolType NOT IN (7, 8)
+        ORDER BY groupId ASC, userOrder ASC, id ASC LIMIT :limit
+    """)
     fun getAutoCandidatesFlow(limit: Int): Flow<List<ProxyProfile>>
 
     @Query("SELECT * FROM proxy_profiles WHERE groupId = :groupId ORDER BY userOrder ASC, id ASC")
@@ -49,7 +53,10 @@ interface ProxyProfileDao {
     @Query("SELECT * FROM proxy_profiles WHERE groupId = :groupId ORDER BY userOrder ASC, id ASC LIMIT :limit")
     suspend fun getByGroupIdLimited(groupId: Long, limit: Int): List<ProxyProfile>
 
-    @Query("SELECT * FROM proxy_profiles WHERE groupId = :groupId ORDER BY userOrder ASC, id ASC LIMIT :limit")
+    @Query("""
+        SELECT * FROM proxy_profiles WHERE groupId = :groupId AND protocolType NOT IN (7, 8)
+        ORDER BY userOrder ASC, id ASC LIMIT :limit
+    """)
     suspend fun getAutoCandidatesByGroupId(groupId: Long, limit: Int): List<ProxyProfile>
 
     @Query("DELETE FROM proxy_profiles WHERE groupId = :groupId")

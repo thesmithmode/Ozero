@@ -276,13 +276,6 @@ fun RoutingActionSelector(
             }
         }
     }
-    if (selected.kind == RoutingGroupActionKind.AUTO) {
-        Text(
-            "Используется выбранный профиль текущего движка. Если профиль настроен на автоматический выбор " +
-                "сервера, его выбирает сам движок. Правило не выбирает сервер.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-    }
     if (selected.kind == RoutingGroupActionKind.ENGINE && selected.engineId !in engines) {
         Text("Выбранный движок недоступен. Выберите доступное действие.", color = MaterialTheme.colorScheme.error)
     }

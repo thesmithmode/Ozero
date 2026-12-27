@@ -83,6 +83,8 @@ android {
     packaging {
         jniLibs.keepDebugSymbols += "**/libopera_proxy.so"
         jniLibs.keepDebugSymbols += "**/libusque.so"
+        jniLibs.keepDebugSymbols += "**/libozero_endpoint.so"
+        jniLibs.keepDebugSymbols += "**/libozero_psiphon.so"
         resources {
             excludes +=
                 setOf(
@@ -98,9 +100,21 @@ android {
 }
 
 tasks.matching { it.name == "packageDebug" || it.name == "packageRelease" }.configureEach {
+    for (runtime in listOf("endpoint", "psiphon")) {
+        inputs.file(rootProject.file("engine-singbox/build/$runtime-assets/$runtime/LICENSE"))
+            .withPropertyName("${runtime}License")
+    }
+    inputs.file(rootProject.file("engine-singbox/build/endpoint-assets/endpoint/SOURCE.txt"))
+        .withPropertyName("endpointSource")
+    inputs.dir(rootProject.file("engine-singbox/build/psiphon-assets/psiphon"))
+        .withPropertyName("psiphonNotices")
     supportedAbis.forEach { abi ->
         inputs.file(rootProject.file("engine-masque/build/native/$abi/libusque.so"))
             .withPropertyName("masqueNative_$abi")
+        for (runtime in listOf("endpoint", "psiphon")) {
+            inputs.file(rootProject.file("engine-singbox/build/native/$abi/libozero_$runtime.so"))
+                .withPropertyName("${runtime}Native_$abi")
+        }
     }
 }
 

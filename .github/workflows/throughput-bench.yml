@@ -43,7 +43,14 @@ jobs:
         run: ./gradlew :engine-byedpi:downloadBinaries --stacktrace
 
       - name: Build MASQUE native transport
+        id: masque
         uses: ./.github/actions/build-masque
+
+      - name: Stage manual connection runtimes for arm64-v8a
+        uses: ./.github/actions/stage-manual-runtimes
+        with:
+          target: arm64-v8a
+          ndk-path: ${{ steps.masque.outputs.ndk-path }}
 
       - name: Build debug APK + androidTest APK
         run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace

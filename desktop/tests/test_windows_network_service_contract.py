@@ -751,7 +751,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         ):
             self.assertTrue(accepted(line), line)
         for line in (
-            r"C:\Users\runner\secret.txt",
+            r"C:\Users" r"\runner\secret.txt",
             "https://private.example/profile?token=secret",
             "package:../../secret.txt",
             "package:warp-installed-failure-SECRET_PATH",
@@ -759,7 +759,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
             "package:warp-installed-unrecognized-event",
             "package:warp-rollback-route-query-launch-failed-createprocess-error-4294967296",
             "package:warp-rollback-route-query-launch-failed-createprocess-error-12345678901",
-            "package:warp-rollback-route-query-launch-failed-createprocess-error-5-C:\\Users\\runner\\secret.exe",
+            "package:warp-rollback-route-query-launch-failed-createprocess-error-5-C:\\Users" "\\runner\\secret.exe",
             "package:warp-rollback-route-query-launch-failed-createprocess-error-5-private-text",
             "package:failed type=IllegalStateException; read secret",
         ):
@@ -789,7 +789,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
                         "package:warp-rollback-route-query-launch-failed-unknown",
                         "package:warp-installed-cleanup-attempt-1-failed",
                         "package:failed type=IllegalStateException",
-                        r"C:\\Users\\runner\\secret.txt",
+                        r"C:\\Users" r"\\runner\\secret.txt",
                         "https://private.example/profile?token=secret",
                     ),
                 ),

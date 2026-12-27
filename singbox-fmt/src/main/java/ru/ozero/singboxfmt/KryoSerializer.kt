@@ -29,6 +29,8 @@ object KryoSerializer {
             register(TuicBean::class.java)
             register(AnyTlsBean::class.java)
             register(ModernTlsBean::class.java)
+            register(EnterpriseVpnBean::class.java)
+            register(LocalProxyBean::class.java)
         }
     }
 
@@ -117,7 +119,9 @@ object KryoSerializer {
                 bean is ShadowsocksBean ||
                 bean is Hysteria2Bean ||
                 bean is TuicBean ||
-                bean is AnyTlsBean,
+                bean is AnyTlsBean ||
+                bean is EnterpriseVpnBean ||
+                bean is LocalProxyBean,
         )
 
     private val semanticFields = ConcurrentHashMap<Class<*>, List<java.lang.reflect.Field>>()
@@ -200,6 +204,8 @@ object KryoSerializer {
         is Hysteria2Bean -> 4
         is TuicBean -> 5
         is AnyTlsBean -> 6
+        is EnterpriseVpnBean -> 7
+        is LocalProxyBean -> 8
         else -> throw KryoException("Unsupported persisted bean protocol")
     }
 }

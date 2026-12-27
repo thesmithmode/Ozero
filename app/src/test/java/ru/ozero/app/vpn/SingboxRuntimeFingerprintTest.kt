@@ -7,6 +7,8 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import ru.ozero.app.ui.settings.engines.singbox.SingboxProbeService
 import ru.ozero.enginesingbox.SingboxEngine
+import ru.ozero.singboxconfig.PersistedProtocol
+import ru.ozero.singboxfmt.EnterpriseVpnBean
 import ru.ozero.singboxfmt.KryoSerializer
 import ru.ozero.singboxfmt.VLESSBean
 import ru.ozero.singboxroom.entity.ProxyChainStep
@@ -17,6 +19,74 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 class SingboxRuntimeFingerprintTest {
+
+    @Test
+    fun `manual fingerprint ignores labels but detects credential changes without retaining the password`() {
+        fun endpoint(label: String, secret: String) = profile(2, KryoSerializer.serialize(EnterpriseVpnBean().apply {
+            protocol = "ikev2"
+            serverAddress = "192.0.2.1"
+            serverPort = 500
+            serverName = "vpn.example.org"
+            username = "user"
+            password = secret
+            name = label
+        })).copy(protocolType = PersistedProtocol.ENTERPRISE_VPN.id)
+        val first = endpoint("work", "private-password").runtimeBeanPayload()
+        assertEquals(first, endpoint("work renamed", "private-password").runtimeBeanPayload())
+        assertNotEquals(first, endpoint("work", "new-password").runtimeBeanPayload())
+        assertEquals(32, first.size)
+    }
+
+    @Test
+    fun `manual endpoint never participates in automatic restarts`() {
+        val enterprise = profile(2, KryoSerializer.serialize(EnterpriseVpnBean().apply {
+            protocol = "ikev2"
+            serverAddress = "192.0.2.1"
+            serverPort = 500
+            serverName = "vpn.example.org"
+            username = "user"
+            password = "password"
+        })).copy(protocolType = PersistedProtocol.ENTERPRISE_VPN.id)
+        val ordinary = profile(1, validBlob(1))
+        val selected = prefs(selected = SingboxEngine.SELECTED_AUTO)
+        val initial = singboxRuntimeFingerprint(selected, listOf(ordinary), emptyList())
+        val updated = singboxRuntimeFingerprint(selected, listOf(ordinary, enterprise), emptyList())
+        assertEquals(initial, updated)
+        assertEquals(enterprise.id, singboxRuntimeFingerprint(
+            prefs(selected = enterprise.id), listOf(enterprise), emptyList(),
+        ).selectedProfile?.id)
+    }
+
+    @Test
+    fun `manual endpoints do not fill the automatic fingerprint scan window`() {
+        val selected = androidx.datastore.preferences.core.longPreferencesKey("singbox_selected_profile_id")
+        val group = androidx.datastore.preferences.core.longPreferencesKey("singbox_auto_group_id")
+        val manual = (1L..2000L).map {
+            profile(it, byteArrayOf(1)).copy(groupId = 7, protocolType = PersistedProtocol.LOCAL_PROXY.id)
+        }
+        val ordinary = profile(2001, validBlob(2001)).copy(groupId = 7)
+        val all = manual + ordinary
+        for (settings in listOf(
+            mutablePreferencesOf(selected to SingboxEngine.SELECTED_AUTO),
+            mutablePreferencesOf(selected to SingboxEngine.SELECTED_AUTO, group to 7L),
+        )) {
+            val fingerprint = singboxRuntimeFingerprint(settings, all, emptyList())
+            assertEquals(listOf(ordinary.id), fingerprint.autoSelectProfiles.map { it.id })
+        }
+    }
+
+    @Test
+    fun `manual only group does not change automatic fingerprint country policy`() {
+        val selected = androidx.datastore.preferences.core.longPreferencesKey("singbox_selected_profile_id")
+        val excluded = stringSetPreferencesKey("singbox_auto_excluded_countries_7")
+        val settings = mutablePreferencesOf(selected to SingboxEngine.SELECTED_AUTO, excluded to setOf("DE"))
+        val ordinary = profile(1, validBlob(1)).copy(groupId = 8)
+        val manual = profile(2, byteArrayOf(1)).copy(groupId = 7, protocolType = PersistedProtocol.LOCAL_PROXY.id)
+        assertEquals(
+            singboxRuntimeFingerprint(settings, listOf(ordinary), emptyList()),
+            singboxRuntimeFingerprint(settings, listOf(ordinary, manual), emptyList()),
+        )
+    }
 
     @Test
     fun `automatic group and country policy participate in fingerprint`() {

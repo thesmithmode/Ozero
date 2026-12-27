@@ -18,6 +18,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -41,6 +44,9 @@ import ru.ozero.app.logging.LogLevel
 import ru.ozero.app.logging.LogcatReader
 import ru.ozero.app.logging.UnifiedLogger
 import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.enginescore.RouteLogEvent
+import ru.ozero.enginescore.RouteNetwork
+import ru.ozero.enginescore.RoutePath
 import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
@@ -96,6 +102,35 @@ class LogsScreenExportComposeTest {
     private fun advance(seconds: Long) {
         compose.runOnUiThread { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(seconds)) }
         compose.waitForIdle()
+    }
+
+    @Test
+    fun routeOnlyEventsReachCopyAndShareAndClearRemovesThem() {
+        LogFileStore.resetForTest()
+        checkNotNull(LogFileStore.init(app))
+        UnifiedLogger.clear()
+        compose.runOnUiThread {
+            model = LogsViewModel(buffer, reader).also { it.ioContext = Dispatchers.Main.immediate }
+        }
+        var routes by mutableStateOf(listOf(RouteLogEvent(1, RouteNetwork.TCP, RoutePath.DIRECT, 0)))
+        compose.setContent {
+            OzeroTheme {
+                LogsScreenWithRouteEvents(onBack = {}, viewModel = model, routeEvents = routes) {
+                    routes = emptyList()
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("#1 TCP DIRECT").assertIsDisplayed()
+        pick(LogsScreenTestTags.COPY_MENU, LogLevel.INFO)
+        assertTrue(checkNotNull(clipboard.primaryClip).getItemAt(0).text.toString().contains("#1 TCP DIRECT"))
+        pick(LogsScreenTestTags.EXPORT_FOOTER, LogLevel.INFO)
+        assertTrue(app.filesDir.resolve("logs/ozero_info.log").readText().contains("#1 TCP DIRECT"))
+        click(LogsScreenTestTags.CLEAR_TOP)
+        compose.onNodeWithText("#1 TCP DIRECT").assertDoesNotExist()
+        clipboard.setPrimaryClip(ClipData.newPlainText("previous", "note"))
+        pick(LogsScreenTestTags.COPY_MENU, LogLevel.INFO)
+        assertEquals("note", checkNotNull(clipboard.primaryClip).getItemAt(0).text)
     }
 
     @Test

@@ -56,25 +56,25 @@ internal class DesktopAutoHistory(private val history: EngineAttemptHistory = En
     }
 
     inner class Selection(private val network: List<Byte>?, val candidates: List<String>, private val version: Long) {
+        val knownNetwork: Boolean get() = network != null
         fun isCurrent(): Boolean = synchronized(this@DesktopAutoHistory) { version == generation }
         fun sameNetwork(fingerprint: List<String>?): Boolean = network == null || network == identity(fingerprint)
+        fun matchesKnownNetwork(fingerprint: List<String>?): Boolean = network != null && sameNetwork(fingerprint)
 
-        fun record(engine: String, outcome: DesktopEngineStartOutcome) = synchronized(this@DesktopAutoHistory) {
-            if (version != generation) return@synchronized
-            val key = network ?: return@synchronized
-            val id = EngineId.entries.firstOrNull { it.name == engine } ?: return@synchronized
-            when (outcome) {
-                DesktopEngineStartOutcome.Started -> history.succeeded(key, id)
-                is DesktopEngineStartOutcome.Failed -> {
-                    if (outcome.cleanupComplete && outcome.errorCode == "EGRESS_UNREACHABLE") {
-                        history.failed(key, id)
-                    } else {
-                        Unit
-                    }
+        fun record(engine: String, outcome: DesktopEngineStartOutcome, verified: Boolean = false) =
+            synchronized(this@DesktopAutoHistory) {
+                if (version != generation) return@synchronized
+                val key = network ?: return@synchronized
+                val id = EngineId.entries.firstOrNull { it.name == engine } ?: return@synchronized
+                if (outcome == DesktopEngineStartOutcome.Started && verified) {
+                    history.succeeded(key, id)
+                } else if (outcome is DesktopEngineStartOutcome.Failed &&
+                    outcome.cleanupComplete && outcome.errorCode == "EGRESS_UNREACHABLE"
+                ) {
+                    history.failed(key, id)
                 }
-                else -> Unit
+                Unit
             }
-        }
     }
 }
 

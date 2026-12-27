@@ -117,9 +117,7 @@ class SingboxSelectionComparisonScreenshotTest {
             view = LocalView.current
             SingboxChainComparisonFixture(order)
         }
-        val viewport = compose.onNodeWithTag("singbox_chain_viewport").assertIsDisplayed()
-        val bounds = viewport.fetchSemanticsNode().boundsInRoot
-        compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-chain-360.png") }
+        compose.onNodeWithTag("singbox_chain_viewport").assertIsDisplayed()
         compose.onNodeWithTag("chain-Berlin-down").performClick()
         assertEquals(listOf("Tokyo", "Berlin"), order.value)
     }
@@ -157,6 +155,7 @@ class SingboxSelectionComparisonScreenshotTest {
         }
         val viewport = compose.onNodeWithTag("singbox_android_screen").assertIsDisplayed()
         compose.onNodeWithText("Sing-box").assertIsDisplayed()
+        compose.onNodeWithText("Connects to the server with lowest ping, switches automatically when latency degrades").assertDoesNotExist()
         compose.onNodeWithText("Sing-box → ByeDPI").assertIsDisplayed()
         compose.onNodeWithText("Fixture subscription").assertIsDisplayed()
         compose.onAllNodesWithText("Berlin").assertCountEquals(2)
@@ -170,7 +169,7 @@ class SingboxSelectionComparisonScreenshotTest {
         chainState.value = chainState.value.copy(enabled = true)
         compose.waitForIdle()
         compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-chain-enabled-360.png") }
-        compose.selectAutomaticGroup(group.id.toString())
+        compose.selectAutomaticGroup(group.id.toString(), profiles.first().id.toString())
         verify(exactly = 1) { model.onPinProfile(profiles.first()) }
         verify(exactly = 1) { model.onSelectAutoGroup(group.id) }
         verify(exactly = 0) { model.onProfileSelect(any()) }
@@ -179,8 +178,7 @@ class SingboxSelectionComparisonScreenshotTest {
         compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-group-auto-360.png") }
         screenState.value = SingboxSettingsUiState(isAutoSelectMode = true)
         compose.onNodeWithTag("singbox_auto_mode_item").assertIsSelected().assertIsDisplayed()
-        compose.onNodeWithTag("singbox_more_button").performClick()
-        compose.onNodeWithTag("singbox-menu-auto").performClick()
+        compose.onNodeWithTag("singbox_auto_mode_item").performClick()
         verify(exactly = 1) { model.onSetAutoSelect(true) }
     }
 

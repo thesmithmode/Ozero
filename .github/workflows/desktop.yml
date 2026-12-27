@@ -40,8 +40,12 @@ env:
 
 jobs:
   android-ci:
-    if: github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')
+    if: >-
+      (github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+      (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC')
     uses: ./.github/workflows/ci.yml
+    with:
+      desktop-validation: true
     permissions:
       contents: read
       pull-requests: read
@@ -1854,6 +1858,10 @@ jobs:
           status=0
           env -u DISPLAY -u WAYLAND_DISPLAY GDK_BACKEND=x11 "$RUNNER_TEMP/ozero-auth-agent" || status=$?
           test "$status" -eq 80
+      - name: Stage manual connection runtimes for linux
+        uses: ./.github/actions/stage-manual-runtimes
+        with:
+          target: linux-x86_64
       - name: Build Debian package
         run: bash .github/scripts/gradle-retry.sh ./gradlew -p desktop packageDistributionForCurrentOS --build-cache --init-script ../.github/scripts/linux-kotlin-cache.init.gradle
       - name: Repack Linux package with root-owned network helper
@@ -1867,6 +1875,9 @@ jobs:
           shopt -s nullglob
           packages=(desktop/build/compose/binaries/main/deb/*.deb)
           test "${#packages[@]}" -eq 1
+          image=$(mktemp -d "$RUNNER_TEMP/ozero-deb-jar.XXXXXXXX")
+          dpkg-deb --fsys-tarfile "${packages[0]}" | tar -x -C "$image" --wildcards './opt/ozero/lib/app/Ozero Desktop-*.jar'
+          python3 scripts/verify_manual_runtimes.py "$image" linux-x86_64
           dir="$RUNNER_TEMP/ozero-linux-deb-candidate"
           mkdir -p "$dir"
           cp "${packages[0]}" "$dir/"
@@ -3539,6 +3550,10 @@ jobs:
           VERSION="${PACKAGE_VERSION%%-*}"
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "OZERO_DESKTOP_PACKAGE_VERSION=$VERSION" >> "$GITHUB_ENV"
+      - name: Stage manual connection runtimes for windows
+        uses: ./.github/actions/stage-manual-runtimes
+        with:
+          target: windows-x86_64
       - name: Build Windows executable
         shell: pwsh
         run: |
@@ -3613,6 +3628,8 @@ jobs:
           }
           $installers = @(Get-ChildItem -LiteralPath 'desktop/build/compose/binaries/main/exe' -Filter '*.exe' -File -ErrorAction Stop)
           if ($installers.Count -eq 0) { throw 'Compose did not produce a Windows EXE installer.' }
+      - name: Verify packaged manual connection runtimes for windows
+        run: python scripts/verify_manual_runtimes.py desktop/build/compose/binaries/main/app windows-x86_64
       - name: Stage third-party source directions with Windows executable
         shell: pwsh
         run: Copy-Item -LiteralPath 'desktop/src/main/resources/THIRD-PARTY-SOURCE.txt' -Destination 'desktop/build/compose/binaries/main/app/Ozero/THIRD-PARTY-SOURCE.txt'
@@ -4034,8 +4051,10 @@ jobs:
   compare-ui:
     needs: [android-ci, desktop-kotlin-tests, windows-tests]
     if: >-
-      always() && !cancelled() && github.event_name == 'push' && inputs.desktop-ref == '' &&
-      (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')
+      always() && !cancelled() &&
+      ((github.event_name == 'push' && inputs.desktop-ref == '' &&
+      (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+      (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
     uses: ./.github/workflows/compare-ui.yml
     permissions:
       contents: read
@@ -4118,6 +4137,7 @@ jobs:
         env:
           ANDROID_RESULT: ${{ needs.android-ci.result }}
           UI_COMPARISON_RESULT: ${{ needs.compare-ui.result }}
+          UI_COMPARISON_REQUIRED: ${{ (github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC') }}
           REPOSITORY_NATIVE_RESULT: ${{ needs.repository-native-coverage.result }}
           WHOLE_REPOSITORY_RESULT: ${{ needs.whole-repository-coverage.result }}
           REPOSITORY_COVERAGE_REQUIRED: ${{ github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot') }}
@@ -4154,8 +4174,9 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
+          echo "UI comparison: $UI_COMPARISON_RESULT"
+          if [[ "$UI_COMPARISON_REQUIRED" == true && "$UI_COMPARISON_RESULT" != success ]]; then failed=1; fi
           for result in \
-            "UI comparison:$UI_COMPARISON_RESULT" \
             "Android CI:$ANDROID_RESULT" \
             "Repository native coverage:$REPOSITORY_NATIVE_RESULT" \
             "Whole-repository coverage:$WHOLE_REPOSITORY_RESULT"; do

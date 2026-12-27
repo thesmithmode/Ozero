@@ -72,6 +72,37 @@ internal class MainSubscriptionActionsTest : MainDesktopActionFixture() {
     }
 
     @Test
+    fun `connected singbox choices persist for the next start without changing engine`() {
+        val third = cachedSource("Third", 2)
+        with(desktop) {
+            subscriptionGroups = groups + third
+            selectSubscriptionProfile(first.profiles.first())
+            val engine = userPreferences.effectiveManualEngineId()
+            val secondId = second.profiles.first().id
+            val thirdId = third.profiles.first().id
+            connectionSnapshot = connectionSnapshot.copy(state = State.VERIFIED)
+            changeSingboxChainMember(secondId, add = true)
+            changeSingboxChainMember(thirdId, add = true)
+            moveSingboxChainMember(secondId, 1)
+            assertEquals(listOf(thirdId, secondId), preferencesStore.load().singboxChainProfileIds)
+            changeSingboxChainMember(secondId, add = false)
+            assertEquals(listOf(thirdId), preferencesStore.load().singboxChainProfileIds)
+            selectSubscriptionProfile(second.profiles.first())
+            assertEquals(secondId, preferencesStore.load().selectedSingboxSubscriptionId())
+            pinSingboxProfile(second.profiles.first(), true)
+            assertEquals(secondId, preferencesStore.load().singboxPinnedProfileId)
+            unpinSingboxProfile(secondId)
+            assertNull(preferencesStore.load().singboxPinnedProfileId)
+            selectAutomaticSingbox(first.id)
+            assertEquals(first.id, preferencesStore.load().singboxAutoGroupId)
+            selectAutomaticSingbox()
+            assertEquals(true, preferencesStore.load().singboxAutoSelect)
+            assertEquals(engine, userPreferences.effectiveManualEngineId())
+            assertEquals(State.VERIFIED, connectionSnapshot.state)
+        }
+    }
+
+    @Test
     fun `moves respect boundaries and leave order unchanged after a failed write`() {
         with(desktop) {
             subscriptionGroups = groups
@@ -149,7 +180,7 @@ internal class MainSubscriptionActionsTest : MainDesktopActionFixture() {
             val idle = connectionSnapshot
             val selected = first.profiles.first()
             val transitions = listOf(
-                idle.copy(state = State.VERIFIED),
+                idle.copy(state = State.STARTING),
                 idle.copy(operationPending = true),
                 idle.copy(disconnecting = true),
             )

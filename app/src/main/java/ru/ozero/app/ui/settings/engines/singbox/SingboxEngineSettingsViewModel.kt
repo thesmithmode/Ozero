@@ -47,6 +47,7 @@ import ru.ozero.enginesingbox.SingboxPrefs
 import ru.ozero.enginesingbox.prioritizeSingboxAutoProfiles
 import ru.ozero.singboxconfig.BeanSupportDecision
 import ru.ozero.singboxconfig.ConfigBuilder
+import ru.ozero.singboxconfig.PersistedProtocol
 import ru.ozero.singboxfmt.KryoSerializer
 import ru.ozero.singboxroom.dao.ProxyChainDao
 import ru.ozero.singboxroom.dao.ProxyProfileDao
@@ -343,6 +344,9 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     }
 
     fun onChainProfileAdd(profile: ProxyProfile) {
+        if (profile.protocolType == PersistedProtocol.LOCAL_PROXY.id ||
+            profile.protocolType == PersistedProtocol.ENTERPRISE_VPN.id
+        ) return
         viewModelScope.launch {
             val current = proxyChainDao.getAll().map { it.profileId }
             if (profile.id !in current) {

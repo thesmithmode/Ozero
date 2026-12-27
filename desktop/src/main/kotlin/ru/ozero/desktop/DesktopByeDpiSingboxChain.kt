@@ -48,6 +48,7 @@ internal fun startByeDpiSingboxChainWithOutcome(
         ipv6Enabled = ipv6Enabled,
         dnsServerAddress = dnsServerAddress,
         handoverIdentity = handoverIdentity,
+        autoStart = cancellation?.protectedAutoStart,
         onCancelledCleanup = { cancellation?.confirmCancelledStartupCleanup() },
     ).thenApply { result ->
         result.toPolicyOutcome(emptyList(), "Не удалось закрыть неиспользованную цепочку движков.")
@@ -62,7 +63,7 @@ internal fun DesktopProxyConnection.StartOutcome.toChainOutcome(
 internal class OwnedSingboxProxyEngine(
     runtime: BundledSingboxRuntime,
     profile: SingboxDesktopProfile,
-) : ru.ozero.desktop.vpn.core.DesktopProxyEngine, AutoCloseable {
+) : ru.ozero.desktop.vpn.core.DesktopLoopbackOnlyProxyEngine, AutoCloseable {
     private val runtimeOwner = runtime
     private val delegate = runtime.createEngine(profile)
     override val id: String = "singbox"

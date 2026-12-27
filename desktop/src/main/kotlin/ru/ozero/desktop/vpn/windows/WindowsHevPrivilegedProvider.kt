@@ -6,12 +6,14 @@ import ru.ozero.desktop.vpn.forwarder.HevProcessHandle
 import ru.ozero.desktop.vpn.forwarder.HevRuntimePlatform
 import ru.ozero.desktop.vpn.forwarder.HevRuntimeResolver
 import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.desktop.vpn.windows.service.WindowsAutoGuard
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerProtocol
 import java.util.UUID
 
 class WindowsHevPrivilegedProvider internal constructor(
     private val broker: WindowsNetworkBrokerClient,
+    private val guard: WindowsAutoGuard? = null,
 ) : HevPrivilegedProvider {
     constructor() : this(WindowsNetworkBrokerClient.shared)
 
@@ -29,22 +31,32 @@ class WindowsHevPrivilegedProvider internal constructor(
         require(routePlan.interfaceName == request.tunnel.interfaceName && routePlan.mtu == request.tunnel.mtu) {
             "Windows HEV route plan must match the typed tunnel settings"
         }
-        return broker.startHevSession(
-            WindowsNetworkBrokerProtocol.Request.StartHev(
-                requestId = UUID.randomUUID(),
-                leaseId = UUID.randomUUID(),
-                proxyHost = request.proxyEndpoint.host,
-                proxyPort = request.proxyEndpoint.port,
-                socksCredentials = request.socksCredentials,
-                interfaceName = request.tunnel.interfaceName,
-                mtu = request.tunnel.mtu,
-                ipv4Address = request.tunnel.ipv4Address,
-                ipv6Address = request.tunnel.ipv6Address,
-                udpMode = request.tunnel.udpMode.name == "UDP",
-                wintunRingCapacityBytes = request.tunnel.wintunRingCapacityBytes,
-                startupGraceMillis = request.tunnel.startupGraceMillis,
-                routePlan = routePlan,
-            ),
-        )
+        val leaseId = UUID.randomUUID()
+        val token = guard?.beginStart(leaseId)
+        return try {
+            broker.startHevSession(
+                WindowsNetworkBrokerProtocol.Request.StartHev(
+                    requestId = UUID.randomUUID(),
+                    leaseId = leaseId,
+                    proxyHost = request.proxyEndpoint.host,
+                    proxyPort = request.proxyEndpoint.port,
+                    socksCredentials = request.socksCredentials,
+                    interfaceName = request.tunnel.interfaceName,
+                    mtu = request.tunnel.mtu,
+                    ipv4Address = request.tunnel.ipv4Address,
+                    ipv6Address = request.tunnel.ipv6Address,
+                    udpMode = request.tunnel.udpMode.name == "UDP",
+                    wintunRingCapacityBytes = request.tunnel.wintunRingCapacityBytes,
+                    startupGraceMillis = request.tunnel.startupGraceMillis,
+                    routePlan = routePlan,
+                    guardToken = token,
+                    autoProtected = guard != null,
+                ),
+                guard,
+            )
+        } catch (failure: Throwable) {
+            guard?.startFailed(leaseId)
+            throw failure
+        }
     }
 }

@@ -79,10 +79,21 @@ class WindowsNetworkServiceHostCallerIdentityMatrixTest {
 
         val caller = host.authenticateCaller(Pointer(0x44), allowed, pid = 12)
 
-        assertEquals(WindowsPipeCaller(USER_SID, sessionId = 7, processId = 12, local = true), caller)
+        assertEquals(WindowsPipeCaller(USER_SID, sessionId = 7, processId = 12, local = true,
+            processCreationTime100ns = 123456L), caller)
         assertTrue(native.events.indexOf("revert") > native.events.indexOf("open-process"))
         assertEquals(1, native.events.count { it == "close-token" })
         assertEquals(1, native.events.count { it == "close-process" })
+    }
+
+    @Test
+    fun `authentication rejects unavailable process creation time and closes process`() {
+        val native = NativeFake().apply { processTimesResult = 0 }
+        val host = WindowsNetworkServiceHost.WinApi(native, programFiles = { "C:\\Program Files" })
+        val allowed = WindowsPipeCaller(USER_SID, sessionId = 7, processId = 1, local = true)
+        assertThrows(IllegalStateException::class.java) { host.authenticateCaller(Pointer(0x44), allowed, pid = 12) }
+        assertEquals(1, native.events.count { it == "close-process" })
+        assertTrue("revert" in native.events)
     }
 
     @Test
@@ -105,6 +116,7 @@ class WindowsNetworkServiceHostCallerIdentityMatrixTest {
         val events = mutableListOf<String>()
         var queryTokenResult = 1
         var queryImageResult = 1
+        var processTimesResult = 1
         var tokenSessionId = 7
         var activeSessionId = 7
         var imagePath = "c:/program files/ozero/ozero.exe"
@@ -123,6 +135,10 @@ class WindowsNetworkServiceHostCallerIdentityMatrixTest {
             "ProcessIdToSessionId" -> {
                 (arguments[1] as Memory).setInt(0, 7)
                 1
+            }
+            "GetProcessTimes" -> {
+                (arguments[1] as Memory).setLong(0, 123456L)
+                processTimesResult
             }
             "QueryFullProcessImageNameW" -> {
                 events += "query-image"

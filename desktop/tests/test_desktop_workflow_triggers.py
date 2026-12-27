@@ -28,6 +28,25 @@ def job_block(workflow_path, job):
 
 
 class DesktopWorkflowTriggersTest(unittest.TestCase):
+    def test_pc_pull_request_requires_same_run_ui_comparison(self):
+        workflow = ".github/workflows/desktop.yml"
+        android = job_block(workflow, "android-ci")
+        comparison = job_block(workflow, "compare-ui")
+        gate = job_block(workflow, "desktop-final-gate")
+        pr = "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'"
+        self.assertIn(pr, android)
+        self.assertIn(pr, comparison)
+        self.assertIn("desktop-validation: true", android)
+        ci = (REPOSITORY_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn("inputs.desktop-validation && 'desktop'", ci)
+        self.assertIn("needs: [android-ci, desktop-kotlin-tests, windows-tests]", comparison)
+        self.assertIn("android-run: ${{ github.run_id }}", comparison)
+        self.assertIn("desktop-run: ${{ github.run_id }}", comparison)
+        self.assertIn("UI_COMPARISON_REQUIRED:", gate)
+        self.assertIn(pr, next(line for line in gate.splitlines() if "UI_COMPARISON_REQUIRED:" in line))
+        self.assertIn('if [[ "$UI_COMPARISON_REQUIRED" == true && "$UI_COMPARISON_RESULT" != success ]]', gate)
+        self.assertNotIn('"UI comparison:$UI_COMPARISON_RESULT" \\', gate)
+
     def test_junit_timings_are_summarized_for_both_platforms_and_workflows(self):
         script = (REPOSITORY_ROOT / ".github/scripts/junit-timings.ps1").read_text()
         self.assertIn("GetAttribute('classname')", script)

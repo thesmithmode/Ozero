@@ -48,6 +48,7 @@ import ru.ozero.singboxconfig.PersistedProfileRecovery
 import ru.ozero.singboxconfig.PersistedProtocol
 import ru.ozero.singboxconfig.RecoveryResult
 import ru.ozero.singboxfmt.AbstractBean
+import ru.ozero.singboxfmt.ManualProfileBean
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.entity.ProxyProfile
 import java.net.InetAddress
@@ -92,6 +93,10 @@ class SingboxProbeService internal constructor(
     ) {
         val prefs = dataStore.data.first()
         val selectedProfileAtStart = prefs[SELECTED_PROFILE_KEY]
+        val selectedManual = selectedProfileAtStart?.let { profileDao.getById(it) }?.let { profile ->
+            profile.protocolType == PersistedProtocol.LOCAL_PROXY.id ||
+                profile.protocolType == PersistedProtocol.ENTERPRISE_VPN.id
+        } == true
         val settings = settingsRepository?.settings?.first() ?: SettingsModel.DEFAULT
         val probeSettings = SingboxProfileProbeSettings(
             timeoutMs = prefs[PROBE_TIMEOUT_MS_KEY].normalizedSingboxProbeTimeoutMs(),
@@ -149,6 +154,7 @@ class SingboxProbeService internal constructor(
             ?.takeIf { it.sameProbeIdentity(best) }
             ?: return
         dataStore.edit { prefs ->
+            if (selectedManual) return@edit
             if (prefs[SINGBOX_PINNED_PROFILE_KEY] != null) return@edit
             if (selectedProfileAtStart == SELECTED_AUTO || prefs[SELECTED_PROFILE_KEY] != selectedProfileAtStart) {
                 return@edit
@@ -170,7 +176,13 @@ class SingboxProbeService internal constructor(
                     recordRejectedProfile(profile, recovered, rejectedProfiles)
                     onProfileCompleted(profile.id)
                 }
-                is RecoveryResult.Success -> candidates += profile to recovered.bean
+                is RecoveryResult.Success -> {
+                    if (recovered.bean is ManualProfileBean) {
+                        onProfileCompleted(profile.id)
+                    } else {
+                        candidates += profile to recovered.bean
+                    }
+                }
             }
         }
         logRejectedProfiles(rejectedProfiles)

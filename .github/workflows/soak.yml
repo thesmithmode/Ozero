@@ -265,6 +265,18 @@ jobs:
           abi: x86_64
           ndk-path: ${{ steps.ndk.outputs.ndk-path }}
 
+      - name: Stage manual connection runtimes for arm64-v8a
+        uses: ./.github/actions/stage-manual-runtimes
+        with:
+          target: arm64-v8a
+          ndk-path: ${{ steps.ndk.outputs.ndk-path }}
+
+      - name: Stage manual connection runtimes for x86_64
+        uses: ./.github/actions/stage-manual-runtimes
+        with:
+          target: x86_64
+          ndk-path: ${{ steps.ndk.outputs.ndk-path }}
+
       - name: Build x86_64 debug and instrumentation APKs
         run: |
           set -euo pipefail
@@ -280,6 +292,8 @@ jobs:
           unzip -l "$APK" | grep -q 'lib/x86_64/libbyedpi.so'
           bash scripts/verify-masque-apk.sh "$APK" x86_64
           bash scripts/verify-masque-apk.sh "$APK" arm64-v8a
+          python3 scripts/verify_manual_runtimes.py "$APK" arm64-v8a
+          python3 scripts/verify_manual_runtimes.py "$APK" x86_64
 
       - name: Resolve soak parameters
         env:

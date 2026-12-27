@@ -100,6 +100,33 @@ class DesktopHomeProxyPanelBranchMatrixTest {
         assertNull(stoppedProxy.visibleProxyEndpoint(switching = false))
     }
 
+    @Test
+    fun `verified manual proxy is identified as local socks rather than vpn`() {
+        val stopped = SingboxDesktopConnection.Snapshot(
+            state = DesktopVpnController.State.STOPPED, operationPending = false,
+            disconnecting = false, errorMessage = null,
+        )
+        assertEquals(
+            "Локальный SOCKS5 запущен",
+            homeDesktopConnectionStatus(stopped, "Proxy", DesktopVpnController.State.VERIFIED, false,
+                DesktopHomeAccess.Standard),
+        )
+    }
+
+    @Test
+    fun `manual proxy endpoint follows its own verified state`() {
+        val endpoint = SocksEndpoint("127.0.0.1", 10818)
+        val stopped = SingboxDesktopConnection.Snapshot(
+            state = DesktopVpnController.State.STOPPED, operationPending = false,
+            disconnecting = false, errorMessage = null,
+        )
+        val verified = DesktopHomePageConnection(stopped, endpoint, null, true, DesktopVpnController.State.VERIFIED)
+        assertEquals(endpoint, verified.visibleProxyEndpoint(false))
+        assertNull(verified.visibleProxyEndpoint(true))
+        val checking = DesktopHomePageConnection(stopped, endpoint, null, true, DesktopVpnController.State.ACTIVE_UNVERIFIED)
+        assertNull(checking.visibleProxyEndpoint(false))
+    }
+
     private fun model(
         endpoint: SocksEndpoint?,
         state: DesktopVpnController.State = DesktopVpnController.State.STOPPED,

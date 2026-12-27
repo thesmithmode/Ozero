@@ -130,16 +130,10 @@ class SharedUiContractTest {
 
     @Test
     fun sharedFptnServerChoicesAt360Dp() {
-        lateinit var view: View
         val selected = mutableStateOf("Automatic")
-        rule.setContent {
-            view = LocalView.current
-            FptnServersComparisonFixture(selected)
-        }
+        rule.setContent { FptnServersComparisonFixture(selected) }
         val viewport = rule.onNodeWithTag("fptn_servers_viewport").assertIsDisplayed()
         assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().right - viewport.getUnclippedBoundsInRoot().left)
-        val bounds = viewport.fetchSemanticsNode().boundsInRoot
-        rule.runOnIdle { saveComparisonScreenshot(view, bounds, "fptn-servers-shared-360.png") }
         rule.onNodeWithTag("fptn_server_auto").assertIsSelected()
         rule.onNodeWithTag("fptn_fixture_South").performClick().assertIsSelected()
         assertEquals("South", selected.value)

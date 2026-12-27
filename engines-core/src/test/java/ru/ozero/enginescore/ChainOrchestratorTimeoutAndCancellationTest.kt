@@ -13,7 +13,7 @@ import kotlin.test.assertFailsWith
 class ChainOrchestratorTimeoutAndCancellationTest {
 
     @Test
-    fun `stop timeout keeps orchestrator usable for future starts`() = runTest {
+    fun `stop timeout blocks future starts until cleanup succeeds`() = runTest {
         val slow = SlowStopPlugin(EngineId.BYEDPI)
         val next = SimplePlugin(EngineId.FPTN)
         val orch = ChainOrchestrator(setOf(slow, next))
@@ -22,11 +22,18 @@ class ChainOrchestratorTimeoutAndCancellationTest {
             orch.start(listOf(ChainStep(EngineId.BYEDPI, EngineConfig.ByeDpi(socksPort = 1080)))),
         )
         orch.stop()
+        assertIs<ChainResult.Failure>(
+            orch.start(listOf(ChainStep(EngineId.FPTN, EngineConfig.Fptn()))),
+        )
+        assertEquals(0, next.startCount)
+        assertEquals(1, slow.stopCount)
+        slow.shouldStop = true
+        orch.stop()
         assertIs<ChainResult.Success>(
             orch.start(listOf(ChainStep(EngineId.FPTN, EngineConfig.Fptn()))),
         )
         assertEquals(1, next.startCount)
-        assertEquals(1, slow.stopCount)
+        assertEquals(2, slow.stopCount)
     }
 
     @Test
@@ -93,11 +100,12 @@ class ChainOrchestratorTimeoutAndCancellationTest {
     ) : EnginePlugin {
         override val capabilities = EngineCapabilities(true, false, false, false, false, true)
         var stopCount = 0
+        var shouldStop = false
         override fun stopTimeoutMs(): Long = 1
         override suspend fun start(config: EngineConfig, upstream: Upstream): StartResult = StartResult.Success(1080)
         override suspend fun stop() {
             stopCount++
-            awaitCancellation()
+            if (!shouldStop) awaitCancellation()
         }
         override suspend fun probe(): ProbeResult = ProbeResult.Failure("n/a")
         override fun stats(): Flow<EngineStats> = flowOf(EngineStats())

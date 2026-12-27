@@ -9,6 +9,11 @@ val supportedAbis =
 
 android {
     namespace = "ru.ozero.enginesingbox"
+    sourceSets["main"].apply {
+        jniLibs.srcDir(layout.buildDirectory.dir("native"))
+        assets.srcDir(layout.buildDirectory.dir("endpoint-assets"))
+        assets.srcDir(layout.buildDirectory.dir("psiphon-assets"))
+    }
 
     buildFeatures {
         aidl = true
