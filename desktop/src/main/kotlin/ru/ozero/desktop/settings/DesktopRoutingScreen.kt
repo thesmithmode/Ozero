@@ -746,6 +746,7 @@ private fun GroupEditor(
         nameLabel = desktopString("desktop_route_name"),
         actionLabel = desktopString("desktop_route_action"),
         actionText = { routingActionLabel(it, languageTag) },
+        languageTag = languageTag,
     ) {
         RoutingListField("Процессы (имя файла)", draft.processNames) { onDraftChange(draft.copy(processNames = it)) }
         RoutingListField("Процессы (полный путь)", draft.processPaths) { onDraftChange(draft.copy(processPaths = it)) }

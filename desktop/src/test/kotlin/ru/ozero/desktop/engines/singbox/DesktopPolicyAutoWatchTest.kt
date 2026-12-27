@@ -98,6 +98,43 @@ class DesktopPolicyAutoWatchTest {
     }
 
     @Test
+    fun `network change requires three consecutive network failures before loss`() {
+        val guard = object : DesktopAutoGuard {
+            override fun requireActive() = Unit
+            override fun runner() = desktopPolicyRuntimeFakeRunner(directory, events)
+            override fun close() = Unit
+        }
+        val offline = LinuxPolicyProbeResult.Failed("offline", LinuxPolicyProbeResult.Reason.NETWORK)
+        val inconclusive = LinuxPolicyProbeResult.Unavailable("checker unavailable")
+        for (results in listOf(listOf(inconclusive, inconclusive, offline), listOf(offline, offline, offline))) {
+            DesktopPolicyRuntime(desktopPolicyTestStore(directory.resolve("policy.json"))).use { runtime ->
+                val target = DesktopPolicyRuntimeTestTarget("singbox", 24001, events)
+                assertEquals(
+                    StartOutcome.Started,
+                    runtime.startTargets(listOf(target), false, autoStart = ProtectedAutoStart { guard })
+                        .get(5, TimeUnit.SECONDS),
+                )
+                val session = checkNotNull(runtime.currentPolicySession)
+                assertTrue(runtime.markVerified(session, verified))
+                runtime.networkChanged()
+                val base = PolicyTime.now()
+                for ((index, seconds) in listOf(0L, 2L, 7L).withIndex()) {
+                    val now = PolicyTime(base.nano + TimeUnit.SECONDS.toNanos(seconds), base.wallMillis + seconds * 1000)
+                    val job = Job()
+                    assertTrue(runtime.recheck(session, job, now = now))
+                    runtime.completeRecheck(session, job, results[index], now)
+                    job.complete()
+                    if (index < 2) assertNull(runtime.confirmedAutoLoss(session))
+                }
+                assertEquals(
+                    if (results[0] == offline) AutoPolicyLoss.EGRESS_UNREACHABLE else null,
+                    runtime.confirmedAutoLoss(session),
+                )
+            }
+        }
+    }
+
+    @Test
     fun `ambiguous probe results never confirm an upstream loss`() {
         val watch = PolicyAutoWatch()
         watch.verified(time(0).nano)

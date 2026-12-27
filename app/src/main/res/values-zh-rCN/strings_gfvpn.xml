@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="gfvpn_summary">VPN 支持自动或手动选择连接。不支持 IPv6 和仅代理模式。</string>
+    <string name="gfvpn_back">返回</string>
+    <string name="gfvpn_installed">已内置运行核心。请在主屏幕选择 gfVPN。</string>
+    <string name="gfvpn_missing">此设备无法使用 gfVPN 核心。</string>
+    <string name="gfvpn_trust_warning">内置第三方核心拥有与应用相同的权限。</string>
+    <string name="gfvpn_update_config">自动更新配置</string>
+    <string name="gfvpn_cached_nodes">使用缓存节点</string>
+    <string name="gfvpn_bypass_local">对本地服务禁用 VPN</string>
+    <string name="gfvpn_bypass_local_summary">如果核心支持您所在的国家或地区，政府网站、银行和其他本地服务可以直连。</string>
+    <string name="gfvpn_server_selection">服务器选择模式</string>
+    <string name="gfvpn_advanced_title">gfVPN 高级设置</string>
+    <string name="gfvpn_mode_country_hint">选择选择模式或指定国家。选择国家后将使用其服务器组。</string>
+    <string name="gfvpn_transport">隧道协议</string>
+    <string name="gfvpn_connections">同时连接数</string>
+    <string name="gfvpn_attempts">同时连接尝试次数</string>
+    <string name="gfvpn_rotation">隧道轮换</string>
+    <string name="gfvpn_auto">自动</string>
+    <string name="gfvpn_performance">快速</string>
+    <string name="gfvpn_reliability">可靠</string>
+    <string name="gfvpn_whitelist">白名单（俄罗斯）</string>
+    <string name="gfvpn_enabled">已启用</string>
+    <string name="gfvpn_disabled">已禁用</string>
+    <string name="gfvpn_managed_options">白名单模式或选择 VK-TURN 时，这些选项由系统自动管理。</string>
+    <string name="gfvpn_disconnect_to_edit">断开 VPN 后才能更改连接设置。</string>
+    <string name="gfvpn_captcha_title">gfVPN 验证</string>
+    <string name="gfvpn_captcha_summary">完成手动验证以继续连接。</string>
+    <string name="gfvpn_captcha_cancel">取消验证</string>
+    <string name="gfvpn_country">国家或分组</string>
+    <string name="gfvpn_no_country">不限国家</string>
+    <string name="gfvpn_server">服务器</string>
+    <string name="gfvpn_any_server">此分组中的任意服务器</string>
+    <string name="gfvpn_proxy_country">%1$s（代理）</string>
+    <string name="gfvpn_country_entry">%1$s %2$s — 服务器：%3$d</string>
+</resources>

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <string name="settings_fptn_title">FPTN</string>
+    <string name="settings_fptn_summary">Tunnel SNI Reality — masquage de la négociation TLS</string>
+    <string name="fptn_settings_title">FPTN</string>
+    <string name="fptn_about_description">FPTN est une technologie VPN créée de toutes pièces, avec son propre protocole, son serveur et ses clients multiplateformes. Ce projet libre et non commercial est développé par des bénévoles pour masquer le trafic réseau.</string>
+    <string name="fptn_link_website">Notre site</string>
+    <string name="fptn_link_telegram">Notre groupe Telegram</string>
+    <string name="fptn_link_play">Application sur Google Play</string>
+    <string name="fptn_link_boosty">Nous soutenir sur Boosty</string>
+    <string name="fptn_section_token">Mise à jour du jeton</string>
+    <string name="fptn_token_hint">fptn:… ou fptnb:…</string>
+    <string name="fptn_token_save">Enregistrer</string>
+    <string name="fptn_token_edit">Modifier</string>
+    <string name="fptn_token_saved">Jeton enregistré</string>
+    <string name="fptn_token_save_error">Impossible d’enregistrer le jeton</string>
+    <string name="fptn_token_invalid">Format de jeton invalide</string>
+    <string name="fptn_section_token_description">La liste des serveurs disponibles est chiffrée dans le jeton. Pour l’actualiser, saisissez un nouveau jeton. Le jeton fonctionne comme un mot de passe : après sa mise à jour, il ne fonctionnera plus sur les autres appareils où il était utilisé.</string>
+    <string name="fptn_bot_hint">Obtenez votre jeton sur t.me/fptn_bot</string>
+    <string name="fptn_section_bypass">Méthodes de masquage</string>
+    <string name="fptn_section_bypass_summary">Configurer le masquage du trafic</string>
+    <string name="fptn_section_sni">SNI actuel</string>
+    <string name="fptn_sni_description">Adresse du site annoncée lors de la connexion au serveur VPN. Indiquez un site populaire accessible sans VPN depuis votre pays.</string>
+    <string name="fptn_sni_hint">Ex. : ads.x5.ru</string>
+    <string name="fptn_sni_save">Appliquer</string>
+    <string name="fptn_sni_reset">Rétablir la valeur par défaut</string>
+    <string name="fptn_bypass_sni_label">Usurpation de domaine (SNI)</string>
+    <string name="fptn_bypass_obfuscation_label">Masquage du trafic (obfuscation)</string>
+    <string name="fptn_bypass_reality_label">Usurpation avancée de domaine (SNI + REALITY)</string>
+    <string name="fptn_bypass_reality_warning">Nécessite un domaine existant, sinon des erreurs peuvent survenir</string>
+    <string name="fptn_bypass_reality_variant">Profil Reality</string>
+    <string name="fptn_section_servers">Vos serveurs VPN</string>
+    <string name="fptn_server_auto">Automatique (sélection auto)</string>
+    <string name="fptn_no_token">Saisissez un jeton pour voir la liste des serveurs</string>
+    <string name="fptn_experimental_button">Paramètres expérimentaux</string>
+    <string name="fptn_experimental_title">Paramètres expérimentaux</string>
+    <string name="fptn_experimental_reconnect_header">Reconnecter en cas de changement de :</string>
+    <string name="fptn_reconnect_network">Type de réseau</string>
+    <string name="fptn_reconnect_ip">Adresse IP</string>
+    <string name="fptn_experimental_attempts_header">Tentatives de reconnexion après perte du réseau :</string>
+    <string name="fptn_max_attempts">Tentatives : <xliff:g id="count" example="5">%d</xliff:g></string>
+    <string name="fptn_pause_seconds">Pause entre les tentatives : <xliff:g id="seconds" example="2">%d</xliff:g> s</string>
+    <string name="fptn_experimental_others_header">Autres paramètres :</string>
+    <string name="fptn_reset_server">Réinitialiser le serveur sélectionné après déconnexion ?</string>
+    <string name="fptn_experimental_cancel">Annuler</string>
+    <string name="fptn_experimental_save">Enregistrer</string>
+    <string name="fptn_close">Fermer</string>
+</resources>

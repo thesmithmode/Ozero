@@ -1,0 +1,5 @@
+<resources>
+    <string name="singbox_actions_section">操作</string>
+    <string name="singbox_ping_all_button">测试</string>
+    <string name="singbox_refresh_all_button">全部刷新</string>
+</resources>

@@ -4,6 +4,7 @@ import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -291,15 +292,27 @@ class DesktopPolicyAutoTransferTest {
             assertTrue(runtime.markVerified(session, proof))
             runtime.networkChanged()
             val failed = LinuxPolicyProbeResult.Failed("offline", LinuxPolicyProbeResult.Reason.NETWORK)
-            session.evidence = DesktopPolicyRuntime.PolicySession.Evidence(3, failed)
-            assertNull(runtime.confirmedAutoLoss(session))
-            session.networkRecovery = PolicyNetworkRecovery.EXHAUSTED
+            val base = PolicyTime.now()
+            for ((index, seconds) in listOf(0L, 2L, 7L).withIndex()) {
+                val now = PolicyTime(base.nano + TimeUnit.SECONDS.toNanos(seconds), base.wallMillis + seconds * 1000)
+                val job = Job()
+                assertTrue(runtime.recheck(session, job, now = now))
+                runtime.completeRecheck(session, job, failed, now)
+                job.complete()
+                if (index < 2) assertNull(runtime.confirmedAutoLoss(session))
+            }
             assertEquals(AutoPolicyLoss.EGRESS_UNREACHABLE, runtime.confirmedAutoLoss(session))
+            val networkEvidence = session.evidence
             session.evidence = DesktopPolicyRuntime.PolicySession.Evidence(
                 4, LinuxPolicyProbeResult.Failed("route", LinuxPolicyProbeResult.Reason.ROUTE),
             )
             assertNull(runtime.confirmedAutoLoss(session))
             assertFalse(runtime.disconnectForAutoLoss(session).get(5, TimeUnit.SECONDS))
+            session.evidence = networkEvidence
+            assertTrue(runtime.disconnectForAutoLoss(session).get(5, TimeUnit.SECONDS))
+            assertEquals(StartOutcome.Started, runtime.next(session))
+            assertEquals(1, events.count { it == "acquire" })
+            assertFalse("release" in events)
         }
     }
 

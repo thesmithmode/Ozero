@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="gfvpn_summary">VPN com seleção automática ou manual de conexão. IPv6 e o modo somente proxy não estão disponíveis.</string>
+    <string name="gfvpn_back">Voltar</string>
+    <string name="gfvpn_installed">Motor integrado. Selecione gfVPN na tela inicial.</string>
+    <string name="gfvpn_missing">O motor gfVPN não está disponível neste dispositivo.</string>
+    <string name="gfvpn_trust_warning">O motor de terceiros integrado tem as mesmas permissões do aplicativo.</string>
+    <string name="gfvpn_update_config">Atualizar configuração automaticamente</string>
+    <string name="gfvpn_cached_nodes">Usar nós em cache</string>
+    <string name="gfvpn_bypass_local">Desativar VPN para serviços locais</string>
+    <string name="gfvpn_bypass_local_summary">Sites governamentais, bancos e outros serviços locais podem acessar diretamente quando o motor oferece suporte no seu país.</string>
+    <string name="gfvpn_server_selection">Modo de seleção de servidor</string>
+    <string name="gfvpn_advanced_title">Configurações avançadas do gfVPN</string>
+    <string name="gfvpn_mode_country_hint">Escolha um modo de seleção ou um país específico. Ao escolher um país, seu grupo de servidores será usado.</string>
+    <string name="gfvpn_transport">Protocolo do túnel</string>
+    <string name="gfvpn_connections">Conexões simultâneas</string>
+    <string name="gfvpn_attempts">Tentativas de conexão simultâneas</string>
+    <string name="gfvpn_rotation">Rotação de túneis</string>
+    <string name="gfvpn_auto">Auto</string>
+    <string name="gfvpn_performance">Rápido</string>
+    <string name="gfvpn_reliability">Confiável</string>
+    <string name="gfvpn_whitelist">Lista de permissões (Rússia)</string>
+    <string name="gfvpn_enabled">Ativado</string>
+    <string name="gfvpn_disabled">Desativado</string>
+    <string name="gfvpn_managed_options">Estas opções são gerenciadas automaticamente no modo de lista de permissões ou ao selecionar VK-TURN.</string>
+    <string name="gfvpn_disconnect_to_edit">Desconecte a VPN para alterar as configurações de conexão.</string>
+    <string name="gfvpn_captcha_title">Verificação do gfVPN</string>
+    <string name="gfvpn_captcha_summary">Conclua a verificação manual para continuar a conexão.</string>
+    <string name="gfvpn_captcha_cancel">Cancelar verificação</string>
+    <string name="gfvpn_country">País ou grupo</string>
+    <string name="gfvpn_no_country">Sem filtro de país</string>
+    <string name="gfvpn_server">Servidor</string>
+    <string name="gfvpn_any_server">Qualquer servidor deste grupo</string>
+    <string name="gfvpn_proxy_country">%1$s (proxy)</string>
+    <string name="gfvpn_country_entry">%1$s %2$s — servidores: %3$d</string>
+</resources>

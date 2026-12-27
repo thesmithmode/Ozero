@@ -30,7 +30,6 @@ internal class PolicyAutoWatch {
     }
 
     fun record(result: LinuxPolicyProbeResult): LinuxPolicyProbeResult {
-        if (!active) return result
         val reason = when (result) {
             is LinuxPolicyProbeResult.Failed -> result.reason
             is LinuxPolicyProbeResult.Unavailable -> result.reason.takeIf {
@@ -52,7 +51,7 @@ internal class PolicyAutoWatch {
         }
     }
 
-    fun allowsLoss(): Boolean = !active || consecutiveFailures >= REQUIRED_FAILURES
+    fun allowsLoss(): Boolean = consecutiveFailures >= REQUIRED_FAILURES
 
     private companion object {
         val INTERVAL = TimeUnit.MINUTES.toNanos(1)

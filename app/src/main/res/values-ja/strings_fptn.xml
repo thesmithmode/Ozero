@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <string name="settings_fptn_title">FPTN</string>
+    <string name="settings_fptn_summary">SNI Realityトンネル — TLSハンドシェイクの難読化</string>
+    <string name="fptn_settings_title">FPTN</string>
+    <string name="fptn_about_description">FPTNは独自のプロトコル、サーバー、マルチプラットフォーム対応クライアントを備え、一から開発されたVPN技術です。ボランティアが開発する非営利のオープンソースプロジェクトで、ネットワーク通信を難読化します。</string>
+    <string name="fptn_link_website">公式サイト</string>
+    <string name="fptn_link_telegram">Telegramグループ</string>
+    <string name="fptn_link_play">Google Playのアプリ</string>
+    <string name="fptn_link_boosty">Boostyで支援</string>
+    <string name="fptn_section_token">トークンの更新</string>
+    <string name="fptn_token_hint">fptn:… または fptnb:…</string>
+    <string name="fptn_token_save">保存</string>
+    <string name="fptn_token_edit">編集</string>
+    <string name="fptn_token_saved">トークンを保存しました</string>
+    <string name="fptn_token_save_error">トークンを保存できませんでした</string>
+    <string name="fptn_token_invalid">トークンの形式が無効です</string>
+    <string name="fptn_section_token_description">利用可能なサーバーの一覧はトークン内に暗号化されています。サーバー一覧を更新するには新しいトークンを入力してください。トークンはパスワードのように機能し、更新後は以前使用した他のすべての端末で使えなくなります。</string>
+    <string name="fptn_bot_hint">t.me/fptn_bot でトークンを取得</string>
+    <string name="fptn_section_bypass">難読化方式</string>
+    <string name="fptn_section_bypass_summary">通信の難読化方式を設定</string>
+    <string name="fptn_section_sni">現在のSNI</string>
+    <string name="fptn_sni_description">VPNサーバーへの接続時に通知するウェブサイトのアドレスです。お住まいの国からVPNなしでアクセスできる一般的なサイトを指定してください。</string>
+    <string name="fptn_sni_hint">例: ads.x5.ru</string>
+    <string name="fptn_sni_save">適用</string>
+    <string name="fptn_sni_reset">初期値に戻す</string>
+    <string name="fptn_bypass_sni_label">ドメイン偽装（SNI）</string>
+    <string name="fptn_bypass_obfuscation_label">通信の偽装（難読化）</string>
+    <string name="fptn_bypass_reality_label">高度なドメイン偽装（SNI + REALITY）</string>
+    <string name="fptn_bypass_reality_warning">実在するドメインが必要です。そうでない場合、エラーが発生することがあります</string>
+    <string name="fptn_bypass_reality_variant">Realityプロファイル</string>
+    <string name="fptn_section_servers">VPNサーバー</string>
+    <string name="fptn_server_auto">自動（自動選択）</string>
+    <string name="fptn_no_token">トークンを入力するとサーバー一覧が表示されます</string>
+    <string name="fptn_experimental_button">実験的な設定</string>
+    <string name="fptn_experimental_title">実験的な設定</string>
+    <string name="fptn_experimental_reconnect_header">次の変更時に再接続:</string>
+    <string name="fptn_reconnect_network">ネットワークの種類</string>
+    <string name="fptn_reconnect_ip">IPアドレス</string>
+    <string name="fptn_experimental_attempts_header">ネットワーク切断後の再接続回数:</string>
+    <string name="fptn_max_attempts">試行回数: <xliff:g id="count" example="5">%d</xliff:g></string>
+    <string name="fptn_pause_seconds">試行間隔: <xliff:g id="seconds" example="2">%d</xliff:g>秒</string>
+    <string name="fptn_experimental_others_header">その他の設定:</string>
+    <string name="fptn_reset_server">切断後に選択したサーバーをリセットしますか？</string>
+    <string name="fptn_experimental_cancel">キャンセル</string>
+    <string name="fptn_experimental_save">保存</string>
+    <string name="fptn_close">閉じる</string>
+</resources>

@@ -6,6 +6,8 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -68,7 +70,8 @@ class DesktopAppSubscriptionLoadTest {
                 }
                 settle()
                 openSingboxSettings(settingsScroll)
-                onNodeWithTag("singbox_advanced_settings_button").performClick()
+                onNode(hasTestTag("singbox_advanced_settings_button") and hasContentDescription("Настройки"))
+                    .assertExists().performClick()
                 onNodeWithTag("singbox_advanced_more_button").performClick()
                 onNodeWithText("Состояние").performClick()
                 onNodeWithText("Не удалось загрузить подписки sing-box.").assertIsDisplayed()

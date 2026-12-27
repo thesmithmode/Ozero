@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <string name="settings_fptn_title">FPTN</string>
+    <string name="settings_fptn_summary">SNI-Reality-Tunnel – Verschleierung des TLS-Handshakes</string>
+    <string name="fptn_settings_title">FPTN</string>
+    <string name="fptn_about_description">FPTN ist eine von Grund auf entwickelte VPN-Technologie mit eigenem Protokoll, Server und plattformübergreifenden Clients. Das nichtkommerzielle Open-Source-Projekt wird von Freiwilligen entwickelt und verschleiert Netzwerkverkehr.</string>
+    <string name="fptn_link_website">Unsere Website</string>
+    <string name="fptn_link_telegram">Unsere Telegram-Gruppe</string>
+    <string name="fptn_link_play">App bei Google Play</string>
+    <string name="fptn_link_boosty">Auf Boosty unterstützen</string>
+    <string name="fptn_section_token">Token aktualisieren</string>
+    <string name="fptn_token_hint">fptn:… oder fptnb:…</string>
+    <string name="fptn_token_save">Speichern</string>
+    <string name="fptn_token_edit">Bearbeiten</string>
+    <string name="fptn_token_saved">Token gespeichert</string>
+    <string name="fptn_token_save_error">Token konnte nicht gespeichert werden</string>
+    <string name="fptn_token_invalid">Ungültiges Tokenformat</string>
+    <string name="fptn_section_token_description">Die Liste verfügbarer Server ist im Token verschlüsselt. Geben Sie zum Aktualisieren ein neues Token ein. Das Token funktioniert wie ein Passwort: Nach der Aktualisierung funktioniert es auf allen anderen zuvor verwendeten Geräten nicht mehr.</string>
+    <string name="fptn_bot_hint">Token über t.me/fptn_bot erhalten</string>
+    <string name="fptn_section_bypass">Verschleierungsmethoden</string>
+    <string name="fptn_section_bypass_summary">Methoden zur Verkehrsverschleierung konfigurieren</string>
+    <string name="fptn_section_sni">Aktuelle SNI</string>
+    <string name="fptn_sni_description">Die beim Verbinden mit dem VPN-Server angegebene Website-Adresse. Geben Sie eine beliebte Website an, die in Ihrem Land ohne VPN erreichbar ist.</string>
+    <string name="fptn_sni_hint">Beispiel: ads.x5.ru</string>
+    <string name="fptn_sni_save">Anwenden</string>
+    <string name="fptn_sni_reset">Auf Standard zurücksetzen</string>
+    <string name="fptn_bypass_sni_label">Domain-Spoofing (SNI)</string>
+    <string name="fptn_bypass_obfuscation_label">Verkehr verschleiern (Obfuscation)</string>
+    <string name="fptn_bypass_reality_label">Erweitertes Domain-Spoofing (SNI + REALITY)</string>
+    <string name="fptn_bypass_reality_warning">Eine tatsächlich existierende Domain ist erforderlich, sonst können Fehler auftreten</string>
+    <string name="fptn_bypass_reality_variant">Reality-Profil</string>
+    <string name="fptn_section_servers">Ihre VPN-Server</string>
+    <string name="fptn_server_auto">Automatisch auswählen</string>
+    <string name="fptn_no_token">Token eingeben, um die Serverliste anzuzeigen</string>
+    <string name="fptn_experimental_button">Experimentelle Einstellungen</string>
+    <string name="fptn_experimental_title">Experimentelle Einstellungen</string>
+    <string name="fptn_experimental_reconnect_header">Erneut verbinden bei Änderung von:</string>
+    <string name="fptn_reconnect_network">Netzwerktyp</string>
+    <string name="fptn_reconnect_ip">IP-Adresse</string>
+    <string name="fptn_experimental_attempts_header">Verbindungsversuche nach Netzwerkverlust:</string>
+    <string name="fptn_max_attempts">Versuche: <xliff:g id="count" example="5">%d</xliff:g></string>
+    <string name="fptn_pause_seconds">Pause dazwischen: <xliff:g id="seconds" example="2">%d</xliff:g> Sek.</string>
+    <string name="fptn_experimental_others_header">Weitere Einstellungen:</string>
+    <string name="fptn_reset_server">Ausgewählten Server nach dem Trennen zurücksetzen?</string>
+    <string name="fptn_experimental_cancel">Abbrechen</string>
+    <string name="fptn_experimental_save">Speichern</string>
+    <string name="fptn_close">Schließen</string>
+</resources>

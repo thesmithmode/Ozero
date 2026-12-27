@@ -377,7 +377,7 @@ internal fun SingboxMainScreen(
                 onClick = actions.openAdvanced,
                 modifier = Modifier.testTag("singbox_advanced_settings_button"),
             ) {
-                Icon(Icons.Default.Settings, contentDescription = null)
+                Icon(Icons.Default.Settings, contentDescription = labels.groupSettings)
             }
         })
     }) { padding ->

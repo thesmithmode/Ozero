@@ -24,6 +24,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -198,7 +199,10 @@ class RootNavigationScreensFlowTest {
         rule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "settings").performClick()
         open("settings_singbox_row")
 
-        rule.onNodeWithTag("singbox_advanced_settings_button").performClick()
+        rule.onNode(
+            hasTestTag("singbox_advanced_settings_button") and
+                hasContentDescription(rule.activity.getString(R.string.settings_title)),
+        ).assertExists().performClick()
         rule.onNodeWithText(rule.activity.getString(R.string.singbox_advanced_title)).assertExists()
         back()
         rule.onNodeWithTag("singbox_advanced_settings_button").assertExists()

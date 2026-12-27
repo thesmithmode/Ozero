@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="gfvpn_summary">接続を自動または手動で選択できる VPN。IPv6 とプロキシ専用モードは利用できません。</string>
+    <string name="gfvpn_back">戻る</string>
+    <string name="gfvpn_installed">エンジンは内蔵されています。ホーム画面で gfVPN を選択してください。</string>
+    <string name="gfvpn_missing">この端末では gfVPN エンジンを利用できません。</string>
+    <string name="gfvpn_trust_warning">内蔵されたサードパーティ製エンジンにはアプリと同じ権限があります。</string>
+    <string name="gfvpn_update_config">設定を自動更新</string>
+    <string name="gfvpn_cached_nodes">キャッシュされたノードを使用</string>
+    <string name="gfvpn_bypass_local">ローカルサービスでは VPN を無効にする</string>
+    <string name="gfvpn_bypass_local_summary">お住まいの国でエンジンが対応している場合、政府サイト、銀行などのローカルサービスに直接接続できます。</string>
+    <string name="gfvpn_server_selection">サーバー選択モード</string>
+    <string name="gfvpn_advanced_title">gfVPN の詳細設定</string>
+    <string name="gfvpn_mode_country_hint">選択モードまたは国を選んでください。国を選ぶとそのサーバーグループが対象になります。</string>
+    <string name="gfvpn_transport">トンネルプロトコル</string>
+    <string name="gfvpn_connections">同時接続数</string>
+    <string name="gfvpn_attempts">同時接続試行数</string>
+    <string name="gfvpn_rotation">トンネルのローテーション</string>
+    <string name="gfvpn_auto">自動</string>
+    <string name="gfvpn_performance">高速</string>
+    <string name="gfvpn_reliability">安定</string>
+    <string name="gfvpn_whitelist">ホワイトリスト（ロシア）</string>
+    <string name="gfvpn_enabled">有効</string>
+    <string name="gfvpn_disabled">無効</string>
+    <string name="gfvpn_managed_options">ホワイトリストモードまたは VK-TURN 選択時は、これらの項目が自動管理されます。</string>
+    <string name="gfvpn_disconnect_to_edit">接続設定を変更するには VPN を切断してください。</string>
+    <string name="gfvpn_captcha_title">gfVPN 認証</string>
+    <string name="gfvpn_captcha_summary">接続を続行するには手動認証を完了してください。</string>
+    <string name="gfvpn_captcha_cancel">認証をキャンセル</string>
+    <string name="gfvpn_country">国またはグループ</string>
+    <string name="gfvpn_no_country">国を指定しない</string>
+    <string name="gfvpn_server">サーバー</string>
+    <string name="gfvpn_any_server">このグループの任意のサーバー</string>
+    <string name="gfvpn_proxy_country">%1$s（プロキシ）</string>
+    <string name="gfvpn_country_entry">%1$s %2$s — サーバー数: %3$d</string>
+</resources>

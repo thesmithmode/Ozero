@@ -1,0 +1,5 @@
+<resources>
+    <string name="singbox_actions_section">Actions</string>
+    <string name="singbox_ping_all_button">Tester</string>
+    <string name="singbox_refresh_all_button">Tout actualiser</string>
+</resources>

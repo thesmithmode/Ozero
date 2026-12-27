@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <string name="settings_fptn_title">FPTN</string>
+    <string name="settings_fptn_summary">نفق SNI Reality — تمويه مصافحة TLS</string>
+    <string name="fptn_settings_title">FPTN</string>
+    <string name="fptn_about_description">FPTN تقنية VPN طُورت من الصفر وتشمل بروتوكولها وخادمها وعملاءها متعددي المنصات. وهي مشروع مفتوح المصدر غير تجاري يطوره متطوعون لتمويه حركة مرور الشبكة.</string>
+    <string name="fptn_link_website">موقعنا</string>
+    <string name="fptn_link_telegram">مجموعتنا على Telegram</string>
+    <string name="fptn_link_play">التطبيق على Google Play</string>
+    <string name="fptn_link_boosty">ادعمنا على Boosty</string>
+    <string name="fptn_section_token">تحديث الرمز</string>
+    <string name="fptn_token_hint">fptn:… أو fptnb:…</string>
+    <string name="fptn_token_save">حفظ</string>
+    <string name="fptn_token_edit">تعديل</string>
+    <string name="fptn_token_saved">تم حفظ الرمز</string>
+    <string name="fptn_token_save_error">تعذر حفظ الرمز</string>
+    <string name="fptn_token_invalid">صيغة الرمز غير صالحة</string>
+    <string name="fptn_section_token_description">تُشفّر قائمة الخوادم المتاحة داخل الرمز. لتحديث القائمة، أدخل رمزاً جديداً. يعمل الرمز ككلمة مرور: بعد تحديثه لن يعمل على أي جهاز آخر استُخدم عليه سابقاً.</string>
+    <string name="fptn_bot_hint">احصل على الرمز من t.me/fptn_bot</string>
+    <string name="fptn_section_bypass">طرق التمويه</string>
+    <string name="fptn_section_bypass_summary">إعداد طرق تمويه حركة المرور</string>
+    <string name="fptn_section_sni">SNI الحالي</string>
+    <string name="fptn_sni_description">عنوان الموقع المعلن عند الاتصال بخادم VPN. حدد موقعاً شائعاً يمكن الوصول إليه من بلدك دون VPN.</string>
+    <string name="fptn_sni_hint">مثال: ads.x5.ru</string>
+    <string name="fptn_sni_save">تطبيق</string>
+    <string name="fptn_sni_reset">استعادة الافتراضي</string>
+    <string name="fptn_bypass_sni_label">انتحال النطاق (SNI)</string>
+    <string name="fptn_bypass_obfuscation_label">تمويه حركة المرور</string>
+    <string name="fptn_bypass_reality_label">انتحال متقدم للنطاق (SNI + REALITY)</string>
+    <string name="fptn_bypass_reality_warning">يتطلب نطاقاً موجوداً فعلاً، وإلا فقد تحدث أخطاء</string>
+    <string name="fptn_bypass_reality_variant">ملف Reality</string>
+    <string name="fptn_section_servers">خوادم VPN الخاصة بك</string>
+    <string name="fptn_server_auto">تلقائي (اختيار تلقائي)</string>
+    <string name="fptn_no_token">أدخل رمزاً لعرض قائمة الخوادم</string>
+    <string name="fptn_experimental_button">إعدادات تجريبية</string>
+    <string name="fptn_experimental_title">إعدادات تجريبية</string>
+    <string name="fptn_experimental_reconnect_header">إعادة الاتصال عند تغيير:</string>
+    <string name="fptn_reconnect_network">نوع الشبكة</string>
+    <string name="fptn_reconnect_ip">عنوان IP</string>
+    <string name="fptn_experimental_attempts_header">محاولات إعادة الاتصال بعد فقدان الشبكة:</string>
+    <string name="fptn_max_attempts">المحاولات: <xliff:g id="count" example="5">%d</xliff:g></string>
+    <string name="fptn_pause_seconds">الفاصل بينها: <xliff:g id="seconds" example="2">%d</xliff:g> ث</string>
+    <string name="fptn_experimental_others_header">إعدادات أخرى:</string>
+    <string name="fptn_reset_server">إعادة تعيين الخادم المختار بعد قطع الاتصال؟</string>
+    <string name="fptn_experimental_cancel">إلغاء</string>
+    <string name="fptn_experimental_save">حفظ</string>
+    <string name="fptn_close">إغلاق</string>
+</resources>

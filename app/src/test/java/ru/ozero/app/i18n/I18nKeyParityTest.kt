@@ -34,6 +34,34 @@ class I18nKeyParityTest {
         )
     }
 
+    @Test
+    fun `engine strings have key parity in every supported locale`() {
+        val locales = listOf(
+            "values", "values-en", "values-es", "values-pt", "values-ar",
+            "values-de", "values-fr", "values-hi", "values-ja", "values-zh-rCN",
+        )
+        listOf("strings_singbox.xml", "strings_fptn.xml").forEach { fileName ->
+            val expected = keysForFile("values-en", fileName)
+            assertTrue(expected.isNotEmpty(), "$fileName baseline is empty")
+            locales.forEach { locale ->
+                val actual = keysForFile(locale, fileName)
+                assertTrue(
+                    actual == expected,
+                    "$locale/$fileName missing=${(expected - actual).sorted()} extra=${(actual - expected).sorted()}",
+                )
+            }
+        }
+    }
+
+    private fun keysForFile(localeDir: String, fileName: String): Set<String> {
+        val file = File(repoRoot, "app/src/main/res/$localeDir/$fileName")
+        check(file.isFile) { "Resource file not found: ${file.absolutePath}" }
+        return Regex("""name="([^"]+)"""")
+            .findAll(file.readText(Charsets.UTF_8))
+            .map { it.groupValues[1] }
+            .toSet()
+    }
+
     private fun assertParity(localeDir: String) {
         val localeKeys = keysFor(localeDir)
         val missing = (baseline - localeKeys).sorted()

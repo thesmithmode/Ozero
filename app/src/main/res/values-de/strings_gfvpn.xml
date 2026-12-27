@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="gfvpn_summary">VPN mit automatischer oder manueller Verbindungsauswahl. IPv6 und reiner Proxy-Modus sind nicht verfügbar.</string>
+    <string name="gfvpn_back">Zurück</string>
+    <string name="gfvpn_installed">Laufzeit integriert. Wähle gfVPN auf dem Startbildschirm.</string>
+    <string name="gfvpn_missing">Die gfVPN-Laufzeit ist auf diesem Gerät nicht verfügbar.</string>
+    <string name="gfvpn_trust_warning">Die integrierte Laufzeit eines Drittanbieters hat dieselben Berechtigungen wie die App.</string>
+    <string name="gfvpn_update_config">Konfiguration automatisch aktualisieren</string>
+    <string name="gfvpn_cached_nodes">Zwischengespeicherte Knoten verwenden</string>
+    <string name="gfvpn_bypass_local">VPN für lokale Dienste deaktivieren</string>
+    <string name="gfvpn_bypass_local_summary">Behördenseiten, Banken und andere lokale Dienste können direkt verbunden werden, wenn die Laufzeit dies für dein Land unterstützt.</string>
+    <string name="gfvpn_server_selection">Serverauswahlmodus</string>
+    <string name="gfvpn_advanced_title">Erweiterte gfVPN-Einstellungen</string>
+    <string name="gfvpn_mode_country_hint">Wähle einen Auswahlmodus oder ein bestimmtes Land. Die Länderauswahl verwendet dessen Servergruppe.</string>
+    <string name="gfvpn_transport">Tunnelprotokoll</string>
+    <string name="gfvpn_connections">Gleichzeitige Verbindungen</string>
+    <string name="gfvpn_attempts">Gleichzeitige Verbindungsversuche</string>
+    <string name="gfvpn_rotation">Tunnelrotation</string>
+    <string name="gfvpn_auto">Auto</string>
+    <string name="gfvpn_performance">Schnell</string>
+    <string name="gfvpn_reliability">Zuverlässig</string>
+    <string name="gfvpn_whitelist">Whitelist (Russland)</string>
+    <string name="gfvpn_enabled">Aktiviert</string>
+    <string name="gfvpn_disabled">Deaktiviert</string>
+    <string name="gfvpn_managed_options">Diese Optionen werden im Whitelist-Modus oder bei Auswahl von VK-TURN automatisch verwaltet.</string>
+    <string name="gfvpn_disconnect_to_edit">Trenne das VPN, um Verbindungseinstellungen zu ändern.</string>
+    <string name="gfvpn_captcha_title">gfVPN-Verifizierung</string>
+    <string name="gfvpn_captcha_summary">Schließe die manuelle Verifizierung ab, um die Verbindung fortzusetzen.</string>
+    <string name="gfvpn_captcha_cancel">Verifizierung abbrechen</string>
+    <string name="gfvpn_country">Land oder Gruppe</string>
+    <string name="gfvpn_no_country">Kein Länderfilter</string>
+    <string name="gfvpn_server">Server</string>
+    <string name="gfvpn_any_server">Beliebiger Server dieser Gruppe</string>
+    <string name="gfvpn_proxy_country">%1$s (Proxy)</string>
+    <string name="gfvpn_country_entry">%1$s %2$s — Server: %3$d</string>
+</resources>

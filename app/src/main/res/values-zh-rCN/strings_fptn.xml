@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <string name="settings_fptn_title">FPTN</string>
+    <string name="settings_fptn_summary">SNI Reality 隧道 — 混淆 TLS 握手</string>
+    <string name="fptn_settings_title">FPTN</string>
+    <string name="fptn_about_description">FPTN 是从零开发的 VPN 技术，包含自己的协议、服务器和跨平台客户端。这是由志愿者开发的非商业开源项目，旨在混淆网络流量。</string>
+    <string name="fptn_link_website">我们的网站</string>
+    <string name="fptn_link_telegram">我们的 Telegram 群组</string>
+    <string name="fptn_link_play">Google Play 上的应用</string>
+    <string name="fptn_link_boosty">通过 Boosty 支持我们</string>
+    <string name="fptn_section_token">更新令牌</string>
+    <string name="fptn_token_hint">fptn:… 或 fptnb:…</string>
+    <string name="fptn_token_save">保存</string>
+    <string name="fptn_token_edit">编辑</string>
+    <string name="fptn_token_saved">令牌已保存</string>
+    <string name="fptn_token_save_error">无法保存令牌</string>
+    <string name="fptn_token_invalid">令牌格式无效</string>
+    <string name="fptn_section_token_description">可用服务器列表加密存储在令牌中。要更新列表，请输入新令牌。令牌如同密码：更新后，之前使用它的所有其他设备都将无法再使用它。</string>
+    <string name="fptn_bot_hint">从 t.me/fptn_bot 获取令牌</string>
+    <string name="fptn_section_bypass">混淆方式</string>
+    <string name="fptn_section_bypass_summary">配置流量混淆方式</string>
+    <string name="fptn_section_sni">当前 SNI</string>
+    <string name="fptn_sni_description">连接 VPN 服务器时声明的网站地址。请指定在您所在国家无需 VPN 即可访问的热门网站。</string>
+    <string name="fptn_sni_hint">例如：ads.x5.ru</string>
+    <string name="fptn_sni_save">应用</string>
+    <string name="fptn_sni_reset">恢复默认值</string>
+    <string name="fptn_bypass_sni_label">域名伪装（SNI）</string>
+    <string name="fptn_bypass_obfuscation_label">流量伪装（混淆）</string>
+    <string name="fptn_bypass_reality_label">高级域名伪装（SNI + REALITY）</string>
+    <string name="fptn_bypass_reality_warning">需要真实存在的域名，否则可能发生错误</string>
+    <string name="fptn_bypass_reality_variant">Reality 配置</string>
+    <string name="fptn_section_servers">您的 VPN 服务器</string>
+    <string name="fptn_server_auto">自动（自动选择）</string>
+    <string name="fptn_no_token">输入令牌以查看服务器列表</string>
+    <string name="fptn_experimental_button">实验性设置</string>
+    <string name="fptn_experimental_title">实验性设置</string>
+    <string name="fptn_experimental_reconnect_header">发生以下变化时重新连接：</string>
+    <string name="fptn_reconnect_network">网络类型</string>
+    <string name="fptn_reconnect_ip">IP 地址</string>
+    <string name="fptn_experimental_attempts_header">网络中断后的重连次数：</string>
+    <string name="fptn_max_attempts">尝试次数：<xliff:g id="count" example="5">%d</xliff:g></string>
+    <string name="fptn_pause_seconds">间隔：<xliff:g id="seconds" example="2">%d</xliff:g> 秒</string>
+    <string name="fptn_experimental_others_header">其他设置：</string>
+    <string name="fptn_reset_server">断开连接后重置所选服务器？</string>
+    <string name="fptn_experimental_cancel">取消</string>
+    <string name="fptn_experimental_save">保存</string>
+    <string name="fptn_close">关闭</string>
+</resources>

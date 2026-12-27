@@ -8,6 +8,7 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 import org.w3c.dom.Element
+import ru.ozero.shared.routing.routingEditorTextOrNull
 
 /**
  * Android string resources (app/src/main/res/values*\/strings*.xml) shipped with the desktop build,
@@ -43,6 +44,9 @@ internal object DesktopStrings {
             return if (args.isEmpty()) value else String.format(Locale.forLanguageTag(languageTag), value, *args)
         }
         desktopUrnetworkLabels[name]?.let { labels -> return labels[languageTag] ?: labels.getValue("en") }
+        if (name.startsWith("routing_region_")) {
+            routingEditorTextOrNull(name, languageTag)?.let { return it }
+        }
         routingRegionLabels[name]?.let { labels -> return labels[languageTag] ?: labels.getValue("en") }
         val raw = qualifiers(languageTag).firstNotNullOfOrNull { table(it)[name] }
             ?: error("Android string resource is missing: $name")
@@ -136,8 +140,6 @@ private val routingRegionLabels = mapOf(
         "en" to "The rules changed. Close this dialog and choose the preset again.",
     ),
     "routing_current_default" to mapOf("ru" to "Сейчас", "en" to "Current"),
-    "routing_region_title" to mapOf("ru" to "Регион", "en" to "Region"),
-    "routing_region_none" to mapOf("ru" to "Без региона", "en" to "No region"),
     "routing_region_direct" to mapOf(
         "ru" to "Напрямую (Direct)",
         "en" to "Direct",
@@ -146,8 +148,6 @@ private val routingRegionLabels = mapOf(
         "ru" to "Через VPN",
         "en" to "Via VPN",
     ),
-    "routing_region_choose" to mapOf("ru" to "Выбрать", "en" to "Choose"),
-    "routing_region_dialog_title" to mapOf("ru" to "Выберите регион", "en" to "Choose a region"),
     "routing_region_default_effect" to mapOf(
         "ru" to (
             "Адреса выбранной страны пойдут напрямую. " +
@@ -184,9 +184,6 @@ private val routingRegionLabels = mapOf(
                 "another available engine."
             ),
     ),
-    "routing_region_search_hint" to mapOf("ru" to "Страна или код ISO", "en" to "Country or ISO code"),
-    "routing_region_no_results" to mapOf("ru" to "Нет совпадений", "en" to "No matching countries"),
-    "routing_region_cancel" to mapOf("ru" to "Отмена", "en" to "Cancel"),
     "routing_region_save_failed" to mapOf(
         "ru" to "Не удалось сохранить правила маршрутизации.",
         "en" to "Could not save the routing rules.",

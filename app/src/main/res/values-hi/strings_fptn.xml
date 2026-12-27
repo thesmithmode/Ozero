@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <string name="settings_fptn_title">FPTN</string>
+    <string name="settings_fptn_summary">SNI Reality टनल — TLS हैंडशेक को छिपाना</string>
+    <string name="fptn_settings_title">FPTN</string>
+    <string name="fptn_about_description">FPTN शुरू से बनाई गई VPN तकनीक है, जिसमें अपना प्रोटोकॉल, सर्वर और विभिन्न प्लेटफ़ॉर्म के क्लाइंट हैं। यह स्वयंसेवकों का विकसित गैर-व्यावसायिक ओपन-सोर्स प्रोजेक्ट है, जो नेटवर्क ट्रैफ़िक छिपाने के लिए बनाया गया है।</string>
+    <string name="fptn_link_website">हमारी वेबसाइट</string>
+    <string name="fptn_link_telegram">हमारा Telegram समूह</string>
+    <string name="fptn_link_play">Google Play पर ऐप</string>
+    <string name="fptn_link_boosty">Boosty पर सहयोग करें</string>
+    <string name="fptn_section_token">टोकन अपडेट</string>
+    <string name="fptn_token_hint">fptn:… या fptnb:…</string>
+    <string name="fptn_token_save">सहेजें</string>
+    <string name="fptn_token_edit">संपादित करें</string>
+    <string name="fptn_token_saved">टोकन सहेजा गया</string>
+    <string name="fptn_token_save_error">टोकन सहेजा नहीं जा सका</string>
+    <string name="fptn_token_invalid">अमान्य टोकन प्रारूप</string>
+    <string name="fptn_section_token_description">उपलब्ध सर्वरों की सूची टोकन में एन्क्रिप्ट होती है। सूची अपडेट करने के लिए नया टोकन दर्ज करें। टोकन पासवर्ड की तरह काम करता है: अपडेट के बाद यह पहले इस्तेमाल किए गए अन्य सभी उपकरणों पर काम नहीं करेगा।</string>
+    <string name="fptn_bot_hint">t.me/fptn_bot से टोकन प्राप्त करें</string>
+    <string name="fptn_section_bypass">ट्रैफ़िक छिपाने के तरीके</string>
+    <string name="fptn_section_bypass_summary">ट्रैफ़िक छिपाने के तरीके सेट करें</string>
+    <string name="fptn_section_sni">वर्तमान SNI</string>
+    <string name="fptn_sni_description">VPN सर्वर से जुड़ते समय बताया जाने वाला वेबसाइट पता। ऐसी लोकप्रिय साइट चुनें जो आपके देश में बिना VPN उपलब्ध हो।</string>
+    <string name="fptn_sni_hint">उदा.: ads.x5.ru</string>
+    <string name="fptn_sni_save">लागू करें</string>
+    <string name="fptn_sni_reset">डिफ़ॉल्ट पर रीसेट करें</string>
+    <string name="fptn_bypass_sni_label">डोमेन स्पूफ़िंग (SNI)</string>
+    <string name="fptn_bypass_obfuscation_label">ट्रैफ़िक छिपाना (ऑब्फ़स्केशन)</string>
+    <string name="fptn_bypass_reality_label">उन्नत डोमेन स्पूफ़िंग (SNI + REALITY)</string>
+    <string name="fptn_bypass_reality_warning">वास्तव में मौजूद डोमेन आवश्यक है, अन्यथा त्रुटियां हो सकती हैं</string>
+    <string name="fptn_bypass_reality_variant">Reality प्रोफ़ाइल</string>
+    <string name="fptn_section_servers">आपके VPN सर्वर</string>
+    <string name="fptn_server_auto">स्वचालित चयन</string>
+    <string name="fptn_no_token">सर्वर सूची देखने के लिए टोकन दर्ज करें</string>
+    <string name="fptn_experimental_button">प्रायोगिक सेटिंग</string>
+    <string name="fptn_experimental_title">प्रायोगिक सेटिंग</string>
+    <string name="fptn_experimental_reconnect_header">इनमें बदलाव पर फिर जुड़ें:</string>
+    <string name="fptn_reconnect_network">नेटवर्क का प्रकार</string>
+    <string name="fptn_reconnect_ip">IP पता</string>
+    <string name="fptn_experimental_attempts_header">नेटवर्क टूटने के बाद पुनः कनेक्शन प्रयास:</string>
+    <string name="fptn_max_attempts">प्रयास: <xliff:g id="count" example="5">%d</xliff:g></string>
+    <string name="fptn_pause_seconds">प्रयासों के बीच विराम: <xliff:g id="seconds" example="2">%d</xliff:g> सेकंड</string>
+    <string name="fptn_experimental_others_header">अन्य सेटिंग:</string>
+    <string name="fptn_reset_server">डिस्कनेक्ट होने पर चुना सर्वर रीसेट करें?</string>
+    <string name="fptn_experimental_cancel">रद्द करें</string>
+    <string name="fptn_experimental_save">सहेजें</string>
+    <string name="fptn_close">बंद करें</string>
+</resources>

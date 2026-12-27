@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="gfvpn_summary">VPN مع اختيار تلقائي أو يدوي للاتصال. لا يتوفر IPv6 أو وضع الوكيل فقط.</string>
+    <string name="gfvpn_back">رجوع</string>
+    <string name="gfvpn_installed">المحرك مضمّن. اختر gfVPN من الشاشة الرئيسية.</string>
+    <string name="gfvpn_missing">محرك gfVPN غير متاح على هذا الجهاز.</string>
+    <string name="gfvpn_trust_warning">يملك المحرك المضمّن من جهة خارجية أذونات التطبيق نفسها.</string>
+    <string name="gfvpn_update_config">تحديث الإعداد تلقائيًا</string>
+    <string name="gfvpn_cached_nodes">استخدام العقد المخزنة مؤقتًا</string>
+    <string name="gfvpn_bypass_local">تعطيل VPN للخدمات المحلية</string>
+    <string name="gfvpn_bypass_local_summary">يمكن الاتصال مباشرة بالمواقع الحكومية والبنوك والخدمات المحلية الأخرى إذا كان المحرك يدعم ذلك لبلدك.</string>
+    <string name="gfvpn_server_selection">وضع اختيار الخادم</string>
+    <string name="gfvpn_advanced_title">إعدادات gfVPN المتقدمة</string>
+    <string name="gfvpn_mode_country_hint">اختر وضع الاختيار أو بلدًا محددًا. يؤدي اختيار البلد إلى استخدام مجموعة خوادمه.</string>
+    <string name="gfvpn_transport">بروتوكول النفق</string>
+    <string name="gfvpn_connections">الاتصالات المتزامنة</string>
+    <string name="gfvpn_attempts">محاولات الاتصال المتزامنة</string>
+    <string name="gfvpn_rotation">تدوير الأنفاق</string>
+    <string name="gfvpn_auto">تلقائي</string>
+    <string name="gfvpn_performance">سريع</string>
+    <string name="gfvpn_reliability">موثوق</string>
+    <string name="gfvpn_whitelist">القائمة البيضاء (روسيا)</string>
+    <string name="gfvpn_enabled">مفعّل</string>
+    <string name="gfvpn_disabled">معطّل</string>
+    <string name="gfvpn_managed_options">تُدار هذه الخيارات تلقائيًا في وضع القائمة البيضاء أو عند اختيار VK-TURN.</string>
+    <string name="gfvpn_disconnect_to_edit">اقطع اتصال VPN لتغيير إعدادات الاتصال.</string>
+    <string name="gfvpn_captcha_title">التحقق من gfVPN</string>
+    <string name="gfvpn_captcha_summary">أكمل التحقق اليدوي لمتابعة الاتصال.</string>
+    <string name="gfvpn_captcha_cancel">إلغاء التحقق</string>
+    <string name="gfvpn_country">البلد أو المجموعة</string>
+    <string name="gfvpn_no_country">بدون تصفية البلد</string>
+    <string name="gfvpn_server">الخادم</string>
+    <string name="gfvpn_any_server">أي خادم في هذه المجموعة</string>
+    <string name="gfvpn_proxy_country">%1$s (وكيل)</string>
+    <string name="gfvpn_country_entry">%1$s %2$s — الخوادم: %3$d</string>
+</resources>

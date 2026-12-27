@@ -372,6 +372,7 @@ fun RoutingGroupEditor(
     actionLabel: String = "Действие",
     actionText: (RoutingGroupAction) -> String = ::defaultRoutingActionLabel,
     transports: Map<String, String> = emptyMap(),
+    languageTag: String = "ru",
     platformFields: @Composable () -> Unit = {},
 ) {
     var catalogQuery by remember(draft.original.id) { mutableStateOf("") }
@@ -379,9 +380,12 @@ fun RoutingGroupEditor(
     Card(modifier = Modifier.fillMaxWidth().testTag(tags.editor)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
-            Text("Совпадение условий")
+            Text(routingEditorText("match", languageTag))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(false to "Любое условие", true to "Все типы условий").forEach { (all, label) ->
+                listOf(
+                    false to routingEditorText("any", languageTag),
+                    true to routingEditorText("all", languageTag),
+                ).forEach { (all, label) ->
                     FilterChip(
                         selected = draft.matchAll == all,
                         onClick = { onDraftChange(draft.copy(matchAll = all)) },
@@ -414,29 +418,29 @@ fun RoutingGroupEditor(
             OutlinedTextField(
                 value = catalogQuery,
                 onValueChange = { catalogQuery = it },
-                label = { Text("Поиск по каталогу") },
+                label = { Text(routingEditorText("search", languageTag)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag(tags.catalogSearch),
             )
-            RoutingCatalogPicker(draft, catalogQuery, tags.catalogEntry) { id ->
+            RoutingCatalogPicker(draft, catalogQuery, tags.catalogEntry, languageTag) { id ->
                 onDraftChange(draft.toggleRuleSet(id))
             }
             RemoteRuleSetsEditor(draft, ruleSetForm, { ruleSetForm = it }, onDraftChange)
-            RoutingListField("Домены (точное совпадение)", draft.domains) {
+            RoutingListField(routingEditorText("domains", languageTag), draft.domains) {
                 onDraftChange(draft.copy(domains = it))
             }
-            RoutingListField("Домены с поддоменами", draft.domainSuffixes) {
+            RoutingListField(routingEditorText("suffixes", languageTag), draft.domainSuffixes) {
                 onDraftChange(draft.copy(domainSuffixes = it))
             }
-            RoutingListField("Ключевые слова в домене", draft.domainKeywords) {
+            RoutingListField(routingEditorText("keywords", languageTag), draft.domainKeywords) {
                 onDraftChange(draft.copy(domainKeywords = it))
             }
-            RoutingListField("Регулярные выражения", draft.domainRegexes) {
+            RoutingListField(routingEditorText("regex", languageTag), draft.domainRegexes) {
                 onDraftChange(draft.copy(domainRegexes = it))
             }
-            RoutingListField("IP-адреса и подсети", draft.ipCidrs) { onDraftChange(draft.copy(ipCidrs = it)) }
-            RoutingListField("Порты (443 или 1000:2000)", draft.ports) { onDraftChange(draft.copy(ports = it)) }
-            Text("Сеть")
+            RoutingListField(routingEditorText("ip", languageTag), draft.ipCidrs) { onDraftChange(draft.copy(ipCidrs = it)) }
+            RoutingListField(routingEditorText("ports", languageTag), draft.ports) { onDraftChange(draft.copy(ports = it)) }
+            Text(routingEditorText("network", languageTag))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 RoutingNetwork.values().forEach { network ->
                     FilterChip(
@@ -453,7 +457,7 @@ fun RoutingGroupEditor(
                     )
                 }
             }
-            Text("Протоколы")
+            Text(routingEditorText("protocols", languageTag))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 RoutingModelRules.PROTOCOLS.forEach { protocol ->
                     FilterChip(
@@ -473,8 +477,8 @@ fun RoutingGroupEditor(
             platformFields()
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onSave, enabled = ruleSetForm == null) { Text("Сохранить") }
-                TextButton(onClick = onCancel) { Text("Отмена") }
+                Button(onClick = onSave, enabled = ruleSetForm == null) { Text(routingEditorText("save", languageTag)) }
+                TextButton(onClick = onCancel) { Text(routingEditorText("cancel", languageTag)) }
             }
         }
     }
@@ -486,6 +490,7 @@ private fun RoutingCatalogPicker(
     draft: RoutingGroupDraft,
     query: String,
     tagPrefix: String,
+    languageTag: String,
     onToggle: (String) -> Unit,
 ) {
     val selected = draft.ruleSets.sorted()
@@ -496,7 +501,7 @@ private fun RoutingCatalogPicker(
         }
     }
     val matches = RuleSetCatalog.search(query).filterNot { it.id in draft.ruleSets }
-    Text("Каталог", style = MaterialTheme.typography.titleSmall)
+    Text(routingEditorText("catalog", languageTag), style = MaterialTheme.typography.titleSmall)
     matches.take(12).forEach { entry ->
         CatalogRuleSetRow(entry.id, entry, false, tagPrefix, onToggle)
     }
