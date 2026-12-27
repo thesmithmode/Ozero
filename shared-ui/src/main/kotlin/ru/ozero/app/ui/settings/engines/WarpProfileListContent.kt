@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ru.ozero.app.ui.theme.OzeroPalette
 
@@ -49,6 +50,9 @@ internal fun WarpProfileListContent(
     deleteLabel: String? = null,
     error: String? = null,
     lazy: Boolean = false,
+    footer: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    bottomPadding: Dp = 80.dp,
 ) {
     val row: @Composable (WarpProfilePresentation) -> Unit = { profile ->
         WarpProfileCard(
@@ -81,7 +85,8 @@ internal fun WarpProfileListContent(
     }
     if (lazy) {
         LazyColumn(
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 80.dp),
+            modifier = modifier,
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPadding),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (error != null) {
@@ -95,10 +100,12 @@ internal fun WarpProfileListContent(
                 }
             }
             items(profiles, key = { it.id }) { row(it) }
+            if (footer != null) item { footer() }
         }
     } else {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             profiles.forEach { row(it) }
+            footer?.invoke()
         }
     }
 }

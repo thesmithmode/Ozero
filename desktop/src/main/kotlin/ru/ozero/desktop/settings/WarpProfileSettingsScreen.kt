@@ -52,7 +52,8 @@ import ru.ozero.app.ui.settings.engines.WarpHeader
 import ru.ozero.app.ui.settings.engines.WarpProfileCallbacks
 import ru.ozero.app.ui.settings.engines.WarpProfileListContent
 import ru.ozero.app.ui.settings.engines.WarpProfilePresentation
-import ru.ozero.app.ui.settings.engines.WarpScreenContent
+import ru.ozero.app.ui.settings.engines.WarpProfileScreen
+import ru.ozero.app.ui.settings.engines.WarpProfileScreenLabels
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.SHARED_POLICY_ENGINE_MESSAGE
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
@@ -130,65 +131,75 @@ internal fun WarpProfileSettingsScreen(
     val infoLinkEnvironment = LocalWarpInfoLinkEnvironment.current
     val dialogs = remember { WarpProfileDialogs() }
 
-    Column(modifier = modifier.fillMaxWidth()) {
-        WarpHeader(
+    val errors = listOfNotNull(connectionSnapshot.errorMessage, importError)
+        .filterNot { it == SHARED_POLICY_ENGINE_MESSAGE }.distinct()
+    WarpProfileScreen(
+        modifier = modifier,
+        labels = WarpProfileScreenLabels(
             title = desktopString("warp_settings_title"),
-            backLabel = desktopString("settings_back"),
-            infoLabel = desktopString("warp_info_button"),
-            onBack = onBack,
-            onInfo = { dialogs.infoDialogVisible = true },
-        )
-        actions.transportControls()
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(scrollState)
-                .testTag(DESKTOP_WARP_SETTINGS_SCROLL_TEST_TAG)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val errors = listOfNotNull(connectionSnapshot.errorMessage, importError)
-                .filterNot { it == SHARED_POLICY_ENGINE_MESSAGE }.distinct()
-            if (profiles.isNotEmpty()) {
-                errors.forEach { message ->
-                    Text(
-                        text = message,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
+            back = desktopString("settings_back"),
+            info = desktopString("warp_info_button"),
+            empty = desktopString("warp_no_config"),
+            generate = desktopString("warp_generate"),
+            importFile = desktopString("warp_import_file"),
+            registering = desktopString("warp_registering"),
+            cancel = desktopString("warp_cancel_generation"),
+            cooldown = if (cooldownRemainingMs > 0L) {
+                desktopString("warp_next_generation_in_fmt", formatWarpCooldown(cooldownRemainingMs))
+            } else null,
+        ),
+        profiles = profiles.map { slot ->
+            WarpProfilePresentation(slot.id, slot.name, slot.profile.config.peerEndpoint, slot.id == selectedSlot?.id)
+        },
+        callbacks = WarpProfileCallbacks(
+            onSelect = actions.onSelect,
+            onEdit = { id ->
+                profiles.firstOrNull { it.id == id }?.let { slot ->
+                    dialogs.editTarget = slot
+                    dialogs.editDraft = draftFromConfig(slot.profile.config, slot.id, slot.name)
+                    dialogs.editError = null
+                }
+            },
+            onDelete = { id -> dialogs.deleteTarget = profiles.firstOrNull { it.id == id } },
+        ),
+        error = errors.joinToString("\n").takeIf { it.isNotEmpty() },
+        registering = registrationInProgress,
+        progressText = registrationProgress?.let { desktopString("warp_progress_mirror_fmt", it) },
+        progressCurrent = registrationCurrent,
+        progressTotal = registrationTotal,
+        onBack = onBack,
+        onInfo = { dialogs.infoDialogVisible = true },
+        onGenerate = actions.onGenerate,
+        onCancelGenerate = actions.onCancelGenerate,
+        onImport = actions.onImport,
+        canManage = canManageProfiles,
+        canGenerate = canManageProfiles && cooldownRemainingMs == 0L,
+        contentHeader = actions.transportControls,
+        emptyScrollState = scrollState,
+        scrollModifier = Modifier.testTag(DESKTOP_WARP_SETTINGS_SCROLL_TEST_TAG),
+        listBottomPadding = 220.dp,
+        actionNotice = { WarpGenerationNotice() },
+        extraContent = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                WarpExtraGenerationActions(
+                    canGenerate = canManageProfiles && cooldownRemainingMs == 0L,
+                    onGenerateFromCyberportal = { dialogs.cyberportalConsentVisible = true },
+                )
+                if (!runtimeSupport.canConnect) {
+                    WarpRuntimeCard(runtimeSupport, connectionSnapshot, actions.onRetryRuntime)
+                }
+                if (profiles.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = actions.onCreateCopy,
+                        enabled = selectedSlot != null && canManageProfiles,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = desktopSurfaceOutlinedButtonColors(),
+                    ) { Text(desktopString("desktop_warp_copy_profile")) }
                 }
             }
-            WarpProfileList(
-                profiles = profiles,
-                selectedSlot = selectedSlot,
-                canManageProfiles = canManageProfiles,
-                cooldownRemainingMs = cooldownRemainingMs,
-                registrationInProgress = registrationInProgress,
-                registrationProgress = registrationProgress,
-                registrationCurrent = registrationCurrent,
-                registrationTotal = registrationTotal,
-                actions = actions,
-                dialogs = dialogs,
-                error = errors.joinToString("\n").takeIf { it.isNotEmpty() },
-            )
-            if (!runtimeSupport.canConnect) {
-                WarpRuntimeCard(runtimeSupport, connectionSnapshot, actions.onRetryRuntime)
-            }
-
-            if (profiles.isNotEmpty()) {
-                OutlinedButton(
-                    onClick = actions.onCreateCopy,
-                    enabled = selectedSlot != null && canManageProfiles,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = desktopSurfaceOutlinedButtonColors(),
-                ) {
-                    Text(desktopString("desktop_warp_copy_profile"))
-                }
-            }
-        }
-    }
+        },
+    )
 
     WarpProfileDialogContent(dialogs, profiles, canManageProfiles, actions)
     WarpCyberportalConsentDialog(dialogs, canManageProfiles, cooldownRemainingMs, actions)
@@ -272,88 +283,6 @@ private fun WarpProfileInfoDialog(dialogs: WarpProfileDialogs, environment: Warp
         canOpenLinks = environment.canOpenLinks,
         onDismiss = { dialogs.infoDialogVisible = false },
         onOpenLink = environment.openLink,
-    )
-}
-
-@Composable
-private fun WarpProfileList(
-    profiles: List<DesktopWarpProfileSlot>,
-    selectedSlot: DesktopWarpProfileSlot?,
-    canManageProfiles: Boolean,
-    cooldownRemainingMs: Long,
-    registrationInProgress: Boolean,
-    registrationProgress: String?,
-    registrationCurrent: Int,
-    registrationTotal: Int,
-    actions: WarpProfileActions,
-    dialogs: WarpProfileDialogs,
-    error: String?,
-) {
-    val generationControls: @Composable () -> Unit = {
-        if (cooldownRemainingMs > 0L) {
-            Text(
-                text = desktopString("warp_next_generation_in_fmt", formatWarpCooldown(cooldownRemainingMs)),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (registrationInProgress) {
-            WarpRegistrationProgressCard(
-                progress = registrationProgress,
-                current = registrationCurrent,
-                total = registrationTotal,
-                onCancel = actions.onCancelGenerate,
-            )
-        } else {
-            WarpGenerationActions(
-                canGenerate = canManageProfiles && cooldownRemainingMs == 0L,
-                canImport = canManageProfiles,
-                onGenerate = actions.onGenerate,
-                onGenerateFromCyberportal = { dialogs.cyberportalConsentVisible = true },
-                onImport = actions.onImport,
-                emptyProfile = profiles.isEmpty(),
-            )
-        }
-    }
-    WarpScreenContent(
-        hasProfiles = profiles.isNotEmpty(),
-        empty = { WarpEmptyCard(desktopString("warp_no_config"), error, actions = generationControls) },
-        profiles = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = desktopString("desktop_warp_profiles"),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = OzeroDesktopPalette.Text,
-                )
-                WarpProfileListContent(
-                    profiles = profiles.map { slot ->
-                        WarpProfilePresentation(
-                            id = slot.id,
-                            name = slot.name,
-                            endpoint = slot.profile.config.peerEndpoint,
-                            selected = slot.id == selectedSlot?.id,
-                        )
-                    },
-                    callbacks = WarpProfileCallbacks(
-                        onSelect = actions.onSelect,
-                        onEdit = { id ->
-                            profiles.firstOrNull { it.id == id }?.let { slot ->
-                                dialogs.editTarget = slot
-                                dialogs.editDraft = draftFromConfig(slot.profile.config, slot.id, slot.name)
-                                dialogs.editError = null
-                            }
-                        },
-                        onDelete = { id -> dialogs.deleteTarget = profiles.firstOrNull { it.id == id } },
-                    ),
-                    enabled = canManageProfiles,
-                    role = Role.RadioButton,
-                    containerColor = OzeroDesktopPalette.Bg1,
-                    editLabel = desktopString("desktop_route_edit"),
-                    deleteLabel = desktopString("desktop_route_delete"),
-                )
-                generationControls()
-            }
-        },
     )
 }
 
@@ -608,42 +537,6 @@ private fun WarpRuntimeCard(
     }
 }
 
-@Composable
-private fun WarpRegistrationProgressCard(
-    progress: String?,
-    current: Int,
-    total: Int,
-    onCancel: () -> Unit,
-) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text = progress?.let { desktopString("warp_progress_mirror_fmt", it) }
-                    ?: desktopString("warp_registering"),
-                style = MaterialTheme.typography.bodyMedium,
-                color = OzeroDesktopPalette.Text,
-            )
-            if (total > 0) {
-                LinearProgressIndicator(
-                    progress = { (current.toFloat() / total.toFloat()).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            } else {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-            OutlinedButton(
-                onClick = onCancel,
-                modifier = Modifier.fillMaxWidth().testTag("warp_cancel_button"),
-            ) {
-                Text(desktopString("warp_cancel_generation"))
-            }
-        }
-    }
-}
-
 private fun formatWarpCooldown(milliseconds: Long): String {
     val seconds = ((milliseconds + 999L) / 1_000L).coerceAtLeast(0L)
     return "%02d:%02d".format(seconds / 60L, seconds % 60L)
@@ -661,52 +554,39 @@ private fun WarpActionIcon(label: String, icon: ImageVector, enabled: Boolean, o
 }
 
 @Composable
-private fun WarpGenerationActions(
+private fun WarpGenerationNotice() {
+    Text(
+        text = if (LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)) {
+            "При обычной генерации и подключении без профиля Ozero обращается к сторонним зеркалам, " +
+                "включая адреса cyberportal.workers.dev. " +
+                "Они видят ваш IP и создают приватный ключ WARP. Вы можете импортировать свой профиль."
+        } else {
+            "Generating a profile or connecting without one contacts third-party mirrors, " +
+                "including hosts under cyberportal.workers.dev. " +
+                "They see your IP and generate your WARP private key. You can import your own profile."
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun WarpExtraGenerationActions(
     canGenerate: Boolean,
-    canImport: Boolean,
-    onGenerate: () -> Unit,
     onGenerateFromCyberportal: () -> Unit,
-    onImport: () -> Unit,
-    emptyProfile: Boolean,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = if (LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)) {
-                "При обычной генерации и подключении без профиля Ozero обращается к сторонним зеркалам, " +
-                    "включая адреса cyberportal.workers.dev. " +
-                    "Они видят ваш IP и создают приватный ключ WARP. Вы можете импортировать свой профиль."
+        OutlinedButton(
+            onClick = onGenerateFromCyberportal,
+            enabled = canGenerate,
+            modifier = Modifier.fillMaxWidth().testTag("warp_generate_cyberportal_button"),
+        ) {
+            Text(if (LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)) {
+                "Публичный генератор"
             } else {
-                "Generating a profile or connecting without one contacts third-party mirrors, " +
-                    "including hosts under cyberportal.workers.dev. " +
-                    "They see your IP and generate your WARP private key. You can import your own profile."
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        WarpEmptyActions(
-            generate = desktopString("warp_generate"),
-            importFile = desktopString("warp_import_file"),
-            onGenerate = onGenerate,
-            onImport = onImport,
-            canGenerate = canGenerate,
-            canImport = canImport,
-            importTag = if (emptyProfile) "warp_import_button_empty" else "warp_import_button",
-            extraAction = {
-                OutlinedButton(
-                    onClick = onGenerateFromCyberportal,
-                    enabled = canGenerate,
-                    modifier = Modifier.fillMaxWidth().testTag("warp_generate_cyberportal_button"),
-                ) {
-                    Text(
-                        if (LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)) {
-                            "Публичный генератор"
-                        } else {
-                            "Public generator"
-                        },
-                    )
-                }
-            },
-        )
+                "Public generator"
+            })
+        }
     }
 }
 

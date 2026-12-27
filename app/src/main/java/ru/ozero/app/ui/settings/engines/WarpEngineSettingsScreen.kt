@@ -134,52 +134,56 @@ fun WarpEngineSettingsScreen(
             }
         }
     }
-    Scaffold(
-        modifier = Modifier.testTag("warp_settings"),
-        topBar = {
-            WarpHeader(
-                title = stringResource(R.string.warp_settings_title),
-                backLabel = stringResource(R.string.settings_back),
-                infoLabel = stringResource(R.string.warp_info_button),
-                onBack = onBack,
-                onInfo = { infoDialogVisible = true },
+    WarpProfileScreen(
+        labels = WarpProfileScreenLabels(
+            title = stringResource(R.string.warp_settings_title),
+            back = stringResource(R.string.settings_back),
+            info = stringResource(R.string.warp_info_button),
+            empty = stringResource(R.string.warp_no_config),
+            generate = stringResource(R.string.warp_generate),
+            importFile = stringResource(R.string.warp_import_file),
+            registering = stringResource(R.string.warp_registering),
+            cancel = stringResource(R.string.warp_cancel_generation),
+            cooldown = if (cooldownRemainingMs > 0) {
+                stringResource(R.string.warp_next_generation_in_fmt, formatCooldown(cooldownRemainingMs))
+            } else null,
+        ),
+        profiles = state.slots.map { slot ->
+            WarpProfilePresentation(
+                id = slot.id, name = slot.name, endpoint = slot.config.peerEndpoint,
+                selected = slot.isActive,
+                detail = if (slot.endpointList.size > 1) {
+                    stringResource(R.string.warp_endpoint_count, slot.endpointList.size)
+                } else null,
             )
         },
-    ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            contentHeader()
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                AndroidWarpScreenContent(
-                    state = state,
-                    cooldownRemainingMs = cooldownRemainingMs,
-                    modifier = Modifier.fillMaxSize(),
-                    onGenerate = viewModel::onGenerate,
-                    onCancelGenerate = viewModel::onCancelGenerate,
-                    onImportFile = { filePickerLauncher.launch("*/*") },
-                    onSetActive = viewModel::onSetActive,
-                    onStartEdit = viewModel::onStartEdit,
-                    onDeleteSlot = viewModel::onDeleteSlot,
-                )
-                if (overlayAlpha > 0f) {
-                    ImportSuccessOverlay(
-                        modifier = Modifier.align(Alignment.Center).alpha(overlayAlpha),
-                    )
-                }
-                if (state.isProvingEndpoints) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator()
-                            Spacer(Modifier.height(16.dp))
-                            Text(state.provingProgress, style = MaterialTheme.typography.bodyMedium)
-                        }
+        callbacks = WarpProfileCallbacks(viewModel::onSetActive, viewModel::onStartEdit, viewModel::onDeleteSlot),
+        error = state.errorMessageRes?.let { stringResource(it) } ?: state.errorMessage,
+        registering = state.isRegistering,
+        progressText = state.progressMirror?.let { stringResource(R.string.warp_progress_mirror_fmt, it) },
+        progressCurrent = state.progressCurrent,
+        progressTotal = state.progressTotal,
+        onBack = onBack,
+        onInfo = { infoDialogVisible = true },
+        onGenerate = viewModel::onGenerate,
+        onCancelGenerate = viewModel::onCancelGenerate,
+        onImport = { filePickerLauncher.launch("*/*") },
+        contentHeader = contentHeader,
+        overlay = {
+            if (overlayAlpha > 0f) {
+                ImportSuccessOverlay(modifier = Modifier.align(Alignment.Center).alpha(overlayAlpha))
+            }
+            if (state.isProvingEndpoints) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator()
+                        Spacer(Modifier.height(16.dp))
+                        Text(state.provingProgress, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
-        }
-    }
+        },
+    )
     if (infoDialogVisible) {
         WarpInfoDialog(
             onDismiss = { infoDialogVisible = false },
@@ -363,160 +367,6 @@ private fun WarpDoHSection(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun AndroidWarpScreenContent(
-    state: WarpSettingsUiState,
-    cooldownRemainingMs: Long,
-    modifier: Modifier = Modifier,
-    onGenerate: () -> Unit,
-    onCancelGenerate: () -> Unit,
-    onImportFile: () -> Unit,
-    onSetActive: (String) -> Unit,
-    onStartEdit: (String) -> Unit,
-    onDeleteSlot: (String) -> Unit,
-) {
-    val resolvedError = state.errorMessageRes?.let { stringResource(it) } ?: state.errorMessage
-    WarpScreenContent(
-        hasProfiles = state.slots.isNotEmpty(),
-        modifier = modifier.fillMaxSize(),
-        empty = {
-            val progressLabel = state.progressMirror?.let {
-                stringResource(R.string.warp_progress_mirror_fmt, it)
-            }
-            EmptyConfigCard(
-                isRegistering = state.isRegistering,
-                progressText = progressLabel,
-                progressCurrent = state.progressCurrent,
-                progressTotal = state.progressTotal,
-                errorMessage = resolvedError,
-                cooldownRemainingMs = cooldownRemainingMs,
-                onGenerate = onGenerate,
-                onCancelGenerate = onCancelGenerate,
-                onImportFile = onImportFile,
-                modifier = Modifier.padding(16.dp),
-            )
-        },
-        profiles = {
-            WarpProfileListContent(
-                profiles = state.slots.map { slot ->
-                    WarpProfilePresentation(
-                        id = slot.id,
-                        name = slot.name,
-                        endpoint = slot.config.peerEndpoint,
-                        selected = slot.isActive,
-                        detail = if (slot.endpointList.size > 1) {
-                            stringResource(R.string.warp_endpoint_count, slot.endpointList.size)
-                        } else {
-                            null
-                        },
-                    )
-                },
-                callbacks = WarpProfileCallbacks(onSetActive, onStartEdit, onDeleteSlot),
-                error = resolvedError,
-                lazy = true,
-            )
-        },
-        profileActions = {
-            if (state.isRegistering) {
-                val mirrorText = state.progressMirror?.let {
-                    stringResource(R.string.warp_progress_mirror_fmt, it)
-                }
-                WarpProgressCard(
-                    progressText = mirrorText ?: stringResource(R.string.warp_registering),
-                    progressCurrent = state.progressCurrent,
-                    progressTotal = state.progressTotal,
-                    onCancel = onCancelGenerate,
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
-                )
-            } else {
-                WarpActionRow(
-                    generate = stringResource(R.string.warp_generate),
-                    importFile = stringResource(R.string.warp_import_file),
-                    cooldown = if (cooldownRemainingMs > 0) {
-                        stringResource(R.string.warp_next_generation_in_fmt, formatCooldown(cooldownRemainingMs))
-                    } else {
-                        null
-                    },
-                    onGenerate = onGenerate,
-                    onImport = onImportFile,
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                )
-            }
-        },
-    )
-}
-
-@Composable
-private fun WarpProgressCard(
-    progressText: String,
-    progressCurrent: Int,
-    progressTotal: Int,
-    onCancel: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Card(modifier = modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(progressText, style = MaterialTheme.typography.bodyMedium)
-            if (progressTotal > 0) {
-                LinearProgressIndicator(
-                    progress = { progressCurrent.toFloat() / progressTotal },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            } else {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-            OutlinedButton(
-                onClick = onCancel,
-                modifier = Modifier.fillMaxWidth().testTag("warp_cancel_button"),
-            ) {
-                Text(stringResource(R.string.warp_cancel_generation))
-            }
-        }
-    }
-}
-
-@Composable
-private fun EmptyConfigCard(
-    isRegistering: Boolean,
-    progressText: String?,
-    progressCurrent: Int,
-    progressTotal: Int,
-    errorMessage: String?,
-    cooldownRemainingMs: Long = 0L,
-    onGenerate: () -> Unit,
-    onCancelGenerate: () -> Unit,
-    onImportFile: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    WarpEmptyCard(stringResource(R.string.warp_no_config), errorMessage, modifier) {
-        if (cooldownRemainingMs > 0) {
-            Text(
-                text = stringResource(R.string.warp_next_generation_in_fmt, formatCooldown(cooldownRemainingMs)),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (isRegistering) {
-            WarpProgressCard(
-                progressText = progressText ?: stringResource(R.string.warp_registering),
-                progressCurrent = progressCurrent,
-                progressTotal = progressTotal,
-                onCancel = onCancelGenerate,
-            )
-        } else {
-            WarpEmptyActions(
-                generate = stringResource(R.string.warp_generate),
-                importFile = stringResource(R.string.warp_import_file),
-                onGenerate = onGenerate,
-                onImport = onImportFile,
-            )
         }
     }
 }
