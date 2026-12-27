@@ -24,7 +24,9 @@ class BackupProductionScreenshotTest {
         setContent {
             OzeroDesktopTheme(languageTag = "ru") {
                 Box(Modifier.size(360.dp, 640.dp).testTag("backup-production-viewport")) {
-                    DesktopBackupScreen(message = null, busy = false, onExport = {}, onImport = {}, onBack = { backs++ })
+                    DesktopBackupScreen(
+                        message = null, busy = false, onExport = {}, onImport = {}, onBack = { backs++ },
+                    )
                 }
             }
         }

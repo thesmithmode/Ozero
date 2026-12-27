@@ -76,11 +76,12 @@ class DesktopSettingsArchiveFlowTest {
                                     message = message,
                                     onMessageDismissed = { message = null },
                                     busy = busy,
-                                    onExport = {
+                                    onExport = { categories ->
                                         val data = DesktopBackupData(
                                             DesktopUserPreferences(), emptyList(),
                                             masqueProfileJson = settings.profile?.exportJson(),
                                             masqueTransport = settings.transport.name,
+                                            categories = categories,
                                         )
                                         DesktopBackupArchive.write(archive, data, password.toCharArray())
                                         message = "Копия сохранена"
@@ -88,16 +89,19 @@ class DesktopSettingsArchiveFlowTest {
                                     onImport = { publish ->
                                         try {
                                             val data = DesktopBackupArchive.read(archive, attempt.toCharArray())
-                                            publish(DesktopBackupPreview(data.categories) {
-                                                store.save(
-                                                    DesktopMasqueSettings(
-                                                        MasqueProfile.parse(requireNotNull(data.masqueProfileJson)),
-                                                        MasqueTransport.valueOf(data.masqueTransport),
-                                                    ),
-                                                )
-                                                settings = store.load()
-                                                message = "Настройки восстановлены"
-                                            })
+                                            publish(
+                                                DesktopBackupPreview(data.categories) { categories ->
+                                                    assertTrue(BackupCategory.MASQUE in categories)
+                                                    store.save(
+                                                        DesktopMasqueSettings(
+                                                            MasqueProfile.parse(requireNotNull(data.masqueProfileJson)),
+                                                            MasqueTransport.valueOf(data.masqueTransport),
+                                                        ),
+                                                    )
+                                                    settings = store.load()
+                                                    message = "Настройки восстановлены"
+                                                },
+                                            )
                                         } catch (_: IOException) {
                                             message = "Не удалось открыть копию"
                                         }
@@ -194,7 +198,7 @@ class DesktopSettingsArchiveFlowTest {
                                         true
                                     },
                                 ),
-                                onImport = { publish ->}, onSaveSelection = {},
+                                onImport = {}, onSaveSelection = {},
                             )
                         }
                     }

@@ -257,8 +257,7 @@ class UrnetworkDesktopSettingsScreenTest {
                                 balanceLoad = UrnetworkServiceLoad.READY,
                             ),
                             selectedLocation = chosen,
-                            locationQuery = query,
-                            onLocationQueryChange = { query = it },
+                            locationQuery = UrnetworkDesktopLocationQuery(query) { query = it },
                             onLocationChange = {
                                 chosen = it
                                 true
@@ -285,7 +284,7 @@ class UrnetworkDesktopSettingsScreenTest {
         }
 
     @Test
-    fun `SDK matches stay separate from countries regions and cities and select their own identity`() = runComposeUiTest {
+    fun `SDK matches stay separate from locations and select their own identity`() = runComposeUiTest {
         fun place(number: Long, name: String, type: String) =
             UrnetworkDesktopLocationChoice(java.util.UUID(0, number).toString(), name, type, "DE")
         val match = place(1, "Berlin", "city")
@@ -296,8 +295,13 @@ class UrnetworkDesktopSettingsScreenTest {
             .put("BestMatches", JSONArray().put(JSONObject(match.nativeJson())))
             .put("Countries", JSONArray().put(JSONObject(country.nativeJson())))
             .put("Regions", JSONArray().put(JSONObject(region.nativeJson())))
-            .put("Cities", JSONArray().put(JSONObject(city.nativeJson())
-                .put("provider_count", 17).put("stable", false).put("strong_privacy", true)))
+            .put(
+                "Cities",
+                JSONArray().put(
+                    JSONObject(city.nativeJson())
+                        .put("provider_count", 17).put("stable", false).put("strong_privacy", true),
+                ),
+            )
         val services = UrnetworkDesktopServices(
             selectedLocation = null,
             locations = parseUrnetworkDesktopLocations(payload.toString()),
@@ -309,9 +313,11 @@ class UrnetworkDesktopSettingsScreenTest {
                 Box(Modifier.size(360.dp, 720.dp)) {
                     UrnetworkDesktopSettingsScreen(
                         runtimeSupported = true,
-                        connection = UrnetworkDesktopConnection.Snapshot(UrnetworkDesktopConnection.State.VERIFIED, null),
+                        connection = UrnetworkDesktopConnection.Snapshot(
+                            UrnetworkDesktopConnection.State.VERIFIED, null,
+                        ),
                         services = services,
-                        locationQuery = "e",
+                        locationQuery = UrnetworkDesktopLocationQuery("e"),
                         selectedLocation = selected,
                         onLocationChange = {
                             selected = it

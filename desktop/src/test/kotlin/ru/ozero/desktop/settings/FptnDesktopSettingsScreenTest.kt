@@ -173,7 +173,7 @@ class FptnDesktopSettingsScreenTest {
     }
 
     @Test
-    fun `shared policy protects token changes and allows SNI editing without showing a policy notice`() = runComposeUiTest {
+    fun `shared policy protects token changes and allows SNI without a notice`() = runComposeUiTest {
         setContent {
             OzeroDesktopTheme {
                 FptnDesktopSettingsScreen(
@@ -423,7 +423,7 @@ class FptnDesktopSettingsScreenTest {
     }
 
     @Test
-    fun `SNI actions stay available at default and during pending operation while blank saves are ignored`() = runComposeUiTest {
+    fun `SNI actions stay available during pending operation and blank saves are ignored`() = runComposeUiTest {
         val server = FptnDesktopServer("Fixture", "server.example", 443, "fingerprint", null)
         var sniState by mutableStateOf(
             FptnSniEditorUiState(DEFAULT_FPTN_SNI_DOMAIN, DEFAULT_FPTN_SNI_DOMAIN, null),

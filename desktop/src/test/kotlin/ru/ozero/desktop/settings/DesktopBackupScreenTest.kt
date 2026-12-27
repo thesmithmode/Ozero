@@ -105,7 +105,13 @@ class DesktopBackupScreenTest {
         setContent {
             OzeroDesktopTheme {
                 Box(Modifier.size(360.dp, 260.dp)) {
-                    DesktopBackupScreen(message = message, onMessageDismissed = { message = null }, busy = false, onExport = {}, onImport = {})
+                    DesktopBackupScreen(
+                        message = message,
+                        onMessageDismissed = { message = null },
+                        busy = false,
+                        onExport = {},
+                        onImport = {},
+                    )
                 }
             }
         }

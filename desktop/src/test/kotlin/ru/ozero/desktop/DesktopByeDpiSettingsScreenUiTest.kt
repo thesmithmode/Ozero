@@ -28,7 +28,7 @@ import ru.ozero.enginescore.settings.ByeDpiUiSettings
 @OptIn(ExperimentalTestApi::class)
 class DesktopByeDpiSettingsScreenUiTest {
     @Test
-    fun `reset persists factory options without committing DNS edits and Auto removes the override`() = runComposeUiTest {
+    fun `reset persists factory options without DNS edits and Auto removes override`() = runComposeUiTest {
         val original = DesktopByeDpiSettings(
             args = "-Kt,h -o2", hosts = listOf("example.org"),
             uiSettings = ByeDpiUiSettings.DEFAULT.copy(maxConnections = 256),

@@ -139,7 +139,9 @@ internal abstract class MainOrchestrationFixture {
     }
 
     protected fun ComposeUiTest.confirmBackupExport() {
-        awaitState { onAllNodes(hasText("Экспортировать настройки") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        awaitState {
+            onAllNodes(hasText("Экспортировать настройки") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
         click("Экспортировать настройки")
         awaitMessage("Что бэкапить?")
         click("Продолжить")
