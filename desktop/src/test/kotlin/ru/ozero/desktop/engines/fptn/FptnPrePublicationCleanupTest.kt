@@ -265,6 +265,40 @@ class FptnPrePublicationCleanupTest {
 
     @Test
     @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `Windows failed tunnel creation retains cleanup until a retry succeeds`() {
+        val os = System.getProperty("os.name")
+        var cleanupAttempts = 0
+        val pending = AutoCloseable {
+            cleanupAttempts++
+            check(cleanupAttempts > 1) { "offline cleanup fixture" }
+        }
+        try {
+            System.setProperty("os.name", "Windows 11")
+            FptnDesktopConnection.forWindowsPacketTesting(
+                tunInterfaceExists = { error("Unexpected Linux interface probe") },
+                resolveServerIpv4 = { "192.0.2.1" },
+                launch = { error("Host must not start after tunnel setup fails") },
+                tunnelFactory = { throw RouteConfigurationException("offline fixture", pendingCleanup = pending) },
+                relayFactory = { _, _ -> error("Relay must not start after tunnel setup fails") },
+            ).use { connection ->
+                assertEquals(
+                    FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED,
+                    attempt(connection, null),
+                )
+                assertEquals(1, cleanupAttempts)
+                assertEquals(null, connection.activeEgressTarget())
+                assertTrue(connection.disconnectAndWait())
+                assertEquals(2, cleanupAttempts)
+                assertEquals(DesktopVpnController.State.STOPPED, connection.snapshot().state)
+            }
+            assertEquals(2, cleanupAttempts)
+        } finally {
+            System.setProperty("os.name", os)
+        }
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
     fun `Windows packet failure before publication cleans up the relay and service`() {
         val os = System.getProperty("os.name")
         val child = ExitingHost()
@@ -288,7 +322,8 @@ class FptnPrePublicationCleanupTest {
                 relayFactory = { _, _ ->
                     object : WindowsFptnRelay {
                         override val port = 24001
-                        override val failure = CompletableFuture.completedFuture<Throwable>(IOException("offline fixture"))
+                        override val failure =
+                            CompletableFuture.completedFuture<Throwable>(IOException("offline fixture"))
                         override fun secretHex() = "a".repeat(64)
                         override fun close() {
                             boundary += "relay-close"
