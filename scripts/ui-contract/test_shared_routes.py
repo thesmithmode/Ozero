@@ -89,7 +89,8 @@ class SharedRoutes(unittest.TestCase):
                 require_route(nav, 'RootNavigationScreens', r'TopScreen\.' + route, screen)
         for path, caller, callee in [
             ('logs/LogsScreen.kt', 'LogsScreen', 'LogsScreenContent'),
-            ('logs/LogsScreen.kt', 'LogsScreenContent', 'SharedLogsScreen'),
+            ('logs/LogsScreen.kt', 'LogsScreenContent', 'LogsBody'),
+            ('logs/LogsScreen.kt', 'LogsBody', 'SharedLogsScreen'),
             ('backup/BackupScreen.kt', 'BackupScreen', 'SharedBackupScreen'),
             ('about/AboutScreen.kt', 'AboutScreen', 'SharedAboutScreen'),
             ('settings/engines/FptnEngineSettingsScreen.kt', 'FptnEngineSettingsScreen', 'FptnSharedScreen'),
@@ -146,6 +147,10 @@ class SharedRoutes(unittest.TestCase):
 
     def test_whole_screen_adapters_render_once_at_root(self):
         for path, function, renderer, allowed in [
+            (ANDROID + 'logs/LogsScreen.kt', 'LogsScreen', 'LogsScreenContent', ('BackHandler',)),
+            (ANDROID + 'logs/LogsScreen.kt', 'LogsScreenContent', 'LogsBody', ()),
+            (ANDROID + 'logs/LogsScreen.kt', 'LogsBody', 'SharedLogsScreen', ()),
+            (DESKTOP + 'DesktopLogsScreen.kt', 'DesktopLogsScreen', 'SharedLogsScreen', ()),
             (ANDROID + 'about/AboutScreen.kt', 'AboutScreen', 'SharedAboutScreen', ('BackHandler',)),
             (DESKTOP + 'settings/DesktopAboutScreen.kt', 'DesktopAboutScreen', 'SharedAboutScreen', ()),
             (ANDROID + 'backup/BackupScreen.kt', 'BackupScreen', 'SharedBackupScreen', ('BackupResultEffects',)),
@@ -230,6 +235,12 @@ class SharedRoutes(unittest.TestCase):
                         'fun Adapter() { SharedAboutScreen(); LocalScreen() }'):
             with self.assertRaises(AssertionError):
                 require_root_renderer(changed, 'Adapter', 'SharedAboutScreen')
+        for renderer in ('LogsScreenContent', 'LogsBody', 'SharedLogsScreen'):
+            for changed in (f'fun Adapter() {{ RenamedLocalLogs() }}',
+                            f'fun Adapter() {{ if (false) {{ {renderer}() }}; RenamedLocalLogs() }}',
+                            f'fun Adapter() {{ {renderer}(); RenamedLocalLogs() }}'):
+                with self.assertRaises(AssertionError):
+                    require_root_renderer(changed, 'Adapter', renderer)
         adapter = 'fun Adapter() { SharedLogsScreen() }'
         with self.assertRaises(AssertionError):
             require_call(adapter.replace('SharedLogsScreen()', 'RenamedPlatformRenderer()'), 'Adapter', 'SharedLogsScreen')
