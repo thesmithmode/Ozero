@@ -11,6 +11,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -48,6 +55,61 @@ internal data class OperaLabels(
     val strategies: List<Pair<String, String>>,
     val selectedServer: String?,
 )
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun OperaSettingsScreen(
+    backLabel: String,
+    onBack: () -> Unit,
+    labels: OperaLabels,
+    autoEnabled: Boolean,
+    region: String,
+    selection: String,
+    serverAddress: String?,
+    loading: Boolean,
+    failed: Boolean,
+    servers: List<OperaServerItem>,
+    onAuto: (Boolean) -> Unit,
+    onRegion: (String) -> Unit,
+    onSelection: (String) -> Unit,
+    onAddress: (String?) -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+    saveError: String? = null,
+    scrollState: ScrollState = rememberScrollState(),
+) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Opera Proxy") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, backLabel)
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        OperaSettingsContent(
+            labels = labels,
+            autoEnabled = autoEnabled,
+            region = region,
+            selection = selection,
+            serverAddress = serverAddress,
+            loading = loading,
+            failed = failed,
+            servers = servers,
+            onAuto = onAuto,
+            onRegion = onRegion,
+            onSelection = onSelection,
+            onAddress = onAddress,
+            onRetry = onRetry,
+            modifier = modifier.padding(padding),
+            saveError = saveError,
+            scrollState = scrollState,
+        )
+    }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

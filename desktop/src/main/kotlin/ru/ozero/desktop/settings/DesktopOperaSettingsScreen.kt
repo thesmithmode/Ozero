@@ -8,7 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import ru.ozero.app.ui.settings.engines.OperaLabels
 import ru.ozero.app.ui.settings.engines.OperaServerItem
-import ru.ozero.app.ui.settings.engines.OperaSettingsContent
+import ru.ozero.app.ui.settings.engines.OperaSettingsScreen
 import ru.ozero.desktop.engines.opera.OperaDesktopRegion
 import ru.ozero.desktop.engines.opera.OperaDesktopSelection
 import ru.ozero.desktop.engines.opera.OperaDesktopServerListState
@@ -32,11 +32,14 @@ fun DesktopOperaSettingsScreen(
     onSave: (region: String, selection: String, serverAddress: String?) -> Boolean,
     modifier: Modifier = Modifier,
     scrollState: ScrollState = rememberScrollState(),
+    onBack: () -> Unit = {},
 ) {
     LaunchedEffect(region, serverList.region) {
         if (serverList.region != region) onCheckServers(region)
     }
-    OperaSettingsContent(
+    OperaSettingsScreen(
+        backLabel = desktopString("settings_back"),
+        onBack = onBack,
         labels = operaLabels(serverAddress),
         autoEnabled = autoEnabled,
         region = region,

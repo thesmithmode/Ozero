@@ -530,6 +530,7 @@ private fun DesktopAppState.AppSettingsAutoMode(modifier: Modifier) {
 private fun DesktopAppState.AppSettingsOpera(modifier: Modifier) {
     DesktopOperaSettingsScreen(
         modifier = modifier,
+        onBack = navigationState::back,
         scrollState = operaSettingsScrollState,
         region = userPreferences.operaRegion,
         selection = userPreferences.operaSelection,
