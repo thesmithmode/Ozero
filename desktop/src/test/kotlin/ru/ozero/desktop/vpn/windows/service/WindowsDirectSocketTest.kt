@@ -15,6 +15,23 @@ import org.junit.jupiter.api.Test
 
 class WindowsDirectSocketTest {
     @Test
+    fun `failed native connect never enables traffic and can be retried`() {
+        val api = FakeWinsock().apply { connectError = 10061 }
+        val socket = WindowsDirectSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8", 443) {}
+        try {
+            assertThrows(IOException::class.java) { socket.connect() }
+            assertThrows(IllegalStateException::class.java) { socket.write(byteArrayOf(1), 0, 1) }
+            assertTrue(api.sent.isEmpty())
+            api.connectError = 0
+            socket.connect()
+            socket.write(byteArrayOf(2), 0, 1)
+            assertEquals(listOf<Byte>(2), api.sent)
+        } finally {
+            socket.close()
+        }
+    }
+
+    @Test
     fun `invalid native stream counts fail before data is delivered`() {
         val api = FakeWinsock()
         val socket = WindowsDirectSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8", 443) {}
@@ -293,6 +310,7 @@ class WindowsDirectSocketTest {
         var closeFailure = false
         var cleanupFailure = false
         var pendingConnect = false
+        var connectError = 0
         var shutdownError = 0
         var received = byteArrayOf()
         var receiveError = 0
@@ -358,8 +376,8 @@ class WindowsDirectSocketTest {
         override fun connect(socket: Pointer, address: Pointer, length: Int): Int {
             events += "connect"
             lastAddressLength = length
-            if (pendingConnect) Native.setLastError(10035)
-            return if (pendingConnect) -1 else 0
+            if (pendingConnect || connectError != 0) Native.setLastError(if (pendingConnect) 10035 else connectError)
+            return if (pendingConnect || connectError != 0) -1 else 0
         }
         override fun select(count: Int, read: Pointer?, write: Pointer?, except: Pointer?, timeout: Pointer): Int {
             selectEntered.countDown()
