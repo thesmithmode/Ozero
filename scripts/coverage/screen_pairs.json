@@ -84,6 +84,12 @@
     "desktop_class": "ru.ozero.desktop.StrategyIdlePairScreenshotTest"
   },
   {
+    "file": "byedpi-strategy-result-360.png",
+    "width": 360,
+    "height": 640,
+    "desktop_class": "ru.ozero.desktop.StrategyResultPairScreenshotTest"
+  },
+  {
     "file": "opera-production-360.png",
     "width": 360,
     "height": 640,
