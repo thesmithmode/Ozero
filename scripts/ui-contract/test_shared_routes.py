@@ -48,7 +48,7 @@ def require_root_renderer(source, function, renderer, allowed=()):
     code = body(source, function)
     braces = parens = 0
     calls = []
-    for match in re.finditer(r'[{}()]|(?<![\w.])([A-Z][A-Za-z0-9_]*)\s*(?=\()', code):
+    for match in re.finditer(r'[{}()]|(?<![\w.@])([A-Z][A-Za-z0-9_]*)\s*(?=\()', code):
         token = match.group()
         if match.group(1):
             if braces == 0 and parens == 0:
@@ -245,6 +245,10 @@ class SharedRoutes(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 require_call('fun Adapter() { RenamedLocalRenderer() }', 'Adapter', shared)
         require_root_renderer('fun Adapter() { SharedAboutScreen() }', 'Adapter', 'SharedAboutScreen')
+        annotated = 'fun Adapter() { val actions: @Composable () -> Unit = {}; SharedAboutScreen() }'
+        require_root_renderer(annotated, 'Adapter', 'SharedAboutScreen')
+        with self.assertRaises(AssertionError):
+            require_root_renderer(annotated.replace('SharedAboutScreen()', 'LocalScreen()'), 'Adapter', 'SharedAboutScreen')
         for changed in ('fun Adapter() { if (false) { SharedAboutScreen() }; LocalScreen() }',
                         'fun Adapter() { SharedAboutScreen(); LocalScreen() }'):
             with self.assertRaises(AssertionError):
