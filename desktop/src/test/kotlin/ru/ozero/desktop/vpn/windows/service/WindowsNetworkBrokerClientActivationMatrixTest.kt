@@ -1,6 +1,7 @@
 package ru.ozero.desktop.vpn.windows.service
 
 import java.io.IOException
+import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -15,6 +16,48 @@ import ru.ozero.desktop.vpn.routing.WarpTelegramRoute
 import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 
 class WindowsNetworkBrokerClientActivationMatrixTest {
+    @Test
+    fun `failed or invalid classifier preparation releases the lease for a fresh retry`() {
+        for (status in listOf(WindowsDirectClassifierState.FAILED.wireCode, 999)) {
+            val rejected = RecordingTransport().apply { classifierState = status }
+            val ready = RecordingTransport().apply { classifierState = WindowsDirectClassifierState.READY.wireCode }
+            val pipes = ArrayDeque(listOf(rejected, ready))
+            val client = WindowsNetworkBrokerClient { pipes.removeFirst() }
+            val failure = assertThrows(RouteConfigurationException::class.java) {
+                client.prepareClassifier(Path.of("classifier-test"))
+            }
+            assertEquals("Windows classifier preparation failed", failure.message)
+            assertEquals(
+                listOf("PrepareClassifier", "ClassifierState", "StopClassifier"),
+                rejected.requests.map { it::class.simpleName },
+            )
+            assertEquals(1, rejected.closeCalls)
+            client.prepareClassifier(Path.of("classifier-test")).close()
+            assertEquals(1, ready.closeCalls)
+        }
+    }
+
+    @Test
+    fun `classifier cannot close while its dependent route lease remains active`() {
+        val pipe = RecordingTransport().apply { classifierState = WindowsDirectClassifierState.READY.wireCode }
+        val client = WindowsNetworkBrokerClient { pipe }
+        assertThrows(IllegalStateException::class.java) { client.directBroker }
+        val classifier = client.prepareClassifier(Path.of("classifier-test"))
+        assertThrows(IllegalStateException::class.java) { client.prepareClassifier(Path.of("classifier-test")) }
+        assertThrows(IllegalStateException::class.java) { client.directBroker }
+        client.activate(plan()).use {
+            client.directBroker
+            assertThrows(IllegalStateException::class.java) { classifier.close() }
+        }
+        assertEquals(0, pipe.closeCalls)
+        classifier.close()
+        assertEquals(1, pipe.closeCalls)
+        assertEquals(
+            listOf("PrepareClassifier", "ClassifierState", "Start", "Stop", "StopClassifier"),
+            pipe.requests.map { it::class.simpleName },
+        )
+    }
+
     @Test
     fun `captured HEV verifier rejects a closed or replaced service lease`() {
         val first = RecordingTransport(tunnelInterfaceName = "ozero")
@@ -562,6 +605,7 @@ class WindowsNetworkBrokerClientActivationMatrixTest {
     ) : WindowsNetworkBrokerTransport {
         @Volatile var health: () -> Int? = { null }
         var acceptStop = true
+        var classifierState: Int? = null
         val requests = mutableListOf<WindowsNetworkBrokerProtocol.Request>()
         var closeCalls = 0
             private set
@@ -581,7 +625,11 @@ class WindowsNetworkBrokerClientActivationMatrixTest {
                 requestId = request.requestId,
                 ok = true,
                 tunnelInterfaceName = tunnelInterfaceName,
-                processExitCode = if (request is WindowsNetworkBrokerProtocol.Request.Health) health() else null,
+                processExitCode = when (request) {
+                    is WindowsNetworkBrokerProtocol.Request.Health -> health()
+                    is WindowsNetworkBrokerProtocol.Request.ClassifierState -> classifierState
+                    else -> null
+                },
             )
         }
 
