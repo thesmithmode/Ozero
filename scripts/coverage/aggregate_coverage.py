@@ -102,6 +102,7 @@ INSTALLED_LINUX_SCENARIOS = (
     "fptn",
     "ipv6-block",
     "policy-gfvpn",
+    "static-dns-proof",
     "policy-groups",
     "policy-direct-nft",
     "policy-ordinary",

@@ -30,6 +30,8 @@ SCENARIOS = {
     "policy-groups": (POLICY_LOG, "OZERO_INSTALLED_LINUX_POLICY_GROUPS_OK", "InstalledLinuxPolicyGroupsSmoke"),
     "policy-direct-nft": (POLICY_LOG, "OZERO_INSTALLED_DIRECT_UDP_NFT_OK", "InstalledLinuxPolicyGroupsSmoke"),
     "policy-gfvpn": (POLICY_LOG, "OZERO_GFVPN_SECONDARY_CLEANUP_OK", "InstalledLinuxGfVpnPolicySmoke"),
+    "static-dns-proof": ("installed-linux-static-dns-proof.log", "OZERO_INSTALLED_STATIC_DNS_DNAT_PROOF_OK",
+                         "InstalledLinuxStaticDnsProofSmoke"),
     "fptn": ("installed-linux-fptn-policy-smoke.log", "OZERO_INSTALLED_FPTN_POLICY_LAB_OK",
              "InstalledLinuxFptnPolicySmoke"),
     "ipv6-block": ("installed-linux-ipv6-block-smoke.log", "OZERO_INSTALLED_LINUX_IPV6_BLOCK_LAB_OK",
@@ -73,7 +75,7 @@ SCENARIOS = {
 }
 
 
-BASE_SCENARIOS = frozenset({"policy-ordinary", "policy-groups", "policy-direct-nft", "policy-gfvpn", "fptn", "ipv6-block"})
+BASE_SCENARIOS = frozenset({"policy-ordinary", "policy-groups", "policy-direct-nft", "policy-gfvpn", "fptn", "ipv6-block", "static-dns-proof"})
 
 
 def gfvpn_scenario(tls_fixture, handover_fixture, single_vmess, single_trojan, single_hysteria):

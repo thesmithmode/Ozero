@@ -80,7 +80,7 @@ def exercise(uid, launcher):
     policy.LAB.mkdir()
     namespace = lab.command(*lab.netns(client), '/usr/bin/readlink', '/proc/self/ns/net')
     (policy.LAB / 'client-netns').write_text(namespace)
-    environment = policy.isolated_native_workspace_environment(user, 'policy-ordinary')
+    environment = policy.isolated_native_workspace_environment(user, 'static-dns-proof')
     _, state = policy.install_private_resolver()
     targets = ((Path('/etc/resolv.conf').resolve(), 'nameserver 192.0.2.2\n'),
                (Path('/etc/nsswitch.conf'), 'passwd: files\ngroup: files\nshadow: files\nhosts: files dns\n'),

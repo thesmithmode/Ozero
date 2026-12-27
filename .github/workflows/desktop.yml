@@ -2208,9 +2208,11 @@ jobs:
           set -Eeuo pipefail
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
           log="$RUNNER_TEMP/installed-linux-static-dns-proof.log"
-          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_static_dns_proof.py \
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="${OZERO_CI_INSTALLED_COVERAGE_ROOT:-}" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_static_dns_proof.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee "$log"
           grep -Fqx 'OZERO_INSTALLED_STATIC_DNS_DNAT_PROOF_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=static-dns-proof' >> "$log"
       - name: Verify GitHub HTTPS through installed URnetwork packet fixture and policy TUN
         if: >-
           !cancelled() && steps.installed-deb.outcome == 'success' && (
