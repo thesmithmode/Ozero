@@ -42,8 +42,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 data class StrategySavedLabels(
-    val savedTitle: String, val addButton: String, val empty: String, val historyTitle: String, val historyEmpty: String,
-    val commandEmpty: String, val addTitle: String, val editTitle: String, val renameHint: String, val commandHint: String,
+    val savedTitle: String, val addButton: String, val empty: String,
+    val historyTitle: String, val historyEmpty: String,
+    val commandEmpty: String, val addTitle: String, val editTitle: String,
+    val renameHint: String, val commandHint: String,
     val save: String, val cancel: String, val pin: String, val unpin: String, val apply: String, val delete: String,
     val unverified: String, val stale: @Composable (String) -> String, val fresh: @Composable (String) -> String,
     val bestOnNetwork: String, val bestOtherNetwork: String, val justNow: String,
@@ -79,7 +81,10 @@ fun SharedSavedStrategiesSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         modifier = Modifier.testTag("saved_strategies_sheet").semantics {
-            dismiss { onDismiss(); true }
+            dismiss {
+                onDismiss()
+                true
+            }
         },
     ) {
         var editState by remember { mutableStateOf<EditDialogState?>(null) }

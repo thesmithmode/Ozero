@@ -57,7 +57,10 @@ fun SharedStrategyDomainListsSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         modifier = Modifier.testTag("domain_lists_sheet").semantics {
-            dismiss { onDismiss(); true }
+            dismiss {
+                onDismiss()
+                true
+            }
         },
     ) {
         var showAddDialog by rememberSaveable { mutableStateOf(false) }
@@ -90,14 +93,18 @@ fun SharedStrategyDomainListsSheet(
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Row {
-                    if (onReset != null) TextButton(onClick = onReset, enabled = enabled) {
-                        Text(labels.reset)
+                    if (onReset != null) {
+                        TextButton(onClick = onReset, enabled = enabled) {
+                            Text(labels.reset)
+                        }
                     }
-                    if (onAdd != null) FloatingActionButton(
-                        onClick = { if (enabled) showAddDialog = true },
-                        modifier = Modifier.testTag("domain_list_add_fab"),
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = labels.add)
+                    if (onAdd != null) {
+                        FloatingActionButton(
+                            onClick = { if (enabled) showAddDialog = true },
+                            modifier = Modifier.testTag("domain_list_add_fab"),
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = labels.add)
+                        }
                     }
                 }
             }

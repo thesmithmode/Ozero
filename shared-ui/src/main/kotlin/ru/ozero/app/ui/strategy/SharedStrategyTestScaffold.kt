@@ -112,12 +112,14 @@ fun SharedStrategyTestScaffold(
         ) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (onModeChange != null) ScanModeSelector(
-                        labels = labels,
-                        isDeep = isDeepMode,
-                        enabled = !isRunning,
-                        onModeChange = onModeChange,
-                    )
+                    if (onModeChange != null) {
+                        ScanModeSelector(
+                            labels = labels,
+                            isDeep = isDeepMode,
+                            enabled = !isRunning,
+                            onModeChange = onModeChange,
+                        )
+                    }
                     Button(
                         onClick = onRunToggle,
                         enabled = runEnabled,
@@ -204,11 +206,13 @@ private fun StrategyTopBarActions(
     ) {
         Icon(Icons.Filled.Star, contentDescription = labels.savedStrategies)
     }
-    if (showSettings) IconButton(
-        onClick = { onShowSheet(SheetTarget.Settings) },
-        modifier = Modifier.testTag("strategy_settings_btn"),
-    ) {
-        Icon(Icons.Filled.Settings, contentDescription = null)
+    if (showSettings) {
+        IconButton(
+            onClick = { onShowSheet(SheetTarget.Settings) },
+            modifier = Modifier.testTag("strategy_settings_btn"),
+        ) {
+            Icon(Icons.Filled.Settings, contentDescription = null)
+        }
     }
 }
 
@@ -259,7 +263,8 @@ private fun EvolutionStateCard(
                 text = when (state.phase) {
                     EvolutionUiPhase.CandidateBuilding -> labels.candidateBuilding
                     EvolutionUiPhase.InitialPopulation -> labels.initialPopulation
-                    EvolutionUiPhase.Generation -> labels.generation(state.generation.coerceAtLeast(1), state.maxGenerations)
+                    EvolutionUiPhase.Generation ->
+                        labels.generation(state.generation.coerceAtLeast(1), state.maxGenerations)
                     EvolutionUiPhase.Finished -> labels.finished
                 },
                 style = MaterialTheme.typography.bodyMedium,
@@ -450,28 +455,30 @@ private fun StrategyRow(
                     },
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                if (presentation?.actionsAvailable != false) Row {
-                    IconButton(
-                        onClick = onToggleSave,
-                        enabled = presentation?.saveEnabled != false,
-                        modifier = Modifier.testTag("strategy_save_$index"),
-                    ) {
-                        Icon(
-                            Icons.Filled.Star,
-                            contentDescription = labels.save,
-                            tint = if (isSaved) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                            },
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onApply,
-                        enabled = presentation?.actionsEnabled != false,
-                        modifier = Modifier.testTag("strategy_apply_$index"),
-                    ) {
-                        Text(labels.apply)
+                if (presentation?.actionsAvailable != false) {
+                    Row {
+                        IconButton(
+                            onClick = onToggleSave,
+                            enabled = presentation?.saveEnabled != false,
+                            modifier = Modifier.testTag("strategy_save_$index"),
+                        ) {
+                            Icon(
+                                Icons.Filled.Star,
+                                contentDescription = labels.save,
+                                tint = if (isSaved) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                },
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onApply,
+                            enabled = presentation?.actionsEnabled != false,
+                            modifier = Modifier.testTag("strategy_apply_$index"),
+                        ) {
+                            Text(labels.apply)
+                        }
                     }
                 }
             }

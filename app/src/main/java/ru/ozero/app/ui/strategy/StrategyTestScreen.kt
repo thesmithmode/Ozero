@@ -78,31 +78,14 @@ fun StrategyTestScreen(
                 settings = settings,
                 onSettingsChange = viewModel::onSettingsChange,
                 enabled = !isRunning,
-                labels = StrategySettingsLabels(
-                    title = stringResource(R.string.strategy_settings_title),
-                    empty = stringResource(R.string.strategy_settings_field_empty),
-                    requestsPerDomain = stringResource(R.string.strategy_settings_requests_per_domain),
-                    concurrentLimit = stringResource(R.string.strategy_settings_concurrent_limit),
-                    timeout = stringResource(R.string.strategy_settings_timeout),
-                    delay = stringResource(R.string.strategy_settings_delay),
-                    useCustom = stringResource(R.string.strategy_settings_use_custom),
-                    customStrategies = stringResource(R.string.strategy_settings_custom_strategies),
-                    save = stringResource(R.string.strategy_settings_save),
-                ),
+                labels = strategySettingsLabels(),
             )
         }
     }
     if (showDomainLists) {
         SharedStrategyDomainListsSheet(
             onDismiss = { showDomainLists = false },
-            labels = StrategyDomainListLabels(
-                title = stringResource(R.string.domain_lists_title), reset = stringResource(R.string.domain_list_reset_defaults),
-                add = stringResource(R.string.domain_list_add), count = { stringResource(R.string.domain_list_sites_count, it) },
-                delete = stringResource(R.string.domain_list_delete), addTitle = stringResource(R.string.domain_list_add_title),
-                name = stringResource(R.string.domain_list_name_hint), sites = stringResource(R.string.domain_list_sites_hint),
-                invalid = stringResource(R.string.domain_list_invalid_domain), save = stringResource(R.string.domain_list_save),
-                cancel = stringResource(R.string.domain_list_cancel),
-            ),
+            labels = strategyDomainListLabels(),
             lists = domainLists,
             onToggle = viewModel::onToggleDomainList,
             onAdd = viewModel::onAddDomainList,
@@ -114,25 +97,7 @@ fun StrategyTestScreen(
     if (showSaved) {
         SharedSavedStrategiesSheet(
             onDismiss = { showSaved = false },
-            labels = StrategySavedLabels(
-                savedTitle = stringResource(R.string.saved_strategies_title), addButton = stringResource(R.string.saved_strategy_add_button),
-                empty = stringResource(R.string.saved_strategies_empty), historyTitle = stringResource(R.string.usage_history_title),
-                historyEmpty = stringResource(R.string.usage_history_empty), commandEmpty = stringResource(R.string.saved_strategy_command_empty_error),
-                addTitle = stringResource(R.string.saved_strategy_add_title), editTitle = stringResource(R.string.saved_strategy_edit_title),
-                renameHint = stringResource(R.string.saved_strategy_rename_hint), commandHint = stringResource(R.string.saved_strategy_command_hint),
-                save = stringResource(R.string.saved_strategy_save), cancel = stringResource(R.string.saved_strategy_cancel),
-                pin = stringResource(R.string.saved_strategy_pin), unpin = stringResource(R.string.saved_strategy_unpin),
-                apply = stringResource(R.string.saved_strategy_apply), delete = stringResource(R.string.saved_strategy_delete),
-                unverified = stringResource(R.string.strategy_staleness_unverified),
-                stale = { stringResource(R.string.strategy_staleness_stale_fmt, it) },
-                fresh = { stringResource(R.string.strategy_staleness_fresh_fmt, it) },
-                bestOnNetwork = stringResource(R.string.strategy_badge_best_on_network),
-                bestOtherNetwork = stringResource(R.string.strategy_badge_best_other_network),
-                justNow = stringResource(R.string.strategy_time_just_now),
-                minutesAgo = { stringResource(R.string.strategy_time_min_ago_fmt, it) },
-                hoursAgo = { stringResource(R.string.strategy_time_hour_ago_fmt, it) },
-                daysAgo = { stringResource(R.string.strategy_time_day_ago_fmt, it) },
-            ),
+            labels = strategySavedLabels(),
             strategies = savedStrategies,
             usageHistory = usageHistory,
             currentNetworkId = currentNetworkId,
@@ -207,18 +172,7 @@ internal fun StrategyTestScaffold(
     SharedStrategyTestScaffold(
         isRunning = isRunning, strategies = strategies, savedStrategies = savedStrategies,
         evolutionState = evolutionState, runSummary = runSummary, settings = settings,
-        labels = StrategyScaffoldLabels(
-            title = stringResource(R.string.strategy_test_title), back = stringResource(R.string.settings_back),
-            domainLists = stringResource(R.string.domain_lists_title), savedStrategies = stringResource(R.string.saved_strategies_title),
-            fast = stringResource(R.string.scan_mode_fast), deep = stringResource(R.string.scan_mode_deep),
-            start = stringResource(R.string.strategy_test_start), stop = stringResource(R.string.strategy_test_stop),
-            save = stringResource(R.string.saved_strategy_save), apply = stringResource(R.string.strategy_test_apply),
-            candidateBuilding = stringResource(R.string.evolution_phase_candidate_building),
-            initialPopulation = stringResource(R.string.evolution_phase_initial_population),
-            generation = { current, max -> stringResource(R.string.evolution_phase_generation_fmt, current, max) },
-            finished = stringResource(R.string.evolution_phase_finished), stagnating = stringResource(R.string.evolution_stagnating),
-            population = stringResource(R.string.evolution_population_label),
-        ),
+        labels = strategyScaffoldLabels(),
         onBack = onBack, onShowSheet = onShowSheet, onModeChange = onModeChange,
         onRunToggle = onRunToggle,
         onApply = { command ->
@@ -228,3 +182,80 @@ internal fun StrategyTestScaffold(
         onToggleSave = onToggleSave,
     )
 }
+
+@Composable
+private fun strategySettingsLabels(): StrategySettingsLabels = StrategySettingsLabels(
+    title = stringResource(R.string.strategy_settings_title),
+    empty = stringResource(R.string.strategy_settings_field_empty),
+    requestsPerDomain = stringResource(R.string.strategy_settings_requests_per_domain),
+    concurrentLimit = stringResource(R.string.strategy_settings_concurrent_limit),
+    timeout = stringResource(R.string.strategy_settings_timeout),
+    delay = stringResource(R.string.strategy_settings_delay),
+    useCustom = stringResource(R.string.strategy_settings_use_custom),
+    customStrategies = stringResource(R.string.strategy_settings_custom_strategies),
+    save = stringResource(R.string.strategy_settings_save),
+)
+
+@Composable
+private fun strategyDomainListLabels(): StrategyDomainListLabels = StrategyDomainListLabels(
+    title = stringResource(R.string.domain_lists_title),
+    reset = stringResource(R.string.domain_list_reset_defaults),
+    add = stringResource(R.string.domain_list_add),
+    count = { stringResource(R.string.domain_list_sites_count, it) },
+    delete = stringResource(R.string.domain_list_delete),
+    addTitle = stringResource(R.string.domain_list_add_title),
+    name = stringResource(R.string.domain_list_name_hint),
+    sites = stringResource(R.string.domain_list_sites_hint),
+    invalid = stringResource(R.string.domain_list_invalid_domain),
+    save = stringResource(R.string.domain_list_save),
+    cancel = stringResource(R.string.domain_list_cancel),
+)
+
+@Composable
+private fun strategySavedLabels(): StrategySavedLabels = StrategySavedLabels(
+    savedTitle = stringResource(R.string.saved_strategies_title),
+    addButton = stringResource(R.string.saved_strategy_add_button),
+    empty = stringResource(R.string.saved_strategies_empty),
+    historyTitle = stringResource(R.string.usage_history_title),
+    historyEmpty = stringResource(R.string.usage_history_empty),
+    commandEmpty = stringResource(R.string.saved_strategy_command_empty_error),
+    addTitle = stringResource(R.string.saved_strategy_add_title),
+    editTitle = stringResource(R.string.saved_strategy_edit_title),
+    renameHint = stringResource(R.string.saved_strategy_rename_hint),
+    commandHint = stringResource(R.string.saved_strategy_command_hint),
+    save = stringResource(R.string.saved_strategy_save),
+    cancel = stringResource(R.string.saved_strategy_cancel),
+    pin = stringResource(R.string.saved_strategy_pin),
+    unpin = stringResource(R.string.saved_strategy_unpin),
+    apply = stringResource(R.string.saved_strategy_apply),
+    delete = stringResource(R.string.saved_strategy_delete),
+    unverified = stringResource(R.string.strategy_staleness_unverified),
+    stale = { stringResource(R.string.strategy_staleness_stale_fmt, it) },
+    fresh = { stringResource(R.string.strategy_staleness_fresh_fmt, it) },
+    bestOnNetwork = stringResource(R.string.strategy_badge_best_on_network),
+    bestOtherNetwork = stringResource(R.string.strategy_badge_best_other_network),
+    justNow = stringResource(R.string.strategy_time_just_now),
+    minutesAgo = { stringResource(R.string.strategy_time_min_ago_fmt, it) },
+    hoursAgo = { stringResource(R.string.strategy_time_hour_ago_fmt, it) },
+    daysAgo = { stringResource(R.string.strategy_time_day_ago_fmt, it) },
+)
+
+@Composable
+private fun strategyScaffoldLabels(): StrategyScaffoldLabels = StrategyScaffoldLabels(
+    title = stringResource(R.string.strategy_test_title),
+    back = stringResource(R.string.settings_back),
+    domainLists = stringResource(R.string.domain_lists_title),
+    savedStrategies = stringResource(R.string.saved_strategies_title),
+    fast = stringResource(R.string.scan_mode_fast),
+    deep = stringResource(R.string.scan_mode_deep),
+    start = stringResource(R.string.strategy_test_start),
+    stop = stringResource(R.string.strategy_test_stop),
+    save = stringResource(R.string.saved_strategy_save),
+    apply = stringResource(R.string.strategy_test_apply),
+    candidateBuilding = stringResource(R.string.evolution_phase_candidate_building),
+    initialPopulation = stringResource(R.string.evolution_phase_initial_population),
+    generation = { current, max -> stringResource(R.string.evolution_phase_generation_fmt, current, max) },
+    finished = stringResource(R.string.evolution_phase_finished),
+    stagnating = stringResource(R.string.evolution_stagnating),
+    population = stringResource(R.string.evolution_population_label),
+)

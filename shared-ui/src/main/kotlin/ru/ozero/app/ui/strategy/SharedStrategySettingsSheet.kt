@@ -163,7 +163,9 @@ fun SharedStrategySettingsSheet(
             modifier = Modifier.fillMaxWidth().testTag("settings_delay"),
         )
         if (!settings.evolutionMode) {
-            CustomStrategiesSection(settings = settings, onSettingsChange = onSettingsChange, enabled = enabled, labels = labels)
+            CustomStrategiesSection(
+                settings = settings, onSettingsChange = onSettingsChange, enabled = enabled, labels = labels,
+            )
         }
         Button(
             onClick = {
