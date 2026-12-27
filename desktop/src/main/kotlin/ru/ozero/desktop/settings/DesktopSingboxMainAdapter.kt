@@ -183,7 +183,6 @@ private fun desktopSingboxActions(
 ): SingboxMainActions {
     val selection = inputs.selection
     val access = inputs.access
-    val editor = dialogs.editor
     val canReorder = access.canEditSubscriptions &&
         singboxChainPresentation(
             profiles.values.toList(), { it.id }, selection.selectedSubscriptionProfileId, selection.chainProfileIds,
@@ -223,14 +222,7 @@ private fun desktopSingboxActions(
             }
         },
         showAddMenu = setAddMenu,
-        showAddGroup = { show ->
-            if (show && access.canEditSubscriptions) {
-                editor.editingSource = null
-                editor.name = ""
-                editor.url = ""
-                editor.showDialog = true
-            }
-        },
+        showAddGroup = { show -> dialogs.editor.openEditor(access, null, show) },
         addGroupName = {},
         addGroupUrl = {},
         confirmAddGroup = {},
@@ -324,6 +316,18 @@ private fun confirmDesktopManualLinks(
     }
 }
 
+private fun SubscriptionEditor.openEditor(
+    access: SingboxSettingsAccess,
+    group: DesktopSubscriptionGroup?,
+    show: Boolean = true,
+) {
+    if (!show || !access.canEditSubscriptions) return
+    editingSource = group
+    name = group?.name.orEmpty()
+    url = group?.url.orEmpty()
+    showDialog = true
+}
+
 private fun desktopSingboxGroupAction(
     id: String,
     action: String,
@@ -335,12 +339,7 @@ private fun desktopSingboxGroupAction(
     val group = groups.firstOrNull { it.id == id } ?: return
     when (action) {
         "details" -> dialogs.detailsId = id
-        "edit" -> if (access.canEditSubscriptions) {
-            dialogs.editor.editingSource = group
-            dialogs.editor.name = group.name
-            dialogs.editor.url = group.url
-            dialogs.editor.showDialog = true
-        }
+        "edit" -> dialogs.editor.openEditor(access, group)
         "up" -> if (access.canEditSubscriptions) actions.onMoveSubscription(id, -1)
         "down" -> if (access.canEditSubscriptions) actions.onMoveSubscription(id, 1)
         "auto" -> if (access.canEditSubscriptions) actions.onToggleAutoUpdate(id, !group.autoUpdate)

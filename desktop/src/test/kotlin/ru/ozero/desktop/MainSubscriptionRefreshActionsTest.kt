@@ -20,6 +20,7 @@ import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopSubscriptionClient
+import ru.ozero.desktop.settings.dueDesktopSubscriptions
 
 internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
     private val source = cachedSource("Source")
@@ -73,7 +74,12 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
     fun `nine automatic sources isolate failed malformed and oversized responses`() {
         with(desktop) {
             val groups = (0 until 9).map { index ->
-                val path = when (index) { 0 -> "fail"; 1 -> "malformed"; 2 -> "large"; else -> "good$index" }
+                val path = when (index) {
+                    0 -> "fail"
+                    1 -> "malformed"
+                    2 -> "large"
+                    else -> "good$index"
+                }
                 cachedSource("Source $index", index).copy(
                     url = "https://source$index.example/$path", autoUpdate = true, lastUpdated = 0,
                 )
@@ -94,14 +100,17 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
             assertTrue(saved.drop(3).all { it.profiles.single().name == "Replacement" })
             assertEquals("sb-${pinned.id}", preferencesStore.load().singboxSelectionId)
             assertEquals(pinned.id, preferencesStore.load().singboxPinnedProfileId)
-            assertTrue(ru.ozero.desktop.settings.dueDesktopSubscriptions(saved, System.currentTimeMillis() + 60_000).isEmpty())
+            assertTrue(dueDesktopSubscriptions(saved, System.currentTimeMillis() + 60_000).isEmpty())
         }
     }
 
     @Test
     fun `missing pinned profile can be unpinned without selecting another profile`() {
         with(desktop) {
-            userPreferences = userPreferences.copy(singboxPinnedProfileId = "missing", singboxSelectionId = "sb-missing")
+            userPreferences = userPreferences.copy(
+                singboxPinnedProfileId = "missing",
+                singboxSelectionId = "sb-missing",
+            )
             preferencesStore.save(userPreferences)
             SwingUtilities.invokeAndWait { unpinSingboxProfile("missing") }
             assertNull(userPreferences.singboxPinnedProfileId)

@@ -109,19 +109,6 @@ class RealWarpSdkBridge(
         }
     }
 
-    private fun validateProxyArgs(iniConfig: String, uapiPath: String, socksPort: Int): String? {
-        if (socksPort !in 1..65535) return "invalid socksPort=$socksPort"
-        if (iniConfig.isBlank()) return "empty iniConfig"
-        if (uapiPath.isBlank()) return "empty uapiPath"
-        val structuralError = validateIniStructure(iniConfig)
-        return if (structuralError != null) {
-            PersistentLoggers.error(TAG, "INI rejected: $structuralError")
-            "INI invalid: $structuralError"
-        } else {
-            null
-        }
-    }
-
     private fun closeStaleProxy() {
         val staleHandle = proxyHandle.getAndSet(INVALID_HANDLE)
         if (staleHandle == INVALID_HANDLE) return
@@ -129,27 +116,24 @@ class RealWarpSdkBridge(
         runCatching {
             awgRuntime.resetProxyGlobals()
             awgRuntime.stopProxy()
-        }.onFailure { cleanupFailed.set(true); PersistentLoggers.error(TAG, "stale awgStopProxy failed: ${it.message}") }
+        }.onFailure {
+            cleanupFailed.set(true)
+            PersistentLoggers.error(TAG, "stale awgStopProxy failed: ${it.message}")
+        }
     }
 
     private fun cleanupFailedProxyStart() {
         runCatching { awgRuntime.resetProxyGlobals() }
-            .onFailure { cleanupFailed.set(true); PersistentLoggers.warn(TAG, "failed proxy reset cleanup failed: ${it.message}") }
+            .onFailure {
+                cleanupFailed.set(true)
+                PersistentLoggers.warn(TAG, "failed proxy reset cleanup failed: ${it.message}")
+            }
         runCatching { awgRuntime.stopProxy() }
-            .onFailure { cleanupFailed.set(true); PersistentLoggers.warn(TAG, "failed proxy stop cleanup failed: ${it.message}") }
+            .onFailure {
+                cleanupFailed.set(true)
+                PersistentLoggers.warn(TAG, "failed proxy stop cleanup failed: ${it.message}")
+            }
         closeRuntimeIfIdle()
-    }
-
-    private fun validateAttachArgs(tunFd: Int, iniConfig: String, uapiPath: String): String? {
-        if (tunFd < 0) return "invalid tunFd=$tunFd"
-        if (iniConfig.isBlank()) return "empty iniConfig"
-        if (uapiPath.isBlank()) return "empty uapiPath"
-        val structuralError = validateIniStructure(iniConfig)
-        if (structuralError != null) {
-            PersistentLoggers.error(TAG, "INI rejected: $structuralError")
-            return "INI invalid: $structuralError"
-        }
-        return null
     }
 
     private fun closeStaleHandle() {
@@ -163,7 +147,10 @@ class RealWarpSdkBridge(
             "attachTun: stale handle=$staleHandle обнаружен — закрываю до нового awgTurnOn",
         )
         runCatching { synchronized(nativeHandleLock) { awgRuntime.turnOff(staleHandle) } }
-            .onFailure { cleanupFailed.set(true); PersistentLoggers.error(TAG, "stale awgTurnOff failed: ${it.message}") }
+            .onFailure {
+                cleanupFailed.set(true)
+                PersistentLoggers.error(TAG, "stale awgTurnOff failed: ${it.message}")
+            }
     }
 
     private fun cleanupStaleSockets(uapiPath: String, tunnelName: String) {
@@ -393,6 +380,24 @@ class RealWarpSdkBridge(
         const val TAG = "RealWarpSdkBridge"
         const val INVALID_HANDLE = -1
         const val AWG_TEARDOWN_COOLDOWN_MS = 300L
+
+        fun validateProxyArgs(iniConfig: String, uapiPath: String, socksPort: Int): String? {
+            if (socksPort !in 1..65535) return "invalid socksPort=$socksPort"
+            return validateConfig(iniConfig, uapiPath)
+        }
+
+        fun validateAttachArgs(tunFd: Int, iniConfig: String, uapiPath: String): String? {
+            if (tunFd < 0) return "invalid tunFd=$tunFd"
+            return validateConfig(iniConfig, uapiPath)
+        }
+
+        private fun validateConfig(iniConfig: String, uapiPath: String): String? {
+            if (iniConfig.isBlank()) return "empty iniConfig"
+            if (uapiPath.isBlank()) return "empty uapiPath"
+            val structuralError = validateIniStructure(iniConfig) ?: return null
+            PersistentLoggers.error(TAG, "INI rejected: $structuralError")
+            return "INI invalid: $structuralError"
+        }
 
         fun validateIniStructure(ini: String): String? {
             val hasInterface = ini.lineSequence().any { it.trim().equals("[Interface]", ignoreCase = true) }

@@ -49,12 +49,7 @@ internal class StartTunEstablisher(
         } catch (t: Throwable) {
             terminalFailure = true
             PersistentLoggers.error(TAG, "engine TUN establish threw: ${t.message}")
-            if (notifyFailure && !deps.engineWatchdog.handleEngineFailure(
-                    engineId, "VPN slot занят — выключите другой VPN",
-                )
-            ) {
-                stopVpnRequest()
-            }
+            if (notifyFailure) reportSlotFailure(engineId)
             return null
         }
         if (pfd == null) {
@@ -63,12 +58,7 @@ internal class StartTunEstablisher(
                 TAG,
                 "engine TUN establish returned null — VPN slot занят другим приложением",
             )
-            if (notifyFailure && !deps.engineWatchdog.handleEngineFailure(
-                    engineId, "VPN slot занят — выключите другой VPN",
-                )
-            ) {
-                stopVpnRequest()
-            }
+            if (notifyFailure) reportSlotFailure(engineId)
             return null
         }
         val previousFd = state.tunFdRef.getAndSet(pfd)
@@ -77,6 +67,12 @@ internal class StartTunEstablisher(
         val iface = state.tunIfaceNameRef.get()
         Log.i(TAG, "engine TUN established fd=${pfd.fd} engineId=$engineId mtu=${spec.mtu} iface=$iface")
         return pfd
+    }
+
+    private fun reportSlotFailure(engineId: EngineId) {
+        if (!deps.engineWatchdog.handleEngineFailure(engineId, "VPN slot занят — выключите другой VPN")) {
+            stopVpnRequest()
+        }
     }
 
     private fun captureTunIfaceName(before: Set<String>) {

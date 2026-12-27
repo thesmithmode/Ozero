@@ -14,7 +14,7 @@ class RouteTrafficForEngineContractTest {
     }
 
     private val routeBody by lazy {
-        val start = source.indexOf("private suspend fun routeTrafficForEngine")
+        val start = source.indexOf("suspend fun routeTrafficForEngine")
         assertTrue(start >= 0, "routeTrafficForEngine не найден")
         val nextFn = source.indexOf("\n    private", start + 1)
         source.substring(start, if (nextFn > 0) nextFn else source.length)

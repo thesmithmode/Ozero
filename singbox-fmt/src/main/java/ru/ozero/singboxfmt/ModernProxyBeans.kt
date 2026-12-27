@@ -55,12 +55,13 @@ private fun validDuration(value: String) = value.isEmpty() || modernDuration.mat
 private fun validNetwork(value: String) = value in setOf("", "tcp", "udp")
 
 private fun Hysteria2Bean.hasSupportedHysteriaOptions(): Boolean {
-    val ports = serverPorts.isEmpty() || serverPorts.split(',').all { part ->
-        val bounds = part.replace('-', ':').split(':')
-        bounds.size in 1..2 &&
-            bounds.all { it.toIntOrNull()?.let { port -> port in 1..65535 } == true } &&
-            (bounds.size == 1 || bounds[0].toInt() <= bounds[1].toInt())
-    }
+    val ports = serverPorts.isEmpty() ||
+        serverPorts.split(',').all { part ->
+            val bounds = part.replace('-', ':').split(':')
+            bounds.size in 1..2 &&
+                bounds.all { it.toIntOrNull()?.let { port -> port in 1..65535 } == true } &&
+                (bounds.size == 1 || bounds[0].toInt() <= bounds[1].toInt())
+        }
     return ports &&
         validDuration(hopInterval) &&
         upMbps >= 0 &&

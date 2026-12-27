@@ -12,8 +12,9 @@ class StartSequenceFailureReasonContractTest {
             System.getProperty("user.dir") ?: ".",
             "src/main/java/ru/ozero/commonvpn/StartSequenceCoordinator.kt",
         ).readText()
-        val body = source.substringAfter("private suspend fun startChain(")
-            .substringBefore("private suspend fun routeTrafficForEngine(")
+        assertTrue(source.contains("suspend fun startChain("))
+        val body = source.substringAfter("suspend fun startChain(")
+            .substringBefore("suspend fun routeTrafficForEngine(")
 
         assertTrue(
             body.contains("is ChainResult.Failure -> chainResult.reason"),

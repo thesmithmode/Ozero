@@ -116,7 +116,7 @@ private fun DesktopAppState.restoredPreferences(
                 (
                     source.singboxPinnedProfileId != null &&
                         source.singboxPinnedProfileId == source.selectedSingboxSubscriptionId()
-                )
+                    )
         },
         fptnSniDomain = if (backup.containsFptnTokenSection) source.fptnSniDomain else userPreferences.fptnSniDomain,
         fptnBypassMethod = if (backup.containsFptnTokenSection) {

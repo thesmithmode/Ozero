@@ -49,6 +49,8 @@ class StartSequenceCoordinatorContractTest {
         EngineId.entries.filterNot { it in budgets }.forEach {
             assertEquals(30_000L, StartSequenceCoordinator.chainStartTimeoutMs(it))
         }
+        assertTrue(source.contains("chainRuntime.establishTunAndChain("))
+        assertTrue(source.contains("chainRuntime.routeTrafficForEngine("))
         assertTrue(source.contains("withTimeoutOrNull(timeoutMs)"))
         assertTrue(source.contains("if (bridge != null) BRIDGE_START_TIMEOUT_MS else 0L"))
     }
@@ -254,7 +256,7 @@ class StartSequenceCoordinatorContractTest {
 
     @Test
     fun `routeTrafficForEngine — TunFdAcceptor ветка через attachTun, иначе native tunnel`() {
-        val body = source.substringAfter("private suspend fun routeTrafficForEngine(")
+        val body = source.substringAfter("suspend fun routeTrafficForEngine(")
             .substringBefore("private suspend fun startNativeTunnel(")
         assertTrue(body.contains("engine is TunFdAcceptor"), "TunFdAcceptor проверка обязательна.")
         assertTrue(body.contains("attachTun(rawDupFd)"), "attachTun вызов обязателен.")
@@ -323,14 +325,14 @@ class StartSequenceCoordinatorContractTest {
             runBody.contains("resetAfterAutoCandidateFailure(pick.first, preserveTunOnFailure)"),
             "reset между auto candidates не должен безусловно закрывать активный TUN при killswitch.",
         )
-        val resetBody = source.substringAfter("private suspend fun resetAfterAutoCandidateFailure(")
+        val resetBody = source.substringAfter("suspend fun resetAfterAutoCandidateFailure(")
             .substringBefore("companion object")
         val guardedClose = "if (!preserveTunOnFailure) runCatching { state.tunFdRef.getAndSet(null)?.close() }"
         assertTrue(
             resetBody.contains(guardedClose),
             "killswitch retry обязан сохранять текущий TUN до establish следующего candidate.",
         )
-        val routeBody = source.substringAfter("private suspend fun routeTrafficForEngine(")
+        val routeBody = source.substringAfter("suspend fun routeTrafficForEngine(")
             .substringBefore("private suspend fun startNativeTunnel(")
         assertTrue(
             routeBody.contains(guardedClose),

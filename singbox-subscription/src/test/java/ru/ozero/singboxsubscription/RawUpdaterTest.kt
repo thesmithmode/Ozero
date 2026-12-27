@@ -86,7 +86,7 @@ class RawUpdaterTest {
     }
 
     @Test
-    fun `existing and newly seeded subscriptions refresh while empty responses preserve prior profiles`() = runBlocking {
+    fun `seeded groups refresh and keep cached profiles on empty replies`() = runBlocking {
         val existingUrl = server.url("/existing").toString()
         val newUrl = server.url("/new").toString()
         groupDao.groups.add(SubscriptionGroup(id = 1, name = "Old", subscriptionUrl = existingUrl, isBuiltin = true))
@@ -109,6 +109,30 @@ class RawUpdaterTest {
         server.enqueue(MockResponse().setBody(""))
         assertTrue(rawUpdater.refresh(groupDao.getById(existing.id)!!).isFailure)
         assertEquals(before, profileDao.profiles)
+    }
+
+    @Test
+    fun `refresh keeps modern profile ids across aliases and skips rejected entries`() = runBlocking {
+        val tuic = "tuic://12345678-1234-1234-1234-123456789abc:secret@tuic.example:443"
+        val first = "$tuic?sni=first.example"
+        val second = "$tuic?sni=second.example"
+        val any = "anytls://secret@any.example:443"
+        val invalid = "hy2://secret@hy.example:443?insecure=1"
+        val g = group()
+        server.enqueue(MockResponse().setBody("$first#A\n$second#B\n$any#C\n$invalid"))
+        assertEquals(3, rawUpdater.refresh(g).getOrThrow())
+        val ids = profileDao.profiles.associate { it.name to it.id }
+        assertEquals(3, ids.values.toSet().size)
+
+        server.enqueue(MockResponse().setBody("$any#NewC\n$second#NewB\n$first#NewA\n$first#Alias"))
+        assertEquals(3, rawUpdater.refresh(g).getOrThrow())
+        assertEquals(ids.mapKeys { "New${it.key}" }, profileDao.profiles.associate { it.name to it.id })
+
+        val cached = profileDao.profiles.toList()
+        server.enqueue(MockResponse().setBody(invalid))
+        assertTrue(rawUpdater.refresh(g).isFailure)
+        assertEquals(SubscriptionRefreshErrorCode.NO_PROFILES, groupDao.getById(g.id)?.lastRefreshErrorCode)
+        assertEquals(cached, profileDao.profiles)
     }
 
     @Test

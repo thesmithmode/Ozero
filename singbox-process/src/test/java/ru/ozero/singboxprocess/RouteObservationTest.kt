@@ -41,7 +41,7 @@ class RouteObservationTest {
         val checked = mutableListOf<String>()
         val result = validatedObservationConfig(original, true) { candidate ->
             checked += candidate
-            if (candidate != original) throw IllegalArgumentException("unsupported")
+            require(candidate == original) { "unsupported" }
         }
         assertEquals(original, result)
         assertEquals(original, checked.last())

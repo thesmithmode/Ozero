@@ -188,7 +188,9 @@ internal fun DesktopAppState.pinSingboxProfile(selected: DesktopSubscriptionProf
 internal fun DesktopAppState.unpinSingboxProfile(profileId: String) {
     if (userPreferences.singboxPinnedProfileId != profileId ||
         singboxProfileChangeBlocked(cachedSelection = true)
-    ) return
+    ) {
+        return
+    }
     val preferences = userPreferences.copy(singboxPinnedProfileId = null)
     runCatching { preferencesStore.save(preferences) }.onSuccess { userPreferences = preferences }
 }

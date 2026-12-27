@@ -6,7 +6,10 @@ import java.nio.file.Path
 internal const val MAIN_BACKUP_RESTORED = "Резервная копия восстановлена."
 internal const val MAIN_BACKUP_PASSWORD = "local-backup-password"
 
-internal class MainBackupTestDialogs(var path: Path?, var providePassword: Boolean = true) : DesktopBackupDialogLauncher {
+internal class MainBackupTestDialogs(
+    var path: Path?,
+    var providePassword: Boolean = true,
+) : DesktopBackupDialogLauncher {
     val operations = mutableListOf<String>()
     val passwords = mutableListOf<CharArray>()
 

@@ -27,25 +27,8 @@ class ChainOrchestrator(
         steps.forEachIndexed { idx, step ->
             val plugin = engines.firstOrNull { it.id == step.engineId }
                 ?: return@withLock rollback(idx, "engine ${step.engineId} not found in registry")
-            if (steps.size > 1 && idx == 0 && !plugin.capabilities.providesLocalSocksWithoutUpstream) {
-                PersistentLoggers.warn(TAG, "step $idx ${step.engineId} has no standalone local SOCKS port")
-                return@withLock rollback(
-                    idx,
-                    "engine ${step.engineId} has no standalone local SOCKS port for chain head",
-                )
-            }
-            if (upstream !is Upstream.None && !plugin.capabilities.supportsUpstreamSocks) {
-                PersistentLoggers.warn(TAG, "step $idx ${step.engineId} cannot accept upstream — terminal-only engine")
-                return@withLock rollback(
-                    idx,
-                    "engine ${step.engineId} terminal-only (supportsUpstreamSocks=false), " +
-                        "can only be head of chain or standalone",
-                )
-            }
-            if (steps.size > 1 && !plugin.capabilities.providesLocalSocks) {
-                PersistentLoggers.warn(TAG, "step $idx ${step.engineId} has no local SOCKS capability")
-                return@withLock rollback(idx, "engine ${step.engineId} has no local SOCKS port for chain")
-            }
+            val rejected = validateStep(plugin, steps.size, idx, upstream)
+            if (rejected != null) return@withLock rejected
             // A failed or cancelled start may already have acquired resources.
             synchronized(started) { pendingCleanup.add(plugin) }
             val r = try {
@@ -74,6 +57,34 @@ class ChainOrchestrator(
             }
         }
         ChainResult.Success(finalSocksPort = lastSocksPort)
+    }
+
+    private suspend fun validateStep(
+        plugin: EnginePlugin,
+        stepCount: Int,
+        idx: Int,
+        upstream: Upstream,
+    ): ChainResult.Failure? {
+        if (stepCount > 1 && idx == 0 && !plugin.capabilities.providesLocalSocksWithoutUpstream) {
+            PersistentLoggers.warn(TAG, "step $idx ${plugin.id} has no standalone local SOCKS port")
+            return rollback(
+                idx,
+                "engine ${plugin.id} has no standalone local SOCKS port for chain head",
+            )
+        }
+        if (upstream !is Upstream.None && !plugin.capabilities.supportsUpstreamSocks) {
+            PersistentLoggers.warn(TAG, "step $idx ${plugin.id} cannot accept upstream — terminal-only engine")
+            return rollback(
+                idx,
+                "engine ${plugin.id} terminal-only (supportsUpstreamSocks=false), " +
+                    "can only be head of chain or standalone",
+            )
+        }
+        if (stepCount > 1 && !plugin.capabilities.providesLocalSocks) {
+            PersistentLoggers.warn(TAG, "step $idx ${plugin.id} has no local SOCKS capability")
+            return rollback(idx, "engine ${plugin.id} has no local SOCKS port for chain")
+        }
+        return null
     }
 
     private suspend fun recordStarted(

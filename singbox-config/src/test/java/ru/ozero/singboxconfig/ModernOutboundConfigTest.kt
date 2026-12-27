@@ -159,7 +159,7 @@ class ModernOutboundConfigTest {
         profiles.forEach { (protocol, bean) ->
             val bytes = KryoSerializer.serialize(bean)
             val success = assertIs<RecoveryResult.Success>(PersistedProfileRecovery.recover(bytes, protocol.id))
-            assertEquals(bean.javaClass, success.bean.javaClass)
+            assertEquals<Class<out AbstractBean>>(bean.javaClass, success.bean.javaClass)
             assertEquals(bean.serverAddress, success.bean.serverAddress)
             val mismatch = assertIs<RecoveryResult.Failure>(
                 PersistedProfileRecovery.recover(bytes, PersistedProtocol.VLESS.id),

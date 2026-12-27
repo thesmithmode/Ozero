@@ -62,7 +62,10 @@ class DesktopSubscriptionBatchBoundaryTest {
         assertEquals(original[2].profiles, result[2].profiles)
         assertEquals(now, result[2].lastAttemptAt)
         assertEquals("body_too_large", result[2].lastRefreshErrorCode)
-        assertEquals(refreshed.filterIndexed { index, _ -> index != 2 }, result.filterIndexed { index, _ -> index != 2 })
+        assertEquals(
+            refreshed.filterIndexed { index, _ -> index != 2 },
+            result.filterIndexed { index, _ -> index != 2 },
+        )
         assertEquals(emptyList<DesktopSubscriptionGroup>(), dueDesktopSubscriptions(result, now + 60_000L))
     }
 

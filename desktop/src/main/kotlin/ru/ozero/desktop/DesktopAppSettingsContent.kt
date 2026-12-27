@@ -351,15 +351,7 @@ private fun DesktopAppState.AppSettingsSingbox(
             automaticUnavailable = autoPlan?.isFailure == true,
             onSelectAutomatic = { selectAutomaticSingbox() },
         ),
-        onSelectImportedProfile = { importedProfile ->
-            if (!singboxProfileChangeBlocked()) {
-                profile = importedProfile
-                singboxImportError = null
-                profileError = null
-                profileSaveError = null
-                subscriptionError = null
-            }
-        },
+        onSelectImportedProfile = ::selectImportedSingboxProfile,
         onImport = importSingboxProfile,
         onSaveSelection = {
             val preview = savedPreview
@@ -367,6 +359,15 @@ private fun DesktopAppState.AppSettingsSingbox(
         },
         isCurrentImportedProfile = { candidate -> isCurrentSingboxPreview(candidate, savedPreview) },
     )
+}
+
+private fun DesktopAppState.selectImportedSingboxProfile(importedProfile: SingboxDesktopProfile) {
+    if (singboxProfileChangeBlocked()) return
+    profile = importedProfile
+    singboxImportError = null
+    profileError = null
+    profileSaveError = null
+    subscriptionError = null
 }
 
 private fun DesktopAppState.singboxSubscriptionActions() = SingboxSubscriptionActions(

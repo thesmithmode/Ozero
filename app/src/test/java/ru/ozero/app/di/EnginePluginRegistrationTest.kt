@@ -100,7 +100,9 @@ class EnginePluginRegistrationTest {
             moduleRoot,
             "../common-vpn/src/main/java/ru/ozero/commonvpn/StartSequenceCoordinator.kt",
         ).readText()
-        val routeBlock = src.substringAfter("private suspend fun routeTrafficForEngine")
+        val signature = "suspend fun routeTrafficForEngine("
+        assertTrue(src.contains(signature))
+        val routeBlock = src.substringAfter(signature).substringBefore("private suspend fun startNativeTunnel")
         assertTrue(
             routeBlock.contains("deps.enginePlugins.firstOrNull { it.id == routingEngineId }") &&
                 routeBlock.contains("routingEngineId: EngineId = engineId"),

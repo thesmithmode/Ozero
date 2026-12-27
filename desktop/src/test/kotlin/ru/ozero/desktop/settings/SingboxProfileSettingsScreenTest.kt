@@ -486,7 +486,7 @@ class SingboxProfileSettingsScreenTest {
 }
 
 @OptIn(ExperimentalTestApi::class)
-class SingboxSubscriptionSettingsScreenTest {
+class SingboxSubscriptionPolicyScreenTest {
     @Test
     fun `chain pair switch sends both choices and is disabled during an active session`() = runComposeUiTest {
         val events = mutableListOf<String>()
@@ -581,7 +581,8 @@ class SingboxSubscriptionSettingsScreenTest {
     fun `group policy controls automatic selection exclusions and pin`() = runComposeUiTest {
         val events = mutableListOf<String>()
         val source = group(
-            "source", "Source", 0, profiles = listOf(
+            "source", "Source", 0,
+            profiles = listOf(
                 DesktopSubscriptionProfile("node", "🇩🇪 Berlin", profileJson("node.example")),
                 DesktopSubscriptionProfile("node2", "🇫🇷 Paris", profileJson("two.example")),
                 DesktopSubscriptionProfile("node3", "🇮🇹 Rome", profileJson("three.example")),
@@ -664,7 +665,10 @@ class SingboxSubscriptionSettingsScreenTest {
         onNodeWithText("Включить автообновление").performClick()
         assertTrue("auto:source:true" in events)
     }
+}
 
+@OptIn(ExperimentalTestApi::class)
+class SingboxSubscriptionSettingsScreenTest {
     @Test
     fun `subscriptions can be added, edited, refreshed, reordered, removed, and chained`() = runComposeUiTest {
         val events = mutableListOf<String>()
@@ -1325,7 +1329,9 @@ private fun ComposeUiTest.render(
                         excludedCountriesByGroup = model.excluded,
                         pinnedProfileId = model.pinned,
                         onUnpinMissingProfile = { events += "unpin:$it" },
-                        onSetExcludedCountries = { group, codes -> events += "countries:$group:${codes.sorted().joinToString(",")}" },
+                        onSetExcludedCountries = { group, codes ->
+                            events += "countries:$group:${codes.sorted().joinToString(",")}"
+                        },
                         onPinProfile = { profile, enabled -> events += "pin:${profile.id}:$enabled" },
                         automaticSelected = model.automaticSelected,
                         automaticUnavailable = model.automaticUnavailable,

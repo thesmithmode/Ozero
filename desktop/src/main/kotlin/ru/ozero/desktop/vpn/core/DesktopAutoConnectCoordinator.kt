@@ -291,7 +291,8 @@ internal class DesktopAutoConnectCoordinator(
 
     private fun isRetryableFailure(outcome: DesktopEngineStartOutcome): Boolean =
         outcome is DesktopEngineStartOutcome.Failed &&
-            outcome.cleanupComplete && outcome.errorCode !in NON_RETRYABLE_START_ERROR_CODES
+            outcome.cleanupComplete &&
+            outcome.errorCode !in NON_RETRYABLE_START_ERROR_CODES
 
     private fun handleEngineOutcome(
         attempt: Attempt,

@@ -14,7 +14,8 @@ class DesktopSubscriptionSelectionTest {
         assertNull(preferences.copy(singboxSelectionId = "warp-profile-1").selectedSingboxSubscriptionId())
         assertEquals(
             "sb-1",
-            preferences.copy(lastEngineId = "warp", selectedServerId = "warp-profile-1").selectedSingboxSubscriptionId(),
+            preferences.copy(lastEngineId = "warp", selectedServerId = "warp-profile-1")
+                .selectedSingboxSubscriptionId(),
         )
     }
 }

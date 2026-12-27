@@ -18,6 +18,31 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 class DesktopPolicyRuntimeTest {
     @Test
+    fun `trailing runner factory starts the classifier and route reset runs only on disconnect`() {
+        val directory = Files.createTempDirectory("ozero-runner-factory-")
+        val events = mutableListOf<String>()
+        val target = DesktopPolicyRuntimeTestTarget("masque", 24001, events)
+        val runtime = DesktopPolicyRuntime(
+            desktopPolicyTestStore(directory.resolve("routing.json")),
+            resetRouteEvents = { events += "reset" },
+        ) {
+            events += "factory"
+            desktopPolicyRuntimeFakeRunner(directory, events)
+        }
+        try {
+            val result = runtime.startTargets(listOf(target), false).get(5, TimeUnit.SECONDS)
+            assertEquals(DesktopProxyConnection.StartOutcome.Started, result)
+            assertEquals(1, events.count { it == "factory" })
+            assertFalse("reset" in events)
+            assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
+            assertEquals(1, events.count { it == "reset" })
+        } finally {
+            runtime.close()
+            deleteDesktopPolicyRuntimeTree(directory)
+        }
+    }
+
+    @Test
     fun `route startup and cleanup failures preserve the primary diagnostic through the runtime snapshot`() {
         val directory = Files.createTempDirectory("ozero-policy-runtime-route-diagnostics-")
         val events = mutableListOf<String>()

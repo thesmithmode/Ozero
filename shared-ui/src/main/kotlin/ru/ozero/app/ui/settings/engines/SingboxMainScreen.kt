@@ -411,10 +411,14 @@ internal fun SingboxMainScreen(
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         state.missingPinnedProfileId?.let { id ->
-                            DropdownMenuItem(text = { Text(labels.unpin) }, enabled = state.unpinMissingEnabled, onClick = {
-                                menuOpen = false
-                                actions.pinProfile(id, false)
-                            })
+                            DropdownMenuItem(
+                                text = { Text(labels.unpin) },
+                                enabled = state.unpinMissingEnabled,
+                                onClick = {
+                                    menuOpen = false
+                                    actions.pinProfile(id, false)
+                                },
+                            )
                         }
                         state.menuActions.forEach { action ->
                             DropdownMenuItem(text = { Text(action.label) }, enabled = action.enabled, onClick = {

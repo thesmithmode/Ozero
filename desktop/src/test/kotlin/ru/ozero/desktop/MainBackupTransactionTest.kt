@@ -213,7 +213,10 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
             target, DesktopBackupData(DesktopUserPreferences(manualEngineId = "WARP"), emptyList()),
             MAIN_BACKUP_PASSWORD.toCharArray(),
         )
-        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = MainBackupTestDialogs(target))) {
+        app(
+            SettingsDestination.Backup,
+            DesktopAppTestFixture(home, backupDialogLauncher = MainBackupTestDialogs(target)),
+        ) {
             DesktopBackupRecoveryJournal().record(
                 listOf(DesktopBackupRecoveryJournal.Snapshot(DesktopBackupStoreKey.PREFERENCES, null)),
             )
@@ -350,7 +353,9 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
             singboxSelectionId = "sb-missing",
         )
         DesktopBackupArchive.write(
-            target, DesktopBackupData(preferences = preferences, warpProfiles = listOf(slot)), MAIN_BACKUP_PASSWORD.toCharArray(),
+            target,
+            DesktopBackupData(preferences = preferences, warpProfiles = listOf(slot)),
+            MAIN_BACKUP_PASSWORD.toCharArray(),
         )
         app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
             confirmBackupImport()
@@ -419,12 +424,14 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
             MAIN_BACKUP_PASSWORD.toCharArray(),
         )
 
-        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = MainBackupTestDialogs(target))) {
+        app(
+            SettingsDestination.Backup,
+            DesktopAppTestFixture(home, backupDialogLauncher = MainBackupTestDialogs(target)),
+        ) {
             confirmBackupImport()
             awaitMessage(MAIN_BACKUP_RESTORED)
             assertEquals(secondId, DesktopPreferencesStore().load().fptnServerId)
             assertEquals(token, DesktopFptnTokenStore().load()?.rawToken)
         }
     }
-
 }

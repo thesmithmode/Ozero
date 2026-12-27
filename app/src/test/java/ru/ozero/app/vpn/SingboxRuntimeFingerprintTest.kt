@@ -46,7 +46,11 @@ class SingboxRuntimeFingerprintTest {
         val blocked = (1L..2000L).map { profile(it, validBlob(it), name = "DE-01").copy(groupId = 7) }
         val allowed = profile(2001, validBlob(2001), name = "DE-02").copy(groupId = 8)
         val all = blocked + allowed
-        val before = singboxRuntimeFingerprint(mutablePreferencesOf(selected to SingboxEngine.SELECTED_AUTO), all, emptyList())
+        val before = singboxRuntimeFingerprint(
+            mutablePreferencesOf(selected to SingboxEngine.SELECTED_AUTO),
+            all,
+            emptyList(),
+        )
         val after = singboxRuntimeFingerprint(
             mutablePreferencesOf(selected to SingboxEngine.SELECTED_AUTO, excluded to setOf("DE")),
             all, emptyList(), autoProfiles = blocked,

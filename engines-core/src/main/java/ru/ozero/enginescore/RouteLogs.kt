@@ -6,12 +6,22 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class RouteNetwork { TCP, UDP }
 enum class RoutePath { DIRECT, PROXY, CHAIN }
-enum class RouteOutbound { DIRECT, VLESS, VMESS, TROJAN, SHADOWSOCKS, HYSTERIA2, TUIC, ANYTLS, SOCKS, HTTP, WIREGUARD, WARP }
+enum class RouteOutbound {
+    DIRECT, VLESS, VMESS, TROJAN, SHADOWSOCKS, HYSTERIA2, TUIC, ANYTLS, SOCKS, HTTP, WIREGUARD, WARP,
+}
 
-data class RouteLogEvent(val sequence: Long, val network: RouteNetwork, val path: RoutePath, val timestampMs: Long = System.currentTimeMillis(), val outbound: RouteOutbound? = null)
+data class RouteLogEvent(
+    val sequence: Long,
+    val network: RouteNetwork,
+    val path: RoutePath,
+    val timestampMs: Long = System.currentTimeMillis(),
+    val outbound: RouteOutbound? = null,
+)
 
 class RouteLogBuffer(private val capacity: Int = 100) {
-    init { require(capacity > 0) }
+    init {
+        require(capacity > 0)
+    }
 
     private var sequence = 0L
     private val mutableEvents = MutableStateFlow<List<RouteLogEvent>>(emptyList())
@@ -52,6 +62,10 @@ fun decodeRouteLogEvent(value: String): RouteLogEvent? {
     val network = RouteNetwork.entries.firstOrNull { it.name == fields[1] } ?: return null
     val path = RoutePath.entries.firstOrNull { it.name == fields[2] } ?: return null
     val timestamp = fields[3].toLongOrNull()?.takeIf { it >= 0 } ?: return null
-    val outbound = if (fields[4].isEmpty()) null else RouteOutbound.entries.firstOrNull { it.name == fields[4] } ?: return null
+    val outbound = if (fields[4].isEmpty()) {
+        null
+    } else {
+        RouteOutbound.entries.firstOrNull { it.name == fields[4] } ?: return null
+    }
     return RouteLogEvent(sequence, network, path, timestamp, outbound)
 }

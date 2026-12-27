@@ -41,7 +41,9 @@ class FakeClient(val handler: CommandClientHandler) {
 
 object Libbox {
     @Volatile var lastCommand = 0
+
     @Volatile var connected = CountDownLatch(1)
+
     @Volatile lateinit var client: FakeClient
 
     @JvmStatic

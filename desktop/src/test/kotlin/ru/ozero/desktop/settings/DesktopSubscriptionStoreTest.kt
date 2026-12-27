@@ -27,12 +27,18 @@ class DesktopSubscriptionStoreTest {
         val path = temp.resolve("subscriptions.json")
         val store = DesktopSubscriptionStore(path)
         val id = DesktopSubscriptionStore.newGroupId()
-        val base = """{"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],"outbounds":[{"type":"socks","server":"node.example","server_port":443}]}"""
+        val base = """{"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],"outbounds":[""" +
+            """{"type":"socks","server":"node.example","server_port":443}]}"""
         val profiles = (0 until 7).map { index ->
             val json = base + " ".repeat(1_900_000) + " ".repeat(index)
             DesktopSubscriptionProfile(DesktopSubscriptionStore.profileId(id, json), "Node $index", json)
         }
-        val group = DesktopSubscriptionGroup(id = id, name = "Source", url = "https://example.test/sub", profiles = profiles)
+        val group = DesktopSubscriptionGroup(
+            id = id,
+            name = "Source",
+            url = "https://example.test/sub",
+            profiles = profiles,
+        )
 
         assertTrue(store.canStore(listOf(group.copy(profiles = profiles.take(6)))))
         assertEquals(false, store.canStore(listOf(group)))

@@ -105,7 +105,10 @@ object UrnetworkRuntime {
             space = null
             manager = null
             runCatching { Sdk.freeMemory() }
-                .onFailure { confirmed = false; PersistentLoggers.warn(TAG, "Sdk.freeMemory threw: ${it.message}") }
+                .onFailure {
+                    confirmed = false
+                    PersistentLoggers.warn(TAG, "Sdk.freeMemory threw: ${it.message}")
+                }
             Log.i(TAG, "runtime released pid=${android.os.Process.myPid()}")
             confirmed
         }

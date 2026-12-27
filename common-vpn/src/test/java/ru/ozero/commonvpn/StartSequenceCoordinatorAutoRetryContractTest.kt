@@ -15,7 +15,8 @@ class StartSequenceCoordinatorAutoRetryContractTest {
 
     @Test
     fun `auto candidate reset emits Disconnecting only from active start states`() {
-        val body = source.substringAfter("private suspend fun resetAfterAutoCandidateFailure(")
+        assertTrue(source.contains("suspend fun resetAfterAutoCandidateFailure("))
+        val body = source.substringAfter("suspend fun resetAfterAutoCandidateFailure(")
             .substringBefore("companion object")
         assertTrue(
             body.contains("deps.tunnelController.state.value"),

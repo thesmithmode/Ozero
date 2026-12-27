@@ -26,6 +26,16 @@ class ModernProtocolParserValidationTest {
     }
 
     @Test
+    fun `IPv6 port survives an empty query and optional root path`() {
+        val endpoint = "anytls://secret@[2001:db8::1]:8443/"
+        val bean = assertIs<AnyTlsBean>(ModernProtocolParser.uri("$endpoint?#Node"))
+        assertEquals("2001:db8::1", bean.serverAddress)
+        assertEquals(8443, bean.serverPort)
+        assertEquals("Node", bean.name)
+        assertEquals("", ModernProtocolParser.uri("$endpoint?sni").sni)
+    }
+
+    @Test
     fun `URI preserves TUIC and AnyTLS options`() {
         val tuic = assertIs<TuicBean>(
             ModernProtocolParser.uri(
@@ -56,6 +66,7 @@ class ModernProtocolParserValidationTest {
             "hy2://secret@example.org/path", "hy2://secret@example.org?sni=a&sni=b",
             "hy2://secret@example.org?=value", "hy2://secret@example.org?insecure=true",
             "hy2://secret@example.org?insecure=maybe", "tuic://secret@example.org",
+            "hy2://secret@example.org?heartbeat=10s", "tuic://$id:secret@example.org?obfs=salamander",
             "tuic://$id:secret@example.org:8000-8002", "anytls://secret@example.org?allow_insecure=1",
             "anytls://secret@example.org?min_idle_session=not-a-number", "other://secret@example.org",
         )
@@ -105,6 +116,7 @@ class ModernProtocolParserValidationTest {
             """{"type":"anytls","tls":{"enabled":true,"unknown":true}}""",
             """{"type":"hysteria2","server_port":443,"server_ports":["443"],"tls":{"enabled":true}}""",
             """{"type":"hysteria2","obfs":{"unknown":true},"tls":{"enabled":true}}""",
+            """{"type":"hysteria2","obfs":"salamander","tls":{"enabled":true}}""",
         )
         invalid.forEach { json -> assertFails(json) { ModernProtocolParser.json(JSONObject(json)) } }
     }
@@ -131,6 +143,22 @@ class ModernProtocolParserValidationTest {
         )
         assertEquals("bbr", tuic.congestionControl)
         assertEquals("tcp", tuic.network)
+    }
+
+    @Test
+    fun `TUIC accepts numeric flags and preserves a scalar ALPN list`() {
+        val tuic = assertIs<TuicBean>(
+            ModernProtocolParser.yaml(
+                mapOf(
+                    "type" to "tuic", "server" to "tuic.example", "port" to 443, "uuid" to id,
+                    "password" to "secret", "alpn" to "h3,h2", "udp" to 1,
+                    "skip-cert-verify" to 0, "allowInsecure" to "0", "udp-over-stream" to 1,
+                ),
+            ),
+        )
+        assertEquals("h3,h2", tuic.alpn)
+        assertEquals("", tuic.network)
+        assertTrue(tuic.udpOverStream)
     }
 
     @Test

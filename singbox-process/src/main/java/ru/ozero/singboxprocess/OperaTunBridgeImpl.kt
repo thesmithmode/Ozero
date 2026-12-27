@@ -51,14 +51,18 @@ class OperaTunBridgeImpl(
     }
 
     private val mutex = Mutex()
+
     @Volatile private var session: Session? = null
     private val pendingStart = AtomicReference<PendingStart?>(null)
     private val pendingStop = AtomicReference<PendingStop?>(null)
     private val cleanupUncertain = AtomicBoolean(false)
     internal var afterSessionClearedForStop: (() -> Unit)? = null
 
-    override fun isStopConfirmed(): Boolean = session == null && pendingStart.get() == null &&
-        pendingStop.get() == null && !cleanupUncertain.get()
+    override fun isStopConfirmed(): Boolean = session == null &&
+        pendingStart.get() == null &&
+        pendingStop.get() == null &&
+        !cleanupUncertain.get()
+
     private val protector = object : ISingboxProtector.Stub() {
         override fun protect(socket: ParcelFileDescriptor): Boolean =
             socket.use { VpnSocketProtectorHolder.protect(it.fd) }

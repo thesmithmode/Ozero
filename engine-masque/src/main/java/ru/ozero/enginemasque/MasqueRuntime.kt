@@ -153,18 +153,20 @@ class MasqueRuntime internal constructor(
             reportFailure("$attempt: ${e.javaClass.simpleName}")
             return null
         } finally {
-            if (!started) {
-                try {
-                    child?.close()
-                } catch (failure: Throwable) {
-                    // A failed close must remain owned so the orchestrator cannot retry
-                    // another engine while this child may still be alive.
-                    child?.let { session = Session(it, workspace, port) }
-                    throw failure
-                } finally {
-                    workspace.deleteRecursively()
-                }
-            }
+            if (!started) closeFailedAttempt(child, workspace, port)
+        }
+    }
+
+    private fun closeFailedAttempt(child: MasqueProcess?, workspace: File, port: Int) {
+        try {
+            child?.close()
+        } catch (failure: Throwable) {
+            // A failed close must remain owned so the orchestrator cannot retry
+            // another engine while this child may still be alive.
+            child?.let { session = Session(it, workspace, port) }
+            throw failure
+        } finally {
+            workspace.deleteRecursively()
         }
     }
 

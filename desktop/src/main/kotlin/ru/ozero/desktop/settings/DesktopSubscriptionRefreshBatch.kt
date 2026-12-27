@@ -76,7 +76,7 @@ internal fun fitDesktopSubscriptionRefreshes(
         if (!fits(result)) {
             result[index] = old.copy(
                 lastAttemptAt = candidate.lastAttemptAt,
-                lastRefreshErrorCode = DesktopSubscriptionClient.ERROR_BODY_TOO_LARGE,
+                lastRefreshErrorCode = SUBSCRIPTION_ERROR_BODY_TOO_LARGE,
             )
             // An existing catalogue can already occupy every byte. Keep it intact if even
             // the failure marker cannot be stored; the caller retains a session retry guard.

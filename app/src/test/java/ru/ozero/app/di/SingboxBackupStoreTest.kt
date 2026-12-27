@@ -177,7 +177,9 @@ class SingboxBackupStoreTest {
         assertNull(restored[singboxExcludedCountriesKey(old)])
 
         val legacy = JSONObject(archive.json).apply {
-            remove("autoGroup"); remove("pinnedProfile"); remove("autoExcludedCountries")
+            remove("autoGroup")
+            remove("pinnedProfile")
+            remove("autoExcludedCountries")
         }
         store.restore(BackupSingbox(legacy.toString()))
         val cleared = prefs.data.first()
@@ -231,7 +233,11 @@ class SingboxBackupStoreTest {
             it[SingboxProbeService.BEAN_KEY] = row.beanBlob
         }
         val backup = requireNotNull(store.export())
-        prefs.edit { it[SINGBOX_AUTO_GROUP_KEY] = group; it[SINGBOX_PINNED_PROFILE_KEY] = oldId; it[singboxExcludedCountriesKey(group)] = setOf("DE") }
+        prefs.edit {
+            it[SINGBOX_AUTO_GROUP_KEY] = group
+            it[SINGBOX_PINNED_PROFILE_KEY] = oldId
+            it[singboxExcludedCountriesKey(group)] = setOf("DE")
+        }
         prefs.failOnceAfterSaving = { it }
         assertTrue(runCatching { store.restore(backup) }.exceptionOrNull() is IOException)
         val afterRollback = prefs.data.first()

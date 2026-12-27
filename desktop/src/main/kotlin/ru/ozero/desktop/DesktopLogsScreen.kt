@@ -78,7 +78,10 @@ internal fun DesktopLogsScreen(
             onLevel = { selectedLevel = it },
             onCopy = { level -> onCopy(exportLogs(entries, level, false)) },
             onShare = { level -> onExport(exportLogs(entries, level, true)) },
-            onClear = { RouteLogs.buffer.clear(); onClear() },
+            onClear = {
+                RouteLogs.buffer.clear()
+                onClear()
+            },
         ),
         key = { index, item -> "${item.timestamp}-$index-${item.component}" },
         present = { item ->

@@ -745,7 +745,9 @@ class SingboxEngine @Inject constructor(
     }
 
     private var unconfirmedStopProxy: ISingboxEngineProcess? = null
+
     @Volatile private var retryStopConfirmed = true
+
     override fun isStoppedForRetry(): Boolean = retryStopConfirmed
 
     override fun stopTimeoutMs(): Long = ENGINE_STOP_TIMEOUT_MS
@@ -1010,7 +1012,11 @@ class SingboxEngine @Inject constructor(
             key.name.startsWith("singbox_auto_excluded_countries_") && value is Set<*> && value.isNotEmpty()
         }
         if (group == null && !hasExclusions) return profileDao.getAutoCandidatesFlow(MAX_AUTO_PROFILE_SCAN).first()
-        val profiles = if (group == null) profileDao.getAllFlow().first() else profileDao.getByGroupIdFlow(group).first()
+        val profiles = if (group == null) {
+            profileDao.getAllFlow().first()
+        } else {
+            profileDao.getByGroupIdFlow(group).first()
+        }
         val exclusions = profiles.map(ProxyProfile::groupId).distinct().associateWith {
             prefs[singboxExcludedCountriesKey(it)].orEmpty()
         }

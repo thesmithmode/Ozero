@@ -47,7 +47,11 @@ fun LogsScreen(onBack: () -> Unit, viewModel: LogsViewModel = hiltViewModel()) {
     BackHandler(onBack = onBack)
     LogsScreenContent(
         state.withRouteEvents(routeEvents), onBack,
-        { clearRouteEvents(); viewModel.clear() }, viewModel::copyAll, viewModel::copyFiltered,
+        {
+            clearRouteEvents()
+            viewModel.clear()
+        },
+        viewModel::copyAll, viewModel::copyFiltered,
         viewModel::createFilteredFile, viewModel::onTagFilter, viewModel::onLevelFilter,
     )
 }

@@ -128,7 +128,9 @@ class AppBackupManagerTest {
     fun `failed singbox restore keeps existing upstream enabled`() = runTest {
         val provider = object : SingboxBackupProvider {
             override suspend fun export() = BackupSingbox("""{"groups":[],"chain":[]}""")
-            override suspend fun restore(data: BackupSingbox) { throw java.io.IOException("fixture") }
+            override suspend fun restore(data: BackupSingbox) {
+                throw java.io.IOException("fixture")
+            }
         }
         val manager = AppBackupManager(ozeroDs, warpStore, urnStore, splitDao, singboxProvider = provider)
         val archive = manager.export(setOf(BackupCategory.SINGBOX))

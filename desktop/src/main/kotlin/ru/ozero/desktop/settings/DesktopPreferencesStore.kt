@@ -51,7 +51,8 @@ internal fun decodeSingboxCountryExclusions(value: String): Map<String, Set<Stri
         require(raw is String)
         val values = if (raw.isEmpty()) emptyList() else raw.split(',')
         require(
-            values.size <= 250 && values.distinct().size == values.size &&
+            values.size <= 250 &&
+                values.distinct().size == values.size &&
                 values.all { ru.ozero.singboxfmt.normalizeSingboxCountry(it) == it },
         )
         values.toSet()
@@ -123,7 +124,8 @@ data class DesktopUserPreferences(
         require(
             singboxExcludedCountriesByGroup.size <= 1000 &&
                 singboxExcludedCountriesByGroup.all { (id, countries) ->
-                    isIdentifier(id) && countries.size <= 250 &&
+                    isIdentifier(id) &&
+                        countries.size <= 250 &&
                         countries.all { ru.ozero.singboxfmt.normalizeSingboxCountry(it) == it }
                 },
         )
@@ -688,31 +690,32 @@ class DesktopPreferencesStore(
                 throw IOException("Desktop preferences backup contains unsupported fields")
             }
             val backupVersion = properties.getProperty(KEY_BACKUP_SCHEMA_VERSION)
-            if (backupVersion !in SUPPORTED_BACKUP_SCHEMA_VERSIONS) {
+            val missingAppMode = backupVersion == PREVIOUS_BACKUP_SCHEMA_VERSION &&
+                !properties.containsKey(KEY_APP_MODE)
+            if (backupVersion !in SUPPORTED_BACKUP_SCHEMA_VERSIONS || missingAppMode) {
                 throw IOException("Desktop preferences backup version is unsupported")
             }
-            if (backupVersion == PREVIOUS_BACKUP_SCHEMA_VERSION && !properties.containsKey(KEY_APP_MODE)) {
-                throw IOException("Desktop preferences backup version is unsupported")
-            }
-            if (
-                backupVersion in setOf(
-                    BACKUP_SCHEMA_VERSION, AUTOMATIC_BACKUP_SCHEMA_VERSION, POLICY_BACKUP_SCHEMA_VERSION,
-                ) &&
-                    properties.containsKey(KEY_APP_MODE)
-            ) {
-                throw IOException("Desktop preferences backup contains unsupported fields")
-            }
+            validateBackupFields(properties, backupVersion)
+            return backupVersion
+        }
+
+        private fun validateBackupFields(properties: Properties, backupVersion: String?) {
+            val versionsWithoutAppMode = setOf(
+                BACKUP_SCHEMA_VERSION, AUTOMATIC_BACKUP_SCHEMA_VERSION, POLICY_BACKUP_SCHEMA_VERSION,
+            )
             val policyKeys = setOf(
                 KEY_SINGBOX_SELECTION_ID, KEY_SINGBOX_AUTO_GROUP_ID,
                 KEY_SINGBOX_PINNED_PROFILE_ID, KEY_SINGBOX_EXCLUDED_COUNTRIES,
             )
-            if (backupVersion != POLICY_BACKUP_SCHEMA_VERSION && policyKeys.any(properties::containsKey)) {
+            val unexpectedMode = backupVersion in versionsWithoutAppMode && properties.containsKey(KEY_APP_MODE)
+            val unexpectedPolicy = backupVersion != POLICY_BACKUP_SCHEMA_VERSION &&
+                policyKeys.any(properties::containsKey)
+            if (unexpectedMode || unexpectedPolicy) {
                 throw IOException("Desktop preferences backup contains unsupported fields")
             }
             if (backupVersion == POLICY_BACKUP_SCHEMA_VERSION && !properties.containsKey(KEY_SINGBOX_SELECTION_ID)) {
                 throw IOException("Desktop preferences backup has an invalid sing-box selection")
             }
-            return backupVersion
         }
 
         private fun Properties.writeBackupPolicy(preferences: DesktopUserPreferences) {

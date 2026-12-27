@@ -227,6 +227,7 @@ internal class DesktopAppState(
     // Endpoint-based selection IDs survive edits; Save must reflect the committed config, not just the endpoint.
     var persistedLocalSingboxProfile by mutableStateOf(profile?.takeIf { userPreferences.isLocalSingboxSelection() })
     var refreshingSubscriptionId by run { mutableStateOf<String?>(null) }
+
     // A failed catalogue write cannot persist its attempt time; keep a bounded session-only retry guard.
     val unpersistedSubscriptionAttempts = mutableMapOf<String, Long>()
     var subscriptionCatalogCommitting by mutableStateOf(false)

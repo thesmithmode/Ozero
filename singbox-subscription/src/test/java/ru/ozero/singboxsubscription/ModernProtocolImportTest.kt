@@ -100,6 +100,31 @@ class ModernProtocolImportTest {
     }
 
     @Test
+    fun `only valid port hopping ranges survive JSON and YAML import`() {
+        val json = """{"outbounds":[
+          {"type":"hysteria2","server":"hy.example","server_ports":["8000:8002"],"password":"secret",
+           "tls":{"enabled":true,"server_name":null}},
+          {"type":"hysteria2","server":"hy.example","server_ports":["8002:8000"],"password":"secret",
+           "tls":{"enabled":true}},
+          {"type":"hysteria2","server":"hy.example","server_ports":[],"password":"secret","tls":{"enabled":true}}
+        ]}"""
+        val yaml = """proxies:
+  - {type: hy2, server: hy.example, ports: "8000-8002", password: secret}
+  - {type: hy2, server: hy.example, ports: "8002-8000", password: secret}
+  - {type: hy2, server: hy.example, password: secret}
+"""
+        for (subscription in listOf(json, yaml)) {
+            var rejected = 0
+            val bean = RawShareLinksParser.parse(subscription) { rejected++ }.single()
+            assertEquals(2, rejected)
+            assertEquals(8000, bean.serverPort)
+            val outbound = JSONObject(ConfigBuilder.buildSingboxConfig(bean))
+                .getJSONArray("outbounds").getJSONObject(0)
+            assertEquals("8000:8002", outbound.getJSONArray("server_ports").getString(0))
+        }
+    }
+
+    @Test
     fun `conflicting ports do not silently discard a setting`() {
         val json = """{"outbounds":[{"type":"hysteria2","server":"hy.example","server_port":443,
           "server_ports":["8000:9000"],"password":"secret","tls":{"enabled":true}}]}"""

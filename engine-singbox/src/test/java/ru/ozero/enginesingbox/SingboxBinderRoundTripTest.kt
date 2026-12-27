@@ -207,7 +207,9 @@ class SingboxBinderRoundTripTest {
         override fun runtimeRunning() = owner != null
         override fun processId() = 271
         override fun getRouteEvents(): Array<String> = emptyArray()
-        override fun clearRouteEvents() { routesCleared = true }
+        override fun clearRouteEvents() {
+            routesCleared = true
+        }
         override fun getStats() = if (runtimeRunning()) SingboxStats(true, 11, 12, 13, 14, 15) else null
     }
 }

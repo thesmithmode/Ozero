@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopPaths
@@ -95,7 +96,8 @@ internal class DesktopAppHomeProjectionTest : MainDesktopActionFixture() {
             gfVpnSettings = gfVpnSettings.copy(manualLinks = "changed")
             assertFalse(selection.isCurrent())
             selection = autoHistory.selection(listOf("link"), listOf("MASQUE"))
-            masqueSettings = masqueSettings.copy(transport = ru.ozero.desktop.engines.masque.MasqueTransport.entries.first { it != masqueSettings.transport })
+            val nextTransport = MasqueTransport.entries.first { it != masqueSettings.transport }
+            masqueSettings = masqueSettings.copy(transport = nextTransport)
             assertFalse(selection.isCurrent())
         }
     }

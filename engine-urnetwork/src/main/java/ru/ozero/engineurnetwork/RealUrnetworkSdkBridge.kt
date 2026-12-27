@@ -348,17 +348,29 @@ class RealUrnetworkSdkBridge(
                     closeJwtRefreshListener(jwtRefreshSub)
                     walletVcRef.getAndSet(null)?.also { vc ->
                         runCatching { vc.close() }
-                            .onFailure { cleanupUncertain.set(true); PersistentLoggers.warn(TAG, "walletVc.close threw: ${it.message}") }
+                            .onFailure {
+                                cleanupUncertain.set(true)
+                                PersistentLoggers.warn(TAG, "walletVc.close threw: ${it.message}")
+                            }
                     }
                     connectVcRef.getAndSet(null)?.also { vc ->
                         runCatching { vc.disconnect() }
-                            .onFailure { cleanupUncertain.set(true); PersistentLoggers.warn(TAG, "connectVc.disconnect threw: ${it.message}") }
+                            .onFailure {
+                                cleanupUncertain.set(true)
+                                PersistentLoggers.warn(TAG, "connectVc.disconnect threw: ${it.message}")
+                            }
                         runCatching { vc.close() }
-                            .onFailure { cleanupUncertain.set(true); PersistentLoggers.warn(TAG, "connectVc.close threw: ${it.message}") }
+                            .onFailure {
+                                cleanupUncertain.set(true)
+                                PersistentLoggers.warn(TAG, "connectVc.close threw: ${it.message}")
+                            }
                     }
                     val hadLoop = ioLoopRef.getAndSet(null)?.also { loop ->
                         runCatching { loop.close() }
-                            .onFailure { cleanupUncertain.set(true); PersistentLoggers.warn(TAG, "ioLoop.close threw: ${it.message}") }
+                            .onFailure {
+                                cleanupUncertain.set(true)
+                                PersistentLoggers.warn(TAG, "ioLoop.close threw: ${it.message}")
+                            }
                     } != null
                     if (!hadLoop) {
                         deviceRef.getAndSet(null)?.also { device -> closeDevice(device) }
@@ -411,15 +423,24 @@ class RealUrnetworkSdkBridge(
 
     private fun closeDevice(device: DeviceLocal) {
         runCatching { device.setTunnelStarted(false) }
-            .onFailure { cleanupUncertain.set(true); PersistentLoggers.warn(TAG, "setTunnelStarted(false) threw: ${it.message}") }
+            .onFailure {
+                cleanupUncertain.set(true)
+                PersistentLoggers.warn(TAG, "setTunnelStarted(false) threw: ${it.message}")
+            }
         runCatching { device.close() }
-            .onFailure { cleanupUncertain.set(true); PersistentLoggers.warn(TAG, "device.close threw: ${it.message}") }
+            .onFailure {
+                cleanupUncertain.set(true)
+                PersistentLoggers.warn(TAG, "device.close threw: ${it.message}")
+            }
     }
 
     override fun isRunning(): Boolean = running.get()
 
-    override fun isStopConfirmed(): Boolean = !running.get() && !cleanupInProgress.get() &&
-        !cleanupUncertain.get() && pendingLoopCompletion.get() == 0
+    override fun isStopConfirmed(): Boolean =
+        !running.get() &&
+            !cleanupInProgress.get() &&
+            !cleanupUncertain.get() &&
+            pendingLoopCompletion.get() == 0
 
     override fun connectTo(location: UrnetworkSdkBridge.LocationToken) {
         if (!running.get()) {

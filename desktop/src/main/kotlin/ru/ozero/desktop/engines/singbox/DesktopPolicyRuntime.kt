@@ -34,17 +34,17 @@ internal class DesktopPolicyRuntime(
     private val cancelPendingStarts: (Set<String>) -> Unit = {
         LinuxHelperSessionBroker.cancelPendingStartsAsync(it)
     },
-    private val runnerFactory: () -> SingboxPolicyTunRunner = SingboxPolicyTunRunner::extractBundled,
     private val resetRouteEvents: () -> Unit = { ru.ozero.enginescore.RouteLogs.buffer.reset() },
+    private val runnerFactory: () -> SingboxPolicyTunRunner = SingboxPolicyTunRunner::extractBundled,
 ) : AutoCloseable {
     constructor(
         policyStore: DesktopRoutingPolicyStore,
         cancelPendingStarts: (Set<String>) -> Unit = { LinuxHelperSessionBroker.cancelPendingStartsAsync(it) },
-        runnerFactory: () -> SingboxPolicyTunRunner = SingboxPolicyTunRunner::extractBundled,
         resetRouteEvents: () -> Unit = { ru.ozero.enginescore.RouteLogs.buffer.reset() },
+        runnerFactory: () -> SingboxPolicyTunRunner = SingboxPolicyTunRunner::extractBundled,
     ) : this(
-        policyStore, DesktopRuleSetStore(DesktopPaths.current.ruleSets()), cancelPendingStarts, runnerFactory,
-        resetRouteEvents,
+        policyStore, DesktopRuleSetStore(DesktopPaths.current.ruleSets()), cancelPendingStarts, resetRouteEvents,
+        runnerFactory,
     )
 
     private val lock = Any()

@@ -53,14 +53,14 @@ class OzeroVpnServiceLockdownKillswitchTest {
     }
 
     private val establishTunAndChainBody by lazy {
-        require("private suspend fun establishTunAndChain(" in startSequenceSource) {
-            "anchor 'private suspend fun establishTunAndChain' исчез — обнови sentinel"
+        require("suspend fun establishTunAndChain(" in startSequenceSource) {
+            "anchor 'suspend fun establishTunAndChain' исчез — обнови sentinel"
         }
-        require("private suspend fun readSplitConfig" in startSequenceSource) {
-            "anchor 'private suspend fun readSplitConfig' исчез — обнови sentinel"
+        require("suspend fun startChain" in startSequenceSource) {
+            "anchor 'suspend fun startChain' исчез — обнови sentinel"
         }
-        startSequenceSource.substringAfter("private suspend fun establishTunAndChain(")
-            .substringBefore("private suspend fun readSplitConfig")
+        startSequenceSource.substringAfter("suspend fun establishTunAndChain(")
+            .substringBefore("suspend fun startChain")
     }
 
     private val customTunBranchBody by lazy {

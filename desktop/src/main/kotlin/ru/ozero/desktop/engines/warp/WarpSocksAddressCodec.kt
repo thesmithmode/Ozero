@@ -24,13 +24,8 @@ internal object WarpSocksAddressCodec {
 
     fun decodeUdpRequest(frame: ByteArray): WarpSocksUdpRequest? {
         // A one-byte domain needs only eight header bytes, less than an IPv4 destination.
-        if (frame.size < UDP_HEADER_MIN_BYTES ||
-            frame[0] != 0.toByte() ||
-            frame[1] != 0.toByte() ||
-            frame[2] != 0.toByte()
-        ) {
-            return null
-        }
+        if (frame.size < UDP_HEADER_MIN_BYTES) return null
+        if (frame[0] != 0.toByte() || frame[1] != 0.toByte() || frame[2] != 0.toByte()) return null
         val input = DataInputStream(frame.inputStream(3, frame.size - 3))
         return try {
             val (host, encodedAddress) = readAddress(input, input.readUnsignedByte()) ?: return null

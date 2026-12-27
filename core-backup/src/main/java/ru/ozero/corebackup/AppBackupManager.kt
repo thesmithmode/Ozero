@@ -67,15 +67,8 @@ class AppBackupManager(
             splitRules = splitRules,
             strategy = strategy,
             masque = if (BackupCategory.MASQUE in categories) exportMasque() else null,
-            singbox = if (BackupCategory.SINGBOX in categories) exportSingbox(prefs) else null,
+            singbox = if (BackupCategory.SINGBOX in categories) singboxProvider?.exportWithUpstream(prefs) else null,
         )
-    }
-
-    private suspend fun exportSingbox(prefs: Preferences): BackupSingbox? {
-        val provider = singboxProvider ?: return null
-        val enabled = prefs[SettingsKeys.SINGBOX_USE_BYEDPI_UPSTREAM] == true
-        val snapshot = provider.export() ?: if (enabled) BackupSingbox("""{"groups":[],"chain":[]}""") else return null
-        return BackupSingbox(JSONObject(snapshot.json).put("byeDpiUpstream", enabled).toString())
     }
 
     private suspend fun exportMasque(): BackupMasque? {
@@ -458,4 +451,10 @@ class AppBackupManager(
             config = toConnectionWarpConfig(),
         )
     }
+}
+
+private suspend fun SingboxBackupProvider.exportWithUpstream(prefs: Preferences): BackupSingbox? {
+    val enabled = prefs[SettingsKeys.SINGBOX_USE_BYEDPI_UPSTREAM] == true
+    val snapshot = export() ?: if (enabled) BackupSingbox("""{"groups":[],"chain":[]}""") else return null
+    return BackupSingbox(JSONObject(snapshot.json).put("byeDpiUpstream", enabled).toString())
 }

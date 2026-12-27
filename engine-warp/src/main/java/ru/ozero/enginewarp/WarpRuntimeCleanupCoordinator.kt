@@ -31,11 +31,18 @@ internal class WarpRuntimeCleanupCoordinator(
     private val cleanupJobLock = Any()
 
     @Volatile private var cleanupJob: Job? = null
+
     @Volatile private var cleanupConfirmed = false
+
     @Volatile private var forcedTerminationRequested = false
+
     @Volatile private var cleanupUncertain = false
 
-    fun isStoppedForRetry(): Boolean = cleanupConfirmed && !cleanupUncertain && !forcedTerminationRequested && sdkBridge.isStopConfirmed()
+    fun isStoppedForRetry(): Boolean =
+        cleanupConfirmed &&
+            !cleanupUncertain &&
+            !forcedTerminationRequested &&
+            sdkBridge.isStopConfirmed()
 
     fun currentTunFd(): Int = savedTunFd.get()
 
@@ -84,9 +91,15 @@ internal class WarpRuntimeCleanupCoordinator(
         cleanupJob?.takeUnless { it.isCompleted } ?: scope.launch {
             var successful = true
             runCatching { sdkBridge.stopProxy() }
-                .onFailure { successful = false; PersistentLoggers.error(TAG, "stopProxy cleanup failed: ${it.message}") }
+                .onFailure {
+                    successful = false
+                    PersistentLoggers.error(TAG, "stopProxy cleanup failed: ${it.message}")
+                }
             runCatching { sdkBridge.detachTun() }
-                .onFailure { successful = false; PersistentLoggers.error(TAG, "detachTun cleanup failed: ${it.message}") }
+                .onFailure {
+                    successful = false
+                    PersistentLoggers.error(TAG, "detachTun cleanup failed: ${it.message}")
+                }
             if (!successful) cleanupUncertain = true
             cleanupConfirmed = successful && sdkBridge.isStopConfirmed()
         }.also { launched ->
@@ -108,7 +121,10 @@ internal class WarpRuntimeCleanupCoordinator(
     private fun closeTunFd(fd: Int) {
         if (fd < 0) return
         runCatching { control.rawFdCloser(fd) }
-            .onFailure { cleanupUncertain = true; PersistentLoggers.warn(TAG, "saved TUN fd close failed: ${it.message}") }
+            .onFailure {
+                cleanupUncertain = true
+                PersistentLoggers.warn(TAG, "saved TUN fd close failed: ${it.message}")
+            }
     }
 
     private companion object {

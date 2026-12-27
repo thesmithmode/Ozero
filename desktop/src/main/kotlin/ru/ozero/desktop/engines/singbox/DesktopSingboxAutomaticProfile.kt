@@ -163,7 +163,9 @@ internal fun cachedAutomaticOutbound(profile: DesktopSubscriptionProfile, ipv6En
         val root = JSONObject().put("outbounds", JSONArray().put(proxy))
         val bean = requireNotNull(RawShareLinksParser.parse(root.toString()).singleOrNull())
         require(ConfigBuilder.supportedCanonicalBean(bean) != null)
-    } else validateAutomaticProtocol(proxy, type)
+    } else {
+        validateAutomaticProtocol(proxy, type)
+    }
     if (proxy.has("tls")) validateAutomaticTls(proxy.getJSONObject("tls"))
     if (proxy.has("transport")) validateAutomaticTransport(proxy.getJSONObject("transport"))
     return proxy

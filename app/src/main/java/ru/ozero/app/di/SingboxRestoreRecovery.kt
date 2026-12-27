@@ -35,7 +35,12 @@ internal class SingboxRestoreRecovery(private val commits: RestoreCommitDao) : D
         private val OLD_POLICY = stringPreferencesKey("restore.pending.old.policy")
         private val NEW_POLICY = stringPreferencesKey("restore.pending.new.policy")
 
-        fun stage(values: MutablePreferences, token: String, next: RestoredSelection, policy: RestoredAutoPolicy? = null) {
+        fun stage(
+            values: MutablePreferences,
+            token: String,
+            next: RestoredSelection,
+            policy: RestoredAutoPolicy? = null,
+        ) {
             RestoredSelection.read(values).write(values, OLD_ID, OLD_BLOB)
             next.write(values, NEW_ID, NEW_BLOB)
             next.write(values)
@@ -124,8 +129,11 @@ internal data class RestoredAutoPolicy(val group: Long?, val pinned: Long?, val 
                 val arr = obj.getJSONArray(key)
                 key.toLong() to (0 until arr.length()).map { arr.getString(it) }.toSet()
             }
-            return RestoredAutoPolicy(if (root.has("group")) root.getLong("group") else null,
-                if (root.has("pinned")) root.getLong("pinned") else null, excluded)
+            return RestoredAutoPolicy(
+                if (root.has("group")) root.getLong("group") else null,
+                if (root.has("pinned")) root.getLong("pinned") else null,
+                excluded,
+            )
         }
     }
 }

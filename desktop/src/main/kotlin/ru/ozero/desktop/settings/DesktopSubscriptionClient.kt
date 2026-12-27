@@ -29,6 +29,7 @@ class DesktopSubscriptionRefreshException(
 ) : IOException(message, cause)
 
 internal const val DESKTOP_SUBSCRIPTION_SOCKS_PORT = 10818
+internal const val SUBSCRIPTION_ERROR_BODY_TOO_LARGE = "body_too_large"
 
 /** Refreshes a sing-box subscription using the same parser and outbound validation as Android. */
 class DesktopSubscriptionClient(
@@ -151,7 +152,7 @@ class DesktopSubscriptionClient(
         }
         if (bytes == null || bytes.size > MAX_BODY_BYTES) {
             throw DesktopSubscriptionRefreshException(
-                ERROR_BODY_TOO_LARGE,
+                SUBSCRIPTION_ERROR_BODY_TOO_LARGE,
                 "Subscription response is too large.",
             )
         }
@@ -308,7 +309,6 @@ class DesktopSubscriptionClient(
         const val ERROR_DNS = "dns"
         const val ERROR_HTTP = "http"
         const val ERROR_NO_PROFILES = "no_profiles"
-        const val ERROR_BODY_TOO_LARGE = "body_too_large"
         const val ERROR_INVALID_URL = "invalid_url"
         const val ERROR_NETWORK = "network"
         const val ERROR_UNKNOWN = "unknown"

@@ -38,7 +38,10 @@ internal class MainBackupSingboxSelectionTest : MainAppContentFixture() {
             DesktopBackupData(preferences, emptyList(), singboxProfileJson = json),
             MAIN_BACKUP_PASSWORD.toCharArray(),
         )
-        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = MainBackupTestDialogs(target))) {
+        app(
+            SettingsDestination.Backup,
+            DesktopAppTestFixture(home, backupDialogLauncher = MainBackupTestDialogs(target)),
+        ) {
             confirmBackupImport()
             awaitMessage(MAIN_BACKUP_RESTORED)
         }
@@ -117,7 +120,10 @@ internal class MainBackupSingboxSelectionTest : MainAppContentFixture() {
             DesktopBackupData(DesktopUserPreferences(lastEngineId = "warp"), emptyList(), singboxProfileJson = json),
             MAIN_BACKUP_PASSWORD.toCharArray(),
         )
-        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = MainBackupTestDialogs(target))) {
+        app(
+            SettingsDestination.Backup,
+            DesktopAppTestFixture(home, backupDialogLauncher = MainBackupTestDialogs(target)),
+        ) {
             confirmBackupImport()
             awaitMessage(MAIN_BACKUP_RESTORED)
         }
@@ -136,13 +142,20 @@ internal class MainBackupSingboxSelectionTest : MainAppContentFixture() {
         val preferences = DesktopUserPreferences(lastEngineId = "warp")
         DesktopPreferencesStore().save(preferences)
         val target = home.resolve("saved-local.ozbk")
-        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = MainBackupTestDialogs(target))) {
+        app(
+            SettingsDestination.Backup,
+            DesktopAppTestFixture(home, backupDialogLauncher = MainBackupTestDialogs(target)),
+        ) {
             confirmBackupExport()
             awaitMessage("Зашифрованная резервная копия сохранена.")
         }
-        assertEquals(json, DesktopBackupArchive.read(target, MAIN_BACKUP_PASSWORD.toCharArray()).localSingboxProfileJson)
+        val archive = DesktopBackupArchive.read(target, MAIN_BACKUP_PASSWORD.toCharArray())
+        assertEquals(json, archive.localSingboxProfileJson)
         Files.write(DesktopPaths.current.singboxProfile(), byteArrayOf(0xc3.toByte(), 0x28))
-        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = MainBackupTestDialogs(target))) {
+        app(
+            SettingsDestination.Backup,
+            DesktopAppTestFixture(home, backupDialogLauncher = MainBackupTestDialogs(target)),
+        ) {
             confirmBackupImport()
             awaitMessage(MAIN_BACKUP_RESTORED)
         }
@@ -170,7 +183,10 @@ internal class MainBackupSingboxSelectionTest : MainAppContentFixture() {
             ),
             MAIN_BACKUP_PASSWORD.toCharArray(),
         )
-        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = MainBackupTestDialogs(target))) {
+        app(
+            SettingsDestination.Backup,
+            DesktopAppTestFixture(home, backupDialogLauncher = MainBackupTestDialogs(target)),
+        ) {
             confirmBackupImport()
             awaitMessage(MAIN_BACKUP_RESTORED)
         }
@@ -282,5 +298,4 @@ internal class MainBackupSingboxSelectionTest : MainAppContentFixture() {
         }
         assertEquals(replacement.sourceJson, DesktopSingboxProfileStore().load()?.sourceJson)
     }
-
 }
