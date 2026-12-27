@@ -29,6 +29,7 @@ class WindowsExternalVpnPreflightTest {
             }
         }
     }
+
     private fun row(index: Int, name: String, description: String, prefix: String, family: String) =
         """{"index":$index,"name":"$name","description":"$description","prefix":"$prefix","family":"$family"}"""
 

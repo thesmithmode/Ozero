@@ -33,6 +33,7 @@ class WindowsNetworkBrokerProtocolDecodeMatrixTest {
         }
         assertEquals(valid, WindowsNetworkBrokerProtocol.decodeRequest(WindowsNetworkBrokerProtocol.encode(valid)))
     }
+
     @Test
     fun `direct requests reject hostname missing UDP identity and reused lease identifiers`() {
         val request = WindowsNetworkBrokerProtocol.Request.StartDirect(
