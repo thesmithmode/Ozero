@@ -14,6 +14,19 @@ import org.junit.jupiter.api.Test
 
 class WindowsDirectSocketTest {
     @Test
+    fun `unverified socket binding is rejected before any outbound flow is authorized`() {
+        for (stage in listOf("exclusive-disabled", "bad-family", "bad-address", "bad-size", "zero-port")) {
+            val api = FakeWinsock().apply { failureAt = stage }
+            assertThrows(Exception::class.java) {
+                WindowsDirectSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8", 443) {
+                    error("An unverified socket must not be authorized")
+                }
+            }
+            assertEquals(listOf("socket-close", "cleanup"), api.events.takeLast(2), stage)
+        }
+    }
+
+    @Test
     fun `setup failures close only resources that were acquired`() {
         val expected = mapOf(
             "startup" to listOf("startup"),
@@ -273,7 +286,7 @@ class WindowsDirectSocketTest {
                 value.setInt(0, reportedInterface)
             } else {
                 events += "exclusive-query"
-                value.setInt(0, 1)
+                value.setInt(0, if (failureAt == "exclusive-disabled") 0 else 1)
             }
             return 0
         }
@@ -288,9 +301,11 @@ class WindowsDirectSocketTest {
         }
         override fun getsockname(socket: Pointer, address: Pointer, length: IntByReference): Int {
             events += "getsockname"
-            address.setShort(0, family.toShort())
-            address.setShort(2, java.lang.Short.reverseBytes(50_000.toShort()))
+            address.setShort(0, (if (failureAt == "bad-family") 99 else family).toShort())
+            address.setShort(2, java.lang.Short.reverseBytes(if (failureAt == "zero-port") 0 else 50_000.toShort()))
             address.write(if (family == 23) 8 else 4, boundAddress, 0, boundAddress.size)
+            if (failureAt == "bad-address") address.setByte(if (family == 23) 8 else 4, 1)
+            if (failureAt == "bad-size") length.value -= 1
             return 0
         }
         override fun connect(socket: Pointer, address: Pointer, length: Int): Int {
