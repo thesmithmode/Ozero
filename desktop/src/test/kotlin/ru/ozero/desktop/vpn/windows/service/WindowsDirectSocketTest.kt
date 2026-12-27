@@ -15,6 +15,26 @@ import org.junit.jupiter.api.Test
 
 class WindowsDirectSocketTest {
     @Test
+    fun `invalid native stream counts fail before data is delivered`() {
+        val api = FakeWinsock()
+        val socket = WindowsDirectSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8", 443) {}
+        try {
+            socket.connect()
+            val buffer = ByteArray(4) { 7 }
+            api.forcedReceiveCount = 5
+            assertThrows(IOException::class.java) { socket.read(buffer, 0, buffer.size) }
+            assertEquals(listOf<Byte>(7, 7, 7, 7), buffer.toList())
+            api.forcedSendCount = 5
+            assertThrows(IOException::class.java) { socket.write(buffer, 0, buffer.size) }
+            api.forcedSendCount = 0
+            assertThrows(IOException::class.java) { socket.write(buffer, 0, buffer.size) }
+            assertTrue(api.sent.isEmpty())
+        } finally {
+            socket.close()
+        }
+    }
+
+    @Test
     fun `stream I O requires an active connection and validates buffer bounds`() {
         val api = FakeWinsock()
         val socket = WindowsDirectSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8", 443) {}
@@ -276,6 +296,8 @@ class WindowsDirectSocketTest {
         var shutdownError = 0
         var received = byteArrayOf()
         var receiveError = 0
+        var forcedReceiveCount: Int? = null
+        var forcedSendCount: Int? = null
         var sendLimit = Int.MAX_VALUE
         val sent = mutableListOf<Byte>()
         val selectEntered = CountDownLatch(1)
@@ -345,6 +367,7 @@ class WindowsDirectSocketTest {
             return 0
         }
         override fun recv(socket: Pointer, buffer: Pointer, length: Int, flags: Int): Int {
+            forcedReceiveCount?.let { return it }
             if (receiveError != 0) {
                 Native.setLastError(receiveError)
                 return -1
@@ -356,6 +379,7 @@ class WindowsDirectSocketTest {
             return count
         }
         override fun send(socket: Pointer, buffer: Pointer, length: Int, flags: Int): Int {
+            forcedSendCount?.let { return it }
             val count = minOf(length, sendLimit)
             sent += buffer.getByteArray(0, count).toList()
             return count
