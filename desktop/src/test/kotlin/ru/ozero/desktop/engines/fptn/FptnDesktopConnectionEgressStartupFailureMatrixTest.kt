@@ -13,6 +13,32 @@ import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 
 class FptnDesktopConnectionEgressStartupFailureMatrixTest {
     @Test
+    fun `automatic egress tries each unresolved endpoint then preserves the final failure`() {
+        val calls = mutableListOf<String>()
+        val failures = mutableListOf<RouteConfigurationException>()
+        val connection = FptnDesktopConnection(resolveServerIpv4 = { host ->
+            calls += host
+            throw RouteConfigurationException("Unreachable offline fixture").also(failures::add)
+        })
+        try {
+            val result = connection.connectEgressAsync(
+                token, listOf(server, server.copy(host = "second.example")), "egress.example",
+            ).get(3, TimeUnit.SECONDS)
+            assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP, result)
+            assertEquals(listOf("server.example", "second.example"), calls)
+            val snapshot = connection.snapshot()
+            assertEquals(DesktopVpnController.State.FAILED, snapshot.state)
+            assertFalse(snapshot.operationPending)
+            assertEquals("Не удалось подключиться к серверу FPTN.", snapshot.errorMessage)
+            assertTrue(snapshot.diagnosticFailure is FptnRetryableEndpointFailure)
+            assertSame(failures.last(), snapshot.diagnosticFailure?.cause)
+            assertNull(connection.activeEgressTarget())
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
     fun `egress startup failure before lease acquisition reports cleaned failure`() {
         val resolutionFailure = IllegalStateException("FPTN server could not be reached")
         val resolutions = AtomicInteger()

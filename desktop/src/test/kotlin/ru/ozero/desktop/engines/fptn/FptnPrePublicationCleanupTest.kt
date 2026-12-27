@@ -265,6 +265,54 @@ class FptnPrePublicationCleanupTest {
 
     @Test
     @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `Windows packet failure before publication cleans up the relay and service`() {
+        val os = System.getProperty("os.name")
+        val child = ExitingHost()
+        val boundary = mutableListOf<String>()
+        val device = object : PacketTunnelDevice {
+            override val name = "ozero-fptn"
+            override fun readPacket(): ByteArray? = null
+            override fun writePacket(packet: ByteArray) = Unit
+            override fun close() = Unit
+        }
+        try {
+            System.setProperty("os.name", "Windows 11")
+            FptnDesktopConnection.forWindowsPacketTesting(
+                tunInterfaceExists = { error("Unexpected Linux interface probe") },
+                resolveServerIpv4 = { "192.0.2.1" },
+                launch = {
+                    workspace = it
+                    child
+                },
+                tunnelFactory = { WindowsFptnTunnel(device, AutoCloseable { boundary += "service-close" }) },
+                relayFactory = { _, _ ->
+                    object : WindowsFptnRelay {
+                        override val port = 24001
+                        override val failure = CompletableFuture.completedFuture<Throwable>(IOException("offline fixture"))
+                        override fun secretHex() = "a".repeat(64)
+                        override fun close() {
+                            boundary += "relay-close"
+                        }
+                    }
+                },
+            ).use { connection ->
+                assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP, attempt(connection, null))
+                assertEquals(
+                    "FPTN packet channel failed during startup",
+                    connection.snapshot().diagnosticFailure?.message,
+                )
+                assertEquals(null, connection.activeEgressTarget())
+            }
+        } finally {
+            System.setProperty("os.name", os)
+        }
+        assertFalse(Files.exists(workspace))
+        assertEquals(1, child.waits)
+        assertEquals(listOf("relay-close", "service-close"), boundary)
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
     fun `Windows egress uses the runner interface without requesting a Linux parent lease`() {
         val os = System.getProperty("os.name")
         val child = ExitingHost()
