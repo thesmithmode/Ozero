@@ -30,7 +30,10 @@ class DesktopSingboxProcessTest {
         assertEquals("Could not validate config (IOException; win32=5).", result.message)
         assertEquals("IOException", safeProcessFailure(IOException("CreateProcess error=999999, private-token")))
         assertEquals("IOException", safeProcessFailure(IOException("private-token")))
-        assertEquals("IllegalStateException", safeProcessFailure(IllegalStateException("CreateProcess error=5, private")))
+        assertEquals(
+            "IllegalStateException",
+            safeProcessFailure(IllegalStateException("CreateProcess error=5, private")),
+        )
         runtime.close()
     }
 
