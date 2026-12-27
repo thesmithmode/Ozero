@@ -414,7 +414,7 @@ def open_authorization_path(components, create=False):
             fd = child
             info = os.fstat(fd)
             if not trusted_authorization_directory(component, info):
-                raise HelperError("Unsafe authorization directory")
+                raise HelperError("Unsafe authorization directory: " + component)
         return fd
     except BaseException:
         os.close(fd)

@@ -150,7 +150,7 @@ class AuthorizationRulesTest(unittest.TestCase):
             os.close(fd)
             self.assertTrue((self.directory / "etc" / "polkit-1" / "rules.d").is_dir())
             (self.directory / "etc" / "polkit-1").chmod(0o777)
-            with self.assertRaisesRegex(helper.HelperError, "Unsafe authorization directory"):
+            with self.assertRaisesRegex(helper.HelperError, "Unsafe authorization directory: polkit-1"):
                 helper.open_authorization_directory()
 
     def test_read_rejects_unsafe_links_permissions_and_oversized_data(self):
