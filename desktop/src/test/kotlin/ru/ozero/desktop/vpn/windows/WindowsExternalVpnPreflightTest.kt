@@ -7,6 +7,28 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.DesktopVpnRouteOwner
 
 class WindowsExternalVpnPreflightTest {
+    @Test
+    fun `unspecified host routes are ignored and repeated routes preserve one owner`() {
+        val routes = listOf(
+            row(1, "Tun", "Wintun", "0.0.0.0/32", "IPv4"),
+            row(1, "Tun", "Wintun", "::/128", "IPv6"),
+        )
+        assertTrue(WindowsExternalVpnPreflight.parse(routes.joinToString(",", "[", "]")).isEmpty())
+        val routed = row(1, "Tun", "Wintun", "0.0.0.0/0", "IPv4")
+        assertEquals(
+            setOf(DesktopVpnRouteOwner("Tun", "Wintun", 1)),
+            WindowsExternalVpnPreflight.parse("[$routed,$routed]"),
+        )
+    }
+
+    @Test
+    fun `invalid adapter labels fail closed`() {
+        for (name in listOf("", " ", "x".repeat(513), "\\u0001")) {
+            assertThrows(Exception::class.java) {
+                WindowsExternalVpnPreflight.parse("[${row(1, name, "Wintun", "0.0.0.0/0", "IPv4")}]")
+            }
+        }
+    }
     private fun row(index: Int, name: String, description: String, prefix: String, family: String) =
         """{"index":$index,"name":"$name","description":"$description","prefix":"$prefix","family":"$family"}"""
 
