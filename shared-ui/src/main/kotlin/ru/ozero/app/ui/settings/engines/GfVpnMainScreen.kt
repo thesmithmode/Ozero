@@ -55,14 +55,19 @@ fun LazyListScope.gfVpnMainScreen(
 fun GfVpnSettingsContent(
     advanced: Boolean,
     modifier: Modifier = Modifier,
-    listState: LazyListState = rememberLazyListState(),
+    listState: LazyListState? = null,
     header: LazyListScope.() -> Unit = {},
     main: LazyListScope.() -> Unit,
     advancedContent: LazyListScope.() -> Unit,
+    advancedPage: (@Composable () -> Unit)? = null,
 ) {
+    if (advanced && advancedPage != null) {
+        advancedPage()
+        return
+    }
     LazyColumn(
         modifier = modifier,
-        state = listState,
+        state = listState ?: rememberLazyListState(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {

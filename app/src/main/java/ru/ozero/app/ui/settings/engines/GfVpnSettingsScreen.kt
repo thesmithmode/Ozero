@@ -129,13 +129,18 @@ fun GfVpnSettingsScreen(
                     countryStates.forEach { gfVpnCountrySelectionItems(it, countryActions) }
                 }
             },
-            advancedContent = {
-                item("gfvpn-advanced") {
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        if (!editable) Text(stringResource(R.string.gfvpn_disconnect_to_edit))
-                        GfVpnAdvancedOptions(model.gfVpnOptions, editable, viewModel::updateOptions)
-                        Text(stringResource(R.string.gfvpn_trust_warning), style = MaterialTheme.typography.bodySmall)
-                    }
+            advancedContent = {},
+            advancedPage = {
+                Column(
+                    modifier = Modifier
+                        .padding(padding)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    if (!editable) Text(stringResource(R.string.gfvpn_disconnect_to_edit))
+                    GfVpnAdvancedOptions(model.gfVpnOptions, editable, viewModel::updateOptions)
+                    Text(stringResource(R.string.gfvpn_trust_warning), style = MaterialTheme.typography.bodySmall)
                 }
             },
         )
