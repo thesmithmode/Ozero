@@ -7,7 +7,6 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -24,6 +23,7 @@ import ru.ozero.app.ui.components.OzeroBackgroundState
 import ru.ozero.app.ui.icons.OzeroIcons
 import ru.ozero.app.ui.theme.OzeroDarkColors
 import ru.ozero.app.ui.theme.OzeroPalette
+import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.desktop.settings.DesktopColorMode
 import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 
@@ -60,7 +60,7 @@ internal fun OzeroDesktopTheme(
         )
     }
     CompositionLocalProvider(LocalDesktopPalette provides palette, LocalDesktopLanguageTag provides languageTag) {
-        MaterialTheme(colorScheme = colorScheme, typography = desktopTypography, content = content)
+        OzeroTheme(colorScheme = colorScheme, typography = desktopTypography, content = content)
     }
 }
 
