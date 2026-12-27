@@ -26,6 +26,7 @@ EXPECTED_PAIRS = (
     ('onboarding-language-360x640.png', 360, 640, 'ru.ozero.desktop.OnboardingProductionScreenshotTest'),
     ('onboarding-backup-360x640.png', 360, 640, 'ru.ozero.desktop.OnboardingProductionScreenshotTest'),
     ('byedpi-production-360.png', 360, 640, 'ru.ozero.desktop.ByeDpiProductionScreenshotTest'),
+    ('byedpi-strategy-idle-360.png', 360, 640, 'ru.ozero.desktop.StrategyIdlePairScreenshotTest'),
     ('opera-production-360.png', 360, 640, 'ru.ozero.desktop.settings.OperaProductionScreenshotTest'),
     ('gfvpn-production-360.png', 360, 640, 'ru.ozero.desktop.settings.EngineSettingsSharedScreenshotTest'),
     ('fptn-production-360.png', 360, 640, 'ru.ozero.desktop.settings.EngineSettingsSharedScreenshotTest'),
