@@ -56,6 +56,7 @@ import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopSingboxProfileStore
 import ru.ozero.desktop.engines.singbox.DesktopSingboxAutomaticCatalog
 import ru.ozero.desktop.settings.DesktopSubscriptionClient
+import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -204,11 +205,10 @@ internal class DesktopAppState(
         }
     }
     var subscriptionStoreAvailable by run { mutableStateOf(loadedSubscriptionGroups.isSuccess) }
-    var subscriptionGroups by run {
+    var subscriptionGroups: List<DesktopSubscriptionGroup> by
         invalidatingConfigState(loadedSubscriptionGroups.getOrDefault(emptyList()))
-    }
-    var profile by run {
-        val selected = if (userPreferences.isLocalSingboxSelection()) {
+    private val initialProfile: SingboxDesktopProfile? = run {
+        if (userPreferences.isLocalSingboxSelection()) {
             try {
                 singboxProfileStore.load()?.takeIf { userPreferences.singboxSelectionId == it.desktopSelectionId() }
             } catch (_: Exception) {
@@ -221,12 +221,14 @@ internal class DesktopAppState(
                 .firstOrNull { it.id == id }
                 ?.let { runCatching { SingboxDesktopProfile.parse(it.profileJson) }.getOrNull() }
         }
-        invalidatingConfigState(selected)
     }
+    var profile: SingboxDesktopProfile? by invalidatingConfigState(initialProfile)
 
     // Endpoint-based selection IDs survive edits; Save must reflect the committed config, not just the endpoint.
     var persistedLocalSingboxProfile by mutableStateOf(profile?.takeIf { userPreferences.isLocalSingboxSelection() })
     var refreshingSubscriptionId by run { mutableStateOf<String?>(null) }
+    // A failed catalogue write cannot persist its attempt time; keep a bounded session-only retry guard.
+    val unpersistedSubscriptionAttempts = mutableMapOf<String, Long>()
     var subscriptionCatalogCommitting by mutableStateOf(false)
     var subscriptionError by run {
         mutableStateOf(if (loadedSubscriptionGroups.isFailure) "Не удалось загрузить подписки sing-box." else null)
@@ -255,23 +257,18 @@ internal class DesktopAppState(
     val warpProfileStore = run { DesktopWarpProfileStore() }
     val loadedWarpProfiles = run { runCatching { warpProfileStore.load() } }
     var warpProfileStoreAvailable by mutableStateOf(loadedWarpProfiles.isSuccess)
-    var warpProfiles by run {
-        invalidatingConfigState(loadedWarpProfiles.getOrDefault(emptyList()))
-    }
+    var warpProfiles: List<DesktopWarpProfileSlot> by invalidatingConfigState(loadedWarpProfiles.getOrDefault(emptyList()))
     val masqueProfileStore = run { DesktopMasqueProfileStore() }
     val loadedMasqueSettings = run { runCatching { masqueProfileStore.load() } }
-    var masqueSettings by run {
+    var masqueSettings: DesktopMasqueSettings by
         invalidatingConfigState(loadedMasqueSettings.getOrDefault(DesktopMasqueSettings()))
-    }
     var masqueBusy by run { mutableStateOf(false) }
     var masqueError by run {
         mutableStateOf(if (loadedMasqueSettings.isFailure) "Не удалось загрузить MASQUE-профиль." else null)
     }
     val fptnTokenStore = run { DesktopFptnTokenStore() }
     val loadedFptnToken = run { runCatching { fptnTokenStore.load() } }
-    var fptnRawToken by run {
-        invalidatingConfigState(loadedFptnToken.getOrNull()?.rawToken)
-    }
+    var fptnRawToken: String? by invalidatingConfigState(loadedFptnToken.getOrNull()?.rawToken)
     val gfVpnSettingsStore = run { DesktopGfVpnSettingsStore() }
     val gfVpnController = run { factories.gfVpnController(gfVpnSettingsStore) }
     val loadedGfVpnSettings = run { gfVpnController.load() }
@@ -279,15 +276,22 @@ internal class DesktopAppState(
     private var publishingInitialGfVpnRefresh = false
     fun publishInitialGfVpnSettings(value: GfVpnV2Settings) {
         publishingInitialGfVpnRefresh = true
-        try { gfVpnSettings = value } finally { publishingInitialGfVpnRefresh = false }
+        try {
+            gfVpnSettings = value
+        } finally {
+            publishingInitialGfVpnRefresh = false
+        }
     }
     var gfVpnSettings: GfVpnV2Settings
         get() = gfVpnSettingsState.value
         set(value) {
             if (gfVpnSettingsState.value != value) {
                 gfVpnHomeInputRevision.incrementAndGet()
-                if (publishingInitialGfVpnRefresh) autoHistory.clearFailures()
-                else autoHistory.configurationChanged()
+                if (publishingInitialGfVpnRefresh) {
+                    autoHistory.clearFailures()
+                } else {
+                    autoHistory.configurationChanged()
+                }
             }
             gfVpnSettingsState.value = value
         }
@@ -344,9 +348,8 @@ internal class DesktopAppState(
     var byeDpiOperationPending by run { mutableStateOf(false) }
     val byeDpiSettingsStore = run { DesktopByeDpiSettingsStore() }
     val loadedByeDpiSettings = run { runCatching { byeDpiSettingsStore.load() } }
-    var byeDpiSettings by run {
+    var byeDpiSettings: DesktopByeDpiSettings by
         invalidatingConfigState(loadedByeDpiSettings.getOrDefault(DesktopByeDpiSettings()))
-    }
     var byeDpiSettingsError by run {
         mutableStateOf(if (loadedByeDpiSettings.isFailure) "Не удалось загрузить параметры ByeDPI." else null)
     }

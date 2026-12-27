@@ -10,9 +10,27 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 
 internal class MainCorruptDesktopStoresRecoveryTest : MainDesktopActionFixture() {
+    @Test
+    fun `startup restores the selected subscription profile and permits replacing its catalogue`() {
+        val source = cachedSource("Saved")
+        val selected = source.profiles.first()
+        DesktopSubscriptionStore().save(listOf(source))
+        DesktopPreferencesStore().save(DesktopUserPreferences(singboxSelectionId = "sb-${selected.id}"))
+
+        with(desktop) {
+            assertEquals(listOf(source), subscriptionGroups)
+            assertEquals(selected.profileJson, profile?.sourceJson)
+            subscriptionGroups = emptyList()
+            assertTrue(subscriptionGroups.isEmpty())
+            profile = null
+            assertNull(profile)
+        }
+    }
+
     @Test
     fun `corrupt selected local profile reports failure without overwriting the profile or selection`() {
         val candidate = SingboxDesktopProfile.parse(cachedSource("Local").profiles.first().profileJson)
