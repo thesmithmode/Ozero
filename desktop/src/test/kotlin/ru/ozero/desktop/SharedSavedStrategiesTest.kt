@@ -38,7 +38,8 @@ class SharedSavedStrategiesTest {
     }
 
     private val labels = StrategySavedLabels(
-        savedTitle = "Saved", addButton = "Add", empty = "Empty", historyTitle = "History", historyEmpty = "Empty history",
+        savedTitle = "Saved", addButton = "Add", empty = "Empty", historyTitle = "History",
+        historyEmpty = "Empty history",
         commandEmpty = "Required", addTitle = "Add", editTitle = "Edit", renameHint = "Name", commandHint = "Command",
         save = "Save", cancel = "Cancel", pin = "Pin", unpin = "Unpin", apply = "Apply", delete = "Delete",
         unverified = "Unverified", stale = { "Stale $it" }, fresh = { "Fresh $it" },

@@ -35,7 +35,10 @@ class SharedStrategyScaffoldTest {
         }
         onNodeWithTag("strategy_apply_0").performClick()
         onNodeWithTag("strategy_save_0").performClick()
-        runOnIdle { assertEquals("--example", applied); assertEquals("--example", saved) }
+        runOnIdle {
+            assertEquals("--example", applied)
+            assertEquals("--example", saved)
+        }
         onNodeWithTag("scan_mode_deep").performClick()
         runOnIdle { assertEquals(true, settings.evolutionMode) }
         onNodeWithTag("strategy_test_start_btn").performClick()

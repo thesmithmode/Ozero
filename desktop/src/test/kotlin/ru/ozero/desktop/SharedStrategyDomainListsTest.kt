@@ -25,7 +25,10 @@ class SharedStrategyDomainListsTest {
                     onDismiss = {},
                     lists = listOf(DomainList("default", "Default", listOf("example.org"), isBuiltIn = true)),
                     onToggle = {}, onDelete = {}, onReset = {}, enabled = true, labels = labels,
-                    onAdd = { _, sites -> additions++; domains = sites },
+                    onAdd = { _, sites ->
+                        additions++
+                        domains = sites
+                    },
                 )
             }
         }
@@ -37,7 +40,10 @@ class SharedStrategyDomainListsTest {
         runOnIdle { assertEquals(0, additions) }
         onNodeWithTag("add_list_sites").performTextReplacement(" example.org \n\n second.example ")
         onNodeWithTag("add_list_confirm").performClick()
-        runOnIdle { assertEquals(1, additions); assertEquals(listOf("example.org", "second.example"), domains) }
+        runOnIdle {
+            assertEquals(1, additions)
+            assertEquals(listOf("example.org", "second.example"), domains)
+        }
     }
 
     private val labels = StrategyDomainListLabels(

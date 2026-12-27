@@ -153,6 +153,81 @@ internal class DesktopByeDpiStrategyScreenTest {
     }
 
     @Test
+    fun `saved result can be removed and a failed removal remains visible`() = runComposeUiTest {
+        val entries = mutableStateOf(DesktopSavedByeDpiStrategies.edit(emptyList(), null, "", "-s1"))
+        val removed = mutableListOf<String>()
+        var allowDelete = false
+        val result = DesktopByeDpiStrategyResult(
+            DesktopByeDpiStrategyCandidate("-s1", "-s1"),
+            listOf(DesktopByeDpiSiteResult("example.com", 24, 206)),
+        )
+        setContent {
+            OzeroDesktopTheme(languageTag = "en") {
+                Box(Modifier.size(560.dp, 800.dp)) {
+                    DesktopByeDpiStrategyScreen(
+                        Modifier, DesktopByeDpiStrategyState(results = listOf(result)),
+                        canStart = true, canApply = true, onBack = {}, onStart = {}, onStop = {}, onApply = {},
+                        saved = DesktopSavedByeDpiPanel(entries = entries.value, delete = { id ->
+                            removed += id
+                            if (allowDelete) entries.value = entries.value.filterNot { it.id == id }
+                            allowDelete
+                        }),
+                    )
+                }
+            }
+        }
+        val id = entries.value.single().id
+        onNodeWithTag("strategy_save_0").performScrollTo().assertIsEnabled().performClick()
+        onNodeWithText(DesktopStrings.get("desktop_bye_strategy_library_failed", "en")).assertIsDisplayed()
+        runOnIdle {
+            assertEquals(id, entries.value.single().id)
+            allowDelete = true
+        }
+        onNodeWithTag("strategy_save_0").performClick()
+        runOnIdle {
+            assertEquals(listOf(id, id), removed)
+            assertEquals(emptyList<DesktopSavedByeDpiStrategy>(), entries.value)
+        }
+    }
+
+    @Test
+    fun `reset restores the default built in groups`() = runComposeUiTest {
+        val starts = mutableListOf<String>()
+        setContent {
+            OzeroDesktopTheme(languageTag = "en") {
+                Box(Modifier.size(560.dp, 800.dp)) {
+                    DesktopByeDpiStrategyScreen(
+                        Modifier, DesktopByeDpiStrategyState(), canStart = true, canApply = true,
+                        onBack = {}, onStart = starts::add, onStop = {}, onApply = {},
+                    )
+                }
+            }
+        }
+        onNodeWithTag("domain_lists_btn").performClick()
+        onNodeWithTag("domain_list_toggle_general").performScrollTo().performClick()
+        onNodeWithText(DesktopStrings.get("domain_list_reset_defaults", "en")).performClick()
+        onNodeWithTag("domain_lists_sheet").performSemanticsAction(SemanticsActions.Dismiss)
+        onNodeWithTag("strategy_test_start_btn").performClick()
+        runOnIdle {
+            val defaults = DesktopByeDpiStrategyCatalog.selectionId(DesktopByeDpiStrategyCatalog.defaultGroups)
+            assertEquals(listOf(defaults), starts)
+        }
+    }
+
+    @Test
+    fun `idle screen has no scan summary`() = runComposeUiTest {
+        setContent {
+            OzeroDesktopTheme(languageTag = "en") {
+                DesktopByeDpiStrategyScreen(
+                    Modifier, DesktopByeDpiStrategyState(), canStart = true, canApply = true,
+                    onBack = {}, onStart = {}, onStop = {}, onApply = {},
+                )
+            }
+        }
+        onNodeWithText(DesktopStrings.get("domain_lists_title", "en") + " (5)").assertDoesNotExist()
+    }
+
+    @Test
     fun `missing package site assets cannot launch a strategy test`() = runComposeUiTest {
         setContent {
             OzeroDesktopTheme(languageTag = "en") {

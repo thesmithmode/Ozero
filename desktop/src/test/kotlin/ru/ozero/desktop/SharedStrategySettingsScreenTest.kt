@@ -28,7 +28,10 @@ class SharedStrategySettingsScreenTest {
         setContent {
             OzeroDesktopTheme(languageTag = "en") {
                 Box(Modifier.size(560.dp, 800.dp)) {
-                    SharedStrategySettingsSheet(current, { current = it; writes++ }, true, labels)
+                    SharedStrategySettingsSheet(current, {
+                        current = it
+                        writes++
+                    }, true, labels)
                 }
             }
         }
