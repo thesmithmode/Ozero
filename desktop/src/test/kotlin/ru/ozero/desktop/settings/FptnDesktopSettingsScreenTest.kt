@@ -110,7 +110,9 @@ class FptnDesktopSettingsScreenTest {
             .assertDoesNotExist()
         onNodeWithTag("fptn_token_save").assertIsNotEnabled()
         onNodeWithText("Подключить FPTN").assertDoesNotExist()
+        onNodeWithTag("fptn_bypass_card").performScrollTo().performClick()
         onNodeWithTag("fptn_sni_field").assertIsEnabled()
+        onNodeWithTag("fptn_close").performClick()
         checkTokenDraft()
         waitForIdle()
 
@@ -127,6 +129,7 @@ class FptnDesktopSettingsScreenTest {
         runOnIdle { assertEquals(server, selectedServer) }
         onNodeWithText("Подключить FPTN").assertDoesNotExist()
 
+        onNodeWithTag("fptn_bypass_card").performScrollTo().performClick()
         onNode(hasSetTextAction() and hasText(DEFAULT_FPTN_SNI_DOMAIN))
             .performScrollTo().performTextReplacement("custom.example")
         onNodeWithTag("fptn_sni_save").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
@@ -159,7 +162,7 @@ class FptnDesktopSettingsScreenTest {
         onNodeWithText("runtime", substring = true, ignoreCase = true).assertDoesNotExist()
         onNodeWithTag("fptn_token_card").assertIsDisplayed()
         onNodeWithTag("fptn_bot_hint").assertExists()
-        onNodeWithTag("fptn_server_list").assertDoesNotExist()
+        onNodeWithTag("fptn_server_list").assertExists()
         onNodeWithText("Не удалось прочитать токен FPTN.").assertExists()
         onNodeWithText("Ключ не задан").assertDoesNotExist()
         onNodeWithText("Ключ сохранён").assertDoesNotExist()
@@ -378,6 +381,7 @@ class FptnDesktopSettingsScreenTest {
             }
         }
         onNodeWithText("Your VPN servers").assertExists()
+        onNodeWithTag("fptn_bypass_card").performScrollTo().performClick()
         onNodeWithText("Current SNI").assertExists()
         onNodeWithText("Apply").assertExists()
         onNodeWithText("Reset to default").assertExists()

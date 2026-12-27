@@ -32,6 +32,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import ru.ozero.app.ui.settings.engines.FptnSharedScreen
+import ru.ozero.app.ui.settings.engines.FptnScreenState
+import ru.ozero.app.ui.settings.engines.FptnScreenActions
 import ru.ozero.app.ui.settings.engines.FptnCard
 import ru.ozero.app.ui.settings.engines.FptnCardHeader
 import ru.ozero.app.ui.settings.engines.FptnServerChoice
@@ -80,34 +83,57 @@ fun FptnDesktopSettingsScreen(
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val savedMessage = desktopString("desktop_fptn_token_saved")
+    var tokenDraft by remember(servers, savedToken) { mutableStateOf(savedToken) }
+    var tokenEditing by remember(servers, savedToken) { mutableStateOf(servers.isEmpty()) }
+    val duplicateNames = remember(servers) { servers.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys }
+    val autoLabel = desktopString("fptn_server_auto")
     Box(modifier) {
-        FptnSettingsContent(
+        FptnSharedScreen(
             scrollState = scrollState,
-            token = {
-                DesktopFptnTokenCard(servers, savedToken, canSelectServer, tokenActions) {
-                    scope.launch { snackbar.showSnackbar(savedMessage) }
-                }
-            },
-            bypass = {
-                FptnCard("fptn_bypass_card") {
-                    FptnCardHeader(Icons.Filled.Lock, "SNI")
-                    FptnSniEditor(
-                        state = sniEditorState,
-                        actions = sniEditorActions,
-                        enabled = canSelectServer,
-                    )
-                }
-            },
-            servers = {
-                if (servers.isNotEmpty()) {
-                    DesktopFptnServersCard(servers, selectedServer, canSelectServer, tokenActions, onSelectServer)
-                } else if (tokenActions.importError == null) {
-                    FptnServersCard(
-                        hasToken = false,
-                        title = desktopString("fptn_section_servers"),
-                        currentLabel = desktopString("fptn_no_token"),
-                        onOpen = null,
-                    )
+            state = FptnScreenState(
+                token = tokenDraft, tokenError = tokenActions.importError,
+                tokenLabels = FptnTokenLabels(
+                    title = when {
+                        tokenActions.importError != null -> desktopString("fptn_section_token")
+                        servers.isEmpty() -> desktopString("desktop_fptn_token_missing")
+                        else -> desktopString("desktop_fptn_token_saved")
+                    },
+                    description = desktopString("fptn_section_token_description"),
+                    hint = desktopString("fptn_token_hint"), save = desktopString("fptn_token_save"),
+                    edit = desktopString("fptn_token_edit"), botHint = desktopString("fptn_bot_hint"),
+                ),
+                tokenEditing = tokenEditing, tokenSaving = !canSelectServer,
+                bypassTitle = desktopString("fptn_section_bypass"),
+                bypassSummary = "SNI · ${sniEditorState.saved}", bypassEnabled = true,
+                serverTitle = desktopString("fptn_section_servers"),
+                serverSummary = if (servers.isEmpty()) desktopString("fptn_no_token") else
+                    if (tokenActions.autoSelect) autoLabel else selectedServer?.name ?: autoLabel,
+                hasToken = servers.isNotEmpty(), serverEnabled = canSelectServer,
+                autoLabel = autoLabel, autoSelected = tokenActions.autoSelect,
+                servers = servers.map { server ->
+                    FptnServerChoice(server, server.name, fptnCountryFlag(server.countryCode),
+                        !tokenActions.autoSelect && server == selectedServer,
+                        "fptn_server_${FptnDesktopServerSelection.serverId(server)}",
+                        detail = "${server.host}:${server.port}".takeIf { server.name in duplicateNames },
+                        onSelect = { onSelectServer(server) })
+                },
+            ),
+            actions = FptnScreenActions(
+                onTokenChange = { tokenDraft = it; tokenActions.clearError() },
+                onTokenEdit = { if (canSelectServer) { tokenDraft = savedToken; tokenEditing = true } },
+                onTokenSave = {
+                    if (tokenActions.save(tokenDraft.trim())) {
+                        tokenDraft = tokenDraft.trim()
+                        if (servers.isNotEmpty()) tokenEditing = false
+                        scope.launch { snackbar.showSnackbar(savedMessage) }
+                    }
+                },
+                onAutoSelect = tokenActions.selectAuto,
+            ),
+            bypassControls = { close ->
+                FptnSniEditor(sniEditorState, sniEditorActions, canSelectServer)
+                TextButton(onClick = close, modifier = Modifier.fillMaxWidth().testTag("fptn_close")) {
+                    Text(desktopString("fptn_close"))
                 }
             },
             footer = {
@@ -117,61 +143,6 @@ fun FptnDesktopSettingsScreen(
             },
         )
         SnackbarHost(snackbar, modifier = Modifier.align(Alignment.BottomCenter))
-    }
-}
-
-@Composable
-private fun DesktopFptnServersCard(
-    servers: List<FptnDesktopServer>,
-    selectedServer: FptnDesktopServer?,
-    enabled: Boolean,
-    actions: FptnTokenActions,
-    onSelect: (FptnDesktopServer) -> Unit,
-) {
-    var open by remember(enabled, servers) { mutableStateOf(false) }
-    val autoLabel = desktopString("fptn_server_auto")
-    val selectedLabel = if (actions.autoSelect) autoLabel else selectedServer?.name ?: autoLabel
-    val duplicateNames = remember(servers) { servers.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys }
-    FptnServersCard(
-        hasToken = true,
-        title = desktopString("fptn_section_servers"),
-        currentLabel = selectedLabel,
-        onOpen = if (enabled) ({ open = true }) else null,
-    )
-    if (open && enabled) {
-        AlertDialog(
-            onDismissRequest = { open = false },
-            title = { Text(desktopString("fptn_section_servers")) },
-            text = {
-                FptnServerChoices(
-                    autoLabel = autoLabel,
-                    autoSelected = actions.autoSelect,
-                    onAutoSelect = actions.selectAuto?.let { selectAuto ->
-                        {
-                            open = false
-                            selectAuto()
-                        }
-                    },
-                    servers = servers.map { server ->
-                        FptnServerChoice(
-                            key = server,
-                            label = server.name,
-                            flag = fptnCountryFlag(server.countryCode),
-                            selected = !actions.autoSelect && server == selectedServer,
-                            tag = "fptn_server_${FptnDesktopServerSelection.serverId(server)}",
-                            detail = "${server.host}:${server.port}".takeIf { server.name in duplicateNames },
-                            onSelect = {
-                                open = false
-                                onSelect(server)
-                            },
-                        )
-                    },
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { open = false }) { Text(desktopString("backup_cancel")) }
-            },
-        )
     }
 }
 
@@ -219,52 +190,4 @@ private fun StatusCard(message: String) {
             color = MaterialTheme.colorScheme.onErrorContainer,
         )
     }
-}
-
-@Composable
-private fun DesktopFptnTokenCard(
-    servers: List<FptnDesktopServer>,
-    savedToken: String,
-    canSelectServer: Boolean,
-    tokenActions: FptnTokenActions,
-    onSaved: () -> Unit,
-) {
-    var tokenDraft by remember(servers, savedToken) { mutableStateOf(savedToken) }
-    var tokenEditing by remember(servers, savedToken) { mutableStateOf(servers.isEmpty()) }
-    FptnTokenCard(
-        tokenDraft = tokenDraft,
-        error = tokenActions.importError,
-        labels = FptnTokenLabels(
-            title = when {
-                tokenActions.importError != null -> desktopString("fptn_section_token")
-                servers.isEmpty() -> desktopString("desktop_fptn_token_missing")
-                else -> desktopString("desktop_fptn_token_saved")
-            },
-            description = desktopString("fptn_section_token_description"),
-            hint = desktopString("fptn_token_hint"),
-            save = desktopString("fptn_token_save"),
-            edit = desktopString("fptn_token_edit"),
-            botHint = desktopString("fptn_bot_hint"),
-        ),
-        tokenEditing = tokenEditing,
-        tokenSaving = !canSelectServer,
-        maskDraft = true,
-        onDraftChange = {
-            tokenDraft = it
-            tokenActions.clearError()
-        },
-        onEdit = {
-            if (canSelectServer) {
-                tokenDraft = savedToken
-                tokenEditing = true
-            }
-        },
-        onSave = {
-            if (tokenActions.save(tokenDraft.trim())) {
-                tokenDraft = tokenDraft.trim()
-                if (servers.isNotEmpty()) tokenEditing = false
-                onSaved()
-            }
-        },
-    )
 }
