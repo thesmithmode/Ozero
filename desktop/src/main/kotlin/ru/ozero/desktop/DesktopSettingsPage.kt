@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -21,6 +20,9 @@ import ru.ozero.app.ui.settings.SectionDivider
 import ru.ozero.app.ui.settings.SectionHeader
 import ru.ozero.app.ui.settings.SubsectionLabel
 import ru.ozero.app.ui.settings.SwitchRow
+import ru.ozero.app.ui.settings.SettingsOverviewLink
+import ru.ozero.app.ui.settings.SettingsOverviewLinks
+import ru.ozero.app.ui.settings.SettingsOverviewLinksContent
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.settings.desktopCanSelectEngine
@@ -75,15 +77,16 @@ internal fun SettingsPage(
             onOpenSplitTunnel = onOpenSplitTunnel,
             onNavigate = onNavigate,
         )
-        SettingsHistoryAndBackupSection(onNavigate)
-        NavRow(
-            desktopString("settings_language_title"),
-            desktopString(desktopLanguageLabelKey(appearance.languageTag)),
-            onClick = { onNavigate(SettingsDestination.Language) },
-            tag = DesktopSettingsNavTestTags.LANGUAGE,
+        SettingsOverviewLinksContent(
+            SettingsOverviewLinks(
+                history = SettingsOverviewLink(desktopString("stats_history_title"), desktopString("stats_history_summary"), { onNavigate(SettingsDestination.TrafficStats) }),
+                backup = SettingsOverviewLink(desktopString("backup_title"), desktopString("backup_summary"), { onNavigate(SettingsDestination.Backup) }),
+                language = SettingsOverviewLink(desktopString("settings_language_title"), desktopString(desktopLanguageLabelKey(appearance.languageTag)), { onNavigate(SettingsDestination.Language) }, DesktopSettingsNavTestTags.LANGUAGE),
+                logs = SettingsOverviewLink(desktopString("settings_logs"), "", { onNavigate(SettingsDestination.Logs) }),
+                about = SettingsOverviewLink(desktopString("about_title"), "", { onNavigate(SettingsDestination.About) }),
+                aboutHeading = desktopString("settings_section_about"),
+            ),
         )
-        SectionDivider()
-        SettingsAboutSection(onNavigate)
     }
 }
 
@@ -259,37 +262,6 @@ private fun SettingsNetworkAndSecuritySection(
     )
     DesktopKillSwitchRow()
     SectionDivider()
-}
-
-@Composable
-private fun SettingsHistoryAndBackupSection(
-    onNavigate: (SettingsDestination) -> Unit,
-) {
-    NavRow(
-        desktopString("stats_history_title"),
-        desktopString("stats_history_summary"),
-        onClick = { onNavigate(SettingsDestination.TrafficStats) },
-    )
-    SectionDivider()
-    NavRow(
-        desktopString("backup_title"),
-        desktopString("backup_summary"),
-        onClick = { onNavigate(SettingsDestination.Backup) },
-    )
-    SectionDivider()
-}
-
-@Composable
-private fun SettingsAboutSection(onNavigate: (SettingsDestination) -> Unit) {
-    OutlinedButton(
-        onClick = { onNavigate(SettingsDestination.Logs) },
-        modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
-    ) {
-        Text(desktopString("settings_logs"))
-    }
-    SectionDivider()
-    SectionHeader(desktopString("settings_section_about"))
-    NavRow(desktopString("about_title"), "", onClick = { onNavigate(SettingsDestination.About) })
 }
 
 @Composable

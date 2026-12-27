@@ -1,4 +1,4 @@
-﻿@file:Suppress("TooManyFunctions", "LongParameterList")
+@file:Suppress("TooManyFunctions", "LongParameterList")
 
 package ru.ozero.app.ui.settings
 
@@ -250,20 +250,19 @@ private fun ContentBody(
             )
         }
         item { SectionDivider() }
-        item { StatsHistorySection(onOpenStats = nav.onOpenStatsHistory) }
-        item { SectionDivider() }
-        item { BackupSection(onOpenBackup = nav.onOpenBackup) }
-        item { SectionDivider() }
         item {
-            LanguageNavRow(
-                currentTag = model.uiLocaleTag,
-                onOpen = nav.onOpenLanguage,
+            SettingsOverviewLinksContent(
+                SettingsOverviewLinks(
+                    history = SettingsOverviewLink(stringResource(R.string.stats_history_title), stringResource(R.string.stats_history_summary), nav.onOpenStatsHistory, "settings_stats_history_row"),
+                    backup = SettingsOverviewLink(stringResource(R.string.backup_title), stringResource(R.string.backup_summary), nav.onOpenBackup, "settings_backup_row"),
+                    language = SettingsOverviewLink(stringResource(R.string.settings_language_title), languageLabel(model.uiLocaleTag), nav.onOpenLanguage, SettingsTestTags.LANGUAGE_ROW),
+                    logs = SettingsOverviewLink(stringResource(R.string.settings_logs), "", nav.onOpenLogs, SettingsTestTags.LOGS_ROW),
+                    about = SettingsOverviewLink(stringResource(R.string.about_title), "", nav.onOpenAbout, "settings_about_row"),
+                    aboutHeading = stringResource(R.string.settings_section_about),
+                    aboutHeadingTag = SettingsTestTags.SECTION_ABOUT,
+                ),
             )
         }
-        item { SectionDivider() }
-        item { LogsSection(onOpenLogs = nav.onOpenLogs) }
-        item { SectionDivider() }
-        item { AboutSection(onOpenAbout = nav.onOpenAbout) }
     }
 }
 
@@ -278,10 +277,7 @@ private fun AutoModeRow(onOpen: () -> Unit) {
 }
 
 @Composable
-private fun LanguageNavRow(
-    currentTag: String?,
-    onOpen: () -> Unit,
-) {
+private fun languageLabel(currentTag: String?): String {
     val labelRes = when (currentTag) {
         SettingsModel.LOCALE_RU -> R.string.settings_language_ru
         SettingsModel.LOCALE_EN -> R.string.settings_language_en
@@ -296,45 +292,7 @@ private fun LanguageNavRow(
         SettingsModel.LOCALE_JA -> R.string.settings_language_ja
         else -> R.string.settings_language_system
     }
-    NavRow(
-        title = stringResource(R.string.settings_language_title),
-        summary = stringResource(labelRes),
-        tag = SettingsTestTags.LANGUAGE_ROW,
-        enabled = true,
-        onClick = onOpen,
-    )
-}
-
-@Composable
-private fun StatsHistorySection(onOpenStats: () -> Unit) {
-    NavRow(
-        title = stringResource(R.string.stats_history_title),
-        summary = stringResource(R.string.stats_history_summary),
-        tag = "settings_stats_history_row",
-        onClick = onOpenStats,
-        enabled = true,
-    )
-}
-
-@Composable
-private fun BackupSection(onOpenBackup: () -> Unit) {
-    NavRow(
-        title = stringResource(R.string.backup_title),
-        summary = stringResource(R.string.backup_summary),
-        tag = "settings_backup_row",
-        onClick = onOpenBackup,
-        enabled = true,
-    )
-}
-
-@Composable
-private fun LogsSection(onOpenLogs: () -> Unit) {
-    androidx.compose.material3.OutlinedButton(
-        onClick = onOpenLogs,
-        modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().testTag(SettingsTestTags.LOGS_ROW),
-    ) {
-        Text(stringResource(R.string.settings_logs))
-    }
+    return stringResource(labelRes)
 }
 
 @Composable
@@ -498,14 +456,4 @@ private fun AlwaysOnVpnBanner(onDismiss: () -> Unit) {
     }
 }
 
-@Composable
-private fun AboutSection(onOpenAbout: () -> Unit) {
-    SectionHeader(stringResource(R.string.settings_section_about), SettingsTestTags.SECTION_ABOUT)
-    NavRow(
-        title = stringResource(R.string.about_title),
-        summary = "",
-        tag = "settings_about_row",
-        onClick = onOpenAbout,
-        enabled = true,
-    )
-}
+
