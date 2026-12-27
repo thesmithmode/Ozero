@@ -1,6 +1,5 @@
 package ru.ozero.desktop
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -428,27 +427,24 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
     var strategyOpen by remember { mutableStateOf(false) }
     if (strategyOpen) {
         LaunchedEffect(Unit) { loadByeDpiStrategyHistory() }
-        Column {
-            DesktopHeader(desktopScreenTitle(DesktopTab.Settings, settingsDestination), onBack = navigationState::back)
-            DesktopByeDpiStrategyScreen(
-                modifier, byeDpiStrategyState,
-                canStart = !settingsChangeBlocked && byeDpiCapabilities.availableForFullTunnel,
-                canApply = !settingsChangeBlocked,
-                onBack = { strategyOpen = false },
-                onStart = ::startByeDpiStrategyProbe,
-                onStop = ::stopByeDpiStrategyProbe,
-                onApply = ::applyByeDpiStrategyResult,
-                onShowPrevious = ::showPreviousByeDpiStrategyHistory,
-                saved = DesktopSavedByeDpiPanel(
-                    entries = byeDpiSettings.savedStrategies,
-                    activeArgs = runCatching { byeDpiSettings.effectiveArgs() }.getOrNull().orEmpty(),
-                    edit = ::editByeDpiSavedStrategy,
-                    pin = ::pinByeDpiSavedStrategy,
-                    delete = ::deleteByeDpiSavedStrategy,
-                    apply = ::applyByeDpiSavedStrategy,
-                ),
-            )
-        }
+        DesktopByeDpiStrategyScreen(
+            modifier, byeDpiStrategyState,
+            canStart = !settingsChangeBlocked && byeDpiCapabilities.availableForFullTunnel,
+            canApply = !settingsChangeBlocked,
+            onBack = { strategyOpen = false },
+            onStart = ::startByeDpiStrategyProbe,
+            onStop = ::stopByeDpiStrategyProbe,
+            onApply = ::applyByeDpiStrategyResult,
+            onShowPrevious = ::showPreviousByeDpiStrategyHistory,
+            saved = DesktopSavedByeDpiPanel(
+                entries = byeDpiSettings.savedStrategies,
+                activeArgs = runCatching { byeDpiSettings.effectiveArgs() }.getOrNull().orEmpty(),
+                edit = ::editByeDpiSavedStrategy,
+                pin = ::pinByeDpiSavedStrategy,
+                delete = ::deleteByeDpiSavedStrategy,
+                apply = ::applyByeDpiSavedStrategy,
+            ),
+        )
         return
     }
     val policyByeDpiSession = DesktopEngineSessionVerifier.isPolicyByeDpiEngine(proxyConnectionSnapshot.engineId)
