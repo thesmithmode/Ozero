@@ -15,6 +15,27 @@ import org.junit.jupiter.api.Test
 
 class WindowsDirectSocketTest {
     @Test
+    fun `stream I O requires an active connection and validates buffer bounds`() {
+        val api = FakeWinsock()
+        val socket = WindowsDirectSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8", 443) {}
+        val data = ByteArray(4)
+        try {
+            assertThrows(IllegalStateException::class.java) { socket.read(data, 0, 1) }
+            assertThrows(IllegalStateException::class.java) { socket.write(data, 0, 1) }
+            assertThrows(IllegalStateException::class.java) { socket.shutdownWrite() }
+            assertThrows(IndexOutOfBoundsException::class.java) { socket.read(data, -1, 1) }
+            assertThrows(IndexOutOfBoundsException::class.java) { socket.write(data, 3, 2) }
+            socket.connect()
+            assertThrows(IllegalStateException::class.java) { socket.connect() }
+            socket.shutdown()
+            assertThrows(IllegalStateException::class.java) { socket.read(data, 0, 1) }
+            assertThrows(IllegalStateException::class.java) { socket.write(data, 0, 1) }
+        } finally {
+            socket.close()
+        }
+    }
+
+    @Test
     fun `unverified socket binding is rejected before any outbound flow is authorized`() {
         for (stage in listOf(
             "exclusive-disabled", "bad-family", "bad-address", "bad-size", "zero-port", "query-error", "query-short",
