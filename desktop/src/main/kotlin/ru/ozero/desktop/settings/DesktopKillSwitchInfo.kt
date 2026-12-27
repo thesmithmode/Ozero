@@ -1,18 +1,8 @@
 package ru.ozero.desktop.settings
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
+import ru.ozero.app.ui.settings.SettingsSwitchContent
+import ru.ozero.app.ui.settings.SettingsSwitchOption
 
 internal const val DESKTOP_KILLSWITCH_TAG = "desktop-killswitch-switch"
 
@@ -31,45 +21,26 @@ internal fun desktopKillSwitchPlatformDetail(osName: String): String? = when {
     else -> null
 }
 
-/** Android SettingsScreen Killswitch switch row; on desktop the protection is built into the TUN routing. */
 @Composable
-internal fun DesktopKillSwitchRow(osName: String = System.getProperty("os.name").orEmpty()) {
+internal fun desktopKillSwitchOption(osName: String = System.getProperty("os.name").orEmpty()): SettingsSwitchOption {
     val platformDetail = desktopKillSwitchPlatformDetail(osName)
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Column(modifier = Modifier.fillMaxWidth(0.78f)) {
-            Text(text = desktopString("settings_killswitch_title"), style = MaterialTheme.typography.bodyLarge)
-            Text(
-                text = desktopString("settings_killswitch_summary"),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-            )
-            if (platformDetail != null) {
-                Text(
-                    text = if (LocalDesktopLanguageTag.current == "ru") {
-                        platformDetail
-                    } else {
-                        desktopString(
-                            if (osName.startsWith("Linux", ignoreCase = true)) {
-                                "desktop_kill_linux"
-                            } else {
-                                "desktop_kill_windows"
-                            },
-                        )
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                )
-            }
-        }
-        Switch(
-            checked = platformDetail != null,
-            onCheckedChange = {},
-            enabled = false,
-            modifier = Modifier.testTag(DESKTOP_KILLSWITCH_TAG),
+    val detail = platformDetail?.let {
+        if (LocalDesktopLanguageTag.current == "ru") it else desktopString(
+            if (osName.startsWith("Linux", ignoreCase = true)) "desktop_kill_linux" else "desktop_kill_windows",
         )
     }
+    return SettingsSwitchOption(
+        title = desktopString("settings_killswitch_title"),
+        summary = desktopString("settings_killswitch_summary"),
+        checked = platformDetail != null,
+        onCheckedChange = {},
+        enabled = false,
+        switchTag = DESKTOP_KILLSWITCH_TAG,
+        detail = detail,
+    )
+}
+
+@Composable
+internal fun DesktopKillSwitchRow(osName: String = System.getProperty("os.name").orEmpty()) {
+    SettingsSwitchContent(desktopKillSwitchOption(osName))
 }

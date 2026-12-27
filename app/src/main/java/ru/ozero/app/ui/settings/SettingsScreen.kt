@@ -332,20 +332,13 @@ private fun NetworkSection(
     onIpv6Toggle: (Boolean) -> Unit,
     onOpenAllowedApps: () -> Unit,
 ) {
-    SectionHeader(stringResource(R.string.settings_section_network), SettingsTestTags.SECTION_NETWORK)
-    SwitchRow(
-        title = stringResource(R.string.settings_ipv6_title),
-        summary = stringResource(R.string.settings_ipv6_summary),
-        checked = ipv6Enabled,
-        tag = SettingsTestTags.IPV6_SWITCH,
-        onCheckedChange = onIpv6Toggle,
-    )
-    NavRow(
-        title = stringResource(R.string.settings_allowed_apps_title),
-        summary = stringResource(R.string.settings_allowed_apps_open_summary),
-        tag = SettingsTestTags.ALLOWED_APPS_ROW,
-        onClick = onOpenAllowedApps,
-        enabled = true,
+    SettingsNetworkContent(
+        SettingsNetworkContentModel(
+            heading = stringResource(R.string.settings_section_network),
+            headingTag = SettingsTestTags.SECTION_NETWORK,
+            ipv6 = SettingsSwitchOption(stringResource(R.string.settings_ipv6_title), stringResource(R.string.settings_ipv6_summary), ipv6Enabled, onIpv6Toggle, tag = SettingsTestTags.IPV6_SWITCH),
+            allowedApps = SettingsOverviewLink(stringResource(R.string.settings_allowed_apps_title), stringResource(R.string.settings_allowed_apps_open_summary), onOpenAllowedApps, SettingsTestTags.ALLOWED_APPS_ROW),
+        ),
     )
 }
 
@@ -358,23 +351,15 @@ private fun SecuritySection(
     onKillswitchToggle: (Boolean) -> Unit,
     onAlwaysOnBannerDismiss: () -> Unit,
 ) {
-    SectionHeader(stringResource(R.string.settings_section_security), SettingsTestTags.SECTION_SECURITY)
-    SwitchRow(
-        title = stringResource(R.string.settings_auto_start_title),
-        summary = stringResource(R.string.settings_auto_start_summary),
-        checked = autoStart,
-        tag = SettingsTestTags.AUTO_START_SWITCH,
-        onCheckedChange = onAutoStartToggle,
-    )
-    SwitchRow(
-        title = stringResource(R.string.settings_killswitch_title),
-        summary = stringResource(R.string.settings_killswitch_summary),
-        checked = killswitch,
-        tag = SettingsTestTags.KILLSWITCH_SWITCH,
-        onCheckedChange = onKillswitchToggle,
-    )
-    if (killswitch && !alwaysOnBannerDismissed) {
-        AlwaysOnVpnBanner(onDismiss = onAlwaysOnBannerDismiss)
+    SettingsSecurityContent(
+        SettingsSecurityContentModel(
+            heading = stringResource(R.string.settings_section_security),
+            headingTag = SettingsTestTags.SECTION_SECURITY,
+            autoStart = SettingsSwitchOption(stringResource(R.string.settings_auto_start_title), stringResource(R.string.settings_auto_start_summary), autoStart, onAutoStartToggle, tag = SettingsTestTags.AUTO_START_SWITCH),
+            killSwitch = SettingsSwitchOption(stringResource(R.string.settings_killswitch_title), stringResource(R.string.settings_killswitch_summary), killswitch, onKillswitchToggle, tag = SettingsTestTags.KILLSWITCH_SWITCH),
+        ),
+    ) {
+        if (killswitch && !alwaysOnBannerDismissed) AlwaysOnVpnBanner(onDismiss = onAlwaysOnBannerDismiss)
     }
 }
 

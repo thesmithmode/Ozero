@@ -17,7 +17,12 @@ import ru.ozero.app.ui.settings.EngineSettingsList
 import ru.ozero.app.ui.settings.NavRow
 import ru.ozero.app.ui.settings.SectionDivider
 import ru.ozero.app.ui.settings.SectionHeader
-import ru.ozero.app.ui.settings.SwitchRow
+import ru.ozero.app.ui.settings.SettingsNetworkContent
+import ru.ozero.app.ui.settings.SettingsNetworkContentModel
+import ru.ozero.app.ui.settings.SettingsSecurityContent
+import ru.ozero.app.ui.settings.SettingsSecurityContentModel
+import ru.ozero.app.ui.settings.SettingsSwitchOption
+import ru.ozero.enginewarp.DnsPresets
 import ru.ozero.app.ui.settings.SettingsOverviewLink
 import ru.ozero.app.ui.settings.SettingsConnectionContent
 import ru.ozero.app.ui.settings.SettingsConnectionContentModel
@@ -30,7 +35,7 @@ import ru.ozero.desktop.settings.desktopCanSelectEngine
 import ru.ozero.desktop.settings.desktopEngineForSelection
 import ru.ozero.desktop.settings.desktopVisibleEngineId
 import ru.ozero.desktop.settings.desktopVisibleEngines
-import ru.ozero.desktop.settings.DesktopKillSwitchRow
+import ru.ozero.desktop.settings.desktopKillSwitchOption
 import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 import ru.ozero.desktop.settings.desktopGfVpnRuntimeNotice
 import ru.ozero.desktop.settings.desktopLanguageLabelKey
@@ -186,47 +191,39 @@ private fun SettingsNetworkAndSecuritySection(
     onOpenSplitTunnel: () -> Unit,
     onNavigate: (SettingsDestination) -> Unit,
 ) {
-    SectionHeader(desktopString("settings_section_network"))
-    SwitchRow(
-        title = desktopString("settings_ipv6_title"),
-        summary = if (!networkSettings.ipv6.editable) {
-            "Изменение доступно после остановки VPN и завершения операций."
-        } else if (networkSettings.ipv6.available) {
-            desktopString("settings_ipv6_summary")
-        } else {
-            desktopIpv6Summary(available = false)
-        },
-        checked = networkSettings.ipv6.enabled,
-        enabled = networkSettings.ipv6.editable,
-        onCheckedChange = networkSettings.ipv6.onToggle,
-        switchTestTag = "desktop-ipv6-toggle",
-    )
-    networkSettings.ipv6.saveError?.let { error ->
-        Text(
-            text = error,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
-    }
-    // Desktop-only until the Karing-style routing section takes over policy-TUN DNS (direct and tunnel DNS).
-    DesktopDnsSettingsEntry(networkSettings.dnsPresetId) { onNavigate(SettingsDestination.Dns) }
-    NavRow(
-        desktopString("settings_allowed_apps_title"),
-        desktopString("settings_allowed_apps_open_summary"),
-        onClick = onOpenSplitTunnel,
+    val dnsPreset = DnsPresets.ALL.first { it.id == networkSettings.dnsPresetId }
+    SettingsNetworkContent(
+        SettingsNetworkContentModel(
+            heading = desktopString("settings_section_network"),
+            ipv6 = SettingsSwitchOption(
+                title = desktopString("settings_ipv6_title"),
+                summary = if (!networkSettings.ipv6.editable) {
+                    "Изменение доступно после остановки VPN и завершения операций."
+                } else if (networkSettings.ipv6.available) desktopString("settings_ipv6_summary") else desktopIpv6Summary(available = false),
+                checked = networkSettings.ipv6.enabled,
+                onCheckedChange = networkSettings.ipv6.onToggle,
+                enabled = networkSettings.ipv6.editable,
+                switchTag = "desktop-ipv6-toggle",
+            ),
+            error = networkSettings.ipv6.saveError,
+            extraLinks = listOf(SettingsOverviewLink(desktopString("desktop_dns_tun"), "${dnsPreset.name} · ${dnsPreset.servers.first { '.' in it }}", { onNavigate(SettingsDestination.Dns) })),
+            allowedApps = SettingsOverviewLink(desktopString("settings_allowed_apps_title"), desktopString("settings_allowed_apps_open_summary"), onOpenSplitTunnel),
+        ),
     )
     SectionDivider()
-    SectionHeader(desktopString("settings_section_security"))
-    SwitchRow(
-        title = desktopString("settings_auto_start_title"),
-        summary = autoStartError
-            ?: autoStartUnavailableReason
-            ?: desktopString("settings_auto_start_summary"),
-        checked = autoStartEnabled,
-        enabled = autoStartUnavailableReason == null,
-        onCheckedChange = onAutoStartToggle,
+    SettingsSecurityContent(
+        SettingsSecurityContentModel(
+            heading = desktopString("settings_section_security"),
+            autoStart = SettingsSwitchOption(
+                desktopString("settings_auto_start_title"),
+                autoStartError ?: autoStartUnavailableReason ?: desktopString("settings_auto_start_summary"),
+                autoStartEnabled,
+                onAutoStartToggle,
+                enabled = autoStartUnavailableReason == null,
+            ),
+            killSwitch = desktopKillSwitchOption(),
+        ),
     )
-    DesktopKillSwitchRow()
     SectionDivider()
 }
 

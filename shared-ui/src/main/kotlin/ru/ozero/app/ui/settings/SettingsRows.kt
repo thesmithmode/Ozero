@@ -78,6 +78,7 @@ internal fun SwitchRow(
     tag: String? = null,
     enabled: Boolean = true,
     switchTestTag: String? = null,
+    detail: String? = null,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
@@ -95,6 +96,9 @@ internal fun SwitchRow(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
             )
+            if (detail != null) {
+                Text(text = detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            }
         }
         Switch(
             checked = checked,
