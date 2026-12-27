@@ -455,5 +455,3 @@ private fun AlwaysOnVpnBanner(onDismiss: () -> Unit) {
         }
     }
 }
-
-
