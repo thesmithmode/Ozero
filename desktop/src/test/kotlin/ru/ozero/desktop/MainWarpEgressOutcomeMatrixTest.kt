@@ -109,7 +109,12 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
                     )
                 }
                 settle()
-                appState = runOnIdle { data.rememberedAppState() }
+                appState = runOnIdle {
+                    data.rememberedAppState().apply {
+                        takeoverRouteSnapshot = { emptySet() }
+                        karingHandover = offlineKaringHandover()
+                    }
+                }
                 scenario(fixture)
             }
         }
