@@ -82,7 +82,7 @@ class SharedRoutes(unittest.TestCase):
                               ('WarpEngineSettings', 'WarpMasqueSettingsScreen'),
                               ('MasqueSettings', 'WarpMasqueSettingsScreen'), ('Language', 'LanguageScreen'),
                               ('About', 'AboutScreen'), ('FptnSettings', 'FptnEngineSettingsScreen'),
-                              ('AutoModeSettings', 'AutoModeSettingsScreen'),
+                              ('AutoModeSettings', 'AutoModeSettingsScreen'), ('OperaSettings', 'OperaEngineSettingsScreen'),
                               ('GfVpnSettings', 'GfVpnSettingsScreen'),
                               ('UrnetworkEngineSettings', 'UrnetworkEngineSettingsScreen')]:
             with self.subTest(route=route):
@@ -99,6 +99,13 @@ class SharedRoutes(unittest.TestCase):
             ('settings/engines/WarpMasqueSettingsScreen.kt', 'WarpMasqueSettingsScreen', 'MasqueSettingsScreen'),
             ('settings/engines/MasqueSettingsScreen.kt', 'MasqueSettingsScreen', 'MasqueScreenContent'),
             ('settings/AutoModeSettingsScreen.kt', 'AutoModeSettingsScreen', 'SharedAutoModeScreen'),
+            ('settings/engines/OperaEngineSettingsScreen.kt', 'OperaEngineSettingsScreen', 'OperaSettingsScreen'),
+            ('settings/SettingsScreen.kt', 'SettingsScreen', 'SettingsScreenContent'),
+            ('settings/SettingsScreen.kt', 'SettingsScreenContent', 'ContentBody'),
+            ('settings/SettingsScreen.kt', 'ContentBody', 'NetworkSection'),
+            ('settings/SettingsScreen.kt', 'ContentBody', 'SecuritySection'),
+            ('settings/SettingsScreen.kt', 'NetworkSection', 'SettingsNetworkContent'),
+            ('settings/SettingsScreen.kt', 'SecuritySection', 'SettingsSecurityContent'),
             ('settings/engines/WarpEngineSettingsScreen.kt', 'WarpEngineSettingsScreen', 'WarpProfileScreen'),
             ('settings/engines/GfVpnSettingsScreen.kt', 'GfVpnSettingsScreen', 'GfVpnSettingsContent'),
             ('settings/engines/GfVpnSettingsScreen.kt', 'GfVpnSettingsScreen', 'gfVpnMainScreen'),
@@ -114,7 +121,7 @@ class SharedRoutes(unittest.TestCase):
         nav = read(DESKTOP + 'DesktopAppSettingsContent.kt')
         for route, callee in [('Logs', 'AppSettingsLogs'), ('Backup', 'DesktopBackupScreen'), ('Language', 'DesktopLanguageScreen'),
                               ('About', 'DesktopAboutScreen'), ('Fptn', 'AppSettingsFptn'),
-                              ('AutoMode', 'AppSettingsAutoMode'), ('GfVpn', 'AppSettingsGfVpn'),
+                              ('AutoMode', 'AppSettingsAutoMode'), ('Opera', 'AppSettingsOpera'), ('GfVpn', 'AppSettingsGfVpn'),
                               ('Urnetwork', 'AppSettingsUrnetwork')]:
             pattern = r'settingsDestination\s*==\s*SettingsDestination\.' + route + r'\s*\)\s*\{\s*' + callee + r'\s*\('
             self.assertRegex(body(nav, 'AppSettings'), pattern)
@@ -135,6 +142,13 @@ class SharedRoutes(unittest.TestCase):
             ('settings/DesktopLanguageScreen.kt', 'DesktopLanguageScreen', 'SharedLanguageScreen'),
             ('DesktopAppSettingsContent.kt', 'AppSettingsAutoMode', 'DesktopAutoModeSettingsScreen'),
             ('settings/DesktopAutoModeSettingsScreen.kt', 'DesktopAutoModeSettingsScreen', 'SharedAutoModeScreen'),
+            ('DesktopAppSettingsContent.kt', 'AppSettingsOpera', 'DesktopOperaSettingsScreen'),
+            ('settings/DesktopOperaSettingsScreen.kt', 'DesktopOperaSettingsScreen', 'OperaSettingsScreen'),
+            ('DesktopAppSettingsContent.kt', 'AppSettings', 'AppSettingsOverview'),
+            ('DesktopAppSettingsContent.kt', 'AppSettingsOverview', 'SettingsPage'),
+            ('DesktopSettingsPage.kt', 'SettingsPage', 'SettingsNetworkAndSecuritySection'),
+            ('DesktopSettingsPage.kt', 'SettingsNetworkAndSecuritySection', 'SettingsNetworkContent'),
+            ('DesktopSettingsPage.kt', 'SettingsNetworkAndSecuritySection', 'SettingsSecurityContent'),
             ('settings/WarpProfileSettingsScreen.kt', 'WarpProfileSettingsScreen', 'WarpProfileScreen'),
             ('DesktopAppSettingsContent.kt', 'AppSettingsGfVpn', 'DesktopGfVpnSettingsScreen'),
             ('settings/DesktopGfVpnSettingsScreen.kt', 'DesktopGfVpnSettingsScreen', 'GfVpnSettingsContent'),
@@ -147,6 +161,8 @@ class SharedRoutes(unittest.TestCase):
 
     def test_whole_screen_adapters_render_once_at_root(self):
         for path, function, renderer, allowed in [
+            (ANDROID + 'settings/engines/OperaEngineSettingsScreen.kt', 'OperaEngineSettingsScreen', 'OperaSettingsScreen', ('LaunchedEffect',)),
+            (DESKTOP + 'settings/DesktopOperaSettingsScreen.kt', 'DesktopOperaSettingsScreen', 'OperaSettingsScreen', ('LaunchedEffect',)),
             (ANDROID + 'logs/LogsScreen.kt', 'LogsScreen', 'LogsScreenContent', ('BackHandler',)),
             (ANDROID + 'logs/LogsScreen.kt', 'LogsScreenContent', 'LogsBody', ()),
             (ANDROID + 'logs/LogsScreen.kt', 'LogsBody', 'SharedLogsScreen', ()),
@@ -172,6 +188,9 @@ class SharedRoutes(unittest.TestCase):
                   'AboutContent': 'about/AboutContent.kt',
                   'SharedLanguageScreen': 'settings/LanguageScreenContent.kt',
                   'SharedAutoModeScreen': 'settings/SharedAutoModeScreen.kt',
+                  'OperaSettingsScreen': 'settings/engines/OperaSettingsContent.kt',
+                  'SettingsNetworkContent': 'settings/SettingsNetworkSecurityContent.kt',
+                  'SettingsSecurityContent': 'settings/SettingsNetworkSecurityContent.kt',
                   'WarpProfileScreen': 'settings/engines/WarpProfileScreen.kt',
                   'GfVpnSettingsContent': 'settings/engines/GfVpnMainScreen.kt',
                   'UrnetworkLocationScreen': 'settings/engines/UrnetworkLocationScreen.kt',
@@ -184,6 +203,7 @@ class SharedRoutes(unittest.TestCase):
                     for source in (ROOT / platform).rglob('*.kt'):
                         self.assertNotRegex(clean(source.read_text(encoding='utf-8')),
                                             r'\bfun\s+(?:<[^>]+>\s*)?' + symbol + r'\s*\(')
+        require_call(read(SHARED + 'settings/engines/OperaSettingsContent.kt'), 'OperaSettingsScreen', 'OperaSettingsContent')
         require_call(read(SHARED + 'backup/BackupScreenContent.kt'), 'SharedBackupScreen', 'BackupScreenContent')
         require_call(read(SHARED + 'about/AboutContent.kt'), 'SharedAboutScreen', 'AboutContent')
         require_call(read(SHARED + 'settings/engines/FptnSharedScreen.kt'), 'FptnSharedScreen', 'FptnSettingsContent')
@@ -236,6 +256,10 @@ class SharedRoutes(unittest.TestCase):
                         nav.replace('LogsScreen()', 'PlatformLogs() /* LogsScreen() */')):
             with self.assertRaises(AssertionError):
                 require_route(changed, 'Routes', r'TopScreen\.Logs', 'LogsScreen')
+        opera = 'fun Routes() { when (route) { TopScreen.OperaSettings -> OperaEngineSettingsScreen() } }'
+        require_route(opera, 'Routes', r'TopScreen\.OperaSettings', 'OperaEngineSettingsScreen')
+        with self.assertRaises(AssertionError):
+            require_route(opera.replace('OperaEngineSettingsScreen()', 'LocalOpera()'), 'Routes', r'TopScreen\.OperaSettings', 'OperaEngineSettingsScreen')
         desktop = 'fun Settings() { if (settingsDestination == SettingsDestination.About) { DesktopAboutScreen() } }'
         pattern = r'settingsDestination\s*==\s*SettingsDestination\.About\s*\)\s*\{\s*DesktopAboutScreen\s*\('
         self.assertRegex(body(desktop, 'Settings'), pattern)
