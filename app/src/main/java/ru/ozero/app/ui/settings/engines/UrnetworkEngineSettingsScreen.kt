@@ -88,6 +88,7 @@ fun UrnetworkEngineSettingsScreen(
                     balance = {},
                     settings = {},
                     locations = {},
+                    scrollDisconnected = false,
                     disconnected = {
                         UrnetworkDisconnectedContent(
                         banner = if (insufficientBalance) ({ InsufficientBalanceBanner() }) else null,

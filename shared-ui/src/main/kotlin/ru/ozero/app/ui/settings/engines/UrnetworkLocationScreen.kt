@@ -1,6 +1,7 @@
 package ru.ozero.app.ui.settings.engines
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,7 +25,12 @@ fun UrnetworkLocationScreen(
     before: LazyListScope.() -> Unit = {},
     after: LazyListScope.() -> Unit = {},
     disconnected: (@Composable () -> Unit)? = null,
+    scrollDisconnected: Boolean = true,
 ) {
+    if (disconnected != null && !scrollDisconnected) {
+        Box(modifier.fillMaxSize(), propagateMinConstraints = true) { disconnected() }
+        return
+    }
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         state = listState,
