@@ -4,7 +4,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import ru.ozero.app.ui.components.moveTransportPriority
-import ru.ozero.app.ui.components.moveVisibleTransportPriorityIds
 import ru.ozero.app.ui.components.selectedTransportEngine
 import ru.ozero.app.ui.components.visibleTransportEngine
 import ru.ozero.app.ui.components.visibleTransportEngineId
@@ -24,17 +23,17 @@ class TransportEngineSelectionTest {
     }
 
     @Test
-    fun `both arrows preserve the complete adjacent transport block`() {
+    fun `both arrows move just one transport across an adjacent engine`() {
         for (block in listOf(
             listOf(EngineId.WARP, EngineId.MASQUE),
             listOf(EngineId.MASQUE, EngineId.WARP),
         )) {
             val before = listOf(EngineId.FPTN) + block
-            val after = block + EngineId.FPTN
+            val after = listOf(block.first(), EngineId.FPTN, block.last())
             assertEquals(after, moveTransportPriority(before, EngineId.FPTN, 1))
-            assertEquals(after, moveTransportPriority(before, EngineId.WARP, -1))
+            assertEquals(after, moveTransportPriority(before, block.first(), -1))
             assertEquals(before, moveTransportPriority(after, EngineId.FPTN, -1))
-            assertEquals(before, moveTransportPriority(after, EngineId.WARP, 1))
+            assertEquals(before, moveTransportPriority(after, block.first(), 1))
         }
         val separated = listOf(EngineId.FPTN, EngineId.WARP, EngineId.OPERA, EngineId.MASQUE)
         assertEquals(
@@ -44,17 +43,15 @@ class TransportEngineSelectionTest {
     }
 
     @Test
-    fun `visible priority movement preserves grouped entries and no-op boundaries`() {
+    fun `Auto moves MASQUE independently and rejects missing choices and boundaries`() {
         val priority = listOf(EngineId.GFVPN, EngineId.WARP, EngineId.FPTN, EngineId.MASQUE, EngineId.OPERA)
         assertEquals(priority, moveTransportPriority(priority, EngineId.MASQUE, 0))
         assertEquals(
-            listOf(EngineId.WARP, EngineId.MASQUE, EngineId.GFVPN, EngineId.FPTN, EngineId.OPERA),
+            listOf(EngineId.GFVPN, EngineId.WARP, EngineId.MASQUE, EngineId.FPTN, EngineId.OPERA),
             moveTransportPriority(priority, EngineId.MASQUE, -1),
         )
-        assertEquals(
-            listOf("WARP", "OPERA", "FPTN", "MASQUE"),
-            moveVisibleTransportPriorityIds(listOf("WARP", "FPTN", "MASQUE", "OPERA"), "OPERA", -1),
-        )
+        assertEquals(priority, moveTransportPriority(priority, EngineId.BYEDPI, 1))
+        assertEquals(priority, moveTransportPriority(priority, EngineId.OPERA, 1))
         assertEquals(priority, moveTransportPriority(priority, EngineId.GFVPN, -1))
     }
 }

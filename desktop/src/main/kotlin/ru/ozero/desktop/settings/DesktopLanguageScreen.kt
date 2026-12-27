@@ -1,11 +1,7 @@
 package ru.ozero.desktop.settings
 
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import ru.ozero.app.ui.settings.SharedLanguageScreen
 
 /** Android string resource with the language name shown in the «Язык» list, per supported tag. */
@@ -22,11 +18,6 @@ internal fun desktopLanguageLabelKey(tag: String?): String = when (tag) {
     "de" -> "settings_language_de"
     "ja" -> "settings_language_ja"
     else -> "settings_language_system"
-}
-
-internal object DesktopLanguageScreenTestTags {
-    const val SCREEN = "language_screen"
-    fun rowTag(tag: String?): String = "language_row_" + (tag ?: "system")
 }
 
 /** Mirrors app/.../ui/settings/LanguageScreen.kt: the same languages, order and radio rows. */
@@ -47,14 +38,6 @@ internal fun DesktopLanguageScreen(
         title = desktopString("settings_language_title"),
         backLabel = desktopString("settings_back"),
         modifier = modifier,
-        leadingContent = saveError?.let { error ->
-            {
-                Text(
-                    text = error,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
-        },
+        saveError = saveError,
     )
 }

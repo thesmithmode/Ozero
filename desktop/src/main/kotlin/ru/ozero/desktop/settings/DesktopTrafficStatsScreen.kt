@@ -1,43 +1,27 @@
 package ru.ozero.desktop.settings
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import ru.ozero.app.ui.stats.StatsChartData
-import ru.ozero.app.ui.stats.SharedTrafficStatsScreen
-import ru.ozero.app.ui.stats.TrafficStatsLabels
-import ru.ozero.app.ui.stats.TrafficStatsSessionItem
-import ru.ozero.app.ui.stats.TrafficStatsEngineItem
-import ru.ozero.desktop.LocalDesktopSessionStatus
-import ru.ozero.desktop.OzeroDesktopPalette
-import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import ru.ozero.app.ui.stats.SharedTrafficStatsScreen
+import ru.ozero.app.ui.stats.StatsChartData
+import ru.ozero.app.ui.stats.TrafficStatsEngineItem
+import ru.ozero.app.ui.stats.TrafficStatsLabels
+import ru.ozero.app.ui.stats.TrafficStatsSessionItem
+import ru.ozero.desktop.OzeroDesktopPalette
 
 private val ENGINE_ORDER =
     listOf("BYEDPI", "URNETWORK", "WARP", "SINGBOX", "FPTN", "OPERA", "MASQUE", "GFVPN")
@@ -49,8 +33,7 @@ internal fun DesktopTrafficStatsScreen(
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
     sessions: List<DesktopTrafficSession>,
-    liveWarpSnapshot: DesktopWarpConnection.Snapshot,
-    liveEngineId: String? = null,
+    onBack: () -> Unit = {},
     error: String? = null,
     onDeleteSession: (String) -> Unit = {},
     onClearSessions: () -> Unit = {},
@@ -67,6 +50,11 @@ internal fun DesktopTrafficStatsScreen(
     // A deleted engine's last session must not leave a hidden filter masking the remaining history.
     LaunchedEffect(stats.availableEngines) {
         engineFilter = engineFilter.intersect(stats.availableEngines.toSet())
+    }
+
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(error) {
+        if (error != null) snackbar.showSnackbar(error, duration = SnackbarDuration.Long)
     }
 
     val engineColors = OzeroDesktopPalette.EngineChartColors
@@ -92,6 +80,8 @@ internal fun DesktopTrafficStatsScreen(
         )
     }
     val labels = TrafficStatsLabels(
+        title = desktopString("stats_traffic_title"),
+        backDescription = desktopString("settings_back"),
         clearFilter = desktopString("stats_history_filter_clear"),
         allEngines = desktopString("stats_traffic_all_engines"),
         sessions = desktopString("stats_traffic_sessions"), clearDescription = desktopString("stats_history_clear_cd"),
@@ -103,8 +93,10 @@ internal fun DesktopTrafficStatsScreen(
         deleteDescription = desktopString("stats_history_delete_cd"),
     )
     SharedTrafficStatsScreen(
-        periods = DesktopTrafficTimeframe.entries, period = timeframe,
-        periodLabel = { desktopString("stats_tf_" + it.name.lowercase()) },
+        onBack = onBack,
+        snackbarHostState = snackbar,
+        periodLabels = DesktopTrafficTimeframe.entries.associateWith { desktopString("stats_tf_" + it.name.lowercase()) },
+        period = timeframe,
         onPeriod = {
             timeframe = it
             engineFilter = emptySet()
@@ -122,106 +114,15 @@ internal fun DesktopTrafficStatsScreen(
         sessions = sessionItems,
         sessionsExpanded = sessionsExpanded,
         onToggleSessions = { sessionsExpanded = !sessionsExpanded },
-        sorts = DesktopSessionSort.entries,
+        sortLabels = DesktopSessionSort.entries.associateWith { sortLabel(it) },
         sort = sessionSort,
-        sortLabel = { sortLabel(it) },
         onSort = { sessionSort = it },
         onClearSessions = onClearSessions, onDeleteSession = onDeleteSession, labels = labels,
-        modifier = modifier.testTag(DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG), listState = listState,
+        modifier = modifier,
+        listTag = DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG,
+        listState = listState,
         deleteTagPrefix = "desktop-traffic-session-delete-",
-        hasNotices = warpHasLiveTraffic(liveWarpSnapshot) || engineHasLiveTraffic(liveEngineId) || error != null,
-        notices = { TrafficNotices(liveWarpSnapshot, liveEngineId, error) },
-        hasAfterSummary = true,
-        afterSummary = { TrafficSummaryNotices(stats) },
-        hasEmptySessions = true,
-        emptySessions = { TrafficInfoCard(desktopString("desktop_stats_empty_period")) },
     )
-}
-
-private fun warpHasLiveTraffic(snapshot: DesktopWarpConnection.Snapshot): Boolean =
-    snapshot.state in setOf(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, DesktopWarpConnection.State.VERIFIED)
-
-private fun engineHasLiveTraffic(engineId: String?): Boolean =
-    engineId != null && !removedDesktopEngine(engineId) && !engineId.equals("WARP", ignoreCase = true)
-
-@Composable
-private fun TrafficNotices(snapshot: DesktopWarpConnection.Snapshot, engineId: String?, error: String?) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (warpHasLiveTraffic(snapshot)) {
-            if (snapshot.receivedBytes != null && snapshot.sentBytes != null) {
-                LiveTrafficRow(snapshot.receivedBytes, snapshot.sentBytes)
-            } else {
-                val status = LocalDesktopSessionStatus.current
-                val message = when {
-                    status == null -> desktopString("desktop_stats_warp_no_counters")
-                    snapshot.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED ->
-                        desktopString("desktop_stats_warp_verifying")
-                    else -> desktopString("desktop_stats_warp_status", status)
-                }
-                TrafficInfoCard(message)
-            }
-        }
-        if (engineId != null && engineHasLiveTraffic(engineId)) {
-            TrafficInfoCard(desktopString("desktop_stats_active_engine", engineId.uppercase(Locale.ROOT)))
-        }
-        error?.let { TrafficInfoCard(it) }
-    }
-}
-
-@Composable
-private fun TrafficSummaryNotices(stats: DesktopTrafficStats) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        TrafficInfoCard(desktopString("desktop_stats_counter_scope"))
-        if (stats.measuredSessionCount == 0) {
-            TrafficInfoCard(
-                if (stats.sessionCount == 0) {
-                    desktopString("desktop_stats_no_history")
-                } else {
-                    desktopString("desktop_stats_no_measured", stats.sessionCount)
-                },
-            )
-        } else if (stats.measuredSessionCount < stats.sessionCount) {
-            TrafficInfoCard(
-                desktopString("desktop_stats_partial_measured", stats.measuredSessionCount, stats.sessionCount),
-            )
-        }
-    }
-}
-
-@Composable
-private fun AdaptiveTrafficRow(
-    arrangement: Arrangement.Horizontal = Arrangement.SpaceBetween,
-    content: @Composable () -> Unit,
-) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        if (LocalDensity.current.fontScale > 1f || maxWidth < 360.dp) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                content()
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = arrangement,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                content()
-            }
-        }
-    }
-}
-
-@Composable
-private fun LiveTrafficRow(receivedBytes: Long, sentBytes: Long) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            desktopString("desktop_stats_current_warp"),
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-        )
-        AdaptiveTrafficRow(Arrangement.spacedBy(12.dp)) {
-            Text("↓ ${formatTrafficBytes(receivedBytes)}", color = OzeroDesktopPalette.Aqua)
-            Text("↑ ${formatTrafficBytes(sentBytes)}", color = OzeroDesktopPalette.Amber)
-        }
-    }
 }
 
 @Composable
@@ -246,28 +147,6 @@ private fun desktopChartData(
         },
         axisColor = OzeroDesktopPalette.Text3,
     )
-}
-
-@Composable
-private fun TrafficInfoCard(message: String) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.Ink2),
-        border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
-    ) {
-        Text(
-            message,
-            modifier = Modifier.padding(16.dp),
-            style = MaterialTheme.typography.bodyMedium,
-            color = OzeroDesktopPalette.Text2,
-        )
-    }
-}
-
-@Composable
-private fun engineColor(engineId: String): Color {
-    return engineColor(engineId, OzeroDesktopPalette.EngineChartColors)
 }
 
 private fun engineColor(engineId: String, engineColors: List<Color>): Color {

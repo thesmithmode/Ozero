@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 
-/** Shared WARP profile screen layout; platform adapters supply profile actions and dialogs. */
 @Composable
 fun WarpScreenContent(
     hasProfiles: Boolean,

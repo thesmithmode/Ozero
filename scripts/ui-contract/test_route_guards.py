@@ -1,0 +1,93 @@
+import re
+import unittest
+
+from test_shared_routes import (
+    ANDROID, DESKTOP, SHARED, body_span, read, require_call, require_desktop_routes,
+    require_no_copy, require_root_renderer, require_android_routes, require_adapter_call,
+)
+
+
+def replace_body(source, name, transform):
+    start, end = body_span(source, name)
+    return source[:start] + transform(source[start:end]) + source[end:]
+
+
+class RouteGuards(unittest.TestCase):
+    def test_string_and_model_setup_are_not_additional_renderers(self):
+        source = '''fun Adapter() {
+            val labels = Labels(title = "Screen()")
+            val title = "if (flag) LegacyScreen()"
+            SharedScreen(labels, title)
+        }'''
+        require_root_renderer(source, 'Adapter', 'SharedScreen', ('Labels',))
+
+    def test_whole_screen_cannot_be_hidden_or_supplemented(self):
+        for path, function, allowed in (
+            (ANDROID + 'about/AboutScreen.kt', 'AboutScreen', ('BackHandler',)),
+            (DESKTOP + 'settings/DesktopAboutScreen.kt', 'DesktopAboutScreen', ()),
+        ):
+            source = read(path)
+            renderer = 'SharedAboutScreen'
+            require_root_renderer(source, function, renderer, allowed)
+            for transform in (
+                lambda code: 'if (useShared) {' + code + '} else { Copy() }',
+                lambda code: 'val unused = @Composable {' + code + '}; Copy()',
+                lambda code: 'return; ' + code,
+                lambda code: 'fun unused() = SharedAboutScreen(); Copy()',
+                lambda code: 'val SharedAboutScreen = @Composable { Copy() }; ' + code,
+                lambda code: 'Wrapper {' + code + '}',
+            ):
+                changed = replace_body(source, function, transform)
+                with self.subTest(function=function, changed=changed), self.assertRaises(AssertionError):
+                    require_call(changed, function, renderer)
+            for extra in (
+                'if (enabled) { Copy() }', 'run { Copy() }', 'if (enabled) { SharedAboutScreen() }',
+                'other.package.Copy()', 'if (enabled) { extraUi() }', 'extraUi()',
+                'if (enabled) { other.package.AlternateScreen() }',
+            ):
+                changed = replace_body(source, function, lambda code: code + '\n' + extra)
+                changed += '\n@Composable private fun extraUi() { Text("copy") }'
+                changed += '\n@Composable private fun Copy() { Text("copy") }'
+                with self.subTest(function=function, extra=extra), self.assertRaises(AssertionError):
+                    require_root_renderer(changed, function, renderer, allowed)
+
+    def test_navigation_has_one_active_branch_per_destination(self):
+        for path, function, guard in (
+            (ANDROID + 'RootNavigationScreens.kt', 'RootNavigationScreens', require_android_routes),
+            (DESKTOP + 'DesktopAppSettingsContent.kt', 'AppSettings', require_desktop_routes),
+        ):
+            source = read(path)
+            guard(source)
+            for transform in (
+                lambda code: 'if (useShared) {' + code + '} else { Copy() }',
+                lambda code: 'fun unused() {' + code + '}; Copy()',
+                lambda code: 'return; ' + code,
+                lambda code: code + '\nCopy()',
+                lambda code: re.sub(r'\b(Desktop)?AboutScreen\s*\(', r'Copy(); \g<0>', code),
+                lambda code: code.replace('.Logs', '.About'),
+                lambda code: re.sub(r'\b(Desktop)?AboutScreen\s*\(', r'if (flag) \g<0>', code),
+            ):
+                changed = replace_body(source, function, transform)
+                self.assertNotEqual(source, changed)
+                with self.subTest(function=function, changed=changed), self.assertRaises(AssertionError):
+                    guard(changed)
+
+    def test_intermediate_desktop_adapter_cannot_render_a_second_screen(self):
+        source = read(DESKTOP + 'DesktopAppSettingsContent.kt')
+        caller = 'AppSettingsLogs'
+        require_adapter_call(source, caller, 'DesktopLogsScreen')
+        for extra in ('Copy()', 'if (legacy) { LegacyScreen() }'):
+            changed = replace_body(source, caller, lambda code: extra + '\n' + code)
+            with self.subTest(extra=extra), self.assertRaises(AssertionError):
+                require_adapter_call(changed, caller, 'DesktopLogsScreen')
+
+    def test_platform_cannot_redeclare_renamed_shared_body(self):
+        owner = SHARED + 'about/AboutContent.kt'
+        source = read(owner)
+        for platform in (ANDROID, DESKTOP):
+            path = platform + 'about/Renamed.kt'
+            sources = {owner: source, path: '@Composable fun Adapter() { SharedAboutScreen() }'}
+            require_no_copy(sources, 'SharedAboutScreen', owner)
+            sources[path] = source.replace('SharedAboutScreen', 'Renamed').replace('\n', '\n  /* copy */ ')
+            with self.subTest(platform=platform), self.assertRaises(AssertionError):
+                require_no_copy(sources, 'SharedAboutScreen', owner)

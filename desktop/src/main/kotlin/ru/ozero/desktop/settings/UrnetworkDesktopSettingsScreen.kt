@@ -1,8 +1,5 @@
 package ru.ozero.desktop.settings
 
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -11,21 +8,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
-import ru.ozero.app.ui.utils.formatBytes
 import ru.ozero.app.ui.settings.engines.UrnetworkBalanceCardState
 import ru.ozero.app.ui.settings.engines.UrnetworkBalanceDetailsState
 import ru.ozero.app.ui.settings.engines.UrnetworkBalanceMessageStyle
-import ru.ozero.app.ui.settings.engines.UrnetworkDisconnectedContent
-import ru.ozero.app.ui.settings.engines.UrnetworkLoadingContent
-import ru.ozero.app.ui.settings.engines.UrnetworkReadyContent
-import ru.ozero.app.ui.settings.engines.UrnetworkLocationGroupState
-import ru.ozero.app.ui.settings.engines.UrnetworkLocationRowState
+import ru.ozero.app.ui.settings.engines.UrnetworkLocationCatalog
 import ru.ozero.app.ui.settings.engines.UrnetworkLocationHeaderState
+import ru.ozero.app.ui.settings.engines.UrnetworkLocationRowState
 import ru.ozero.app.ui.settings.engines.UrnetworkModeLabels
 import ru.ozero.app.ui.settings.engines.UrnetworkProvideState
-import ru.ozero.app.ui.settings.engines.UrnetworkSettingsState
+import ru.ozero.app.ui.settings.engines.UrnetworkScreenData
 import ru.ozero.app.ui.settings.engines.UrnetworkSettingsActions
+import ru.ozero.app.ui.settings.engines.UrnetworkSettingsScreen
+import ru.ozero.app.ui.settings.engines.UrnetworkSettingsState
+import ru.ozero.app.ui.utils.formatBytes
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationChoice
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopPerformanceSettings
@@ -50,9 +45,9 @@ internal fun UrnetworkDesktopSettingsScreen(
     locationQuery: String = "",
     onLocationQueryChange: (String) -> Unit = {},
     onLocationChange: (UrnetworkDesktopLocationChoice?) -> Boolean = { false },
+    onBack: () -> Unit = {},
 ) {
     var locationSaveError by remember { mutableStateOf<String?>(null) }
-    val listState = rememberLazyListState()
     val connected = connection.state in setOf(
         UrnetworkDesktopConnection.State.CONNECTED, UrnetworkDesktopConnection.State.VERIFIED,
     )
@@ -63,9 +58,50 @@ internal fun UrnetworkDesktopSettingsScreen(
         if (canChoose) locationSaveError = if (onLocationChange(it)) null else it?.id ?: "auto"
     }
 
-    val locationItems = visibleServices?.locations.orEmpty()
+    val (settingsState, settingsActions) = desktopUrnetworkSettingsModel(
+        visibleServices,
+        performance ?: UrnetworkDesktopPerformanceSettings(), canChoose, onPerformanceChange,
+        provideNetwork, onProvideNetworkChange, onOpenSharedTraffic,
+    )
+    UrnetworkSettingsScreen(
+        modifier = modifier,
+        contentModifier = Modifier.testTag("urnetwork_desktop_settings"),
+        title = desktopString("urnetwork_settings_title"),
+        connectFirst = desktopString("urnetwork_location_connect_first"),
+        onBack = onBack,
+        data = if (connection.state == UrnetworkDesktopConnection.State.STARTING) {
+            null
+        } else {
+            UrnetworkScreenData(
+                balance = desktopUrnetworkBalanceState(visibleServices),
+                settings = settingsState,
+                actions = settingsActions,
+                locations = if (locationAvailable) {
+                    desktopLocationCatalog(
+                        visibleServices, selectedLocation, locationQuery, locationSaveError,
+                        onLocationQueryChange, choose,
+                    )
+                } else {
+                    null
+                },
+            )
+        },
+    )
+}
+
+@Composable
+private fun desktopLocationCatalog(
+    services: UrnetworkDesktopServices?,
+    selectedLocation: UrnetworkDesktopLocationChoice?,
+    locationQuery: String,
+    locationSaveError: String?,
+    onLocationQueryChange: (String) -> Unit,
+    choose: (UrnetworkDesktopLocationChoice?) -> Unit,
+): UrnetworkLocationCatalog {
+    val locationItems = services?.takeIf { it.locationLoad == UrnetworkServiceLoad.READY }?.locations.orEmpty()
     val saveErrorLabel = desktopString("ur_location_save_failed")
-    val locationRows = locationItems.map { item ->
+    val rows = locationItems.groupBy { if (it.bestMatch) "best" else it.location.type }
+    fun locations(group: String) = rows[group].orEmpty().map { item ->
         val location = item.location
         UrnetworkLocationRowState(
             key = location.id,
@@ -74,71 +110,42 @@ internal fun UrnetworkDesktopSettingsScreen(
                 ?.joinToString("").orEmpty(),
             providerCount = item.providers ?: 0,
             selected = selectedLocation?.id == location.id,
-            enabled = true,
+            isStable = item.isStable,
+            isStrongPrivacy = item.isStrongPrivacy,
             testTag = "urnetwork-location-" + location.id,
             error = saveErrorLabel.takeIf { locationSaveError == location.id },
         )
     }
-    val (settingsState, settingsActions) = desktopUrnetworkSettingsModel(
-        visibleServices, locationAvailable, runtimeSupported,
-        performance ?: UrnetworkDesktopPerformanceSettings(), canChoose, onPerformanceChange,
-        provideNetwork, onProvideNetworkChange, onOpenSharedTraffic,
+    return UrnetworkLocationCatalog(
+        header = UrnetworkLocationHeaderState(
+            title = desktopString("urnetwork_location_title"),
+            searchHint = desktopString("urnetwork_search_hint"),
+            query = locationQuery,
+            bestAvailable = desktopString("urnetwork_location_best_available"),
+            bestSelected = selectedLocation == null,
+            bestTestTag = "urnetwork-location-auto",
+            searchTestTag = "urnetwork-location-search",
+            saveError = saveErrorLabel.takeIf { locationSaveError == "auto" },
+        ),
+        bestMatchesTitle = desktopString("urnetwork_location_best_matches"),
+        regionsTitle = desktopString("urnetwork_location_regions"),
+        citiesTitle = desktopString("urnetwork_location_cities"),
+        bestMatches = locations("best"),
+        countries = locations("country"),
+        regions = locations("region"),
+        cities = locations("city"),
+        onQueryChange = { onLocationQueryChange(it.take(100)) },
+        onSelectBest = { choose(null) },
+        onSelectLocation = { id ->
+            locationItems.firstOrNull { it.location.id == id }?.let { choose(it.location) }
+        },
     )
-    val balanceState = desktopUrnetworkBalanceState(visibleServices, locationAvailable)
-    if (locationAvailable) {
-        val header = desktopUrnetworkLocationHeaderState(
-            selectedLocation, visibleServices, canChoose, locationQuery, locationSaveError == "auto",
-        ).copy(bestEnabled = true, next = null, current = null, status = null)
-        UrnetworkReadyContent(
-            modifier = modifier.testTag("urnetwork_desktop_settings"),
-            listState = listState,
-            balance = balanceState.copy(
-                message = if (balanceState.details == null) desktopString("urnetwork_balance_empty") else null,
-                messageStyle = UrnetworkBalanceMessageStyle.SECONDARY,
-            ),
-            settings = settingsState.copy(
-                trafficValue = formatBytes(visibleServices?.sharedTraffic?.unpaidBytes ?: 0L),
-                trafficExtra = null, trafficSecondaryColor = true, modeEnabled = true,
-                checkIpEnabled = true, checkIpWarning = null,
-            ),
-            actions = settingsActions,
-            header = header,
-            groups = if (visibleServices?.locationLoad == UrnetworkServiceLoad.READY) {
-                listOf(UrnetworkLocationGroupState(null, locationRows))
-            } else {
-                emptyList()
-            },
-            onQueryChange = { onLocationQueryChange(it.take(100)) },
-            onSelectBest = { choose(null) },
-            onSelectLocation = { id ->
-                locationItems.firstOrNull { it.location.id == id }?.let { choose(it.location) }
-            },
-        )
-    } else if (connection.state == UrnetworkDesktopConnection.State.STARTING) {
-        UrnetworkLoadingContent(modifier.testTag("urnetwork_desktop_settings"))
-    } else {
-        UrnetworkDisconnectedContent(
-            modifier = modifier.testTag("urnetwork_desktop_settings").fillMaxSize().padding(16.dp),
-            balance = balanceState.copy(
-                message = if (balanceState.details == null) desktopString("urnetwork_balance_empty") else null,
-                messageStyle = UrnetworkBalanceMessageStyle.SECONDARY,
-            ),
-            connectFirst = desktopString("urnetwork_location_connect_first"),
-            settings = settingsState.copy(
-                trafficValue = formatBytes(0L), trafficExtra = null, trafficSecondaryColor = true,
-                modeEnabled = true, checkIpEnabled = true, checkIpWarning = null,
-            ),
-            actions = settingsActions,
-        )
-    }
 }
 
 @Suppress("LongParameterList")
 @Composable
 private fun desktopUrnetworkSettingsModel(
     services: UrnetworkDesktopServices?,
-    connected: Boolean,
-    checkIpEnabled: Boolean,
     performance: UrnetworkDesktopPerformanceSettings,
     enabled: Boolean,
     onChange: (UrnetworkDesktopPerformanceSettings) -> Boolean,
@@ -149,13 +156,7 @@ private fun desktopUrnetworkSettingsModel(
     var saveError by remember { mutableStateOf(false) }
     var openError by remember { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
-    val traffic = services?.sharedTraffic.takeIf { connected }
-    val trafficValue = when {
-        traffic != null -> formatTrafficTotal(traffic.unpaidBytes)
-        !connected -> desktopString("ur_traffic_unavailable")
-        services?.sharedTrafficLoad == UrnetworkServiceLoad.ERROR -> desktopString("ur_traffic_error")
-        else -> desktopString("ur_traffic_loading")
-    }
+    val traffic = services?.sharedTraffic
     val save: (UrnetworkDesktopPerformanceSettings) -> Unit = { if (enabled) saveError = !onChange(it) }
     val state = UrnetworkSettingsState(
         provide = UrnetworkProvideState(
@@ -169,9 +170,7 @@ private fun desktopUrnetworkSettingsModel(
             selected = provideNetwork.name,
         ),
         trafficTitle = desktopString("urnetwork_shared_traffic_title"),
-        trafficValue = trafficValue,
-        trafficSecondaryColor = traffic != null,
-        trafficExtra = if (traffic?.stale == true) desktopString("ur_traffic_stale") else null,
+        trafficValue = formatBytes(traffic?.unpaidBytes ?: 0L),
         trafficTag = if (traffic != null) "urnetwork_shared_traffic_value" else null,
         modeLabels = UrnetworkModeLabels(
             title = desktopString("urnetwork_mode_title"),
@@ -187,14 +186,11 @@ private fun desktopUrnetworkSettingsModel(
         selectedMode = performance.window.name.lowercase(java.util.Locale.ROOT),
         fixedIp = performance.fixedIpSize,
         allowDirect = performance.allowDirect,
-        modeEnabled = enabled,
         modeTagPrefix = "urnetwork-mode-",
         switchTagsOnControl = true,
         modeError = if (saveError) desktopString("ur_mode_save_failed") else null,
         checkIpLabel = desktopString("urnetwork_check_ip"),
-        checkIpEnabled = checkIpEnabled,
         checkIpTag = "urnetwork_check_ip",
-        checkIpWarning = desktopString("ur_ip_warning"),
         checkIpError = if (openError) desktopString("ur_open_failed") else null,
     )
     val actions = UrnetworkSettingsActions(
@@ -211,40 +207,8 @@ private fun desktopUrnetworkSettingsModel(
 }
 
 @Composable
-private fun desktopUrnetworkLocationHeaderState(
-    selectedLocation: UrnetworkDesktopLocationChoice?,
-    services: UrnetworkDesktopServices?,
-    canChoose: Boolean,
-    locationQuery: String,
-    saveError: Boolean,
-): UrnetworkLocationHeaderState {
-    val status = when (services?.locationLoad) {
-        null, UrnetworkServiceLoad.LOADING -> desktopString("ur_location_loading")
-        UrnetworkServiceLoad.ERROR -> desktopString("ur_location_error")
-        UrnetworkServiceLoad.READY -> if (services.locations.isEmpty()) desktopString("ur_location_empty") else null
-    }
-    return UrnetworkLocationHeaderState(
-        title = desktopString("urnetwork_location_title"),
-        searchHint = desktopString("urnetwork_search_hint"),
-        query = locationQuery,
-        bestAvailable = desktopString("urnetwork_location_best_available"),
-        bestSelected = selectedLocation == null,
-        bestEnabled = canChoose,
-        bestTestTag = "urnetwork-location-auto",
-        searchTestTag = "urnetwork-location-search",
-        next = desktopString("ur_location_next") + ": " +
-            (selectedLocation?.name ?: desktopString("urnetwork_location_best_available")),
-        current = services?.selectedLocation?.let { "${desktopString("ur_location_current")}: ${it.name}" },
-        status = status,
-        statusIsError = services?.locationLoad == UrnetworkServiceLoad.ERROR,
-        saveError = desktopString("ur_location_save_failed").takeIf { saveError },
-    )
-}
-
-@Composable
 private fun desktopUrnetworkBalanceState(
     services: UrnetworkDesktopServices?,
-    connected: Boolean,
 ): UrnetworkBalanceCardState {
     val balance = services?.balance
     val details = balance?.let {
@@ -260,21 +224,10 @@ private fun desktopUrnetworkBalanceState(
             availableValue = formatBytes(it.available), dailyValue = formatBytes(it.start),
         )
     }
-    val message = when {
-        balance != null && balance.stale -> desktopString("ur_balance_stale")
-        balance != null -> null
-        services?.balanceLoad == UrnetworkServiceLoad.ERROR -> desktopString("ur_balance_error")
-        connected && services?.balanceLoad != UrnetworkServiceLoad.READY -> desktopString("ur_balance_loading")
-        else -> desktopString("urnetwork_balance_empty")
-    }
-    val messageStyle = when {
-        balance != null -> UrnetworkBalanceMessageStyle.NORMAL
-        services?.balanceLoad == UrnetworkServiceLoad.ERROR -> UrnetworkBalanceMessageStyle.ERROR
-        connected && services?.balanceLoad != UrnetworkServiceLoad.READY -> UrnetworkBalanceMessageStyle.NORMAL
-        else -> UrnetworkBalanceMessageStyle.SECONDARY
-    }
     return UrnetworkBalanceCardState(
-        title = desktopString("urnetwork_balance_title"), details = details,
-        message = message, messageStyle = messageStyle,
+        title = desktopString("urnetwork_balance_title"),
+        details = details,
+        message = if (details == null) desktopString("urnetwork_balance_empty") else null,
+        messageStyle = UrnetworkBalanceMessageStyle.SECONDARY,
     )
 }

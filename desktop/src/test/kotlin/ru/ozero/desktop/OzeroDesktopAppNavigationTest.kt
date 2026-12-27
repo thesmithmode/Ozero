@@ -14,8 +14,10 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -251,7 +253,13 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                     .config[SemanticsProperties.VerticalScrollAxisRange].value()
                 assertTrue(scrollBefore > 0f)
                 clickText("О приложении")
-                back()
+                onNodeWithTag("about").assertIsDisplayed()
+                onNodeWithTag("about_telegram").assertIsDisplayed()
+                val aboutPage = hasAnyAncestor(hasTestTag("about"))
+                val channel = hasAnyAncestor(hasTestTag("about_telegram"))
+                onNode(aboutPage and hasClickAction() and !channel).assertIsEnabled().performClick()
+                settle()
+                onNodeWithTag("about").assertDoesNotExist()
                 val scrollAfter = settings.fetchSemanticsNode()
                     .config[SemanticsProperties.VerticalScrollAxisRange].value()
                 assertEquals(scrollBefore, scrollAfter)

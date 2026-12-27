@@ -18,6 +18,55 @@ class DesktopByeDpiSettingsTest {
     lateinit var directory: Path
 
     @Test
+    fun `policy DNS chooses the primary IPv4 and Auto inherits the routing preference`() {
+        val store = DesktopByeDpiSettingsStore(directory.resolve("dns.json"))
+        val settings = DesktopByeDpiSettings(dnsServers = listOf("45.90.28.168", "45.90.30.168"))
+        store.save(settings)
+        val loaded = store.load()
+        assertEquals(settings, loaded)
+        assertEquals("45.90.28.168", loaded.policyDnsAddress("77.88.8.8"))
+        assertEquals(false, JSONObject(loaded.runtimeConfig()).has("dnsServers"))
+        val backup = DesktopBackupData(DesktopUserPreferences(), emptyList(), byeDpiSettings = loaded)
+        val password = "settings round trip".toCharArray()
+        val archived = DesktopBackupArchive.encrypt(backup, password)
+        assertEquals(settings, DesktopBackupArchive.decrypt(archived, password).byeDpiSettings)
+        for (invalid in listOf("resolver.example", "300.1.1.1", "::1", "8.8.8.8:53")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                store.save(settings.copy(dnsServers = listOf("9.9.9.9", invalid)))
+            }
+            assertEquals(settings, store.load())
+        }
+        store.save(settings.copy(dnsServers = emptyList()))
+        assertEquals("77.88.8.8", store.load().policyDnsAddress("77.88.8.8"))
+    }
+
+    @Test
+    fun `DNS settings reject missing malformed or unexpected resolver data without rewriting the file`() {
+        val path = directory.resolve("dns.json")
+        val store = DesktopByeDpiSettingsStore(path)
+        val settings = DesktopByeDpiSettings(useUiMode = true, dnsServers = listOf("1.1.1.1"))
+        store.save(settings)
+        val valid = Files.readString(path)
+        assertEquals(4, JSONObject(valid).getInt("version"))
+        for (invalid in listOf(
+            JSONObject(valid).apply { remove("dnsServers") },
+            JSONObject(valid).put("dnsServers", JSONArray()),
+            JSONObject(valid).put("dnsServers", JSONArray().put("1.1.1.1").put("invalid")),
+            JSONObject(valid).put("dnsServers", JSONArray().put(7)),
+            JSONObject(valid).put("dnsServers", JSONArray(List(9) { "1.1.1.1" })),
+            JSONObject(valid).put("version", 3),
+        )) {
+            Files.writeString(path, invalid.toString())
+            assertThrows(IOException::class.java) { store.load() }
+            assertEquals(invalid.toString(), Files.readString(path))
+        }
+        val legacy = JSONObject(valid).put("version", 3).apply { remove("dnsServers") }
+        Files.writeString(path, legacy.toString())
+        assertEquals(settings.copy(dnsServers = emptyList()), store.load())
+        assertEquals(legacy.toString(), Files.readString(path))
+    }
+
+    @Test
     fun persistsUiArgumentsAndHostsAndBuildsValidatedRuntimeConfig() {
         val settings = DesktopByeDpiSettings(
             args = "-Kt,h -s2+h -An",

@@ -1,11 +1,7 @@
 package ru.ozero.desktop
 
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import ru.ozero.app.ui.settings.engines.WarpMasqueChoice
 import ru.ozero.app.ui.settings.engines.WarpMasqueSettingsContent
 import ru.ozero.desktop.settings.DesktopEngineOption
@@ -30,12 +26,8 @@ internal fun DesktopAppState.AppSettingsWarpTransports(modifier: Modifier) {
                 "Не удалось сохранить выбранный движок в настройках ПК.",
             )
         },
-        controlsSuffix = {
-            profileSaveError?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp))
-            }
-        },
-        warp = { controls -> AppSettingsWarp(modifier, controls) },
-        masque = { controls -> AppSettingsMasque(modifier, controls) },
+        saveError = profileSaveError,
+        warp = AppSettingsWarp(modifier),
+        masque = AppSettingsMasque(modifier),
     )
 }

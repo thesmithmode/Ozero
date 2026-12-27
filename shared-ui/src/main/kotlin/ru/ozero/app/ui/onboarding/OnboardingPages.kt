@@ -21,7 +21,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,6 +31,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import ru.ozero.app.ui.backup.BackupPicker
 import ru.ozero.app.ui.backup.SharedBackupScreen
 
 internal enum class OnboardingPage { Language, Intro, Backup, Permissions }
@@ -73,6 +73,7 @@ internal fun SharedOnboardingScreen(
     navigationEnabled: Boolean,
     snackbar: SnackbarHostState,
     error: String? = null,
+    importPicker: BackupPicker<*>? = null,
 ) {
     SharedOnboardingPager(
         pageIndex = pageIndex,
@@ -94,7 +95,9 @@ internal fun SharedOnboardingScreen(
                 labels.languageTitle, labels.languageBody, locales, currentLocaleTag, actions.selectLocale,
             )
             OnboardingPage.Intro -> SetupExplanation(labels.introTitle, labels.introBody)
-            OnboardingPage.Backup -> OnboardingBackup(labels, actions.importBackup, busy, importEnabled, snackbar)
+            OnboardingPage.Backup -> OnboardingBackup(
+                labels, actions.importBackup, busy, importEnabled, snackbar, importPicker,
+            )
             OnboardingPage.Permissions -> SetupExplanation(labels.permissionsTitle, labels.permissionsBody)
         }
     }
@@ -107,6 +110,7 @@ private fun OnboardingBackup(
     busy: Boolean,
     enabled: Boolean,
     snackbar: SnackbarHostState,
+    importPicker: BackupPicker<*>?,
 ) {
     Column(modifier = Modifier.fillMaxSize(), horizontalAlignment = Alignment.Start) {
         Text(labels.backupTitle, style = MaterialTheme.typography.headlineMedium)
@@ -126,11 +130,11 @@ private fun OnboardingBackup(
             busy = busy,
             enabled = enabled,
             importOnly = true,
-            onExport = {},
             onImport = onImport,
+            importPicker = importPicker,
             showTopBar = false,
             modifier = Modifier.weight(1f),
-            snackbarHost = { SnackbarHost(snackbar, modifier = Modifier.padding(bottom = 80.dp)) },
+            snackbar = snackbar,
         )
     }
 }

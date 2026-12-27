@@ -496,7 +496,7 @@ class SingboxSubscriptionSettingsScreenTest {
         )
         val update = render(initial, events)
         onNodeWithTag("singbox_adv_ping_all").performScrollTo().assertIsNotEnabled()
-        onNodeWithText(desktopString("singbox_ping_all_button")).assertExists()
+        onNodeWithText(DesktopStrings.get("singbox_ping_all_button", "ru")).assertExists()
         onNodeWithText("failure").assertDoesNotExist()
         onNodeWithText("2 / 3").assertDoesNotExist()
         onNodeWithTag("singbox-sort-name").performScrollTo().assertIsNotEnabled()

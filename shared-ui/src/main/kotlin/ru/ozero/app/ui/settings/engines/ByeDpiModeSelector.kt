@@ -14,26 +14,31 @@ import androidx.compose.ui.platform.testTag
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ByeDpiModeSelector(
-    title: String,
+    title: String?,
     simple: String,
     command: String,
     useUiMode: Boolean,
     onChange: (Boolean) -> Unit,
     enabled: Boolean = true,
+    firstModifier: Modifier = Modifier.testTag("byedpi_mode_ui_segment"),
+    secondModifier: Modifier = Modifier.testTag("byedpi_mode_cmd_segment"),
+    rowModifier: Modifier = Modifier.testTag("byedpi_mode_segmented"),
 ) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleSmall,
-    )
+    if (title != null) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+        )
+    }
     SingleChoiceSegmentedButtonRow(
-        modifier = Modifier.fillMaxWidth().testTag("byedpi_mode_segmented"),
+        modifier = rowModifier.fillMaxWidth(),
     ) {
         SegmentedButton(
             enabled = enabled,
             selected = useUiMode,
             onClick = { onChange(true) },
             shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-            modifier = Modifier.testTag("byedpi_mode_ui_segment"),
+            modifier = firstModifier,
         ) {
             Text(simple)
         }
@@ -42,7 +47,7 @@ internal fun ByeDpiModeSelector(
             selected = !useUiMode,
             onClick = { onChange(false) },
             shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-            modifier = Modifier.testTag("byedpi_mode_cmd_segment"),
+            modifier = secondModifier,
         ) {
             Text(command)
         }

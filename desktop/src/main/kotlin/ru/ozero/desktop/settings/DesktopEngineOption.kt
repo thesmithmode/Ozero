@@ -1,6 +1,6 @@
 package ru.ozero.desktop.settings
 
-import ru.ozero.app.ui.components.moveVisibleTransportPriorityIds
+import ru.ozero.app.ui.components.moveTransportPriority
 import ru.ozero.app.ui.components.visibleTransportEngineId
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.settings.LegacyEngineMigration
@@ -79,11 +79,8 @@ internal fun desktopEngineForSelection(choice: String?, current: String?): Strin
     if (choice == DesktopEngineOption.WARP.name && current == DesktopEngineOption.MASQUE.name) current else choice
 
 /** Keep saved transport order until the user explicitly moves that row. */
-internal fun desktopMoveAutoChoice(priority: List<String>, id: String, delta: Int): List<String> {
-    val choice = desktopVisibleEngineId(id) ?: return priority
-    if (priority.none { desktopVisibleEngineId(it) == choice }) return priority
-    return moveVisibleTransportPriorityIds(priority, id, delta)
-}
+internal fun desktopMoveAutoChoice(priority: List<String>, id: String, delta: Int): List<String> =
+    moveTransportPriority(priority, id, delta)
 
 internal val desktopVisibleEngines = DesktopEngineOption.entries.filter {
     it != DesktopEngineOption.MASQUE && it.name in DESKTOP_SELECTABLE_ENGINE_IDS

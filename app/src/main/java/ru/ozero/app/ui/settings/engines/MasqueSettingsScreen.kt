@@ -1,28 +1,23 @@
 package ru.ozero.app.ui.settings.engines
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.res.stringResource
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.R
 import ru.ozero.enginemasque.MasqueTransport
 
 @Composable
-fun MasqueSettingsScreen(
+internal fun androidMasqueProfile(
     onBack: () -> Unit,
-    viewModel: MasqueSettingsViewModel = hiltViewModel(),
-    contentHeader: @Composable () -> Unit = {},
-    titleRes: Int = R.string.masque_title,
-) {
-    BackHandler(onBack = onBack)
+    viewModel: MasqueSettingsViewModel,
+    titleRes: Int,
+): MasqueProfileState {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    MasqueScreenContent(
+    return MasqueProfileState(
         title = stringResource(titleRes),
         backLabel = stringResource(R.string.settings_back),
         onBack = onBack,
-        contentHeader = contentHeader,
         registered = state.registered,
         enabled = state.loaded && !state.busy,
         busy = state.busy,

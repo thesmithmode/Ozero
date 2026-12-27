@@ -7,12 +7,10 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -59,7 +57,8 @@ class DesktopAppUrnetworkTermsPersistenceTest {
                 setContent { fixture.Content(settingsScrollState = settingsScroll) }
                 settle()
                 openUrnetworkSettings(settingsScroll)
-                onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasText("В любой сети"))
+                onNodeWithText("URnetwork").assertIsDisplayed()
+                onNodeWithText("В любой сети").assertIsDisplayed()
                 onNodeWithText("В любой сети").performSemanticsAction(SemanticsActions.OnClick)
                 settle()
                 assertEquals(0, onAllNodesWithText("Условия URnetwork").fetchSemanticsNodes().size)
@@ -67,6 +66,11 @@ class DesktopAppUrnetworkTermsPersistenceTest {
                     ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopProvideNetwork.ALL,
                     preferencesStore.load().urNetworkProvideNetwork,
                 )
+                onNodeWithTag("urnetwork_back").performSemanticsAction(SemanticsActions.OnClick)
+                settle()
+                onNodeWithTag("urnetwork_settings").assertDoesNotExist()
+                scrollSettingsPageToTarget(settingsScroll, DesktopSettingsNavTestTags.URNETWORK)
+                onNodeWithTag(DesktopSettingsNavTestTags.URNETWORK).assertIsDisplayed()
             }
         }
     }

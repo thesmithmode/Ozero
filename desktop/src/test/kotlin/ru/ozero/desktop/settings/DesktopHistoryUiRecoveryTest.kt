@@ -10,14 +10,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -32,7 +31,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.DesktopLogsScreen
 import ru.ozero.desktop.OzeroDesktopTheme
-import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopHistoryUiRecoveryTest {
@@ -40,7 +38,7 @@ class DesktopHistoryUiRecoveryTest {
     lateinit var directory: Path
 
     @Test
-    fun `a filtered log recovers from refresh and export failures without exposing unselected entries`() =
+    fun `a log recovers from refresh and export failures while protecting secrets`() =
         runComposeUiTest {
             val file = directory.resolve("log/current.log")
             val store = DesktopLogStore(file)
@@ -84,44 +82,37 @@ class DesktopHistoryUiRecoveryTest {
                     }
                 }
             }
-            fun action(label: String) = onNode(hasClickAction() and hasText(label))
-            action("Desktop").performClick()
-            action("Ошибка").performClick()
-            onNodeWithText("0 / 2").assertIsDisplayed()
-            action("Копировать").assertIsNotEnabled()
-            action("Экспорт .log").assertIsNotEnabled()
+            onNode(hasClickAction() and hasText("Desktop")).performClick()
+            onNodeWithTag("logs_filter_ERROR").performScrollTo().performClick()
+            onNodeWithText("Запуск").assertDoesNotExist()
             val old = Files.move(file, file.resolveSibling("old.log"))
             Files.createDirectory(file)
-            action("Обновить").performClick()
-            onNodeWithText("Не удалось обновить журнал").assertIsDisplayed()
-            onNodeWithText("0 / 2").assertIsDisplayed()
+            runOnIdle { refresh() }
+            assertEquals("Не удалось обновить журнал", error)
             Files.delete(file)
             Files.move(old, file)
             store.append(DesktopLogStore.Level.ERROR, "Desktop", "Сбой token=never-display-this")
-            action("Обновить").performClick()
-            onNodeWithText("Не удалось обновить журнал").assertDoesNotExist()
-            onNodeWithText("1 / 3").assertIsDisplayed()
-            action("Экспорт .log").assertIsEnabled().performClick()
-            onNodeWithText("Ошибка записи файла").assertIsDisplayed()
+            runOnIdle { refresh() }
+            onNodeWithText("Сбой", substring = true).assertExists()
+            onNodeWithTag("logs_export_footer").performClick()
+            onNodeWithTag("logs_share_level_ERROR").performClick()
+            runOnIdle { assertEquals("Ошибка записи файла", message) }
             assertTrue(Files.isDirectory(destination))
             theme = DesktopColorMode.DARK
             Files.delete(destination)
-            action("Экспорт .log").performClick()
-            onNodeWithText("Файл сохранён").assertIsDisplayed()
-            action("Копировать").performClick()
+            onNodeWithTag("logs_export_footer").performClick()
+            onNodeWithTag("logs_share_level_ERROR").performClick()
+            onNodeWithTag("logs_copy_menu").performClick()
+            onNodeWithTag("logs_copy_level_ERROR").performClick()
             runOnIdle {
+                assertEquals("Файл сохранён", message)
                 assertTrue(copied.contains("Сбой"))
                 assertFalse(copied.contains("never-display-this"))
-                assertFalse(copied.contains("Другая запись"))
+                assertTrue(copied.contains("Другая запись"))
                 assertFalse(copied.contains("Запуск"))
                 assertEquals("$copied\n", Files.readString(destination))
             }
-            action("Очистить").performClick()
-            action("Отмена").performClick()
-            assertEquals(3, DesktopLogStore(file).readRecent().size)
-            action("Очистить").performClick()
-            action("Очистить журнал").performClick()
-            onNodeWithText("0 / 0").assertIsDisplayed()
+            onNodeWithTag("logs_clear_footer").performClick()
             assertTrue(DesktopLogStore(file).readRecent().isEmpty())
             assertTrue(Files.isRegularFile(destination))
         }
@@ -140,16 +131,12 @@ class DesktopHistoryUiRecoveryTest {
             var sessions by mutableStateOf(store.load())
             assertEquals(DesktopSessionStatus.FAILED, sessions.single { it.id == interrupted }.status)
             var error by mutableStateOf<String?>(null)
-            val stopped = DesktopWarpConnection.Snapshot(
-                state = DesktopWarpConnection.State.STOPPED, operationPending = false, errorMessage = null,
-                activeProfileName = null, peerHandshakeConfirmed = false, receivedBytes = null, sentBytes = null,
-            )
             setContent {
                 CompositionLocalProvider(LocalDensity provides Density(1f, 1.35f)) {
                     OzeroDesktopTheme(DesktopColorMode.LIGHT) {
                         Box(Modifier.size(460.dp, 740.dp)) {
                             DesktopTrafficStatsScreen(
-                                sessions = sessions, liveWarpSnapshot = stopped, error = error,
+                                sessions = sessions, error = error,
                                 onDeleteSession = {
                                     store.deleteSession(it)
                                     sessions = store.load()
@@ -187,14 +174,15 @@ class DesktopHistoryUiRecoveryTest {
             val old = Files.move(file, file.resolveSibling("old.json"))
             Files.createDirectory(file)
             clear()
-            list.performScrollToNode(hasText("История не сохранена"))
             onNodeWithText("История не сохранена").assertIsDisplayed()
             assertEquals(first, store.load().single().id)
             Files.delete(file)
             Files.move(old, file)
             clear()
             assertTrue(DesktopTrafficStatsStore(file).load().isEmpty())
-            list.performScrollToNode(hasText("Нет сохранённых сессий за выбранный период."))
-            onNodeWithText("Нет сохранённых сессий за выбранный период.").assertIsDisplayed()
+            list.performScrollToNode(hasText("0 сессий"))
+            onNodeWithText("0 сессий").assertIsDisplayed()
+            onNodeWithTag("clear_sessions").assertDoesNotExist()
+            onNodeWithText("История не сохранена").assertDoesNotExist()
         }
 }

@@ -24,6 +24,12 @@
     "desktop_class": "ru.ozero.desktop.DesktopHomeScreenStateMatrixTest"
   },
   {
+    "file": "settings-production-360.png",
+    "width": 360,
+    "height": 640,
+    "desktop_class": "ru.ozero.desktop.SettingsProductionScreenshotTest"
+  },
+  {
     "file": "language-system-360.png",
     "width": 360,
     "height": 640,
@@ -34,6 +40,24 @@
     "width": 360,
     "height": 640,
     "desktop_class": "ru.ozero.desktop.settings.LanguageComparisonScreenshotTest"
+  },
+  {
+    "file": "about-production-360.png",
+    "width": 360,
+    "height": 640,
+    "desktop_class": "ru.ozero.desktop.settings.AboutProductionScreenshotTest"
+  },
+  {
+    "file": "auto-mode-production-360.png",
+    "width": 360,
+    "height": 640,
+    "desktop_class": "ru.ozero.desktop.AutoModeProductionScreenshotTest"
+  },
+  {
+    "file": "backup-360x640.png",
+    "width": 360,
+    "height": 640,
+    "desktop_class": "ru.ozero.desktop.BackupProductionScreenshotTest"
   },
   {
     "file": "onboarding-language-360x640.png",
@@ -90,6 +114,18 @@
     "desktop_class": "ru.ozero.desktop.settings.UrnetworkSettingsScreen360Test"
   },
   {
+    "file": "warp-production-360.png",
+    "width": 360,
+    "height": 640,
+    "desktop_class": "ru.ozero.desktop.settings.WarpMasqueSettingsScreenshotTest"
+  },
+  {
+    "file": "masque-preview-production-360.png",
+    "width": 360,
+    "height": 640,
+    "desktop_class": "ru.ozero.desktop.settings.WarpMasqueSettingsScreenshotTest"
+  },
+  {
     "file": "warp-masque-settings-360.png",
     "width": 360,
     "height": 720,
@@ -118,5 +154,17 @@
     "width": 360,
     "height": 500,
     "desktop_class": "ru.ozero.desktop.LogComparisonScreenshotTest"
+  },
+  {
+    "file": "traffic-route-empty-360.png",
+    "width": 360,
+    "height": 800,
+    "desktop_class": "ru.ozero.desktop.TrafficRouteComparisonScreenshotTest"
+  },
+  {
+    "file": "traffic-route-history-all-360.png",
+    "width": 360,
+    "height": 800,
+    "desktop_class": "ru.ozero.desktop.TrafficHistoryPairScreenshotTest"
   }
 ]

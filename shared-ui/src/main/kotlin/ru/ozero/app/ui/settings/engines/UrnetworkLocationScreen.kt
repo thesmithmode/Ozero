@@ -1,7 +1,6 @@
 package ru.ozero.app.ui.settings.engines
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,9 +29,8 @@ fun UrnetworkReadyContent(
     banner: Pair<String, String>? = null,
 ) {
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
         state = listState,
-        contentPadding = PaddingValues(horizontal = 16.dp),
     ) {
         banner?.let { (title, message) ->
             item("banner") { UrnetworkInsufficientBalanceBanner(title, message, Modifier.padding(top = 12.dp)) }

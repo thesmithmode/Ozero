@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -114,6 +115,8 @@ class EngineSettingsSharedScreenshotTest {
         rule.runOnIdle { saveComparisonScreenshot(view, bounds, "fptn-production-360.png") }
         rule.onNodeWithTag("fptn_bypass_card").performScrollTo().performClick()
         rule.onNodeWithTag("fptn_sni_field").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("fptn_sni_reset").assertIsEnabled()
+        rule.onNodeWithTag("fptn_sni_save").assertIsEnabled()
         rule.onNodeWithTag("fptn_close").performScrollTo().performClick()
         rule.onNodeWithTag("fptn_back").performClick()
         rule.runOnIdle { assertEquals(1, backs) }

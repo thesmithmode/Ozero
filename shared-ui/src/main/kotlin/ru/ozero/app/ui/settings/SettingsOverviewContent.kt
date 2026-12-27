@@ -32,7 +32,6 @@ internal fun SettingsOverviewContent(
     model: SettingsOverviewModel,
     scrollState: LazyListState,
     modifier: Modifier = Modifier,
-    securityBanner: @Composable () -> Unit = {},
 ) {
     LazyColumn(
         state = scrollState,
@@ -49,7 +48,7 @@ internal fun SettingsOverviewContent(
         item { SectionDivider() }
         item { SettingsNetworkContent(model.network) }
         item { SectionDivider() }
-        item { SettingsSecurityContent(model.security, securityBanner) }
+        item { SettingsSecurityContent(model.security) }
         item { SectionDivider() }
         item { SettingsOverviewLinksContent(model.links) }
     }

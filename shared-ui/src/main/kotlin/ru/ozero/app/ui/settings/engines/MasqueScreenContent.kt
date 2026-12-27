@@ -16,59 +16,62 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 
+internal data class MasqueProfileState(
+    val title: String,
+    val backLabel: String,
+    val onBack: () -> Unit,
+    val labels: MasqueLabels,
+    val registered: Boolean,
+    val enabled: Boolean,
+    val busy: Boolean,
+    val canClear: Boolean,
+    val error: String?,
+    val transport: MasqueChoice,
+    val autoEnabled: Boolean,
+    val onRegister: () -> Unit,
+    val onClear: () -> Unit,
+    val onTransport: (MasqueChoice) -> Unit,
+    val onAuto: (Boolean) -> Unit,
+    val modifier: Modifier = Modifier,
+    val scrollState: ScrollState? = null,
+    val openTerms: (() -> Unit)? = null,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun MasqueScreenContent(
-    title: String,
-    backLabel: String,
-    onBack: () -> Unit,
-    labels: MasqueLabels,
-    registered: Boolean,
-    enabled: Boolean,
-    busy: Boolean,
-    canClear: Boolean,
-    error: String?,
-    transport: MasqueChoice,
-    autoEnabled: Boolean,
-    onRegister: () -> Unit,
-    onClear: () -> Unit,
-    onTransport: (MasqueChoice) -> Unit,
-    onAuto: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-    contentHeader: @Composable () -> Unit = {},
-    scrollState: ScrollState = rememberScrollState(),
-    openTerms: (() -> Unit)? = null,
-) {
-    Scaffold(
-        modifier = modifier,
-        topBar = {
-            TopAppBar(
-                title = { Text(title) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, backLabel) }
-                },
-            )
-        },
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            contentHeader()
-            MasqueSettingsContent(
-                labels = labels,
-                registered = registered,
-                enabled = enabled,
-                busy = busy,
-                canClear = canClear,
-                error = error,
-                transport = transport,
-                autoEnabled = autoEnabled,
-                onRegister = onRegister,
-                onClear = onClear,
-                onTransport = onTransport,
-                onAuto = onAuto,
-                modifier = Modifier.weight(1f).fillMaxSize(),
-                scrollState = scrollState,
-                openTerms = openTerms,
-            )
+internal fun MasqueScreenContent(state: MasqueProfileState, header: WarpTransportState? = null) {
+    with(state) {
+        Scaffold(
+            modifier = modifier,
+            topBar = {
+                TopAppBar(
+                    title = { Text(title) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, backLabel) }
+                    },
+                )
+            },
+        ) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding)) {
+                WarpTransportHeader(header)
+                MasqueSettingsContent(
+                    labels = labels,
+                    registered = registered,
+                    enabled = enabled,
+                    busy = busy,
+                    canClear = canClear,
+                    error = error,
+                    transport = transport,
+                    autoEnabled = autoEnabled,
+                    onRegister = onRegister,
+                    onClear = onClear,
+                    onTransport = onTransport,
+                    onAuto = onAuto,
+                    modifier = Modifier.weight(1f).fillMaxSize(),
+                    scrollState = scrollState ?: rememberScrollState(),
+                    openTerms = openTerms,
+                )
+            }
         }
     }
 }

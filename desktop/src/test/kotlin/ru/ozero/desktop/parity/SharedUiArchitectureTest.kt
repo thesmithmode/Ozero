@@ -33,6 +33,29 @@ private const val RESOURCES = "desktop/src/main/resources/"
 private data class Snapshot(val kotlin: Map<String, String>, val resources: Map<String, String>)
 private data class RequiredRoute(val path: String, val host: String, val target: String)
 
+private fun warpRoutes(): List<RequiredRoute> {
+    val engines = "ru.ozero.app.ui.settings.engines."
+    val shared = "${SHARED}ru/ozero/app/ui/settings/engines/"
+    val profile = shared + "WarpProfileScreen.kt"
+    return listOf(
+        RequiredRoute(profile, "WarpProfileScreen", engines + "WarpEditScreen"),
+        RequiredRoute(profile, "WarpProfileScreen", engines + "WarpInfoDialog"),
+        RequiredRoute(profile, "WarpProfileScreen", engines + "WarpScreenContent"),
+        RequiredRoute(profile, "WarpProfileScreen", engines + "WarpProfileListContent"),
+        RequiredRoute(shared + "WarpEditScreen.kt", "WarpEditScreen", engines + "WarpEditorFields"),
+        RequiredRoute(
+            "${ANDROID}ru/ozero/app/ui/settings/engines/WarpMasqueSettingsScreen.kt",
+            "WarpMasqueSettingsScreen",
+            engines + "WarpMasqueSettingsContent",
+        ),
+        RequiredRoute(
+            "${DESKTOP}ru/ozero/desktop/DesktopWarpTransportSettings.kt",
+            "AppSettingsWarpTransports",
+            engines + "WarpMasqueSettingsContent",
+        ),
+    )
+}
+
 private val fptnRoutes = listOf(
     RequiredRoute(
         "${ANDROID}ru/ozero/app/ui/settings/engines/FptnEngineSettingsScreen.kt",
@@ -48,6 +71,21 @@ private val fptnRoutes = listOf(
         "${SHARED}ru/ozero/app/ui/settings/engines/FptnSharedScreen.kt",
         "FptnSharedScreen",
         "ru.ozero.app.ui.settings.engines.FptnSettingsContent",
+    ),
+    RequiredRoute(
+        "${SHARED}ru/ozero/app/ui/settings/engines/FptnSharedScreen.kt",
+        "FptnSharedScreen",
+        "ru.ozero.app.ui.settings.engines.FptnSniContent",
+    ),
+    RequiredRoute(
+        "${SHARED}ru/ozero/app/ui/settings/engines/FptnSettingsContent.kt",
+        "FptnSettingsContent",
+        "ru.ozero.app.ui.settings.engines.FptnTokenCard",
+    ),
+    RequiredRoute(
+        "${SHARED}ru/ozero/app/ui/settings/engines/FptnSettingsContent.kt",
+        "FptnSettingsContent",
+        "ru.ozero.app.ui.settings.engines.FptnServersCard",
     ),
 )
 
@@ -137,15 +175,16 @@ private class UiGuard(private val factory: KtPsiFactory) {
         val warpPackage = "ru.ozero.app.ui.settings.engines"
         val warpSelector = "$warpPackage.WarpMasqueTransportSelector"
         val warpWrapper = "$warpPackage.WarpMasqueSettingsContent"
-        val wrapperCallsSelector = shared.values.any { file ->
-            file.packageFqName.asString() == warpPackage &&
-                children<KtNamedFunction>(file).any { function ->
-                    function.name == "WarpMasqueSettingsContent" &&
-                        children<KtCallExpression>(function).any {
-                            it.calleeExpression?.text == "WarpMasqueTransportSelector"
-                        }
-                }
+        val functions = shared.values.filter { it.packageFqName.asString() == warpPackage }
+            .flatMap { children<KtNamedFunction>(it) }
+        fun calls(host: String, target: String) = functions.any { function ->
+            function.name == host && children<KtCallExpression>(function).any { it.calleeExpression?.text == target }
         }
+        val wrapperCallsSelector = calls("WarpMasqueSettingsContent", "WarpMasqueTransportSelector") ||
+            (calls("WarpTransportHeader", "WarpMasqueTransportSelector") &&
+                listOf("WarpProfileScreen", "MasqueScreenContent").all {
+                    calls("WarpMasqueSettingsContent", it) && calls(it, "WarpTransportHeader")
+                })
         val homePackage = "ru.ozero.app.ui.components"
         val homeWrapper = "$homePackage.SharedHomeScreen"
         val homeLayouts = shared.values.filter { it.packageFqName.asString() == homePackage }
@@ -176,6 +215,29 @@ private class UiGuard(private val factory: KtPsiFactory) {
                 }
             }
         }.toSet()
+    }
+
+    fun warpOwnership(snapshot: Snapshot): List<String> {
+        val errors = mutableListOf<String>()
+        parse(snapshot.kotlin).forEach { (path, file) ->
+            val shared = path.startsWith(SHARED)
+            children<KtNamedFunction>(file).forEach { function ->
+                if (function.valueParameters.any { it.typeReference?.text?.contains("@Composable") == true }) {
+                    errors += "platform UI slot in ${function.name}"
+                }
+                val calls = children<KtCallExpression>(function).mapNotNull { it.calleeExpression?.text }
+                if (!shared && calls.any { it in layoutCalls || it == "WarpMasqueTransportSelector" }) {
+                    errors += "platform renderer in ${function.name}"
+                }
+                if (function.name == "WarpMasqueTransportSelector" &&
+                    (calls.count { it == "ByeDpiModeSelector" } != 1 ||
+                        calls.any { it == "SegmentedButton" || it == "SingleChoiceSegmentedButtonRow" })
+                ) {
+                    errors += "transport must use the original mode selector once"
+                }
+            }
+        }
+        return errors
     }
 
     fun homeStatusOwnership(snapshot: Snapshot): List<String> {
@@ -552,32 +614,18 @@ class SharedUiArchitectureTest {
                 engines + "SingboxMainScreen",
             ),
             a(
-                "settings/engines/WarpEngineSettingsScreen.kt",
-                "WarpEngineSettingsScreen",
-                engines + "WarpProfileScreen",
-            ),
-            d("settings/WarpProfileSettingsScreen.kt", "WarpProfileSettingsScreen", engines + "WarpProfileScreen"),
-            s("settings/engines/WarpProfileScreen.kt", "WarpProfileScreen", engines + "WarpScreenContent"),
-            s("settings/engines/WarpProfileScreen.kt", "WarpProfileScreen", engines + "WarpProfileListContent"),
-            a("settings/engines/WarpEngineSettingsScreen.kt", "WarpEngineSettingsScreen", engines + "WarpEditScreen"),
-            d("settings/WarpProfileSettingsScreen.kt", "WarpProfileDialogContent", engines + "WarpEditScreen"),
-            s("settings/engines/WarpEditScreen.kt", "WarpEditScreen", engines + "WarpEditorFields"),
-            a(
-                "settings/engines/WarpMasqueSettingsScreen.kt",
-                "WarpMasqueSettingsScreen",
-                engines + "WarpMasqueSettingsContent",
-            ),
-            d("DesktopWarpTransportSettings.kt", "AppSettingsWarpTransports", engines + "WarpMasqueSettingsContent"),
-            a(
                 "settings/engines/UrnetworkEngineSettingsScreen.kt",
-                "LocationListContent",
-                engines + "UrnetworkReadyContent",
+                "UrnetworkEngineSettingsScreen",
+                engines + "UrnetworkSettingsScreen",
             ),
             d(
                 "settings/UrnetworkDesktopSettingsScreen.kt",
                 "UrnetworkDesktopSettingsScreen",
-                engines + "UrnetworkReadyContent",
+                engines + "UrnetworkSettingsScreen",
             ),
+            s("settings/engines/UrnetworkSettingsScreen.kt", "UrnetworkSettingsScreen", engines + "UrnetworkReadyContent"),
+            s("settings/engines/UrnetworkSettingsScreen.kt", "UrnetworkSettingsScreen", engines + "UrnetworkDisconnectedContent"),
+            s("settings/engines/UrnetworkSettingsScreen.kt", "UrnetworkSettingsScreen", engines + "UrnetworkLoadingContent"),
             s("backup/BackupScreenContent.kt", "SharedBackupScreen", "ru.ozero.app.ui.backup.BackupScreenContent"),
             s("settings/LanguageScreenContent.kt", "SharedLanguageScreen", "ru.ozero.app.ui.settings.LanguageList"),
             s(
@@ -604,7 +652,7 @@ class SharedUiArchitectureTest {
                 "DesktopLanguageScreen",
                 "ru.ozero.app.ui.settings.SharedLanguageScreen",
             ),
-            a("logs/LogsScreen.kt", "LogsBody", "ru.ozero.app.ui.logs.SharedLogsScreen"),
+            a("logs/LogsScreen.kt", "LogsScreenContent", "ru.ozero.app.ui.logs.SharedLogsScreen"),
             d("DesktopLogsScreen.kt", "DesktopLogsScreen", "ru.ozero.app.ui.logs.SharedLogsScreen"),
             a(
                 "stats/TrafficStatsScreen.kt",
@@ -627,8 +675,133 @@ class SharedUiArchitectureTest {
                 engines + "SingboxAdvancedScreen",
             ),
         )
-        val violations = guard.missingRequiredRoutes(current(), routes + fptnRoutes)
+        val violations = guard.missingRequiredRoutes(current(), routes + warpRoutes() + fptnRoutes)
         assertTrue(violations.isEmpty(), violations.joinToString("\n"))
+    }
+
+    @Test
+    fun `Auto adapters and priority rows reject platform substitutes`() = withGuard { guard ->
+        val target = "ru.ozero.app.ui.settings.SharedAutoModeScreen"
+        val routes = listOf(
+            RequiredRoute(
+                "${ANDROID}ru/ozero/app/ui/settings/AutoModeSettingsScreen.kt",
+                "AutoModeSettingsScreen",
+                target,
+            ),
+            RequiredRoute(
+                "${DESKTOP}ru/ozero/desktop/settings/DesktopAutoModeSettingsScreen.kt",
+                "DesktopAutoModeSettingsScreen",
+                target,
+            ),
+            RequiredRoute(
+                "${SHARED}ru/ozero/app/ui/settings/SharedAutoModeScreen.kt",
+                "SharedAutoModeScreen",
+                "ru.ozero.app.ui.settings.AutoPriorityRows",
+            ),
+        )
+        val files = routes.map { it.path } + "${SHARED}ru/ozero/app/ui/settings/AutoPriorityRows.kt"
+        val snapshot = Snapshot(current().kotlin.filterKeys { it in files }, emptyMap())
+        assertTrue(guard.missingRequiredRoutes(snapshot, routes).isEmpty())
+        routes.forEach { route ->
+            val source = snapshot.kotlin.getValue(route.path)
+            val name = route.target.substringAfterLast('.')
+            val copy = source.replace("$name(", "PlatformCopy(") + "\n@Composable fun PlatformCopy() {}\n"
+            val shadow = source + "\n@Composable fun $name() {}\n"
+            for (changed in listOf(copy, shadow)) {
+                val mutated = snapshot.copy(kotlin = snapshot.kotlin + (route.path to changed))
+                assertTrue(guard.missingRequiredRoutes(mutated, listOf(route)).isNotEmpty(), route.host)
+            }
+        }
+    }
+
+    @Test
+    fun `settings warnings and language errors cannot be replaced by platform renderers`() = withGuard { guard ->
+        val settings = "${SHARED}ru/ozero/app/ui/settings/"
+        val android = "${ANDROID}ru/ozero/app/ui/settings/"
+        val desktop = "${DESKTOP}ru/ozero/desktop/"
+        val overview = "ru.ozero.app.ui.settings.SettingsScreenRenderer"
+        val language = "ru.ozero.app.ui.settings.SharedLanguageScreen"
+        val routes = listOf(
+            RequiredRoute(android + "SettingsScreen.kt", "SettingsScreenContent", overview),
+            RequiredRoute(desktop + "DesktopSettingsPage.kt", "SettingsPage", overview),
+            RequiredRoute(android + "LanguageScreen.kt", "LanguageScreenContent", language),
+            RequiredRoute(desktop + "settings/DesktopLanguageScreen.kt", "DesktopLanguageScreen", language),
+            RequiredRoute(
+                settings + "SettingsNetworkSecurityContent.kt", "SettingsSecurityContent",
+                "ru.ozero.app.ui.settings.AlwaysOnVpnBanner",
+            ),
+            RequiredRoute(settings + "LanguageList.kt", "LanguageList", "ru.ozero.app.ui.settings.SettingsError"),
+            RequiredRoute(settings + "LanguageList.kt", "LanguageList", "ru.ozero.app.ui.settings.LanguageRow"),
+        )
+        val sources = current().kotlin.filterKeys { path ->
+            routes.any { it.path == path } || (path.startsWith(settings) && '/' !in path.removePrefix(settings))
+        }
+        val snapshot = Snapshot(sources, emptyMap())
+        val missing = guard.missingRequiredRoutes(snapshot, routes)
+        assertTrue(missing.isEmpty(), missing.toString())
+        routes.forEach { route ->
+            val name = route.target.substringAfterLast('.')
+            val source = snapshot.kotlin.getValue(route.path)
+            val changed = source.replaceFirst("$name(", "PlatformCopy(")
+            val substituted = snapshot.copy(kotlin = snapshot.kotlin + (route.path to changed))
+            assertTrue(guard.missingRequiredRoutes(substituted, listOf(route)).isNotEmpty(), route.host)
+        }
+    }
+
+    @Test
+    fun `warp transports reject local screen replacements and detached profile bodies`() = withGuard { guard ->
+        val engines = "ru.ozero.app.ui.settings.engines."
+        val shared = "${SHARED}ru/ozero/app/ui/settings/engines/"
+        val routes = listOf(
+            RequiredRoute(
+                "${ANDROID}ru/ozero/app/ui/settings/engines/WarpMasqueSettingsScreen.kt",
+                "WarpMasqueSettingsScreen", engines + "WarpMasqueSettingsContent",
+            ),
+            RequiredRoute(
+                "${DESKTOP}ru/ozero/desktop/DesktopWarpTransportSettings.kt",
+                "AppSettingsWarpTransports", engines + "WarpMasqueSettingsContent",
+            ),
+            RequiredRoute(shared + "WarpMasqueSettingsContent.kt", "WarpMasqueSettingsContent", engines + "WarpProfileScreen"),
+            RequiredRoute(shared + "WarpMasqueSettingsContent.kt", "WarpMasqueSettingsContent", engines + "MasqueScreenContent"),
+            RequiredRoute(shared + "WarpProfileScreen.kt", "WarpProfileScreen", engines + "WarpTransportHeader"),
+            RequiredRoute(shared + "MasqueScreenContent.kt", "MasqueScreenContent", engines + "WarpTransportHeader"),
+            RequiredRoute(shared + "WarpMasqueSettingsContent.kt", "WarpTransportHeader", engines + "WarpMasqueTransportSelector"),
+            RequiredRoute(shared + "WarpMasqueTransportSelector.kt", "WarpMasqueTransportSelector", engines + "ByeDpiModeSelector"),
+        )
+        val paths = routes.map { it.path } + listOf(
+            shared + "ByeDpiModeSelector.kt",
+            "${ANDROID}ru/ozero/app/ui/settings/engines/WarpEngineSettingsScreen.kt",
+            "${ANDROID}ru/ozero/app/ui/settings/engines/MasqueSettingsScreen.kt",
+            "${DESKTOP}ru/ozero/desktop/settings/WarpProfileSettingsScreen.kt",
+            "${DESKTOP}ru/ozero/desktop/settings/DesktopMasqueSettingsScreen.kt",
+        )
+        val original = Snapshot(current().kotlin.filterKeys { it in paths }, emptyMap())
+        assertTrue(guard.missingRequiredRoutes(original, routes).isEmpty())
+        assertTrue(guard.warpOwnership(original).isEmpty())
+        listOf(
+            shared + "WarpMasqueSettingsContent.kt" to
+                ("warp: WarpProfileState" to "warp: @Composable () -> Unit"),
+            shared + "WarpMasqueTransportSelector.kt" to
+                ("ByeDpiModeSelector(" to "SingleChoiceSegmentedButtonRow {}; ByeDpiModeSelector("),
+            routes.first().path to ("WarpMasqueSettingsContent(" to "Column {}; WarpMasqueSettingsContent("),
+            routes[1].path to ("WarpMasqueSettingsContent(" to "Text(error); WarpMasqueSettingsContent("),
+        ).forEach { (path, mutation) ->
+            val source = original.kotlin.getValue(path).replace(mutation.first, mutation.second)
+            val mutant = original.copy(kotlin = original.kotlin + (path to source))
+            assertTrue(guard.warpOwnership(mutant).isNotEmpty(), path)
+        }
+        routes.forEach { route ->
+            val source = original.kotlin.getValue(route.path)
+            val target = route.target.substringAfterLast('.')
+            val copy = source.replace("$target(", "LocalRenderer(") + "\n@Composable fun LocalRenderer() {}"
+            val mutated = original.copy(kotlin = original.kotlin + (route.path to copy))
+            assertTrue(guard.missingRequiredRoutes(mutated, listOf(route)).isNotEmpty())
+            if (!route.path.startsWith(SHARED)) {
+                val shadow = source + "\n@Composable fun $target() {}"
+                val local = original.copy(kotlin = original.kotlin + (route.path to shadow))
+                assertTrue(guard.missingRequiredRoutes(local, listOf(route)).isNotEmpty())
+            }
+        }
     }
 
     @Test
@@ -659,6 +832,74 @@ class SharedUiArchitectureTest {
     }
 
     @Test
+    fun `logs adapters reject a platform screen substituted for the shared screen`() = withGuard { guard ->
+        val snapshot = current()
+        val routes = listOf(
+            RequiredRoute(
+                "${ANDROID}ru/ozero/app/ui/logs/LogsScreen.kt",
+                "LogsScreenContent", "ru.ozero.app.ui.logs.SharedLogsScreen",
+            ),
+            RequiredRoute(
+                "${DESKTOP}ru/ozero/desktop/DesktopLogsScreen.kt",
+                "DesktopLogsScreen", "ru.ozero.app.ui.logs.SharedLogsScreen",
+            ),
+        )
+        assertTrue(guard.missingRequiredRoutes(snapshot, routes).isEmpty())
+        routes.forEach { route ->
+            val source = snapshot.kotlin.getValue(route.path)
+            val replaced = source.replace("SharedLogsScreen(", "PlatformLogsScreen(")
+            assertTrue(source != replaced)
+            val substituted = replaced + "\nfun PlatformLogsScreen() {}\n"
+            val mutated = snapshot.copy(kotlin = snapshot.kotlin + (route.path to substituted))
+            assertTrue(guard.missingRequiredRoutes(mutated, listOf(route)).isNotEmpty())
+        }
+    }
+
+    @Test
+    fun `backup cannot bypass the shared screen or substitute its action layout`() = withGuard { guard ->
+        val original = current()
+        val screen = "ru.ozero.app.ui.backup.SharedBackupScreen"
+        val routes = listOf(
+            RequiredRoute("${ANDROID}ru/ozero/app/ui/backup/BackupScreen.kt", "BackupScreen", screen),
+            RequiredRoute("${DESKTOP}ru/ozero/desktop/DesktopBackupScreen.kt", "DesktopBackupScreen", screen),
+            RequiredRoute("${SHARED}ru/ozero/app/ui/backup/BackupScreenContent.kt",
+                "SharedBackupScreen", "ru.ozero.app.ui.backup.BackupScreenContent"),
+        )
+        assertTrue(guard.missingRequiredRoutes(original, routes).isEmpty())
+        routes.forEach { route ->
+            val source = original.kotlin.getValue(route.path)
+            val target = route.target.substringAfterLast('.')
+            val local = source.replace("$target(", "LocalBackup(") + "\nfun LocalBackup() {}\n"
+            val mutated = original.copy(kotlin = original.kotlin + (route.path to local))
+            assertTrue(guard.missingRequiredRoutes(mutated, listOf(route)).isNotEmpty())
+        }
+    }
+
+    @Test
+    fun `stats adapters reject a platform screen substituted for the shared screen`() = withGuard { guard ->
+        val snapshot = current()
+        val routes = listOf(
+            RequiredRoute(
+                "${ANDROID}ru/ozero/app/ui/stats/TrafficStatsScreen.kt",
+                "TrafficStatsScreenContent", "ru.ozero.app.ui.stats.SharedTrafficStatsScreen",
+            ),
+            RequiredRoute(
+                "${DESKTOP}ru/ozero/desktop/settings/DesktopTrafficStatsScreen.kt",
+                "DesktopTrafficStatsScreen", "ru.ozero.app.ui.stats.SharedTrafficStatsScreen",
+            ),
+        )
+        assertTrue(guard.missingRequiredRoutes(snapshot, routes).isEmpty())
+        routes.forEach { route ->
+            val source = snapshot.kotlin.getValue(route.path)
+            val replaced = source.replace("SharedTrafficStatsScreen(", "PlatformTrafficStatsScreen(")
+            assertTrue(source != replaced)
+            val substituted = replaced + "\nfun PlatformTrafficStatsScreen() {}\n"
+            val mutated = snapshot.copy(kotlin = snapshot.kotlin + (route.path to substituted))
+            assertTrue(guard.missingRequiredRoutes(mutated, listOf(route)).isNotEmpty())
+        }
+    }
+
+    @Test
     fun `fptn routes reject missing and substituted calls on both platforms and in shared screen`() =
         withGuard { guard ->
             val original = current()
@@ -666,7 +907,11 @@ class SharedUiArchitectureTest {
             fptnRoutes.forEach { route ->
                 val source = original.kotlin.getValue(route.path)
                 val target = route.target.substringAfterLast('.')
-                val substitute = if (target == "FptnSharedScreen") "FptnSettingsContent" else "FptnTokenCard"
+                val substitute = when (target) {
+                    "FptnSharedScreen" -> "FptnSettingsContent"
+                    "FptnTokenCard" -> "LocalTokenCard"
+                    else -> "FptnTokenCard"
+                }
                 listOf("MissingFptnCall", substitute).forEach { replacement ->
                     val changed = source.replace("$target(", "$replacement(")
                     assertTrue(changed != source)
@@ -681,6 +926,7 @@ class SharedUiArchitectureTest {
                 assertTrue(guard.missingRequiredRoutes(mutated, fptnRoutes).isNotEmpty())
             }
         }
+
     @Test
     fun `required connection rejects missing wrong host and wrong import`() = withGuard { guard ->
         val route = RequiredRoute("${DESKTOP}Host.kt", "Host", "shared.Content")

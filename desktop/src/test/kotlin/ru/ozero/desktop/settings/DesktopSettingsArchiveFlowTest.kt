@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.DesktopBackupPreview
 import ru.ozero.desktop.DesktopBackupScreen
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.masque.MasqueProfile
@@ -73,6 +74,7 @@ class DesktopSettingsArchiveFlowTest {
                             if (showBackup) {
                                 DesktopBackupScreen(
                                     message = message,
+                                    onMessageDismissed = { message = null },
                                     busy = busy,
                                     onExport = {
                                         val data = DesktopBackupData(
@@ -83,19 +85,21 @@ class DesktopSettingsArchiveFlowTest {
                                         DesktopBackupArchive.write(archive, data, password.toCharArray())
                                         message = "Копия сохранена"
                                     },
-                                    onImport = {
-                                        message = try {
+                                    onImport = { publish ->
+                                        try {
                                             val data = DesktopBackupArchive.read(archive, attempt.toCharArray())
-                                            store.save(
-                                                DesktopMasqueSettings(
-                                                    MasqueProfile.parse(requireNotNull(data.masqueProfileJson)),
-                                                    MasqueTransport.valueOf(data.masqueTransport),
-                                                ),
-                                            )
-                                            settings = store.load()
-                                            "Настройки восстановлены"
+                                            publish(DesktopBackupPreview(data.categories) {
+                                                store.save(
+                                                    DesktopMasqueSettings(
+                                                        MasqueProfile.parse(requireNotNull(data.masqueProfileJson)),
+                                                        MasqueTransport.valueOf(data.masqueTransport),
+                                                    ),
+                                                )
+                                                settings = store.load()
+                                                message = "Настройки восстановлены"
+                                            })
                                         } catch (_: IOException) {
-                                            "Не удалось открыть копию"
+                                            message = "Не удалось открыть копию"
                                         }
                                     },
                                 )
@@ -115,26 +119,30 @@ class DesktopSettingsArchiveFlowTest {
             onNodeWithText("HTTP/2").assertIsSelected()
             showBackup = true
             busy = true
-            onNodeWithTag("desktop-backup-progress").assertIsDisplayed()
+            onNodeWithTag("backup-progress").assertIsDisplayed()
             onNodeWithText("Обработка резервной копии…").assertDoesNotExist()
             onNodeWithText(restore).assertDoesNotExist()
             busy = false
             onNodeWithText(export).performScrollTo().performClick()
+            onNodeWithText("Продолжить").performClick()
             onNodeWithText("Копия сохранена").assertIsDisplayed()
+            mainClock.advanceTimeBy(6000)
+            waitForIdle()
             assertTrue(Files.size(archive) > 0)
             showBackup = false
             onNodeWithText("HTTP/3").performScrollTo().performClick()
             onNodeWithText("HTTP/3").assertIsSelected()
             showBackup = true
             onNodeWithText(restore).performScrollTo().performClick()
-            onNodeWithText("Заменить текущие настройки?").assertIsDisplayed()
-            onNodeWithText("Продолжить импорт").performClick()
+            onNodeWithText("Что восстановить?").assertDoesNotExist()
             onNodeWithText("Не удалось открыть копию").assertIsDisplayed()
+            mainClock.advanceTimeBy(6000)
+            waitForIdle()
             assertEquals(MasqueTransport.H3, store.load().transport)
             attempt = password
             onNodeWithText(restore).performScrollTo().performClick()
-            onNodeWithText("Заменить текущие настройки?").assertIsDisplayed()
-            onNodeWithText("Продолжить импорт").performClick()
+            onNodeWithText("Что восстановить?").assertIsDisplayed()
+            onNodeWithText("Продолжить").performClick()
             onNodeWithText("Настройки восстановлены").assertIsDisplayed()
             showBackup = false
             onNodeWithText("HTTP/2").performScrollTo().assertIsSelected()
@@ -186,7 +194,7 @@ class DesktopSettingsArchiveFlowTest {
                                         true
                                     },
                                 ),
-                                onImport = {}, onSaveSelection = {},
+                                onImport = { publish ->}, onSaveSelection = {},
                             )
                         }
                     }

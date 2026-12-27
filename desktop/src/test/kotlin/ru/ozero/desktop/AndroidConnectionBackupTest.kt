@@ -105,7 +105,7 @@ private fun portableAndroidBackup(
                     id = "27cfc399-6190-4d17-8a74-89044d633386",
                     name = "Android WARP",
                     isActive = true,
-                    privateKey = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+                    privateKey = Base64.getEncoder().encodeToString(ByteArray(32) { 4 }),
                     publicKey = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
                     peerPublicKey = "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
                     peerEndpoint = "198.51.100.11:2408",
@@ -158,6 +158,23 @@ private fun portableAndroidBackup(
 internal class AndroidConnectionBackupTest {
     @TempDir
     lateinit var directory: Path
+
+    @Test
+    fun `preview keeps the authenticated Android archive and applies only confirmed sections`() {
+        val input = directory.resolve("pending.ozb")
+        Files.write(input, portableAndroidBackup())
+        val document = AndroidConnectionBackup.open(input)
+        assertEquals(BackupCategory.standard, document.availableCategories())
+        Files.write(input, byteArrayOf(1, 2, 3))
+        val current = DesktopBackupData(DesktopUserPreferences(languageTag = "en"), emptyList())
+        val selected = setOf(BackupCategory.MASQUE)
+        val restored = document.restore(current, selected).data
+        assertEquals(selected, restored.categories)
+        assertEquals(current.preferences, restored.preferences)
+        assertEquals(current.warpProfiles, restored.warpProfiles)
+        assertEquals(current.byeDpiSettings, restored.byeDpiSettings)
+        assertEquals("H2", restored.masqueTransport)
+    }
 
     @Test
     fun `genuine Android archive retains chosen profiles and chain within desktop cap`() {

@@ -26,11 +26,7 @@ internal data class FptnSniContentState(
     val hint: String,
     val reset: String,
     val save: String,
-    val enabled: Boolean = true,
-    val resetEnabled: Boolean = true,
-    val saveEnabled: Boolean = true,
-    val supportingText: String? = null,
-    val error: Boolean = false,
+    val error: String? = null,
 )
 
 @Composable
@@ -46,23 +42,23 @@ internal fun FptnSniContent(
         state.description, style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
     )
-    val supporting: (@Composable () -> Unit)? = state.supportingText?.let { text ->
+    val supporting: (@Composable () -> Unit)? = state.error?.let { text ->
         { Text(text) }
     }
     OutlinedTextField(
         value = state.draft, onValueChange = onChange,
         label = { Text(state.hint) },
         supportingText = supporting,
-        isError = state.error, enabled = state.enabled, singleLine = true,
+        isError = state.error != null, singleLine = true,
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("fptn_sni_field"),
     )
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(
-            onClick = onReset, enabled = state.enabled && state.resetEnabled,
+            onClick = onReset,
             modifier = Modifier.weight(1f).testTag("fptn_sni_reset"),
         ) { Text(state.reset) }
         TextButton(
-            onClick = onSave, enabled = state.enabled && state.saveEnabled,
+            onClick = { if (state.draft.isNotBlank()) onSave() },
             modifier = Modifier.testTag("fptn_sni_save"),
         ) { Text(state.save) }
     }

@@ -1,7 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -143,7 +143,7 @@ internal class MainEngineConfigurationRecoveryTest : MainOrchestrationFixture() 
         app(SettingsDestination.Fptn) {
             click(onNodeWithTag("fptn_bypass_card"))
             val input = onNodeWithTag("fptn_sni_field")
-            onNodeWithTag("fptn_sni_reset").assertIsNotEnabled()
+            onNodeWithTag("fptn_sni_reset").assertIsEnabled()
             input.performTextReplacement("invalid..example")
             settle()
             click(onNodeWithTag("fptn_sni_save"))
@@ -158,10 +158,10 @@ internal class MainEngineConfigurationRecoveryTest : MainOrchestrationFixture() 
             assertEquals(initial, preferences.load())
             click(onNodeWithTag("fptn_sni_save"))
             assertEquals(initial.copy(fptnSniDomain = "valid.example"), preferences.load())
-            onNodeWithTag("fptn_sni_save").assertIsNotEnabled()
+            onNodeWithTag("fptn_sni_save").assertIsEnabled()
             click(onNodeWithTag("fptn_sni_reset"))
             assertEquals(DEFAULT_FPTN_SNI_DOMAIN, preferences.load().fptnSniDomain)
-            onNodeWithTag("fptn_sni_reset").assertIsNotEnabled()
+            onNodeWithTag("fptn_sni_reset").assertIsEnabled()
         }
         assertEquals(initial, preferences.load())
     }

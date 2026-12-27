@@ -73,6 +73,8 @@ class DesktopAppBackupFailureTest {
                 exportButton.assertIsDisplayed()
                 exportButton.performClick()
                 settle()
+                onNodeWithText("Продолжить").performClick()
+                settle()
                 onNodeWithText("Не удалось прочитать подписки, поэтому резервная копия не создана.")
                     .assertIsDisplayed()
             }

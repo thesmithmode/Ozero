@@ -8,7 +8,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -144,6 +147,9 @@ class DesktopAppAutoModePriorityTest {
                     onNodeWithText("2. ByeDPI").assertExists()
                     onNodeWithText("3. WARP").assertExists()
                     onNodeWithText("Не удалось сохранить порядок Auto-режима.").assertExists()
+                    onNode(
+                        hasText("Не удалось сохранить порядок Auto-режима.") and hasAnyAncestor(hasScrollAction()),
+                    ).assertDoesNotExist()
                     assertArrayEquals(
                         originalBytes,
                         Files.readAllBytes(displacedDirectory.resolve(settingsFile.fileName)),

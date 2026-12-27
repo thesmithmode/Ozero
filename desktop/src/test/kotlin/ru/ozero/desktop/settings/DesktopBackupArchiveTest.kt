@@ -36,6 +36,9 @@ class DesktopBackupArchiveTest {
             routingConfig = RoutingConfig(),
             byeDpiSettings = DesktopByeDpiSettings(useUiMode = true),
         )
+        val customDns = combined.copy(
+            byeDpiSettings = combined.byeDpiSettings.copy(dnsServers = listOf("9.9.9.9", "149.112.112.112")),
+        )
         val cases = listOf(
             9 to base,
             10 to partial,
@@ -53,6 +56,8 @@ class DesktopBackupArchiveTest {
                 ),
             ),
             10 to combined.copy(categories = setOf(BackupCategory.MASQUE)),
+            21 to customDns,
+            10 to customDns.copy(categories = setOf(BackupCategory.MASQUE)),
         )
         cases.forEach { (expected, data) ->
             val archive = DesktopBackupArchive.encrypt(data, password)
@@ -71,8 +76,9 @@ class DesktopBackupArchiveTest {
     fun `historical version remains readable and next unknown version is rejected`() {
         val password = "file-test-password".toCharArray()
         val historical = versionSixDocument()
-        val unsupported = JSONObject(historical.toString()).put("version", 21)
-        val cases = listOf(6 to historical, 21 to unsupported)
+        val missingDns = JSONObject(historical.toString()).put("version", 21)
+        val unsupported = JSONObject(historical.toString()).put("version", 22)
+        val cases = listOf(6 to historical, 21 to missingDns, 22 to unsupported)
         cases.forEach { (version, document) ->
             val archive = legacyArchive(document.toString(), version, password)
             if (version == 6) {

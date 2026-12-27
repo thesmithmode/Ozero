@@ -4,7 +4,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -45,7 +48,7 @@ internal class DesktopByeDpiStrategyScreenTest {
                 }
             }
         }
-        onNodeWithTag("desktop-byedpi-strategy-previous").assertIsDisplayed().performClick()
+        onNodeWithTag("strategy_previous").assertIsDisplayed().performClick()
         runOnIdle { assertEquals(1, opened) }
     }
 
@@ -72,14 +75,44 @@ internal class DesktopByeDpiStrategyScreenTest {
                 }
             }
         }
-        onNodeWithText("Telegram (основные)").assertIsDisplayed()
+        onNodeWithText("Telegram (основные)", substring = true).assertIsDisplayed()
         onNodeWithText("The network may have changed", substring = true).assertIsDisplayed()
         assertEquals(0, starts)
         assertEquals(emptyList<DesktopByeDpiStrategyResult>(), applied)
         val apply = DesktopStrings.get("strategy_test_apply", "en")
-        onNodeWithTag("desktop-byedpi-strategy-screen").performScrollToNode(hasText(apply))
+        onNodeWithTag("strategy_results").performScrollToNode(hasText(apply))
         onNodeWithText(apply).performClick()
         runOnIdle { assertEquals(listOf(result), applied) }
+    }
+
+    @Test
+    fun `shared rows preserve details and never offer unsuccessful results`() = runComposeUiTest {
+        val added = mutableListOf<String>()
+        val success = DesktopByeDpiStrategyResult(
+            DesktopByeDpiStrategyCandidate("-s1", "-s1"),
+            listOf(DesktopByeDpiSiteResult("example.com", 24, 206)),
+        )
+        val unsupported = DesktopByeDpiStrategyResult(DesktopByeDpiStrategyCandidate("unsupported", null), emptyList())
+        setContent {
+            OzeroDesktopTheme(languageTag = "en") {
+                Box(Modifier.size(560.dp, 800.dp)) {
+                    DesktopByeDpiStrategyScreen(
+                        Modifier, DesktopByeDpiStrategyState(results = listOf(unsupported, success)),
+                        canStart = true, canApply = true, onBack = {}, onStart = {}, onStop = {},
+                        onApply = { error("Saving should not apply") },
+                        saved = DesktopSavedByeDpiPanel(edit = { _, _, args -> added.add(args) }),
+                    )
+                }
+            }
+        }
+        onNodeWithTag("strategy_item_1").performScrollTo().assertIsDisplayed()
+        onNodeWithText("0/0", substring = true).assertDoesNotExist()
+        onNodeWithTag("strategy_apply_1").assertDoesNotExist()
+        onNodeWithTag("strategy_save_1").assertDoesNotExist()
+        onNodeWithText(DesktopStrings.get("desktop_bye_strategy_details", "en")).performClick()
+        onNodeWithText("example.com: HTTP 206").assertIsDisplayed()
+        onNodeWithTag("strategy_save_0").performClick()
+        runOnIdle { assertEquals(listOf("-s1"), added) }
     }
 
     @Test
@@ -96,14 +129,18 @@ internal class DesktopByeDpiStrategyScreenTest {
                 }
             }
         }
+        onNodeWithTag("strategy_test_screen").assertIsDisplayed()
+        onNodeWithTag("scan_mode_selector").assertDoesNotExist()
+        onNodeWithTag("strategy_settings_btn").assertDoesNotExist()
         val defaults = DesktopByeDpiStrategyCatalog.defaultGroups
         assertEquals(5, defaults.size)
-        onNodeWithTag("desktop-byedpi-strategy-start").performClick()
+        onNodeWithTag("strategy_test_start_btn").performClick()
         runOnIdle { assertEquals(listOf(DesktopByeDpiStrategyCatalog.selectionId(defaults)), selected) }
-        onNodeWithTag("desktop-byedpi-strategy-group").performClick()
-        onNodeWithTag("desktop-byedpi-strategy-group-general").performClick()
-        onNodeWithTag("desktop-byedpi-strategy-groups-done").performScrollTo().performClick()
-        onNodeWithTag("desktop-byedpi-strategy-start").performClick()
+        onNodeWithTag("domain_lists_btn").performClick()
+        onNodeWithTag("domain_list_toggle_general").performScrollTo().performClick()
+        onNodeWithTag("domain_list_add_fab").assertDoesNotExist()
+        onNodeWithTag("domain_lists_sheet").performSemanticsAction(SemanticsActions.Dismiss)
+        onNodeWithTag("strategy_test_start_btn").performClick()
         runOnIdle {
             assertEquals(
                 listOf(
@@ -130,8 +167,8 @@ internal class DesktopByeDpiStrategyScreenTest {
             }
         }
         onNodeWithText(DesktopStrings.get("desktop_bye_strategy_assets_missing", "en")).assertIsDisplayed()
-        onNodeWithTag("desktop-byedpi-strategy-start").assertIsNotEnabled()
-        onNodeWithTag("desktop-byedpi-strategy-group").assertIsNotEnabled()
+        onNodeWithTag("strategy_test_start_btn").assertIsNotEnabled()
+        onNodeWithTag("domain_lists_btn").assertIsNotEnabled()
     }
 
     @ParameterizedTest
@@ -154,14 +191,16 @@ internal class DesktopByeDpiStrategyScreenTest {
                 }
             }
         }
-        onNodeWithTag("desktop-byedpi-strategy-group").assertIsNotEnabled()
-        onNodeWithTag("desktop-byedpi-strategy-start").assertDoesNotExist()
-        onNodeWithTag("desktop-byedpi-saved").performScrollTo().performClick()
-        onNodeWithTag("desktop-byedpi-saved-add").performScrollTo().assertIsNotEnabled()
-        onNodeWithTag("desktop-byedpi-strategy-stop").performScrollTo().assertIsDisplayed().performClick()
-        onNodeWithTag("desktop-byedpi-strategy-stop").assertDoesNotExist()
-        onNodeWithTag("desktop-byedpi-strategy-start").performScrollTo().assertIsEnabled().performClick()
-        onNodeWithTag("desktop-byedpi-saved-add").performScrollTo().assertIsEnabled()
+        onNodeWithTag("domain_lists_btn").assertIsNotEnabled()
+        onNodeWithTag("strategy_test_start_btn").assertDoesNotExist()
+        onNodeWithTag("saved_strategies_btn").performClick()
+        onNodeWithTag("add_manual_button").performScrollTo().assertIsNotEnabled()
+        onNodeWithTag("saved_strategies_sheet").performSemanticsAction(SemanticsActions.Dismiss)
+        onNodeWithTag("strategy_test_stop_btn").performScrollTo().assertIsDisplayed().performClick()
+        onNodeWithTag("strategy_test_stop_btn").assertDoesNotExist()
+        onNodeWithTag("strategy_test_start_btn").performScrollTo().assertIsEnabled().performClick()
+        onNodeWithTag("saved_strategies_btn").performClick()
+        onNodeWithTag("add_manual_button").performScrollTo().assertIsEnabled()
         runOnIdle {
             assertEquals(1, stops)
             assertEquals(1, starts)
@@ -193,16 +232,16 @@ internal class DesktopByeDpiStrategyScreenTest {
                 }
             }
         }
-        onNodeWithTag("desktop-byedpi-saved").performClick()
-        onNodeWithTag("desktop-byedpi-saved-add").performClick()
-        onNodeWithTag("desktop-byedpi-saved-confirm").assertIsNotEnabled()
-        onNodeWithTag("desktop-byedpi-saved-name").performTextInput("Retry candidate")
-        onNodeWithTag("desktop-byedpi-saved-args").performTextInput("-s2")
-        onNodeWithTag("desktop-byedpi-saved-confirm").performClick()
+        onNodeWithTag("saved_strategies_btn").performClick()
+        onNodeWithTag("add_manual_button").performClick()
+        onNodeWithTag("saved_strategy_confirm").assertIsNotEnabled()
+        onNodeWithTag("saved_strategy_name").performTextInput("Retry candidate")
+        onNodeWithTag("saved_strategy_command").performTextInput("-s2")
+        onNodeWithTag("saved_strategy_confirm").performClick()
         onNodeWithText(DesktopStrings.get("desktop_bye_strategy_library_failed", "en")).assertIsDisplayed()
         assertEquals(emptyList<DesktopSavedByeDpiStrategy>(), entries.value)
         runOnIdle { allowSave = true }
-        onNodeWithTag("desktop-byedpi-saved-confirm").performClick()
+        onNodeWithTag("saved_strategy_confirm").performClick()
         onNodeWithText("Retry candidate").assertIsDisplayed()
         runOnIdle {
             assertEquals(listOf("Retry candidate" to "-s2", "Retry candidate" to "-s2"), attempts)
@@ -242,21 +281,22 @@ internal class DesktopByeDpiStrategyScreenTest {
                 }
             }
         }
-        onNodeWithTag("desktop-byedpi-saved").performClick()
-        onNodeWithTag("desktop-byedpi-saved-add").performClick()
-        onNodeWithTag("desktop-byedpi-saved-name").performTextInput("Candidate")
-        onNodeWithTag("desktop-byedpi-saved-args").performTextInput("-s2")
-        onNodeWithTag("desktop-byedpi-saved-confirm").performClick()
+        onNodeWithTag("saved_strategies_btn").performClick()
+        onNodeWithTag("add_manual_button").performClick()
+        onNodeWithTag("saved_strategy_name").performTextInput("Candidate")
+        onNodeWithTag("saved_strategy_command").performTextInput("-s2")
+        onNodeWithTag("saved_strategy_confirm").performClick()
         onNodeWithText("Candidate").assertIsDisplayed()
         val id = runOnIdle {
             assertEquals(emptyList<String>(), applied)
             entries.value.single().id
         }
-        onNodeWithTag("desktop-byedpi-saved-menu-$id").performClick()
-        onNodeWithText(DesktopStrings.get("saved_strategy_pin", "en")).performClick()
-        onNodeWithText(DesktopStrings.get("desktop_bye_strategy_pinned", "en")).assertIsDisplayed()
+        onNodeWithContentDescription(DesktopStrings.get("saved_strategy_pin", "en")).performClick()
+        onNodeWithContentDescription(DesktopStrings.get("saved_strategy_unpin", "en")).assertIsDisplayed()
+        runOnIdle { assertEquals(true, entries.value.single().pinned) }
         onNodeWithText(DesktopStrings.get("saved_strategy_apply", "en")).performClick()
         onNodeWithText(DesktopStrings.get("desktop_bye_strategy_active", "en")).assertIsDisplayed()
+        onNodeWithTag("saved_apply_$id").assertIsNotEnabled()
         runOnIdle { assertEquals(listOf(id), applied) }
     }
 }

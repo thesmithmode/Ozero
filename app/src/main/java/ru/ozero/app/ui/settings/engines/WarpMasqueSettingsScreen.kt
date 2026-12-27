@@ -1,5 +1,6 @@
 package ru.ozero.app.ui.settings.engines
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.res.stringResource
@@ -17,6 +18,7 @@ fun WarpMasqueSettingsScreen(
     masqueViewModel: MasqueSettingsViewModel = hiltViewModel(),
     settingsViewModel: ru.ozero.app.ui.settings.SettingsViewModel = hiltViewModel(),
 ) {
+    BackHandler(onBack = onBack)
     val state by settingsViewModel.uiState.collectAsStateWithLifecycle()
     val currentEngine = (state as? ru.ozero.app.ui.settings.SettingsUiState.Content)?.model?.warpTransport
     val initialChoice = when (currentEngine) {
@@ -33,16 +35,7 @@ fun WarpMasqueSettingsScreen(
                 if (choice == WarpMasqueChoice.MASQUE) EngineId.MASQUE else EngineId.WARP,
             )
         },
-        warp = { controls ->
-            WarpEngineSettingsScreen(onBack = onBack, viewModel = warpViewModel, contentHeader = controls)
-        },
-        masque = { controls ->
-            MasqueSettingsScreen(
-                onBack = onBack,
-                viewModel = masqueViewModel,
-                contentHeader = controls,
-                titleRes = R.string.settings_warp_title,
-            )
-        },
+        warp = androidWarpProfile(onBack, warpViewModel),
+        masque = androidMasqueProfile(onBack, masqueViewModel, R.string.settings_warp_title),
     )
 }

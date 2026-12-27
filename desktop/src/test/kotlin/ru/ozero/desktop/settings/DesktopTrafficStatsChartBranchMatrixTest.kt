@@ -16,20 +16,9 @@ import java.util.Date
 import java.util.Locale
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.OzeroDesktopTheme
-import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopTrafficStatsChartBranchMatrixTest {
-    private val stopped = DesktopWarpConnection.Snapshot(
-        state = DesktopWarpConnection.State.STOPPED,
-        operationPending = false,
-        errorMessage = null,
-        activeProfileName = null,
-        peerHandshakeConfirmed = false,
-        receivedBytes = null,
-        sentBytes = null,
-    )
-
     private val hour = 3_600_000L
     private val day = 24L * hour
 
@@ -45,26 +34,20 @@ class DesktopTrafficStatsChartBranchMatrixTest {
     )
 
     @Test
-    fun `one missing live WARP counter uses the unavailable-counter fallback`() = runComposeUiTest {
+    fun `one missing WARP counter uses the unavailable-counter fallback`() = runComposeUiTest {
         setContent {
             Box(Modifier.size(900.dp, 1600.dp)) {
                 OzeroDesktopTheme {
                     DesktopTrafficStatsScreen(
-                        sessions = emptyList(),
-                        liveWarpSnapshot = stopped.copy(
-                            state = DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
-                            receivedBytes = 512,
-                            sentBytes = null,
-                        ),
+                        sessions = listOf(session("warp", "WARP", hour, 512).copy(txBytes = null)),
                     )
                 }
             }
         }
 
-        onNodeWithText(
-            "Текущий WARP-сеанс подключён, но runtime этой платформы не предоставляет доступные счётчики трафика.",
-        )
-            .assertExists()
+        onNodeWithText("↓ —").assertExists()
+        onNodeWithText("↑ —").assertExists()
+        onNodeWithTag("traffic_chart").assertDoesNotExist()
         onNodeWithText("Текущий WARP-сеанс").assertDoesNotExist()
         onNodeWithText("↓ 512 B").assertDoesNotExist()
     }
@@ -80,7 +63,7 @@ class DesktopTrafficStatsChartBranchMatrixTest {
         setContent {
             Box(Modifier.size(900.dp, 3800.dp)) {
                 OzeroDesktopTheme {
-                    DesktopTrafficStatsScreen(sessions = sessions, liveWarpSnapshot = stopped)
+                    DesktopTrafficStatsScreen(sessions = sessions)
                 }
             }
         }
@@ -126,7 +109,7 @@ class DesktopTrafficStatsChartBranchMatrixTest {
         setContent {
             Box(Modifier.size(900.dp, 3800.dp)) {
                 OzeroDesktopTheme {
-                    DesktopTrafficStatsScreen(sessions = sessions, liveWarpSnapshot = stopped)
+                    DesktopTrafficStatsScreen(sessions = sessions)
                 }
             }
         }

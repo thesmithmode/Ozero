@@ -118,6 +118,7 @@ class SettingsScreenStateMatrixTest {
         )
         val context = ApplicationProvider.getApplicationContext<Context>()
         val bannerTitle = context.getString(R.string.settings_always_on_banner_title)
+        val bannerBody = context.getString(R.string.settings_always_on_banner_body)
         val configureText = context.getString(R.string.settings_always_on_banner_configure)
         val state = mutableStateOf<SettingsUiState>(SettingsUiState.Loading)
         composeRule.setContent {
@@ -146,10 +147,13 @@ class SettingsScreenStateMatrixTest {
             if (shouldShow) {
                 composeRule.onNodeWithText(bannerTitle).performScrollTo()
                 titleNode.assertIsDisplayed()
+                composeRule.onNodeWithText(bannerBody).performScrollTo().assertIsDisplayed()
                 composeRule.onNodeWithText(configureText).performScrollTo()
                 composeRule.onNodeWithText(configureText).assertIsDisplayed()
             } else {
                 composeRule.onAllNodesWithText(bannerTitle).assertCountEquals(0)
+                composeRule.onAllNodesWithText(bannerBody).assertCountEquals(0)
+                composeRule.onAllNodesWithText(configureText).assertCountEquals(0)
             }
         }
     }

@@ -120,24 +120,13 @@ internal class SharedUiChecks(
     }
 
     fun aboutChannel() {
-        val offline = mutableStateOf(true)
         var opened = 0
-        var versions = 0
         render {
-            OzeroBackground(OzeroBackgroundState.Off) {
-                if (offline.value) {
-                    AboutContent("Version", "Channel", { opened++ }, enabled = false)
-                } else {
-                    AboutContent("Version", "Channel", { opened++ }, enabled = true, onVersionClick = { versions++ })
-                }
-            }
+            AboutContent("Version", "Channel", { opened++ })
         }
         ui.onNodeWithText("Version").assertHasNoClickAction()
-        ui.onNodeWithText("Channel").assertIsNotEnabled()
-        offline.value = false
+        ui.onNodeWithTag("about_telegram").assertIsDisplayed()
         ui.onNodeWithText("Channel").assertIsEnabled().performClick()
-        ui.onNodeWithTag("about_version").performClick()
-        assertEquals(1, versions)
         assertEquals(1, opened)
     }
 
@@ -304,15 +293,17 @@ internal class SharedUiChecks(
         render {
             AutoPriorityRows(
                 listOf("A", "B", "C"), { it }, { it }, { item, delta -> moves += item to delta },
-                null, "Order", "Up", "Down", visible = { it != "B" },
+                null, "Order", "Up", "Down",
             )
         }
-        ui.onNodeWithTag(SettingsTestTags.AUTO_PRIORITY_ITEM_PREFIX + "B").assertDoesNotExist()
+        ui.onNodeWithTag(SettingsTestTags.AUTO_PRIORITY_ITEM_PREFIX + "B").assertExists()
         ui.onNodeWithTag(SettingsTestTags.AUTO_PRIORITY_UP_PREFIX + "A").assertIsNotEnabled()
         ui.onNodeWithTag(SettingsTestTags.AUTO_PRIORITY_DOWN_PREFIX + "C").assertIsNotEnabled()
         ui.onNodeWithTag(SettingsTestTags.AUTO_PRIORITY_DOWN_PREFIX + "A").performClick()
+        ui.onNodeWithTag(SettingsTestTags.AUTO_PRIORITY_UP_PREFIX + "B").performClick()
+        ui.onNodeWithTag(SettingsTestTags.AUTO_PRIORITY_DOWN_PREFIX + "B").performClick()
         ui.onNodeWithTag(SettingsTestTags.AUTO_PRIORITY_UP_PREFIX + "C").performClick()
-        assertEquals(listOf("A" to 1, "C" to -1), moves)
+        assertEquals(listOf("A" to 1, "B" to -1, "B" to 1, "C" to -1), moves)
     }
 
     fun trafficResize(draw: () -> Unit) {

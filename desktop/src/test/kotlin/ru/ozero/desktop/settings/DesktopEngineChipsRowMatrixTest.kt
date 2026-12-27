@@ -36,14 +36,14 @@ import ru.ozero.desktop.OzeroDesktopTheme
 @OptIn(ExperimentalTestApi::class)
 class DesktopEngineChipsRowMatrixTest {
     @Test
-    fun `both priority arrows preserve each adjacent transport order`() {
+    fun `both priority arrows swap only immediate neighbours`() {
         for (block in listOf(listOf("WARP", "MASQUE"), listOf("MASQUE", "WARP"))) {
             val before = listOf("FPTN") + block
-            val after = block + "FPTN"
+            val after = listOf(block.first(), "FPTN", block.last())
             assertEquals(after, desktopMoveAutoChoice(before, "FPTN", 1))
-            assertEquals(after, desktopMoveAutoChoice(before, "WARP", -1))
+            assertEquals(after, desktopMoveAutoChoice(before, block.first(), -1))
             assertEquals(before, desktopMoveAutoChoice(after, "FPTN", -1))
-            assertEquals(before, desktopMoveAutoChoice(after, "WARP", 1))
+            assertEquals(before, desktopMoveAutoChoice(after, block.first(), 1))
         }
         assertEquals(
             listOf("WARP", "FPTN", "OPERA", "MASQUE"),

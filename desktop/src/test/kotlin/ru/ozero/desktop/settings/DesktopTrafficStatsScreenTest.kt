@@ -29,7 +29,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.OzeroDesktopTheme
-import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopTrafficStatsScreenTest {
@@ -67,16 +66,6 @@ class DesktopTrafficStatsScreenTest {
         mainClock.advanceTimeByFrame()
     }
 
-    private val stopped = DesktopWarpConnection.Snapshot(
-        state = DesktopWarpConnection.State.STOPPED,
-        operationPending = false,
-        errorMessage = null,
-        activeProfileName = null,
-        peerHandshakeConfirmed = false,
-        receivedBytes = null,
-        sentBytes = null,
-    )
-
     private val sessions = listOf(
         session("w1", "WARP", 2 * hour, 3L * 1024 * 1024, 512L * 1024, 2 * hour + 61_000),
         session("b1", "BYEDPI", 2 * day, 900L, 2048L, 75_000),
@@ -92,7 +81,6 @@ class DesktopTrafficStatsScreenTest {
                     Box(Modifier.size(480.dp, 900.dp)) {
                         DesktopTrafficStatsScreen(
                             sessions = listOf(sessions.first()),
-                            liveWarpSnapshot = stopped,
                             error = null,
                         )
                     }
@@ -117,8 +105,6 @@ class DesktopTrafficStatsScreenTest {
                     DesktopTrafficStatsScreen(
                         listState = listState,
                         sessions = sessions,
-                        liveWarpSnapshot = stopped,
-                        liveEngineId = "byedpi",
                         error = "Не удалось сохранить историю",
                         onDeleteSession = { deleted += it },
                         onClearSessions = { cleared++ },
@@ -129,10 +115,12 @@ class DesktopTrafficStatsScreenTest {
 
         onNodeWithText(
             "Сеанс BYEDPI активен. После завершения в истории появятся длительность и доступные счётчики трафика.",
-        ).assertExists()
+        ).assertDoesNotExist()
         onNodeWithText("Не удалось сохранить историю").assertExists()
         onNodeWithText("4 сессий").assertExists()
-        onNodeWithText("Счётчики трафика доступны для 3 из 4 сессий", substring = true).assertExists()
+        val stats = DesktopTrafficStatsModel.build(sessions, DesktopTrafficTimeframe.WEEK, nowMs = now)
+        assertEquals(3, stats.measuredSessionCount)
+        onNodeWithText("Счётчики трафика доступны для 3 из 4 сессий", substring = true).assertDoesNotExist()
 
         onNode(hasText("BYEDPI") and hasClickAction()).performClick()
         onNodeWithText("1 сессий").assertExists()
@@ -148,7 +136,7 @@ class DesktopTrafficStatsScreenTest {
         scrollToEnd(listState)
         onNodeWithText("Сеанс завершился с ошибкой или приложение было закрыто.").assertExists()
         onNodeWithText("Счётчики трафика для этой сессии недоступны").assertExists()
-        scrollToStart(listState)
+        onNodeWithTag(DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG).performScrollToNode(hasTestTag("sort_menu"))
 
         for (label in listOf("Сначала старые", "По объёму трафика", "По длительности", "Сначала новые")) {
             onNodeWithTag("sort_menu").performSemanticsAction(SemanticsActions.OnClick)
@@ -163,6 +151,7 @@ class DesktopTrafficStatsScreenTest {
         assertEquals(1, deleted.size)
         assertTrue(deleted.single() in sessions.map { it.id })
 
+        onNodeWithTag(DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG).performScrollToNode(hasTestTag("clear_sessions"))
         onNodeWithTag("clear_sessions").performClick()
         onNodeWithText("Очистить историю сессий?").assertExists()
         onNodeWithText("Отмена").performClick()
@@ -171,7 +160,7 @@ class DesktopTrafficStatsScreenTest {
         onNodeWithText("Очистить").performClick()
         assertEquals(1, cleared)
 
-        scrollToStart(listState)
+        onNodeWithTag(DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG).performScrollToNode(hasTestTag("sessions_toggle"))
         onNodeWithTag("sessions_toggle").performClick()
         scrollToStart(listState)
         for (label in listOf("1д", "30д", "1г", "Всё", "7д")) {
@@ -181,72 +170,34 @@ class DesktopTrafficStatsScreenTest {
     }
 
     @Test
-    fun `statistics screen explains empty, unmeasured, and live WARP states`() = runComposeUiTest {
-        var content by mutableStateOf(
-            Triple(emptyList<DesktopTrafficSession>(), stopped, null as String?),
-        )
-        val listState = LazyListState()
+    fun `empty history has the Android summary and no extra cards or clear action`() = runComposeUiTest {
         setContent {
-            Box(Modifier.size(900.dp, 3000.dp)) {
-                OzeroDesktopTheme {
-                    DesktopTrafficStatsScreen(
-                        listState = listState,
-                        sessions = content.first,
-                        liveWarpSnapshot = content.second,
-                        liveEngineId = content.third,
-                    )
-                }
-            }
+            OzeroDesktopTheme { DesktopTrafficStatsScreen(sessions = emptyList()) }
         }
-
-        onNodeWithText("Нет сохранённых завершённых сессий", substring = true).assertExists()
-        scrollToEnd(listState)
+        onNodeWithText("0 сессий").assertExists()
+        onNodeWithText("↓ 0 B").assertExists()
+        onNodeWithText("↑ 0 B").assertExists()
+        onNodeWithText("Нет сохранённых завершённых сессий", substring = true).assertDoesNotExist()
         onNodeWithTag("sessions_toggle").performClick()
-        scrollToEnd(listState)
-        onNodeWithText("Нет сохранённых сессий за выбранный период.").assertExists()
-
-        val activeWithoutCounters = stopped.copy(state = DesktopWarpConnection.State.ACTIVE_UNVERIFIED)
-        content = Triple(
-            listOf(session("u1", "MASQUE", hour, null, null, 5_000)),
-            activeWithoutCounters,
-            "WARP",
-        )
-        waitForIdle()
-        scrollToStart(listState)
-        onNodeWithText("Текущий WARP-сеанс подключён", substring = true).assertExists()
-        scrollToStart(listState)
-        onNodeWithText("runtime не предоставил счётчики трафика", substring = true).assertExists()
-
-        content = Triple(
-            content.first,
-            activeWithoutCounters.copy(receivedBytes = 1500L, sentBytes = 20L),
-            null,
-        )
-        waitForIdle()
-        scrollToStart(listState)
-        onNodeWithText("Текущий WARP-сеанс").assertExists()
-        onNodeWithText("↓ 1.5 KiB").assertExists()
-        onNodeWithText("↑ 20 B").assertExists()
+        onNodeWithTag("sort_menu").assertExists()
+        onNodeWithTag("clear_sessions").assertDoesNotExist()
+        onNodeWithText("Нет сохранённых сессий за выбранный период.").assertDoesNotExist()
     }
 
     @Test
-    fun `statistics screen states the exact measured traffic counter scope`() = runComposeUiTest {
+    fun `traffic totals count only completed sessions with both counters`() = runComposeUiTest {
+        val history = listOf(
+            session("measured", "WARP", hour, 1536, 20, 30_000),
+            session("partial", "WARP", hour, 320, null, 30_000),
+            session("running", "WARP", hour, 420, 230, 30_000, DesktopSessionStatus.RUNNING).copy(endedAt = null),
+        )
         setContent {
-            Box(Modifier.size(900.dp, 1200.dp)) {
-                OzeroDesktopTheme {
-                    DesktopTrafficStatsScreen(
-                        sessions = emptyList(),
-                        liveWarpSnapshot = stopped,
-                    )
-                }
-            }
+            OzeroDesktopTheme { DesktopTrafficStatsScreen(sessions = history) }
         }
-
-        onNodeWithText(
-            "Объёмы учитывают только сохранённые runtime-счётчики: WARP, суммарный " +
-                "трафик Linux policy-TUN-сессии и отдельный ByeDPI. В policy-TUN-сессию " +
-                "могут входить маршруты FPTN и URnetwork; разбивки по маршрутам нет.",
-        ).assertExists()
+        onNodeWithText("2 сессий").assertExists()
+        onNodeWithText("↓ 1.5 KiB").assertExists()
+        onNodeWithText("↑ 20 B").assertExists()
+        onNodeWithText("Текущий WARP-сеанс").assertDoesNotExist()
     }
 
     @Test
@@ -255,14 +206,14 @@ class DesktopTrafficStatsScreenTest {
         setContent {
             Box(Modifier.size(560.dp, 800.dp)) {
                 OzeroDesktopTheme {
-                    DesktopTrafficStatsScreen(sessions = history, liveWarpSnapshot = stopped)
+                    DesktopTrafficStatsScreen(sessions = history)
                 }
             }
         }
         onNodeWithText("↓ —").assertExists()
         onNodeWithText("↑ —").assertExists()
         onNodeWithText("↓ 0 B").assertDoesNotExist()
-        onNodeWithText("Объём данных не подменяется нулями.", substring = true).assertExists()
+        onNodeWithText("Объём данных не подменяется нулями.", substring = true).assertDoesNotExist()
         history = listOf(session("zero", "FPTN", hour, 0L, 0L, 30_000))
         waitForIdle()
         onNodeWithText("↓ 0 B").assertExists()
@@ -280,7 +231,6 @@ class DesktopTrafficStatsScreenTest {
                     DesktopTrafficStatsScreen(
                         listState = listState,
                         sessions = remaining,
-                        liveWarpSnapshot = stopped,
                         onDeleteSession = { id -> remaining = remaining.filterNot { it.id == id } },
                     )
                 }
@@ -309,7 +259,6 @@ class DesktopTrafficStatsScreenTest {
                             session("warp", "WARP", hour, 1024, 512, 10_000),
                             session("byedpi", "BYEDPI", 2 * hour, 2048, 1024, 20_000),
                         ),
-                        liveWarpSnapshot = stopped,
                     )
                 }
             }
@@ -325,8 +274,8 @@ class DesktopTrafficStatsScreenTest {
 
     @Test
     fun `screen matrix recovers from load failure and updates partial stats across timeframes`() = runComposeUiTest {
-        var content by mutableStateOf<Triple<List<DesktopTrafficSession>, String?, DesktopWarpConnection.Snapshot>>(
-            Triple(emptyList<DesktopTrafficSession>(), "Не удалось загрузить историю", stopped),
+        var content by mutableStateOf<Pair<List<DesktopTrafficSession>, String?>>(
+            emptyList<DesktopTrafficSession>() to "Не удалось загрузить историю",
         )
         setContent {
             Box(Modifier.size(900.dp, 1800.dp)) {
@@ -334,40 +283,35 @@ class DesktopTrafficStatsScreenTest {
                     DesktopTrafficStatsScreen(
                         sessions = content.first,
                         error = content.second,
-                        liveWarpSnapshot = content.third,
                     )
                 }
             }
         }
 
         onNodeWithText("Не удалось загрузить историю").assertExists()
-        onNodeWithText("Нет сохранённых завершённых сессий", substring = true).assertExists()
+        onNodeWithText("0 сессий").assertExists()
 
-        content = Triple(
+        content = Pair(
             listOf(
                 session("recent-measured", "BYEDPI", hour, 1024, 512, 60_000),
                 session("older-unmeasured", "MASQUE", 10 * day, null, null, 30_000),
             ),
             null,
-            stopped.copy(
-                state = DesktopWarpConnection.State.VERIFIED,
-                receivedBytes = 2048,
-                sentBytes = 512,
-            ),
         )
         waitForIdle()
 
         onNodeWithText("Не удалось загрузить историю").assertDoesNotExist()
-        onNodeWithText("Текущий WARP-сеанс").assertExists()
+        onNodeWithText("↓ 1.0 KiB").assertExists()
         onNodeWithText("1 сессий").assertExists()
 
         onNodeWithText("Всё").performClick()
         onNodeWithText("2 сессий").assertExists()
-        onNodeWithText("Счётчики трафика доступны для 1 из 2 сессий", substring = true).assertExists()
+        onNodeWithText("↓ 1.0 KiB").assertExists()
+        onNodeWithText("↑ 512 B").assertExists()
 
         onNode(hasText("MASQUE") and hasClickAction()).performClick()
-        onNodeWithText("История содержит 1 сессий, но runtime не предоставил счётчики трафика", substring = true)
-            .assertExists()
+        onNodeWithText("↓ —").assertExists()
+        onNodeWithText("↑ —").assertExists()
 
         onNodeWithText("1д").performClick()
         onNodeWithText("1 сессий").assertExists()
@@ -376,23 +320,18 @@ class DesktopTrafficStatsScreenTest {
     }
 
     @Test
-    fun `verified live WARP counters appear without saved sessions`() = runComposeUiTest {
+    fun `WARP counters enter history only when the session finishes`() = runComposeUiTest {
+        val finished = session("warp", "WARP", hour, 4096, 2048, 30_000)
+        var row by mutableStateOf(finished.copy(status = DesktopSessionStatus.RUNNING, endedAt = null))
         setContent {
-            Box(Modifier.size(900.dp, 1200.dp)) {
-                OzeroDesktopTheme {
-                    DesktopTrafficStatsScreen(
-                        sessions = emptyList(),
-                        liveWarpSnapshot = stopped.copy(
-                            state = DesktopWarpConnection.State.VERIFIED,
-                            receivedBytes = 4096,
-                            sentBytes = 2048,
-                        ),
-                    )
-                }
-            }
+            OzeroDesktopTheme { DesktopTrafficStatsScreen(sessions = listOf(row)) }
         }
-
-        onNodeWithText("Текущий WARP-сеанс").assertExists()
+        onNodeWithText("0 сессий").assertExists()
+        onNodeWithText("↓ 4.0 KiB").assertDoesNotExist()
+        onNodeWithText("↑ 2.0 KiB").assertDoesNotExist()
+        row = finished
+        waitForIdle()
+        onNodeWithText("1 сессий").assertExists()
         onNodeWithText("↓ 4.0 KiB").assertExists()
         onNodeWithText("↑ 2.0 KiB").assertExists()
     }
@@ -411,7 +350,6 @@ class DesktopTrafficStatsScreenTest {
                     DesktopTrafficStatsScreen(
                         listState = listState,
                         sessions = sessions,
-                        liveWarpSnapshot = stopped,
                     )
                 }
             }
@@ -441,7 +379,7 @@ class DesktopTrafficStatsScreenTest {
         }
 
         fun sortBy(label: String) {
-            scrollToStart(listState)
+            onNodeWithTag(DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG).performScrollToNode(hasTestTag("sort_menu"))
             onNodeWithTag("sort_menu").performSemanticsAction(SemanticsActions.OnClick)
             onNodeWithText(label, substring = true).performSemanticsAction(SemanticsActions.OnClick)
             waitForIdle()
@@ -459,69 +397,47 @@ class DesktopTrafficStatsScreenTest {
     }
 
     @Test
-    fun `live counters recover from missing upload and clear stale values on disconnect`() = runComposeUiTest {
-        var snapshot by mutableStateOf(
-            stopped.copy(
-                state = DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
-                receivedBytes = 1L shl 60,
-                sentBytes = null,
-            )
-        )
+    fun `counters recover from missing upload and clear stale values after deletion`() = runComposeUiTest {
+        val row = session("warp", "WARP", hour, Long.MAX_VALUE, null, 30_000)
+        var history by mutableStateOf(listOf(row))
         setContent {
-            OzeroDesktopTheme {
-                DesktopTrafficStatsScreen(sessions = emptyList(), liveWarpSnapshot = snapshot, liveEngineId = "wArP")
-            }
+            OzeroDesktopTheme { DesktopTrafficStatsScreen(sessions = history) }
         }
-        val missing = "не предоставляет доступные счётчики"
-        onNodeWithText(missing, substring = true).assertExists()
-        onNodeWithText("Текущий WARP-сеанс").assertDoesNotExist()
-        snapshot = snapshot.copy(sentBytes = 37L)
+        onNodeWithText("↓ —").assertExists()
+        onNodeWithText("↑ —").assertExists()
+        history = listOf(row.copy(txBytes = 37))
         waitForIdle()
-        onNodeWithText(missing, substring = true).assertDoesNotExist()
         onNodeWithText("↓ 1024.0 PiB").assertExists()
         onNodeWithText("↑ 37 B").assertExists()
-        snapshot = stopped
+        history = emptyList()
         waitForIdle()
-        onNodeWithText("Текущий WARP-сеанс", substring = true).assertDoesNotExist()
+        onNodeWithText("0 сессий").assertExists()
         onNodeWithText("↓ 1024.0 PiB").assertDoesNotExist()
+        onNodeWithText("↑ 37 B").assertDoesNotExist()
     }
 
     @Test
-    fun `partial counters follow WARP verification and never show a one-sided total`() = runComposeUiTest {
-        var snapshot by mutableStateOf(stopped)
-        var status by mutableStateOf<String?>("Проверено")
+    fun `partial counters never show a one-sided total`() = runComposeUiTest {
+        var row by mutableStateOf(session("warp", "WARP", hour, 23, 19, 30_000))
         setContent {
-            CompositionLocalProvider(ru.ozero.desktop.LocalDesktopSessionStatus provides status) {
-                OzeroDesktopTheme {
-                    Box(Modifier.size(345.dp, 800.dp)) {
-                        DesktopTrafficStatsScreen(sessions = emptyList(), liveWarpSnapshot = snapshot)
-                    }
+            OzeroDesktopTheme {
+                Box(Modifier.size(345.dp, 800.dp)) {
+                    DesktopTrafficStatsScreen(sessions = listOf(row))
                 }
             }
         }
-        val verifying = "Проверка подключения WARP… Счётчики трафика недоступны."
-        val verified = "WARP · Проверено. Счётчики трафика недоступны."
-        val states = mapOf(
-            DesktopWarpConnection.State.ACTIVE_UNVERIFIED to verifying,
-            DesktopWarpConnection.State.VERIFIED to verified,
-        )
-        states.forEach { (state, expected) ->
-            listOf(null to 19L, 23L to null, null to null).forEach { (received, sent) ->
-                snapshot = stopped.copy(state = state, receivedBytes = received, sentBytes = sent)
-                waitForIdle()
-                onNodeWithText(expected).assertExists()
-                onNodeWithText("↓ 23 B").assertDoesNotExist()
-                onNodeWithText("↑ 19 B").assertDoesNotExist()
-            }
+        listOf(null to 19L, 23L to null, null to null).forEach { (received, sent) ->
+            row = row.copy(rxBytes = received, txBytes = sent)
+            waitForIdle()
+            onNodeWithText("↓ —").assertExists()
+            onNodeWithText("↑ —").assertExists()
+            onNodeWithText("↓ 23 B").assertDoesNotExist()
+            onNodeWithText("↑ 19 B").assertDoesNotExist()
         }
-        status = null
-        waitForIdle()
-        onNodeWithText(verified).assertDoesNotExist()
-        onNodeWithText("не предоставляет доступные счётчики", substring = true).assertExists()
-        snapshot = snapshot.copy(receivedBytes = 23L, sentBytes = 19L)
+        row = row.copy(rxBytes = 23L, txBytes = 19L)
         waitForIdle()
         val received = onNodeWithText("↓ 23 B").fetchSemanticsNode().boundsInRoot
         val sent = onNodeWithText("↑ 19 B").fetchSemanticsNode().boundsInRoot
-        assertTrue(received.bottom <= sent.top)
+        assertTrue(received.right <= sent.left)
     }
 }

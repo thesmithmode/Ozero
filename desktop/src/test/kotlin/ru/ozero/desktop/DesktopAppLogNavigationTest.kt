@@ -18,7 +18,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
-import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
@@ -51,7 +50,7 @@ class DesktopAppLogNavigationTest {
 
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
-    fun `logs destination refreshes startup event and clears it only after confirmation`() {
+    fun `logs destination refreshes startup event and clears it immediately`() {
         val routingPolicyStore = DesktopRoutingPolicyStore()
         val logStore = DesktopLogStore(home.resolve("logs/desktop.log"))
         DesktopAppTestFixture(home, routingPolicyStore, logStore).use { fixture ->
@@ -69,16 +68,9 @@ class DesktopAppLogNavigationTest {
                 waitForIdle()
                 onNodeWithText("Desktop запущен", substring = true).assertIsDisplayed()
 
-                onNodeWithText("Очистить").performClick()
-                onNodeWithText("Очистить журнал?").assertIsDisplayed()
-                onNodeWithText("Отмена").performClick()
-                mainClock.advanceTimeBy(600)
-                onNodeWithText("Desktop запущен", substring = true).assertIsDisplayed()
-
-                onNodeWithText("Очистить").performClick()
-                onNodeWithText("Очистить журнал").performClick()
-                awaitText("Нет событий для выбранных фильтров.")
-                onNodeWithText("Нет событий для выбранных фильтров.").assertIsDisplayed()
+                onNodeWithTag("logs_clear_footer").performClick()
+                onNodeWithText("Очистить журнал?").assertDoesNotExist()
+                waitUntil(timeoutMillis = 10_000) { logStore.readRecent().isEmpty() }
                 assertTrue(logStore.readRecent().isEmpty())
             }
         }
@@ -106,20 +98,13 @@ class DesktopAppLogNavigationTest {
 
                 Files.delete(logFile)
                 Files.createDirectory(logFile)
-                onNodeWithText("Очистить").performClick()
-                onNodeWithText("Очистить журнал").performClick()
+                onNodeWithTag("logs_clear_footer").performClick()
                 awaitText("Не удалось очистить журнал на этом устройстве.")
                 onNodeWithText("Не удалось очистить журнал на этом устройстве.").assertIsDisplayed()
 
                 Files.delete(logFile)
                 logStore.append(DesktopLogStore.Level.INFO, "Fixture", "recovered event")
-                onNodeWithText("Обновить").performClick()
                 awaitText("recovered event")
-                assertEquals(
-                    0,
-                    onAllNodesWithText("Не удалось очистить журнал на этом устройстве.")
-                        .fetchSemanticsNodes().size,
-                )
             }
         }
 

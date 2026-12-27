@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -133,6 +134,8 @@ class EngineSettingsSharedScreenshotTest {
         onNodeWithTag("fptn_bypass_reality_sni_reality_chrome_149").performScrollTo().performClick()
         runOnIdle { assertEquals(FptnBypassMethod.SNI_REALITY_CHROME_149, bypass.value) }
         onNodeWithTag("fptn_sni_field").performScrollTo().assertIsDisplayed()
+        onNodeWithTag("fptn_sni_reset").assertIsEnabled()
+        onNodeWithTag("fptn_sni_save").assertIsEnabled()
         onNodeWithTag("fptn_close").performScrollTo().performClick()
         onNodeWithTag("fptn_back").performClick()
         runOnIdle { assertEquals(1, backs) }

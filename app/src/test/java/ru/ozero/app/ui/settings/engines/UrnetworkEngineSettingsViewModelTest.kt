@@ -178,7 +178,7 @@ class UrnetworkEngineSettingsViewModelTest {
             "src/main/java/ru/ozero/app/ui/settings/engines/UrnetworkEngineSettingsScreen.kt",
         ).readText()
         val checkIpBlock = source
-            .substringAfter("private fun SettingsCard(")
+            .substringAfter("private fun settingsModel(")
             .substringBefore("\nprivate fun ")
         assertTrue(checkIpBlock.contains("openUri"), "CheckIpRow обязан вызывать openUri")
         assertTrue(checkIpBlock.contains("https://ur.io/ip"), "CheckIpRow обязан передавать https://ur.io/ip")

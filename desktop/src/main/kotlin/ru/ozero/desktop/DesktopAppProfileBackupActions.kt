@@ -6,7 +6,6 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
-import java.nio.file.Path
 import java.util.Arrays
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.CancellationException
@@ -445,40 +444,108 @@ private fun DesktopAppState.canStartBackupImport(): Boolean {
 }
 
 internal fun DesktopAppState.importDesktopBackupCategories(requested: Set<BackupCategory>) {
-    if (requested.isEmpty() || !canStartBackupImport()) return
-    val source = backupDialogLauncher.chooseBackupFile(save = false) ?: return
-    val androidArchive = AndroidConnectionBackup.isAndroidArchive(source.toPath())
-    val password = if (androidArchive) CharArray(0) else backupDialogLauncher.requestPassword(confirm = false) ?: return
+    if (requested.isNotEmpty()) openBackup(requested, null)
+}
+
+internal fun DesktopAppState.previewDesktopBackup(publish: (DesktopBackupPreview) -> Unit) {
+    openBackup(emptySet(), publish)
+}
+
+private sealed interface OpenedBackup {
+    val available: Set<BackupCategory>
+
+    class Desktop(val data: DesktopBackupData) : OpenedBackup {
+        override val available get() = data.categories
+    }
+
+    class Android(val document: AndroidConnectionBackup.Document) : OpenedBackup {
+        override val available get() = androidArchive { document.availableCategories() }
+    }
+}
+
+private inline fun <T> androidArchive(block: () -> T): T = try {
+    block()
+} catch (failure: NoPortableAndroidConnectionsException) {
+    throw failure
+} catch (failure: Exception) {
+    throw InvalidAndroidConnectionArchive(failure)
+}
+
+private class BackupImportContext(
+    val onboarding: Boolean,
+    val language: String,
+    val dialogs: DesktopBackupDialogLauncher,
+)
+
+private fun DesktopAppState.openBackup(
+    requested: Set<BackupCategory>,
+    publish: ((DesktopBackupPreview) -> Unit)?,
+) {
+    if (!canStartBackupImport()) return
+    val source = backupDialogLauncher.chooseBackupFile(save = false)?.toPath() ?: return
+    val android = AndroidConnectionBackup.isAndroidArchive(source)
+    val password = if (android) CharArray(0) else backupDialogLauncher.requestPassword(confirm = false) ?: return
     // The modal dialog can dispatch a new connection or refresh before it closes.
     if (!canStartBackupImport()) {
         password.fill('\u0000')
         return
     }
-    val onboardingImport = onboarding
-    val backupDialogs = backupDialogLauncher
-    val importLanguage = DesktopStrings.resolveTag(userPreferences.languageTag)
-    launchDesktopBackup(password, restoring = true) {
-        val result = try {
-            Result.success(
-                prepareBackupImport(
-                    source.toPath(),
-                    androidArchive,
-                    password,
-                    requested,
-                    onboardingImport,
-                    importLanguage,
-                    backupDialogs,
-                ),
-            )
+    val context = BackupImportContext(
+        onboarding, DesktopStrings.resolveTag(userPreferences.languageTag), backupDialogLauncher,
+    )
+    launchDesktopBackup(password, restoring = publish == null) {
+        val opened = try {
+            if (android) {
+                OpenedBackup.Android(androidArchive { AndroidConnectionBackup.open(source) })
+            } else {
+                try {
+                    OpenedBackup.Desktop(DesktopBackupArchive.read(source, password, emptySet()))
+                } finally {
+                    password.fill(0.toChar())
+                }
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            Result.failure(failure)
-        } finally {
-            password.fill('\u0000')
+            withContext(Dispatchers.Main) { publishBackupImport(Result.failure(failure), requested) }
+            return@launchDesktopBackup
         }
-        withContext(NonCancellable + Dispatchers.Main) { publishBackupImport(result, requested) }
+        if (publish == null) {
+            importOpenedBackup(opened, requested, context)
+            return@launchDesktopBackup
+        }
+        val available = try {
+            opened.available
+        } catch (failure: Exception) {
+            withContext(Dispatchers.Main) { publishBackupImport(Result.failure(failure), requested) }
+            return@launchDesktopBackup
+        }
+        withContext(Dispatchers.Main) {
+            // Keep the authenticated snapshot. The selected file may change while the dialog is open.
+            publish(DesktopBackupPreview(available) { selected ->
+                if (selected.isNotEmpty() && available.containsAll(selected) && canStartBackupImport()) {
+                    launchDesktopBackup(CharArray(0), restoring = true) {
+                        importOpenedBackup(opened, selected, context)
+                    }
+                }
+            })
+        }
     }
+}
+
+private suspend fun DesktopAppState.importOpenedBackup(
+    opened: OpenedBackup,
+    requested: Set<BackupCategory>,
+    context: BackupImportContext,
+) {
+    val result = try {
+        Result.success(prepareBackupImport(opened, requested, context))
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        Result.failure(failure)
+    }
+    withContext(NonCancellable + Dispatchers.Main) { publishBackupImport(result, requested) }
 }
 
 private class InvalidAndroidConnectionArchive(cause: Exception) : Exception(cause)
@@ -491,15 +558,13 @@ private class ImportedDesktopBackup(
 )
 
 private suspend fun DesktopAppState.prepareBackupImport(
-    source: Path,
-    androidArchive: Boolean,
-    password: CharArray,
+    opened: OpenedBackup,
     requested: Set<BackupCategory>,
-    onboardingImport: Boolean,
-    importLanguage: String,
-    backupDialogs: DesktopBackupDialogLauncher,
+    context: BackupImportContext,
 ): ImportedDesktopBackup {
-    val transfer = if (androidArchive) {
+    val importLanguage = context.language
+    val backupDialogs = context.dialogs
+    val transfer = if (opened is OpenedBackup.Android) {
         val existing = if (BackupCategory.CORE in requested) {
             readCoreBackupSources()
         } else {
@@ -510,13 +575,7 @@ private suspend fun DesktopAppState.prepareBackupImport(
         } else {
             existing
         }
-        try {
-            AndroidConnectionBackup.read(source, connectionSettings, requested)
-        } catch (failure: NoPortableAndroidConnectionsException) {
-            throw failure
-        } catch (failure: Exception) {
-            throw InvalidAndroidConnectionArchive(failure)
-        }
+        androidArchive { opened.document.restore(connectionSettings, requested) }
     } else {
         null
     }
@@ -541,8 +600,13 @@ private suspend fun DesktopAppState.prepareBackupImport(
         }
         if (!accepted) throw BackupImportConfirmationDeclined()
     }
-    val archive = transfer?.data ?: DesktopBackupArchive.read(source, password, requested)
-    return ImportedDesktopBackup(restoreDesktopBackup(archive, requested, onboardingImport), transfer)
+    val archive = when (opened) {
+        is OpenedBackup.Android -> requireNotNull(transfer).data
+        is OpenedBackup.Desktop -> opened.data.also {
+            if (BackupCategory.BYEDPI in requested) DesktopBackupArchive.validateByeDpiPlatform(it.byeDpiSettings)
+        }
+    }
+    return ImportedDesktopBackup(restoreDesktopBackup(archive, requested, context.onboarding), transfer)
 }
 
 private fun DesktopAppState.publishBackupImport(result: Result<ImportedDesktopBackup>, requested: Set<BackupCategory>) {

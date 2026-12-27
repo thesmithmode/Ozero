@@ -10,12 +10,12 @@ import ru.ozero.app.BuildConfig
 import ru.ozero.app.R
 
 @Composable
-fun AboutScreen(onBack: () -> Unit) {
+fun AboutScreen(appVersionName: String = BuildConfig.VERSION_NAME, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     SharedAboutScreen(
         title = stringResource(R.string.about_title),
-        version = stringResource(R.string.about_version, BuildConfig.VERSION_NAME),
+        version = stringResource(R.string.about_version, appVersionName),
         channel = stringResource(R.string.about_telegram_channel),
         onBack = onBack,
         openChannel = {

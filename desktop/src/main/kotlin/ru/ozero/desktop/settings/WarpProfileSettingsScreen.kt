@@ -11,14 +11,13 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import ru.ozero.app.ui.settings.engines.WarpEditScreen
-import ru.ozero.app.ui.settings.engines.WarpInfoDialog
+import ru.ozero.app.ui.settings.engines.WarpEditorState
 import ru.ozero.app.ui.settings.engines.WarpInfoLabels
 import ru.ozero.app.ui.settings.engines.WarpEditorLabels
 import ru.ozero.app.ui.settings.engines.WarpEditorPresentation
 import ru.ozero.app.ui.settings.engines.WarpProfileCallbacks
 import ru.ozero.app.ui.settings.engines.WarpProfilePresentation
-import ru.ozero.app.ui.settings.engines.WarpProfileScreen
+import ru.ozero.app.ui.settings.engines.WarpProfileState
 import ru.ozero.app.ui.settings.engines.WarpProfileScreenLabels
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.SHARED_POLICY_ENGINE_MESSAGE
@@ -50,18 +49,16 @@ internal data class WarpProfileActions(
     val onEdit: (WarpEditDraft) -> Boolean,
     val onDelete: (String) -> Unit,
     val sharedPolicy: Boolean = false,
-    val transportControls: @Composable () -> Unit = {},
 )
 
 private class WarpProfileDialogs {
     var editTarget by mutableStateOf<DesktopWarpProfileSlot?>(null)
     var editDraft by mutableStateOf<WarpEditDraft?>(null)
     var editError by mutableStateOf<String?>(null)
-    var infoDialogVisible by mutableStateOf(false)
 }
 
 @Composable
-internal fun WarpProfileSettingsScreen(
+internal fun desktopWarpProfile(
     modifier: Modifier = Modifier,
     scrollState: ScrollState = rememberScrollState(),
     profiles: List<DesktopWarpProfileSlot>,
@@ -76,7 +73,7 @@ internal fun WarpProfileSettingsScreen(
     cooldownRemainingMs: Long,
     actions: WarpProfileActions,
     onBack: () -> Unit = {},
-) {
+): WarpProfileState {
     val sharedPolicy = actions.sharedPolicy
     val selectedSlot = resolveDesktopWarpProfile(profiles, selectedProfileId)
     val inactiveStates = setOf(DesktopWarpConnection.State.STOPPED, DesktopWarpConnection.State.FAILED)
@@ -87,8 +84,8 @@ internal fun WarpProfileSettingsScreen(
     val dialogs = remember { WarpProfileDialogs() }
     val editFailed = desktopString("desktop_warp_edit_failed")
 
-    dialogs.editDraft?.let { draft ->
-        WarpEditScreen(
+    val editor = dialogs.editDraft?.let { draft ->
+        WarpEditorState(
             title = desktopString("warp_edit_title"),
             saveLabel = desktopString("warp_edit_save"),
             doHLabel = null,
@@ -111,12 +108,11 @@ internal fun WarpProfileSettingsScreen(
             },
             onCancel = { dialogs.editDraft = null },
         )
-        return
     }
 
     val errors = listOfNotNull(connectionSnapshot.errorMessage, importError)
         .filterNot { it == SHARED_POLICY_ENGINE_MESSAGE }.distinct()
-    WarpProfileScreen(
+    return WarpProfileState(
         modifier = modifier,
         labels = WarpProfileScreenLabels(
             title = desktopString("warp_settings_title"),
@@ -153,32 +149,21 @@ internal fun WarpProfileSettingsScreen(
         progressCurrent = registrationCurrent,
         progressTotal = registrationTotal,
         onBack = onBack,
-        onInfo = { dialogs.infoDialogVisible = true },
+        editor = editor,
         onGenerate = actions.onGenerate,
         onCancelGenerate = actions.onCancelGenerate,
         onImport = actions.onImport,
         canManage = canManageProfiles,
         canGenerate = canManageProfiles && cooldownRemainingMs == 0L,
-        contentHeader = actions.transportControls,
         emptyScrollState = scrollState,
         scrollModifier = Modifier.testTag(DESKTOP_WARP_SETTINGS_SCROLL_TEST_TAG),
         importSuccessCount = importSuccessCount,
-    )
-
-    WarpProfileInfoDialog(dialogs, infoLinkEnvironment)
-}
-
-@Composable
-private fun WarpProfileInfoDialog(dialogs: WarpProfileDialogs, environment: WarpInfoLinkEnvironment) {
-    if (!dialogs.infoDialogVisible) return
-    WarpInfoDialog(
-        labels = WarpInfoLabels(
+        info = WarpInfoLabels(
             title = desktopString("warp_info_title"),
             intro = desktopString("warp_info_intro"),
             close = desktopString("warp_info_close"),
         ),
-        onDismiss = { dialogs.infoDialogVisible = false },
-        onLinkClick = { url -> runCatching { environment.openLink(URI(url)) } },
+        onLinkClick = { url -> runCatching { infoLinkEnvironment.openLink(URI(url)) } },
     )
 }
 

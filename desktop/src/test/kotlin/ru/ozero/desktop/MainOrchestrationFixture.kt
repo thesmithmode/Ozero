@@ -20,6 +20,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
@@ -131,9 +132,17 @@ internal abstract class MainOrchestrationFixture {
     }
 
     protected fun ComposeUiTest.confirmBackupImport() {
+        awaitState { onAllNodes(hasText("Импортировать настройки") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         click("Импортировать настройки")
-        awaitMessage("Заменить текущие настройки?")
-        click("Продолжить импорт")
+        awaitMessage("Что восстановить?")
+        click("Продолжить")
+    }
+
+    protected fun ComposeUiTest.confirmBackupExport() {
+        awaitState { onAllNodes(hasText("Экспортировать настройки") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        click("Экспортировать настройки")
+        awaitMessage("Что бэкапить?")
+        click("Продолжить")
     }
 
     protected fun ComposeUiTest.click(text: String) = click(onNode(hasText(text) and hasClickAction()))

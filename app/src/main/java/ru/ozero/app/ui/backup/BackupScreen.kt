@@ -3,24 +3,17 @@ package ru.ozero.app.ui.backup
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.Saver
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.R
@@ -36,7 +29,6 @@ fun BackupScreen(
     modifier: Modifier = Modifier,
 ) {
     val backup = rememberOnboardingBackupController(viewModel)
-    var showExportDialog by rememberSaveable { mutableStateOf(false) }
 
     SharedBackupScreen(
         title = stringResource(R.string.backup_title),
@@ -44,29 +36,24 @@ fun BackupScreen(
         backDescription = stringResource(R.string.settings_back),
         showTopBar = showTopBar,
         modifier = modifier,
-        snackbarHost = { SnackbarHost(backup.snackbar, modifier = Modifier.padding(bottom = 80.dp)) },
+        snackbar = backup.snackbar,
         warning = if (showWarning) stringResource(R.string.backup_warning) else null,
         exportLabel = stringResource(R.string.backup_export_button),
         importLabel = stringResource(R.string.backup_import_button),
         busy = backup.busy,
         enabled = backup.enabled,
         importOnly = importOnly,
-        onExport = { showExportDialog = true },
-        onImport = backup.onImport,
-    )
-
-    if (showExportDialog) {
-        CategoryPickerDialog(
+        exportPicker = BackupPicker(
             title = stringResource(R.string.backup_select_export_title),
+            labels = BackupCategory.ALL.associateWith { stringResource(it.labelRes()) },
             available = BackupCategory.ALL,
             initiallySelected = BackupCategory.ALL,
-            onConfirm = { selected ->
-                showExportDialog = false
-                backup.onExport(selected)
-            },
-            onDismiss = { showExportDialog = false },
-        )
-    }
+            confirmLabel = stringResource(R.string.backup_confirm),
+            cancelLabel = stringResource(R.string.backup_cancel),
+            onConfirm = backup.onExport,
+        ),
+        onImport = backup.onImport,
+    )
 
     OnboardingBackupDialogs(backup)
 }
@@ -197,16 +184,6 @@ private fun BackupResultEffects(
     }
 }
 
-// Preserve only the unconfirmed category draft, never the authorization for a returned document URI.
-// An empty selection is significant: a rotation must not silently select every sensitive section.
-private val backupCategoryDraftSaver = Saver<Set<BackupCategory>, String>(
-    save = { selected -> selected.joinToString(",") { it.name } },
-    restore = { encoded ->
-        val names = encoded.split(',').toSet()
-        BackupCategory.ALL.filterTo(linkedSetOf()) { it.name in names }
-    },
-)
-
 @Composable
 internal fun CategoryPickerDialog(
     title: String,
@@ -217,40 +194,23 @@ internal fun CategoryPickerDialog(
     onConfirm: (Set<BackupCategory>) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var selected by rememberSaveable(stateSaver = backupCategoryDraftSaver) { mutableStateOf(initiallySelected) }
-
     BackupCategoryPicker(
-        title = title,
-        options = BackupCategory.ALL.map { category ->
-            val enabled = category in available
-            BackupCategoryOption(
-                id = category.name,
-                label = stringResource(category.labelRes()),
-                checked = enabled && category in selected,
-                enabled = enabled,
-                checkboxTag = BackupTestTags.CATEGORY_CHECKBOX_PREFIX + category.name,
-            )
-        },
-        confirmLabel = stringResource(R.string.backup_confirm),
-        cancelLabel = stringResource(R.string.backup_cancel),
-        confirmEnabled = confirmEnabled && selected.intersect(available).isNotEmpty(),
-        confirmTag = BackupTestTags.CATEGORY_CONFIRM,
-        cancelTag = BackupTestTags.CATEGORY_CANCEL,
-        onToggle = { id, checked ->
-            val category = BackupCategory.ALL.first { it.name == id }
-            selected = if (checked) selected + category else selected - category
-        },
-        onConfirm = { onConfirm(selected.intersect(available)) },
-        onDismiss = onDismiss,
-        before = {
-            val replacingSingbox = BackupCategory.SINGBOX in selected && BackupCategory.SINGBOX in available
-            if (warnSingboxReplacement && replacingSingbox) {
-                Text(
-                    stringResource(R.string.backup_singbox_replace_warning),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-        },
+        BackupPicker(
+            title = title,
+            labels = BackupCategory.ALL.associateWith { stringResource(it.labelRes()) },
+            available = available,
+            initiallySelected = initiallySelected,
+            confirmLabel = stringResource(R.string.backup_confirm),
+            cancelLabel = stringResource(R.string.backup_cancel),
+            confirmEnabled = confirmEnabled,
+            onConfirm = onConfirm,
+            onDismiss = onDismiss,
+            replacementWarnings = if (warnSingboxReplacement) {
+                mapOf(BackupCategory.SINGBOX to stringResource(R.string.backup_singbox_replace_warning))
+            } else {
+                emptyMap()
+            },
+        ),
     )
 }
 

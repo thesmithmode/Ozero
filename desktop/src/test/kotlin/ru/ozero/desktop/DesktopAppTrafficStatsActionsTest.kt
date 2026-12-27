@@ -90,8 +90,9 @@ class DesktopAppTrafficStatsActionsTest {
                 onNodeWithText("Очистить историю сессий?").assertIsDisplayed()
                 onNodeWithText("Очистить").performSemanticsAction(SemanticsActions.OnClick)
                 awaitHistoryHeader("сессий")
-                scrollToNode("Нет сохранённых сессий за выбранный период.")
-                onNodeWithText("Нет сохранённых сессий за выбранный период.", substring = true).assertIsDisplayed()
+                scrollToNode("0 сессий")
+                onNodeWithText("0 сессий").assertIsDisplayed()
+                onNodeWithTag("clear_sessions").assertDoesNotExist()
             }
         }
 

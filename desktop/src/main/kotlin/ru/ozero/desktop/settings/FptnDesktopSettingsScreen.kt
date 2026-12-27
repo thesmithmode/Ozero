@@ -74,10 +74,9 @@ fun FptnDesktopSettingsScreen(
     val canSelectServer = !sharedPolicy && canSelectFptnServer(state, operationPending)
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val savedMessage = desktopString("desktop_fptn_token_saved")
+    val savedMessage = desktopString("fptn_token_saved")
     var tokenDraft by remember(servers, savedToken) { mutableStateOf(savedToken) }
     var tokenEditing by remember(servers, savedToken) { mutableStateOf(servers.isEmpty()) }
-    val duplicateNames = remember(servers) { servers.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys }
     val autoLabel = desktopString("fptn_server_auto")
     FptnSharedScreen(
         modifier = modifier, title = desktopString("fptn_settings_title"), onBack = onBack, snackbar = snackbar,
@@ -98,7 +97,6 @@ fun FptnDesktopSettingsScreen(
             } else {
                 bypassMethod.displayName
             },
-            bypassEnabled = true,
             serverTitle = desktopString("fptn_section_servers"),
             serverSummary = when {
                 servers.isEmpty() -> desktopString("fptn_no_token")
@@ -112,7 +110,6 @@ fun FptnDesktopSettingsScreen(
                     server, server.name, fptnCountryFlag(server.countryCode),
                     !tokenActions.autoSelect && server == selectedServer,
                     "fptn_server_${FptnDesktopServerSelection.serverId(server)}",
-                    detail = "${server.host}:${server.port}".takeIf { server.name in duplicateNames },
                     onSelect = { onSelectServer(server) },
                 )
             },
@@ -147,13 +144,7 @@ fun FptnDesktopSettingsScreen(
                     hint = desktopString("fptn_sni_hint"),
                     reset = desktopString("fptn_sni_reset"),
                     save = desktopString("fptn_sni_save"),
-                    enabled = canSelectServer,
-                    resetEnabled = sniEditorState.saved != DEFAULT_FPTN_SNI_DOMAIN ||
-                        sniEditorState.draft != DEFAULT_FPTN_SNI_DOMAIN,
-                    saveEnabled = sniEditorState.draft != sniEditorState.saved,
-                    supportingText = sniEditorState.error
-                        ?: desktopString("desktop_fptn_saved_value", sniEditorState.saved),
-                    error = sniEditorState.error != null,
+                    error = sniEditorState.error,
                 ),
                 change = sniEditorActions.onChange, reset = sniEditorActions.onReset, save = sniEditorActions.onSave,
             )

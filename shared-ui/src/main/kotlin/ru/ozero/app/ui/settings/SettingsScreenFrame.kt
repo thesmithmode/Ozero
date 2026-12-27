@@ -64,7 +64,6 @@ internal fun SettingsScreenRenderer(
     scrollState: LazyListState,
     modifier: Modifier = Modifier,
     scrollModifier: Modifier = Modifier,
-    securityBanner: @Composable () -> Unit = {},
 ) {
     SettingsScreenFrame(title, backLabel, onBack, model == null, modifier) { padding ->
         if (model != null) {
@@ -72,7 +71,6 @@ internal fun SettingsScreenRenderer(
                 model = model,
                 scrollState = scrollState,
                 modifier = scrollModifier.padding(padding),
-                securityBanner = securityBanner,
             )
         }
     }

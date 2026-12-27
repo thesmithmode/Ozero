@@ -56,7 +56,13 @@ data class UrnetworkDesktopLocationChoice(
     }
 }
 
-internal data class UrnetworkDesktopLocationItem(val location: UrnetworkDesktopLocationChoice, val providers: Int?)
+internal data class UrnetworkDesktopLocationItem(
+    val location: UrnetworkDesktopLocationChoice,
+    val providers: Int?,
+    val bestMatch: Boolean = false,
+    val isStable: Boolean = true,
+    val isStrongPrivacy: Boolean = false,
+)
 
 internal fun parseUrnetworkDesktopLocations(raw: String): List<UrnetworkDesktopLocationItem> {
     require(raw.length <= 2 * 1024 * 1024) { "URnetwork location list exceeds its size limit" }
@@ -70,7 +76,7 @@ internal fun parseUrnetworkDesktopLocations(raw: String): List<UrnetworkDesktopL
         require(array.length() <= 4096) { "URnetwork location group exceeds its size limit" }
         for (index in 0 until array.length()) {
             val entry = array.optJSONObject(index) ?: continue
-            val item = parseUrnetworkLocationItem(entry) ?: continue
+            val item = parseUrnetworkLocationItem(entry, group == "BestMatches") ?: continue
             locations.putIfAbsent(item.location.id, item)
             if (locations.size == 2048) return locations.values.toList()
         }
@@ -78,7 +84,7 @@ internal fun parseUrnetworkDesktopLocations(raw: String): List<UrnetworkDesktopL
     return locations.values.toList()
 }
 
-private fun parseUrnetworkLocationItem(entry: JSONObject): UrnetworkDesktopLocationItem? {
+private fun parseUrnetworkLocationItem(entry: JSONObject, bestMatch: Boolean): UrnetworkDesktopLocationItem? {
     val location = UrnetworkDesktopLocationChoice.fromSdk(entry) ?: return null
     val raw = entry.opt("provider_count")
     val providers = if (raw is Int || raw is Long) {
@@ -86,5 +92,9 @@ private fun parseUrnetworkLocationItem(entry: JSONObject): UrnetworkDesktopLocat
     } else {
         null
     }
-    return UrnetworkDesktopLocationItem(location, providers)
+    return UrnetworkDesktopLocationItem(
+        location, providers, bestMatch,
+        isStable = entry.opt("stable") as? Boolean ?: true,
+        isStrongPrivacy = entry.opt("strong_privacy") as? Boolean ?: false,
+    )
 }

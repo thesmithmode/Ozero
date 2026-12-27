@@ -1,12 +1,12 @@
 package ru.ozero.app.ui.settings.engines
 
 import android.app.Application
-import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import io.mockk.every
@@ -42,7 +42,7 @@ class MasqueDefaultsComposeTest {
                     1 -> MasqueSettingsScreen(
                         onBack = { backs++ },
                         viewModel = model,
-                        contentHeader = { Text("Header") },
+                        transport = transportFixture(WarpMasqueChoice.MASQUE),
                     )
                     2 -> MasqueSettingsScreen(
                         onBack = { backs++ },
@@ -52,7 +52,7 @@ class MasqueDefaultsComposeTest {
                     else -> MasqueSettingsScreen(
                         onBack = { backs++ },
                         viewModel = model,
-                        contentHeader = { Text("Header") },
+                        transport = transportFixture(WarpMasqueChoice.MASQUE),
                         titleRes = R.string.settings_warp_title,
                     )
                 }
@@ -63,9 +63,9 @@ class MasqueDefaultsComposeTest {
             val title = if (index < 2) R.string.masque_title else R.string.settings_warp_title
             rule.onNodeWithText(app.getString(title)).assertIsDisplayed()
             if (index == 1 || index == 3) {
-                rule.onNodeWithText("Header").assertIsDisplayed()
+                rule.onNodeWithTag("warp_transport_apply").assertIsDisplayed()
             } else {
-                rule.onNodeWithText("Header").assertDoesNotExist()
+                rule.onNodeWithTag("warp_transport_apply").assertDoesNotExist()
             }
             rule.onNodeWithContentDescription(app.getString(R.string.settings_back)).performClick()
         }

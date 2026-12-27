@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import ru.ozero.enginewarp.WarpEditDraft
 
 internal data class WarpProfileScreenLabels(
     val title: String,
@@ -52,126 +53,163 @@ internal data class WarpProfileScreenLabels(
     val cooldown: String?,
 )
 
+internal data class WarpEditorState(
+    val title: String,
+    val saveLabel: String,
+    val doHLabel: String?,
+    val presentation: WarpEditorPresentation,
+    val saveEnabled: Boolean = true,
+    val draft: WarpEditDraft,
+    val errorMessage: String?,
+    val onDraftChange: (WarpEditDraft) -> Unit,
+    val onSave: () -> Unit,
+    val onCancel: () -> Unit,
+)
+
+internal data class WarpProfileState(
+    val labels: WarpProfileScreenLabels,
+    val profiles: List<WarpProfilePresentation>,
+    val callbacks: WarpProfileCallbacks,
+    val error: String?,
+    val registering: Boolean,
+    val progressText: String?,
+    val progressCurrent: Int,
+    val progressTotal: Int,
+    val onBack: () -> Unit,
+    val info: WarpInfoLabels,
+    val onLinkClick: (String) -> Unit,
+    val editor: WarpEditorState? = null,
+    val onGenerate: () -> Unit,
+    val onCancelGenerate: () -> Unit,
+    val onImport: () -> Unit,
+    val modifier: Modifier = Modifier,
+    val canManage: Boolean = true,
+    val canGenerate: Boolean = true,
+    val emptyScrollState: ScrollState? = null,
+    val scrollModifier: Modifier = Modifier,
+    val importSuccessCount: Int = 0,
+    val provingProgress: String? = null,
+)
+
 @Composable
-internal fun WarpProfileScreen(
-    labels: WarpProfileScreenLabels,
-    profiles: List<WarpProfilePresentation>,
-    callbacks: WarpProfileCallbacks,
-    error: String?,
-    registering: Boolean,
-    progressText: String?,
-    progressCurrent: Int,
-    progressTotal: Int,
-    onBack: () -> Unit,
-    onInfo: () -> Unit,
-    onGenerate: () -> Unit,
-    onCancelGenerate: () -> Unit,
-    onImport: () -> Unit,
-    modifier: Modifier = Modifier,
-    canManage: Boolean = true,
-    canGenerate: Boolean = true,
-    contentHeader: @Composable () -> Unit = {},
-    emptyScrollState: ScrollState = rememberScrollState(),
-    scrollModifier: Modifier = Modifier,
-    importSuccessCount: Int = 0,
-    provingProgress: String? = null,
-) {
-    var importOverlayVisible by remember { mutableStateOf(false) }
-    LaunchedEffect(importSuccessCount) {
-        if (importSuccessCount > 0) {
-            importOverlayVisible = true
-            delay(900L)
-            importOverlayVisible = false
-        }
+internal fun WarpProfileScreen(state: WarpProfileState, header: WarpTransportState? = null) {
+    state.editor?.let { edit ->
+        WarpEditScreen(
+            title = edit.title,
+            saveLabel = edit.saveLabel,
+            doHLabel = edit.doHLabel,
+            presentation = edit.presentation,
+            saveEnabled = edit.saveEnabled,
+            draft = edit.draft,
+            errorMessage = edit.errorMessage,
+            onDraftChange = edit.onDraftChange,
+            onSave = edit.onSave,
+            onCancel = edit.onCancel,
+        )
+        return
     }
-    val importSuccessAlpha by animateFloatAsState(
-        targetValue = if (importOverlayVisible) 1f else 0f,
-        animationSpec = tween(durationMillis = 600),
-        label = "importOverlay",
-    )
-    Scaffold(
-        modifier = modifier.testTag("warp_settings"),
-        topBar = { WarpHeader(labels.title, labels.back, labels.info, onBack, onInfo) },
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            contentHeader()
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                WarpScreenContent(
-                    hasProfiles = profiles.isNotEmpty(),
-                    modifier = Modifier.fillMaxSize(),
-                    empty = {
-                        Column(
-                            scrollModifier.verticalScroll(emptyScrollState).padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            WarpEmptyCard(labels.empty, error) {
-                                labels.cooldown?.let {
-                                    Text(
-                                        it, style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+    var infoDialogVisible by remember { mutableStateOf(false) }
+    if (infoDialogVisible) {
+        WarpInfoDialog(state.info, { infoDialogVisible = false }, state.onLinkClick)
+    }
+    with(state) {
+        var importOverlayVisible by remember { mutableStateOf(false) }
+        LaunchedEffect(importSuccessCount) {
+            if (importSuccessCount > 0) {
+                importOverlayVisible = true
+                delay(900L)
+                importOverlayVisible = false
+            }
+        }
+        val importSuccessAlpha by animateFloatAsState(
+            targetValue = if (importOverlayVisible) 1f else 0f,
+            animationSpec = tween(durationMillis = 600),
+            label = "importOverlay",
+        )
+        Scaffold(
+            modifier = modifier.testTag("warp_settings"),
+            topBar = { WarpHeader(labels.title, labels.back, labels.info, onBack) { infoDialogVisible = true } },
+        ) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding)) {
+                WarpTransportHeader(header)
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    WarpScreenContent(
+                        hasProfiles = profiles.isNotEmpty(),
+                        modifier = Modifier.fillMaxSize(),
+                        empty = {
+                            Column(
+                                scrollModifier.verticalScroll(emptyScrollState ?: rememberScrollState()).padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                WarpEmptyCard(labels.empty, error) {
+                                    labels.cooldown?.let {
+                                        Text(
+                                            it, style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (registering) {
+                                        WarpScreenProgress(
+                                            labels, progressText, progressCurrent, progressTotal, onCancelGenerate,
+                                        )
+                                    } else {
+                                        WarpEmptyActions(
+                                            labels.generate, labels.importFile, onGenerate, onImport,
+                                            canGenerate, canManage,
+                                        )
+                                    }
                                 }
-                                if (registering) {
-                                    WarpScreenProgress(
-                                        labels, progressText, progressCurrent, progressTotal, onCancelGenerate,
-                                    )
-                                } else {
-                                    WarpEmptyActions(
-                                        labels.generate, labels.importFile, onGenerate, onImport,
-                                        canGenerate, canManage,
+                            }
+                        },
+                        profiles = {
+                            WarpProfileListContent(
+                                profiles = profiles,
+                                callbacks = callbacks,
+                                enabled = canManage,
+                                error = error,
+                                lazy = true,
+                                modifier = scrollModifier,
+                            )
+                        },
+                        profileActions = {
+                            if (registering) {
+                                WarpScreenProgress(
+                                    labels, progressText, progressCurrent, progressTotal, onCancelGenerate,
+                                    Modifier.align(Alignment.BottomCenter).padding(16.dp),
+                                )
+                            } else {
+                                Column(Modifier.align(Alignment.BottomCenter)) {
+                                    WarpActionRow(
+                                        labels.generate, labels.importFile, labels.cooldown, onGenerate, onImport,
+                                        canGenerate = canGenerate,
+                                        canImport = canManage,
                                     )
                                 }
                             }
-                        }
-                    },
-                    profiles = {
-                        WarpProfileListContent(
-                            profiles = profiles,
-                            callbacks = callbacks,
-                            enabled = canManage,
-                            error = error,
-                            lazy = true,
-                            modifier = scrollModifier,
-                        )
-                    },
-                    profileActions = {
-                        if (registering) {
-                            WarpScreenProgress(
-                                labels, progressText, progressCurrent, progressTotal, onCancelGenerate,
-                                Modifier.align(Alignment.BottomCenter).padding(16.dp),
-                            )
-                        } else {
-                            Column(Modifier.align(Alignment.BottomCenter)) {
-                                WarpActionRow(
-                                    labels.generate, labels.importFile, labels.cooldown, onGenerate, onImport,
-                                    canGenerate = canGenerate,
-                                    canImport = canManage,
+                        },
+                    )
+                    if (importSuccessAlpha > 0f) {
+                        Surface(
+                            modifier = Modifier.align(Alignment.Center).alpha(importSuccessAlpha).size(120.dp)
+                                .testTag("warp_import_success"),
+                            shape = RectangleShape,
+                            color = Color.Transparent,
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Filled.Check, null, Modifier.size(96.dp),
+                                    tint = MaterialTheme.colorScheme.primary,
                                 )
                             }
                         }
-                    },
-                )
-                if (importSuccessAlpha > 0f) {
-                    Surface(
-                        modifier = Modifier.align(Alignment.Center).alpha(importSuccessAlpha).size(120.dp)
-                            .testTag("warp_import_success"),
-                        shape = RectangleShape,
-                        color = Color.Transparent,
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Filled.Check, null, Modifier.size(96.dp),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
                     }
-                }
-                provingProgress?.let { progress ->
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator()
-                            Spacer(Modifier.height(16.dp))
-                            Text(progress, style = MaterialTheme.typography.bodyMedium)
+                    provingProgress?.let { progress ->
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                CircularProgressIndicator()
+                                Spacer(Modifier.height(16.dp))
+                                Text(progress, style = MaterialTheme.typography.bodyMedium)
+                            }
                         }
                     }
                 }

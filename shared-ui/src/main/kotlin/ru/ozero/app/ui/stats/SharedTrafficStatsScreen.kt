@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -25,13 +26,18 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,7 +53,18 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ru.ozero.app.ui.theme.OzeroPalette
 
+object TrafficStatsTestTags {
+    const val ROOT = "traffic_stats"
+    const val BACK = "traffic_stats_back"
+    const val CHART = "traffic_chart"
+    const val CHART_Y_AXIS = "traffic_chart_y_axis"
+    const val CHART_PLOT = "traffic_chart_plot"
+    const val CHART_X_AXIS = "traffic_chart_x_axis"
+}
+
 data class TrafficStatsLabels(
+    val title: String,
+    val backDescription: String?,
     val clearFilter: String,
     val allEngines: String,
     val sessions: String,
@@ -69,11 +86,13 @@ data class TrafficStatsSessionItem(
 
 data class TrafficStatsEngineItem(val id: String, val received: String, val sent: String)
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun <P : Enum<P>, S> SharedTrafficStatsScreen(
-    periods: List<P>,
+    onBack: () -> Unit,
+    snackbarHostState: SnackbarHostState,
+    periodLabels: Map<P, String>,
     period: P,
-    periodLabel: @Composable (P) -> String,
     onPeriod: (P) -> Unit,
     engines: List<String>,
     selectedEngines: Set<String>,
@@ -88,69 +107,72 @@ fun <P : Enum<P>, S> SharedTrafficStatsScreen(
     sessions: List<TrafficStatsSessionItem>,
     sessionsExpanded: Boolean,
     onToggleSessions: () -> Unit,
-    sorts: List<S>,
+    sortLabels: Map<S, String>,
     sort: S,
-    sortLabel: @Composable (S) -> String,
     onSort: (S) -> Unit,
     onClearSessions: () -> Unit,
     onDeleteSession: (String) -> Unit,
     labels: TrafficStatsLabels,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
-    hasNotices: Boolean = false,
-    notices: @Composable () -> Unit = {},
-    hasAfterSummary: Boolean = false,
-    afterSummary: @Composable () -> Unit = {},
-    hasEmptySessions: Boolean = false,
-    emptySessions: @Composable () -> Unit = {},
+    listTag: String = "traffic_stats_list",
     deleteTagPrefix: String = "delete_session_",
-    chartTag: String = "traffic_chart",
+    chartTag: String = TrafficStatsTestTags.CHART,
 ) {
     val chartHeight = if (LocalDensity.current.fontScale > 1f) 216.dp else 180.dp
-    TrafficStatsList(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp), state = listState) {
-        if (hasNotices) {
-            item { notices() }
-        }
-        item { StatsPeriods(periods, period, onPeriod, periodLabel) }
-        if (engines.size > 1 || selectedEngines.isNotEmpty()) {
-            item {
-                StatsEngineFilterRow(
-                    (engines + selectedEngines).distinct().sorted(), selectedEngines, onEngine,
-                    onClearEngines, labels.clearFilter, colorForEngine,
-                )
-            }
-        }
-        item { StatsSummary(received, sent, sessionCountText) }
-        if (hasAfterSummary) {
-            item { afterSummary() }
-        }
-        if (chart != null && chart.bucketCount >= 2) {
-            item { StatsTrafficChart(chart, Modifier.fillMaxWidth().height(chartHeight).testTag(chartTag)) }
-            item {
-                StatsChartLegend(
-                    chart.lines.keys.filter { it != "__all__" }.sorted(), chart.lines.size > 2,
-                    labels.allEngines, OzeroPalette.Text, OzeroPalette.Text2, colorForEngine,
-                )
-            }
-        }
-        if (engineSummaries.size > 1) {
-            item { TrafficEngineBreakdown(engineSummaries, colorForEngine) }
-        }
-        item {
-            TrafficSessionsHeader(
-                sessions.size, sessionsExpanded, onToggleSessions, sorts, sort, sortLabel,
-                onSort, onClearSessions, labels,
+    Scaffold(
+        modifier = modifier.testTag(TrafficStatsTestTags.ROOT),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                title = { Text(labels.title) },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag(TrafficStatsTestTags.BACK)) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = labels.backDescription)
+                    }
+                },
             )
-        }
-        if (sessionsExpanded) {
-            if (sessions.isEmpty() && hasEmptySessions) {
-                item { emptySessions() }
+        },
+    ) { padding ->
+        TrafficStatsList(
+            modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp).testTag(listTag),
+            state = listState,
+        ) {
+            item { StatsPeriods(periodLabels.keys.toList(), period, onPeriod) { periodLabels.getValue(it) } }
+            if (engines.size > 1) {
+                item {
+                    StatsEngineFilterRow(
+                        engines, selectedEngines, onEngine,
+                        onClearEngines, labels.clearFilter, colorForEngine,
+                    )
+                }
             }
-            items(sessions, key = { it.id }) { session ->
-                TrafficSessionCard(session, labels.deleteDescription, deleteTagPrefix) { onDeleteSession(session.id) }
+            item { StatsSummary(received, sent, sessionCountText) }
+            if (chart != null && chart.bucketCount >= 2) {
+                item { StatsTrafficChart(chart, Modifier.fillMaxWidth().height(chartHeight).testTag(chartTag)) }
+                item {
+                    StatsChartLegend(
+                        chart.lines.keys.filter { it != "__all__" }.sorted(), chart.lines.size > 2,
+                        labels.allEngines, OzeroPalette.Text, OzeroPalette.Text2, colorForEngine,
+                    )
+                }
             }
+            if (engineSummaries.size > 1) {
+                item { TrafficEngineBreakdown(engineSummaries, colorForEngine) }
+            }
+            item {
+                TrafficSessionsHeader(
+                    sessions.size, sessionsExpanded, onToggleSessions, sortLabels, sort,
+                    onSort, onClearSessions, labels,
+                )
+            }
+            if (sessionsExpanded) {
+                items(sessions, key = { it.id }) { session ->
+                    TrafficSessionCard(session, labels.deleteDescription, deleteTagPrefix) { onDeleteSession(session.id) }
+                }
+            }
+            item { Spacer(Modifier.height(16.dp)) }
         }
-        item { Spacer(Modifier.height(16.dp)) }
     }
 }
 
@@ -202,7 +224,7 @@ private fun TrafficEngineBreakdown(items: List<TrafficStatsEngineItem>, color: (
 @Composable
 private fun <S> TrafficSessionsHeader(
     count: Int, expanded: Boolean, toggle: () -> Unit,
-    sorts: List<S>, sort: S, sortLabel: @Composable (S) -> String, onSort: (S) -> Unit,
+    sortLabels: Map<S, String>, sort: S, onSort: (S) -> Unit,
     onClear: () -> Unit, labels: TrafficStatsLabels,
 ) {
     var confirm by remember { mutableStateOf(false) }
@@ -235,9 +257,9 @@ private fun <S> TrafficSessionsHeader(
                         Text("↕", style = MaterialTheme.typography.bodySmall)
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        sorts.forEach { option ->
+                        sortLabels.forEach { (option, label) ->
                             DropdownMenuItem(
-                                text = { Text((if (option == sort) "✓ " else "    ") + sortLabel(option)) },
+                                text = { Text((if (option == sort) "✓ " else "    ") + label) },
                                 onClick = {
                                     onSort(option)
                                     menu = false

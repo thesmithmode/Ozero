@@ -3,11 +3,10 @@ package ru.ozero.desktop
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
 import java.nio.file.Path
@@ -20,7 +19,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.settings.DesktopPaths
-import ru.ozero.desktop.settings.DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 
 @OptIn(ExperimentalTestApi::class)
@@ -56,7 +54,12 @@ class DesktopAppTrafficStatsLoadTest {
             runComposeUiTest {
                 val statsScroll = LazyListState()
                 openTrafficStats(fixture, statsScroll)
-                scrollToNode("Не удалось загрузить историю статистики.")
+                onNodeWithText("Не удалось загрузить историю статистики.").assertIsDisplayed()
+                onNodeWithTag("traffic_stats_back").performClick()
+                settle()
+                onNodeWithTag("traffic_stats").assertDoesNotExist()
+                runOnIdle { fixture.navigationState.openHomeDestination(SettingsDestination.TrafficStats) }
+                settle()
                 onNodeWithText("Не удалось загрузить историю статистики.").assertIsDisplayed()
             }
         }
@@ -69,8 +72,7 @@ class DesktopAppTrafficStatsLoadTest {
             runComposeUiTest {
                 val statsScroll = LazyListState()
                 openTrafficStats(fixture, statsScroll)
-                scrollToNode("Нет сохранённых завершённых сессий")
-                onNodeWithText("Нет сохранённых завершённых сессий", substring = true).assertIsDisplayed()
+                onNodeWithText("0 сессий").assertIsDisplayed()
                 assertEquals(
                     0,
                     onAllNodesWithText("Не удалось загрузить историю статистики.").fetchSemanticsNodes().size,
@@ -95,12 +97,6 @@ class DesktopAppTrafficStatsLoadTest {
 
     private fun androidx.compose.ui.test.ComposeUiTest.settle() {
         mainClock.advanceTimeBy(600)
-        waitForIdle()
-    }
-
-    private fun androidx.compose.ui.test.ComposeUiTest.scrollToNode(text: String) {
-        onNodeWithTag(DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG)
-            .performScrollToNode(hasText(text, substring = true))
         waitForIdle()
     }
 }

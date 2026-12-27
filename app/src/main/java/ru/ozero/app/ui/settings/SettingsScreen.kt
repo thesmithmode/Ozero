@@ -4,27 +4,11 @@ package ru.ozero.app.ui.settings
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Card
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.R
@@ -110,6 +94,7 @@ fun SettingsScreenContent(
             onIpv6Toggle = onIpv6Toggle,
             onAutoStartToggle = onAutoStartToggle,
             onKillswitchToggle = onKillswitchToggle,
+            onAlwaysOnBannerDismissed = onAlwaysOnBannerDismissed,
             onManualEngineSelect = onManualEngineSelect,
             onTrafficModeSelect = onTrafficModeSelect,
         )
@@ -120,11 +105,6 @@ fun SettingsScreenContent(
         onBack = onBack,
         model = overview,
         scrollState = rememberLazyListState(),
-        securityBanner = {
-            if (model != null && model.killswitchEnabled && !model.alwaysOnBannerDismissed) {
-                AlwaysOnVpnBanner(onAlwaysOnBannerDismissed)
-            }
-        },
     )
 }
 
@@ -135,6 +115,7 @@ private fun settingsOverviewModel(
     onIpv6Toggle: (Boolean) -> Unit,
     onAutoStartToggle: (Boolean) -> Unit,
     onKillswitchToggle: (Boolean) -> Unit = {},
+    onAlwaysOnBannerDismissed: () -> Unit,
     onManualEngineSelect: (EngineId?) -> Unit,
     onTrafficModeSelect: (TrafficMode) -> Unit = {},
 ): SettingsOverviewModel {
@@ -189,7 +170,7 @@ private fun settingsOverviewModel(
             ),
         ),
         network = networkModel(model.ipv6Enabled, onIpv6Toggle, nav.onOpenAllowedApps),
-        security = securityModel(model.autoStart, model.killswitchEnabled, onAutoStartToggle, onKillswitchToggle),
+        security = securityModel(model, onAutoStartToggle, onKillswitchToggle, onAlwaysOnBannerDismissed),
         links = SettingsOverviewLinks(
             history = SettingsOverviewLink(
                 stringResource(R.string.stats_history_title),
@@ -324,79 +305,43 @@ private fun networkModel(
 
 @Composable
 private fun securityModel(
-    autoStart: Boolean,
-    killswitch: Boolean,
+    model: SettingsModel,
     onAutoStartToggle: (Boolean) -> Unit,
     onKillswitchToggle: (Boolean) -> Unit,
+    onAlwaysOnBannerDismissed: () -> Unit,
 ): SettingsSecurityContentModel {
+    val context = LocalContext.current
     return SettingsSecurityContentModel(
         heading = stringResource(R.string.settings_section_security),
         headingTag = SettingsTestTags.SECTION_SECURITY,
         autoStart = SettingsSwitchOption(
             stringResource(R.string.settings_auto_start_title),
             stringResource(R.string.settings_auto_start_summary),
-            autoStart,
+            model.autoStart,
             onAutoStartToggle,
             tag = SettingsTestTags.AUTO_START_SWITCH,
         ),
         killSwitch = SettingsSwitchOption(
             stringResource(R.string.settings_killswitch_title),
             stringResource(R.string.settings_killswitch_summary),
-            killswitch,
+            model.killswitchEnabled,
             onKillswitchToggle,
             tag = SettingsTestTags.KILLSWITCH_SWITCH,
         ),
+        alwaysOn = AlwaysOnVpnModel(
+            dismissed = model.alwaysOnBannerDismissed,
+            title = stringResource(R.string.settings_always_on_banner_title),
+            body = stringResource(R.string.settings_always_on_banner_body),
+            configure = stringResource(R.string.settings_always_on_banner_configure),
+            onDismiss = onAlwaysOnBannerDismissed,
+            onConfigure = {
+                runCatching {
+                    context.startActivity(
+                        Intent("android.net.vpn.SETTINGS")
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
+            },
+        ),
     )
-}
-
-@Composable
-private fun AlwaysOnVpnBanner(onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 4.dp, bottom = 0.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.settings_always_on_banner_title),
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                Text(
-                    text = stringResource(R.string.settings_always_on_banner_body),
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
-            IconButton(onClick = onDismiss) {
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = null,
-                )
-            }
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(end = 8.dp, bottom = 4.dp),
-            horizontalArrangement = Arrangement.End,
-        ) {
-            TextButton(
-                onClick = {
-                    runCatching {
-                        context.startActivity(
-                            Intent("android.net.vpn.SETTINGS")
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    }
-                },
-            ) {
-                Text(stringResource(R.string.settings_always_on_banner_configure))
-            }
-        }
-    }
 }

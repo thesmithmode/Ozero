@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -11,8 +12,9 @@ import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
-import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
+import ru.ozero.desktop.settings.DesktopSessionStatus
+import ru.ozero.desktop.settings.DesktopTrafficSession
 import ru.ozero.desktop.settings.DesktopTrafficStatsScreen
 import ru.ozero.desktop.settings.UrnetworkDesktopSettingsScreen
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -80,33 +82,30 @@ class DesktopSessionContentTest {
     }
 
     @Test
-    fun `WARP statistics distinguish missing counters from a successful probe`() = runComposeUiTest {
-        var state by mutableStateOf(DesktopWarpConnection.State.ACTIVE_UNVERIFIED)
-        var access by mutableStateOf(DesktopHomeAccess.Standard)
+    fun `WARP statistics preserve missing counters across access checks`() = runComposeUiTest {
+        var access by mutableStateOf(DesktopHomeAccess.Checking)
+        var observed: String? = null
+        val now = System.currentTimeMillis()
+        val row = DesktopTrafficSession(
+            "warp", "WARP", now - 60_000, now, null, null, 60_000, DesktopSessionStatus.DISCONNECTED,
+        )
         setContent {
             OzeroDesktopTheme {
                 DesktopSessionContent(access, checkPolicy = true) {
-                    DesktopTrafficStatsScreen(
-                        sessions = emptyList(),
-                        liveWarpSnapshot = DesktopWarpConnection.Snapshot(
-                            state = state,
-                            operationPending = false,
-                            errorMessage = null,
-                            activeProfileName = null,
-                            peerHandshakeConfirmed = true,
-                            receivedBytes = null,
-                            sentBytes = null,
-                        ),
-                    )
+                    val status = LocalDesktopSessionStatus.current
+                    SideEffect { observed = status }
+                    DesktopTrafficStatsScreen(sessions = listOf(row))
                 }
             }
         }
-        onNodeWithText("Проверка подключения WARP…", substring = true).assertIsDisplayed()
-        onNodeWithText("Текущий WARP-сеанс подключён", substring = true).assertDoesNotExist()
+        onNodeWithText("↓ —").assertIsDisplayed()
+        onNodeWithText("Проверка подключения WARP…", substring = true).assertDoesNotExist()
         runOnIdle {
-            state = DesktopWarpConnection.State.VERIFIED
+            assertEquals("Проверка подключения…", observed)
             access = DesktopHomeAccess.Unconfirmed
         }
-        onNodeWithText("WARP · Доступ в интернет не подтверждён. Счётчики трафика недоступны.").assertIsDisplayed()
+        onNodeWithText("↑ —").assertIsDisplayed()
+        runOnIdle { assertEquals("Доступ в интернет не подтверждён", observed) }
+        onNodeWithText("Текущий WARP-сеанс", substring = true).assertDoesNotExist()
     }
 }

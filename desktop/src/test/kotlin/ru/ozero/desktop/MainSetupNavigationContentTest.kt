@@ -81,10 +81,10 @@ internal class MainSetupNavigationContentTest : MainAppContentFixture() {
             }
         }) { state ->
             val backup = "Экспорт / Импорт"
-            val title = "Заменить текущие настройки?"
+            val title = "Что бэкапить?"
             val back = onNodeWithContentDescription("Назад")
             click(backup)
-            click("Импортировать настройки")
+            click("Экспортировать настройки")
             onNodeWithText(title).assertExists()
             click("Отмена")
             click(back)
@@ -93,7 +93,7 @@ internal class MainSetupNavigationContentTest : MainAppContentFixture() {
             click(backup)
             onNodeWithText(title).assertDoesNotExist()
             assertTrue(fileRequests.isEmpty())
-            confirmBackupImport()
+            click("Импортировать настройки")
             assertEquals(listOf(false), fileRequests)
             assertFalse(state.desktopBackupBusy)
             assertNull(state.desktopBackupMessage)
@@ -101,6 +101,28 @@ internal class MainSetupNavigationContentTest : MainAppContentFixture() {
             click(back)
             onNodeWithTag("power_disc").assertExists()
             assertEquals(DesktopTab.Home, state.selectedTab)
+        }
+    }
+
+    @Test
+    fun `restore rechecks subscription refresh after the archive preview`() {
+        val target = home.resolve("pending.ozbk")
+        val password = "local-backup-password".toCharArray()
+        val backup = DesktopBackupData(DesktopUserPreferences(autoConnect = true), emptyList())
+        DesktopBackupArchive.write(target, backup, password.copyOf())
+        content(SettingsDestination.Backup, configure = {
+            backupDialogLauncher = object : DesktopBackupDialogLauncher {
+                override fun chooseBackupFile(save: Boolean) = target.toFile()
+                override fun requestPassword(confirm: Boolean) = password
+            }
+        }) { state ->
+            click("Импортировать настройки")
+            awaitMessage("Что восстановить?")
+            runOnIdle { state.refreshingSubscriptionId = "refresh" }
+            click("Продолжить")
+            awaitMessage("Перед восстановлением завершите все операции VPN и подписок.")
+            assertFalse(state.desktopBackupBusy)
+            assertFalse(DesktopPreferencesStore().load().autoConnect)
         }
     }
 

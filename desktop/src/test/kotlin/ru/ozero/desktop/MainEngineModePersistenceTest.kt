@@ -14,9 +14,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToIndex
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.masque.MasqueProfile
 import ru.ozero.desktop.engines.masque.MasqueTransport
@@ -181,26 +179,22 @@ internal class MainEngineModePersistenceTest : MainOrchestrationFixture() {
     }
 
     @Test
-    fun `proxy chain preference survives navigation and failed edits leave the switch unchanged`() {
+    fun `Auto reorder survives navigation and preserves the saved proxy chain preference`() {
         val store = DesktopPreferencesStore()
-        store.save(DesktopUserPreferences(engineAutoPriority = listOf("SINGBOX")))
+        val initial = DesktopUserPreferences(
+            engineAutoPriority = listOf("WARP", "SINGBOX", "MASQUE"),
+            desktopProxyChainEnabled = true,
+        )
+        store.save(initial)
         app(SettingsDestination.AutoMode) {
-            val toggle = onNode(isToggleable() and hasAnySibling(hasText("Цепочка ByeDPI → Sing-box")))
-            toggle.assertIsOff()
-            blockWrites(DesktopPaths.current.preferences()) {
-                click(toggle)
-                toggle.assertIsOff()
-                onNodeWithText("Не удалось сохранить настройку цепочки.").assertExists()
-            }
-            assertFalse(store.load().desktopProxyChainEnabled)
-            click(toggle)
-            onNodeWithText("Не удалось сохранить настройку цепочки.").assertDoesNotExist()
-            assertTrue(store.load().desktopProxyChainEnabled)
+            onNodeWithText("Цепочка ByeDPI → Sing-box").assertDoesNotExist()
+            click(onNodeWithTag("auto_priority_up_MASQUE"))
+            assertEquals(initial.copy(engineAutoPriority = listOf("WARP", "MASQUE", "SINGBOX")), store.load())
             click(onNodeWithContentDescription("Назад"))
             click(onNode(hasText("Параметры") and isSelectable()))
-            toggle.assertIsOn()
-            click(toggle)
-            assertFalse(store.load().desktopProxyChainEnabled)
+            onNodeWithText("2. WARP (MASQUE)").assertExists()
+            click(onNodeWithTag("auto_priority_down_MASQUE"))
+            assertEquals(initial, store.load())
         }
     }
 

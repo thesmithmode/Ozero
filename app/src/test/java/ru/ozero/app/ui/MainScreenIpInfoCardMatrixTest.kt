@@ -305,6 +305,47 @@ class MainScreenIpInfoCardMatrixTest {
         composeRule.onNodeWithText("Retrying").assertIsDisplayed()
     }
 
+    @Test
+    fun `independent status warnings appear and clear without masking each other`() {
+        val blocked = mutableStateOf(false)
+        val stalled = mutableStateOf(false)
+        val degraded = mutableStateOf(false)
+        composeRule.setContent {
+            OzeroTheme {
+                HomeStatusCards(
+                    killswitchText = if (blocked.value) "Blocked" else null,
+                    stagnationText = if (stalled.value) "Stalled" else null,
+                    degradedText = if (degraded.value) "Degraded" else null,
+                    degradedHint = if (degraded.value) "Retrying" else null,
+                    ip = null, proxy = null, onCopyProxy = {}, traffic = null,
+                )
+            }
+        }
+        composeRule.runOnIdle { blocked.value = true }
+        composeRule.onNodeWithTag(MainScreenTestTags.KILLSWITCH_BADGE).assertIsDisplayed()
+        composeRule.onNodeWithTag(MainScreenTestTags.STAGNATION_BADGE).assertDoesNotExist()
+        composeRule.onNodeWithTag(MainScreenTestTags.HEALTH_DEGRADED_BADGE).assertDoesNotExist()
+
+        composeRule.runOnIdle {
+            stalled.value = true
+            degraded.value = true
+        }
+        composeRule.onNodeWithText("Blocked").assertIsDisplayed()
+        composeRule.onNodeWithText("Stalled").assertIsDisplayed()
+        composeRule.onNodeWithText("Degraded").assertIsDisplayed()
+        composeRule.onNodeWithText("Retrying").assertIsDisplayed()
+
+        composeRule.runOnIdle { blocked.value = false }
+        composeRule.onNodeWithTag(MainScreenTestTags.KILLSWITCH_BADGE).assertDoesNotExist()
+        composeRule.onNodeWithText("Stalled").assertIsDisplayed()
+        composeRule.onNodeWithText("Retrying").assertIsDisplayed()
+        composeRule.runOnIdle { stalled.value = false }
+        composeRule.onNodeWithTag(MainScreenTestTags.STAGNATION_BADGE).assertDoesNotExist()
+        composeRule.onNodeWithText("Degraded").assertIsDisplayed()
+        composeRule.runOnIdle { degraded.value = false }
+        composeRule.onNodeWithTag(MainScreenTestTags.HEALTH_DEGRADED_BADGE).assertDoesNotExist()
+    }
+
     private data class Case(
         val state: IpInfoState,
         val primary: String,

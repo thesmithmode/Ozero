@@ -35,42 +35,26 @@ import java.time.Instant
 @OptIn(ExperimentalTestApi::class)
 class DesktopSettingsRecompositionTest {
     @Test
-    fun `about actions follow current link permissions and opener`() = runComposeUiTest {
+    fun `about actions follow current version and opener`() = runComposeUiTest {
         val first = mutableListOf<URI>()
         val second = mutableListOf<URI>()
         var opener by mutableStateOf<(URI) -> Unit>({ first += it })
-        var allowed by mutableStateOf(false)
         var version by mutableStateOf("1.0")
         setContent {
             OzeroDesktopTheme {
-                DesktopAboutScreen(Modifier.size(900.dp, 900.dp), allowed, opener, version)
+                DesktopAboutScreen(Modifier.size(900.dp, 900.dp), opener, version)
             }
         }
 
-        val disabled = onNodeWithText("Система не позволяет открывать ссылки из Ozero.")
-        onNodeWithText("Версия 1.0").performClick()
-        val project = onNodeWithText("Открыть страницу проекта")
-        val releases = onNodeWithText("Версии и обновления")
         val telegram = onNodeWithText("Telegram-канал Ozero")
-        disabled.assertExists()
         onNodeWithText("Версия 1.0").assertExists()
-        project.assertDoesNotExist()
-        releases.assertDoesNotExist()
-        telegram.assertIsNotEnabled()
-
-        runOnIdle { allowed = true }
-        disabled.assertDoesNotExist()
         telegram.assertIsEnabled().performClick()
         runOnIdle { opener = { second += it } }
         telegram.assertIsEnabled().performClick()
         runOnIdle { version = "2.0" }
         onNodeWithText("Версия 2.0").assertExists()
         telegram.assertIsEnabled().performClick()
-        runOnIdle { allowed = false }
-        disabled.assertExists()
-        project.assertDoesNotExist()
-        releases.assertDoesNotExist()
-        telegram.assertIsNotEnabled()
+        onNodeWithText("Версия 1.0").assertDoesNotExist()
         assertEquals(listOf(URI("https://t.me/vpn_ozero")), first)
         assertEquals(List(2) { URI("https://t.me/vpn_ozero") }, second)
     }

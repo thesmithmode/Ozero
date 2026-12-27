@@ -42,7 +42,7 @@ internal fun shouldShowDesktopOnboarding(
 internal fun DesktopOnboardingScreen(
     importBusy: Boolean,
     importMessage: String?,
-    onImport: () -> Unit,
+    onImport: ((DesktopBackupPreview) -> Unit) -> Unit,
     languageTag: String? = null,
     onLanguageSelect: (String?) -> Unit = {},
     onComplete: () -> Boolean,
@@ -50,6 +50,8 @@ internal fun DesktopOnboardingScreen(
     var pageIndex by remember { mutableStateOf(0) }
     var saveFailed by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
+    val restore = rememberDesktopBackupImport(importBusy, onImport)
+    val enabled = !importBusy && restore.picker == null
     LaunchedEffect(importMessage) {
         if (importMessage != null) snackbar.showSnackbar(importMessage)
     }
@@ -78,10 +80,11 @@ internal fun DesktopOnboardingScreen(
             backupImport = desktopString("backup_import_button"),
             backupExport = desktopString("backup_export_button"),
         ),
-        actions = OnboardingActions(onLanguageSelect, { pageIndex++ }, complete, complete, onImport),
+        actions = OnboardingActions(onLanguageSelect, { pageIndex++ }, complete, complete, restore.request),
         busy = importBusy,
-        importEnabled = !importBusy,
-        navigationEnabled = !importBusy,
+        importEnabled = enabled,
+        navigationEnabled = enabled,
+        importPicker = restore.picker,
         snackbar = snackbar,
         error = if (saveFailed) desktopString("desktop_onboarding_save_failed") else null,
     )

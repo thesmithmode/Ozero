@@ -6,6 +6,8 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.isEnabled
@@ -36,6 +38,7 @@ import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.settings.DesktopBackupArchive
 import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.settings.DesktopBackupData
+import ru.ozero.desktop.settings.DesktopMasqueProfileStore
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 
@@ -77,8 +80,7 @@ class DesktopAppBackupRestoreMatrixTest {
         openBackupScreen(FakeBackupDialogLauncher(archive, PASSWORD.toCharArray())) {
             confirmBackupImport()
             waitForText(
-                "Восстановлено: Профиль и транспорт WARP (MASQUE), Параметры и списки ByeDPI. " +
-                    "Нет в файле: Настройки, WARP, FPTN, sing-box и подписки.",
+                "Восстановлено: Профиль и транспорт WARP (MASQUE), Параметры и списки ByeDPI.",
             )
         }
         assertEquals(current, DesktopPreferencesStore().load())
@@ -155,7 +157,7 @@ class DesktopAppBackupRestoreMatrixTest {
         val launcher = FakeBackupDialogLauncher(archive, WRONG_PASSWORD.toCharArray())
 
         openBackupScreen(launcher) {
-            confirmBackupImport()
+            onNodeWithText("Импортировать настройки").performClick()
             waitForText("Не удалось восстановить копию. Проверьте файл и пароль.")
         }
 
@@ -170,7 +172,7 @@ class DesktopAppBackupRestoreMatrixTest {
         DesktopPreferencesStore().save(current)
         val cancelledFile = FakeBackupDialogLauncher(file = null, password = PASSWORD.toCharArray())
         openBackupScreen(cancelledFile) {
-            confirmBackupImport()
+            onNodeWithText("Импортировать настройки").performClick()
             mainClock.advanceTimeBy(100)
         }
         assertEquals(1, cancelledFile.chooseCalls)
@@ -179,7 +181,7 @@ class DesktopAppBackupRestoreMatrixTest {
 
         val cancelledPassword = FakeBackupDialogLauncher(home.resolve("unused.ozbk"), password = null)
         openBackupScreen(cancelledPassword) {
-            confirmBackupImport()
+            onNodeWithText("Импортировать настройки").performClick()
             mainClock.advanceTimeBy(100)
         }
         assertEquals(1, cancelledPassword.chooseCalls)
@@ -196,7 +198,7 @@ class DesktopAppBackupRestoreMatrixTest {
         DesktopPreferencesStore().save(current)
 
         openBackupScreen(FakeBackupDialogLauncher(malformed, PASSWORD.toCharArray())) {
-            confirmBackupImport()
+            onNodeWithText("Импортировать настройки").performClick()
             waitForText("Не удалось восстановить копию. Проверьте файл и пароль.")
         }
 
@@ -225,6 +227,13 @@ class DesktopAppBackupRestoreMatrixTest {
                 clickOnboardingButton("onboarding_next")
                 waitForText("Импортировать настройки")
                 onNodeWithText("Импортировать настройки").performSemanticsAction(SemanticsActions.OnClick)
+                waitForText("Что восстановить?")
+                assertFalse(DesktopPreferencesStore().load().ipv6Enabled)
+                assertFalse(fixture.backupRestoration.get())
+                assertTrue(launcher.suppliedPassword!!.all { it.code == 0 })
+                onNodeWithTag("backup_category_CORE").assertIsOn()
+                onNodeWithTag("backup_category_GFVPN").assertIsNotEnabled()
+                clickOnboardingButton("backup_category_confirm")
                 waitForText("Резервная копия восстановлена.")
                 clickOnboardingButton("onboarding_next")
                 waitForText("Запрос необходимых разрешений")
@@ -239,6 +248,52 @@ class DesktopAppBackupRestoreMatrixTest {
             DesktopPreferencesStore().load(),
         )
         assertTrue(launcher.suppliedPassword!!.all { it == '\u0000' })
+    }
+
+    @Test
+    @Timeout(value = 240, unit = TimeUnit.SECONDS)
+    fun `onboarding cancels a preview without writing and restores only the subsequent selection`() {
+        val archive = home.resolve("partial.ozbk")
+        val backup = DesktopBackupData(
+            DesktopUserPreferences(ipv6Enabled = true),
+            emptyList(),
+            categories = setOf(BackupCategory.CORE, BackupCategory.MASQUE),
+            masqueTransport = "H2",
+        )
+        DesktopBackupArchive.write(archive, backup, PASSWORD.toCharArray())
+        val launcher = FakeBackupDialogLauncher(archive, PASSWORD.toCharArray())
+        DesktopAppTestFixture(home, backupDialogLauncher = launcher).use { fixture ->
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                setContent { fixture.Content(initialOnboarding = true) }
+                mainClock.advanceTimeBy(500)
+                clickOnboardingButton("onboarding_next")
+                waitForText("Зачем Ozero")
+                clickOnboardingButton("onboarding_next")
+                waitForText("Импортировать настройки")
+                onNodeWithText("Импортировать настройки").performSemanticsAction(SemanticsActions.OnClick)
+                waitForText("Что восстановить?")
+                onNodeWithTag("backup_category_BYEDPI").assertIsNotEnabled()
+                onNodeWithTag("backup_category_CORE").assertIsOn()
+                onNodeWithTag("backup_category_MASQUE").assertIsOn()
+                clickOnboardingButton("backup_category_MASQUE")
+                clickOnboardingButton("backup_category_cancel")
+                mainClock.advanceTimeBy(500)
+                onNodeWithText("Что восстановить?").assertDoesNotExist()
+                assertFalse(DesktopPreferencesStore().load().ipv6Enabled)
+                assertEquals("AUTO", DesktopMasqueProfileStore().load().transport.name)
+                onNodeWithText("Импортировать настройки").performSemanticsAction(SemanticsActions.OnClick)
+                waitForText("Что восстановить?")
+                assertEquals(2, launcher.chooseCalls)
+                onNodeWithTag("backup_category_MASQUE").assertIsOn()
+                clickOnboardingButton("backup_category_CORE")
+                clickOnboardingButton("backup_category_confirm")
+                waitForText("Восстановлено: Профиль и транспорт WARP (MASQUE).")
+                assertFalse(DesktopPreferencesStore().load().ipv6Enabled)
+                assertEquals("H2", DesktopMasqueProfileStore().load().transport.name)
+                waitForButton("onboarding_next")
+            }
+        }
     }
 
     private fun ComposeUiTest.waitForButton(tag: String): SemanticsNodeInteraction {
@@ -257,8 +312,8 @@ class DesktopAppBackupRestoreMatrixTest {
 
     private fun ComposeUiTest.confirmBackupImport() {
         onNodeWithText("Импортировать настройки").performClick()
-        waitForText("Заменить текущие настройки?")
-        onNodeWithText("Продолжить импорт").performClick()
+        waitForText("Что восстановить?")
+        onNodeWithText("Продолжить").performClick()
     }
 
     private fun openBackupScreen(

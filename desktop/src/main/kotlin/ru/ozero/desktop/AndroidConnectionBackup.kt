@@ -45,12 +45,15 @@ internal object AndroidConnectionBackup {
         }
     }.getOrDefault(false)
 
-    fun read(path: Path, existing: DesktopBackupData, requested: Set<BackupCategory>): AndroidConnectionTransfer {
+    fun read(path: Path, existing: DesktopBackupData, requested: Set<BackupCategory>): AndroidConnectionTransfer =
+        open(path).restore(existing, requested)
+
+    fun open(path: Path): Document {
         require(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
         require(Files.size(path) <= MAX_BYTES)
         val bytes = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { it.readNBytes(MAX_BYTES + 1) }
         return try {
-            decode(bytes, existing, requested)
+            parse(bytes)
         } finally {
             bytes.fill(0)
         }
@@ -60,7 +63,9 @@ internal object AndroidConnectionBackup {
         bytes: ByteArray,
         existing: DesktopBackupData,
         requested: Set<BackupCategory>,
-    ): AndroidConnectionTransfer {
+    ): AndroidConnectionTransfer = parse(bytes).restore(existing, requested)
+
+    private fun parse(bytes: ByteArray): Document {
         require(bytes.size in HEADER_BYTES..MAX_BYTES && BackupCipher.isEncrypted(bytes))
         require(bytes[4].toInt() == ENVELOPE_VERSION) { "Unsupported Android backup envelope" }
         val plaintext = BackupCipher.decrypt(bytes)
@@ -68,10 +73,17 @@ internal object AndroidConnectionBackup {
             val root = JSONObject(Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(plaintext)).toString())
             val version = root.get("version") as? Int ?: error("Invalid Android backup version")
             require(version in 1..AppBackupData.CURRENT_VERSION)
-            transfer(root, existing, requested)
+            Document(root)
         } finally {
             plaintext.fill(0)
         }
+    }
+
+    class Document(private val root: JSONObject) {
+        fun restore(existing: DesktopBackupData, requested: Set<BackupCategory>) = transfer(root, existing, requested)
+
+        fun availableCategories(): Set<BackupCategory> =
+            restore(DesktopBackupData(DesktopUserPreferences(), emptyList()), BackupCategory.standard).data.categories
     }
 
     private fun transfer(

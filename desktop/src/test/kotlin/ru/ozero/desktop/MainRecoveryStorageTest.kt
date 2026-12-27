@@ -101,7 +101,6 @@ internal class MainRecoveryStorageTest : MainOrchestrationFixture() {
             val writeError = "Не удалось сохранить журнал на этом устройстве."
             val readError = "Не удалось прочитать журнал на этом устройстве."
             blockWrites(log.location()) {
-                click("Обновить")
                 awaitMessage(readError)
                 val successfulStartup = outcome
                 outcome = {
@@ -112,13 +111,11 @@ internal class MainRecoveryStorageTest : MainOrchestrationFixture() {
                     warp.connect(slot.profile, slot.name).get(5, TimeUnit.SECONDS),
                 )
                 awaitMessage(writeError)
-                click("Обновить")
                 awaitMessage(readError)
                 outcome = successfulStartup
                 connect()
                 awaitMessage(writeError)
             }
-            click("Обновить")
             awaitState { onAllNodesWithText(writeError).fetchSemanticsNodes().isEmpty() }
             waitForLog("Desktop запущен")
             assertTrue(warp.markVerified())
@@ -168,17 +165,17 @@ internal class MainRecoveryStorageTest : MainOrchestrationFixture() {
         app(SettingsDestination.TrafficStats, DesktopAppTestFixture(home, trafficStatsStore = store)) {
             val list = onNodeWithTag(DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG)
             val delete = "desktop-traffic-session-delete-$id"
-            list.performScrollToNode(hasText("История сессий", substring = true))
-            click(onNodeWithText("История сессий", substring = true))
+            list.performScrollToNode(hasTestTag("sessions_toggle"))
+            click(onNodeWithTag("sessions_toggle"))
             blockWrites(DesktopPaths.current.trafficHistory()) {
                 list.performScrollToNode(hasTestTag(delete))
                 click(onNodeWithTag(delete))
                 list.performScrollToIndex(0)
                 awaitMessage("Не удалось удалить сессию из истории статистики.")
                 assertEquals(before, store.load())
-                list.performScrollToNode(hasText("Очистить"))
+                list.performScrollToNode(hasTestTag("clear_sessions"))
+                click(onNodeWithTag("clear_sessions"))
                 click("Очистить")
-                click(onAllNodesWithText("Очистить")[1])
                 list.performScrollToIndex(0)
                 awaitMessage("Не удалось очистить историю статистики.")
                 assertEquals(before, store.load())

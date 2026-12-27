@@ -9,9 +9,12 @@ import androidx.compose.ui.Modifier
 import org.json.JSONArray
 import org.json.JSONObject
 import ru.ozero.app.ui.settings.engines.BYEDPI_UI_LABEL_KEYS
+import ru.ozero.app.ui.settings.engines.ByeDpiDnsState
 import ru.ozero.app.ui.settings.engines.ByeDpiScreenLabels
 import ru.ozero.app.ui.settings.engines.SharedByeDpiSettingsScreen
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopArguments
+import ru.ozero.desktop.engines.singbox.SingboxDesktopConfigInspector
+import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.enginebyedpi.ByeDpiUiArgsBuilder
 import ru.ozero.enginescore.settings.ByeDpiUiSettings
 import java.io.IOException
@@ -33,7 +36,17 @@ data class DesktopByeDpiSettings(
     val savedStrategies: List<DesktopSavedByeDpiStrategy> = emptyList(),
     val useUiMode: Boolean = false,
     val uiSettings: ByeDpiUiSettings = ByeDpiUiSettings.DEFAULT,
+    val dnsServers: List<String> = emptyList(),
 ) {
+    init {
+        require(dnsServers.size <= RoutePlan.MAX_DNS_SERVERS && dnsServers.all {
+            SingboxDesktopConfigInspector.parseIpv4(it)?.joinToString(".") == it
+        }) { "Не удалось сохранить DNS-сервер." }
+    }
+
+    // The policy adapter accepts one primary IPv4. Auto inherits the selected desktop preset.
+    internal fun policyDnsAddress(preferred: String): String = dnsServers.firstOrNull() ?: preferred
+
     fun effectiveArgs(): String {
         val command = if (useUiMode) {
             validateUiSettings(uiSettings)
@@ -80,6 +93,7 @@ data class DesktopByeDpiSettings(
         val hasUiState = useUiMode || uiSettings != ByeDpiUiSettings.DEFAULT
         if (hasUiState) validateUiSettings(uiSettings)
         val version = when {
+            dnsServers.isNotEmpty() -> 4
             hasUiState -> 3
             savedStrategies.isNotEmpty() -> 2
             else -> 1
@@ -89,10 +103,11 @@ data class DesktopByeDpiSettings(
             .put("hosts", JSONArray(validatedHosts))
             .apply {
                 if (version >= 2) put("savedStrategies", DesktopSavedByeDpiStrategies.encode(savedStrategies))
-                if (version == 3) {
+                if (version >= 3) {
                     put("useUiMode", useUiMode)
                     put("uiSettings", JSONObject(uiSettings.toJson()))
                 }
+                if (version == 4) put("dnsServers", JSONArray(dnsServers))
             }
             .also {
                 if (it.toString().toByteArray(Charsets.UTF_8).size > MAX_FILE_BYTES) {
@@ -111,6 +126,12 @@ data class DesktopByeDpiSettings(
         const val DEFAULT_ARGS = "-Kt,h -o1 -e97 -An -Ku -a1 -An"
         const val MAX_HOSTS = 256
         const val MAX_FILE_BYTES = 65_536L
+
+        internal fun decodeDnsServers(json: JSONObject): List<String> {
+            val servers = json.getJSONArray("dnsServers")
+            require(servers.length() in 1..RoutePlan.MAX_DNS_SERVERS)
+            return List(servers.length()) { servers.getString(it) }
+        }
 
         internal fun validateUiSettings(settings: ByeDpiUiSettings) {
             require(
@@ -171,9 +192,10 @@ internal class DesktopByeDpiSettingsStore(
             val root = JSONObject(Files.readString(settingsFile, Charsets.UTF_8))
             val fields = setOf("version", "args", "hostsMode", "hosts")
             val version = root.get("version") as? Int ?: throw IllegalArgumentException()
-            require(version == 1 || version == 2 || version == 3)
+            require(version in 1..4)
             val expected = fields + (if (version == 1) emptySet() else setOf("savedStrategies")) +
-                (if (version == 3) setOf("useUiMode", "uiSettings") else emptySet())
+                (if (version >= 3) setOf("useUiMode", "uiSettings") else emptySet()) +
+                (if (version == 4) setOf("dnsServers") else emptySet())
             require(root.keys().asSequence().toSet() == expected)
             val args = root.opt("args") as? String ?: throw IllegalArgumentException()
             val mode = DesktopByeDpiHostsMode.valueOf(root.optString("hostsMode"))
@@ -185,15 +207,16 @@ internal class DesktopByeDpiSettingsStore(
             } else {
                 DesktopSavedByeDpiStrategies.decode(root.getJSONArray("savedStrategies"))
             }
-            val ui = if (version == 3) root.getJSONObject("uiSettings") else null
+            val ui = if (version >= 3) root.getJSONObject("uiSettings") else null
             val uiSettings = ui?.let { ByeDpiUiSettings.fromJson(it.toString()) } ?: ByeDpiUiSettings.DEFAULT
             require(ui == null || ui.similar(JSONObject(uiSettings.toJson())))
-            val useUiMode = if (version == 3) {
+            val useUiMode = if (version >= 3) {
                 root.get("useUiMode") as? Boolean ?: throw IllegalArgumentException()
             } else {
                 false
             }
-            DesktopByeDpiSettings(args, mode, DesktopByeDpiSettings.validateHosts(hosts), saved, useUiMode, uiSettings)
+            val dns = if (version == 4) DesktopByeDpiSettings.decodeDnsServers(root) else emptyList()
+            DesktopByeDpiSettings(args, mode, DesktopByeDpiSettings.validateHosts(hosts), saved, useUiMode, uiSettings, dns)
                 .also { loaded ->
                     if (version < 3) {
                         loaded.runtimeConfig()
@@ -292,12 +315,15 @@ fun DesktopByeDpiSettingsEditor(
     onBack: (() -> Unit)? = null,
 ) {
     var args by remember(settings) { mutableStateOf(settings.args) }
-    var commandLineMode by remember(settings) { mutableStateOf(!settings.useUiMode) }
+    var commandLineMode by remember(settings.useUiMode) { mutableStateOf(!settings.useUiMode) }
     var uiSettings by remember(settings) { mutableStateOf(settings.uiSettings) }
-    val argsChanged = args.trim() != settings.args
+    val savedDns = settings.dnsServers.joinToString(", ")
+    var dnsText by remember(savedDns) { mutableStateOf(savedDns) }
+    val usingDefault = settings.args == DesktopByeDpiSettings.DEFAULT_ARGS
+    val argsChanged = args != settings.args
     val modeChanged = commandLineMode == settings.useUiMode
     val uiChanged = uiSettings != settings.uiSettings
-    val dirty = argsChanged || modeChanged || uiChanged
+    val dirty = argsChanged || modeChanged || uiChanged || dnsText != savedDns
     var validationError by remember(settings) { mutableStateOf<String?>(null) }
     SharedByeDpiSettingsScreen(
         labels = ByeDpiScreenLabels(
@@ -314,7 +340,7 @@ fun DesktopByeDpiSettingsEditor(
         uiLabels = desktopByeDpiUiLabels(uiSettings),
         useUiMode = !commandLineMode, uiSettings = uiSettings, args = args,
         enabled = enabled, saveEnabled = enabled && (dirty || error != null),
-        resetEnabled = enabled && dirty,
+        resetEnabled = enabled && !usingDefault,
         onModeChange = {
             commandLineMode = !it
             validationError = null
@@ -330,24 +356,46 @@ fun DesktopByeDpiSettingsEditor(
         onSave = {
             runCatching {
                 val candidate = settings.copy(
-                    args = args.trim(), useUiMode = !commandLineMode, uiSettings = uiSettings,
+                    args = args.trim().ifBlank { DesktopByeDpiSettings.DEFAULT_ARGS },
+                    useUiMode = !commandLineMode,
+                    uiSettings = uiSettings,
+                    dnsServers = dnsText.split(',').map(String::trim).filter(String::isNotEmpty),
                 )
                 candidate.persistedJson()
                 candidate
             }.onSuccess {
                 validationError = null
+                args = it.args
+                dnsText = it.dnsServers.joinToString(", ")
                 onSave(it)
             }
                 .onFailure { validationError = it.message ?: "Параметры ByeDPI некорректны." }
         },
         onReset = {
-            args = settings.args
-            commandLineMode = !settings.useUiMode
-            uiSettings = settings.uiSettings
             validationError = null
+            onSave(settings.copy(args = DesktopByeDpiSettings.DEFAULT_ARGS, uiSettings = ByeDpiUiSettings.DEFAULT))
         },
         onBack = onBack, onStrategy = onStrategy, modifier = modifier,
         error = validationError ?: error,
-        dirtyMessage = if (dirty) "Есть несохранённые изменения" else null,
+        commandStatus = if (usingDefault) {
+            desktopString("byedpi_using_default_fmt", DesktopByeDpiSettings.DEFAULT_ARGS)
+        } else {
+            desktopString("byedpi_using_override")
+        },
+        dns = ByeDpiDnsState(
+            text = dnsText,
+            title = desktopString("byedpi_dns_label"),
+            description = desktopString("byedpi_dns_description"),
+            automatic = desktopString("byedpi_dns_auto"),
+            fieldLabel = desktopString("byedpi_dns_field_label"),
+            onPreset = {
+                dnsText = it.joinToString(", ")
+                validationError = null
+            },
+            onChange = {
+                dnsText = it
+                validationError = null
+            },
+        ),
     )
 }

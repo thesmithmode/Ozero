@@ -262,7 +262,7 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
 
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
-    fun `root logs refreshes newly appended entries and clears only after confirmation`() {
+    fun `root logs automatically refreshes newly appended entries and clears immediately`() {
         val logStore = DesktopLogStore(home.resolve(".config/Ozero/test-desktop.log"))
         logStore.append(DesktopLogStore.Level.INFO, "Fixture", "initial diagnostic entry")
         DesktopAppTestFixture(home, logStore = logStore).use { fixture ->
@@ -294,22 +294,11 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
                 awaitLogText("initial diagnostic entry")
 
                 logStore.append(DesktopLogStore.Level.ERROR, "Fixture", "late diagnostic failure")
-                clickLogAction("Обновить")
                 awaitLogText("late diagnostic failure")
-
-                clickLogAction("Очистить")
-                awaitLogText("Очистить журнал?")
-                clickLogAction("Отмена")
-                awaitLogText("Очистить журнал?", present = false)
-                onNodeWithText("late diagnostic failure").assertIsDisplayed()
                 assertTrue(logStore.readRecent().any { "late diagnostic failure" in it })
-
                 clickLogAction("Очистить")
-                awaitLogText("Очистить журнал?")
-                clickLogAction("Очистить журнал")
-                awaitLogText("Очистить журнал?", present = false)
-                awaitLogText("Нет событий для выбранных фильтров.")
-                onNodeWithText("0 / 0").assertIsDisplayed()
+                onNodeWithText("Очистить журнал?").assertDoesNotExist()
+                waitUntil(timeoutMillis = 10_000) { logStore.readRecent().isEmpty() }
                 assertTrue(logStore.readRecent().isEmpty())
             }
         }

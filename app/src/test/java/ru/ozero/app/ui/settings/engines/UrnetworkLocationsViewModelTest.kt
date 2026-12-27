@@ -246,14 +246,15 @@ class UrnetworkLocationsViewModelTest {
             System.getProperty("user.dir") ?: ".",
             "src/main/java/ru/ozero/app/ui/settings/engines/UrnetworkEngineSettingsScreen.kt",
         ).readText()
-        listOf("bestMatches", "countries", "regions", "cities").forEach { section ->
-            val itemsCall = source.substringAfter("items($section, key = ").substringBefore("\n")
-            assertTrue(
-                itemsCall.contains("System.identityHashCode(it.location)"),
-                "items($section) обязан использовать System.identityHashCode(it.location) — " +
-                    "name/countryCode не уникальны (две Moscow → duplicate key crash)",
-            )
+        assertTrue(source.contains("System.identityHashCode(item.location)"))
+        mapOf("bm" to "bestMatches", "c" to "countries", "r" to "regions", "ct" to "cities").forEach { (key, section) ->
+            assertTrue(source.contains("rows(\"$key\", ready.$section)"))
         }
+        val shared = java.io.File(
+            System.getProperty("user.dir") ?: ".",
+            "../shared-ui/src/main/kotlin/ru/ozero/app/ui/settings/engines/UrnetworkLocationScreen.kt",
+        ).readText()
+        assertTrue(shared.contains("key = { group.rows[it].key }"))
     }
 
     @Test
@@ -388,14 +389,14 @@ class UrnetworkLocationsViewModelTest {
             "src/main/java/ru/ozero/app/ui/settings/engines/UrnetworkEngineSettingsScreen.kt",
         ).readText()
         val settingsCardSignature = source
-            .substringAfter("private fun SettingsCard(")
+            .substringAfter("private fun settingsModel(")
             .substringBefore(") {")
         kotlin.test.assertFalse(
             settingsCardSignature.contains("showProvide"),
             "SettingsCard не должен иметь параметр showProvide — ProvideSection показывается всегда",
         )
         val settingsCardBody = source
-            .substringAfter("private fun SettingsCard(")
+            .substringAfter("private fun settingsModel(")
         kotlin.test.assertTrue(settingsCardBody.contains("provide = UrnetworkProvideState("))
         kotlin.test.assertFalse(
             settingsCardBody.contains("if (showProvide)"),
@@ -449,17 +450,16 @@ class UrnetworkLocationsViewModelTest {
 
     @Test
     fun `sentinel — NotConnected branch содержит UrnetworkBalanceCard`() {
-        val source = java.io.File(
+        val directory = java.io.File(
             System.getProperty("user.dir") ?: ".",
-            "src/main/java/ru/ozero/app/ui/settings/engines/UrnetworkEngineSettingsScreen.kt",
-        ).readText()
-        val notConnectedBranch = source
-            .substringAfter("UrnetworkSettingsUiState.NotConnected ->")
-            .substringBefore("is UrnetworkSettingsUiState.Ready ->")
-        assertTrue(
-            notConnectedBranch.contains("UrnetworkBalanceCard"),
-            "NotConnected branch обязан содержать UrnetworkBalanceCard — баланс виден всегда",
+            "../shared-ui/src/main/kotlin/ru/ozero/app/ui/settings/engines",
         )
+        val branch = directory.resolve("UrnetworkSettingsScreen.kt").readText()
+            .substringAfter("locations == null ->").substringBefore("else ->")
+        assertTrue(branch.contains("UrnetworkDisconnectedContent("))
+        val disconnected = directory.resolve("UrnetworkSettingsCard.kt").readText()
+            .substringAfter("fun UrnetworkDisconnectedContent(").substringBefore("@Composable")
+        assertTrue(disconnected.contains("UrnetworkBalanceCard(balance)"))
     }
 
     @Test

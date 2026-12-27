@@ -1,25 +1,55 @@
 package ru.ozero.desktop
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
-import ru.ozero.app.ui.backup.BackupCategoryOption
-import ru.ozero.app.ui.backup.BackupCategoryPicker
+import ru.ozero.app.ui.backup.BackupPicker
 import ru.ozero.app.ui.backup.SharedBackupScreen
 import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.settings.desktopString
+
+internal class DesktopBackupPreview(
+    val available: Set<BackupCategory>,
+    val confirm: (Set<BackupCategory>) -> Unit,
+)
+
+internal class DesktopBackupImport(
+    val request: () -> Unit,
+    val picker: BackupPicker<BackupCategory>?,
+)
+
+@Composable
+private fun desktopBackupLabels() =
+    BackupCategory.entries.associateWith { desktopString("desktop_backup_category_" + it.name.lowercase()) }
+
+@Composable
+internal fun rememberDesktopBackupImport(
+    busy: Boolean,
+    onImport: ((DesktopBackupPreview) -> Unit) -> Unit,
+): DesktopBackupImport {
+    var preview by remember { mutableStateOf<DesktopBackupPreview?>(null) }
+    val picker = preview?.takeUnless { busy }?.let { pending ->
+        BackupPicker(
+            title = desktopString("backup_select_import_title"),
+            labels = desktopBackupLabels(),
+            available = pending.available,
+            initiallySelected = pending.available.intersect(BackupCategory.standard),
+            confirmLabel = desktopString("backup_confirm"),
+            cancelLabel = desktopString("backup_cancel"),
+            onConfirm = {
+                preview = null
+                pending.confirm(it)
+            },
+            onDismiss = { preview = null },
+        )
+    }
+    return DesktopBackupImport(request = { onImport { preview = it } }, picker = picker)
+}
 
 @Composable
 internal fun DesktopBackupScreen(
@@ -27,107 +57,50 @@ internal fun DesktopBackupScreen(
     message: String?,
     busy: Boolean,
     onExport: (Set<BackupCategory>) -> Unit,
-    onImport: (Set<BackupCategory>) -> Unit,
+    onImport: ((DesktopBackupPreview) -> Unit) -> Unit,
     onBack: () -> Unit = {},
+    onMessageDismissed: (String) -> Unit = {},
 ) {
     var selected by remember { mutableStateOf(BackupCategory.standard) }
-    var chooseCategories by remember { mutableStateOf(false) }
-    var confirmImport by remember { mutableStateOf(false) }
+    val restore = rememberDesktopBackupImport(busy, onImport)
+    val labels = desktopBackupLabels()
     SharedBackupScreen(
         title = desktopString("backup_title"),
         onBack = onBack,
         backDescription = desktopString("settings_back"),
-        warning = desktopString("desktop_backup_password_warning"),
+        warning = desktopString("backup_warning"),
         exportLabel = desktopString("backup_export_button"),
         importLabel = desktopString("backup_import_button"),
         busy = busy,
-        enabled = !busy,
+        enabled = !busy && restore.picker == null && message == null,
         importOnly = false,
-        onExport = { onExport(selected) },
-        onImport = { confirmImport = true },
+        snackbar = rememberBackupSnackbar(message, onMessageDismissed),
+        exportPicker = BackupPicker(
+            title = desktopString("backup_select_export_title"),
+            labels = labels,
+            available = labels.keys,
+            initiallySelected = selected,
+            confirmLabel = desktopString("backup_confirm"),
+            cancelLabel = desktopString("backup_cancel"),
+            onConfirm = {
+                selected = it
+                onExport(it)
+            },
+        ),
+        onImport = restore.request,
+        importPicker = restore.picker,
         modifier = modifier,
-        progressModifier = Modifier.testTag("desktop-backup-progress"),
-        scrollActions = true,
-        status = {
-            message?.let { status ->
-                Box(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }) {
-                    InfoCard(status)
-                }
-            }
-        },
-        extraActions = {
-            TextButton(
-                onClick = { chooseCategories = true },
-                modifier = Modifier.fillMaxWidth().testTag("backup-categories"),
-            ) {
-                Text(desktopString("desktop_backup_categories_count", selected.size, BackupCategory.entries.size))
-            }
-        },
     )
-    if (chooseCategories) {
-        var draft by remember { mutableStateOf(selected) }
-        BackupCategoryPicker(
-            title = desktopString("desktop_backup_categories_title"),
-            options = BackupCategory.entries.map { category ->
-                BackupCategoryOption(
-                    id = category.name,
-                    label = desktopString("desktop_backup_category_" + category.name.lowercase()),
-                    checked = category in draft,
-                    enabled = true,
-                    rowTag = "backup-${category.name}",
-                )
-            },
-            confirmLabel = desktopString("strategy_test_apply"),
-            cancelLabel = desktopString("backup_cancel"),
-            confirmEnabled = draft.isNotEmpty(),
-            onToggle = { id, checked ->
-                val category = BackupCategory.valueOf(id)
-                draft = if (checked) draft + category else draft - category
-            },
-            onConfirm = {
-                selected = draft
-                chooseCategories = false
-            },
-            onDismiss = { chooseCategories = false },
-            before = { Text(desktopString("desktop_backup_full_scope"), style = MaterialTheme.typography.bodySmall) },
-            after = {
-                Text(desktopString("desktop_backup_selected_only"))
-                Text(desktopString("desktop_backup_gfvpn_warning"))
-            },
-        )
+}
+
+@Composable
+private fun rememberBackupSnackbar(message: String?, onDismiss: (String) -> Unit): SnackbarHostState {
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(message) {
+        if (message != null) {
+            snackbar.showSnackbar(message)
+            onDismiss(message)
+        }
     }
-    if (confirmImport) {
-        var restore by remember { mutableStateOf(BackupCategory.standard) }
-        BackupCategoryPicker(
-            title = desktopString("desktop_backup_replace_title"),
-            options = BackupCategory.entries.map { category ->
-                BackupCategoryOption(
-                    id = category.name,
-                    label = desktopString("desktop_backup_category_" + category.name.lowercase()),
-                    checked = category in restore,
-                    enabled = true,
-                    rowTag = "restore-${category.name}",
-                )
-            },
-            confirmLabel = desktopString("desktop_backup_continue_import"),
-            cancelLabel = desktopString("backup_cancel"),
-            confirmEnabled = !busy && restore.isNotEmpty(),
-            onToggle = { id, checked ->
-                val category = BackupCategory.valueOf(id)
-                restore = if (checked) restore + category else restore - category
-            },
-            onConfirm = {
-                confirmImport = false
-                onImport(restore)
-            },
-            onDismiss = { confirmImport = false },
-            before = {
-                Text(desktopString("desktop_backup_restore_scope"))
-                Text(desktopString("desktop_android_backup_import_note"))
-                if (BackupCategory.CORE in restore) {
-                    Text(desktopString("desktop_backup_autostart"))
-                }
-            },
-        )
-    }
+    return snackbar
 }

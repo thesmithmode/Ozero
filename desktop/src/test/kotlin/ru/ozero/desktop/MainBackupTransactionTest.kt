@@ -71,21 +71,21 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
         DesktopSubscriptionStore().save(listOf(group))
         DesktopByeDpiSettingsStore().save(filter)
         app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
-            click(EXPORT)
+            confirmBackupExport()
             assertEquals(listOf("save"), dialogs.operations)
             dialogs.path = target
             dialogs.providePassword = false
-            click(EXPORT)
+            confirmBackupExport()
             assertFalse(Files.exists(target))
             assertTrue(dialogs.passwords.isEmpty())
 
             dialogs.providePassword = true
             dialogs.path = home
-            click(EXPORT)
+            confirmBackupExport()
             awaitMessage("Не удалось создать резервную копию. Проверьте пароль и место сохранения.")
             assertTrue(dialogs.passwords.single().all { it == '\u0000' })
             dialogs.path = target
-            click(EXPORT)
+            confirmBackupExport()
             awaitMessage("Зашифрованная резервная копия сохранена.")
             assertEquals(listOf("save", "save", "confirm", "save", "confirm", "save", "confirm"), dialogs.operations)
             assertEquals(2, dialogs.passwords.size)
@@ -284,8 +284,7 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
             }
             confirmBackupImport()
             awaitMessage(
-                "Восстановлено: Профиль и транспорт WARP (MASQUE), Параметры и списки ByeDPI. " +
-                    "Нет в файле: Настройки, WARP, FPTN, sing-box и подписки.",
+                "Восстановлено: Профиль и транспорт WARP (MASQUE), Параметры и списки ByeDPI.",
             )
         }
         assertEquals(MasqueTransport.H3, DesktopMasqueProfileStore().load().transport)
@@ -344,7 +343,7 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
         val saved = checkNotNull(tokens.load())
         val profiles = DesktopMasqueProfileStore()
         app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
-            click(EXPORT)
+            confirmBackupExport()
             awaitMessage("Зашифрованная резервная копия сохранена.")
         }
         profiles.clear()
@@ -513,7 +512,7 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
         DesktopPreferencesStore().save(preferences)
         val target = home.resolve("saved-local.ozbk")
         app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = Dialogs(target))) {
-            click(EXPORT)
+            confirmBackupExport()
             awaitMessage("Зашифрованная резервная копия сохранена.")
         }
         assertEquals(json, DesktopBackupArchive.read(target, PASSWORD.toCharArray()).localSingboxProfileJson)
@@ -658,7 +657,6 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
     }
 
     private companion object {
-        const val EXPORT = "Экспортировать настройки"
         const val RESTORED = "Резервная копия восстановлена."
         const val PASSWORD = "local-backup-password"
     }

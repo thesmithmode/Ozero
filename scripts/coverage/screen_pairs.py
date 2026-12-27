@@ -17,8 +17,12 @@ EXPECTED_PAIRS = (
     ('home-idle-360x720.png', 360, 720, 'ru.ozero.desktop.DesktopHomeScreenStateMatrixTest'),
     ('home-connected-360x720.png', 360, 720, 'ru.ozero.desktop.DesktopHomeScreenStateMatrixTest'),
     ('home-failed-360x720.png', 360, 720, 'ru.ozero.desktop.DesktopHomeScreenStateMatrixTest'),
+    ('settings-production-360.png', 360, 640, 'ru.ozero.desktop.SettingsProductionScreenshotTest'),
     ('language-system-360.png', 360, 640, 'ru.ozero.desktop.settings.LanguageComparisonScreenshotTest'),
     ('language-russian-360.png', 360, 640, 'ru.ozero.desktop.settings.LanguageComparisonScreenshotTest'),
+    ('about-production-360.png', 360, 640, 'ru.ozero.desktop.settings.AboutProductionScreenshotTest'),
+    ('auto-mode-production-360.png', 360, 640, 'ru.ozero.desktop.AutoModeProductionScreenshotTest'),
+    ('backup-360x640.png', 360, 640, 'ru.ozero.desktop.BackupProductionScreenshotTest'),
     ('onboarding-language-360x640.png', 360, 640, 'ru.ozero.desktop.OnboardingProductionScreenshotTest'),
     ('onboarding-backup-360x640.png', 360, 640, 'ru.ozero.desktop.OnboardingProductionScreenshotTest'),
     ('byedpi-production-360.png', 360, 640, 'ru.ozero.desktop.ByeDpiProductionScreenshotTest'),
@@ -28,11 +32,15 @@ EXPECTED_PAIRS = (
     ('urnetwork-loading-360.png', 360, 720, 'ru.ozero.desktop.settings.UrnetworkSettingsScreen360Test'),
     ('urnetwork-offline-360.png', 360, 720, 'ru.ozero.desktop.settings.UrnetworkSettingsScreen360Test'),
     ('urnetwork-ready-360.png', 360, 720, 'ru.ozero.desktop.settings.UrnetworkSettingsScreen360Test'),
+    ('warp-production-360.png', 360, 640, 'ru.ozero.desktop.settings.WarpMasqueSettingsScreenshotTest'),
+    ('masque-preview-production-360.png', 360, 640, 'ru.ozero.desktop.settings.WarpMasqueSettingsScreenshotTest'),
     ('warp-masque-settings-360.png', 360, 720, 'ru.ozero.desktop.settings.WarpMasqueSettingsScreenshotTest'),
     ('singbox-screen-360.png', 360, 720, 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest'),
     ('servers-empty-360.png', 360, 640, 'ru.ozero.desktop.settings.ServersComparisonScreenshotTest'),
     ('servers-selected-360.png', 360, 640, 'ru.ozero.desktop.settings.ServersComparisonScreenshotTest'),
     ('logs-shared-360.png', 360, 500, 'ru.ozero.desktop.LogComparisonScreenshotTest'),
+    ('traffic-route-empty-360.png', 360, 800, 'ru.ozero.desktop.TrafficRouteComparisonScreenshotTest'),
+    ('traffic-route-history-all-360.png', 360, 800, 'ru.ozero.desktop.TrafficHistoryPairScreenshotTest'),
 )
 
 

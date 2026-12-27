@@ -442,7 +442,7 @@ internal fun DesktopAppState.DesktopAppContent() {
                 DesktopOnboardingScreen(
                     importBusy = desktopBackupBusy,
                     importMessage = desktopBackupMessage,
-                    onImport = importDesktopBackup,
+                    onImport = this::previewDesktopBackup,
                     onComplete = {
                         runCatching { preferencesStore.save(userPreferences) }
                             .onSuccess { onboarding = false }.isSuccess
@@ -520,10 +520,12 @@ private fun DesktopAppState.DesktopHomeSessionContent(
                 SettingsDestination.About,
                 SettingsDestination.Backup,
                 SettingsDestination.Logs,
+                SettingsDestination.TrafficStats,
                 SettingsDestination.AutoMode,
                 SettingsDestination.Opera,
                 SettingsDestination.ByeDpi,
                 SettingsDestination.Fptn,
+                SettingsDestination.Urnetwork,
             )
             val sharedHeaderPage = selectedTab == DesktopTab.Settings && settingsDestination in sharedHeaderDestinations
             val settingsOverview = selectedTab == DesktopTab.Settings && settingsDestination == null

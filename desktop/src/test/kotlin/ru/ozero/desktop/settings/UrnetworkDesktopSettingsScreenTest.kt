@@ -21,12 +21,15 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopBalance
@@ -39,6 +42,7 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopServices
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopSharedTraffic
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopWindow
 import ru.ozero.desktop.engines.urnetwork.UrnetworkServiceLoad
+import ru.ozero.desktop.engines.urnetwork.parseUrnetworkDesktopLocations
 
 @OptIn(ExperimentalTestApi::class)
 class UrnetworkDesktopSettingsScreenTest {
@@ -61,6 +65,9 @@ class UrnetworkDesktopSettingsScreenTest {
                     )
                 }
             }
+        }
+        for (key in listOf("wifi", "all", "desc")) {
+            onNodeWithText(DesktopStrings.get("urnetwork_provide_network_mode_$key", "ru")).assertDoesNotExist()
         }
         onNodeWithText("В любой сети").performClick()
         runOnIdle { assertEquals(UrnetworkDesktopProvideNetwork.ALL, selected) }
@@ -138,7 +145,7 @@ class UrnetworkDesktopSettingsScreenTest {
             }
         }
 
-        onNodeWithText("URnetwork").assertDoesNotExist()
+        onNodeWithText("URnetwork").assertIsDisplayed()
         onNodeWithTag("urnetwork_runtime_card").assertDoesNotExist()
         val limitation = "Неоплаченный трафик по данным сервиса, не локальный трафик ПК. " +
             "Предоставление трафика и история пока недоступны."
@@ -167,7 +174,7 @@ class UrnetworkDesktopSettingsScreenTest {
                 }
             }
         }
-        onNodeWithTag("urnetwork_desktop_settings").performScrollToNode(hasTestTag("urnetwork_check_ip"))
+        onNodeWithTag("urnetwork_check_ip").assertIsDisplayed()
         onNodeWithTag("urnetwork_check_ip").performClick()
         onNodeWithText("Условия URnetwork").assertDoesNotExist()
         runOnIdle { assertEquals(listOf("https://ur.io/ip"), opened) }
@@ -176,6 +183,7 @@ class UrnetworkDesktopSettingsScreenTest {
     @Test
     fun `IP check opens only on a deliberate click and traffic remains available`() = runComposeUiTest {
         val opened = mutableListOf<String>()
+        var trafficOpens = 0
         var services by mutableStateOf(UrnetworkDesktopServices(null))
         var connection by mutableStateOf(UrnetworkDesktopConnection.State.VERIFIED)
         val handler = object : UriHandler {
@@ -192,6 +200,7 @@ class UrnetworkDesktopSettingsScreenTest {
                             connection = UrnetworkDesktopConnection.Snapshot(
                                 connection, null,
                             ),
+                            onOpenSharedTraffic = { trafficOpens++ },
                             services = services,
                         )
                     }
@@ -200,7 +209,8 @@ class UrnetworkDesktopSettingsScreenTest {
         }
         val scroll = onNodeWithTag("urnetwork_desktop_settings")
         scroll.performScrollToNode(hasText(DesktopStrings.get("urnetwork_shared_traffic_title", "ru")))
-        onNodeWithText(DesktopStrings.get("urnetwork_shared_traffic_title", "ru")).assertHasClickAction()
+        onNodeWithText(DesktopStrings.get("urnetwork_shared_traffic_title", "ru")).assertHasClickAction().performClick()
+        runOnIdle { assertEquals(1, trafficOpens) }
         onNodeWithText("Загружаем статистику…").assertDoesNotExist()
         onNodeWithTag("urnetwork_shared_traffic_value").assertDoesNotExist()
         runOnIdle {
@@ -218,7 +228,9 @@ class UrnetworkDesktopSettingsScreenTest {
             assertEquals(listOf("https://ur.io/ip"), opened)
             connection = UrnetworkDesktopConnection.State.STOPPED
         }
-        onNodeWithText("Нет данных").assertExists()
+        onNodeWithText(DesktopStrings.get("urnetwork_balance_empty", "ru")).assertIsDisplayed()
+        onNodeWithText(DesktopStrings.get("urnetwork_location_connect_first", "ru")).assertIsDisplayed()
+        onNodeWithText("0 МБ").assertExists()
         onNodeWithTag("urnetwork_shared_traffic_value").assertDoesNotExist()
     }
 
@@ -271,4 +283,56 @@ class UrnetworkDesktopSettingsScreenTest {
             onNodeWithTag("urnetwork-location-auto").performClick().assertIsSelected()
             runOnIdle { assertEquals(null, chosen) }
         }
+
+    @Test
+    fun `SDK matches stay separate from countries regions and cities and select their own identity`() = runComposeUiTest {
+        fun place(number: Long, name: String, type: String) =
+            UrnetworkDesktopLocationChoice(java.util.UUID(0, number).toString(), name, type, "DE")
+        val match = place(1, "Berlin", "city")
+        val country = place(2, "Germany", "country")
+        val region = place(3, "Bavaria", "region")
+        val city = place(4, "Munich", "city")
+        val payload = JSONObject()
+            .put("BestMatches", JSONArray().put(JSONObject(match.nativeJson())))
+            .put("Countries", JSONArray().put(JSONObject(country.nativeJson())))
+            .put("Regions", JSONArray().put(JSONObject(region.nativeJson())))
+            .put("Cities", JSONArray().put(JSONObject(city.nativeJson())
+                .put("provider_count", 17).put("stable", false).put("strong_privacy", true)))
+        val services = UrnetworkDesktopServices(
+            selectedLocation = null,
+            locations = parseUrnetworkDesktopLocations(payload.toString()),
+            locationLoad = UrnetworkServiceLoad.READY,
+        )
+        var selected by mutableStateOf<UrnetworkDesktopLocationChoice?>(null)
+        setContent {
+            OzeroDesktopTheme(languageTag = "en") {
+                Box(Modifier.size(360.dp, 720.dp)) {
+                    UrnetworkDesktopSettingsScreen(
+                        runtimeSupported = true,
+                        connection = UrnetworkDesktopConnection.Snapshot(UrnetworkDesktopConnection.State.VERIFIED, null),
+                        services = services,
+                        locationQuery = "e",
+                        selectedLocation = selected,
+                        onLocationChange = {
+                            selected = it
+                            true
+                        },
+                    )
+                }
+            }
+        }
+        val list = onNodeWithTag("urnetwork_desktop_settings")
+        list.performScrollToIndex(2)
+        onNodeWithTag("urnetwork-location-auto").assertDoesNotExist()
+        val order = listOf("Top matches", "Berlin", "Germany", "Regions", "Bavaria", "Cities", "Munich")
+        val positions = order.map { onNodeWithText(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top }
+        assertEquals(positions.sorted(), positions)
+        for (detail in listOf("17", "☁️", "🕶️")) {
+            onNode(hasText("Munich") and hasText(detail)).assertIsDisplayed()
+        }
+        for (location in listOf(match, country, region, city)) {
+            onNodeWithText(location.name).performClick().assertIsSelected()
+            runOnIdle { assertEquals(location, selected) }
+        }
+    }
 }

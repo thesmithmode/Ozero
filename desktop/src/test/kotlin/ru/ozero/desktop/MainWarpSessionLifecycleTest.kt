@@ -7,7 +7,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextReplacement
 import java.io.IOException
 import java.util.Base64
@@ -87,7 +86,7 @@ internal class MainWarpSessionLifecycleTest : MainOrchestrationFixture() {
             awaitState { traffic.load().singleOrNull()?.status == DesktopSessionStatus.RUNNING }
             awaitState { fixture.logStore.readRecent().any { "WARP" in it && "VERIFIED" in it } }
             settle()
-            confirmBackupImport()
+            click("Импортировать настройки")
             awaitMessage("Перед восстановлением завершите все операции VPN и подписок.")
             runOnIdle { fixture.navigationState.openTab(DesktopTab.Home) }
             settle()

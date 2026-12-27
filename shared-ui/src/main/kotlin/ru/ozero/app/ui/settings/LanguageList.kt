@@ -1,6 +1,5 @@
 package ru.ozero.app.ui.settings
 
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
@@ -13,13 +12,12 @@ fun LanguageList(
     currentTag: String?,
     onSelect: (String?) -> Unit,
     modifier: Modifier = Modifier,
-    rowTag: (String?) -> String = { "language_row_" + (it ?: "system") },
-    leadingContent: (@Composable () -> Unit)? = null,
+    saveError: String? = null,
 ) {
-    LazyColumn(modifier = modifier.fillMaxSize()) {
-        if (leadingContent != null) item { leadingContent() }
+    LazyColumn(modifier = modifier) {
+        if (saveError != null) item { SettingsError(saveError) }
         items(locales) { (tag, label) ->
-            LanguageRow(tag, label, currentTag, rowTag(tag), onSelect)
+            LanguageRow(tag, label, currentTag, LanguageScreenTestTags.rowTag(tag), onSelect)
         }
     }
 }

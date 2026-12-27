@@ -1,5 +1,6 @@
 package ru.ozero.app.ui.settings
 
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -23,7 +24,7 @@ fun SharedLanguageScreen(
     onBack: () -> Unit,
     onSelect: (String?) -> Unit,
     modifier: Modifier = Modifier,
-    leadingContent: (@Composable () -> Unit)? = null,
+    saveError: String? = null,
 ) {
     Scaffold(
         modifier = modifier.testTag(LanguageScreenTestTags.SCREEN),
@@ -42,8 +43,8 @@ fun SharedLanguageScreen(
             locales = locales,
             currentTag = currentTag,
             onSelect = onSelect,
-            modifier = Modifier.padding(padding),
-            leadingContent = leadingContent,
+            modifier = Modifier.fillMaxSize().padding(padding),
+            saveError = saveError,
         )
     }
 }

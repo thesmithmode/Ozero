@@ -74,6 +74,8 @@ class SettingsScreenContentMatrixTest {
             listOf(EngineId.WARP),
             listOf(EngineId.WARP, EngineId.BYEDPI),
             listOf(EngineId.WARP, EngineId.BYEDPI, EngineId.URNETWORK),
+            listOf(EngineId.MASQUE, EngineId.WARP, EngineId.FPTN),
+            listOf(EngineId.WARP, EngineId.FPTN, EngineId.MASQUE),
         )
 
         val priorityState = mutableStateOf(cases.first())

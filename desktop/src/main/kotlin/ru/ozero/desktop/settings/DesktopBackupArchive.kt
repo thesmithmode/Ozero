@@ -128,6 +128,7 @@ internal object DesktopBackupArchive {
                     !p.fptnResetServerOnDisconnect
             },
             SAVED_BYEDPI_VERSION.takeIf { selected.byeDpiSettings.savedStrategies.isNotEmpty() },
+            BYEDPI_DNS_VERSION.takeIf { selected.byeDpiSettings.dnsServers.isNotEmpty() },
             WARP_METADATA_VERSION.takeIf {
                 selected.warpProfiles.any { DesktopWarpProfileMetadata.hasStoredValues(it.profile) }
             },
@@ -217,7 +218,7 @@ internal object DesktopBackupArchive {
         if (plaintext.size > MAX_PLAINTEXT_BYTES) throw IOException("Backup data exceeds the size limit")
     }
 
-    private fun validateByeDpiPlatform(settings: DesktopByeDpiSettings) {
+    internal fun validateByeDpiPlatform(settings: DesktopByeDpiSettings) {
         try {
             settings.persistedJson()
         } catch (_: Exception) {
@@ -644,6 +645,7 @@ internal object DesktopBackupArchive {
                 byeDpiObject ?: throw IOException("Backup ByeDPI settings are invalid"),
                 hasSavedStrategies,
                 hasUiState,
+                version >= BYEDPI_DNS_VERSION,
             )
         }
         val categories = if (version == PARTIAL_VERSION || version >= LOCAL_PROFILE_PARTIAL_VERSION) {
@@ -777,9 +779,12 @@ internal object DesktopBackupArchive {
         value: JSONObject,
         savedLibrary: Boolean,
         uiFormat: Boolean,
+        dnsFormat: Boolean,
     ): DesktopByeDpiSettings {
+        if (dnsFormat && !uiFormat) invalidByeDpiBackup()
         val fields = BYEDPI_SETTINGS_FIELDS + (if (savedLibrary) setOf("savedStrategies") else emptySet()) +
-            (if (uiFormat) setOf("useUiMode", "uiSettings") else emptySet())
+            (if (uiFormat) setOf("useUiMode", "uiSettings") else emptySet()) +
+            (if (dnsFormat) setOf("dnsServers") else emptySet())
         val validTypes =
             value.opt("args") is String && value.opt("hostsMode") is String && value.opt("hosts") is JSONArray
         if (value.keys().asSequence().toSet() != fields || !validTypes) {
@@ -793,6 +798,7 @@ internal object DesktopBackupArchive {
             DesktopByeDpiSettings(
                 args = value.getString("args"),
                 hostsMode = DesktopByeDpiHostsMode.valueOf(value.getString("hostsMode")),
+                dnsServers = if (dnsFormat) DesktopByeDpiSettings.decodeDnsServers(value) else emptyList(),
                 hosts = hosts,
                 savedStrategies = if (savedLibrary) {
                     DesktopSavedByeDpiStrategies.decode(value.getJSONArray("savedStrategies")).also {
@@ -1008,6 +1014,7 @@ internal object DesktopBackupArchive {
     private const val WARP_TRANSPORT_CHOICE_VERSION = 18
     private const val URNETWORK_PROVIDE_NETWORK_VERSION = 19
     private const val FPTN_SETTINGS_VERSION = 20
+    private const val BYEDPI_DNS_VERSION = 21
     private const val SALT_BYTES = 16
     private const val NONCE_BYTES = 12
     private const val TAG_BYTES = 16
@@ -1063,6 +1070,7 @@ internal object DesktopBackupArchive {
             WARP_TRANSPORT_CHOICE_VERSION to setOf(gfVpn),
             URNETWORK_PROVIDE_NETWORK_VERSION to setOf(gfVpn),
             FPTN_SETTINGS_VERSION to setOf(gfVpn),
+            BYEDPI_DNS_VERSION to setOf(gfVpn),
         )
     }
     private val BYEDPI_SETTINGS_FIELDS = setOf("args", "hostsMode", "hosts")

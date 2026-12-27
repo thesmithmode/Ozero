@@ -22,7 +22,6 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopServices
-import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DesktopAboutScreen
 import ru.ozero.desktop.settings.DesktopAutoModeSettingsScreen
@@ -35,8 +34,9 @@ import ru.ozero.desktop.settings.DesktopGfVpnSettingsScreen
 import ru.ozero.desktop.settings.DesktopLanguageScreen
 import ru.ozero.desktop.settings.DesktopServers
 import ru.ozero.desktop.settings.DesktopLogExport
-import ru.ozero.desktop.settings.DesktopMasqueHeader
-import ru.ozero.desktop.settings.DesktopMasqueSettingsScreen
+import ru.ozero.app.ui.settings.engines.MasqueProfileState
+import ru.ozero.app.ui.settings.engines.WarpProfileState
+import ru.ozero.desktop.settings.desktopMasqueProfile
 import ru.ozero.desktop.settings.DesktopOperaSettingsScreen
 import ru.ozero.desktop.settings.DesktopRoutingScreen
 import ru.ozero.desktop.settings.DesktopRoutingValueChecker
@@ -58,7 +58,7 @@ import ru.ozero.desktop.settings.SingboxSubscriptionSelection
 import ru.ozero.desktop.settings.SingboxSubscriptionState
 import ru.ozero.desktop.settings.UrnetworkDesktopSettingsScreen
 import ru.ozero.desktop.settings.WarpProfileActions
-import ru.ozero.desktop.settings.WarpProfileSettingsScreen
+import ru.ozero.desktop.settings.desktopWarpProfile
 import ru.ozero.desktop.settings.captureXdgDisableReceipt
 import ru.ozero.desktop.settings.desktopMoveAutoChoice
 import ru.ozero.desktop.settings.enableVerified
@@ -115,7 +115,8 @@ internal fun DesktopAppState.AppSettings(
             message = desktopBackupMessage,
             busy = desktopBackupBusy,
             onExport = exportDesktopBackup,
-            onImport = this::importDesktopBackupCategories,
+            onImport = this::previewDesktopBackup,
+            onMessageDismissed = { if (desktopBackupMessage == it) desktopBackupMessage = null },
         )
     } else if (settingsDestination == SettingsDestination.Language) {
         DesktopLanguageScreen(
@@ -509,9 +510,9 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
 }
 
 @Composable
-internal fun DesktopAppState.AppSettingsWarp(modifier: Modifier, transportControls: @Composable () -> Unit) {
+internal fun DesktopAppState.AppSettingsWarp(modifier: Modifier): WarpProfileState {
     val shared = proxyConnectionSnapshot.sharedPolicyOwns("warp")
-    WarpProfileSettingsScreen(
+    return desktopWarpProfile(
         onBack = navigationState::back,
         modifier = modifier,
         scrollState = warpSettingsScrollState,
@@ -533,7 +534,6 @@ internal fun DesktopAppState.AppSettingsWarp(modifier: Modifier, transportContro
         registrationTotal = warpRegistrationTotal,
         cooldownRemainingMs = warpCooldownRemainingMs,
         actions = WarpProfileActions(
-            transportControls = transportControls,
             onGenerate = generateWarpProfile,
             onCancelGenerate = cancelWarpProfileGeneration,
             onImport = importWarpProfile,
@@ -553,11 +553,6 @@ private fun DesktopAppState.AppSettingsAutoMode(modifier: Modifier) {
         priority = userPreferences.engineAutoPriority,
         manualEngineId = userPreferences.manualEngineId,
         saveError = profileSaveError,
-        proxyChainEnabled = userPreferences.desktopProxyChainEnabled,
-        onProxyChainEnabledChange = { enabled ->
-            val updated = userPreferences.copy(desktopProxyChainEnabled = enabled)
-            savePreferenceChange(updated, "Не удалось сохранить настройку цепочки.")
-        },
         onMove = { engineId, delta ->
             val current = userPreferences.engineAutoPriority
             val reordered = desktopMoveAutoChoice(current, engineId, delta)
@@ -598,10 +593,10 @@ private fun DesktopAppState.AppSettingsOpera(modifier: Modifier) {
 }
 
 @Composable
-internal fun DesktopAppState.AppSettingsMasque(modifier: Modifier, contentHeader: @Composable () -> Unit) {
-    DesktopMasqueSettingsScreen(
+internal fun DesktopAppState.AppSettingsMasque(modifier: Modifier): MasqueProfileState {
+    return desktopMasqueProfile(
         modifier = modifier,
-        header = DesktopMasqueHeader(onBack = navigationState::back, content = contentHeader),
+        onBack = navigationState::back,
         scrollState = masqueSettingsScrollState,
         registered = masqueSettings.profile != null,
         transport = masqueSettings.transport,
@@ -699,24 +694,7 @@ private fun DesktopAppState.AppSettingsTrafficStats(modifier: Modifier) {
         modifier = modifier,
         listState = trafficStatsListState,
         sessions = desktopTrafficSessions,
-        liveEngineId = when {
-            connectionSnapshot.state ==
-                DesktopVpnController.State.ACTIVE_UNVERIFIED ||
-                connectionSnapshot.state == DesktopVpnController.State.VERIFIED -> "SINGBOX"
-            warpConnectionSnapshot.state ==
-                DesktopWarpConnection.State.ACTIVE_UNVERIFIED ||
-                warpConnectionSnapshot.state == DesktopWarpConnection.State.VERIFIED -> "WARP"
-            proxyConnectionSnapshot.state ==
-                DesktopVpnController.State.ACTIVE_UNVERIFIED ||
-                proxyConnectionSnapshot.state == DesktopVpnController.State.VERIFIED ->
-                proxyConnectionSnapshot.engineId ?: "PROXY"
-            byeDpiState == DesktopVpnController.State.ACTIVE_UNVERIFIED ||
-                byeDpiState == DesktopVpnController.State.VERIFIED -> "BYEDPI"
-            fptnSnapshot.state == DesktopVpnController.State.ACTIVE_UNVERIFIED ||
-                fptnSnapshot.state == DesktopVpnController.State.VERIFIED -> "FPTN"
-            else -> null
-        },
-        liveWarpSnapshot = warpConnectionSnapshot,
+        onBack = navigationState::back,
         error = desktopTrafficStatsError,
         onDeleteSession = deleteDesktopTrafficSession,
         onClearSessions = clearDesktopTrafficSessions,
@@ -775,6 +753,7 @@ private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
     }
     UrnetworkDesktopSettingsScreen(
         modifier = modifier,
+        onBack = navigationState::back,
         onOpenSharedTraffic = { showTraffic = true },
         connection = urNetworkSnapshot,
         runtimeSupported = UrnetworkDesktopHostAdapter.isSupportedPlatform(),

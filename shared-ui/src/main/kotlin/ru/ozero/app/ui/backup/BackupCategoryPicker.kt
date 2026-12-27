@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -14,68 +13,77 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
-class BackupCategoryOption(
-    val id: String,
-    val label: String,
-    val checked: Boolean,
-    val enabled: Boolean,
-    val checkboxTag: String? = null,
-    val rowTag: String? = null,
+internal class BackupPicker<T : Enum<*>>(
+    val title: String,
+    val labels: Map<T, String>,
+    val available: Set<T>,
+    val initiallySelected: Set<T>,
+    val confirmLabel: String,
+    val cancelLabel: String,
+    val onConfirm: (Set<T>) -> Unit,
+    val onDismiss: () -> Unit = {},
+    val confirmEnabled: Boolean = true,
+    val replacementWarnings: Map<T, String> = emptyMap(),
 )
 
 @Composable
-fun BackupCategoryPicker(
-    title: String,
-    options: List<BackupCategoryOption>,
-    confirmLabel: String,
-    cancelLabel: String,
-    confirmEnabled: Boolean,
-    onToggle: (String, Boolean) -> Unit,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-    confirmTag: String? = null,
-    cancelTag: String? = null,
-    before: @Composable () -> Unit = {},
-    after: @Composable () -> Unit = {},
-) {
+internal fun <T : Enum<*>> BackupCategoryPicker(picker: BackupPicker<T>, onClose: () -> Unit = {}) {
+    // Save the draft, including an empty selection, never authorization to open a document.
+    val draftSaver = Saver<Set<T>, String>(
+        save = { selected -> selected.joinToString(",") { it.name } },
+        restore = { encoded ->
+            val names = encoded.split(',').toSet()
+            picker.labels.keys.filterTo(linkedSetOf()) { it.name in names }
+        },
+    )
+    var selected by rememberSaveable(stateSaver = draftSaver) { mutableStateOf(picker.initiallySelected) }
+    val available = picker.available
+    val onDismiss = {
+        onClose()
+        picker.onDismiss()
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        title = { Text(picker.title) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                before()
-                options.forEach { option ->
-                    val rowTag = option.rowTag
-                    val rowModifier = if (rowTag != null) {
-                        Modifier.testTag(rowTag).toggleable(
-                            value = option.checked,
-                            enabled = option.enabled,
-                            role = Role.Checkbox,
-                            onValueChange = { onToggle(option.id, it) },
-                        )
-                    } else {
-                        Modifier
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                picker.replacementWarnings.forEach { (category, warning) ->
+                    if (category in selected && category in available) {
+                        Text(warning, style = MaterialTheme.typography.bodySmall)
                     }
+                }
+                picker.labels.forEach { (category, label) ->
+                    val enabled = category in available
+                    val checked = enabled && category in selected
                     Row(
-                        modifier = Modifier.fillMaxWidth().then(rowModifier).padding(vertical = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Checkbox(
-                            checked = option.checked,
-                            enabled = option.enabled,
-                            onCheckedChange = if (rowTag == null) ({ onToggle(option.id, it) }) else null,
-                            modifier = option.checkboxTag?.let { Modifier.testTag(it) } ?: Modifier,
+                            checked = checked,
+                            enabled = enabled,
+                            onCheckedChange = { isChecked ->
+                                selected = if (isChecked) selected + category else selected - category
+                            },
+                            modifier = Modifier.testTag(BackupTestTags.CATEGORY_CHECKBOX_PREFIX + category.name),
                         )
                         Spacer(Modifier.padding(end = 8.dp))
                         Text(
-                            text = option.label,
-                            color = if (option.enabled) {
+                            text = label,
+                            color = if (enabled) {
                                 MaterialTheme.colorScheme.onSurface
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -83,21 +91,27 @@ fun BackupCategoryPicker(
                         )
                     }
                 }
-                after()
             }
         },
         confirmButton = {
             TextButton(
-                onClick = onConfirm,
-                enabled = confirmEnabled,
-                modifier = confirmTag?.let { Modifier.testTag(it) } ?: Modifier,
-            ) { Text(confirmLabel) }
+                onClick = {
+                    onClose()
+                    picker.onConfirm(selected.intersect(available))
+                },
+                enabled = picker.confirmEnabled && selected.intersect(available).isNotEmpty(),
+                modifier = Modifier.testTag(BackupTestTags.CATEGORY_CONFIRM),
+            ) {
+                Text(picker.confirmLabel)
+            }
         },
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
-                modifier = cancelTag?.let { Modifier.testTag(it) } ?: Modifier,
-            ) { Text(cancelLabel) }
+                modifier = Modifier.testTag(BackupTestTags.CATEGORY_CANCEL),
+            ) {
+                Text(picker.cancelLabel)
+            }
         },
     )
 }

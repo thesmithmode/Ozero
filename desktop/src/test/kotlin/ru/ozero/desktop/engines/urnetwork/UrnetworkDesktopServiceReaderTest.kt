@@ -32,7 +32,10 @@ internal class UrnetworkDesktopServiceReaderTest {
             .put("Countries", JSONArray().put(geo))
             .put("Cities", JSONArray().put(JSONObject(paris.nativeJson()).put("provider_count", 0)))
         val choices = parseUrnetworkDesktopLocations(payload.toString())
-        assertEquals(listOf(UrnetworkDesktopLocationItem(germany, 15), UrnetworkDesktopLocationItem(paris, 0)), choices)
+        assertEquals(
+            listOf(UrnetworkDesktopLocationItem(germany, 15, bestMatch = true), UrnetworkDesktopLocationItem(paris, 0)),
+            choices,
+        )
         assertEquals(germany, UrnetworkDesktopLocationChoice.decode(germany.encode()))
         assertThrows(IllegalArgumentException::class.java) { UrnetworkDesktopLocationChoice.decode(peer.toString()) }
         assertThrows(IllegalArgumentException::class.java) {

@@ -1,6 +1,5 @@
 package ru.ozero.app.ui.about
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,16 +14,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextDecoration
@@ -39,19 +38,13 @@ internal fun SharedAboutScreen(
     onBack: () -> Unit,
     openChannel: () -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    onVersionClick: (() -> Unit)? = null,
-    details: @Composable () -> Unit = {},
 ) {
     SharedLeafScreen(title, onBack, modifier.testTag("about")) { padding ->
         AboutContent(
             version = version,
             channel = channel,
             openChannel = openChannel,
-            modifier = Modifier.padding(padding),
-            enabled = enabled,
-            onVersionClick = onVersionClick,
-            details = details,
+            modifier = Modifier.fillMaxSize().padding(padding),
         )
     }
 }
@@ -62,24 +55,15 @@ internal fun AboutContent(
     channel: String,
     openChannel: () -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    onVersionClick: (() -> Unit)? = null,
-    details: @Composable () -> Unit = {},
 ) {
     Column(
         modifier = modifier
-            .fillMaxSize()
             .padding(16.dp)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
             text = version,
-            modifier = if (onVersionClick == null) {
-                Modifier
-            } else {
-                Modifier.testTag("about_version").clickable(onClick = onVersionClick)
-            },
             style = MaterialTheme.typography.titleMedium,
         )
         Row(
@@ -90,39 +74,46 @@ internal fun AboutContent(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(if (enabled) TELEGRAM_BRAND_COLOR else Color.Gray)
-                    .clickable(enabled = enabled, onClick = openChannel),
+                    .background(TELEGRAM_BRAND_COLOR)
+                    .clickable(onClick = openChannel),
                 contentAlignment = Alignment.Center,
             ) {
-                TelegramLogo()
+                Icon(
+                    imageVector = TelegramLogo,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                )
             }
             Spacer(Modifier.width(12.dp))
             Text(
                 text = channel,
                 style = MaterialTheme.typography.bodyLarge.copy(
-                    color = if (enabled) TELEGRAM_BRAND_COLOR else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = TELEGRAM_BRAND_COLOR,
                     textDecoration = TextDecoration.Underline,
                 ),
-                modifier = Modifier.clickable(enabled = enabled, onClick = openChannel),
+                modifier = Modifier.clickable(onClick = openChannel),
             )
         }
-        details()
     }
 }
 
-@Composable
-private fun TelegramLogo() {
-    val plane = remember {
-        PathParser().parsePathString(
+// Original ic_telegram.xml vector path for both Compose targets.
+private val TelegramLogo by lazy {
+    ImageVector.Builder(
+        name = "Telegram",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).addPath(
+        fill = SolidColor(Color.White),
+        pathData = PathParser().parsePathString(
             "M9.78,18.65l0.28,-4.23l7.68,-6.92c0.34,-0.31 -0.07,-0.46 -0.52,-0.19L7.74,13.3 " +
                 "3.64,12c-0.88,-0.25 -0.89,-0.86 0.2,-1.3l15.97,-6.16c0.73,-0.33 1.43,0.18 1.15,1.3" +
                 "l-2.72,12.81c-0.19,0.91 -0.74,1.13 -1.5,0.71L12.6,16.3l-1.99,1.93c-0.23,0.23 -0.42,0.42 -0.83,0.42z",
-        ).toPath()
-    }
-    Canvas(Modifier.size(22.dp)) {
-        val factor = size.width / 24f
-        scale(factor, pivot = Offset.Zero) { drawPath(plane, Color.White) }
-    }
+        ).toNodes(),
+    ).build()
 }
 
 internal const val TELEGRAM_URL = "https://t.me/vpn_ozero"

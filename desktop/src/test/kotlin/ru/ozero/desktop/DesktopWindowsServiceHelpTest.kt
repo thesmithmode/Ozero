@@ -139,17 +139,27 @@ class DesktopWindowsServiceHelpTest {
     }
 
     @Test
-    fun `Windows about screen exposes the service help entry`() = runComposeUiTest {
-        var opened = 0
+    fun `Windows help appears automatically on a service failure without a manual About entry`() = runComposeUiTest {
+        var runtime by mutableStateOf(support(false))
         setContent {
-            CompositionLocalProvider(LocalWindowsNetworkServiceHelp provides { opened++ }) {
-                OzeroDesktopTheme {
-                    DesktopAboutScreen(isWindows = true, canOpenLinks = false)
-                }
+            WindowsNetworkServiceHelpHost(
+                support = runtime,
+                languageTag = "ru",
+                isWindows = true,
+                inspect = { WindowsServiceProblem.MISSING },
+                onRetry = { runtime = support(false) },
+            ) {
+                OzeroDesktopTheme { DesktopAboutScreen() }
             }
         }
-        onNodeWithText("Сетевая служба Windows").performClick()
-        assertEquals(1, opened)
+        onNodeWithText("Сетевая служба Windows").assertDoesNotExist()
+        runOnIdle { runtime = support(true) }
+        onNodeWithText("Сетевая служба Windows").assertIsDisplayed()
+        onNodeWithText("Проверить снова").performClick()
+        onNodeWithText("Служба отвечает на проверку Ozero.").assertIsDisplayed()
+        onNodeWithText("Закрыть").performClick()
+        onNodeWithText("Сетевая служба Windows").assertDoesNotExist()
+        onNodeWithText("Telegram-канал Ozero").assertIsDisplayed()
     }
 
     @Test

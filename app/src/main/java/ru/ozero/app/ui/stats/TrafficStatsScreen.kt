@@ -1,26 +1,14 @@
 package ru.ozero.app.ui.stats
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -75,7 +63,6 @@ private fun engineLineColor(engineId: String): Color {
     return ENGINE_LINE_PALETTE[idx % ENGINE_LINE_PALETTE.size]
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TrafficStatsScreen(
     onBack: () -> Unit,
@@ -121,21 +108,22 @@ fun TrafficStatsScreen(
             onClearSessions = viewModel::clearSessions,
             onDeleteSession = viewModel::deleteSession,
         ),
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHostState = snackbar,
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TrafficStatsScreenContent(
     state: TrafficStatsScreenState,
     callbacks: TrafficStatsScreenCallbacks,
-    snackbarHost: @Composable () -> Unit = {},
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
 ) {
     BackHandler(onBack = callbacks.onBack)
     val dateFormat = remember { SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()) }
     val chart = if (state.chartData.buckets.size >= 2) trafficChartData(state.chartData, state.timeframe) else null
     val labels = TrafficStatsLabels(
+        title = stringResource(R.string.stats_traffic_title),
+        backDescription = null,
         clearFilter = stringResource(R.string.stats_history_filter_clear),
         allEngines = stringResource(R.string.stats_traffic_all_engines),
         sessions = stringResource(R.string.stats_traffic_sessions),
@@ -158,52 +146,40 @@ internal fun TrafficStatsScreenContent(
             ),
         )
     }
-    Scaffold(
-        modifier = Modifier.testTag(TrafficStatsTestTags.ROOT), snackbarHost = snackbarHost,
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.stats_traffic_title)) },
-                navigationIcon = {
-                    IconButton(onClick = callbacks.onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-                    }
+    SharedTrafficStatsScreen(
+        onBack = callbacks.onBack,
+        snackbarHostState = snackbarHostState,
+        periodLabels = TrafficTimeframe.entries.associateWith { stringResource(it.labelRes) },
+        period = state.timeframe,
+        onPeriod = callbacks.onTimeframeSelect,
+        engines = state.availableEngines, selectedEngines = state.engineFilter,
+        onEngine = callbacks.onEngineToggle, onClearEngines = callbacks.onEngineClear,
+        colorForEngine = ::engineLineColor,
+        received = BytesFormatter.humanReadable(state.summary.totalRx),
+        sent = BytesFormatter.humanReadable(state.summary.totalTx),
+        sessionCountText = "${state.summary.sessionCount} ${labels.sessions}",
+        chart = chart,
+        engineSummaries = state.engineSummaries.map {
+            TrafficStatsEngineItem(
+                it.engineId, BytesFormatter.humanReadable(it.rx), BytesFormatter.humanReadable(it.tx),
+            )
+        },
+        sessions = sessionItems, sessionsExpanded = state.sessionsExpanded,
+        onToggleSessions = { callbacks.onSessionsExpandedChange(!state.sessionsExpanded) },
+        sort = state.sessionSort,
+        sortLabels = SessionSort.entries.associateWith { sort ->
+            stringResource(
+                when (sort) {
+                    SessionSort.TIME_DESC -> R.string.stats_history_sort_time_desc
+                    SessionSort.TIME_ASC -> R.string.stats_history_sort_time_asc
+                    SessionSort.TRAFFIC_DESC -> R.string.stats_history_sort_traffic_desc
+                    SessionSort.DURATION_DESC -> R.string.stats_history_sort_duration_desc
                 },
             )
         },
-    ) { padding ->
-        SharedTrafficStatsScreen(
-            periods = TrafficTimeframe.entries, period = state.timeframe,
-            periodLabel = { stringResource(it.labelRes) }, onPeriod = callbacks.onTimeframeSelect,
-            engines = state.availableEngines, selectedEngines = state.engineFilter,
-            onEngine = callbacks.onEngineToggle, onClearEngines = callbacks.onEngineClear,
-            colorForEngine = ::engineLineColor,
-            received = BytesFormatter.humanReadable(state.summary.totalRx),
-            sent = BytesFormatter.humanReadable(state.summary.totalTx),
-            sessionCountText = "${state.summary.sessionCount} ${labels.sessions}",
-            chart = chart,
-            engineSummaries = state.engineSummaries.map {
-                TrafficStatsEngineItem(
-                    it.engineId, BytesFormatter.humanReadable(it.rx), BytesFormatter.humanReadable(it.tx),
-                )
-            },
-            sessions = sessionItems, sessionsExpanded = state.sessionsExpanded,
-            onToggleSessions = { callbacks.onSessionsExpandedChange(!state.sessionsExpanded) },
-            sorts = SessionSort.entries, sort = state.sessionSort,
-            sortLabel = { sort ->
-                stringResource(
-                    when (sort) {
-                        SessionSort.TIME_DESC -> R.string.stats_history_sort_time_desc
-                        SessionSort.TIME_ASC -> R.string.stats_history_sort_time_asc
-                        SessionSort.TRAFFIC_DESC -> R.string.stats_history_sort_traffic_desc
-                        SessionSort.DURATION_DESC -> R.string.stats_history_sort_duration_desc
-                    },
-                )
-            },
-            onSort = callbacks.onSessionSortSelect, onClearSessions = callbacks.onClearSessions,
-            onDeleteSession = { callbacks.onDeleteSession(it.toLong()) }, labels = labels,
-            modifier = Modifier.padding(padding),
-        )
-    }
+        onSort = callbacks.onSessionSortSelect, onClearSessions = callbacks.onClearSessions,
+        onDeleteSession = { callbacks.onDeleteSession(it.toLong()) }, labels = labels,
+    )
 }
 
 @Composable
@@ -247,11 +223,3 @@ private fun buildBucketLabels(
 
 private const val CHART_AXIS_STEPS = 5
 private const val LARGE_TEXT_CHART_AXIS_STEPS = 3
-
-object TrafficStatsTestTags {
-    const val ROOT = "traffic_stats"
-    const val CHART = "traffic_chart"
-    const val CHART_Y_AXIS = "traffic_chart_y_axis"
-    const val CHART_PLOT = "traffic_chart_plot"
-    const val CHART_X_AXIS = "traffic_chart_x_axis"
-}

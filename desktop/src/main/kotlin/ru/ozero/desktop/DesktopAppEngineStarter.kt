@@ -55,8 +55,12 @@ internal fun DesktopAppState.usesLinuxStandaloneByeDpiPolicy(): Boolean =
         !userPreferences.desktopProxyChainEnabled &&
         preferStandaloneByeDpiPolicy(routingEditor.config, runCatching { byeDpiSettings.effectiveArgs() }.getOrNull())
 
-internal fun standaloneByeDpiPolicyFailure(config: RoutingConfig, bypassLan: Boolean): String? = when {
-    requiresStandaloneByeDpiPolicy(config) ->
+internal fun standaloneByeDpiPolicyFailure(
+    config: RoutingConfig,
+    bypassLan: Boolean,
+    customDns: Boolean = false,
+): String? = when {
+    customDns || requiresStandaloneByeDpiPolicy(config) ->
         "Полный туннель ByeDPI требует DNS движка и изменения правил. " +
             "Чтобы сохранить правила, включите цепочку с профилем sing-box."
     invalidLanBypass(config, bypassLan) -> LAN_BYPASS_CONFLICT
@@ -107,6 +111,7 @@ internal fun DesktopAppState.desktopRoutingSetupFailure(
         standaloneByeDpiPolicyFailure(
             routingEditor.config,
             userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+            customDns = byeDpiSettings.dnsServers.isNotEmpty(),
         )
     }
     return byeDpiFailure ?: windowsWarpRoutingFailure(engineId, warpSlot)
@@ -594,6 +599,7 @@ private fun DesktopAppState.startMarkedByeDpiPolicy(
     return connectPolicyProxyEngine(
         runtime, config, emptyList(), userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
         "byedpi", consentHandover, userPreferences.ipv6Enabled,
+        dnsServerAddress = byeDpiSettings.policyDnsAddress(policyDnsServerAddress),
         cancellation = cancellation,
     )
 }
@@ -627,7 +633,7 @@ private fun DesktopAppState.startConfiguredByeDpiChain(
         additionalTargets,
         consentHandover,
         userPreferences.ipv6Enabled,
-        policyDnsServerAddress,
+        byeDpiSettings.policyDnsAddress(policyDnsServerAddress),
         handoverRoute?.let(::desktopLinuxHandoverIdentity),
         cancellation,
     )

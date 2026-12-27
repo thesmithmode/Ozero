@@ -74,7 +74,7 @@ internal class DesktopProfileLocaleParityTest : WarpProfileSettingsScreenTestFix
         "ja|WARP の代替としての URnetwork|WARP の後に URnetwork を追加|ByeDPI → Sing-box チェーン",
         delimiter = '|',
     )
-    fun `Auto extra guidance uses the selected interface language without invoking actions`(
+    fun `Auto shows localized Android priority guidance only`(
         language: String,
         heading: String,
         addLabel: String,
@@ -87,14 +87,14 @@ internal class DesktopProfileLocaleParityTest : WarpProfileSettingsScreenTestFix
                         priority = listOf("WARP", "FPTN"),
                         manualEngineId = null,
                         onMove = { _, _ -> error("Unexpected priority change") },
-                        proxyChainEnabled = false,
-                        onProxyChainEnabledChange = { error("Unexpected chain change") },
                     )
                 }
             }
         }
-        onNodeWithText(heading).performScrollTo().assertIsDisplayed()
-        onNodeWithText(addLabel).assertIsDisplayed()
-        onNodeWithText(chainHeading).performScrollTo().assertIsDisplayed()
+        onNodeWithText(DesktopStrings.get("auto_mode_screen_title", language)).assertIsDisplayed()
+        onNodeWithText(DesktopStrings.get("settings_auto_priority_summary", language)).assertIsDisplayed()
+        onNodeWithText(heading).assertDoesNotExist()
+        onNodeWithText(addLabel).assertDoesNotExist()
+        onNodeWithText(chainHeading).assertDoesNotExist()
     }
 }

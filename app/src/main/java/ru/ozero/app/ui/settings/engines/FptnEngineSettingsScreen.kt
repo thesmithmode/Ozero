@@ -69,7 +69,6 @@ fun FptnEngineSettingsScreen(
             } else {
                 state.bypassMethod.displayName
             },
-            bypassEnabled = true,
             serverTitle = stringResource(R.string.fptn_section_servers),
             serverSummary = when {
                 !state.hasToken -> stringResource(R.string.fptn_no_token)

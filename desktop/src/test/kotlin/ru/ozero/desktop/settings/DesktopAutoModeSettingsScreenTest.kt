@@ -10,11 +10,9 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -34,8 +32,6 @@ class DesktopAutoModeSettingsScreenTest {
                         priority = listOf(DesktopEngineOption.SINGBOX.name, DesktopEngineOption.BYEDPI.name),
                         manualEngineId = DesktopEngineOption.WARP.name,
                         onMove = { id, delta -> moves += id to delta },
-                        proxyChainEnabled = false,
-                        onProxyChainEnabledChange = {},
                     )
                 }
             }
@@ -63,8 +59,7 @@ class DesktopAutoModeSettingsScreenTest {
     }
 
     @Test
-    fun `auto mode keeps chain opt-in without duplicate auto-start control`() = runComposeUiTest {
-        var chainEnabled: Boolean? = null
+    fun `Auto only shows priority controls`() = runComposeUiTest {
         setContent {
             OzeroDesktopTheme {
                 Box(Modifier.size(900.dp, 600.dp)) {
@@ -72,8 +67,6 @@ class DesktopAutoModeSettingsScreenTest {
                         priority = listOf(DesktopEngineOption.SINGBOX.name, DesktopEngineOption.BYEDPI.name),
                         manualEngineId = null,
                         onMove = { _, _ -> },
-                        proxyChainEnabled = false,
-                        onProxyChainEnabledChange = { chainEnabled = it },
                     )
                 }
             }
@@ -82,14 +75,13 @@ class DesktopAutoModeSettingsScreenTest {
         onNodeWithText("Порядок Auto-режима").assertDoesNotExist()
         onNodeWithText("Ozero пробует движки в этом порядке. Первый рабочий — активен.").assertIsDisplayed()
         onNodeWithText("Запуск при входе в систему").assertDoesNotExist()
-        onNodeWithText("Цепочка ByeDPI → Sing-box").assertExists()
-        onNodeWithText("По умолчанию ByeDPI работает отдельно.", substring = true).assertExists()
-        onNode(isToggleable()).performClick()
-        assertEquals(true, chainEnabled)
+        onNodeWithText("Цепочка ByeDPI → Sing-box").assertDoesNotExist()
+        onNodeWithText("По умолчанию ByeDPI работает отдельно.", substring = true).assertDoesNotExist()
+        onNode(isToggleable()).assertDoesNotExist()
     }
 
     @Test
-    fun `Auto groups both WARP transports while preserving the first persisted id`() = runComposeUiTest {
+    fun `Auto preserves each saved transport and sends its own id`() = runComposeUiTest {
         val moves = mutableListOf<Pair<String, Int>>()
         setContent {
             OzeroDesktopTheme {
@@ -98,21 +90,20 @@ class DesktopAutoModeSettingsScreenTest {
                         priority = listOf("MASQUE", "WARP", "SINGBOX"),
                         manualEngineId = null,
                         onMove = { id, delta -> moves += id to delta },
-                        proxyChainEnabled = false,
-                        onProxyChainEnabledChange = {},
                     )
                 }
             }
         }
-        onNodeWithText("1. WARP").assertIsDisplayed()
-        onNodeWithText("2. Sing-box").assertIsDisplayed()
-        onNodeWithText("3. Sing-box").assertDoesNotExist()
+        onNodeWithText("1. WARP (MASQUE)").assertIsDisplayed()
+        onNodeWithText("2. WARP").assertIsDisplayed()
+        onNodeWithText("3. Sing-box").assertIsDisplayed()
         onAllNodesWithContentDescription("Ниже")[0].performSemanticsAction(SemanticsActions.OnClick)
-        runOnIdle { assertEquals(listOf("MASQUE" to 1), moves) }
+        onAllNodesWithContentDescription("Выше")[1].performSemanticsAction(SemanticsActions.OnClick)
+        runOnIdle { assertEquals(listOf("MASQUE" to 1, "WARP" to -1), moves) }
     }
 
     @Test
-    fun `both priority arrows move the visible WARP row without changing transport order`() = runComposeUiTest {
+    fun `both priority arrows move only the selected transport`() = runComposeUiTest {
         val priority = mutableStateOf(listOf("FPTN", "MASQUE", "WARP"))
         setContent {
             OzeroDesktopTheme {
@@ -121,8 +112,6 @@ class DesktopAutoModeSettingsScreenTest {
                         priority = priority.value,
                         manualEngineId = null,
                         onMove = { id, delta -> priority.value = desktopMoveAutoChoice(priority.value, id, delta) },
-                        proxyChainEnabled = false,
-                        onProxyChainEnabledChange = {},
                     )
                 }
             }
@@ -130,7 +119,7 @@ class DesktopAutoModeSettingsScreenTest {
         for (block in listOf(listOf("MASQUE", "WARP"), listOf("WARP", "MASQUE"))) {
             runOnIdle { priority.value = listOf("FPTN") + block }
             onAllNodesWithContentDescription("Выше")[1].performSemanticsAction(SemanticsActions.OnClick)
-            runOnIdle { assertEquals(block + "FPTN", priority.value) }
+            runOnIdle { assertEquals(listOf(block.first(), "FPTN", block.last()), priority.value) }
             onAllNodesWithContentDescription("Ниже")[0].performSemanticsAction(SemanticsActions.OnClick)
             runOnIdle { assertEquals(listOf("FPTN") + block, priority.value) }
         }
@@ -144,12 +133,10 @@ class DesktopAutoModeSettingsScreenTest {
                 Box(Modifier.size(900.dp, 900.dp)) {
                     DesktopAutoModeSettingsScreen(
                         priority = listOf(
-                            "REMOVED_ENGINE", DesktopEngineOption.SINGBOX.name, DesktopEngineOption.FPTN.name,
+                            "REMOVED_ENGINE", "TGWSS", "SINGBOX", "FPTN",
                         ),
                         manualEngineId = null,
                         onMove = { id, delta -> moves += id to delta },
-                        proxyChainEnabled = true,
-                        onProxyChainEnabledChange = {},
                     )
                 }
             }
@@ -167,6 +154,6 @@ class DesktopAutoModeSettingsScreenTest {
         runOnIdle {
             assertEquals(listOf(DesktopEngineOption.SINGBOX.name to 1, DesktopEngineOption.FPTN.name to -1), moves)
         }
-        onNode(isToggleable()).assertIsOn()
+        onNode(isToggleable()).assertDoesNotExist()
     }
 }

@@ -1,34 +1,19 @@
 package ru.ozero.app.ui.settings.engines
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.R
 import ru.ozero.app.ui.urnetwork.urnetworkBalanceCardState
 import ru.ozero.app.ui.utils.formatBytes
-import ru.ozero.app.urnetwork.UrnetworkBalanceState
 import ru.ozero.engineurnetwork.UrnetworkProvideNetworkMode
 import ru.ozero.engineurnetwork.UrnetworkSdkBridge
 import ru.ozero.engineurnetwork.UrnetworkWindowType
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UrnetworkEngineSettingsScreen(
     onBack: () -> Unit,
@@ -39,110 +24,67 @@ fun UrnetworkEngineSettingsScreen(
     BackHandler(onBack = onBack)
     val state by locationsVm.uiState.collectAsStateWithLifecycle()
     val insufficientBalance by settingsVm.insufficientBalance.collectAsStateWithLifecycle()
-    Scaffold(
-        modifier = Modifier.testTag("urnetwork_settings"),
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.urnetwork_settings_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-                    }
-                },
+    UrnetworkSettingsScreen(
+        title = stringResource(R.string.urnetwork_settings_title),
+        connectFirst = stringResource(R.string.urnetwork_location_connect_first),
+        onBack = onBack,
+        data = if (state == UrnetworkSettingsUiState.Loading) {
+            null
+        } else {
+            settingsData(
+                state as? UrnetworkSettingsUiState.Ready, settingsVm, locationsVm,
+                insufficientBalance, onOpenSharedTraffic,
             )
         },
-    ) { padding ->
-        val current = state
-        when (current) {
-            UrnetworkSettingsUiState.Loading -> {
-                UrnetworkLoadingContent(Modifier.fillMaxSize().padding(padding))
-            }
-            UrnetworkSettingsUiState.NotConnected -> {
-                val windowType by settingsVm.windowType.collectAsStateWithLifecycle()
-                val fixedIp by settingsVm.fixedIpSize.collectAsStateWithLifecycle()
-                val allowDirect by settingsVm.allowDirect.collectAsStateWithLifecycle()
-                val provideNetworkMode by settingsVm.provideNetworkMode.collectAsStateWithLifecycle()
-                val balanceState by settingsVm.balanceState.collectAsStateWithLifecycle()
-                val (cardState, cardActions) = settingsModel(
-                    windowType, fixedIp, allowDirect, provideNetworkMode, 0L,
-                    settingsVm::selectWindowType, settingsVm::toggleFixedIpSize,
-                    settingsVm::toggleAllowDirect, settingsVm::selectProvideNetworkMode, onOpenSharedTraffic,
-                )
-                UrnetworkDisconnectedContent(
-                    modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
-                    banner = if (insufficientBalance) {
-                        stringResource(R.string.urnetwork_insufficient_balance_title) to
-                            stringResource(R.string.urnetwork_insufficient_balance_body)
-                    } else {
-                        null
-                    },
-                    balance = urnetworkBalanceCardState(balanceState),
-                    connectFirst = stringResource(R.string.urnetwork_location_connect_first),
-                    settings = cardState,
-                    actions = cardActions,
-                )
-            }
-            is UrnetworkSettingsUiState.Ready -> {
-                val searchQuery by locationsVm.searchQuery.collectAsStateWithLifecycle()
-                val windowType by settingsVm.windowType.collectAsStateWithLifecycle()
-                val fixedIp by settingsVm.fixedIpSize.collectAsStateWithLifecycle()
-                val allowDirect by settingsVm.allowDirect.collectAsStateWithLifecycle()
-                val provideNetworkMode by settingsVm.provideNetworkMode.collectAsStateWithLifecycle()
-                val sharedTrafficBytes by settingsVm.sharedTrafficBytes.collectAsStateWithLifecycle()
-                val balanceState by settingsVm.balanceState.collectAsStateWithLifecycle()
-                LocationListContent(
-                    modifier = Modifier.padding(padding),
-                    countries = current.countries,
-                    regions = current.regions,
-                    cities = current.cities,
-                    bestMatches = current.bestMatches,
-                    selectedLocation = current.selectedLocation,
-                    searchQuery = searchQuery,
-                    windowType = windowType,
-                    fixedIp = fixedIp,
-                    allowDirect = allowDirect,
-                    provideNetworkMode = provideNetworkMode,
-                    sharedTrafficBytes = sharedTrafficBytes,
-                    balanceState = balanceState,
-                    insufficientBalance = insufficientBalance,
-                    onSearchQueryChange = locationsVm::setSearchQuery,
-                    onSelect = locationsVm::selectLocation,
-                    onSelectWindowType = settingsVm::selectWindowType,
-                    onToggleFixedIp = settingsVm::toggleFixedIpSize,
-                    onToggleAllowDirect = settingsVm::toggleAllowDirect,
-                    onSelectProvideNetworkMode = settingsVm::selectProvideNetworkMode,
-                    onOpenSharedTraffic = onOpenSharedTraffic,
-                )
-            }
-        }
-    }
+    )
 }
 
-@Suppress("LongParameterList", "LongMethod")
 @Composable
-private fun LocationListContent(
-    modifier: Modifier,
-    countries: List<UrnetworkLocationItem>,
-    regions: List<UrnetworkLocationItem>,
-    cities: List<UrnetworkLocationItem>,
-    bestMatches: List<UrnetworkLocationItem>,
-    selectedLocation: UrnetworkSdkBridge.LocationToken?,
-    searchQuery: String,
-    windowType: UrnetworkWindowType,
-    fixedIp: Boolean,
-    allowDirect: Boolean,
-    provideNetworkMode: UrnetworkProvideNetworkMode,
-    sharedTrafficBytes: Long,
-    balanceState: UrnetworkBalanceState,
+private fun settingsData(
+    ready: UrnetworkSettingsUiState.Ready?,
+    settingsVm: UrnetworkEngineSettingsViewModel,
+    locationsVm: UrnetworkLocationsViewModel,
     insufficientBalance: Boolean,
+    onOpenSharedTraffic: () -> Unit,
+): UrnetworkScreenData {
+    val windowType by settingsVm.windowType.collectAsStateWithLifecycle()
+    val fixedIp by settingsVm.fixedIpSize.collectAsStateWithLifecycle()
+    val allowDirect by settingsVm.allowDirect.collectAsStateWithLifecycle()
+    val provideNetworkMode by settingsVm.provideNetworkMode.collectAsStateWithLifecycle()
+    val balanceState by settingsVm.balanceState.collectAsStateWithLifecycle()
+    val sharedTrafficBytes = if (ready != null) settingsVm.sharedTrafficBytes.collectAsStateWithLifecycle().value else 0L
+    val (settingsState, settingsActions) = settingsModel(
+        windowType, fixedIp, allowDirect, provideNetworkMode, sharedTrafficBytes,
+        settingsVm::selectWindowType, settingsVm::toggleFixedIpSize,
+        settingsVm::toggleAllowDirect, settingsVm::selectProvideNetworkMode, onOpenSharedTraffic,
+    )
+    return UrnetworkScreenData(
+        locations = ready?.let {
+            locationCatalog(
+                it, locationsVm.searchQuery.collectAsStateWithLifecycle().value,
+                locationsVm::setSearchQuery, locationsVm::selectLocation,
+            )
+        },
+        balance = urnetworkBalanceCardState(balanceState),
+        settings = settingsState,
+        actions = settingsActions,
+        banner = if (insufficientBalance) {
+            stringResource(R.string.urnetwork_insufficient_balance_title) to
+                stringResource(R.string.urnetwork_insufficient_balance_body)
+        } else {
+            null
+        },
+    )
+}
+
+@Composable
+private fun locationCatalog(
+    ready: UrnetworkSettingsUiState.Ready,
+    searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     onSelect: (UrnetworkSdkBridge.LocationToken?) -> Unit,
-    onSelectWindowType: (UrnetworkWindowType) -> Unit,
-    onToggleFixedIp: (Boolean) -> Unit,
-    onToggleAllowDirect: (Boolean) -> Unit,
-    onSelectProvideNetworkMode: (UrnetworkProvideNetworkMode) -> Unit,
-    onOpenSharedTraffic: () -> Unit,
-) {
+): UrnetworkLocationCatalog {
+    val selectedLocation = ready.selectedLocation
     val isBestAvailable = selectedLocation == null || selectedLocation.bestAvailable
     val targets = mutableMapOf<String, UrnetworkSdkBridge.LocationToken>()
     fun rows(
@@ -157,57 +99,32 @@ private fun LocationListContent(
             isStable = item.isStable, isStrongPrivacy = item.isStrongPrivacy,
         )
     }
-    val groups = listOf(
-        UrnetworkLocationGroupState(
-            stringResource(R.string.urnetwork_location_best_matches),
-            rows("bm", bestMatches) { item ->
-                !isBestAvailable &&
-                    selectedLocation?.countryCode == item.location.countryCode &&
-                    selectedLocation?.region == item.location.region &&
-                    selectedLocation?.city == item.location.city
-            },
-        ),
-        UrnetworkLocationGroupState(
-            null,
-            rows("c", countries) { item ->
-                !isBestAvailable &&
-                    selectedLocation?.countryCode == item.location.countryCode &&
-                    selectedLocation?.region == null &&
-                    selectedLocation?.city == null
-            },
-        ),
-        UrnetworkLocationGroupState(
-            stringResource(R.string.urnetwork_location_regions),
-            rows("r", regions) { item ->
-                !isBestAvailable &&
-                    selectedLocation?.countryCode == item.location.countryCode &&
-                    selectedLocation?.region == item.location.region &&
-                    selectedLocation?.city == null
-            },
-        ),
-        UrnetworkLocationGroupState(
-            stringResource(R.string.urnetwork_location_cities),
-            rows("ct", cities) { item ->
-                !isBestAvailable &&
-                    selectedLocation?.countryCode == item.location.countryCode &&
-                    selectedLocation?.city == item.location.city
-            },
-        ),
-    )
-    val (settingsState, settingsActions) = settingsModel(
-        windowType, fixedIp, allowDirect, provideNetworkMode, sharedTrafficBytes,
-        onSelectWindowType, onToggleFixedIp, onToggleAllowDirect, onSelectProvideNetworkMode, onOpenSharedTraffic,
-    )
-    UrnetworkReadyContent(
-        modifier = modifier,
-        balance = urnetworkBalanceCardState(balanceState),
-        settings = settingsState,
-        actions = settingsActions,
-        banner = if (insufficientBalance) {
-            stringResource(R.string.urnetwork_insufficient_balance_title) to
-                stringResource(R.string.urnetwork_insufficient_balance_body)
-        } else {
-            null
+    return UrnetworkLocationCatalog(
+        bestMatchesTitle = stringResource(R.string.urnetwork_location_best_matches),
+        regionsTitle = stringResource(R.string.urnetwork_location_regions),
+        citiesTitle = stringResource(R.string.urnetwork_location_cities),
+        bestMatches = rows("bm", ready.bestMatches) { item ->
+            !isBestAvailable &&
+                selectedLocation?.countryCode == item.location.countryCode &&
+                selectedLocation?.region == item.location.region &&
+                selectedLocation?.city == item.location.city
+        },
+        countries = rows("c", ready.countries) { item ->
+            !isBestAvailable &&
+                selectedLocation?.countryCode == item.location.countryCode &&
+                selectedLocation?.region == null &&
+                selectedLocation?.city == null
+        },
+        regions = rows("r", ready.regions) { item ->
+            !isBestAvailable &&
+                selectedLocation?.countryCode == item.location.countryCode &&
+                selectedLocation?.region == item.location.region &&
+                selectedLocation?.city == null
+        },
+        cities = rows("ct", ready.cities) { item ->
+            !isBestAvailable &&
+                selectedLocation?.countryCode == item.location.countryCode &&
+                selectedLocation?.city == item.location.city
         },
         header = UrnetworkLocationHeaderState(
             title = stringResource(R.string.urnetwork_location_title),
@@ -218,7 +135,6 @@ private fun LocationListContent(
         ),
         onQueryChange = onSearchQueryChange,
         onSelectBest = { onSelect(null) },
-        groups = groups,
         onSelectLocation = { key -> targets[key]?.let(onSelect) },
     )
 }

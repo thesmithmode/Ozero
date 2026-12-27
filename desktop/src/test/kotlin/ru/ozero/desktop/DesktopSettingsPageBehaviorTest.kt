@@ -7,11 +7,13 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.settings.DESKTOP_KILLSWITCH_TAG
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopSettingsPageBehaviorTest {
@@ -154,6 +156,15 @@ class DesktopSettingsPageBehaviorTest {
             DesktopSettingsNavTestTags.SCROLL_CONTAINER,
             onNodeWithText("Не удалось сохранить автозапуск"),
         ).assertIsDisplayed()
+        scrollToTarget(
+            settingsScrollState,
+            DesktopSettingsNavTestTags.SCROLL_CONTAINER,
+            onNodeWithText("Killswitch"),
+        ).assertIsDisplayed()
+        onNodeWithTag(DESKTOP_KILLSWITCH_TAG).assertIsNotEnabled()
+        onNodeWithText("Только в TUN: блокировать весь трафик при падении тоннеля до восстановления").assertExists()
+        onNodeWithText("Защита действует", substring = true).assertDoesNotExist()
+        onNodeWithText("Без активного подключения", substring = true).assertDoesNotExist()
         val disabledToggles = onAllNodes(isToggleable() and !isEnabled())
         // Autostart and Killswitch are both disabled in this configuration.
         assertEquals(2, disabledToggles.fetchSemanticsNodes().size)

@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import java.io.File
 import java.nio.file.Files
@@ -49,14 +50,14 @@ internal class MainOfflineBackupTest : MainOrchestrationFixture() {
         Files.writeString(path, damaged)
         Files.writeString(exported, "previous archive contents")
         app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
-            click("Экспортировать настройки")
+            confirmBackupExport()
             awaitMessage("Не удалось прочитать $section, поэтому резервная копия не создана.")
             assertEquals("previous archive contents", Files.readString(exported))
             assertEquals(damaged, Files.readString(path))
-            click(onNodeWithTag("backup-categories"))
-            click(onNodeWithTag("backup-${category.name}"))
-            click("Применить")
+            mainClock.advanceTimeBy(6000)
             click("Экспортировать настройки")
+            click(onNodeWithTag("backup_category_${category.name}"))
+            click("Продолжить")
             awaitMessage("Зашифрованная резервная копия сохранена.")
         }
         val exportedCategories = DesktopBackupArchive.read(exported, password()).categories
@@ -73,18 +74,18 @@ internal class MainOfflineBackupTest : MainOrchestrationFixture() {
         store.save(atOpen)
         app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
             store.save(latest)
-            click("Экспортировать настройки")
+            confirmBackupExport()
             awaitMessage("Зашифрованная резервная копия сохранена.")
             assertNull(DesktopBackupArchive.read(exported, password()).gfVpnSettings)
-            click(onNodeWithTag("backup-categories"))
-            click(onNodeWithTag("backup-GFVPN"))
-            click("Применить")
+            mainClock.advanceTimeBy(6000)
             click("Экспортировать настройки")
+            click(onNodeWithTag("backup_category_GFVPN"))
+            click("Продолжить")
             awaitMessage("Зашифрованная резервная копия сохранена.")
             assertEquals(latest, DesktopBackupArchive.read(exported, password()).gfVpnSettings)
             Files.writeString(path, "{broken")
             val prior = Files.readAllBytes(exported)
-            click("Экспортировать настройки")
+            confirmBackupExport()
             awaitMessage("Не удалось прочитать настройки gfVPN, поэтому резервная копия не создана.")
             org.junit.jupiter.api.Assertions.assertArrayEquals(prior, Files.readAllBytes(exported))
         }
@@ -103,7 +104,7 @@ internal class MainOfflineBackupTest : MainOrchestrationFixture() {
         val latest = selection.copy(lastEngineId = "warp", selectedServerId = null)
         app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
             store.save(latest)
-            click("Экспортировать настройки")
+            confirmBackupExport()
             awaitMessage("Зашифрованная резервная копия сохранена.")
         }
         val archive = DesktopBackupArchive.read(exported, password())
@@ -124,11 +125,11 @@ internal class MainOfflineBackupTest : MainOrchestrationFixture() {
         app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
             Files.writeString(exported, "existing backup")
             Files.writeString(DesktopPaths.current.subscriptions(), "{damaged")
-            click("Экспортировать настройки")
+            confirmBackupExport()
             awaitMessage("Не удалось прочитать подписки, поэтому резервная копия не создана.")
             assertEquals("existing backup", Files.readString(exported))
             store.save(listOf(replacement))
-            click("Экспортировать настройки")
+            confirmBackupExport()
             awaitMessage("Зашифрованная резервная копия сохранена.")
         }
         val archived = DesktopBackupArchive.read(exported, password())
@@ -151,17 +152,24 @@ internal class MainOfflineBackupTest : MainOrchestrationFixture() {
         DesktopBackupArchive.write(source, partial, password())
         app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
             click("Импортировать настройки")
-            click(onNodeWithTag("restore-CORE"))
-            click("Продолжить импорт")
-            awaitMessage("Восстановлено: Профиль и транспорт WARP (MASQUE). Нет в файле: Параметры и списки ByeDPI.")
+            awaitMessage("Что восстановить?")
+            assertTrue(passwords.single().all { it.code == 0 })
+            onNodeWithTag("backup_category_BYEDPI").assertIsNotEnabled()
+            DesktopBackupArchive.write(source, partial.copy(masqueTransport = "H3"), password())
+            click(onNodeWithTag("backup_category_CORE"))
+            click("Продолжить")
+            awaitMessage("Восстановлено: Профиль и транспорт WARP (MASQUE).")
             assertEquals(original, DesktopPreferencesStore().load())
             assertEquals("{left untouched", Files.readString(catalog))
             assertEquals("H2", ru.ozero.desktop.settings.DesktopMasqueProfileStore().load().transport.name)
+            mainClock.advanceTimeBy(6000)
             click("Импортировать настройки")
-            click(onNodeWithTag("restore-CORE"))
-            click(onNodeWithTag("restore-MASQUE"))
-            click("Продолжить импорт")
-            awaitMessage("В файле нет выбранных категорий. Текущие настройки не изменены.")
+            awaitMessage("Что восстановить?")
+            click(onNodeWithTag("backup_category_CORE"))
+            click(onNodeWithTag("backup_category_MASQUE"))
+            onNodeWithTag("backup_category_confirm").assertIsNotEnabled()
+            click("Отмена")
+            assertEquals("H2", ru.ozero.desktop.settings.DesktopMasqueProfileStore().load().transport.name)
             assertTrue(Files.notExists(DesktopPaths.current.byeDpi()))
             assertEquals(original, DesktopPreferencesStore().load())
             assertEquals("{left untouched", Files.readString(catalog))
@@ -181,7 +189,7 @@ internal class MainOfflineBackupTest : MainOrchestrationFixture() {
             confirmBackupImport()
             awaitMessage("Резервная копия восстановлена.")
             assertEquals(preferences, DesktopPreferencesStore().load())
-            click("Экспортировать настройки")
+            confirmBackupExport()
             awaitMessage("Зашифрованная резервная копия сохранена.")
         }
         val restored = DesktopBackupArchive.read(exported, password())
@@ -237,7 +245,7 @@ internal class MainOfflineBackupTest : MainOrchestrationFixture() {
             confirmBackupImport()
             awaitMessage("Резервная копия восстановлена.")
             assertEquals(listOf(recovered), DesktopSubscriptionStore().load())
-            click("Экспортировать настройки")
+            confirmBackupExport()
             awaitMessage("Зашифрованная резервная копия сохранена.")
             runOnIdle {
                 fixture.warpProfileFile = home.resolve("recovered.conf").toFile().apply {
@@ -291,11 +299,10 @@ internal class MainOfflineBackupTest : MainOrchestrationFixture() {
         app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
             confirmBackupImport()
             awaitMessage(
-                "Восстановлено: Профиль и транспорт WARP (MASQUE). " +
-                    "Нет в файле: Настройки, WARP, FPTN, sing-box и подписки, Параметры и списки ByeDPI.",
+                "Восстановлено: Профиль и транспорт WARP (MASQUE).",
             )
             assertEquals("{broken", Files.readString(path))
-            click("Экспортировать настройки")
+            confirmBackupExport()
             awaitMessage("Не удалось прочитать подписки, поэтому резервная копия не создана.")
         }
         assertEquals("{broken", Files.readString(path))

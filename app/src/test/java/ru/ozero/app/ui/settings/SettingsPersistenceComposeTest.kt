@@ -20,7 +20,10 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnySibling
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -33,14 +36,20 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.preferencesOf
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.mockk.every
 import io.mockk.mockkObject
+import io.mockk.mockkStatic
 import io.mockk.unmockkObject
+import io.mockk.unmockkStatic
 import io.mockk.verify
+import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -68,6 +77,7 @@ class SettingsPersistenceComposeTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     private var gate: CompletableDeferred<Unit>? = null
+    private var writeFailure: IOException? = null
     private val writes = mutableListOf<Preferences>()
     private val bootChanges = mutableListOf<Pair<Boolean, Boolean?>>()
     private val store = object : DataStore<Preferences> {
@@ -76,6 +86,10 @@ class SettingsPersistenceComposeTest {
         override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences {
             val next = transform(data.value)
             gate?.await()
+            writeFailure?.let {
+                writeFailure = null
+                throw it
+            }
             data.value = next
             writes += next
             return next
@@ -128,6 +142,150 @@ class SettingsPersistenceComposeTest {
     private fun toggle(id: String) = rule.onNode(isToggleable() and hasAnyAncestor(hasTestTag(id))).also {
         row(id)
         it.performScrollTo()
+    }
+
+    private fun failWrite(action: () -> Unit) {
+        val before = store.data.value
+        val count = writes.size
+        val failure = IOException("disk full")
+        val unexpected = mutableListOf<Throwable>()
+        val scope = model.viewModelScope + CoroutineExceptionHandler { _, error ->
+            if (error !== failure) unexpected += error
+        }
+        mockkStatic(ViewModel::viewModelScope)
+        try {
+            every { model.viewModelScope } returns scope
+            writeFailure = failure
+            action()
+            rule.waitForIdle()
+            assertNull("No write attempted", writeFailure)
+            assertTrue(unexpected.toString(), unexpected.isEmpty())
+            assertEquals(before, store.data.value)
+            assertEquals(count, writes.size)
+        } finally {
+            writeFailure = null
+            unmockkStatic(ViewModel::viewModelScope)
+        }
+    }
+
+    @Test
+    fun failedChangesToStoredProxyAndIpv6StayIndependentAcrossRetries() {
+        val initial = preferencesOf(
+            SettingsKeys.TRAFFIC_MODE to TrafficMode.PROXY.name,
+            SettingsKeys.IPV6_ENABLED to true,
+        )
+        render(initial)
+        failWrite { row(SettingsTestTags.TRAFFIC_MODE_TUN).assertIsNotSelected().performClick() }
+        row(SettingsTestTags.TRAFFIC_MODE_PROXY).assertIsSelected()
+        failWrite { toggle(SettingsTestTags.IPV6_SWITCH).assertIsOn().performClick() }
+        toggle(SettingsTestTags.IPV6_SWITCH).assertIsOn().performClick()
+        toggle(SettingsTestTags.IPV6_SWITCH).assertIsOff()
+        row(SettingsTestTags.TRAFFIC_MODE_PROXY).assertIsSelected()
+        row(SettingsTestTags.TRAFFIC_MODE_TUN).performClick()
+        row(SettingsTestTags.TRAFFIC_MODE_TUN).assertIsSelected()
+        assertEquals(
+            listOf(
+                preferencesOf(SettingsKeys.TRAFFIC_MODE to TrafficMode.PROXY.name, SettingsKeys.IPV6_ENABLED to false),
+                preferencesOf(SettingsKeys.TRAFFIC_MODE to TrafficMode.TUN.name, SettingsKeys.IPV6_ENABLED to false),
+            ),
+            writes,
+        )
+    }
+
+    @Test
+    fun failedAutoStartDoesNotConfirmRetiredEnginesOrEnableBootBeforeRetry() {
+        val initial = preferencesOf(
+            SettingsKeys.MANUAL_ENGINE to "TGWSS",
+            SettingsKeys.ENGINE_AUTO_PRIORITY to "TGWSS,WARP,GFVPN",
+            SettingsKeys.ENGINE_CONFIRMATION_REQUIRED to true,
+            SettingsKeys.AUTO_START to false,
+        )
+        val restoration = render(initial)
+        failWrite { toggle(SettingsTestTags.AUTO_START_SWITCH).assertIsOff().performClick() }
+        restoration.emulateSavedInstanceStateRestore()
+        toggle(SettingsTestTags.AUTO_START_SWITCH).assertIsOff()
+        assertTrue(bootChanges.isEmpty())
+        toggle(SettingsTestTags.AUTO_START_SWITCH).performClick()
+        toggle(SettingsTestTags.AUTO_START_SWITCH).assertIsOn()
+        assertEquals(listOf(true to true), bootChanges)
+        assertEquals(
+            preferencesOf(SettingsKeys.ENGINE_AUTO_PRIORITY to "WARP,GFVPN", SettingsKeys.AUTO_START to true),
+            writes.single(),
+        )
+    }
+
+    @Test
+    fun failedProtectionWritesKeepTheWarningVisibleUntilDismissalCommits() {
+        val initial = preferencesOf(SettingsKeys.KILLSWITCH_ENABLED to true)
+        val restoration = render(initial)
+        val title = rule.activity.getString(R.string.settings_always_on_banner_title)
+        val configure = rule.activity.getString(R.string.settings_always_on_banner_configure)
+        val dismiss = rule.onNode(hasClickAction() and hasAnySibling(hasText(title)) and !hasText(configure))
+        failWrite { toggle(SettingsTestTags.KILLSWITCH_SWITCH).assertIsOn().performClick() }
+        toggle(SettingsTestTags.KILLSWITCH_SWITCH).assertIsOn()
+        failWrite { dismiss.performScrollTo().performClick() }
+        restoration.emulateSavedInstanceStateRestore()
+        toggle(SettingsTestTags.KILLSWITCH_SWITCH).assertIsOn()
+        rule.onNodeWithText(configure).performScrollTo().assertIsDisplayed().assertIsEnabled()
+        dismiss.performScrollTo().performClick()
+        rule.onNodeWithText(title).assertDoesNotExist()
+        toggle(SettingsTestTags.KILLSWITCH_SWITCH).assertIsOn()
+        assertEquals(
+            preferencesOf(SettingsKeys.KILLSWITCH_ENABLED to true, SettingsKeys.ALWAYS_ON_BANNER_DISMISSED to true),
+            writes.single(),
+        )
+    }
+
+    @Test
+    fun failedAutomaticSelectionKeepsLegacyMasqueAndRetryPreservesTheHiddenTransport() {
+        val initial = preferencesOf(
+            SettingsKeys.MANUAL_ENGINE to EngineId.MASQUE.name,
+            SettingsKeys.TRAFFIC_MODE to TrafficMode.PROXY.name,
+        )
+        render(initial)
+        val warp = SettingsTestTags.MANUAL_ENGINE_PREFIX + EngineId.WARP.name
+        row(warp).assertIsSelected()
+        failWrite { row(SettingsTestTags.MANUAL_ENGINE_AUTO).performClick() }
+        row(warp).assertIsSelected()
+        row(SettingsTestTags.MANUAL_ENGINE_AUTO).assertIsNotSelected().performClick()
+        row(SettingsTestTags.MANUAL_ENGINE_AUTO).assertIsSelected()
+        assertEquals(
+            preferencesOf(
+                SettingsKeys.TRAFFIC_MODE to TrafficMode.PROXY.name,
+                SettingsKeys.WARP_TRANSPORT to EngineId.MASQUE.name,
+            ),
+            writes.single(),
+        )
+        row(warp).performClick()
+        row(warp).assertIsSelected()
+        row(SettingsTestTags.TRAFFIC_MODE_PROXY).assertIsSelected()
+        assertEquals(EngineId.MASQUE.name, store.data.value[SettingsKeys.MANUAL_ENGINE])
+        assertEquals(EngineId.MASQUE.name, store.data.value[SettingsKeys.WARP_TRANSPORT])
+        assertEquals(2, writes.size)
+    }
+
+    @Test
+    fun failedLanguageWriteKeepsTheSavedSelectionAndDoesNotApplyAnUncommittedLocale() {
+        store.data.value = preferencesOf(SettingsKeys.UI_LOCALE_TAG to SettingsModel.LOCALE_RU)
+        model = rule.runOnUiThread { SettingsViewModel(repository) }
+        mockkObject(LocaleApplier)
+        try {
+            every { LocaleApplier.apply(null) } returns Unit
+            rule.setContent { OzeroTheme { LanguageScreen(onBack = { exits++ }, viewModel = model) } }
+            val russian = tag(LanguageScreenTestTags.rowTag(SettingsModel.LOCALE_RU))
+            val system = tag(LanguageScreenTestTags.rowTag(null))
+            russian.assertIsSelected()
+            failWrite { system.assertIsNotSelected().performClick() }
+            russian.assertIsSelected()
+            verify(exactly = 0) { LocaleApplier.apply(null) }
+            system.assertIsNotSelected().performClick()
+            system.assertIsSelected()
+            russian.assertIsNotSelected()
+            assertEquals(emptyPreferences(), writes.single())
+            verify(exactly = 1) { LocaleApplier.apply(null) }
+        } finally {
+            unmockkObject(LocaleApplier)
+        }
     }
 
     @Test
@@ -321,13 +479,24 @@ class SettingsPersistenceComposeTest {
         warning.assertDoesNotExist()
         down(EngineId.OPERA).assertIsNotEnabled()
         up(EngineId.OPERA).performScrollTo().performClick()
-        position(6, EngineId.OPERA)
-        tag(SettingsTestTags.AUTO_PRIORITY_ITEM_PREFIX + EngineId.MASQUE.name).assertDoesNotExist()
+        position(7, EngineId.OPERA)
+        position(8, EngineId.MASQUE)
+        down(EngineId.MASQUE).assertIsNotEnabled()
         restoration.emulateSavedInstanceStateRestore()
-        position(6, EngineId.OPERA)
+        position(7, EngineId.OPERA)
+        position(8, EngineId.MASQUE)
         rule.runOnIdle { runBlocking { repository.setOperaAutoEnabled(false) } }
         up(EngineId.OPERA).assertDoesNotExist()
-        tag(SettingsTestTags.AUTO_PRIORITY_ITEM_PREFIX + EngineId.MASQUE.name).assertDoesNotExist()
+        position(7, EngineId.MASQUE)
+        up(EngineId.MASQUE).performScrollTo().performClick()
+        position(6, EngineId.MASQUE)
+        position(7, EngineId.FPTN)
+        position(2, EngineId.WARP)
+        assertEquals(
+            "GFVPN,WARP,BYEDPI,URNETWORK,SINGBOX,MASQUE,FPTN",
+            store.data.value[SettingsKeys.ENGINE_AUTO_PRIORITY],
+        )
+        down(EngineId.MASQUE).performScrollTo().performClick()
         assertEquals(
             afterGfVpnMove.joinToString(",") { it.name },
             store.data.value[SettingsKeys.ENGINE_AUTO_PRIORITY],

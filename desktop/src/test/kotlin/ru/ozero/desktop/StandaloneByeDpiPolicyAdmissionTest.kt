@@ -34,6 +34,7 @@ internal class StandaloneByeDpiPolicyAdmissionTest {
             assertTrue(requiresStandaloneByeDpiPolicy(config))
         }
         assertFalse(requiresStandaloneByeDpiPolicy(default))
+        assertEquals(message, standaloneByeDpiPolicyFailure(default, false, customDns = true))
         assertEquals(
             "byedpi",
             DesktopEngineSessionVerifier.policyEngineIdForAttempt(

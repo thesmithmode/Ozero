@@ -126,7 +126,6 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileKotlin") {
             "../core-backup/src/main/java/ru/ozero/corebackup/SingboxBackupProvider.kt",
             "../core-backup/src/main/java/ru/ozero/corebackup/BackupWarpSerializer.kt",
             "../engine-singbox/src/main/java/ru/ozero/enginesingbox/SingboxRoutedProbe.kt",
-            "../app/src/main/java/ru/ozero/app/ui/strategy/DomainList.kt",
             "../app/src/main/java/ru/ozero/app/ui/strategy/DomainListPolicy.kt",
             "../engine-byedpi/src/main/java/ru/ozero/enginebyedpi/strategy/ByeDpiStrategy.kt",
             "../engine-byedpi/src/main/java/ru/ozero/enginebyedpi/ByeDpiUiArgsBuilder.kt",

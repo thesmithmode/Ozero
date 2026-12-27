@@ -6,11 +6,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import ru.ozero.app.ui.settings.engines.MasqueChoice
 import ru.ozero.app.ui.settings.engines.MasqueLabels
-import ru.ozero.app.ui.settings.engines.MasqueScreenContent
+import ru.ozero.app.ui.settings.engines.MasqueProfileState
 import ru.ozero.desktop.engines.masque.MasqueTransport
 
 @Composable
-fun DesktopMasqueSettingsScreen(
+internal fun desktopMasqueProfile(
     registered: Boolean,
     transport: MasqueTransport,
     autoEnabled: Boolean,
@@ -22,15 +22,14 @@ fun DesktopMasqueSettingsScreen(
     onClear: () -> Unit,
     onTransport: (MasqueTransport) -> Unit,
     onAutoEnabled: (Boolean) -> Unit,
-    header: DesktopMasqueHeader = DesktopMasqueHeader(),
+    onBack: () -> Unit,
     modifier: Modifier = Modifier,
     scrollState: ScrollState = rememberScrollState(),
-) {
-    MasqueScreenContent(
+): MasqueProfileState {
+    return MasqueProfileState(
         title = desktopString("warp_settings_title"),
         backLabel = desktopString("settings_back"),
-        onBack = header.onBack,
-        contentHeader = header.content,
+        onBack = onBack,
         registered = registered,
         enabled = !busy && !active,
         busy = busy,

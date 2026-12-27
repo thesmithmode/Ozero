@@ -1,6 +1,7 @@
 """Source contract for production routes; runtime rendering needs UI tests too."""
 import re
 import unittest
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -72,13 +73,45 @@ def remove_dead_blocks(code):
     return ''.join(chars)
 
 
-def require_call(source, function, callee):
+def outer_code(code, openings='({'):
+    chars = list(code)
+    stack = []
+    for index, char in enumerate(code):
+        if char in openings:
+            stack.append(')' if char == '(' else '}')
+            if len(stack) == 1:
+                continue
+        elif stack and char == stack[-1]:
+            stack.pop()
+        if stack:
+            chars[index] = ' '
+    if stack:
+        raise AssertionError('unbalanced Kotlin expression')
+    return ''.join(chars)
+
+
+def require_call(source, function, callee, *, nested=False):
     code = remove_dead_blocks(body(source, function))
-    if not re.search(r'(?<![\w.])' + re.escape(callee) + r'\s*(?=[({])', code):
+    pattern = r'(?<![\w.])' + re.escape(callee) + r'\s*(?=[({])'
+    if nested:
+        if not re.search(pattern, code):
+            raise AssertionError(f'{function} must call {callee}')
+        return
+    root = outer_code(code)
+    match = re.search(pattern, root)
+    if not match or len(re.findall(pattern, code)) != 1:
         raise AssertionError(f'{function} must call {callee}')
+    prefix = root[:match.start()]
+    if (re.search(r'\b(?:return|throw)\b', prefix)
+            or re.search(r'\bfun\s+\w+\s*\(\s*\)\s*(?::\s*Unit\s*)?=\s*$', prefix)
+            or re.search(r'\b(?:if|for|while)\s*\(\s*\)\s*$|\belse\s*$|[?:.]\s*$', prefix)):
+        raise AssertionError(f'{function}: expected direct call to {callee}')
+    if (re.search(r'\bimport\s+[\w.]+\s+as\s+' + re.escape(callee) + r'\b', clean(source))
+            or re.search(r'\b(?:val|var|fun)\s+' + re.escape(callee) + r'\b', prefix)):
+        raise AssertionError(f'{function}: shadowed {callee}')
 
 
-def require_call_mutations(source, function, callee):
+def require_call_mutations(source, function, callee, *, nested=False):
     code = body(source, function)
     start, _ = body_span(source, function)
     match = re.search(r'(?<![\w.])' + re.escape(callee) + r'\s*(?=[({])', code)
@@ -95,35 +128,94 @@ def require_call_mutations(source, function, callee):
     ):
         changed = source[:position] + replacement + source[end:]
         try:
-            require_call(changed, function, callee)
+            require_call(changed, function, callee, nested=nested)
         except AssertionError:
             continue
         raise AssertionError(f'{function}: {callee} mutation was accepted')
 
 
+def require_adapter_call(source, caller, callee):
+    nested = (caller, callee) in {
+        ('GfVpnSettingsScreen', 'GfVpnSettingsContent'),
+        ('GfVpnSettingsScreen', 'gfVpnMainScreen'),
+        ('DesktopGfVpnSettingsScreen', 'gfVpnMainScreen'),
+        ('WarpMasqueSettingsScreen', 'androidWarpProfile'),
+        ('WarpMasqueSettingsScreen', 'androidMasqueProfile'),
+        ('AppSettingsWarpTransports', 'AppSettingsWarp'),
+        ('AppSettingsWarpTransports', 'AppSettingsMasque'),
+        ('AppSettings', 'AppSettingsOverview'),
+        ('AppSettingsUrnetwork', 'UrnetworkSharedTrafficRenderer'),
+        ('OnboardingContent', 'OnboardingBackupDialogs'),
+        ('DesktopAppContent', 'DesktopOnboardingScreen'),
+    }
+    if caller in {'AppSettingsWarp', 'AppSettingsMasque', 'androidWarpProfile', 'androidMasqueProfile',
+                  'desktopWarpProfile', 'desktopMasqueProfile'}:
+        # These adapters return state for the shared renderer.
+        root = outer_code(body(source, caller))
+        if not re.search(r'\breturn\s+' + re.escape(callee) + r'\s*\(\s*\)\s*$', root):
+            raise AssertionError(f'{caller} must return {callee}')
+        require_no_extra_content(source, caller, callee, ())
+        nested = True
+    elif caller.startswith('AppSettings') and not nested:
+        allowed = ('LaunchedEffect', 'UrnetworkServicesEffect') if caller == 'AppSettingsUrnetwork' else ('LaunchedEffect',)
+        require_root_renderer(source, caller, callee, allowed)
+    else:
+        require_call(source, caller, callee, nested=nested)
+    require_call_mutations(source, caller, callee, nested=nested)
+
+
+def require_no_extra_content(source, function, renderer, allowed):
+    code = body(source, function)
+    root = outer_code(code)
+    if re.search(r'(?<![\w.@])(?:\w+\s*\.\s*)+[A-Z]\w*\s*(?=[({])', root):
+        raise AssertionError(f'{function}: qualified root call')
+    # Layout owners may legitimately contain UI inside the renderer's content.
+    content = re.search(r'\b' + re.escape(renderer) + r'\s*(?:\(\s*\)\s*)?(\{\s*})', root)
+    if content:
+        code = code[:content.start(1)] + code[content.end(1):]
+    declarations = outer_code(clean(source), '(')
+    composables = set(re.findall(
+        r'@Composable\s+(?:(?:private|internal|public)\s+)?fun\s+(?:[\w.]+\.)?(\w+)'
+        r'\s*\(\s*\)\s*(?::\s*Unit\s*)?\{', declarations,
+    ))
+    composables.update(('Column', 'Row', 'Box', 'Card', 'LazyColumn', 'LazyRow', 'Scaffold',
+                        'Surface', 'Text', 'Button', 'Icon', 'AlertDialog'))
+    overlays = {
+        'AppSettingsByeDpi': {'Column', 'DesktopByeDpiStrategyScreen'},
+        'AppSettingsUrnetwork': {'UrnetworkSharedTrafficRenderer'},
+        'BackupScreen': {'CategoryPickerDialog'},
+        'DesktopBackupScreen': {'BackupCategoryPicker'},
+        'SingboxProfileSettingsScreen': {'SingboxAdvancedScreen'},
+        'SingboxEngineSettingsScreen': {'AlertDialog'},
+    }
+    calls = set(re.findall(r'\b(\w+)\s*(?=[({])', outer_code(code, '(')))
+    composables.update(name for name in calls if name.endswith('Screen') and name[0].isupper())
+    extra = (calls & composables) - {renderer, *allowed} - overlays.get(function, set())
+    if extra:
+        raise AssertionError(f'{function}: additional UI {sorted(extra)}')
+
+
 def require_root_renderer(source, function, renderer, allowed=()):
     """Require one unconditional root renderer and reject extra root UI calls."""
+    require_call(source, function, renderer)
     code = body(source, function)
-    braces = parens = 0
-    calls = []
-    for match in re.finditer(r'[{}()]|(?<![\w.@])([A-Z][A-Za-z0-9_]*)\s*(?=[({])', code):
-        token = match.group()
-        if match.group(1):
-            if braces == 0 and parens == 0:
-                prefix = code[:match.start()]
-                if re.search(r'\bif\s*\([^{};]*\)\s*$', prefix):
-                    raise AssertionError(f'{function}: conditional root renderer')
-                calls.append(match.group(1))
-        elif token == '{':
-            braces += 1
-        elif token == '}':
-            braces -= 1
-        elif token == '(':
-            parens += 1
-        elif token == ')':
-            parens -= 1
+    root = outer_code(code)
+    calls = re.findall(r'(?<![\w.@])([A-Z]\w*)\s*(?=[({])', root)
     if calls.count(renderer) != 1 or set(calls) - {renderer, *allowed}:
         raise AssertionError(f'{function}: unexpected root renderers {calls}')
+    require_no_extra_content(source, function, renderer, allowed)
+
+
+def require_logs_ownership(shared, android, desktop):
+    opening, _ = body_span(shared, 'SharedLogsScreen')
+    signature = clean(shared)[clean(shared).index('fun <T> SharedLogsScreen'):opening]
+    if '@Composable' in signature:
+        raise AssertionError('SharedLogsScreen must not accept visual slots')
+    for source, function in ((android, 'LogsScreenContent'), (desktop, 'DesktopLogsScreen')):
+        code = body(source, function)
+        if re.search(r'(?<![\w.])(?:Scaffold|TopAppBar|Column|Row|Box|LazyColumn|Text|Icon|'
+                     r'DropdownMenu|AlertDialog)\s*(?=[({])', code):
+            raise AssertionError(f'{function} must not compose platform layout')
 
 
 def require_servers_settings_link(source):
@@ -259,6 +351,45 @@ def require_singbox_adapter_layout(source, function):
         raise AssertionError(f'{function}: platform screen layout outside allowed slots')
 
 
+def require_android_routes(source):
+    code = body(source, 'RootNavigationScreens')
+    switch = re.fullmatch(r'\s*when\s*\(\s*destination\s*\.\s*screen\s*\)\s*\{(.*)}\s*', code, re.S)
+    if not switch:
+        raise AssertionError('expected a single screen dispatch')
+    branches = outer_code(switch.group(1))
+    branch = re.compile(r'TopScreen\s*\.\s*(\w+)\s*->\s*(?:\w+\s*\.\s*)*\w+\s*\(\s*\)\s*;?')
+    routes = branch.findall(branches)
+    if not routes or len(routes) != len(set(routes)) or branch.sub('', branches).strip():
+        raise AssertionError('expected one direct renderer per Android destination')
+
+
+def require_desktop_routes(source):
+    code = body(source, 'AppSettings')
+    branches = outer_code(code, '{')
+    branch = re.compile(r'\s*(?:if\s*\(([^()]*)\)\s*)?\{(\s*)}\s*')
+    seen = set()
+    offset = 0
+    while True:
+        match = branch.match(branches, offset)
+        if not match:
+            raise AssertionError('expected a desktop destination branch')
+        content = code[match.start(2):match.end(2)]
+        if not re.fullmatch(r'\s*\w+\s*\(\s*\)\s*;?\s*', outer_code(content)):
+            raise AssertionError('expected one direct renderer per desktop destination')
+        if match[1] is None:
+            if not seen or match.end() != len(branches):
+                raise AssertionError('unexpected desktop fallback')
+            return
+        for condition in match[1].split('||'):
+            route = re.fullmatch(r'\s*settingsDestination\s*==\s*(?:SettingsDestination\s*\.\s*(\w+)|null)\s*', condition)
+            if not route or route[1] in seen:
+                raise AssertionError('ambiguous desktop destination')
+            seen.add(route[1])
+        if not branches.startswith('else', match.end()):
+            raise AssertionError('missing desktop fallback')
+        offset = match.end() + len('else')
+
+
 def require_route(source, function, route, callee):
     pattern = route + r'\s*->\s*(?:[\w.]+\.)?' + re.escape(callee) + r'\s*\('
     if not re.search(pattern, body(source, function)):
@@ -268,10 +399,24 @@ def require_route(source, function, route, callee):
 def require_owner(sources, symbol, expected):
     declaration = (r'\bfun\s+(?:<(?:[^<>]|<[^<>]*>)*>\s*)?'
                    r'(?:[\w.]+\.)?' + re.escape(symbol) + r'\s*\(')
-    owners = [path for path, source in sources.items()
+    owners = [path for path, source in sources.items() if symbol in source
               for _ in re.finditer(declaration, clean(source))]
     if owners != [expected]:
         raise AssertionError(f'{symbol}: owners {owners}, expected {expected}')
+
+
+@lru_cache(maxsize=None)
+def compact(source):
+    return re.sub(r'\s+', '', clean(source))
+
+
+def require_no_copy(sources, symbol, owner):
+    implementation = compact(body(sources[owner], symbol))
+    if not implementation:
+        raise AssertionError(f'{symbol}: empty shared renderer')
+    for path, source in sources.items():
+        if path != owner and '{' + implementation + '}' in compact(source):
+            raise AssertionError(f'{symbol}: duplicated body in {path}')
 
 
 def read(path):
@@ -279,6 +424,36 @@ def read(path):
 
 
 class SharedRoutes(unittest.TestCase):
+    def test_about_has_no_platform_content_or_visual_slots(self):
+        def check_adapter(source, function, allowed):
+            require_root_renderer(source, function, 'SharedAboutScreen', allowed)
+            self.assertEqual(1, clean(source).count('@Composable'))
+            self.assertNotRegex(body(source, function), r'\b(?:Text|Button|TextButton|Column|Row|Box|Icon)\s*[(\{]')
+            self.assertNotRegex(body(source, function), r'\)\s*\{')
+
+        for path, function, allowed in (
+            (ANDROID + 'about/AboutScreen.kt', 'AboutScreen', ('BackHandler',)),
+            (DESKTOP + 'settings/DesktopAboutScreen.kt', 'DesktopAboutScreen', ()),
+        ):
+            source = read(path)
+            check_adapter(source, function, allowed)
+            start, end = body_span(source, function)
+            for replacement in ('SharedAboutScreen() { LocalCopy() }',
+                                'SharedAboutScreen(details = { Text("extra") })',
+                                'LocalCopy()'):
+                changed = source[:start] + replacement + source[end:]
+                with self.subTest(path=path, replacement=replacement), self.assertRaises(AssertionError):
+                    check_adapter(changed, function, allowed)
+
+        shared = read(SHARED + 'about/AboutContent.kt')
+        self.assertNotRegex(clean(shared), r'@Composable\s*\(')
+        require_root_renderer(shared, 'SharedAboutScreen', 'SharedLeafScreen')
+        require_root_renderer(shared, 'AboutContent', 'Column')
+        for function, callee in [('SharedAboutScreen', 'AboutContent'), ('AboutContent', 'Row'),
+                                 ('AboutContent', 'Box'), ('AboutContent', 'Icon')]:
+            require_call(shared, function, callee, nested=True)
+            require_call_mutations(shared, function, callee, nested=True)
+
     def test_servers_callbacks_reject_other_destinations_and_lost_back(self):
         android = read(ANDROID + 'RootNavigationScreens.kt')
         android_pattern = r'onOpenServers\s*=\s*\{\s*destination\.open\(TopScreen\.Servers\)\s*}'
@@ -314,6 +489,7 @@ class SharedRoutes(unittest.TestCase):
 
     def test_android_routes_and_adapters(self):
         nav = read(ANDROID + 'RootNavigationScreens.kt')
+        require_android_routes(nav)
         for route, screen in [('Settings', 'SettingsScreen'), ('Logs', 'LogsScreen'), ('Backup', 'BackupScreen'),
                               ('WarpEngineSettings', 'WarpMasqueSettingsScreen'),
                               ('MasqueSettings', 'WarpMasqueSettingsScreen'), ('Language', 'LanguageScreen'),
@@ -338,38 +514,35 @@ class SharedRoutes(unittest.TestCase):
             ('stats/TrafficStatsScreen.kt', 'TrafficStatsScreen', 'TrafficStatsScreenContent'),
             ('stats/TrafficStatsScreen.kt', 'TrafficStatsScreenContent', 'SharedTrafficStatsScreen'),
             ('logs/LogsScreen.kt', 'LogsScreen', 'LogsScreenContent'),
-            ('logs/LogsScreen.kt', 'LogsScreenContent', 'LogsBody'),
-            ('logs/LogsScreen.kt', 'LogsBody', 'SharedLogsScreen'),
+            ('logs/LogsScreen.kt', 'LogsScreenContent', 'SharedLogsScreen'),
             ('backup/BackupScreen.kt', 'BackupScreen', 'SharedBackupScreen'),
             ('about/AboutScreen.kt', 'AboutScreen', 'SharedAboutScreen'),
             ('settings/engines/FptnEngineSettingsScreen.kt', 'FptnEngineSettingsScreen', 'FptnSharedScreen'),
             ('settings/engines/WarpMasqueSettingsScreen.kt', 'WarpMasqueSettingsScreen', 'WarpMasqueSettingsContent'),
-            ('settings/engines/WarpMasqueSettingsScreen.kt', 'WarpMasqueSettingsScreen', 'WarpEngineSettingsScreen'),
-            ('settings/engines/WarpMasqueSettingsScreen.kt', 'WarpMasqueSettingsScreen', 'MasqueSettingsScreen'),
-            ('settings/engines/MasqueSettingsScreen.kt', 'MasqueSettingsScreen', 'MasqueScreenContent'),
+            ('settings/engines/WarpMasqueSettingsScreen.kt', 'WarpMasqueSettingsScreen', 'androidWarpProfile'),
+            ('settings/engines/WarpMasqueSettingsScreen.kt', 'WarpMasqueSettingsScreen', 'androidMasqueProfile'),
+            ('settings/engines/MasqueSettingsScreen.kt', 'androidMasqueProfile', 'MasqueProfileState'),
             ('settings/AutoModeSettingsScreen.kt', 'AutoModeSettingsScreen', 'SharedAutoModeScreen'),
             ('settings/engines/OperaEngineSettingsScreen.kt', 'OperaEngineSettingsScreen', 'OperaSettingsScreen'),
             ('settings/engines/ByeDpiEngineSettingsScreen.kt', 'ByeDpiEngineSettingsScreen', 'SharedByeDpiSettingsScreen'),
             ('settings/engines/singbox/SingboxAdvancedSettingsScreen.kt', 'SingboxAdvancedSettingsScreen', 'SingboxAdvancedScreen'),
             ('settings/SettingsScreen.kt', 'SettingsScreen', 'SettingsScreenContent'),
             ('settings/SettingsScreen.kt', 'SettingsScreenContent', 'SettingsScreenRenderer'),
-            ('settings/engines/WarpEngineSettingsScreen.kt', 'WarpEngineSettingsScreen', 'WarpProfileScreen'),
+            ('settings/engines/WarpEngineSettingsScreen.kt', 'androidWarpProfile', 'WarpProfileState'),
             ('settings/engines/GfVpnSettingsScreen.kt', 'GfVpnSettingsScreen', 'GfVpnSettingsContent'),
             ('settings/engines/GfVpnSettingsScreen.kt', 'GfVpnSettingsScreen', 'gfVpnMainScreen'),
-            ('settings/engines/UrnetworkEngineSettingsScreen.kt', 'UrnetworkEngineSettingsScreen', 'UrnetworkDisconnectedContent'),
-            ('settings/engines/UrnetworkEngineSettingsScreen.kt', 'UrnetworkEngineSettingsScreen', 'UrnetworkLoadingContent'),
-            ('settings/engines/UrnetworkEngineSettingsScreen.kt', 'LocationListContent', 'UrnetworkReadyContent'),
+            ('settings/engines/UrnetworkEngineSettingsScreen.kt', 'UrnetworkEngineSettingsScreen', 'UrnetworkSettingsScreen'),
             ('settings/engines/UrnetworkSharedTrafficScreen.kt', 'UrnetworkSharedTrafficContent', 'UrnetworkSharedTrafficRenderer'),
             ('settings/LanguageScreen.kt', 'LanguageScreen', 'LanguageScreenContent'),
             ('settings/LanguageScreen.kt', 'LanguageScreenContent', 'SharedLanguageScreen'),
         ]:
             with self.subTest(caller=caller, callee=callee):
                 source = read(ANDROID + path)
-                require_call(source, caller, callee)
-                require_call_mutations(source, caller, callee)
+                require_adapter_call(source, caller, callee)
 
     def test_desktop_routes_and_adapters(self):
         nav = read(DESKTOP + 'DesktopAppSettingsContent.kt')
+        require_desktop_routes(nav)
         for route, callee in [('Logs', 'AppSettingsLogs'), ('Backup', 'DesktopBackupScreen'), ('Language', 'DesktopLanguageScreen'),
                               ('About', 'DesktopAboutScreen'), ('Fptn', 'AppSettingsFptn'),
                               ('AutoMode', 'AppSettingsAutoMode'), ('Opera', 'AppSettingsOpera'), ('ByeDpi', 'AppSettingsByeDpi'), ('GfVpn', 'AppSettingsGfVpn'),
@@ -397,9 +570,9 @@ class SharedRoutes(unittest.TestCase):
             ('DesktopWarpTransportSettings.kt', 'AppSettingsWarpTransports', 'WarpMasqueSettingsContent'),
             ('DesktopWarpTransportSettings.kt', 'AppSettingsWarpTransports', 'AppSettingsWarp'),
             ('DesktopWarpTransportSettings.kt', 'AppSettingsWarpTransports', 'AppSettingsMasque'),
-            ('DesktopAppSettingsContent.kt', 'AppSettingsWarp', 'WarpProfileSettingsScreen'),
-            ('DesktopAppSettingsContent.kt', 'AppSettingsMasque', 'DesktopMasqueSettingsScreen'),
-            ('settings/DesktopMasqueSettingsScreen.kt', 'DesktopMasqueSettingsScreen', 'MasqueScreenContent'),
+            ('DesktopAppSettingsContent.kt', 'AppSettingsWarp', 'desktopWarpProfile'),
+            ('DesktopAppSettingsContent.kt', 'AppSettingsMasque', 'desktopMasqueProfile'),
+            ('settings/DesktopMasqueSettingsScreen.kt', 'desktopMasqueProfile', 'MasqueProfileState'),
             ('settings/DesktopLanguageScreen.kt', 'DesktopLanguageScreen', 'SharedLanguageScreen'),
             ('DesktopAppSettingsContent.kt', 'AppSettingsAutoMode', 'DesktopAutoModeSettingsScreen'),
             ('settings/DesktopAutoModeSettingsScreen.kt', 'DesktopAutoModeSettingsScreen', 'SharedAutoModeScreen'),
@@ -412,20 +585,17 @@ class SharedRoutes(unittest.TestCase):
             ('DesktopAppSettingsContent.kt', 'AppSettings', 'AppSettingsOverview'),
             ('DesktopAppSettingsContent.kt', 'AppSettingsOverview', 'SettingsPage'),
             ('DesktopSettingsPage.kt', 'SettingsPage', 'SettingsScreenRenderer'),
-            ('settings/WarpProfileSettingsScreen.kt', 'WarpProfileSettingsScreen', 'WarpProfileScreen'),
+            ('settings/WarpProfileSettingsScreen.kt', 'desktopWarpProfile', 'WarpProfileState'),
             ('DesktopAppSettingsContent.kt', 'AppSettingsGfVpn', 'DesktopGfVpnSettingsScreen'),
             ('settings/DesktopGfVpnSettingsScreen.kt', 'DesktopGfVpnSettingsScreen', 'GfVpnSettingsContent'),
             ('settings/DesktopGfVpnSettingsScreen.kt', 'DesktopGfVpnSettingsScreen', 'gfVpnMainScreen'),
             ('DesktopAppSettingsContent.kt', 'AppSettingsUrnetwork', 'UrnetworkDesktopSettingsScreen'),
-            ('settings/UrnetworkDesktopSettingsScreen.kt', 'UrnetworkDesktopSettingsScreen', 'UrnetworkReadyContent'),
-            ('settings/UrnetworkDesktopSettingsScreen.kt', 'UrnetworkDesktopSettingsScreen', 'UrnetworkDisconnectedContent'),
-            ('settings/UrnetworkDesktopSettingsScreen.kt', 'UrnetworkDesktopSettingsScreen', 'UrnetworkLoadingContent'),
+            ('settings/UrnetworkDesktopSettingsScreen.kt', 'UrnetworkDesktopSettingsScreen', 'UrnetworkSettingsScreen'),
             ('DesktopAppSettingsContent.kt', 'AppSettingsUrnetwork', 'UrnetworkSharedTrafficRenderer'),
         ]:
             with self.subTest(caller=caller, callee=callee):
                 source = read(DESKTOP + path)
-                require_call(source, caller, callee)
-                require_call_mutations(source, caller, callee)
+                require_adapter_call(source, caller, callee)
 
     def test_onboarding_production_routes_and_shared_blocks(self):
         for path, caller, callee in (
@@ -442,8 +612,11 @@ class SharedRoutes(unittest.TestCase):
         ):
             with self.subTest(caller=caller, callee=callee):
                 source = read(path)
-                require_call(source, caller, callee)
-                require_call_mutations(source, caller, callee)
+                if path.startswith(SHARED):
+                    require_call(source, caller, callee, nested=True)
+                    require_call_mutations(source, caller, callee, nested=True)
+                else:
+                    require_adapter_call(source, caller, callee)
         for path, caller in (
             (ANDROID + 'onboarding/OnboardingScreen.kt', 'OnboardingContentInternal'),
             (DESKTOP + 'DesktopOnboardingScreen.kt', 'DesktopOnboardingScreen'),
@@ -519,9 +692,9 @@ class SharedRoutes(unittest.TestCase):
         self.assertRegex(code, r'if\s*\(\s*backup\s*!=\s*null\s*\)\s*OnboardingBackupDialogs\s*\(')
         backup = read(ANDROID + 'backup/BackupScreen.kt')
         require_backup_dialog_adapter(backup)
-        require_call(backup, 'BackupScreen', 'rememberOnboardingBackupController')
+        require_call(backup, 'BackupScreen', 'rememberOnboardingBackupController', nested=True)
         require_call(backup, 'BackupScreen', 'OnboardingBackupDialogs')
-        require_call_mutations(backup, 'BackupScreen', 'rememberOnboardingBackupController')
+        require_call_mutations(backup, 'BackupScreen', 'rememberOnboardingBackupController', nested=True)
         require_call_mutations(backup, 'BackupScreen', 'OnboardingBackupDialogs')
         for field in ('preview', 'receipt', 'durableBlocked', 'uiState'):
             self.assertEqual(len(re.findall(r'viewModel\.' + field + r'\.collectAsStateWithLifecycle\s*\(', clean(backup))), 1)
@@ -560,18 +733,19 @@ class SharedRoutes(unittest.TestCase):
             require_contract(main, relay, durable.replace('"identity",', '"clientJwt",'))
 
     def test_urnetwork_adapters_do_not_render_platform_cards(self):
-        forbidden = r'(?<![\w.])(?:Card|OutlinedCard|LazyColumn|Column|Row|Box|Canvas|UrnetworkLocationScreen|UrnetworkBalanceCard|UrnetworkSettingsCard)\s*(?=[({])'
+        forbidden = r'(?<![\w.])(?:Scaffold|TopAppBar|UrnetworkLoadingContent|UrnetworkReadyContent|UrnetworkDisconnectedContent|UrnetworkLocationGroupState|Card|OutlinedCard|LazyColumn|Column|Row|Box|Canvas|UrnetworkLocationScreen|UrnetworkBalanceCard|UrnetworkSettingsCard)\s*(?=[({])'
         for path, function in (
             (ANDROID + 'settings/engines/UrnetworkEngineSettingsScreen.kt', 'UrnetworkEngineSettingsScreen'),
-            (ANDROID + 'settings/engines/UrnetworkEngineSettingsScreen.kt', 'LocationListContent'),
             (ANDROID + 'settings/engines/UrnetworkSharedTrafficScreen.kt', 'UrnetworkSharedTrafficContent'),
             (DESKTOP + 'settings/UrnetworkDesktopSettingsScreen.kt', 'UrnetworkDesktopSettingsScreen'),
             (DESKTOP + 'DesktopAppSettingsContent.kt', 'AppSettingsUrnetwork'),
         ):
             with self.subTest(function=function):
                 code = body(read(path), function)
+                if function in ("UrnetworkEngineSettingsScreen", "UrnetworkDesktopSettingsScreen"):
+                    code = clean(read(path))
                 self.assertNotRegex(code, forbidden)
-                for fake in ('Card {}', 'LazyColumn {}', 'UrnetworkLocationScreen()'):
+                for fake in ('Card {}', 'LazyColumn {}', 'UrnetworkLocationScreen()', 'UrnetworkReadyContent()', 'Scaffold {}'):
                     with self.assertRaises(AssertionError):
                         self.assertNotRegex(code + fake, forbidden)
 
@@ -596,6 +770,9 @@ class SharedRoutes(unittest.TestCase):
 
     def test_whole_screen_adapters_render_once_at_root(self):
         for path, function, renderer, allowed in [
+            (ANDROID + 'settings/engines/UrnetworkEngineSettingsScreen.kt', 'UrnetworkEngineSettingsScreen', 'UrnetworkSettingsScreen', ('BackHandler',)),
+            (DESKTOP + 'settings/UrnetworkDesktopSettingsScreen.kt', 'UrnetworkDesktopSettingsScreen', 'UrnetworkSettingsScreen', ()),
+            (SHARED + 'settings/engines/UrnetworkSettingsScreen.kt', 'UrnetworkSettingsScreen', 'Scaffold', ()),
             (ANDROID + 'servers/ServersScreen.kt', 'ServersScreen', 'ServersScreenContent', ('BackHandler',)),
             (ANDROID + 'servers/ServersScreen.kt', 'ServersScreenContent', 'SharedServersScreen', ('ServersLabels',)),
             (DESKTOP + 'settings/DesktopServersAdapter.kt', 'DesktopServers', 'SharedServersScreen', ('LaunchedEffect', 'ServersLabels')),
@@ -607,15 +784,15 @@ class SharedRoutes(unittest.TestCase):
             (DESKTOP + 'DesktopSettingsPage.kt', 'SettingsPage', 'SettingsScreenRenderer', ()),
             (SHARED + 'settings/SettingsScreenFrame.kt', 'SettingsScreenFrame', 'Scaffold', ()),
             (ANDROID + 'stats/TrafficStatsScreen.kt', 'TrafficStatsScreen', 'TrafficStatsScreenContent', ('LaunchedEffect',)),
-            (ANDROID + 'stats/TrafficStatsScreen.kt', 'TrafficStatsScreenContent', 'Scaffold', ('BackHandler', 'TrafficStatsLabels')),
+            (ANDROID + 'stats/TrafficStatsScreen.kt', 'TrafficStatsScreenContent', 'SharedTrafficStatsScreen', ('BackHandler', 'TrafficStatsLabels')),
+            (SHARED + 'stats/SharedTrafficStatsScreen.kt', 'SharedTrafficStatsScreen', 'Scaffold', ()),
             (DESKTOP + 'settings/DesktopTrafficStatsScreen.kt', 'DesktopTrafficStatsScreen', 'SharedTrafficStatsScreen', ('LaunchedEffect', 'TrafficStatsLabels')),
             (ANDROID + 'settings/engines/singbox/SingboxAdvancedSettingsScreen.kt', 'SingboxAdvancedSettingsScreen', 'SingboxAdvancedScreen', ('LaunchedEffect',)),
             (ANDROID + 'settings/engines/OperaEngineSettingsScreen.kt', 'OperaEngineSettingsScreen', 'OperaSettingsScreen', ('LaunchedEffect',)),
             (DESKTOP + 'settings/DesktopOperaSettingsScreen.kt', 'DesktopOperaSettingsScreen', 'OperaSettingsScreen', ('LaunchedEffect',)),
             (ANDROID + 'logs/LogsScreen.kt', 'LogsScreen', 'LogsScreenContent', ('BackHandler',)),
-            (ANDROID + 'logs/LogsScreen.kt', 'LogsScreenContent', 'LogsBody', ()),
-            (ANDROID + 'logs/LogsScreen.kt', 'LogsBody', 'SharedLogsScreen', ()),
-            (DESKTOP + 'DesktopLogsScreen.kt', 'DesktopLogsScreen', 'SharedLogsScreen', ()),
+            (ANDROID + 'logs/LogsScreen.kt', 'LogsScreenContent', 'SharedLogsScreen', ()),
+            (DESKTOP + 'DesktopLogsScreen.kt', 'DesktopLogsScreen', 'SharedLogsScreen', ('LaunchedEffect',)),
             (ANDROID + 'about/AboutScreen.kt', 'AboutScreen', 'SharedAboutScreen', ('BackHandler',)),
             (DESKTOP + 'settings/DesktopAboutScreen.kt', 'DesktopAboutScreen', 'SharedAboutScreen', ()),
             (ANDROID + 'backup/BackupScreen.kt', 'BackupScreen', 'SharedBackupScreen', ('OnboardingBackupDialogs',)),
@@ -645,6 +822,68 @@ class SharedRoutes(unittest.TestCase):
                         with self.assertRaises(AssertionError):
                             require_root_renderer(changed, function, renderer, allowed)
 
+    def test_stats_ownership_rejects_slots_and_platform_layout(self):
+        def check_signature(source):
+            start, _ = body_span(source, 'SharedTrafficStatsScreen')
+            signature = clean(source)[:start].split('SharedTrafficStatsScreen(')[-1]
+            self.assertNotIn('@Composable', signature)
+
+        shared = read(SHARED + 'stats/SharedTrafficStatsScreen.kt')
+        check_signature(shared)
+        with self.assertRaises(AssertionError):
+            check_signature(shared.replace('SharedTrafficStatsScreen(', 'SharedTrafficStatsScreen(notices: @Composable () -> Unit,'))
+        for renderer in ('TopAppBar', 'SnackbarHost', 'TrafficStatsList', 'StatsSummary', 'TrafficSessionsHeader'):
+            require_call(shared, 'SharedTrafficStatsScreen', renderer, nested=True)
+            require_call_mutations(shared, 'SharedTrafficStatsScreen', renderer, nested=True)
+        for path, function in ((ANDROID + 'stats/TrafficStatsScreen.kt', 'TrafficStatsScreenContent'),
+                               (DESKTOP + 'settings/DesktopTrafficStatsScreen.kt', 'DesktopTrafficStatsScreen')):
+            source = read(path)
+            check = r'(?<![\w.])(?:Scaffold|TopAppBar|Card|Column|Row|Box|LazyColumn|Text|Icon|SnackbarHost)\s*(?=[({])'
+            self.assertNotRegex(body(source, function), check)
+            start, _ = body_span(source, function)
+            changed = source[:start] + '\nCard {}\n' + source[start:]
+            with self.assertRaises(AssertionError):
+                self.assertNotRegex(body(changed, function), check)
+
+    def test_logs_ownership_rejects_slots_and_platform_layout(self):
+        shared = read(SHARED + 'logs/SharedLogsScreen.kt')
+        android = read(ANDROID + 'logs/LogsScreen.kt')
+        desktop = read(DESKTOP + 'DesktopLogsScreen.kt')
+        require_logs_ownership(shared, android, desktop)
+        signature = '    feedback: String? = null,\n'
+        self.assertIn(signature, shared)
+        with self.assertRaises(AssertionError):
+            require_logs_ownership(shared.replace(signature, signature + '    header: @Composable () -> Unit,\n'),
+                                   android, desktop)
+        for source, function, other in ((android, 'LogsScreenContent', desktop),
+                                        (desktop, 'DesktopLogsScreen', android)):
+            start, _ = body_span(source, function)
+            changed = source[:start] + '\nColumn {}\n' + source[start:]
+            with self.assertRaises(AssertionError):
+                if function == 'LogsScreenContent':
+                    require_logs_ownership(shared, changed, other)
+                else:
+                    require_logs_ownership(shared, other, changed)
+
+    def test_auto_priority_is_owned_by_the_shared_screen_without_platform_slots(self):
+        source = read(SHARED + 'settings/SharedAutoModeScreen.kt')
+        for callee in ('SharedLeafScreen', 'AutoModeWarning', 'AutoPriorityRows', 'SnackbarHost'):
+            nested = callee != 'SharedLeafScreen'
+            require_call(source, 'SharedAutoModeScreen', callee, nested=nested)
+            require_call_mutations(source, 'SharedAutoModeScreen', callee, nested=nested)
+
+        def require_data_only(screen):
+            start, _ = body_span(screen, 'SharedAutoModeScreen')
+            signature = clean(screen)[:start].split('SharedAutoModeScreen(')[-1]
+            self.assertNotIn('@Composable', signature)
+
+        require_data_only(source)
+        for slot in ('before', 'after', 'footer'):
+            changed = source.replace('SharedAutoModeScreen(',
+                                     f'SharedAutoModeScreen({slot}: @Composable () -> Unit, ', 1)
+            with self.assertRaises(AssertionError):
+                require_data_only(changed)
+
     def test_shared_ownership_and_both_builds(self):
         owners = {'SharedOnboardingScreen': 'onboarding/OnboardingPages.kt',
                   'SharedServersScreen': 'servers/SharedServersScreen.kt',
@@ -665,8 +904,14 @@ class SharedRoutes(unittest.TestCase):
                   'SharedBackupScreen': 'backup/BackupScreenContent.kt',
                   'SharedAboutScreen': 'about/AboutContent.kt',
                   'FptnSharedScreen': 'settings/engines/FptnSharedScreen.kt',
+                  'FptnSettingsContent': 'settings/engines/FptnSettingsContent.kt',
+                  'FptnSniContent': 'settings/engines/FptnSniContent.kt',
                   'AboutContent': 'about/AboutContent.kt',
                   'SharedLanguageScreen': 'settings/LanguageScreenContent.kt',
+                  'LanguageList': 'settings/LanguageList.kt',
+                  'LanguageRow': 'settings/SettingsRows.kt',
+                  'AlwaysOnVpnBanner': 'settings/SettingsNetworkSecurityContent.kt',
+                  'SettingsError': 'settings/SettingsNetworkSecurityContent.kt',
                   'SharedAutoModeScreen': 'settings/SharedAutoModeScreen.kt',
                   'OperaSettingsScreen': 'settings/engines/OperaSettingsContent.kt',
                   'SharedByeDpiSettingsScreen': 'settings/engines/SharedByeDpiSettingsScreen.kt',
@@ -674,6 +919,7 @@ class SharedRoutes(unittest.TestCase):
                   'SettingsSecurityContent': 'settings/SettingsNetworkSecurityContent.kt',
                   'WarpProfileScreen': 'settings/engines/WarpProfileScreen.kt',
                   'GfVpnSettingsContent': 'settings/engines/GfVpnMainScreen.kt',
+                  'UrnetworkSettingsScreen': 'settings/engines/UrnetworkSettingsScreen.kt',
                   'UrnetworkReadyContent': 'settings/engines/UrnetworkLocationScreen.kt',
                   'UrnetworkDisconnectedContent': 'settings/engines/UrnetworkSettingsCard.kt',
                   'UrnetworkLoadingContent': 'settings/engines/UrnetworkSettingsCard.kt',
@@ -682,57 +928,96 @@ class SharedRoutes(unittest.TestCase):
                   'MasqueScreenContent': 'settings/engines/MasqueScreenContent.kt'}
         sources = {
             source.relative_to(ROOT).as_posix(): source.read_text(encoding='utf-8')
-            for platform in (ANDROID, DESKTOP, SHARED)
+            for platform in ('app/src/main/', 'desktop/src/main/', 'shared-ui/src/main/')
             for source in (ROOT / platform).rglob('*.kt')
         }
         for symbol, path in owners.items():
             with self.subTest(symbol=symbol):
                 owner = SHARED + path
-                body(sources[owner], symbol)
+                require_no_copy(sources, symbol, owner)
                 require_owner(sources, symbol, owner)
                 for platform in (ANDROID, DESKTOP, SHARED):
                     duplicate = dict(sources)
                     duplicate[platform + 'ContractDuplicate.kt'] = '@Composable fun ' + symbol + '() {}'
                     with self.assertRaises(AssertionError):
                         require_owner(duplicate, symbol, owner)
+        urnetwork = read(SHARED + 'settings/engines/UrnetworkSettingsScreen.kt')
+        for callee in ('TopAppBar', 'UrnetworkLoadingContent', 'UrnetworkDisconnectedContent', 'UrnetworkReadyContent'):
+            require_call(urnetwork, 'UrnetworkSettingsScreen', callee, nested=True)
+            require_call_mutations(urnetwork, 'UrnetworkSettingsScreen', callee, nested=True)
         frame = read(SHARED + 'settings/SettingsScreenFrame.kt')
         require_settings_renderer(frame)
         for callee in ('Scaffold', 'TopAppBar', 'CircularProgressIndicator'):
-            require_call(frame, 'SettingsScreenFrame', callee)
-            require_call_mutations(frame, 'SettingsScreenFrame', callee)
+            require_call(frame, 'SettingsScreenFrame', callee, nested=True)
+            require_call_mutations(frame, 'SettingsScreenFrame', callee, nested=True)
         for section in ('SettingsConnectionContent', 'EngineSettingsList', 'SettingsNetworkContent',
                         'SettingsSecurityContent', 'SettingsOverviewLinksContent'):
             source = read(SHARED + 'settings/SettingsOverviewContent.kt')
-            require_call(source, 'SettingsOverviewContent', section)
-            require_call_mutations(source, 'SettingsOverviewContent', section)
+            require_call(source, 'SettingsOverviewContent', section, nested=True)
+            require_call_mutations(source, 'SettingsOverviewContent', section, nested=True)
         require_root_renderer(read(SHARED + 'settings/SettingsOverviewContent.kt'), 'SettingsOverviewContent', 'LazyColumn')
-        require_call(read(SHARED + 'settings/engines/OperaSettingsContent.kt'), 'OperaSettingsScreen', 'OperaSettingsContent')
-        require_call(read(SHARED + 'backup/BackupScreenContent.kt'), 'SharedBackupScreen', 'BackupScreenContent')
-        require_call(read(SHARED + 'about/AboutContent.kt'), 'SharedAboutScreen', 'AboutContent')
-        require_call(read(SHARED + 'settings/engines/FptnSharedScreen.kt'), 'FptnSharedScreen', 'FptnSettingsContent')
+        require_call(read(SHARED + 'settings/engines/OperaSettingsContent.kt'), 'OperaSettingsScreen', 'OperaSettingsContent', nested=True)
+        require_call(read(SHARED + 'backup/BackupScreenContent.kt'), 'SharedBackupScreen', 'BackupScreenContent', nested=True)
+        require_call(read(SHARED + 'about/AboutContent.kt'), 'SharedAboutScreen', 'AboutContent', nested=True)
+        for caller, targets in (
+            ('FptnSharedScreen', ('FptnSettingsContent', 'FptnSniContent')),
+            ('FptnSettingsContent', ('FptnTokenCard', 'FptnBypassCard', 'FptnServersCard')),
+        ):
+            source = read(SHARED + 'settings/engines/' + caller + '.kt')
+            for target in targets:
+                require_call(source, caller, target, nested=True)
+                require_call_mutations(source, caller, target, nested=True)
+        opera = read(SHARED + 'settings/engines/OperaSettingsContent.kt')
+        regions = body(opera, 'OperaSettingsContent').split('HorizontalDivider()', 1)[1].split('labels.selection', 1)[0]
+        self.assertRegex(regions, r'\bRow\s*\([^{}]*\)\s*\{\s*labels\.regions\.forEach')
         for callee in ('WarpScreenContent', 'WarpProfileListContent', 'WarpActionRow'):
             source = read(SHARED + 'settings/engines/WarpProfileScreen.kt')
-            require_call(source, 'WarpProfileScreen', callee)
-            require_call_mutations(source, 'WarpProfileScreen', callee)
+            require_call(source, 'WarpProfileScreen', callee, nested=True)
+            require_call_mutations(source, 'WarpProfileScreen', callee, nested=True)
         for build in ('app/build.gradle.kts', 'desktop/build.gradle.kts'):
             self.assertIn('../shared-ui/src/main/kotlin', read(build))
 
+    def test_warp_profiles_and_selector_have_one_shared_owner(self):
+        for caller, callees in (
+                ('WarpMasqueSettingsContent', ('WarpProfileScreen', 'MasqueScreenContent')),
+                ('WarpProfileScreen', ('WarpEditScreen', 'WarpInfoDialog', 'WarpTransportHeader')),
+                ('MasqueScreenContent', ('WarpTransportHeader', 'MasqueSettingsContent')),
+                ('WarpTransportHeader', ('WarpMasqueTransportSelector',)),
+                ('WarpMasqueTransportSelector', ('ByeDpiModeSelector',)),
+                ('Content', ('ByeDpiModeSelector',))):
+            file = 'WarpMasqueSettingsContent' if caller == 'WarpTransportHeader' else caller
+            if caller == 'Content':
+                file = 'SharedByeDpiSettingsScreen'
+            source = read(SHARED + 'settings/engines/' + file + '.kt')
+            for callee in callees:
+                require_call(source, caller, callee, nested=True)
+                require_call_mutations(source, caller, callee, nested=True)
+            if caller != 'Content':
+                self.assertNotRegex(clean(source), r'@Composable\s*\(')
+        selector = read(SHARED + 'settings/engines/WarpMasqueTransportSelector.kt')
+        self.assertNotRegex(clean(selector), r'\b(?:SegmentedButton|SingleChoiceSegmentedButtonRow)\s*\(')
+        for path, caller in (
+                (ANDROID + 'settings/engines/WarpMasqueSettingsScreen.kt', 'WarpMasqueSettingsScreen'),
+                (DESKTOP + 'DesktopWarpTransportSettings.kt', 'AppSettingsWarpTransports')):
+            source = read(path)
+            def require_shared_route(text):
+                require_call(text, caller, 'WarpMasqueSettingsContent')
+                self.assertNotRegex(clean(text), r'\bfun\s+WarpMasqueSettingsContent\s*\(')
+                self.assertNotRegex(body(text, caller), r'\b(?:Column|Scaffold|Text|Button|WarpProfileScreen|MasqueScreenContent)\s*[(\{]')
+            require_shared_route(source)
+            with self.assertRaises(AssertionError):
+                require_shared_route(source + '\n@Composable fun WarpMasqueSettingsContent() {}')
+            with self.assertRaises(AssertionError):
+                require_shared_route(source.replace('WarpMasqueSettingsContent(', 'Column {}; WarpMasqueSettingsContent('))
+
     def test_warp_editor_is_shared(self):
-        android = read(ANDROID + 'settings/engines/WarpEngineSettingsScreen.kt')
         desktop = read(DESKTOP + 'settings/WarpProfileSettingsScreen.kt')
         shared = read(SHARED + 'settings/engines/WarpEditScreen.kt')
-        require_call(android, 'WarpEngineSettingsScreen', 'WarpEditScreen')
-        require_call(desktop, 'WarpProfileSettingsScreen', 'WarpEditScreen')
-        require_call_mutations(android, 'WarpEngineSettingsScreen', 'WarpEditScreen')
-        require_call_mutations(desktop, 'WarpProfileSettingsScreen', 'WarpEditScreen')
         self.assertNotRegex(clean(desktop), r'\bfun\s+WarpCyberportalConsentDialog\s*\(')
         self.assertNotRegex(clean(desktop), r'\bfun\s+WarpProfileDialogContent\s*\(')
-        for source, caller in ((android, 'WarpInfoDialogWithLinks'), (desktop, 'WarpProfileInfoDialog')):
-            require_call(source, caller, 'WarpInfoDialog')
-            require_call_mutations(source, caller, 'WarpInfoDialog')
         for callee in ('Scaffold', 'TopAppBar', 'WarpEditorFields', 'WarpDoHSection'):
-            require_call(shared, 'WarpEditScreen', callee)
-            require_call_mutations(shared, 'WarpEditScreen', callee)
+            require_call(shared, 'WarpEditScreen', callee, nested=True)
+            require_call_mutations(shared, 'WarpEditScreen', callee, nested=True)
         for platform in (ANDROID, DESKTOP):
             for source in (ROOT / platform).rglob('*.kt'):
                 code = clean(source.read_text(encoding='utf-8'))
@@ -799,8 +1084,8 @@ class SharedRoutes(unittest.TestCase):
             ('SingboxMainProfileItem', 'SingboxProfileSelectionRow'),
         ):
             with self.subTest(caller=caller, callee=callee):
-                require_call(shared, caller, callee)
-                require_call_mutations(shared, caller, callee)
+                require_call(shared, caller, callee, nested=True)
+                require_call_mutations(shared, caller, callee, nested=True)
 
     def test_singbox_advanced_route_rejects_lost_or_reordered_arguments(self):
         source = read(DESKTOP + 'DesktopAppSettingsContent.kt')
@@ -854,7 +1139,7 @@ class SharedRoutes(unittest.TestCase):
         android = body(read('app/src/main/java/ru/ozero/app/MainActivity.kt'), 'onCreate')
         self.assertRegex(android, r'\bOzeroTheme\s*\{')
         require_call(read(DESKTOP + 'DesktopAppContent.kt'), 'DesktopAppContent', 'OzeroDesktopTheme')
-        require_call(read(DESKTOP + 'OzeroDesktopTheme.kt'), 'OzeroDesktopTheme', 'OzeroTheme')
+        require_call(read(DESKTOP + 'OzeroDesktopTheme.kt'), 'OzeroDesktopTheme', 'OzeroTheme', nested=True)
         self.assertRegex(clean(read(SHARED + 'theme/Theme.kt')), r'\bfun\s+OzeroTheme\s*\(')
 
     def test_route_inventory_is_explicit(self):
@@ -872,6 +1157,37 @@ class SharedRoutes(unittest.TestCase):
             'AutoMode ByeDpi Dns Fptn GfVpn Masque Opera Urnetwork Warp Singbox Servers Language Logs TrafficStats Backup About'.split()))
         require_route(read(DESKTOP + 'DesktopAppContent.kt'), 'DesktopHomeSessionContent',
                       r'DesktopTab\.Settings', 'AppSettings')
+
+    def test_settings_and_language_reject_platform_content_slots(self):
+        def require_data_only(source, function):
+            code = clean(source)
+            opening, _ = body_span(code, function)
+            signature = code[code.index('fun ' + function + '('):opening]
+            if '@Composable' in signature:
+                raise AssertionError(f'{function} accepts platform markup')
+
+        for path, function in (
+            ('SettingsScreenFrame.kt', 'SettingsScreenRenderer'),
+            ('SettingsOverviewContent.kt', 'SettingsOverviewContent'),
+            ('SettingsNetworkSecurityContent.kt', 'SettingsSecurityContent'),
+            ('LanguageScreenContent.kt', 'SharedLanguageScreen'),
+            ('LanguageList.kt', 'LanguageList'),
+        ):
+            source = read(SHARED + 'settings/' + path)
+            require_data_only(source, function)
+            start = 'fun ' + function + '('
+            mutated = source.replace(start, start + 'extra: @Composable () -> Unit, ', 1)
+            with self.subTest(function=function), self.assertRaises(AssertionError):
+                require_data_only(mutated, function)
+        for path, function, callee in (
+            ('SettingsNetworkSecurityContent.kt', 'SettingsSecurityContent', 'AlwaysOnVpnBanner'),
+            ('LanguageScreenContent.kt', 'SharedLanguageScreen', 'LanguageList'),
+            ('LanguageList.kt', 'LanguageList', 'SettingsError'),
+            ('LanguageList.kt', 'LanguageList', 'LanguageRow'),
+        ):
+            source = read(SHARED + 'settings/' + path)
+            require_call(source, function, callee, nested=True)
+            require_call_mutations(source, function, callee, nested=True)
 
     def test_settings_renderer_negative_fixtures(self):
         source = ("fun SettingsScreenRenderer() { SettingsScreenFrame() { padding -> "
@@ -971,7 +1287,7 @@ class SharedRoutes(unittest.TestCase):
                         'fun Adapter() { SharedAboutScreen(); LocalScreen() }'):
             with self.assertRaises(AssertionError):
                 require_root_renderer(changed, 'Adapter', 'SharedAboutScreen')
-        for renderer in ('LogsScreenContent', 'LogsBody', 'SharedLogsScreen'):
+        for renderer in ('LogsScreenContent', 'SharedLogsScreen'):
             for changed in (f'fun Adapter() {{ RenamedLocalLogs() }}',
                             f'fun Adapter() {{ if (false) {{ {renderer}() }}; RenamedLocalLogs() }}',
                             f'fun Adapter() {{ {renderer}(); RenamedLocalLogs() }}'):

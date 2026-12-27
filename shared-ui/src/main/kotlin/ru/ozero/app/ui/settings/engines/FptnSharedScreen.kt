@@ -9,19 +9,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -42,7 +38,6 @@ internal data class FptnScreenState(
     val tokenSaving: Boolean,
     val bypassTitle: String,
     val bypassSummary: String,
-    val bypassEnabled: Boolean,
     val serverTitle: String,
     val serverSummary: String,
     val hasToken: Boolean,
@@ -59,7 +54,6 @@ internal data class FptnScreenActions(
     val onAutoSelect: (() -> Unit)?,
 )
 
-/** Android-derived page structure; adapters supply platform-specific bypass controls and feedback. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FptnSharedScreen(
@@ -70,16 +64,17 @@ internal fun FptnSharedScreen(
     title: String,
     onBack: (() -> Unit)?,
     snackbar: SnackbarHostState,
-    categories: FptnCategories?,
+    categories: FptnCategories,
     sni: FptnSniEditor?,
     closeLabel: String,
-    experimental: FptnExperimental? = null,
+    experimental: FptnExperimental,
     statusMessages: List<String> = emptyList(),
     serverPickerKey: Any? = null,
 ) {
     var bypassOpen by remember { mutableStateOf(false) }
     var serversOpen by remember(serverPickerKey) { mutableStateOf(false) }
     var experimentalOpen by remember { mutableStateOf(false) }
+    val bypassScrollState = rememberScrollState()
     val bypassSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val serverSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     Scaffold(
@@ -90,53 +85,21 @@ internal fun FptnSharedScreen(
         FptnSettingsContent(
             scrollState = scrollState,
             modifier = Modifier.padding(padding),
-            token = {
-                FptnTokenCard(
-                    tokenDraft = state.token, error = state.tokenError, labels = state.tokenLabels,
-                    tokenEditing = state.tokenEditing, tokenSaving = state.tokenSaving,
-                    onDraftChange = actions.onTokenChange, onEdit = actions.onTokenEdit,
-                    onSave = actions.onTokenSave, maskDraft = true,
-                )
-            },
-            bypass = {
-                FptnCard("fptn_bypass_card", onClick = if (state.bypassEnabled) ({ bypassOpen = true }) else null) {
-                    androidx.compose.foundation.layout.Row(modifier = Modifier.fillMaxWidth()) {
-                        FptnCardHeader(Icons.Filled.Lock, state.bypassTitle, Modifier.weight(1f))
-                        if (state.bypassEnabled) {
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
-                        }
-                    }
-                    Text(
-                        state.bypassSummary, style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
-            },
-            servers = {
-                FptnServersCard(
-                    state.hasToken, state.serverTitle, state.serverSummary,
-                    if (state.serverEnabled && state.hasToken) ({ serversOpen = true }) else null,
-                )
-            },
-            footer = {
-                experimental?.let { model ->
-                    OutlinedButton(
-                        onClick = { experimentalOpen = true },
-                        modifier = Modifier.fillMaxWidth().testTag("fptn_experimental_button"),
-                    ) { Text(model.button) }
-                    Spacer(Modifier.height(16.dp))
-                }
-                statusMessages.forEach { FptnStatusCard(it) }
-            },
+            state = state, actions = actions,
+            onBypass = { bypassOpen = true },
+            onServers = { serversOpen = true },
+            experimentalButton = experimental.button,
+            onExperimental = { experimentalOpen = true },
+            statusMessages = statusMessages,
         )
-        if (bypassOpen && state.bypassEnabled) {
+        if (bypassOpen) {
             ModalBottomSheet(onDismissRequest = { bypassOpen = false }, sheetState = bypassSheetState) {
                 Column(
-                    Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState()),
+                    Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp).verticalScroll(bypassScrollState),
                 ) {
-                    categories?.let { FptnCategoryContent(it) }
+                    FptnCategoryContent(categories)
                     sni?.let { FptnSniContent(it.state, it.change, it.reset, it.save) }
-                    if (categories != null) Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(8.dp))
                     TextButton(
                         onClick = { bypassOpen = false },
                         modifier = Modifier.fillMaxWidth().testTag("fptn_close"),
@@ -146,7 +109,7 @@ internal fun FptnSharedScreen(
                 }
             }
         }
-        if (experimentalOpen && experimental != null) {
+        if (experimentalOpen) {
             FptnExperimentalDialog(experimental) { experimentalOpen = false }
         }
         if (serversOpen && state.serverEnabled && state.hasToken) {

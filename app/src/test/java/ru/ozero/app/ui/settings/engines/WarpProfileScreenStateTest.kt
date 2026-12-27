@@ -1,7 +1,6 @@
 package ru.ozero.app.ui.settings.engines
 
 import android.app.Application
-import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -34,7 +33,7 @@ class WarpProfileScreenStateTest {
         )
         rule.setContent {
             OzeroTheme {
-                WarpProfileScreen(
+                val state = WarpProfileState(
                     labels = labels,
                     profiles = if (mode.intValue >= 3) {
                         listOf(WarpProfilePresentation("id", "Profile", "endpoint", true))
@@ -48,24 +47,28 @@ class WarpProfileScreenStateTest {
                     progressCurrent = 1,
                     progressTotal = if (mode.intValue == 4) 2 else 0,
                     onBack = { events += "back" },
-                    onInfo = { events += "info" },
+                    info = WarpInfoLabels("Details", "Intro", "Close"),
+                    onLinkClick = { events += "info" },
                     onGenerate = { events += "generate" },
                     onCancelGenerate = { events += "cancel" },
                     onImport = { events += "import" },
                     canManage = mode.intValue != 2,
                     canGenerate = mode.intValue != 2,
-                    contentHeader = { Text("Header") },
                 )
+                WarpProfileScreen(state, transportFixture(WarpMasqueChoice.WARP))
             }
         }
         rule.onNodeWithText("Error").assertIsDisplayed()
-        rule.onNodeWithText("Header").assertIsDisplayed()
+        rule.onNodeWithTag("warp_transport_apply").assertIsDisplayed()
         rule.onNodeWithTag("warp_generate_cyberportal_button").assertDoesNotExist()
         rule.onNodeWithTag("warp_cyberportal_consent_dialog").assertDoesNotExist()
         rule.onNodeWithText("cyberportal.workers.dev", substring = true).assertDoesNotExist()
         rule.onNodeWithText("Система не позволяет открывать ссылки из Ozero.").assertDoesNotExist()
         rule.onNodeWithContentDescription("Back").performClick()
         rule.onNodeWithContentDescription("Info").performClick()
+        rule.onNodeWithText("Details").assertIsDisplayed()
+        rule.onNodeWithTag("warp_info_link_${WARP_INFO_LINKS.first()}").performClick()
+        rule.onNodeWithText("Close").performClick()
         rule.onNodeWithTag("warp_generate_button").performClick()
         rule.onNodeWithTag("warp_import_button_empty").performClick()
         rule.runOnIdle { mode.intValue = 1 }

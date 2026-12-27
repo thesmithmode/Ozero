@@ -71,11 +71,10 @@ fun SharedByeDpiSettingsScreen(
     onReset: () -> Unit,
     onBack: (() -> Unit)?,
     onStrategy: (() -> Unit)?,
+    commandStatus: String,
+    dns: ByeDpiDnsState,
     modifier: Modifier = Modifier,
-    commandStatus: String? = null,
     error: String? = null,
-    dirtyMessage: String? = null,
-    dns: ByeDpiDnsState? = null,
     loading: Boolean = false,
 ) {
     @Composable fun Content(padding: PaddingValues) {
@@ -99,10 +98,9 @@ fun SharedByeDpiSettingsScreen(
                         args, onArgsChange, Modifier.fillMaxWidth().testTag("byedpi_args_field"),
                         enabled = enabled, label = { Text("ByeDPI args") }, minLines = 2,
                     )
-                    commandStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    Text(commandStatus, style = MaterialTheme.typography.bodySmall)
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                dirtyMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = onSave, enabled = saveEnabled,
@@ -113,13 +111,14 @@ fun SharedByeDpiSettingsScreen(
                         modifier = Modifier.weight(1f).testTag("byedpi_reset_btn"),
                     ) { Text(labels.reset) }
                 }
-                dns?.let { value ->
+                dns.let { value ->
                     HorizontalDivider(Modifier.padding(vertical = 8.dp))
                     Text(value.title, style = MaterialTheme.typography.titleSmall)
                     Text(value.description, style = MaterialTheme.typography.bodySmall)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         item {
                             FilterChip(
+                                enabled = enabled,
                                 selected = value.text.isBlank(), onClick = { value.onPreset(emptyList()) },
                                 label = { Text(value.automatic) },
                                 modifier = Modifier.testTag("byedpi_dns_preset_auto"),
@@ -127,6 +126,7 @@ fun SharedByeDpiSettingsScreen(
                         }
                         items(BYEDPI_DNS_PRESETS) { (label, servers) ->
                             FilterChip(
+                                enabled = enabled,
                                 selected = value.text.trim() == servers.joinToString(", "),
                                 onClick = { value.onPreset(servers) }, label = { Text(label) },
                             )
@@ -134,6 +134,7 @@ fun SharedByeDpiSettingsScreen(
                     }
                     OutlinedTextField(
                         value.text, value.onChange, Modifier.fillMaxWidth().testTag("byedpi_dns_field"),
+                        enabled = enabled,
                         label = { Text(value.fieldLabel) }, singleLine = true,
                     )
                 }

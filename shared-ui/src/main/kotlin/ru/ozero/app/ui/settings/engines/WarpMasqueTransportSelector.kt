@@ -4,10 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -18,7 +14,6 @@ enum class WarpMasqueChoice { WARP, MASQUE }
 
 const val WARP_MASQUE_TRANSPORT_LABEL = "MASQUE"
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WarpMasqueTransportSelector(
     selected: WarpMasqueChoice,
@@ -34,20 +29,16 @@ fun WarpMasqueTransportSelector(
     Column(
         modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("warp_transport"),
     ) {
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            SegmentedButton(
-                selected = selected == WarpMasqueChoice.WARP,
-                onClick = { onSelect(WarpMasqueChoice.WARP) },
-                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                modifier = Modifier.testTag("warp_transport_awg"),
-            ) { Text(warpLabel) }
-            SegmentedButton(
-                selected = selected == WarpMasqueChoice.MASQUE,
-                onClick = { onSelect(WarpMasqueChoice.MASQUE) },
-                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                modifier = Modifier.testTag("warp_transport_masque"),
-            ) { Text(masqueLabel) }
-        }
+        ByeDpiModeSelector(
+            title = null,
+            simple = warpLabel,
+            command = masqueLabel,
+            useUiMode = selected == WarpMasqueChoice.WARP,
+            onChange = { onSelect(if (it) WarpMasqueChoice.WARP else WarpMasqueChoice.MASQUE) },
+            firstModifier = Modifier.testTag("warp_transport_awg"),
+            secondModifier = Modifier.testTag("warp_transport_masque"),
+            rowModifier = Modifier,
+        )
         if (applyVisible) {
             Button(
                 enabled = applyEnabled,

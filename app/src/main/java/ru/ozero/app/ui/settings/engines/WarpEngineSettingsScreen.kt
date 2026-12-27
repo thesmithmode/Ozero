@@ -7,7 +7,6 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,7 +15,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -26,37 +24,33 @@ import kotlinx.coroutines.runInterruptible
 import ru.ozero.app.R
 import ru.ozero.app.ui.theme.OzeroPalette
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WarpEngineSettingsScreen(
+internal fun androidWarpProfile(
     onBack: () -> Unit,
-    viewModel: WarpEngineSettingsViewModel = hiltViewModel(),
-    contentHeader: @Composable () -> Unit = {},
-) {
+    viewModel: WarpEngineSettingsViewModel,
+): WarpProfileState {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val cooldownRemainingMs by viewModel.cooldownRemainingMs.collectAsStateWithLifecycle()
 
-    if (state.editDraft != null) {
+    val editor = state.editDraft?.let { draft ->
         BackHandler { viewModel.onEditCancel() }
         val resolvedError = state.errorMessageRes?.let { stringResource(it) } ?: state.errorMessage
-        WarpEditScreen(
+        WarpEditorState(
             title = stringResource(R.string.warp_edit_title),
             saveLabel = stringResource(R.string.warp_edit_save),
             doHLabel = stringResource(R.string.warp_doh_section_label),
             presentation = androidWarpEditorPresentation(),
-            draft = state.editDraft!!,
+            draft = draft,
             errorMessage = resolvedError,
             onDraftChange = viewModel::onEditDraftChange,
             onSave = viewModel::onSaveEdit,
             onCancel = viewModel::onEditCancel,
         )
-        return
     }
 
     val context = LocalContext.current
     val pickerScope = rememberCoroutineScope()
     var nameLookup by remember { mutableStateOf<Job?>(null) }
-    var infoDialogVisible by remember { mutableStateOf(false) }
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent(),
     ) { uri ->
@@ -79,7 +73,7 @@ fun WarpEngineSettingsScreen(
             }
         }
     }
-    WarpProfileScreen(
+    return WarpProfileState(
         labels = WarpProfileScreenLabels(
             title = stringResource(R.string.warp_settings_title),
             back = stringResource(R.string.settings_back),
@@ -113,29 +107,17 @@ fun WarpEngineSettingsScreen(
         progressCurrent = state.progressCurrent,
         progressTotal = state.progressTotal,
         onBack = onBack,
-        onInfo = { infoDialogVisible = true },
+        editor = editor,
         onGenerate = viewModel::onGenerate,
         onCancelGenerate = viewModel::onCancelGenerate,
         onImport = { filePickerLauncher.launch("*/*") },
-        contentHeader = contentHeader,
         importSuccessCount = state.importSuccessCount,
         provingProgress = state.provingProgress.takeIf { state.isProvingEndpoints },
-    )
-    if (infoDialogVisible) {
-        WarpInfoDialogWithLinks(onDismiss = { infoDialogVisible = false })
-    }
-}
-
-@Composable
-private fun WarpInfoDialogWithLinks(onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    WarpInfoDialog(
-        labels = WarpInfoLabels(
+        info = WarpInfoLabels(
             title = stringResource(R.string.warp_info_title),
             intro = stringResource(R.string.warp_info_intro),
             close = stringResource(R.string.warp_info_close),
         ),
-        onDismiss = onDismiss,
         onLinkClick = { url ->
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

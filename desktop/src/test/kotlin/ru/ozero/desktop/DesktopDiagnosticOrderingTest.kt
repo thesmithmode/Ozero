@@ -1,5 +1,7 @@
 package ru.ozero.desktop
 
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.job
@@ -80,6 +82,32 @@ internal class DesktopDiagnosticOrderingTest : MainDesktopActionFixture() {
             val stored = desktopLogStore.readRecent()
             assertTrue(stored.single().endsWith("after-clear"))
             assertEquals(stored, desktopLogEntries)
+            assertNull(desktopLogError)
+        }
+    }
+
+    @Test
+    fun `a delayed refresh cannot restore entries after clear`() = runBlocking {
+        with(desktop) {
+            desktopLogStore.append(DesktopLogStore.Level.INFO, "Test", "before-clear")
+            val reading = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            readDesktopLog = {
+                val snapshot = desktopLogStore.readRecent()
+                reading.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                snapshot
+            }
+            try {
+                withContext(Dispatchers.Main) { refreshDesktopLogs() }
+                assertTrue(withContext(Dispatchers.IO) { reading.await(10, TimeUnit.SECONDS) })
+                withContext(Dispatchers.Main) { clearDesktopLogs() }
+            } finally {
+                release.countDown()
+            }
+            diagnosticQueue.awaitPending()
+            assertTrue(desktopLogStore.readRecent().isEmpty())
+            assertTrue(desktopLogEntries.isEmpty())
             assertNull(desktopLogError)
         }
     }

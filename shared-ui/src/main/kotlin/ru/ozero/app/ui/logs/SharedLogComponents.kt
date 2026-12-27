@@ -60,15 +60,17 @@ internal fun SharedLogFilterRow(
             SharedLogFilterChip(item, item.key == selected, colors) { onPick(item.key) }
         }
     }
-    val container = modifier.fillMaxWidth().padding(horizontal = 12.dp)
     if (wrap) {
         FlowRow(
-            modifier = container,
+            modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) { chips() }
     } else {
-        Row(container.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             chips()
         }
     }

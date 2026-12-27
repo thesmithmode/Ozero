@@ -31,12 +31,7 @@ internal data class SettingsConnectionContentModel(
 @Composable
 internal fun SettingsConnectionContent(model: SettingsConnectionContentModel) {
     SectionHeader(model.heading, model.headingTag)
-    model.error?.let { error ->
-        Text(
-            error, color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
-    }
+    model.error?.let { SettingsError(it) }
     SubsectionLabel(model.trafficTitle)
     ConnectionSummary(model.trafficSummary)
     model.trafficOptions.forEach { ConnectionOption(it) }

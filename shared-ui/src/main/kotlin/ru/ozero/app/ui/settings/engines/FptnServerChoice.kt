@@ -42,7 +42,6 @@ internal data class FptnServerChoice(
     val flag: String,
     val selected: Boolean,
     val tag: String,
-    val detail: String? = null,
     val onSelect: () -> Unit,
 )
 
@@ -91,7 +90,6 @@ internal fun FptnServerChoices(
                     flag = server.flag,
                     selected = server.selected,
                     tag = server.tag,
-                    detail = server.detail,
                     onClick = server.onSelect,
                 )
             }
@@ -105,7 +103,6 @@ internal fun FptnServerRow(
     flag: String,
     selected: Boolean,
     tag: String,
-    detail: String? = null,
     onClick: () -> Unit,
 ) {
     Row(
@@ -120,17 +117,10 @@ internal fun FptnServerRow(
             Spacer(modifier = Modifier.width(8.dp))
             Text(text = flag, style = MaterialTheme.typography.bodyLarge)
         }
-        if (detail == null) {
-            Text(text = label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 8.dp))
-        } else {
-            Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                Text(label, style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    detail,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(start = 8.dp),
+        )
     }
 }

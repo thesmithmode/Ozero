@@ -1,11 +1,9 @@
 package ru.ozero.app.ui.settings.engines
 
 import android.app.Application
-import androidx.compose.material3.Text
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import io.mockk.every
 import io.mockk.mockk
@@ -38,15 +36,15 @@ class WarpHeaderComposeTest {
                 WarpEngineSettingsScreen(
                     onBack = {},
                     viewModel = model,
-                    contentHeader = { Text("Profile header") },
+                    transport = transportFixture(WarpMasqueChoice.WARP),
                 )
             }
         }
-        compose.onNodeWithText("Profile header").assertIsDisplayed()
+        compose.onNodeWithTag("warp_transport_apply").assertIsDisplayed()
         compose.onNodeWithTag("warp_generate_button").performClick()
         verify(exactly = 1) { model.onGenerate() }
         compose.runOnIdle { state.value = WarpSettingsUiState(isRegistering = true) }
-        compose.onNodeWithText("Profile header").assertIsDisplayed()
+        compose.onNodeWithTag("warp_transport_apply").assertIsDisplayed()
         compose.onNodeWithTag("warp_cancel_button").performClick()
         verify(exactly = 1) { model.onCancelGenerate() }
     }

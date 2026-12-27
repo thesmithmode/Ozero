@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
@@ -25,6 +26,7 @@ import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import ru.ozero.app.ui.onboarding.OnboardingPage
+import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopStrings
@@ -97,6 +99,34 @@ class DesktopOnboardingScreenTest {
         assertEquals(restored, store.load())
         store.save(restored)
         assertFalse(shouldShowDesktopOnboarding(paths) { false })
+    }
+
+    @Test
+    fun `onboarding needs explicit selection and confirmation for private sources`() = runComposeUiTest {
+        val restored = mutableListOf<Set<BackupCategory>>()
+        setContent {
+            OzeroDesktopTheme {
+                DesktopOnboardingScreen(
+                    importBusy = false,
+                    importMessage = null,
+                    onImport = { publish ->
+                        publish(DesktopBackupPreview(setOf(BackupCategory.GFVPN)) { restored.add(it) })
+                    },
+                    onComplete = { true },
+                )
+            }
+        }
+        repeat(2) { onNodeWithTag("onboarding_next").performClick() }
+        onNodeWithText(DesktopStrings.get("backup_import_button", "ru")).performClick()
+        onNodeWithTag("onboarding_skip").assertIsNotEnabled()
+        onNodeWithTag("onboarding_next").assertIsNotEnabled()
+        onNodeWithTag("backup_category_CORE").assertIsNotEnabled()
+        onNodeWithTag("backup_category_confirm").assertIsNotEnabled()
+        onNodeWithTag("backup_category_GFVPN").assertIsOff().performClick()
+        runOnIdle { assertTrue(restored.isEmpty()) }
+        onNodeWithTag("backup_category_confirm").performClick()
+        onNodeWithTag("backup_category_confirm").assertDoesNotExist()
+        runOnIdle { assertEquals(listOf(setOf(BackupCategory.GFVPN)), restored) }
     }
 
     @Test

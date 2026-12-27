@@ -1,10 +1,11 @@
+import json
 import struct
 import tempfile
 import unittest
 import zlib
 from pathlib import Path
 
-from scripts.coverage.screen_pairs import check_screens, shard_for
+from scripts.coverage.screen_pairs import HERE, check_screens, check_shard_reports, shard_for, validate_manifest
 
 
 def png(width, height):
@@ -92,3 +93,56 @@ class ScreenPairTest(unittest.TestCase):
             self.assertTrue(check_shard_reports(root, pairs, shard))
             report.write_text(f'<testsuite><testcase classname="{owner}" name="x"/></testsuite>')
             self.assertEqual([], check_shard_reports(root, pairs, shard))
+
+
+class ProductionScreenPairsTest(unittest.TestCase):
+    def test_russian_settings_warp_and_masque_keep_the_english_masque_pair(self):
+        warp_owner = 'ru.ozero.desktop.settings.WarpMasqueSettingsScreenshotTest'
+        self.assert_route_pairs(640, {
+            'settings-production-360.png': 'ru.ozero.desktop.SettingsProductionScreenshotTest',
+            'warp-production-360.png': warp_owner,
+            'masque-preview-production-360.png': warp_owner,
+        })
+        self.assert_route_pairs(720, {'warp-masque-settings-360.png': warp_owner})
+
+    def test_about_auto_mode_and_backup_require_both_images_and_the_windows_owner(self):
+        self.assert_route_pairs(640, {
+            'about-production-360.png': 'ru.ozero.desktop.settings.AboutProductionScreenshotTest',
+            'auto-mode-production-360.png': 'ru.ozero.desktop.AutoModeProductionScreenshotTest',
+            'backup-360x640.png': 'ru.ozero.desktop.BackupProductionScreenshotTest',
+        })
+
+    def test_traffic_pairs_are_required_and_bound_to_the_executed_desktop_route(self):
+        self.assert_route_pairs(800, {
+            'traffic-route-empty-360.png': 'ru.ozero.desktop.TrafficRouteComparisonScreenshotTest',
+            'traffic-route-history-all-360.png': 'ru.ozero.desktop.TrafficHistoryPairScreenshotTest',
+        })
+
+    def assert_route_pairs(self, height, owners):
+        pairs = json.loads((HERE / 'screen_pairs.json').read_text(encoding='utf-8'))
+        self.assertEqual([], validate_manifest(pairs))
+        for name, owner in owners.items():
+            pair = next(pair for pair in pairs if pair['file'] == name)
+            self.assertEqual((360, height, owner), (pair['width'], pair['height'], pair['desktop_class']))
+            self.assertTrue(validate_manifest([item for item in pairs if item is not pair]))
+            self.assertTrue(validate_manifest([
+                dict(item, desktop_class='ru.ozero.desktop.OtherTest') if item is pair else item
+                for item in pairs
+            ]))
+            self.assertTrue(validate_manifest([
+                dict(item, width=361) if item is pair else item for item in pairs
+            ]))
+            with tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                self.assertTrue(check_screens(root, [pair], 'android'))
+                self.assertTrue(check_screens(root, [pair], 'desktop', shard_for(owner)))
+                self.assertTrue(check_shard_reports(root, [pair], shard_for(owner)))
+                report = root / ('TEST-' + owner + '.xml')
+                report.write_text(f'<testsuite><testcase classname="{owner}"><skipped/></testcase></testsuite>')
+                self.assertTrue(check_shard_reports(root, [pair], shard_for(owner)))
+                self.assertEqual([], check_screens(root, [pair], 'desktop', 'desktop-app'))
+                (root / name).write_bytes(png(360, height))
+                report.write_text(f'<testsuite><testcase classname="{owner}"/></testsuite>')
+                self.assertEqual([], check_screens(root, [pair], 'android'))
+                self.assertEqual([], check_screens(root, [pair], 'desktop', shard_for(owner)))
+                self.assertEqual([], check_shard_reports(root, [pair], shard_for(owner)))

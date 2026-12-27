@@ -53,17 +53,15 @@ fun ByeDpiEngineSettingsScreen(
         onReset = viewModel::onResetToDefault,
         onBack = onBack,
         onStrategy = onOpenStrategyTest,
-        commandStatus = commandStatus,
+        commandStatus = commandStatus.orEmpty(),
         loading = content == null,
-        dns = content?.let {
-            ByeDpiDnsState(
-                text = it.dnsText,
-                title = stringResource(R.string.byedpi_dns_label),
-                description = stringResource(R.string.byedpi_dns_description),
-                automatic = stringResource(R.string.byedpi_dns_auto),
-                fieldLabel = stringResource(R.string.byedpi_dns_field_label),
-                onPreset = viewModel::onDnsPreset, onChange = viewModel::onDnsChange,
-            )
-        },
+        dns = ByeDpiDnsState(
+            text = content?.dnsText.orEmpty(),
+            title = stringResource(R.string.byedpi_dns_label),
+            description = stringResource(R.string.byedpi_dns_description),
+            automatic = stringResource(R.string.byedpi_dns_auto),
+            fieldLabel = stringResource(R.string.byedpi_dns_field_label),
+            onPreset = viewModel::onDnsPreset, onChange = viewModel::onDnsChange,
+        ),
     )
 }

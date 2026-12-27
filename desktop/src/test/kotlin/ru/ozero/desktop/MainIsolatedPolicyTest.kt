@@ -565,7 +565,8 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
         val attempts = AtomicInteger()
         val cleanupAttempts = AtomicInteger()
         val karing =
-            scenario.startsWith("restore-") || scenario.startsWith("manual-karing-") ||
+            scenario.startsWith("restore-") ||
+                scenario.startsWith("manual-karing-") ||
                 scenario == "auto-karing-fallback"
         val conflict = LinuxHelperBrokerException(
             "Conflict",
@@ -608,7 +609,8 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
         val runtime = state.policyRuntime
         val probes = events.filter { it.startsWith("probe:") }
         val karing =
-            scenario.startsWith("restore-") || scenario.startsWith("manual-karing-") ||
+            scenario.startsWith("restore-") ||
+                scenario.startsWith("manual-karing-") ||
                 scenario == "auto-karing-fallback"
         val helperConsent = scenario != "manual-retry" && !karing
         val blocked = scenario == "changed-route" || scenario == "new-owner"

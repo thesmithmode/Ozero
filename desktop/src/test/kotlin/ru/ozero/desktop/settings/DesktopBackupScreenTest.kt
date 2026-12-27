@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.DesktopBackupPreview
 import ru.ozero.desktop.DesktopBackupScreen
 import ru.ozero.desktop.OzeroDesktopTheme
 
@@ -67,8 +68,10 @@ class DesktopBackupScreenTest {
             }
         }
         onNodeWithText("Экспортировать настройки").performScrollTo().performClick()
+        runOnIdle { assertEquals(0, exports) }
+        onNodeWithText("Продолжить").performClick()
         onNodeWithText("Импортировать настройки").performScrollTo().performClick()
-        onNodeWithText("Продолжить импорт").performClick()
+        onNodeWithText("Что восстановить?").assertDoesNotExist()
         runOnIdle {
             assertEquals(1, exports)
             assertEquals(1, imports)
@@ -80,17 +83,19 @@ class DesktopBackupScreenTest {
         var imported: Set<BackupCategory>? = null
         setContent {
             OzeroDesktopTheme {
-                DesktopBackupScreen(message = null, busy = false, onExport = {}, onImport = { imported = it })
+                DesktopBackupScreen(message = null, busy = false, onExport = {}, onImport = { publish ->
+                    publish(DesktopBackupPreview(BackupCategory.standard) { imported = it })
+                })
             }
         }
-        onNodeWithTag("backup-categories").performClick()
-        onNodeWithTag("backup-MASQUE").performClick()
-        onNodeWithText("Применить").performClick()
+        onNodeWithText("Экспортировать настройки").performClick()
+        onNodeWithTag("backup_category_MASQUE").performClick()
+        onNodeWithText("Продолжить").performClick()
         onNodeWithText("Импортировать настройки").performScrollTo().performClick()
-        BackupCategory.standard.forEach { onNodeWithTag("restore-${it.name}").performClick() }
-        onNodeWithText("Продолжить импорт").assertIsNotEnabled()
-        onNodeWithTag("restore-MASQUE").performClick()
-        onNodeWithText("Продолжить импорт").performClick()
+        BackupCategory.standard.forEach { onNodeWithTag("backup_category_${it.name}").performClick() }
+        onNodeWithText("Продолжить").assertIsNotEnabled()
+        onNodeWithTag("backup_category_MASQUE").performClick()
+        onNodeWithText("Продолжить").performClick()
         assertEquals(setOf(BackupCategory.MASQUE), imported)
     }
 
@@ -100,15 +105,18 @@ class DesktopBackupScreenTest {
         setContent {
             OzeroDesktopTheme {
                 Box(Modifier.size(360.dp, 260.dp)) {
-                    DesktopBackupScreen(message = message, busy = false, onExport = {}, onImport = {})
+                    DesktopBackupScreen(message = message, onMessageDismissed = { message = null }, busy = false, onExport = {}, onImport = {})
                 }
             }
         }
         onNodeWithText("Импортировать настройки").performScrollTo()
         runOnIdle { message = "Не удалось восстановить копию." }
         onNodeWithText("Не удалось восстановить копию.").assertIsDisplayed()
+        onNodeWithText("Импортировать настройки").assertIsNotEnabled()
+        mainClock.advanceTimeBy(6000)
+        waitForIdle()
         onNodeWithText("Импортировать настройки").performScrollTo().performClick()
-        onNodeWithText("Заменить текущие настройки?").assertIsDisplayed()
+        onNodeWithText("Что восстановить?").assertDoesNotExist()
     }
 
     @Test
@@ -118,21 +126,20 @@ class DesktopBackupScreenTest {
         setContent {
             OzeroDesktopTheme {
                 DesktopBackupScreen(message = null, busy = false, onExport = { exported = it }, onImport = {
-                    imported =
-                        it
+                    it(DesktopBackupPreview(BackupCategory.entries.toSet()) { choice -> imported = choice })
                 })
             }
         }
         onNodeWithText("Экспортировать настройки").performScrollTo().performClick()
+        onNodeWithText("Продолжить").performClick()
         runOnIdle { assertEquals(BackupCategory.standard, exported) }
-        onNodeWithTag("backup-categories").performScrollTo().performClick()
-        onNodeWithTag("backup-GFVPN").performScrollTo().assertIsOff().performClick()
-        onNodeWithText("Применить").performClick()
         onNodeWithText("Экспортировать настройки").performScrollTo().performClick()
+        onNodeWithTag("backup_category_GFVPN").performScrollTo().assertIsOff().performClick()
+        onNodeWithText("Продолжить").performClick()
         runOnIdle { assertEquals(BackupCategory.entries.toSet(), exported) }
         onNodeWithText("Импортировать настройки").performScrollTo().performClick()
-        onNodeWithTag("restore-GFVPN").performScrollTo().assertIsOff().performClick()
-        onNodeWithText("Продолжить импорт").performClick()
+        onNodeWithTag("backup_category_GFVPN").performScrollTo().assertIsOff().performClick()
+        onNodeWithText("Продолжить").performClick()
         runOnIdle { assertEquals(BackupCategory.entries.toSet(), imported) }
     }
 
@@ -144,15 +151,17 @@ class DesktopBackupScreenTest {
                 DesktopBackupScreen(message = null, busy = false, onExport = { exports.add(it) }, onImport = {})
             }
         }
-        onNodeWithTag("backup-categories").performScrollTo().performClick()
-        BackupCategory.standard.forEach { onNodeWithTag("backup-${it.name}").performScrollTo().performClick() }
-        onNodeWithText("Применить").assertIsNotEnabled()
-        onNodeWithTag("backup-BYEDPI").performScrollTo().performClick().assertIsOn()
-        onNodeWithText("Применить").assertIsEnabled().performClick()
-        onNodeWithTag("backup-categories").performScrollTo().performClick()
-        onNodeWithTag("backup-CORE").performScrollTo().performClick()
+        onNodeWithText("Экспортировать настройки").performScrollTo().performClick()
+        BackupCategory.standard.forEach { onNodeWithTag("backup_category_${it.name}").performScrollTo().performClick() }
+        onNodeWithText("Продолжить").assertIsNotEnabled()
+        onNodeWithTag("backup_category_BYEDPI").performScrollTo().performClick().assertIsOn()
+        onNodeWithText("Продолжить").assertIsEnabled().performClick()
+        onNodeWithText("Экспортировать настройки").performScrollTo().performClick()
+        onNodeWithTag("backup_category_CORE").performScrollTo().performClick()
         onNodeWithText("Отмена").performClick()
         onNodeWithText("Экспортировать настройки").performScrollTo().performClick()
+        onNodeWithTag("backup_category_CORE").assertIsOff()
+        onNodeWithTag("backup_category_BYEDPI").assertIsOn()
         runOnIdle { assertEquals(listOf(setOf(BackupCategory.BYEDPI)), exports) }
     }
 
@@ -166,15 +175,18 @@ class DesktopBackupScreenTest {
                 Box(Modifier.size(460.dp, 1000.dp)) {
                     DesktopBackupScreen(
                         message = message,
+                        onMessageDismissed = { message = null },
                         busy = busy,
                         onExport = { actions += "export" },
-                        onImport = { actions += "import" },
+                        onImport = { publish ->
+                            publish(DesktopBackupPreview(BackupCategory.standard) { actions += "import" })
+                        },
                     )
                 }
             }
         }
 
-        onNodeWithTag("desktop-backup-progress").assertIsDisplayed()
+        onNodeWithTag("backup-progress").assertIsDisplayed()
         onNodeWithText("Обработка резервной копии…").assertDoesNotExist()
         onNodeWithText("Импортировать настройки").assertDoesNotExist()
         runOnIdle { assertEquals(emptyList<String>(), actions) }
@@ -183,20 +195,24 @@ class DesktopBackupScreenTest {
         message = "Не удалось открыть копию. Проверьте пароль и повторите попытку."
         waitForIdle()
 
-        onNodeWithTag("desktop-backup-progress").assertDoesNotExist()
+        onNodeWithTag("backup-progress").assertDoesNotExist()
         onNodeWithText("Не удалось открыть копию. Проверьте пароль и повторите попытку.")
             .assertIsDisplayed()
+        onNodeWithText("Импортировать настройки").assertIsNotEnabled()
+        mainClock.advanceTimeBy(6000)
+        waitForIdle()
         onNodeWithText("Экспортировать настройки")
             .assertIsEnabled()
             .performSemanticsAction(SemanticsActions.OnClick)
+        onNodeWithText("Продолжить").performClick()
         onNodeWithText("Импортировать настройки")
             .assertIsEnabled()
             .performSemanticsAction(SemanticsActions.OnClick)
-        onNodeWithText("Заменить текущие настройки?").assertIsDisplayed()
+        onNodeWithText("Что восстановить?").assertIsDisplayed()
         onNodeWithText("Отмена").performClick()
         runOnIdle { assertEquals(listOf("export"), actions) }
         onNodeWithText("Импортировать настройки").performClick()
-        onNodeWithText("Продолжить импорт").performClick()
+        onNodeWithText("Продолжить").performClick()
 
         runOnIdle { assertEquals(listOf("export", "import"), actions) }
     }
@@ -220,26 +236,17 @@ class DesktopBackupScreenTest {
         }
 
         onNodeWithText("Экспорт / Импорт").assertExists()
-        onNodeWithText("Файл содержит учётные данные", substring = true).assertExists()
-        onNodeWithText("Восстановить пароль нельзя", substring = true).assertExists()
+        onNodeWithText("Файл резервной копии содержит чувствительные данные", substring = true).assertExists()
+        onNodeWithText("Восстановить пароль нельзя", substring = true).assertDoesNotExist()
         onNodeWithText("Журналы и история сеансов не сохраняются", substring = true).assertDoesNotExist()
         onNodeWithText("Импорт заменяет только выбранные категории", substring = true).assertDoesNotExist()
-        onNodeWithTag("backup-categories").performScrollTo().performClick()
-        onNodeWithText("профили WARP, sing-box и MASQUE", substring = true).assertExists()
-        onNodeWithText("токен FPTN, настройки ByeDPI", substring = true).assertExists()
-        onNodeWithText("группы подписок с URL и профилями", substring = true).assertExists()
+        onNodeWithText("Экспортировать настройки").performScrollTo().performClick()
+        onNodeWithText("Что бэкапить?").assertIsDisplayed()
+        onNodeWithTag("backup-categories").assertDoesNotExist()
         onNodeWithText("Отмена").performClick()
-        onNodeWithText("Экспортировать настройки")
-            .performScrollTo()
-            .performClick()
-        onNodeWithText("Импортировать настройки")
-            .performScrollTo()
-            .performClick()
-        onNodeWithText("Заменить текущие настройки?").assertExists()
-        onNodeWithText("Что восстановить из файла? Всё неотмеченное останется без изменений.").assertExists()
-        onNodeWithText("Отмена").performClick()
-
-        assertEquals(1, exports)
-        assertEquals(0, imports)
+        onNodeWithText("Импортировать настройки").performClick()
+        onNodeWithText("Что восстановить?").assertDoesNotExist()
+        assertEquals(0, exports)
+        assertEquals(1, imports)
     }
 }

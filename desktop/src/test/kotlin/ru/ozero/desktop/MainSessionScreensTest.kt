@@ -4,6 +4,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithText
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
@@ -17,7 +18,7 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 internal class MainSessionScreensTest : MainAppContentFixture() {
     @ParameterizedTest
     @ValueSource(strings = ["ACTIVE_UNVERIFIED", "VERIFIED"])
-    fun `traffic follows the live session and distinguishes an unnamed proxy from WARP`(status: String) {
+    fun `traffic history excludes active sessions while home distinguishes proxy and WARP`(status: String) {
         content(SettingsDestination.TrafficStats) { state ->
             val stage = State.valueOf(status)
             val proxy = state.proxyConnectionSnapshot
@@ -27,18 +28,29 @@ internal class MainSessionScreensTest : MainAppContentFixture() {
             fun show(label: String, change: DesktopAppState.() -> Unit) {
                 runOnIdle { state.change() }
                 settle()
-                onNodeWithText("Сеанс $label активен", substring = true).assertExists()
+                onNodeWithText("0 сессий").assertExists()
+                onNodeWithText("Сеанс $label активен", substring = true).assertDoesNotExist()
+                if (label != "SINGBOX") {
+                    runOnIdle { assertEquals(label, state.homeOtherSession().label?.uppercase()) }
+                }
             }
             show("FPTN") { fptnSnapshot = fptn.copy(state = stage) }
-            show("BYEDPI") { byeDpiState = stage }
-            show("PROXY") { proxyConnectionSnapshot = proxy.copy(state = stage, engineId = null) }
+            show("BYEDPI") {
+                fptnSnapshot = fptn
+                byeDpiState = stage
+            }
+            show("PROXY") {
+                byeDpiState = State.STOPPED
+                proxyConnectionSnapshot = proxy.copy(state = stage, engineId = null)
+            }
             show("OPERA") { proxyConnectionSnapshot = proxy.copy(state = stage, engineId = "opera") }
             runOnIdle {
                 state.warpConnectionSnapshot = warp.copy(state = DesktopWarpConnection.State.valueOf(status))
             }
             settle()
             onNodeWithText("Сеанс OPERA активен", substring = true).assertDoesNotExist()
-            onNodeWithText("Текущий WARP-сеанс подключён", substring = true).assertExists()
+            runOnIdle { assertEquals("WARP", state.homeOtherSession().label) }
+            onNodeWithText("Текущий WARP-сеанс подключён", substring = true).assertDoesNotExist()
             show("SINGBOX") { connectionSnapshot = singbox.copy(state = stage) }
             runOnIdle {
                 state.connectionSnapshot = singbox
@@ -163,7 +175,7 @@ internal class MainSessionScreensTest : MainAppContentFixture() {
                 else -> error("Unknown owner $owner")
             }
         }) { state ->
-            confirmBackupImport()
+            click("Импортировать настройки")
             awaitMessage("Перед восстановлением завершите все операции VPN и подписок.")
             assertFalse(state.desktopBackupBusy)
             assertNull(state.policyRuntime.currentPolicySession)

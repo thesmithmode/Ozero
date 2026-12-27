@@ -10,71 +10,29 @@ import android.os.Looper
 import android.os.PersistableBundle
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.R
 import ru.ozero.app.logging.LogEntry
 import ru.ozero.app.logging.LogLevel
-import ru.ozero.app.ui.theme.OzeroPalette
 import ru.ozero.enginescore.LogSanitizer
 import java.io.File
-import java.util.Calendar
 
 @Composable
-fun LogsScreen(
-    onBack: () -> Unit,
-    viewModel: LogsViewModel = hiltViewModel(),
-) {
+fun LogsScreen(onBack: () -> Unit, viewModel: LogsViewModel = hiltViewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     BackHandler(onBack = onBack)
     LogsScreenContent(
-        state = state,
-        onBack = onBack,
-        onClear = viewModel::clear,
-        onCopyAll = viewModel::copyAll,
-        onCopyFiltered = viewModel::copyFiltered,
-        onCreateFilteredFile = viewModel::createFilteredFile,
-        onTagFilter = viewModel::onTagFilter,
-        onLevelFilter = viewModel::onLevelFilter,
+        state, onBack, viewModel::clear, viewModel::copyAll, viewModel::copyFiltered,
+        viewModel::createFilteredFile, viewModel::onTagFilter, viewModel::onLevelFilter,
     )
 }
 
-private enum class ExportAction { COPY, SHARE }
-
-private val EXPORT_LEVELS = LogLevel.entries.toList()
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun LogsScreenContent(
     state: LogsUiState,
@@ -87,225 +45,52 @@ internal fun LogsScreenContent(
     onLevelFilter: (String) -> Unit,
 ) {
     val ctx = LocalContext.current
-    var exportMenuAction by remember { mutableStateOf<ExportAction?>(null) }
-
-    val actions: @Composable () -> Unit = {
-        Box {
-            TextButton(
-                onClick = { exportMenuAction = ExportAction.COPY },
-                modifier = Modifier.testTag(LogsScreenTestTags.COPY_MENU),
-            ) {
-                Text(stringResource(R.string.logs_copy))
-            }
-            LogLevelDropdown(
-                expanded = exportMenuAction == ExportAction.COPY,
-                onDismissRequest = { exportMenuAction = null },
-                onPick = { level ->
-                    exportMenuAction = null
-                    val text = if (level == LogLevel.TRACE) onCopyAll() else onCopyFiltered(level)
-                    copyToClipboard(ctx, "ozero.log", text)
-                },
-            )
-        }
-        Box {
-            IconButton(
-                onClick = { exportMenuAction = ExportAction.SHARE },
-                modifier = Modifier.testTag(LogsScreenTestTags.SHARE_MENU),
-            ) {
-                Icon(Icons.Default.Share, contentDescription = stringResource(R.string.logs_share_cd))
-            }
-            LogLevelDropdown(
-                expanded = exportMenuAction == ExportAction.SHARE,
-                onDismissRequest = { exportMenuAction = null },
-                onPick = { level ->
-                    exportMenuAction = null
-                    onCreateFilteredFile(level) { file ->
-                        if (file != null) shareFilteredLogFile(ctx, file)
-                    }
-                },
-            )
-        }
-        IconButton(
-            onClick = onClear,
-            modifier = Modifier.testTag(LogsScreenTestTags.CLEAR_TOP),
-        ) {
-            Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.logs_clear_cd))
-        }
-    }
-    LogsBody(
-        state = state,
-        onBack = onBack,
-        topActions = actions,
-        onTagFilter = onTagFilter,
-        onLevelFilter = onLevelFilter,
-        onExport = { exportMenuAction = ExportAction.SHARE },
-        onClear = onClear,
-    )
-}
-
-@Composable
-private fun LogLevelDropdown(
-    expanded: Boolean,
-    onDismissRequest: () -> Unit,
-    onPick: (LogLevel) -> Unit,
-) {
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismissRequest) {
-        EXPORT_LEVELS.forEach { level ->
-            DropdownMenuItem(
-                text = {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = level.name,
-                            color = levelColor(level),
-                            fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        Text(
-                            text = levelHint(level),
-                            color = OzeroPalette.Text3,
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
-                },
-                onClick = { onPick(level) },
-            )
-        }
-    }
-}
-
-private fun levelHint(level: LogLevel): String = when (level) {
-    LogLevel.TRACE -> "+ debug, info, warn, error"
-    LogLevel.DEBUG -> "+ info, warn, error"
-    LogLevel.INFO -> "+ warn, error"
-    LogLevel.WARN -> "+ error"
-    LogLevel.ERROR -> ""
-}
-
-private fun levelColor(level: LogLevel): Color = when (level) {
-    LogLevel.ERROR -> OzeroPalette.StateDanger
-    LogLevel.WARN -> OzeroPalette.Amber
-    LogLevel.DEBUG, LogLevel.TRACE -> OzeroPalette.Text3
-    LogLevel.INFO -> OzeroPalette.Aqua
-}
-
-private val LEVEL_FILTERS = listOf(FILTER_ALL, "TRACE", "DEBUG", "INFO", "WARN", "ERROR")
-
-@Composable
-private fun LogsBody(
-    state: LogsUiState,
-    onBack: () -> Unit,
-    topActions: @Composable () -> Unit,
-    onTagFilter: (String) -> Unit,
-    onLevelFilter: (String) -> Unit,
-    onExport: () -> Unit,
-    onClear: () -> Unit,
-) {
     SharedLogsScreen(
-        title = stringResource(R.string.logs_title),
+        labels = SharedLogsLabels(
+            title = stringResource(R.string.logs_title),
+            back = stringResource(R.string.logs_back_cd),
+            copy = stringResource(R.string.logs_copy),
+            share = stringResource(R.string.logs_share_cd),
+            clear = stringResource(R.string.logs_clear_cd),
+            export = stringResource(R.string.logs_export),
+            count = stringResource(R.string.logs_footer_fmt, state.filteredEntries.size, state.entries.size),
+        ),
         onBack = onBack,
-        backDescription = stringResource(R.string.logs_back_cd),
-        backTag = LogsScreenTestTags.BACK,
-        topActions = topActions,
         state = SharedLogsState(
             entries = state.filteredEntries,
             components = state.availableTags.map { LogFilterOption(it, it, LogsScreenTestTags.filterChip(it)) },
             selectedComponent = state.tagFilter,
-            levels = LEVEL_FILTERS.map { LogFilterOption(it, it, LogsScreenTestTags.filterChip(it)) },
+            levels = listOf(FILTER_ALL, "TRACE", "DEBUG", "INFO", "WARN", "ERROR")
+                .map { LogFilterOption(it, it, LogsScreenTestTags.filterChip(it)) },
             selectedLevel = state.levelFilter,
             emptyLabel = stringResource(R.string.logs_empty),
         ),
-        actions = SharedLogsActions(onTagFilter, onLevelFilter),
-        colors = androidLogColors(),
-        emptyColor = OzeroPalette.Text3,
+        actions = SharedLogsActions(
+            onComponent = onTagFilter,
+            onLevel = onLevelFilter,
+            onCopy = { name ->
+                val level = LogLevel.valueOf(name)
+                copyToClipboard(ctx, "ozero.log", if (level == LogLevel.TRACE) onCopyAll() else onCopyFiltered(level))
+            },
+            onShare = { name ->
+                onCreateFilteredFile(LogLevel.valueOf(name)) { file ->
+                    if (file != null) shareFilteredLogFile(ctx, file)
+                }
+            },
+            onClear = onClear,
+        ),
         key = ::logEntryLazyKey,
-        footer = {
-            LogFooter(
-                filtered = state.filteredEntries.size,
-                total = state.entries.size,
-                onExport = onExport,
-                onClear = onClear,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        present = { entry ->
+            SharedLogsEntry(
+                formatLogTime(entry.timestampMs), entry.tag, entry.level.name, entry.message,
+                LogsScreenTestTags.logRow(entry),
             )
         },
-        row = { LogEntryRow(it) },
-    )
-}
-
-@Composable
-private fun androidLogColors(): LogVisualColors = LogVisualColors(
-    selectedBackground = OzeroPalette.StateConnected,
-    selectedText = OzeroPalette.Ink,
-    secondaryText = OzeroPalette.Text2,
-    border = OzeroPalette.GlassEdge,
-    time = OzeroPalette.Text3,
-    component = OzeroPalette.Violet,
-    message = OzeroPalette.Text,
-    panel = Color(0xFF04091A),
-)
-
-@Composable
-private fun LogEntryRow(entry: LogEntry) {
-    SharedLogEntryRow(
-        entry = LogEntryPresentation(
-            timestamp = formatLogTime(entry.timestampMs),
-            component = entry.tag.take(12),
-            level = entry.level.name.take(5),
-            levelColor = levelColor(entry.level),
-            message = entry.message,
-        ),
-        layout = LogEntryLayout(
-            stacked = LocalDensity.current.fontScale > 1f,
-            wrapMetadata = false,
-            timeWidth = 72.dp,
-            componentWidth = 80.dp,
-            levelWidth = 40.dp,
-            messageLines = 2,
-            stackedMessageLines = 4,
-            metadataLines = 1,
-        ),
-        colors = androidLogColors(),
-        modifier = Modifier.testTag(LogsScreenTestTags.logRow(entry)),
-    )
-}
-
-private fun formatLogTime(timestampMs: Long): String {
-    val cal = Calendar.getInstance()
-    cal.timeInMillis = timestampMs
-    return "%02d:%02d:%02d.%03d".format(
-        cal.get(Calendar.HOUR_OF_DAY),
-        cal.get(Calendar.MINUTE),
-        cal.get(Calendar.SECOND),
-        cal.get(Calendar.MILLISECOND),
     )
 }
 
 internal fun logEntryLazyKey(index: Int, entry: LogEntry): String =
     "${entry.timestampMs}_${index}_${entry.level.name}_${entry.tag}_${entry.message.take(20)}"
-
-@Composable
-private fun LogFooter(
-    filtered: Int,
-    total: Int,
-    onExport: () -> Unit,
-    onClear: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    SharedLogFooter(
-        state = LogFooterState(
-            count = stringResource(R.string.logs_footer_fmt, filtered, total),
-            exportLabel = stringResource(R.string.logs_export),
-            clearLabel = stringResource(R.string.logs_clear_cd),
-        ),
-        actions = LogFooterActions(onExport, onClear),
-        colors = androidLogColors(),
-        dangerColor = OzeroPalette.StateDanger,
-        modifier = modifier,
-        tags = LogFooterTags(LogsScreenTestTags.EXPORT_FOOTER, LogsScreenTestTags.CLEAR_FOOTER),
-    )
-}
 
 private fun shareFilteredLogFile(ctx: Context, file: File) {
     if (!file.exists()) return

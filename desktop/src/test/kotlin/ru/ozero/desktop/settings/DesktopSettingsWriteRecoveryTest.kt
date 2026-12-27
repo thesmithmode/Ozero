@@ -11,7 +11,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -82,6 +81,7 @@ class DesktopSettingsWriteRecoveryTest {
                 }
             }
         }
+        onNodeWithTag("fptn_bypass_card").performScrollTo().performClick()
         val field = onNodeWithTag("fptn_sni_field")
         val submit = onNodeWithTag("fptn_sni_save")
         field.performScrollTo().performTextReplacement("bad..example")
@@ -91,8 +91,8 @@ class DesktopSettingsWriteRecoveryTest {
 
         field.performScrollTo().performTextReplacement("next.example")
         busy = true
-        onNodeWithTag("fptn_sni_field").assertIsNotEnabled()
-        submit.assertIsNotEnabled()
+        onNodeWithTag("fptn_sni_field").assertIsEnabled()
+        submit.assertIsEnabled()
         busy = false
         val backup = Files.move(path, directory.resolve("previous"))
         Files.createDirectory(path)
@@ -103,12 +103,12 @@ class DesktopSettingsWriteRecoveryTest {
         Files.delete(path)
         Files.move(backup, path)
         submit.performScrollTo().performClick()
-        submit.assertIsNotEnabled()
+        submit.assertIsEnabled()
         val saved = DesktopPreferencesStore(path).load()
         assertEquals(initial.copy(fptnSniDomain = "next.example"), saved)
         editor = DesktopFptnSniSettings.restoredEditorState(saved)
         onNodeWithTag("fptn_sni_reset").performScrollTo().performClick()
-        onNodeWithTag("fptn_sni_reset").assertIsNotEnabled()
+        onNodeWithTag("fptn_sni_reset").assertIsEnabled()
         assertEquals(initial.copy(fptnSniDomain = DEFAULT_FPTN_SNI_DOMAIN), DesktopPreferencesStore(path).load())
     }
 

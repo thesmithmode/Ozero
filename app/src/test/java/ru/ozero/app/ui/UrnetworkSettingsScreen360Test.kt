@@ -123,11 +123,12 @@ class UrnetworkSettingsScreen360Test {
         every { locations.setSearchQuery(any()) } answers { query.value = firstArg() }
         lateinit var view: View
         var trafficOpens = 0
+        var backs = 0
         rule.setContent {
             view = LocalView.current
             OzeroTheme {
                 Box(Modifier.size(360.dp, 720.dp).testTag("ur_screen_360")) {
-                    UrnetworkEngineSettingsScreen({}, { trafficOpens++ }, settings, locations)
+                    UrnetworkEngineSettingsScreen({ backs++ }, { trafficOpens++ }, settings, locations)
                 }
             }
         }
@@ -136,6 +137,7 @@ class UrnetworkSettingsScreen360Test {
         val bounds = viewport.getUnclippedBoundsInRoot()
         assertEquals(360.dp, bounds.right - bounds.left)
         assertEquals(720.dp, bounds.bottom - bounds.top)
+        rule.onNodeWithText(app.getString(R.string.urnetwork_settings_title)).assertIsDisplayed()
         val loadingBounds = viewport.fetchSemanticsNode().boundsInRoot
         rule.runOnIdle {
             saveComparisonScreenshot(view, loadingBounds, "urnetwork-loading-360.png")
@@ -190,5 +192,7 @@ class UrnetworkSettingsScreen360Test {
         scroll.performScrollToNode(hasText("Germany"))
         rule.onNodeWithText("Germany").performClick()
         verify(exactly = 1) { locations.selectLocation(germany) }
+        rule.onNodeWithTag("urnetwork_back").performClick()
+        rule.runOnIdle { assertEquals(1, backs) }
     }
 }

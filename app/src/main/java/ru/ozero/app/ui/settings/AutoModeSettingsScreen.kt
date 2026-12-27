@@ -7,8 +7,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.R
-import ru.ozero.app.ui.components.visibleTransportOrder
-import ru.ozero.enginescore.EngineId
 
 @Composable
 fun AutoModeSettingsScreen(
@@ -22,9 +20,7 @@ fun AutoModeSettingsScreen(
         title = stringResource(R.string.auto_mode_screen_title),
         backDescription = stringResource(R.string.settings_back),
         onBack = onBack,
-        priority = model?.engineAutoPriority?.let { visibleTransportOrder(it.filter { engine -> !engine.isStub }) },
-        id = { engine: EngineId -> engine.name },
-        name = { engine -> engine.displayName },
+        priority = model?.engineAutoPriority,
         onMove = { engine, delta ->
             model?.let { viewModel.onMoveAutoPriority(it.engineAutoPriority, engine, delta) }
         },

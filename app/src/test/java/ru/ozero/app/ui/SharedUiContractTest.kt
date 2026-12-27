@@ -21,7 +21,6 @@ import androidx.compose.ui.unit.dp
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
-import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -158,7 +157,13 @@ class SharedUiContractTest {
 
     @Test
     @Config(qualifiers = "en-w360dp-h720dp-mdpi")
-    fun combinedWarpSettingsScreenAt360Dp() {
+    fun combinedWarpSettingsScreenAt360Dp() = combinedWarpSettings(false)
+
+    @Test
+    @Config(qualifiers = "ru-w360dp-h640dp-mdpi")
+    fun warpAndMasqueProductionAt360Dp() = combinedWarpSettings(true)
+
+    private fun combinedWarpSettings(russian: Boolean) {
         lateinit var view: View
         val warp = mockk<WarpEngineSettingsViewModel>(relaxed = true)
         every { warp.uiState } returns MutableStateFlow(WarpSettingsUiState())
@@ -181,31 +186,28 @@ class SharedUiContractTest {
         }
 
         val screen = rule.onNodeWithTag("warp_settings").assertIsDisplayed()
+        val root = rule.onRoot()
+        val viewport = root.getUnclippedBoundsInRoot()
+        assertEquals(if (russian) 640.dp else 720.dp, viewport.bottom - viewport.top)
+        val bounds = root.fetchSemanticsNode().boundsInRoot
+        if (russian) {
+            rule.onNodeWithText("Конфиг не сгенерирован").assertIsDisplayed()
+            rule.runOnIdle { saveComparisonScreenshot(view, bounds, "warp-production-360.png") }
+        }
         assertEquals(360.dp, screen.getUnclippedBoundsInRoot().right - screen.getUnclippedBoundsInRoot().left)
         rule.onNodeWithTag("warp_transport_apply").assertIsDisplayed().assertIsNotEnabled()
         rule.onNodeWithTag("warp_transport_masque").performClick().assertIsSelected()
         rule.onNodeWithTag("warp_transport_apply").assertIsEnabled()
         verify(exactly = 0) { settings.onWarpTransportSelect(any()) }
-        rule.onNodeWithText("No registered profile").assertIsDisplayed()
-        val root = rule.onRoot()
-        val viewport = root.getUnclippedBoundsInRoot()
-        assertEquals(720.dp, viewport.bottom - viewport.top)
-        val bounds = root.fetchSemanticsNode().boundsInRoot
-        rule.runOnIdle {
-            val bitmap = Bitmap.createBitmap(bounds.width.toInt(), bounds.height.toInt(), Bitmap.Config.ARGB_8888)
-            try {
-                val canvas = Canvas(bitmap)
-                canvas.translate(-bounds.left, -bounds.top)
-                view.draw(canvas)
-                val directory = File("build/reports/ui-screens")
-                directory.mkdirs()
-                directory.resolve("warp-masque-settings-360.png").outputStream().use {
-                    assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
-                }
-            } finally {
-                bitmap.recycle()
-            }
-        }
+        verify(exactly = 0) { masque.register() }
+        verify(exactly = 0) { warp.onGenerate() }
+        rule.onNodeWithTag("warp_settings").assertDoesNotExist()
+        rule.onNodeWithText(if (russian) "Профиль не зарегистрирован" else "No registered profile").assertIsDisplayed()
+        val pill = rule.onNodeWithTag("warp_transport_awg").getUnclippedBoundsInRoot()
+        val apply = rule.onNodeWithTag("warp_transport_apply").getUnclippedBoundsInRoot()
+        assertTrue(apply.top >= pill.bottom && apply.top - pill.bottom <= 24.dp)
+        val file = if (russian) "masque-preview-production-360.png" else "warp-masque-settings-360.png"
+        rule.runOnIdle { saveComparisonScreenshot(view, bounds, file) }
         rule.onNodeWithTag("warp_transport_awg").assertIsDisplayed()
         rule.onNodeWithTag("warp_transport_apply").performClick()
         verify(exactly = 1) { settings.onWarpTransportSelect(EngineId.MASQUE) }
