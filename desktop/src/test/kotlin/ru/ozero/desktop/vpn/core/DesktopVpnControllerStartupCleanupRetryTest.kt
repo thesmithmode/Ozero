@@ -26,9 +26,12 @@ class DesktopVpnControllerStartupCleanupRetryTest {
             override fun start(configJson: String): ProxyEngineSession = throw failure
         }
 
-        assertSame(failure, assertThrows(IllegalStateException::class.java) {
-            fixture.controller.connect(engine, "{}", fixture.tunnelConfig, fixture.routePlan, fixture.provider)
-        })
+        assertSame(
+            failure,
+            assertThrows(IllegalStateException::class.java) {
+                fixture.controller.connect(engine, "{}", fixture.tunnelConfig, fixture.routePlan, fixture.provider)
+            },
+        )
         assertEquals(DesktopVpnController.State.FAILED, fixture.controller.state)
         assertSame(failure, fixture.controller.failure)
         assertEquals(emptyList<String>(), events)

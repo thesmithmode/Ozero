@@ -65,7 +65,9 @@ internal class UrnetworkDesktopSdkSession private constructor(
     override fun isReady(): Boolean {
         if (!nativeOwnershipLock.tryLock()) return false
         return try {
-            running.get() && !closed.get() && packetBridge.isHealthy() &&
+            running.get() &&
+                !closed.get() &&
+                packetBridge.isHealthy() &&
                 hasConnectedProvider(nativeApi, connectController, expectedLocation)
         } finally {
             nativeOwnershipLock.unlock()
@@ -172,27 +174,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
                     failSession(IOException("URnetwork connection ended unexpectedly"))
                     return
                 }
-                val latest = observation.get()
-                val permitted = latest.permitted && latest.revision != Long.MIN_VALUE && System.nanoTime() - latest.expiresAt < 0 &&
-                    latest.revision == DesktopPreferencesStore.revision()
-                if (!running.get()) return
-                if (permitted != providing) {
-                    try {
-                        setUrnetworkProviding(nativeApi, deviceHandle, permitted)
-                        providing = permitted
-                        if (permitted && latest.revision != DesktopPreferencesStore.revision()) {
-                            setUrnetworkProviding(nativeApi, deviceHandle, false)
-                            providing = false
-                        }
-                    } catch (failure: Throwable) {
-                        failSession(IOException("URnetwork provide mode failed", failure))
-                        Thread({ runCatching { close() } }, "ozero-urnetwork-failed-cleanup").apply {
-                            isDaemon = true
-                            start()
-                        }
-                        return
-                    }
-                }
+                if (!updateProviding()) return
                 LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(MONITOR_INTERVAL_MILLIS))
                 if (Thread.interrupted()) return
             } catch (interrupted: InterruptedException) {
@@ -204,6 +186,32 @@ internal class UrnetworkDesktopSdkSession private constructor(
                 return
             }
         }
+    }
+
+    private fun updateProviding(): Boolean {
+        val latest = observation.get()
+        val current = latest.permitted &&
+            latest.revision != Long.MIN_VALUE &&
+            System.nanoTime() - latest.expiresAt < 0
+        val permitted = current && latest.revision == DesktopPreferencesStore.revision()
+        if (!running.get()) return false
+        if (permitted == providing) return true
+        try {
+            setUrnetworkProviding(nativeApi, deviceHandle, permitted)
+            providing = permitted
+            if (permitted && latest.revision != DesktopPreferencesStore.revision()) {
+                setUrnetworkProviding(nativeApi, deviceHandle, false)
+                providing = false
+            }
+        } catch (failure: Throwable) {
+            failSession(IOException("URnetwork provide mode failed", failure))
+            Thread({ runCatching { close() } }, "ozero-urnetwork-failed-cleanup").apply {
+                isDaemon = true
+                start()
+            }
+            return false
+        }
+        return true
     }
 
     private fun failSession(error: Throwable) {
@@ -226,9 +234,17 @@ internal class UrnetworkDesktopSdkSession private constructor(
         while (running.get()) {
             val startedAt = System.nanoTime()
             val revision = DesktopPreferencesStore.revision()
-            val permitted = try { providePolicy() } catch (_: Throwable) { false }
+            val permitted = try {
+                providePolicy()
+            } catch (_: Throwable) {
+                false
+            }
             if (!running.get()) return
-            observation.set(ProvideObservation(permitted, startedAt + TimeUnit.MILLISECONDS.toNanos(provideObservationTtlMillis), revision))
+            observation.set(
+                ProvideObservation(
+                    permitted, startedAt + TimeUnit.MILLISECONDS.toNanos(provideObservationTtlMillis), revision,
+                ),
+            )
             LockSupport.unpark(monitor)
             LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(providePolicyIntervalMillis))
             if (Thread.interrupted()) return

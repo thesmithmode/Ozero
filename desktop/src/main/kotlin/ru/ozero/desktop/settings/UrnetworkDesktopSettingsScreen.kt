@@ -105,10 +105,14 @@ internal fun UrnetworkDesktopSettingsScreen(
             header = header,
             groups = if (visibleServices?.locationLoad == UrnetworkServiceLoad.READY) {
                 listOf(UrnetworkLocationGroupState(null, locationRows))
-            } else emptyList(),
+            } else {
+                emptyList()
+            },
             onQueryChange = { onLocationQueryChange(it.take(100)) },
             onSelectBest = { choose(null) },
-            onSelectLocation = { id -> locationItems.firstOrNull { it.location.id == id }?.let { choose(it.location) } },
+            onSelectLocation = { id ->
+                locationItems.firstOrNull { it.location.id == id }?.let { choose(it.location) }
+            },
         )
     } else if (connection.state == UrnetworkDesktopConnection.State.STARTING) {
         UrnetworkLoadingContent(modifier.testTag("urnetwork_desktop_settings"))
@@ -154,55 +158,55 @@ private fun desktopUrnetworkSettingsModel(
     }
     val save: (UrnetworkDesktopPerformanceSettings) -> Unit = { if (enabled) saveError = !onChange(it) }
     val state = UrnetworkSettingsState(
-            provide = UrnetworkProvideState(
-                title = desktopString("urnetwork_provide_title"),
-                modeTitle = desktopString("urnetwork_provide_network_mode_title"),
-                description = null,
-                choices = listOf(
-                    UrnetworkDesktopProvideNetwork.WIFI.name to desktopString("ur_unmetered_network"),
-                    UrnetworkDesktopProvideNetwork.ALL.name to desktopString("ur_any_network"),
-                ),
-                selected = provideNetwork.name,
+        provide = UrnetworkProvideState(
+            title = desktopString("urnetwork_provide_title"),
+            modeTitle = desktopString("urnetwork_provide_network_mode_title"),
+            description = null,
+            choices = listOf(
+                UrnetworkDesktopProvideNetwork.WIFI.name to desktopString("ur_unmetered_network"),
+                UrnetworkDesktopProvideNetwork.ALL.name to desktopString("ur_any_network"),
             ),
-            trafficTitle = desktopString("urnetwork_shared_traffic_title"),
-            trafficValue = trafficValue,
-            trafficSecondaryColor = traffic != null,
-            trafficExtra = if (traffic?.stale == true) desktopString("ur_traffic_stale") else null,
-            trafficTag = if (traffic != null) "urnetwork_shared_traffic_value" else null,
-            modeLabels = UrnetworkModeLabels(
-                title = desktopString("urnetwork_mode_title"),
-                choices = listOf(
-                    "auto" to desktopString("urnetwork_mode_auto"),
-                    "quality" to desktopString("urnetwork_mode_quality"),
-                    "speed" to desktopString("urnetwork_mode_speed"),
-                ),
-                hint = desktopString("urnetwork_mode_hint"),
-                fixedIp = desktopString("urnetwork_fixed_ip_size"),
-                enhancedAnonymization = desktopString("urnetwork_enhanced_anonymization"),
+            selected = provideNetwork.name,
+        ),
+        trafficTitle = desktopString("urnetwork_shared_traffic_title"),
+        trafficValue = trafficValue,
+        trafficSecondaryColor = traffic != null,
+        trafficExtra = if (traffic?.stale == true) desktopString("ur_traffic_stale") else null,
+        trafficTag = if (traffic != null) "urnetwork_shared_traffic_value" else null,
+        modeLabels = UrnetworkModeLabels(
+            title = desktopString("urnetwork_mode_title"),
+            choices = listOf(
+                "auto" to desktopString("urnetwork_mode_auto"),
+                "quality" to desktopString("urnetwork_mode_quality"),
+                "speed" to desktopString("urnetwork_mode_speed"),
             ),
-            selectedMode = performance.window.name.lowercase(java.util.Locale.ROOT),
-            fixedIp = performance.fixedIpSize,
-            allowDirect = performance.allowDirect,
-            modeEnabled = enabled,
-            modeTagPrefix = "urnetwork-mode-",
-            switchTagsOnControl = true,
-            modeError = if (saveError) desktopString("ur_mode_save_failed") else null,
-            checkIpLabel = desktopString("urnetwork_check_ip"),
-            checkIpEnabled = checkIpEnabled,
-            checkIpTag = "urnetwork_check_ip",
-            checkIpWarning = desktopString("ur_ip_warning"),
-            checkIpError = if (openError) desktopString("ur_open_failed") else null,
-        )
+            hint = desktopString("urnetwork_mode_hint"),
+            fixedIp = desktopString("urnetwork_fixed_ip_size"),
+            enhancedAnonymization = desktopString("urnetwork_enhanced_anonymization"),
+        ),
+        selectedMode = performance.window.name.lowercase(java.util.Locale.ROOT),
+        fixedIp = performance.fixedIpSize,
+        allowDirect = performance.allowDirect,
+        modeEnabled = enabled,
+        modeTagPrefix = "urnetwork-mode-",
+        switchTagsOnControl = true,
+        modeError = if (saveError) desktopString("ur_mode_save_failed") else null,
+        checkIpLabel = desktopString("urnetwork_check_ip"),
+        checkIpEnabled = checkIpEnabled,
+        checkIpTag = "urnetwork_check_ip",
+        checkIpWarning = desktopString("ur_ip_warning"),
+        checkIpError = if (openError) desktopString("ur_open_failed") else null,
+    )
     val actions = UrnetworkSettingsActions(
-            selectProvide = { saveError = !onProvideNetworkChange(UrnetworkDesktopProvideNetwork.valueOf(it)) },
-            openTraffic = onOpenSharedTraffic,
-            selectMode = { mode ->
-                save(performance.withWindow(UrnetworkDesktopWindow.valueOf(mode.uppercase(java.util.Locale.ROOT))))
-            },
-            toggleFixedIp = { save(performance.withFixedIp(it)) },
-            toggleAllowDirect = { allow -> if (enabled) save(performance.copy(allowDirect = allow)) },
-            checkIp = { openError = runCatching { uriHandler.openUri("https://ur.io/ip") }.isFailure },
-        )
+        selectProvide = { saveError = !onProvideNetworkChange(UrnetworkDesktopProvideNetwork.valueOf(it)) },
+        openTraffic = onOpenSharedTraffic,
+        selectMode = { mode ->
+            save(performance.withWindow(UrnetworkDesktopWindow.valueOf(mode.uppercase(java.util.Locale.ROOT))))
+        },
+        toggleFixedIp = { save(performance.withFixedIp(it)) },
+        toggleAllowDirect = { allow -> if (enabled) save(performance.copy(allowDirect = allow)) },
+        checkIp = { openError = runCatching { uriHandler.openUri("https://ur.io/ip") }.isFailure },
+    )
     return state to actions
 }
 
@@ -238,7 +242,10 @@ private fun desktopUrnetworkLocationHeaderState(
 }
 
 @Composable
-private fun desktopUrnetworkBalanceState(services: UrnetworkDesktopServices?, connected: Boolean): UrnetworkBalanceCardState {
+private fun desktopUrnetworkBalanceState(
+    services: UrnetworkDesktopServices?,
+    connected: Boolean,
+): UrnetworkBalanceCardState {
     val balance = services?.balance
     val details = balance?.let {
         UrnetworkBalanceDetailsState(

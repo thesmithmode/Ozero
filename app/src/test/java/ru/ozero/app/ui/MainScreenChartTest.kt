@@ -70,7 +70,9 @@ class MainScreenChartTest {
             "../shared-ui/src/main/kotlin/ru/ozero/app/ui/components/HomeStatus.kt",
         ).readText()
         assertTrue(screenSource.contains("traffic = homeTrafficModel(stats, speedHistory)"))
-        assertTrue(screenSource.contains("samples = speedHistory.map { HomeTrafficSample(it.tsMs, it.rxBps, it.txBps) }"))
+        assertTrue(
+            screenSource.contains("samples = speedHistory.map { HomeTrafficSample(it.tsMs, it.rxBps, it.txBps) }"),
+        )
         assertTrue(status.contains("if (traffic != null) HomeTrafficCard(traffic, compact"))
         assertTrue(shared.contains("rememberHomeTrafficState(model.sessionStartMs)"))
         assertTrue(adapter.contains("bucketizeTrafficSamples("))

@@ -19,6 +19,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -58,9 +59,17 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
     @Test
     fun `header back returns settings links to settings then home`() {
         withApp {
-            for (link in listOf("gfVPN", "Цепочка sing-box", "Раздельное туннелирование")) {
+            for (link in listOf("gfVPN", "Серверы / Double-hop", "Раздельное туннелирование")) {
                 clickDock("Настройки")
                 clickText(link)
+                if (link == "Серверы / Double-hop") {
+                    onNodeWithTag("servers_screen").assertIsDisplayed()
+                    waitUntil(timeoutMillis = 5_000) {
+                        mainClock.advanceTimeByFrame()
+                        onAllNodesWithTag("servers_empty").fetchSemanticsNodes().isNotEmpty()
+                    }
+                    onNodeWithTag("servers_empty").assertIsDisplayed()
+                }
                 backControl().assertIsDisplayed()
                 back()
                 onNodeWithTag("desktop-settings-list").assertIsDisplayed()

@@ -128,7 +128,12 @@ class FptnPreflightOwnerTest {
         override fun waitFor(): Int = 0
         override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = !alive
         override fun exitValue(): Int = 0
-        override fun destroy() { alive = false }
-        override fun destroyForcibly(): Process { alive = false; return this }
+        override fun destroy() {
+            alive = false
+        }
+        override fun destroyForcibly(): Process {
+            alive = false
+            return this
+        }
     }
 }

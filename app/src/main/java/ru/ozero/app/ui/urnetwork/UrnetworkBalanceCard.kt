@@ -18,7 +18,9 @@ fun UrnetworkBalanceCard(state: UrnetworkBalanceState, modifier: Modifier = Modi
 @Composable
 internal fun urnetworkBalanceCardState(state: UrnetworkBalanceState): UrnetworkBalanceCardState {
     val snapshot = state.snapshot
-    val details = if (snapshot == null || state.lastError != null) null else {
+    val details = if (snapshot == null || state.lastError != null) {
+        null
+    } else {
         val available = state.availableBytes
         UrnetworkBalanceDetailsState(
             usedBytes = snapshot.usedBytes, pendingBytes = snapshot.pendingBytes, availableBytes = available,
@@ -28,7 +30,8 @@ internal fun urnetworkBalanceCardState(state: UrnetworkBalanceState): UrnetworkB
             availableLabel = stringResource(R.string.urnetwork_balance_available),
             dailyLabel = stringResource(R.string.urnetwork_daily_allocation),
             usedValue = formatBytes(snapshot.usedBytes), pendingValue = formatBytes(snapshot.pendingBytes),
-            availableValue = formatBytes(available), dailyValue = formatBytes(snapshot.startBalanceBytes.coerceAtLeast(0L)),
+            availableValue = formatBytes(available),
+            dailyValue = formatBytes(snapshot.startBalanceBytes.coerceAtLeast(0L)),
         )
     }
     val stats = mutableListOf<Pair<String, String>>()

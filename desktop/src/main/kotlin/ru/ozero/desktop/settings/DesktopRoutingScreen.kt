@@ -280,11 +280,6 @@ internal fun DesktopRoutingScreen(
                 editing = null
                 editingError = null
             }
-            Text(
-                desktopString("desktop_route_apply"),
-                style = MaterialTheme.typography.bodySmall,
-                color = OzeroDesktopPalette.Text2,
-            )
         }
     }
 }
@@ -317,6 +312,11 @@ private fun RoutingFooter(
 ) {
     RuleSetsCard(state.config, ruleSets, zone, onRuleSetChanged)
     ImportExportCard(state, onExport, importError, onImportError, onImported)
+    Text(
+        desktopString("desktop_route_apply"),
+        style = MaterialTheme.typography.bodySmall,
+        color = OzeroDesktopPalette.Text2,
+    )
 }
 
 @Composable

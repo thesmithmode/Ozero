@@ -63,6 +63,7 @@ private val DesktopTab.screenTitleKey: String?
     }
 
 internal enum class SettingsDestination(val title: String, val titleKey: String? = null) {
+    Servers("Серверы — Double-hop", "servers_title"),
     AutoMode("Auto-режим", "auto_mode_screen_title"),
     ByeDpi("ByeDPI"),
     Dns("DNS для TUN", "desktop_dns_tun"),

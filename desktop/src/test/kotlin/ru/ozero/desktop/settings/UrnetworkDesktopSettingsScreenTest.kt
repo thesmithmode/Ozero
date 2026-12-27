@@ -49,10 +49,15 @@ class UrnetworkDesktopSettingsScreenTest {
             OzeroDesktopTheme {
                 Box(Modifier.size(460.dp, 900.dp)) {
                     UrnetworkDesktopSettingsScreen(
-                        connection = UrnetworkDesktopConnection.Snapshot(UrnetworkDesktopConnection.State.CONNECTED, null),
+                        connection = UrnetworkDesktopConnection.Snapshot(
+                            UrnetworkDesktopConnection.State.CONNECTED, null,
+                        ),
                         runtimeSupported = true,
                         provideNetwork = selected,
-                        onProvideNetworkChange = { selected = it; true },
+                        onProvideNetworkChange = {
+                            selected = it
+                            true
+                        },
                     )
                 }
             }
@@ -92,7 +97,7 @@ class UrnetworkDesktopSettingsScreenTest {
                 OzeroDesktopTheme {
                     Box(Modifier.size(460.dp, 900.dp)) {
                         UrnetworkDesktopSettingsScreen(
-                        connection = UrnetworkDesktopConnection.Snapshot(
+                            connection = UrnetworkDesktopConnection.Snapshot(
                                 UrnetworkDesktopConnection.State.STOPPED, null,
                             ),
                             runtimeSupported = true,

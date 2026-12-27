@@ -121,6 +121,72 @@ class TrafficStatsScreenInteractionTest {
     }
 
     @Test
+    fun multipleEngineSelectionsUpdateSummaryAndVisibleSessionsTogether() {
+        val third = session(3, "SINGBOX", 4096)
+        render(rows + third)
+        expand(3)
+
+        rule.onNodeWithTag("engine_filter_BYEDPI").performClick()
+        rule.onNodeWithTag("engine_filter_legacy").performClick()
+        rule.runOnIdle {
+            assertEquals(setOf("BYEDPI", "legacy"), model.engineFilter.value)
+            assertEquals(3072L, model.summary.value.totalRx)
+            assertEquals(1536L, model.summary.value.totalTx)
+            assertEquals(setOf(1L, 2L), model.sessions.value.map { it.id }.toSet())
+        }
+        rule.onNodeWithTag("delete_session_1").assertExists()
+        rule.onNodeWithTag("delete_session_2").assertExists()
+        rule.onNodeWithTag("delete_session_3").assertDoesNotExist()
+
+        rule.onNodeWithTag("engine_filter_BYEDPI").performClick()
+        rule.runOnIdle {
+            assertEquals(setOf("legacy"), model.engineFilter.value)
+            assertEquals(2048L, model.summary.value.totalRx)
+            assertEquals(listOf(2L), model.sessions.value.map { it.id })
+        }
+        rule.onNodeWithTag("delete_session_1").assertDoesNotExist()
+        rule.onNodeWithTag("delete_session_2").assertExists()
+        rule.onNodeWithText(label(R.string.stats_history_filter_clear)).performClick()
+        rule.runOnIdle {
+            assertTrue(model.engineFilter.value.isEmpty())
+            assertEquals(7168L, model.summary.value.totalRx)
+            assertEquals(3, model.summary.value.sessionCount)
+        }
+        rule.onNodeWithTag("delete_session_3").assertExists()
+    }
+
+    @Test
+    fun sortingChangesTheOrderOfRenderedHistoryRows() {
+        val data = listOf(
+            session(1, "BYEDPI", 1024).copy(durationMs = 30_000L),
+            session(2, "legacy", 4096).copy(durationMs = 10_000L),
+            session(3, "SINGBOX", 2048).copy(durationMs = 20_000L),
+        )
+        render(data)
+        expand(3)
+
+        fun assertOrder(ids: List<Long>) {
+            val positions = ids.map { id ->
+                rule.onNodeWithTag("delete_session_$id").fetchSemanticsNode().boundsInRoot.top
+            }
+            assertTrue(positions.zipWithNext().all { (first, second) -> first < second })
+        }
+
+        assertOrder(listOf(1, 2, 3))
+        val choices = listOf(
+            R.string.stats_history_sort_time_asc to listOf(3L, 2L, 1L),
+            R.string.stats_history_sort_traffic_desc to listOf(2L, 3L, 1L),
+            R.string.stats_history_sort_duration_desc to listOf(1L, 3L, 2L),
+        )
+        choices.forEach { (text, expected) ->
+            rule.onNodeWithTag("sort_menu").performClick()
+            rule.onNodeWithText(label(text), substring = true).performClick()
+            rule.runOnIdle { assertEquals(expected, model.sessions.value.map { it.id }) }
+            assertOrder(expected)
+        }
+    }
+
+    @Test
     fun sessionSortMenuMarksCurrentOrderAndDeleteTargetsTheSelectedRow() {
         render(rows)
         expand(2)

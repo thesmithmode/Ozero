@@ -55,7 +55,9 @@ class OnboardingProductionScreenshotTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private lateinit var model: BackupViewModel
     private var request: Pair<Int, Intent>? = null
-    private val owner = object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() }
+    private val owner = object : ViewModelStoreOwner {
+        override val viewModelStore = ViewModelStore()
+    }
     private val picker = object : ActivityResultRegistryOwner {
         override val activityResultRegistry = object : ActivityResultRegistry() {
             override fun <I, O> onLaunch(
@@ -69,11 +71,16 @@ class OnboardingProductionScreenshotTest {
         }
     }
 
-    @After fun release() { if (::model.isInitialized) model.viewModelScope.cancel() }
+    @After
+    fun release() {
+        if (::model.isInitialized) model.viewModelScope.cancel()
+    }
 
     @Test
     fun productionAdapterOpensAndCancelsImportAt360() {
-        model = rule.runOnUiThread { BackupViewModel(mockk<AppBackupManager>(relaxed = true), Dispatchers.Main.immediate) }
+        model = rule.runOnUiThread {
+            BackupViewModel(mockk<AppBackupManager>(relaxed = true), Dispatchers.Main.immediate)
+        }
         rule.runOnUiThread {
             val factory = object : ViewModelProvider.Factory {
                 override fun <T : ViewModel> create(modelClass: Class<T>): T = requireNotNull(modelClass.cast(model))

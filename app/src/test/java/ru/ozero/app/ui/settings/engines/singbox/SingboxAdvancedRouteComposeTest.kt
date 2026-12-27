@@ -2,6 +2,7 @@ package ru.ozero.app.ui.settings.engines.singbox
 
 import android.app.Application
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
@@ -90,7 +92,10 @@ class SingboxAdvancedRouteComposeTest {
     @Test
     fun emptyGroupsDisableBulkActionsAndRestoreRequiresConfirmation() {
         val restored = CompletableDeferred<Unit>()
-        coEvery { seeder.seedPresets(any()) } coAnswers { restored.complete(Unit); Unit }
+        coEvery { seeder.seedPresets(any()) } coAnswers {
+            restored.complete(Unit)
+            Unit
+        }
         render()
         rule.onNodeWithTag("singbox_adv_ping_all").performScrollTo().assertIsNotEnabled()
         rule.onNodeWithTag("singbox_adv_refresh_all").performScrollTo().assertIsNotEnabled()
@@ -109,6 +114,7 @@ class SingboxAdvancedRouteComposeTest {
         rule.onNodeWithTag("singbox_adv_ping_all").performScrollTo().assertIsEnabled()
         rule.onNodeWithTag("singbox_adv_refresh_all").performScrollTo().assertIsEnabled()
     }
+
     @Test
     fun refreshDisablesTheButtonUntilTheRealUpdateCompletes() {
         val started = CompletableDeferred<Unit>()
@@ -133,4 +139,47 @@ class SingboxAdvancedRouteComposeTest {
         coVerify(exactly = 1) { updater.refresh(group, false) }
     }
 
+    @Test
+    fun timeoutSliderPersistsThroughTheAndroidViewModel() {
+        render()
+        rule.onNodeWithTag("singbox_probe_timeout_slider").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(8f) }
+        rule.waitUntil(5_000) { model.state.value.probeTimeoutSeconds == 8 }
+        rule.runOnIdle {
+            assertEquals(8_000, store.data.value[SingboxProbeService.PROBE_TIMEOUT_MS_KEY] ?: -1)
+        }
+        rule.onNodeWithText(rule.activity.getString(R.string.singbox_probe_timeout_value, 8)).assertExists()
+        coVerify(exactly = 0) { seeder.seedPresets(any()) }
+    }
+
+    @Test
+    fun failedRestoreShowsErrorAndAllowsASecondConfirmedAttempt() {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var attempts = 0
+        coEvery { seeder.seedPresets(any()) } coAnswers {
+            attempts++
+            if (attempts == 1) {
+                started.complete(Unit)
+                release.await()
+                error("Restore failed")
+            }
+        }
+        render()
+        val button = rule.onNodeWithTag("singbox_restore_defaults_button")
+        val confirmation = hasText(rule.activity.getString(R.string.singbox_restore_defaults_button)) and
+            hasAnyAncestor(isDialog())
+        button.performScrollTo().performClick()
+        rule.onNode(confirmation).performClick()
+        rule.waitUntil(5_000) { started.isCompleted && model.state.value.isRestoringDefaults }
+        button.assertIsNotEnabled()
+        rule.runOnIdle { release.complete(Unit) }
+        rule.waitUntil(5_000) { !model.state.value.isRestoringDefaults }
+        rule.onNodeWithText("Restore failed").assertExists()
+        button.assertIsEnabled().performClick()
+        rule.onNode(confirmation).performClick()
+        rule.waitUntil(5_000) { attempts == 2 && !model.state.value.isRestoringDefaults }
+        button.assertIsEnabled()
+        coVerify(exactly = 2) { seeder.seedPresets(any()) }
+    }
 }

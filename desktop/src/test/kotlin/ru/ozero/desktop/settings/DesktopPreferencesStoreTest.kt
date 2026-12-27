@@ -37,8 +37,10 @@ class DesktopPreferencesStoreTest {
         assertEquals(5, defaults.fptnMaxReconnectAttempts)
         assertEquals(2, defaults.fptnReconnectPauseSeconds)
         assertTrue(defaults.fptnResetServerOnDisconnect)
-        val selected = defaults.copy(fptnReconnectOnNetworkChange = false, fptnReconnectOnIpChange = true,
-            fptnMaxReconnectAttempts = 7, fptnReconnectPauseSeconds = 4, fptnResetServerOnDisconnect = false)
+        val selected = defaults.copy(
+            fptnReconnectOnNetworkChange = false, fptnReconnectOnIpChange = true,
+            fptnMaxReconnectAttempts = 7, fptnReconnectPauseSeconds = 4, fptnResetServerOnDisconnect = false,
+        )
         store.save(selected)
         assertEquals(selected, store.load())
     }

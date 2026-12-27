@@ -52,6 +52,8 @@ internal abstract class MainOrchestrationFixture {
 
     private var originalHome: String? = null
     private var activeLazyState: LazyListState? = null
+    protected lateinit var renderedState: DesktopAppState
+        private set
 
     @BeforeEach
     fun isolateHome() {
@@ -94,7 +96,8 @@ internal abstract class MainOrchestrationFixture {
                             fixture.Content(singboxSettingsScrollState = lazyState)
                         }
                         settle()
-                        sessionJob = runOnIdle { data.rememberedAppState().coroutineScope.coroutineContext.job }
+                        renderedState = runOnIdle { data.rememberedAppState() }
+                        sessionJob = renderedState.coroutineScope.coroutineContext.job
                         scenario(fixture)
                     }
                 }

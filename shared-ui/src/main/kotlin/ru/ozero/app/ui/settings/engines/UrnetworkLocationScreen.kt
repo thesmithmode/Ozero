@@ -91,7 +91,9 @@ fun LazyListScope.urnetworkLocationGroups(groups: List<UrnetworkLocationGroupSta
                         modifier = row.testTag?.let { Modifier.testTag(it) } ?: Modifier,
                         onClick = { onSelect(row.key) },
                     )
-                    row.error?.let { androidx.compose.material3.Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.error) }
+                    row.error?.let {
+                        androidx.compose.material3.Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.error)
+                    }
                 }
             }
         }
@@ -125,12 +127,14 @@ fun UrnetworkLocationHeader(
 ) {
     Column {
         if (state.showTitle) UrnetworkLocationTitle(state.title)
-        if (state.showSearch) UrnetworkLocationSearch(
-            query = state.query,
-            hint = state.searchHint,
-            onQueryChange = onQueryChange,
-            modifier = state.searchTestTag?.let { Modifier.testTag(it) } ?: Modifier,
-        )
+        if (state.showSearch) {
+            UrnetworkLocationSearch(
+                query = state.query,
+                hint = state.searchHint,
+                onQueryChange = onQueryChange,
+                modifier = state.searchTestTag?.let { Modifier.testTag(it) } ?: Modifier,
+            )
+        }
         state.next?.let { androidx.compose.material3.Text(it) }
         state.current?.let { androidx.compose.material3.Text(it) }
         if (state.showBest) {
@@ -142,9 +146,14 @@ fun UrnetworkLocationHeader(
             )
         }
         state.status?.let {
-            if (state.statusIsError) androidx.compose.material3.Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.error)
-            else androidx.compose.material3.Text(it)
+            if (state.statusIsError) {
+                androidx.compose.material3.Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.error)
+            } else {
+                androidx.compose.material3.Text(it)
+            }
         }
-        state.saveError?.let { androidx.compose.material3.Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.error) }
+        state.saveError?.let {
+            androidx.compose.material3.Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.error)
+        }
     }
 }

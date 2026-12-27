@@ -967,7 +967,7 @@ private fun DesktopAppState.startDesktopSelection(
     onCoordinatorAttempt(attempt)
     return attempt.whenComplete { result, failure ->
         SwingUtilities.invokeLater {
-            finishDesktopConnect(result, failure, manualEngineId, priority)
+            finishDesktopConnect(result, failure, manualEngineId)
         }
     }
 }
@@ -976,7 +976,6 @@ internal fun DesktopAppState.finishDesktopConnect(
     result: DesktopAutoConnectCoordinator.Result?,
     failure: Throwable?,
     manualEngineId: String?,
-    priority: List<String>,
 ) {
     autoConnectPending = false
     val component = desktopEngineLogLabel(manualEngineId)

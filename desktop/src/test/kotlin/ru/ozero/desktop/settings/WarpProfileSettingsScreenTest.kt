@@ -125,7 +125,9 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
 
         assertTrue(calls.openedInfoLinks.isEmpty())
         onNodeWithTag("warp_info_button").performClick()
-        onNodeWithText("Если автогенерация не работает — попробуйте получить конфиг с одного из сайтов и импортируйте .conf файл.").assertIsDisplayed()
+        onNodeWithText(
+            "Если автогенерация не работает — попробуйте получить конфиг с одного из сайтов и импортируйте .conf файл.",
+        ).assertIsDisplayed()
         onNodeWithText("Скачайте файл .conf", substring = true).assertDoesNotExist()
         onNodeWithTag("warp_info_link_https://ptechgithub.github.io/wg/").performClick()
         onNodeWithTag("warp_info_link_https://warp-mirrors.vercel.app/").performClick()
@@ -393,7 +395,9 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         )
 
         onNodeWithTag("warp_info_button").performClick()
-        onNodeWithText("Если автогенерация не работает — попробуйте получить конфиг с одного из сайтов и импортируйте .conf файл.").assertIsDisplayed()
+        onNodeWithText(
+            "Если автогенерация не работает — попробуйте получить конфиг с одного из сайтов и импортируйте .conf файл.",
+        ).assertIsDisplayed()
         onNodeWithText("Скачайте файл .conf", substring = true).assertDoesNotExist()
         onNodeWithTag("warp_info_link_https://ptechgithub.github.io/wg/").performClick()
         assertEquals(1, openAttempts)
@@ -401,7 +405,9 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         onNodeWithTag("warp_info_link_https://ptechgithub.github.io/wg/").assertIsEnabled()
         onNodeWithTag("warp_info_link_https://warp-mirrors.vercel.app/").assertIsEnabled().performClick()
         assertEquals(2, openAttempts)
-        onNodeWithText("Если автогенерация не работает — попробуйте получить конфиг с одного из сайтов и импортируйте .conf файл.").assertIsDisplayed()
+        onNodeWithText(
+            "Если автогенерация не работает — попробуйте получить конфиг с одного из сайтов и импортируйте .conf файл.",
+        ).assertIsDisplayed()
     }
 
     @Test

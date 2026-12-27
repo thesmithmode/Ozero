@@ -94,12 +94,12 @@ class DesktopSettingsScreenStateMatrixTest {
         setContent {
             OzeroDesktopTheme {
                 UrnetworkDesktopSettingsScreen(
-                            connection = UrnetworkDesktopConnection.Snapshot(
+                    connection = UrnetworkDesktopConnection.Snapshot(
                         state,
                         if (state == UrnetworkDesktopConnection.State.FAILED) "private runtime detail" else null,
                     ),
                     runtimeSupported = true,
-                            )
+                )
             }
         }
 

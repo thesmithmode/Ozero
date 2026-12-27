@@ -23,7 +23,10 @@ class OnboardingProductionScreenshotTest {
         setContent {
             OzeroDesktopTheme(languageTag = "ru") {
                 Box(Modifier.size(360.dp, 640.dp).testTag("onboarding-viewport")) {
-                    DesktopOnboardingScreen(false, null, { imports++ }, onComplete = { completed++; true })
+                    DesktopOnboardingScreen(false, null, { imports++ }, onComplete = {
+                        completed++
+                        true
+                    })
                 }
             }
         }

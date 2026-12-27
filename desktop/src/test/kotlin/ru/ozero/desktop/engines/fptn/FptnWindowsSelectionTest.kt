@@ -20,19 +20,28 @@ class FptnWindowsSelectionTest {
     @Test
     fun `Windows automatic selection retires losing process before creating tunnel`() {
         val launched = CountDownLatch(2)
-        val loser = ExitingHost(eventStream = object : InputStream() {
-            override fun read(): Int {
-                launched.await()
-                CountDownLatch(1).await()
-                return -1
-            }
-        })
-        val ready = ("""{"event":"AUTHENTICATED"}
+        val loser = ExitingHost(
+            eventStream = object : InputStream() {
+                override fun read(): Int {
+                    launched.await()
+                    CountDownLatch(1).await()
+                    return -1
+                }
+            },
+        )
+        val ready = (
+            """{"event":"AUTHENTICATED"}
 {"event":"READY","interfaceName":"ozero-fptn","mtu":1420,"addresses":["10.7.0.2/32"],"tunnelRoutes":["0.0.0.0/1","128.0.0.0/1"],"bypassRoutes":["192.0.2.1/32"],"dnsServers":["1.1.1.1","8.8.8.8"]}
-""").byteInputStream()
-        val winner = ExitingHost(eventStream = object : InputStream() {
-            override fun read(): Int { launched.await(); return ready.read() }
-        })
+"""
+        ).byteInputStream()
+        val winner = ExitingHost(
+            eventStream = object : InputStream() {
+                override fun read(): Int {
+                    launched.await()
+                    return ready.read()
+                }
+            },
+        )
         val children = java.util.concurrent.ConcurrentLinkedQueue(listOf(loser, winner))
         val device = object : PacketTunnelDevice {
             override val name = "ozero-fptn"
@@ -43,7 +52,10 @@ class FptnWindowsSelectionTest {
         FptnDesktopConnection.forWindowsPacketTesting(
             tunInterfaceExists = { false },
             resolveServerIpv4 = { "192.0.2.1" },
-            launch = { launched.countDown(); checkNotNull(children.poll()) },
+            launch = {
+                launched.countDown()
+                checkNotNull(children.poll())
+            },
             tunnelFactory = {
                 assertFalse(loser.isAlive)
                 assertTrue(winner.isAlive)
@@ -78,10 +90,13 @@ class FptnWindowsSelectionTest {
     ) : Process() {
         var waits = 0
         @Volatile var alive = true
+
         private val control = ByteArrayOutputStream()
         fun request(): JSONObject = JSONObject(control.toString(Charsets.UTF_8).substringBefore('\n'))
-        fun controlLines(): List<String> = control.toString(Charsets.UTF_8).lineSequence().filter(String::isNotEmpty).toList()
-        fun continuation(): JSONObject = JSONObject(control.toString(Charsets.UTF_8).substringAfter('\n').substringBefore('\n'))
+        fun controlLines(): List<String> =
+            control.toString(Charsets.UTF_8).lineSequence().filter(String::isNotEmpty).toList()
+        fun continuation(): JSONObject =
+            JSONObject(control.toString(Charsets.UTF_8).substringAfter('\n').substringBefore('\n'))
         private val exit = CompletableFuture<Process>()
         private val events = eventStream ?: if (errorCode != null) {
             ("""{"event":"AUTHENTICATED"}""" + "\n" + """{"event":"ERROR","code":$errorCode}""").byteInputStream()

@@ -32,9 +32,11 @@ class UrnetworkNativeLibraryTest {
                 }
             }
             val failure = assertThrows(IllegalStateException::class.java) {
-                UrnetworkNativeLibrary.loadOnce(storage.toString(),
+                UrnetworkNativeLibrary.loadOnce(
+                    storage.toString(),
                     target = UrnetworkNativeLibrary.target(os, "amd64"),
-                    openResource = { "fixture".byteInputStream() }, bind = { sdk })
+                    openResource = { "fixture".byteInputStream() }, bind = { sdk },
+                )
             }
             assertEquals("URnetwork SDK provide ABI is incompatible", failure.message)
             assertFalse(Files.exists(storage))

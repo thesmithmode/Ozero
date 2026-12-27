@@ -3393,7 +3393,7 @@ jobs:
           }
           python -m unittest scripts.coverage.test_screen_pairs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m scripts.coverage.screen_pairs desktop desktop/build/reports/ui-screens --shard $env:WINDOWS_SHARD
+          python -m scripts.coverage.screen_pairs desktop desktop/build/reports/ui-screens --shard $env:WINDOWS_SHARD --junit-dir desktop/build/test-results/test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Set-Content -LiteralPath desktop/build/jacoco/completed.txt -Value $env:WINDOWS_SHARD -Encoding ascii
       - name: Summarize slowest Windows test classes

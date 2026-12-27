@@ -117,7 +117,8 @@ internal fun WarpProfileScreen(
                                     )
                                 } else {
                                     WarpEmptyActions(
-                                        labels.generate, labels.importFile, onGenerate, onImport, canGenerate, canManage,
+                                        labels.generate, labels.importFile, onGenerate, onImport,
+                                        canGenerate, canManage,
                                     )
                                 }
                             }
@@ -158,7 +159,10 @@ internal fun WarpProfileScreen(
                         color = Color.Transparent,
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.Check, null, Modifier.size(96.dp), tint = MaterialTheme.colorScheme.primary)
+                            Icon(
+                                Icons.Filled.Check, null, Modifier.size(96.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
                         }
                     }
                 }

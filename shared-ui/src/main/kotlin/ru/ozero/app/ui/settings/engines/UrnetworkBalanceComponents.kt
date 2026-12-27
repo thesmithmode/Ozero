@@ -176,8 +176,10 @@ fun UrnetworkBalanceCard(state: UrnetworkBalanceCardState, modifier: Modifier = 
         if (state.stats.isNotEmpty()) {
             androidx.compose.material3.HorizontalDivider(color = OzeroPalette.Line)
             state.stats.forEach { (label, value) ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(label, style = MaterialTheme.typography.bodyMedium, color = OzeroPalette.Text2)
                     Text(value, style = MaterialTheme.typography.bodyMedium, color = OzeroPalette.Text2)
                 }
@@ -185,7 +187,9 @@ fun UrnetworkBalanceCard(state: UrnetworkBalanceCardState, modifier: Modifier = 
         }
         state.message?.let { message ->
             when (state.messageStyle) {
-                UrnetworkBalanceMessageStyle.SECONDARY -> Text(message, style = MaterialTheme.typography.bodySmall, color = OzeroPalette.Text2)
+                UrnetworkBalanceMessageStyle.SECONDARY -> Text(
+                    message, style = MaterialTheme.typography.bodySmall, color = OzeroPalette.Text2,
+                )
                 UrnetworkBalanceMessageStyle.NORMAL -> Text(message)
                 UrnetworkBalanceMessageStyle.ERROR -> Text(message, color = MaterialTheme.colorScheme.error)
             }

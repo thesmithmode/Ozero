@@ -19,13 +19,13 @@ internal class DesktopConnectQueueRegressionTest : MainDesktopActionFixture() {
     @Test
     fun `retry is enabled only after a confirmed clean failure`() {
         with(desktop) {
-            finishDesktopConnect(Result.Exhausted("offline", true), null, null, emptyList())
+            finishDesktopConnect(Result.Exhausted("offline", true), null, null)
             assertTrue(homeFailureCleanupComplete)
-            finishDesktopConnect(Result.Exhausted("no candidates"), null, null, emptyList())
+            finishDesktopConnect(Result.Exhausted("no candidates"), null, null)
             assertFalse(homeFailureCleanupComplete)
-            finishDesktopConnect(Result.Blocked("WARP", "cleanup required"), null, null, emptyList())
+            finishDesktopConnect(Result.Blocked("WARP", "cleanup required"), null, null)
             assertFalse(homeFailureCleanupComplete)
-            finishDesktopConnect(Result.Exhausted("offline", true), IOException("unknown"), null, emptyList())
+            finishDesktopConnect(Result.Exhausted("offline", true), IOException("unknown"), null)
             assertFalse(homeFailureCleanupComplete)
         }
     }
@@ -39,7 +39,7 @@ internal class DesktopConnectQueueRegressionTest : MainDesktopActionFixture() {
                 homeSwitchSelection = DesktopHomeSwitchSelection("MASQUE", "SINGBOX")
                 autoConnectPending = true
                 profileError = null
-                finishDesktopConnect(result, null, "SINGBOX", listOf("SINGBOX"))
+                finishDesktopConnect(result, null, "SINGBOX")
                 assertFalse(homeSwitchQueued)
                 assertFalse(autoConnectPending)
                 assertNull(homeSwitchSelection)
@@ -64,7 +64,7 @@ internal class DesktopConnectQueueRegressionTest : MainDesktopActionFixture() {
                 homeSwitchQueued = true
                 homeSwitchSelection = DesktopHomeSwitchSelection("MASQUE", "SINGBOX")
                 autoConnectPending = true
-                finishDesktopConnect(result, failure, "SINGBOX", listOf("SINGBOX"))
+                finishDesktopConnect(result, failure, "SINGBOX")
                 assertFalse(homeSwitchQueued)
                 assertFalse(autoConnectPending)
                 assertNull(homeSwitchSelection)
@@ -81,13 +81,13 @@ internal class DesktopConnectQueueRegressionTest : MainDesktopActionFixture() {
         with(desktop) {
             homeSwitchQueued = true
             homeSwitchSelection = null
-            finishDesktopConnect(Result.Cancelled, null, null, emptyList())
+            finishDesktopConnect(Result.Cancelled, null, null)
             assertFalse(homeSwitchQueued)
             assertNull(profileError)
             autoConnectCoordinator.close()
             homeSwitchQueued = true
             homeSwitchSelection = DesktopHomeSwitchSelection("OPERA", "SINGBOX")
-            finishDesktopConnect(Result.Connected("SINGBOX"), null, null, emptyList())
+            finishDesktopConnect(Result.Connected("SINGBOX"), null, null)
             assertFalse(homeSwitchQueued)
             assertNull(homeSwitchSelection)
             assertNull(profileError)
@@ -100,7 +100,7 @@ internal class DesktopConnectQueueRegressionTest : MainDesktopActionFixture() {
             homeSwitchQueued = false
             homeSwitchSelection = DesktopHomeSwitchSelection("OPERA", "SINGBOX")
             autoConnectPending = true
-            finishDesktopConnect(null, IOException("offline"), null, emptyList())
+            finishDesktopConnect(null, IOException("offline"), null)
             assertFalse(autoConnectPending)
             assertNull(homeSwitchSelection)
             assertTrue(checkNotNull(profileError).contains("безопасный результат"))

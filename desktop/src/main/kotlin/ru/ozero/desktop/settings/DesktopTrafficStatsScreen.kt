@@ -174,8 +174,11 @@ private fun TrafficSummaryNotices(stats: DesktopTrafficStats) {
         TrafficInfoCard(desktopString("desktop_stats_counter_scope"))
         if (stats.measuredSessionCount == 0) {
             TrafficInfoCard(
-                if (stats.sessionCount == 0) desktopString("desktop_stats_no_history")
-                else desktopString("desktop_stats_no_measured", stats.sessionCount),
+                if (stats.sessionCount == 0) {
+                    desktopString("desktop_stats_no_history")
+                } else {
+                    desktopString("desktop_stats_no_measured", stats.sessionCount)
+                },
             )
         } else if (stats.measuredSessionCount < stats.sessionCount) {
             TrafficInfoCard(

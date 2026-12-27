@@ -30,10 +30,13 @@ internal class WindowsSystemOwnedCreation(
         val parent = lockParent(path)
         try {
             val file = withAttributes { attributes ->
-                validHandle(kernel.pointer(
-                    "CreateFileW", WString(path.toString()), GENERIC_WRITE, 0, attributes,
-                    CREATE_NEW, OPEN_REPARSE_POINT, Pointer.NULL,
-                ), "Could not create classifier file")
+                validHandle(
+                    kernel.pointer(
+                        "CreateFileW", WString(path.toString()), GENERIC_WRITE, 0, attributes,
+                        CREATE_NEW, OPEN_REPARSE_POINT, Pointer.NULL,
+                    ),
+                    "Could not create classifier file",
+                )
             }
             return object : OutputStream() {
                 private var closed = false
@@ -49,7 +52,8 @@ internal class WindowsSystemOwnedCreation(
                     while (written < length) {
                         count.clear()
                         if (kernel.int(
-                                "WriteFile", file, buffer.share(written.toLong()), length - written, count, Pointer.NULL,
+                                "WriteFile", file, buffer.share(written.toLong()), length - written,
+                                count, Pointer.NULL,
                             ) == 0
                         ) {
                             throw IOException("Could not write classifier file")
@@ -62,34 +66,56 @@ internal class WindowsSystemOwnedCreation(
                 override fun close() {
                     if (closed) return
                     closed = true
-                    try { closeHandle(file) } finally { closeHandle(parent) }
+                    try {
+                        closeHandle(file)
+                    } finally {
+                        closeHandle(parent)
+                    }
                 }
             }
         } catch (failure: Throwable) {
-            try { closeHandle(parent) } catch (closeFailure: Throwable) { failure.addSuppressed(closeFailure) }
+            try {
+                closeHandle(parent)
+            } catch (closeFailure: Throwable) {
+                failure.addSuppressed(closeFailure)
+            }
             throw failure
         }
     }
 
     private inline fun <T> withParent(path: Path, action: () -> T): T {
         val parent = lockParent(path)
-        try { return action() } finally { closeHandle(parent) }
+        try {
+            return action()
+        } finally {
+            closeHandle(parent)
+        }
     }
 
     private fun lockParent(path: Path): Pointer {
         val parent = path.toAbsolutePath().normalize().parent ?: throw IOException("Classifier parent is unavailable")
-        val handle = validHandle(kernel.pointer(
-            "CreateFileW", WString(parent.toString()), GENERIC_READ, SHARE_READ_WRITE, Pointer.NULL,
-            OPEN_EXISTING, BACKUP_SEMANTICS or OPEN_REPARSE_POINT, Pointer.NULL,
-        ), "Could not lock classifier parent")
+        val handle = validHandle(
+            kernel.pointer(
+                "CreateFileW", WString(parent.toString()), GENERIC_READ, SHARE_READ_WRITE, Pointer.NULL,
+                OPEN_EXISTING, BACKUP_SEMANTICS or OPEN_REPARSE_POINT, Pointer.NULL,
+            ),
+            "Could not lock classifier parent",
+        )
         try {
             val info = Memory(52).apply { clear() }
             if (kernel.int("GetFileInformationByHandle", handle, info) == 0 ||
-                info.getInt(0) and (FILE_ATTRIBUTE_DIRECTORY or FILE_ATTRIBUTE_REPARSE_POINT) != FILE_ATTRIBUTE_DIRECTORY
-            ) throw IOException("Classifier parent is invalid")
+                info.getInt(0) and (FILE_ATTRIBUTE_DIRECTORY or FILE_ATTRIBUTE_REPARSE_POINT) !=
+                FILE_ATTRIBUTE_DIRECTORY
+            ) {
+                throw IOException("Classifier parent is invalid")
+            }
             return handle
         } catch (failure: Throwable) {
-            try { closeHandle(handle) } catch (closeFailure: Throwable) { failure.addSuppressed(closeFailure) }
+            try {
+                closeHandle(handle)
+            } catch (closeFailure: Throwable) {
+                failure.addSuppressed(closeFailure)
+            }
             throw failure
         }
     }
@@ -102,7 +128,8 @@ internal class WindowsSystemOwnedCreation(
         ) {
             throw IOException("Could not create classifier security descriptor")
         }
-        val descriptor = descriptorOut.getPointer(0) ?: throw IOException("Classifier security descriptor is unavailable")
+        val descriptor = descriptorOut.getPointer(0)
+            ?: throw IOException("Classifier security descriptor is unavailable")
         try {
             val layout = WindowsProcessLayout(Native.POINTER_SIZE)
             val attributes = Memory(layout.securitySize).apply {

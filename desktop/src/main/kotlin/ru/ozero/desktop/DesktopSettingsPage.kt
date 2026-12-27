@@ -158,8 +158,8 @@ private fun desktopConnectionModel(
     },
     links = listOf(
         SettingsOverviewLink(
-            desktopString("singbox_chain_title"), desktopString("singbox_chain_summary"),
-            { onNavigate(SettingsDestination.Singbox) },
+            desktopString("settings_servers_title"), desktopString("settings_servers_summary"),
+            { onNavigate(SettingsDestination.Servers) },
         ),
         SettingsOverviewLink(
             desktopString("settings_auto_mode_open_title"), desktopString("settings_auto_mode_open_summary"),
@@ -234,6 +234,7 @@ internal fun SettingsDestinationPage(
             UrnetworkDesktopHostAdapter.isSupportedPlatform(),
         )
         SettingsDestination.AutoMode,
+        SettingsDestination.Servers,
         SettingsDestination.ByeDpi,
         SettingsDestination.Dns,
         SettingsDestination.Language,

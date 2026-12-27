@@ -200,7 +200,6 @@ internal class MainEngineStarterOwnershipTest : MainOrchestrationFixture() {
                             DesktopAutoConnectCoordinator.Result.Exhausted("preparation failed", true),
                             null,
                             "URNETWORK",
-                            listOf("URNETWORK"),
                         )
                         assertEquals(
                             DesktopPowerAction.START,

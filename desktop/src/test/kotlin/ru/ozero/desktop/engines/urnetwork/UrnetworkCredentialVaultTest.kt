@@ -38,10 +38,19 @@ class UrnetworkCredentialVaultTest {
         val file = directory.resolve("urnetwork-identity.json")
         if ("posix" in file.fileSystem.supportedFileAttributeViews()) {
             assertEquals(
-                setOf(java.nio.file.attribute.PosixFilePermission.OWNER_READ, java.nio.file.attribute.PosixFilePermission.OWNER_WRITE),
+                setOf(
+                    java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+                    java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
+                ),
                 Files.getPosixFilePermissions(file),
             )
-            Files.setPosixFilePermissions(file, setOf(java.nio.file.attribute.PosixFilePermission.OWNER_READ, java.nio.file.attribute.PosixFilePermission.GROUP_READ))
+            Files.setPosixFilePermissions(
+                file,
+                setOf(
+                    java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+                    java.nio.file.attribute.PosixFilePermission.GROUP_READ,
+                ),
+            )
             assertThrows(UrnetworkVaultUnavailable::class.java) { vault.load() }
         }
         vault.clear()

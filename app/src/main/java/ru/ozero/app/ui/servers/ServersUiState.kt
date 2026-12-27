@@ -15,11 +15,10 @@ sealed interface ServersUiState {
         val entry: ServerEntity? get() = servers.firstOrNull { it.id == entryId }
         val exit: ServerEntity? get() = servers.firstOrNull { it.id == exitId }
         val canSave: Boolean
-            get() = entry?.supportsDoubleHop == true &&
-                exit?.supportsDoubleHop == true &&
-                entryId != exitId
+            get() = toShared().canSave
+
+        fun toShared() = SharedServersState.Content(
+            servers.map { SharedServer(it.id, it.country, it.role, it.protocol) }, entryId, exitId,
+        )
     }
 }
-
-private val ServerEntity.supportsDoubleHop: Boolean
-    get() = protocol == "vless"

@@ -2,14 +2,13 @@ package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextReplacement
 import java.nio.file.Files
 import java.util.Base64
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DEFAULT_FPTN_SNI_DOMAIN
@@ -50,8 +49,23 @@ internal class MainEngineConfigurationRecoveryTest : MainOrchestrationFixture() 
             for ((file, destination, error) in cases) {
                 runOnIdle { fixture.navigationState.openHomeDestination(destination) }
                 settle()
+                if (destination == SettingsDestination.Masque) click(onNodeWithTag("warp_transport_masque"))
+                val actualError = runOnIdle {
+                    when (destination) {
+                        SettingsDestination.Warp -> renderedState.warpProfileError
+                        SettingsDestination.Masque -> renderedState.masqueError
+                        SettingsDestination.ByeDpi -> renderedState.byeDpiSettingsError
+                        SettingsDestination.Fptn -> renderedState.fptnImportError
+                        else -> throw IllegalStateException("Unexpected destination: $destination")
+                    }
+                }
+                assertEquals(error, actualError)
                 onNodeWithText(error).assertExists()
-                click(onNodeWithContentDescription("Назад"))
+                when (destination) {
+                    SettingsDestination.Fptn -> click(onNodeWithTag("fptn_back"))
+                    SettingsDestination.ByeDpi -> click(onNodeWithTag("byedpi_back"))
+                    else -> click(onNodeWithContentDescription("Назад"))
+                }
                 assertEquals(DesktopTab.Home, fixture.navigationState.selectedTabState.value)
                 assertEquals("{invalid-${destination.name}", Files.readString(file))
             }
@@ -67,18 +81,56 @@ internal class MainEngineConfigurationRecoveryTest : MainOrchestrationFixture() 
         )
         store.save(original)
         app(SettingsDestination.ByeDpi) {
-            onNode(hasSetTextAction() and hasText("ByeDPI args")).performTextReplacement("-Kt,h -o2")
+            onNodeWithTag("byedpi_args_field").performTextReplacement("-Kt,h -o2")
             settle()
             blockWrites(DesktopPaths.current.byeDpi()) {
-                click("Сохранить")
+                click(onNodeWithTag("byedpi_save_btn"))
                 onNodeWithText("ByeDPI settings path is not a regular file").assertExists()
             }
             assertEquals(original, store.load())
-            click("Сохранить")
+            click(onNodeWithTag("byedpi_save_btn"))
             onNodeWithText("ByeDPI settings path is not a regular file").assertDoesNotExist()
             assertEquals("-Kt,h -o2", store.load().args)
             assertEquals(original.hostsMode, store.load().hostsMode)
             assertEquals(original.hosts, store.load().hosts)
+        }
+    }
+
+    @Test
+    fun `FPTN token edit rejects invalid input and retries a failed save without replacing the original`() {
+        saveLocalFptnToken()
+        val store = DesktopFptnTokenStore()
+        val original = requireNotNull(store.load()).rawToken
+        val originalBytes = Files.readAllBytes(DesktopPaths.current.fptnToken())
+        val replacementJson = """
+            {"version":1,"username":"other","password":"synthetic-secret","servers":[
+                {"name":"Second","host":"other.example","port":443,
+                 "md5_fingerprint":"other-fingerprint","country_code":"US"}
+            ]}
+        """.trimIndent()
+        val replacement = "fptn:${Base64.getEncoder().encodeToString(replacementJson.toByteArray())}"
+        app(SettingsDestination.Fptn) {
+            click(onNodeWithTag("fptn_token_edit"))
+            val input = onNodeWithTag("fptn_token_field")
+            input.performTextReplacement("fptn:invalid")
+            click(onNodeWithTag("fptn_token_save"))
+            onNodeWithText("Не удалось прочитать токен FPTN.").assertExists()
+            assertArrayEquals(originalBytes, Files.readAllBytes(DesktopPaths.current.fptnToken()))
+            assertEquals(original, requireNotNull(store.load()).rawToken)
+            input.performTextReplacement("  $replacement  ")
+            blockWrites(DesktopPaths.current.fptnToken()) {
+                click(onNodeWithTag("fptn_token_save"))
+                onNodeWithText("Не удалось сохранить токен FPTN.").assertExists()
+            }
+            assertArrayEquals(originalBytes, Files.readAllBytes(DesktopPaths.current.fptnToken()))
+            assertEquals(original, requireNotNull(store.load()).rawToken)
+            click(onNodeWithTag("fptn_token_save"))
+            assertEquals(replacement, requireNotNull(store.load()).rawToken)
+            onNodeWithTag("fptn_token_edit").assertExists()
+        }
+        app(SettingsDestination.Fptn) {
+            onNodeWithTag("fptn_token_edit").assertExists()
+            assertEquals(replacement, requireNotNull(store.load()).rawToken)
         }
     }
 
@@ -89,6 +141,7 @@ internal class MainEngineConfigurationRecoveryTest : MainOrchestrationFixture() 
         val initial = DesktopUserPreferences(manualEngineId = "FPTN")
         preferences.save(initial)
         app(SettingsDestination.Fptn) {
+            click(onNodeWithTag("fptn_bypass_card"))
             val input = onNodeWithTag("fptn_sni_field")
             onNodeWithTag("fptn_sni_reset").assertIsNotEnabled()
             input.performTextReplacement("invalid..example")

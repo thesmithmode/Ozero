@@ -40,7 +40,9 @@ internal interface UrnetworkNativeApi : Library {
     fun urnet_api_set_by_jwt(api: Long, byJwt: String)
     fun urnet_api_auth_network_client(api: Long, argsJson: String, callback: AuthCallback, userData: Pointer?)
     fun urnet_ozero_registration_endpoint(api: Long, error: PointerByReference): Pointer?
-    fun urnet_ozero_register_client(api: Long, argsJson: String, timeoutMillis: Long, error: PointerByReference): Pointer?
+    fun urnet_ozero_register_client(
+        api: Long, argsJson: String, timeoutMillis: Long, error: PointerByReference,
+    ): Pointer?
     fun urnet_new_device_local_with_defaults(
         space: Long,
         clientJwt: String,

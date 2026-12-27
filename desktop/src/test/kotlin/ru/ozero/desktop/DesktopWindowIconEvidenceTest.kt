@@ -4,6 +4,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
@@ -28,8 +29,13 @@ internal class DesktopWindowIconEvidenceTest {
         }
         val program = """
             import json, runpy, sys
-            check = runpy.run_path(sys.argv[1])["ozero_net_wm_icons"]
-            print(json.dumps([item[0] for item in check(json.load(sys.stdin))]))
+            module = runpy.run_path(sys.argv[1])
+            frames = module["net_wm_icon_frames"](json.load(sys.stdin))
+            matches = module["ozero_icon_matches"](frames)
+            print(json.dumps({
+                "sizes": [item[0] for item in matches],
+                "diagnostics": module["ozero_icon_diagnostic_lines"](frames),
+            }))
         """.trimIndent()
         val process = ProcessBuilder("/usr/bin/python3", "-I", "-B", "-c", program, script.toString())
             .redirectErrorStream(true)
@@ -38,9 +44,12 @@ internal class DesktopWindowIconEvidenceTest {
             process.outputStream.bufferedWriter(Charsets.UTF_8).use { it.write(payload.toString()) }
             assertTrue(process.waitFor(15, TimeUnit.SECONDS), "Artwork comparator did not finish")
             assertTrue(process.exitValue() == 0, "Artwork comparator failed")
-            val sizes = JSONArray(process.inputStream.bufferedReader().use { it.readText() })
+            val result = JSONObject(process.inputStream.bufferedReader().use { it.readText() })
+            val sizes = result.getJSONArray("sizes")
             val widths = (0 until sizes.length()).map(sizes::getInt).toSet()
-            assertTrue(widths.size >= 2 && widths.any { it >= 64 }, "Actual artwork did not match at multiple sizes")
+            val diagnostics = result.getJSONArray("diagnostics")
+            val details = (0 until diagnostics.length()).joinToString("\n") { diagnostics.getString(it) }
+            assertTrue(widths.size >= 2 && widths.any { it >= 64 }, "Actual artwork did not match:\n$details")
         } finally {
             if (process.isAlive) process.destroyForcibly()
         }

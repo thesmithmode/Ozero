@@ -43,11 +43,11 @@ class DesktopSettingsPageDestinationMatrixTest {
             }
         }
 
-        onNodeWithText("Серверы / Double-hop").assertDoesNotExist()
+        onNodeWithText("Цепочка sing-box").assertDoesNotExist()
         scrollToTarget(
             settingsScrollState,
             DesktopSettingsNavTestTags.SCROLL_CONTAINER,
-            onNodeWithText("Цепочка sing-box"),
+            onNodeWithText("Серверы / Double-hop"),
         ).performClick()
         scrollToTarget(
             settingsScrollState,
@@ -102,7 +102,7 @@ class DesktopSettingsPageDestinationMatrixTest {
         runOnIdle {
             assertEquals(
                 listOf(
-                    SettingsDestination.Singbox,
+                    SettingsDestination.Servers,
                     SettingsDestination.AutoMode,
                     SettingsDestination.ByeDpi,
                     SettingsDestination.Urnetwork,

@@ -120,9 +120,12 @@ internal object DesktopBackupArchive {
             AUTOMATIC_SELECTION_VERSION.takeIf { selected.preferences.singboxAutoSelect },
             FPTN_SETTINGS_VERSION.takeIf {
                 val p = selected.preferences
-                p.fptnBypassMethod != FptnBypassMethod.DEFAULT || !p.fptnReconnectOnNetworkChange ||
-                    p.fptnReconnectOnIpChange || p.fptnMaxReconnectAttempts != 5 ||
-                    p.fptnReconnectPauseSeconds != 2 || !p.fptnResetServerOnDisconnect
+                p.fptnBypassMethod != FptnBypassMethod.DEFAULT ||
+                    !p.fptnReconnectOnNetworkChange ||
+                    p.fptnReconnectOnIpChange ||
+                    p.fptnMaxReconnectAttempts != 5 ||
+                    p.fptnReconnectPauseSeconds != 2 ||
+                    !p.fptnResetServerOnDisconnect
             },
             SAVED_BYEDPI_VERSION.takeIf { selected.byeDpiSettings.savedStrategies.isNotEmpty() },
             WARP_METADATA_VERSION.takeIf {
@@ -466,7 +469,9 @@ internal object DesktopBackupArchive {
                 fptnSniDomain = preferencesJson.optString("fptnSniDomain", DEFAULT_FPTN_SNI_DOMAIN),
                 fptnBypassMethod = if (version >= FPTN_SETTINGS_VERSION) {
                     FptnBypassMethod.valueOf(preferencesJson.getString("fptnBypassMethod"))
-                } else FptnBypassMethod.DEFAULT,
+                } else {
+                    FptnBypassMethod.DEFAULT
+                },
                 fptnReconnectOnNetworkChange = preferencesJson.optBoolean("fptnReconnectOnNetworkChange", true),
                 fptnReconnectOnIpChange = preferencesJson.optBoolean("fptnReconnectOnIpChange", false),
                 fptnMaxReconnectAttempts = preferencesJson.optString("fptnMaxReconnectAttempts", "5").toInt(),

@@ -180,13 +180,22 @@ class EngineDraftRecoveryComposeTest {
     fun savedTokenSurvivesFailedEditAndLeavingBeforeSave() {
         val original = token()
         val json = String(Base64.getDecoder().decode(original.removePrefix("fptn:")))
-        val replacement = "fptn:" + Base64.getEncoder().encodeToString(json.replace("Sample", "Replacement").toByteArray())
+        val replacement =
+            "fptn:" + Base64.getEncoder().encodeToString(json.replace("Sample", "Replacement").toByteArray())
         val model = mockk<FptnEngineSettingsViewModel>(relaxed = true)
-        val state = MutableStateFlow(FptnSettingsUiState(savedToken = original, tokenData = requireNotNull(FptnToken.parse(original))))
+        val state = MutableStateFlow(
+            FptnSettingsUiState(savedToken = original, tokenData = requireNotNull(FptnToken.parse(original))),
+        )
         every { model.uiState } returns state
         coEvery { model.onTokenSave(replacement) } throws IOException("write failed")
         val visible = mutableStateOf(true)
-        rule.setContent { OzeroTheme { if (visible.value) FptnEngineSettingsScreen(onBack = { visible.value = false }, viewModel = model) } }
+        rule.setContent {
+            OzeroTheme {
+                if (visible.value) {
+                    FptnEngineSettingsScreen(onBack = { visible.value = false }, viewModel = model)
+                }
+            }
+        }
         click("fptn_token_edit")
         edit("fptn_token_field", replacement)
         click("fptn_token_save")
@@ -197,7 +206,10 @@ class EngineDraftRecoveryComposeTest {
         click("fptn_token_edit")
         edit("fptn_token_field", "unsaved")
         tag("fptn_back").performClick()
-        rule.runOnIdle { assertEquals(original, state.value.savedToken); visible.value = true }
+        rule.runOnIdle {
+            assertEquals(original, state.value.savedToken)
+            visible.value = true
+        }
         click("fptn_token_edit")
         tag("fptn_token_field").assertTextContains(original)
         coEvery { model.onTokenSave(replacement) } returns Unit

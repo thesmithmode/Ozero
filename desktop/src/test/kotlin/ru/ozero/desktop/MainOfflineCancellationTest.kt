@@ -47,5 +47,4 @@ internal class MainOfflineCancellationTest : MainOrchestrationFixture() {
         }
         assertEquals(listOf("target:$engine"), events.toList())
     }
-
 }

@@ -179,12 +179,13 @@ internal class DesktopConfirmedHandoverRetryTest : MainDesktopActionFixture() {
     }
 
     @Test
-    fun `cancelling a matching retry restores the confirmed VPN`() {
+    fun `cancelling a matching retry leaves the confirmed VPN disconnected`() {
         configureRetry(original, cancelOnDisconnect = true)
         val result = desktop.retryDesktopHandover(prompt).get(5, TimeUnit.SECONDS)
         assertEquals(DesktopEngineStartOutcome.Cancelled, result)
-        assertTrue(routeActive.get())
+        assertFalse(routeActive.get())
         assertTrue(dispatched.get())
+        assertEquals(listOf(false), commands)
     }
 
     @Test
@@ -227,6 +228,7 @@ internal class DesktopConfirmedHandoverRetryTest : MainDesktopActionFixture() {
 
     private val routeActive = AtomicBoolean(true)
     private val dispatched = AtomicBoolean(false)
+    private val commands = mutableListOf<Boolean>()
 
     private fun configureRetry(route: DesktopVpnRouteOwner, cancelOnDisconnect: Boolean = false) {
         val slot = localWarpSlot("Selected")
@@ -239,6 +241,7 @@ internal class DesktopConfirmedHandoverRetryTest : MainDesktopActionFixture() {
             snapshot = { if (routeActive.get()) setOf(route) else emptySet() },
             send = { connect ->
                 dispatched.set(true)
+                commands += connect
                 routeActive.set(connect)
                 if (!connect && cancelOnDisconnect) check(cancelKaringHandover("WARP"))
                 true

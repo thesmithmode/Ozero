@@ -31,7 +31,10 @@ internal class UrnetworkDesktopTrafficHistory(
         if (delta > 0) {
             val key = today.toString()
             val current = properties.getProperty(key)?.toLongOrNull()?.coerceAtLeast(0) ?: 0
-            properties.setProperty(key, (if (Long.MAX_VALUE - current < delta) Long.MAX_VALUE else current + delta).toString())
+            properties.setProperty(
+                key,
+                (if (Long.MAX_VALUE - current < delta) Long.MAX_VALUE else current + delta).toString(),
+            )
         }
         properties.stringPropertyNames().filter { it != LAST }.forEach { key ->
             val date = runCatching { LocalDate.parse(key) }.getOrNull()
@@ -54,5 +57,7 @@ internal class UrnetworkDesktopTrafficHistory(
         bytes.inputStream().use { load(it) }
     }
 
-    private companion object { const val LAST = "last_cumulative" }
+    private companion object {
+        const val LAST = "last_cumulative"
+    }
 }

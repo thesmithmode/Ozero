@@ -6,9 +6,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import java.awt.image.BufferedImage
@@ -37,15 +39,25 @@ internal class DesktopViewportTest : OzeroDesktopAppNavigationTestFixture() {
                     capture(tab.name, width, height)
                     back()
                     assertEquals(DesktopTab.Home, fixture.navigationState.selectedTabState.value)
+                    assertEquals(null, fixture.navigationState.settingsDestinationState.value)
                 }
                 for (destination in SettingsDestination.entries) {
                     runOnIdle { fixture.navigationState.openHomeDestination(destination) }
                     settle()
-                    onNodeWithContentDescription("Назад").assertIsDisplayed()
+                    assertEquals(DesktopTab.Settings, fixture.navigationState.selectedTabState.value)
                     assertEquals(destination, fixture.navigationState.settingsDestinationState.value)
                     // Raw log content is never included in the visual report.
                     if (destination != SettingsDestination.Logs) capture(destination.name, width, height)
-                    back()
+                    val revision = fixture.navigationState.revision
+                    val backControl = when (destination) {
+                        SettingsDestination.ByeDpi -> onNodeWithTag("byedpi_back")
+                        SettingsDestination.Fptn -> onNodeWithTag("fptn_back")
+                        SettingsDestination.Singbox -> onNodeWithTag("singbox_back_button")
+                        else -> onNodeWithContentDescription("Назад")
+                    }
+                    backControl.assertIsDisplayed().assertIsEnabled().performClick()
+                    settle()
+                    assertEquals(revision + 1, fixture.navigationState.revision)
                     assertEquals(DesktopTab.Home, fixture.navigationState.selectedTabState.value)
                     assertEquals(null, fixture.navigationState.settingsDestinationState.value)
                 }

@@ -112,8 +112,10 @@ class EngineSettingsSharedScreenshotTest {
                             operationPending = false,
                             failure = null,
                             onSelectServer = {},
-                            bypassMethod = bypass.value,
-                            onBypassMethodChange = { bypass.value = it },
+                            advanced = FptnAdvancedSettings(
+                                bypassMethod = bypass.value,
+                                onBypassMethodChange = { bypass.value = it },
+                            ),
                         )
                     }
                 }
@@ -147,22 +149,28 @@ class EngineSettingsSharedScreenshotTest {
                     sniEditorState = FptnSniEditorUiState(DEFAULT_FPTN_SNI_DOMAIN, DEFAULT_FPTN_SNI_DOMAIN, null),
                     sniEditorActions = FptnSniEditorUiActions({}, {}, {}),
                     state = DesktopVpnController.State.STOPPED, operationPending = false, failure = null,
-                    onSelectServer = {}, preferences = preferences.value,
-                    onExperimentalSave = { network, ip, attempts, pause, reset ->
-                        saves++
-                        preferences.value = preferences.value.copy(
-                            fptnReconnectOnNetworkChange = network, fptnReconnectOnIpChange = ip,
-                            fptnMaxReconnectAttempts = attempts, fptnReconnectPauseSeconds = pause,
-                            fptnResetServerOnDisconnect = reset,
-                        )
-                    },
+                    onSelectServer = {},
+                    advanced = FptnAdvancedSettings(
+                        preferences = preferences.value,
+                        onExperimentalSave = { network, ip, attempts, pause, reset ->
+                            saves++
+                            preferences.value = preferences.value.copy(
+                                fptnReconnectOnNetworkChange = network, fptnReconnectOnIpChange = ip,
+                                fptnMaxReconnectAttempts = attempts, fptnReconnectPauseSeconds = pause,
+                                fptnResetServerOnDisconnect = reset,
+                            )
+                        },
+                    ),
                 )
             }
         }
         onNodeWithTag("fptn_experimental_button").performScrollTo().performClick()
         onNodeWithTag("fptn_exp_max_attempts").performSemanticsAction(SemanticsActions.SetProgress) { it(10f) }
         onNodeWithTag("fptn_exp_cancel").performClick()
-        runOnIdle { assertEquals(0, saves); assertEquals(5, preferences.value.fptnMaxReconnectAttempts) }
+        runOnIdle {
+            assertEquals(0, saves)
+            assertEquals(5, preferences.value.fptnMaxReconnectAttempts)
+        }
         onNodeWithTag("fptn_experimental_button").performScrollTo().performClick()
         onNodeWithText("Число попыток: 5").assertExists()
         onNodeWithTag("fptn_exp_max_attempts").performSemanticsAction(SemanticsActions.SetProgress) { it(7f) }

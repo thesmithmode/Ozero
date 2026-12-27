@@ -224,7 +224,9 @@ private fun SharedTrafficTotalCard(totalBytes: Long, labels: SharedTrafficLabels
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    SharedTrafficTotal(labelPadding = Modifier.padding(end = 8.dp), totalBytes = totalBytes, labels = labels)
+                    SharedTrafficTotal(
+                        labelPadding = Modifier.padding(end = 8.dp), totalBytes = totalBytes, labels = labels,
+                    )
                 }
             }
         }

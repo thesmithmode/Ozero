@@ -40,3 +40,55 @@ class ScreenPairTest(unittest.TestCase):
             damaged[-1] ^= 1
             (root / "home.png").write_bytes(damaged)
             self.assertTrue(check_screens(root, pairs, "android"))
+
+    def test_manifest_rejects_missing_duplicate_or_changed_pair(self):
+        from scripts.coverage.screen_pairs import EXPECTED_PAIRS, validate_manifest
+
+        pairs = [dict(file=name, width=width, height=height, desktop_class=owner)
+                 for name, width, height, owner in EXPECTED_PAIRS]
+        self.assertEqual([], validate_manifest(pairs))
+        self.assertTrue(validate_manifest(pairs[1:]))
+        self.assertTrue(validate_manifest(pairs + [pairs[0]]))
+        changed = [dict(pair) for pair in pairs]
+        changed[0]['desktop_class'] = 'ru.ozero.desktop.OtherTest'
+        self.assertTrue(validate_manifest(changed))
+        changed = [dict(pair) for pair in pairs]
+        changed[0]['height'] += 1
+        self.assertTrue(validate_manifest(changed))
+
+    def test_wrong_shard_is_not_silently_accepted(self):
+        from scripts.coverage.screen_pairs import validate_manifest
+
+        self.assertTrue(validate_manifest([], 'not-a-windows-shard'))
+
+    def test_servers_pairs_cannot_be_removed_or_reassigned(self):
+        from scripts.coverage.screen_pairs import EXPECTED_PAIRS, validate_manifest
+
+        pairs = [dict(file=name, width=width, height=height, desktop_class=owner)
+                 for name, width, height, owner in EXPECTED_PAIRS]
+        for name in ('servers-empty-360.png', 'servers-selected-360.png'):
+            pair = next(pair for pair in pairs if pair['file'] == name)
+            self.assertEqual('ru.ozero.desktop.settings.ServersComparisonScreenshotTest', pair['desktop_class'])
+            self.assertEqual((360, 640), (pair['width'], pair['height']))
+            self.assertTrue(validate_manifest([item for item in pairs if item is not pair]))
+            changed = [dict(item, desktop_class='ru.ozero.desktop.OtherTest') if item is pair else item
+                       for item in pairs]
+            self.assertTrue(validate_manifest(changed))
+
+    def test_windows_shard_requires_the_assigned_class_to_have_run(self):
+        from scripts.coverage.screen_pairs import check_shard_reports
+
+        owner = 'ru.ozero.desktop.OnboardingProductionScreenshotTest'
+        pairs = [{'file': 'onboarding-language-360x640.png', 'width': 360,
+                  'height': 640, 'desktop_class': owner}]
+        shard = shard_for(owner)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.assertTrue(check_shard_reports(root, pairs, shard))
+            report = root / ('TEST-' + owner + '.xml')
+            report.write_text('<testsuite><testcase classname="wrong" name="x"/></testsuite>')
+            self.assertTrue(check_shard_reports(root, pairs, shard))
+            report.write_text(f'<testsuite><testcase classname="{owner}" name="x"><skipped/></testcase></testsuite>')
+            self.assertTrue(check_shard_reports(root, pairs, shard))
+            report.write_text(f'<testsuite><testcase classname="{owner}" name="x"/></testsuite>')
+            self.assertEqual([], check_shard_reports(root, pairs, shard))

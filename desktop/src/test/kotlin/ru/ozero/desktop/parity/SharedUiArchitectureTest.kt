@@ -33,6 +33,24 @@ private const val RESOURCES = "desktop/src/main/resources/"
 private data class Snapshot(val kotlin: Map<String, String>, val resources: Map<String, String>)
 private data class RequiredRoute(val path: String, val host: String, val target: String)
 
+private val fptnRoutes = listOf(
+    RequiredRoute(
+        "${ANDROID}ru/ozero/app/ui/settings/engines/FptnEngineSettingsScreen.kt",
+        "FptnEngineSettingsScreen",
+        "ru.ozero.app.ui.settings.engines.FptnSharedScreen",
+    ),
+    RequiredRoute(
+        "${DESKTOP}ru/ozero/desktop/settings/FptnDesktopSettingsScreen.kt",
+        "FptnDesktopSettingsScreen",
+        "ru.ozero.app.ui.settings.engines.FptnSharedScreen",
+    ),
+    RequiredRoute(
+        "${SHARED}ru/ozero/app/ui/settings/engines/FptnSharedScreen.kt",
+        "FptnSharedScreen",
+        "ru.ozero.app.ui.settings.engines.FptnSettingsContent",
+    ),
+)
+
 private class UiGuard(private val factory: KtPsiFactory) {
     private fun parse(sources: Map<String, String>): Map<String, KtFile> =
         sources.mapValues { (path, text) -> factory.createFile(path.substringAfterLast('/'), text) }
@@ -63,8 +81,9 @@ private class UiGuard(private val factory: KtPsiFactory) {
                 ) &&
                 function.annotationEntries.any { it.shortName?.asString() == "Composable" } &&
                 children<KtCallExpression>(function).any { call ->
-                    val isDialogHelper = path == "${DESKTOP}ru/ozero/desktop/settings/SingboxProfileSettingsScreen.kt" &&
-                        function.name in setOf(
+                    val isDialogHelper =
+                        path == "${DESKTOP}ru/ozero/desktop/settings/SingboxProfileSettingsScreen.kt" &&
+                            function.name in setOf(
                             "DesktopSingboxDialogs", "DesktopSingboxProfileDialog", "DesktopSingboxStatusDialog",
                         )
                     val inDialog = generateSequence(call.parent) { it.parent }.takeWhile { it != function }
@@ -242,8 +261,8 @@ private class UiGuard(private val factory: KtPsiFactory) {
             val inSlot = generateSequence(call.parent) { it.parent }.takeWhile { it != host }
                 .filterIsInstance<org.jetbrains.kotlin.psi.KtValueArgument>()
                 .any { it.getArgumentName()?.text == "extraDialogs" }
-            if (inSlot && (name.firstOrNull()?.isUpperCase() == true || name in localComposables) &&
-                name != "DesktopSingboxDialogs") {
+            val isComposable = name.firstOrNull()?.isUpperCase() == true || name in localComposables
+            if (inSlot && isComposable && name != "DesktopSingboxDialogs") {
                 errors += name
             } else if (!inSlot && (name in layoutCalls || name == "AlertDialog")) {
                 errors += name
@@ -254,12 +273,16 @@ private class UiGuard(private val factory: KtPsiFactory) {
                 val name = call.calleeExpression?.text ?: return@callLoop
                 val inDialog = generateSequence(call.parent) { it.parent }.takeWhile { it != function }
                     .filterIsInstance<KtCallExpression>()
-                    .any { it.calleeExpression?.text in setOf(
-                        "AlertDialog", "SingboxConfirmDialog", "SingboxSubscriptionEditorDialog",
-                    ) }
-                if (!inDialog && (name.firstOrNull()?.isUpperCase() == true || name in localComposables) &&
-                    name != "AlertDialog" && name !in allowed
-                ) errors += name
+                    .any {
+                        it.calleeExpression?.text in setOf(
+                            "AlertDialog", "SingboxConfirmDialog", "SingboxSubscriptionEditorDialog",
+                        )
+                    }
+                val isComposable = name.firstOrNull()?.isUpperCase() == true || name in localComposables
+                val isAllowed = name == "AlertDialog" || name in allowed
+                if (!inDialog && isComposable && !isAllowed) {
+                    errors += name
+                }
             }
         }
         return errors
@@ -271,10 +294,11 @@ private class UiGuard(private val factory: KtPsiFactory) {
             val file = files[route.path] ?: return@filterNot false
             val targetName = route.target.substringAfterLast('.')
             val targetPackage = route.target.substringBeforeLast('.')
-            val targetExists = files.filterKeys { it.startsWith(SHARED) }.values.any { source ->
+            val targetOwners = files.filterKeys { it.startsWith(SHARED) }.filterValues { source ->
                 source.packageFqName.asString() == targetPackage &&
                     source.declarations.filterIsInstance<KtNamedFunction>().any { it.name == targetName }
-            }
+            }.keys
+            val targetExists = targetOwners.isNotEmpty()
             val imports = file.importDirectives.mapNotNull { directive ->
                 if (directive.importedFqName?.asString() == route.target) directive.aliasName ?: targetName else null
             }.toSet()
@@ -293,7 +317,11 @@ private class UiGuard(private val factory: KtPsiFactory) {
                                     name != null &&
                                     (
                                         (name !in localNames && name in imports) ||
-                                            (name == targetName && file.packageFqName.asString() == targetPackage)
+                                            (
+                                                name == targetName &&
+                                                    file.packageFqName.asString() == targetPackage &&
+                                                    (name !in localNames || targetOwners.singleOrNull() == route.path)
+                                                )
                                         )
                                 )
                     }
@@ -443,9 +471,11 @@ class SharedUiArchitectureTest {
         ).forEach { anchor ->
             val changed = source.replaceFirst(anchor, "Column {}\n$anchor")
             assertTrue(changed != source)
-            assertTrue(guard.singboxHostLayoutOutsideDialogs(
-                original.copy(kotlin = original.kotlin + (path to changed)),
-            ).isNotEmpty())
+            assertTrue(
+                guard.singboxHostLayoutOutsideDialogs(
+                    original.copy(kotlin = original.kotlin + (path to changed)),
+                ).isNotEmpty(),
+            )
         }
     }
 
@@ -459,9 +489,11 @@ class SharedUiArchitectureTest {
             "extraPlatformContent()\nDesktopSingboxDialogs(dialogs, inputs, actions)",
         ) + "\n@Composable fun extraPlatformContent() { Column {} }\n"
         assertTrue(changed != source)
-        assertTrue(guard.singboxHostLayoutOutsideDialogs(
-            original.copy(kotlin = original.kotlin + (path to changed)),
-        ).isNotEmpty())
+        assertTrue(
+            guard.singboxHostLayoutOutsideDialogs(
+                original.copy(kotlin = original.kotlin + (path to changed)),
+            ).isNotEmpty(),
+        )
     }
 
     @Test
@@ -482,6 +514,8 @@ class SharedUiArchitectureTest {
         fun s(path: String, host: String, target: String) =
             RequiredRoute("${SHARED}ru/ozero/app/ui/" + path, host, target)
         val routes = listOf(
+            a("servers/ServersScreen.kt", "ServersScreenContent", "ru.ozero.app.ui.servers.SharedServersScreen"),
+            d("settings/DesktopServersAdapter.kt", "DesktopServers", "ru.ozero.app.ui.servers.SharedServersScreen"),
             a("settings/SettingsScreen.kt", "SettingsScreenContent", "ru.ozero.app.ui.settings.SettingsScreenRenderer"),
             d("DesktopSettingsPage.kt", "SettingsPage", "ru.ozero.app.ui.settings.SettingsScreenRenderer"),
             s(
@@ -535,12 +569,6 @@ class SharedUiArchitectureTest {
             ),
             d("DesktopWarpTransportSettings.kt", "AppSettingsWarpTransports", engines + "WarpMasqueSettingsContent"),
             a(
-                "settings/engines/FptnEngineSettingsScreen.kt",
-                "FptnEngineSettingsScreen",
-                engines + "FptnSettingsContent",
-            ),
-            d("settings/FptnDesktopSettingsScreen.kt", "FptnDesktopSettingsScreen", engines + "FptnSettingsContent"),
-            a(
                 "settings/engines/UrnetworkEngineSettingsScreen.kt",
                 "LocationListContent",
                 engines + "UrnetworkReadyContent",
@@ -550,17 +578,23 @@ class SharedUiArchitectureTest {
                 "UrnetworkDesktopSettingsScreen",
                 engines + "UrnetworkReadyContent",
             ),
-            a("backup/BackupScreen.kt", "BackupScreen", "ru.ozero.app.ui.backup.BackupScreenContent"),
-            d("DesktopBackupScreen.kt", "DesktopBackupScreen", "ru.ozero.app.ui.backup.BackupScreenContent"),
-            a("settings/LanguageScreen.kt", "LanguageScreenContent", "ru.ozero.app.ui.settings.LanguageList"),
-            d("settings/DesktopLanguageScreen.kt", "DesktopLanguageScreen", "ru.ozero.app.ui.settings.LanguageList"),
+            s("backup/BackupScreenContent.kt", "SharedBackupScreen", "ru.ozero.app.ui.backup.BackupScreenContent"),
+            s("settings/LanguageScreenContent.kt", "SharedLanguageScreen", "ru.ozero.app.ui.settings.LanguageList"),
+            s("stats/SharedTrafficStatsScreen.kt", "SharedTrafficStatsScreen", "ru.ozero.app.ui.stats.TrafficStatsList"),
+            a("onboarding/OnboardingScreen.kt", "OnboardingContentInternal", "ru.ozero.app.ui.onboarding.SharedOnboardingScreen"),
+            d("DesktopOnboardingScreen.kt", "DesktopOnboardingScreen", "ru.ozero.app.ui.onboarding.SharedOnboardingScreen"),
+            s("onboarding/OnboardingPages.kt", "OnboardingBackup", "ru.ozero.app.ui.backup.SharedBackupScreen"),
+            a("backup/BackupScreen.kt", "BackupScreen", "ru.ozero.app.ui.backup.SharedBackupScreen"),
+            d("DesktopBackupScreen.kt", "DesktopBackupScreen", "ru.ozero.app.ui.backup.SharedBackupScreen"),
+            a("settings/LanguageScreen.kt", "LanguageScreenContent", "ru.ozero.app.ui.settings.SharedLanguageScreen"),
+            d("settings/DesktopLanguageScreen.kt", "DesktopLanguageScreen", "ru.ozero.app.ui.settings.SharedLanguageScreen"),
             a("logs/LogsScreen.kt", "LogsBody", "ru.ozero.app.ui.logs.SharedLogsScreen"),
             d("DesktopLogsScreen.kt", "DesktopLogsScreen", "ru.ozero.app.ui.logs.SharedLogsScreen"),
-            a("stats/TrafficStatsScreen.kt", "TrafficStatsScreenContent", "ru.ozero.app.ui.stats.TrafficStatsList"),
+            a("stats/TrafficStatsScreen.kt", "TrafficStatsScreenContent", "ru.ozero.app.ui.stats.SharedTrafficStatsScreen"),
             d(
                 "settings/DesktopTrafficStatsScreen.kt",
                 "DesktopTrafficStatsScreen",
-                "ru.ozero.app.ui.stats.TrafficStatsList",
+                "ru.ozero.app.ui.stats.SharedTrafficStatsScreen",
             ),
             a(
                 "settings/engines/singbox/SingboxAdvancedSettingsScreen.kt",
@@ -573,8 +607,52 @@ class SharedUiArchitectureTest {
                 engines + "SingboxAdvancedScreen",
             ),
         )
-        val violations = guard.missingRequiredRoutes(current(), routes)
+        val violations = guard.missingRequiredRoutes(current(), routes + fptnRoutes)
         assertTrue(violations.isEmpty(), violations.joinToString("\n"))
+    }
+
+    @Test
+    fun `servers adapters reject a platform screen substituted for the shared screen`() = withGuard { guard ->
+        val snapshot = current()
+        val routes = listOf(
+            RequiredRoute("${ANDROID}ru/ozero/app/ui/servers/ServersScreen.kt",
+                "ServersScreenContent", "ru.ozero.app.ui.servers.SharedServersScreen"),
+            RequiredRoute("${DESKTOP}ru/ozero/desktop/settings/DesktopServersAdapter.kt",
+                "DesktopServers", "ru.ozero.app.ui.servers.SharedServersScreen"),
+        )
+        assertTrue(guard.missingRequiredRoutes(snapshot, routes).isEmpty())
+        routes.forEach { route ->
+            val source = snapshot.kotlin.getValue(route.path)
+            val substituted = source.replace("SharedServersScreen(", "PlatformServersScreen(") +
+                "\nfun PlatformServersScreen() {}\n"
+            assertTrue(source != substituted)
+            assertTrue(guard.missingRequiredRoutes(
+                snapshot.copy(kotlin = snapshot.kotlin + (route.path to substituted)), listOf(route),
+            ).isNotEmpty())
+        }
+    }
+
+    @Test
+    fun `fptn routes reject missing and substituted calls on both platforms and in shared screen`() = withGuard { guard ->
+        val original = current()
+        assertTrue(guard.missingRequiredRoutes(original, fptnRoutes).isEmpty())
+        fptnRoutes.forEach { route ->
+            val source = original.kotlin.getValue(route.path)
+            val target = route.target.substringAfterLast('.')
+            val substitute = if (target == "FptnSharedScreen") "FptnSettingsContent" else "FptnTokenCard"
+            listOf("MissingFptnCall", substitute).forEach { replacement ->
+                val changed = source.replace("$target(", "$replacement(")
+                assertTrue(changed != source)
+                val mutated = original.copy(kotlin = original.kotlin + (route.path to changed))
+                assertTrue(guard.missingRequiredRoutes(mutated, fptnRoutes).isNotEmpty())
+            }
+        }
+        fptnRoutes.take(2).forEach { route ->
+            val source = original.kotlin.getValue(route.path)
+            val substitute = source + "\nfun FptnSharedScreen() {}\n"
+            val mutated = original.copy(kotlin = original.kotlin + (route.path to substitute))
+            assertTrue(guard.missingRequiredRoutes(mutated, fptnRoutes).isNotEmpty())
+        }
     }
 
     @Test
@@ -608,11 +686,15 @@ class SharedUiArchitectureTest {
         val route = RequiredRoute(path, "Renderer", "shared.Frame")
         val valid = Snapshot(mapOf(path to "package shared\nfun Frame() {}\nfun Renderer() { Frame() }"), emptyMap())
         assertTrue(guard.missingRequiredRoutes(valid, listOf(route)).isEmpty())
+        val duplicate = valid.copy(kotlin = valid.kotlin + ("${SHARED}Other.kt" to "package shared\nfun Frame() {}"))
+        assertTrue(guard.missingRequiredRoutes(duplicate, listOf(route)).isNotEmpty())
         val platformPath = "${DESKTOP}Settings.kt"
         val platformRoute = RequiredRoute(platformPath, "Renderer", "shared.Frame")
-        val substitute = valid.copy(kotlin = valid.kotlin + (
-            platformPath to "import shared.Frame\nfun Frame() {}\nfun Renderer() { Frame() }"
-            ))
+        val substitute = valid.copy(
+            kotlin = valid.kotlin + (
+                platformPath to "import shared.Frame\nfun Frame() {}\nfun Renderer() { Frame() }"
+            ),
+        )
         assertTrue(guard.missingRequiredRoutes(substitute, listOf(platformRoute)).isNotEmpty())
     }
 

@@ -23,8 +23,11 @@ import ru.ozero.app.ui.theme.OzeroPalette
 
 @Composable
 fun UrnetworkLoadingContent(modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         CircularProgressIndicator()
     }
 }
@@ -140,8 +143,12 @@ fun UrnetworkSettingsCard(state: UrnetworkSettingsState, actions: UrnetworkSetti
         },
         traffic = {
             UrnetworkSharedTrafficRow(title = state.trafficTitle, onClick = actions.openTraffic, value = {
-                Text(state.trafficValue, style = MaterialTheme.typography.bodySmall, color = if (state.trafficSecondaryColor) OzeroPalette.Text2 else Color.Unspecified,
-                    modifier = state.trafficTag?.let { Modifier.testTag(it) } ?: Modifier)
+                Text(
+                    state.trafficValue,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (state.trafficSecondaryColor) OzeroPalette.Text2 else Color.Unspecified,
+                    modifier = state.trafficTag?.let { Modifier.testTag(it) } ?: Modifier,
+                )
                 state.trafficExtra?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             })
         },
@@ -177,8 +184,10 @@ fun UrnetworkInsufficientBalanceBanner(title: String, message: String, modifier:
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall, color = OzeroPalette.StateDanger)
-            Text(message, style = MaterialTheme.typography.bodyMedium, color = OzeroPalette.Text2,
-                modifier = Modifier.padding(top = 6.dp))
+            Text(
+                message, style = MaterialTheme.typography.bodyMedium, color = OzeroPalette.Text2,
+                modifier = Modifier.padding(top = 6.dp),
+            )
         }
     }
 }

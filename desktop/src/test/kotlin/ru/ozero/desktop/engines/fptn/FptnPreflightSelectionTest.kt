@@ -3,8 +3,8 @@ package ru.ozero.desktop.engines.fptn
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -16,7 +16,8 @@ class FptnPreflightSelectionTest {
     fun `first authenticated candidate wins and batch is closed before cleanup`() {
         val started = CountDownLatch(2)
         var cleaned = false
-        val result = selectFptnPreflight(listOf(1, 2), true, { false },
+        val result = selectFptnPreflight(
+            listOf(1, 2), true, { false },
             authenticate = { candidate, timeout, gate ->
                 assertEquals(10_000L, timeout)
                 started.countDown()
@@ -43,7 +44,8 @@ class FptnPreflightSelectionTest {
         val concurrent = AtomicInteger()
         val peak = AtomicInteger()
         val gateFirstBatch = CountDownLatch(16)
-        val result = selectFptnPreflight((1..17).toList(), true, { false },
+        val result = selectFptnPreflight(
+            (1..17).toList(), true, { false },
             authenticate = { candidate, _, _ ->
                 val active = concurrent.incrementAndGet()
                 peak.updateAndGet { maxOf(it, active) }
@@ -66,7 +68,8 @@ class FptnPreflightSelectionTest {
     @Test
     fun `manual mode retries only the selected server and uses manual timeout`() {
         val seen = mutableListOf<Pair<Int, Long>>()
-        val result = selectFptnPreflight(listOf(4), false, { false },
+        val result = selectFptnPreflight(
+            listOf(4), false, { false },
             authenticate = { candidate, timeout, _ ->
                 synchronized(seen) { seen.add(candidate to timeout) }
                 if (seen.size == 1) throw FptnRetryableEndpointFailure("unavailable")
@@ -82,7 +85,8 @@ class FptnPreflightSelectionTest {
     fun `rejected credential waits for all candidates and stops after the pass`() {
         val attempts = AtomicInteger()
         assertThrows(FptnCredentialRejected::class.java) {
-            selectFptnPreflight(listOf(1, 2, 3), true, { false },
+            selectFptnPreflight(
+                listOf(1, 2, 3), true, { false },
                 authenticate = { candidate, _, _ ->
                     attempts.incrementAndGet()
                     if (candidate == 1) throw FptnCredentialRejected()
@@ -97,9 +101,13 @@ class FptnPreflightSelectionTest {
     @Test
     fun `successful candidate wins over a rejected credential`() {
         val rejected = CountDownLatch(1)
-        val result = selectFptnPreflight(listOf(1, 2), true, { false },
+        val result = selectFptnPreflight(
+            listOf(1, 2), true, { false },
             authenticate = { candidate, _, _ ->
-                if (candidate == 1) { rejected.countDown(); throw FptnCredentialRejected() }
+                if (candidate == 1) {
+                    rejected.countDown()
+                    throw FptnCredentialRejected()
+                }
                 assertTrue(rejected.await(2, TimeUnit.SECONDS))
                 candidate
             },
@@ -113,7 +121,8 @@ class FptnPreflightSelectionTest {
         val cancelled = AtomicBoolean(false)
         var cleaned = false
         assertThrows(CancellationException::class.java) {
-            selectFptnPreflight(listOf(1), true, { cancelled.get() },
+            selectFptnPreflight(
+                listOf(1), true, { cancelled.get() },
                 authenticate = { _, _, gate ->
                     cancelled.set(true)
                     while (!gate.closed) Thread.yield()

@@ -36,7 +36,12 @@ class DesktopBackupScreenTest {
         setContent {
             OzeroDesktopTheme {
                 Box(Modifier.size(360.dp, 260.dp)) {
-                    DesktopBackupScreen(message = null, busy = false, onExport = { exports++ }, onImport = { imports++ })
+                    DesktopBackupScreen(
+                        message = null,
+                        busy = false,
+                        onExport = { exports++ },
+                        onImport = { imports++ },
+                    )
                 }
             }
         }
@@ -49,7 +54,8 @@ class DesktopBackupScreenTest {
             val lineWidth = layout.getLineRight(0) - layout.getLineLeft(0)
             org.junit.jupiter.api.Assertions.assertTrue(
                 lineWidth <= layout.size.width + 1f &&
-                    layout.getLineLeft(0) >= -1f && layout.getLineRight(0) <= layout.size.width + 1f,
+                    layout.getLineLeft(0) >= -1f &&
+                    layout.getLineRight(0) <= layout.size.width + 1f,
                 "$title line width: $lineWidth, available: ${layout.size.width}",
             )
             assertFalse(

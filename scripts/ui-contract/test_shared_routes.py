@@ -126,6 +126,45 @@ def require_root_renderer(source, function, renderer, allowed=()):
         raise AssertionError(f'{function}: unexpected root renderers {calls}')
 
 
+def require_servers_settings_link(source):
+    source = re.sub(r'//[^\n]*|/\*[\s\S]*?\*/', '', source)
+    pattern = (r'SettingsOverviewLink\s*\(\s*desktopString\("settings_servers_title"\)\s*,'
+               r'\s*desktopString\("settings_servers_summary"\)\s*,'
+               r'\s*\{\s*onNavigate\(SettingsDestination\.Servers\)\s*}\s*,?\s*\)')
+    if len(re.findall(pattern, source)) != 1:
+        raise AssertionError('servers settings link must open the servers destination')
+
+
+def require_backup_dialog_adapter(source):
+    require_root_renderer(source, 'BackupScreen', 'SharedBackupScreen', ('OnboardingBackupDialogs',))
+    backup = remove_dead_blocks(body(source, 'BackupScreen'))
+    if len(re.findall(r'(?<![\w.])OnboardingBackupDialogs\s*\(\s*backup\s*\)', backup)) != 1:
+        raise AssertionError('BackupScreen must invoke its dialog adapter exactly once')
+    require_root_renderer(source, 'CategoryPickerDialog', 'BackupCategoryPicker')
+    code = remove_dead_blocks(body(source, 'OnboardingBackupDialogs'))
+    calls = re.findall(r'(?<![\w.@])([A-Z][A-Za-z0-9_]*)\s*(?=[({])', code)
+    if calls != ['CategoryPickerDialog']:
+        raise AssertionError(f'OnboardingBackupDialogs: unexpected UI calls {calls}')
+    local_composables = re.findall(
+        r'@Composable\s+(?:(?:private|internal|public)\s+)?fun\s+([A-Za-z_]\w*)\s*\(',
+        clean(source),
+    )
+    for name in local_composables:
+        if name == 'CategoryPickerDialog':
+            continue
+        if re.search(r'(?<![\w.])' + re.escape(name) + r'\s*\(', code):
+            raise AssertionError(f'OnboardingBackupDialogs: unexpected local composable {name}')
+    for pattern in (
+        r'controller\.preview\?\.let\s*\{\s*pending\s*->',
+        r'key\s*\(\s*pending\.id\s*\)',
+        r'controller\.viewModel\.confirmPreview\s*\(\s*pending\.id\s*,\s*selected\s*\)',
+        r'controller\.viewModel\.cancelPreview\s*\(\s*pending\.id\s*\)',
+        r'confirmEnabled\s*=\s*!controller\.durableBlocked',
+    ):
+        if not re.search(pattern, code):
+            raise AssertionError('OnboardingBackupDialogs: missing import dialog behavior')
+
+
 def require_settings_renderer(source):
     require_root_renderer(source, 'SettingsScreenRenderer', 'SettingsScreenFrame')
     code = body(source, 'SettingsScreenRenderer')
@@ -240,12 +279,45 @@ def read(path):
 
 
 class SharedRoutes(unittest.TestCase):
+    def test_servers_callbacks_reject_other_destinations_and_lost_back(self):
+        android = read(ANDROID + 'RootNavigationScreens.kt')
+        android_pattern = r'onOpenServers\s*=\s*\{\s*destination\.open\(TopScreen\.Servers\)\s*}'
+        self.assertRegex(body(android, 'RootNavigationScreens'), android_pattern)
+        for replacement in ('TopScreen.SingboxSettings', 'TopScreen.About'):
+            changed = android.replace('onOpenServers = { destination.open(TopScreen.Servers) }',
+                                      'onOpenServers = { destination.open(' + replacement + ') }', 1)
+            with self.assertRaises(AssertionError):
+                self.assertRegex(body(changed, 'RootNavigationScreens'), android_pattern)
+        desktop = read(DESKTOP + 'DesktopAppSettingsContent.kt')
+        desktop_pattern = (r'SettingsDestination\.Servers\s*\)\s*\{\s*DesktopServers\s*\('
+                           r'\s*onBack\s*=\s*navigationState::back\s*,\s*modifier\s*=\s*modifier\s*\)')
+        self.assertRegex(body(desktop, 'AppSettings'), desktop_pattern)
+        for original, replacement in (('onBack = navigationState::back', 'onBack = {}'),
+                                      ('modifier = modifier', 'modifier = Modifier')):
+            anchor = 'DesktopServers(onBack = navigationState::back, modifier = modifier)'
+            self.assertIn(anchor, desktop)
+            changed = desktop.replace(anchor, anchor.replace(original, replacement), 1)
+            with self.assertRaises(AssertionError):
+                self.assertRegex(body(changed, 'AppSettings'), desktop_pattern)
+
+    def test_servers_settings_link_rejects_replacement(self):
+        source = read(DESKTOP + 'DesktopSettingsPage.kt')
+        require_servers_settings_link(source)
+        for original, replacement in (
+            ('onNavigate(SettingsDestination.Servers)', 'onNavigate(SettingsDestination.Singbox)'),
+            ('onNavigate(SettingsDestination.Servers)', 'onNavigate(SettingsDestination.About)'),
+            ('desktopString("settings_servers_title")', 'desktopString("settings_title")'),
+        ):
+            self.assertIn(original, source)
+            with self.assertRaises(AssertionError):
+                require_servers_settings_link(source.replace(original, replacement, 1))
+
     def test_android_routes_and_adapters(self):
         nav = read(ANDROID + 'RootNavigationScreens.kt')
         for route, screen in [('Settings', 'SettingsScreen'), ('Logs', 'LogsScreen'), ('Backup', 'BackupScreen'),
                               ('WarpEngineSettings', 'WarpMasqueSettingsScreen'),
                               ('MasqueSettings', 'WarpMasqueSettingsScreen'), ('Language', 'LanguageScreen'),
-                              ('About', 'AboutScreen'), ('FptnSettings', 'FptnEngineSettingsScreen'),
+                              ('About', 'AboutScreen'), ('Servers', 'ServersScreen'), ('FptnSettings', 'FptnEngineSettingsScreen'),
                               ('AutoModeSettings', 'AutoModeSettingsScreen'), ('OperaSettings', 'OperaEngineSettingsScreen'),
                               ('ByeDpiEngineSettings', 'ByeDpiEngineSettingsScreen'),
                               ('GfVpnSettings', 'GfVpnSettingsScreen'),
@@ -261,6 +333,8 @@ class SharedRoutes(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     require_route(changed, 'RootNavigationScreens', route_pattern, screen)
         for path, caller, callee in [
+            ('servers/ServersScreen.kt', 'ServersScreen', 'ServersScreenContent'),
+            ('servers/ServersScreen.kt', 'ServersScreenContent', 'SharedServersScreen'),
             ('stats/TrafficStatsScreen.kt', 'TrafficStatsScreen', 'TrafficStatsScreenContent'),
             ('stats/TrafficStatsScreen.kt', 'TrafficStatsScreenContent', 'SharedTrafficStatsScreen'),
             ('logs/LogsScreen.kt', 'LogsScreen', 'LogsScreenContent'),
@@ -300,6 +374,7 @@ class SharedRoutes(unittest.TestCase):
                               ('About', 'DesktopAboutScreen'), ('Fptn', 'AppSettingsFptn'),
                               ('AutoMode', 'AppSettingsAutoMode'), ('Opera', 'AppSettingsOpera'), ('ByeDpi', 'AppSettingsByeDpi'), ('GfVpn', 'AppSettingsGfVpn'),
                               ('Urnetwork', 'AppSettingsUrnetwork'), ('Singbox', 'AppSettingsSingbox'),
+                              ('Servers', 'DesktopServers'),
                               ('TrafficStats', 'AppSettingsTrafficStats')]:
             pattern = r'settingsDestination\s*==\s*SettingsDestination\.' + route + r'\s*\)\s*\{\s*' + callee + r'\s*\('
             self.assertRegex(body(nav, 'AppSettings'), pattern)
@@ -310,6 +385,7 @@ class SharedRoutes(unittest.TestCase):
                 self.assertRegex(body(changed, 'AppSettings'), pattern)
         self.assertRegex(body(nav, 'AppSettings'), r'SettingsDestination\.Warp\s*\|\|\s*settingsDestination\s*==\s*SettingsDestination\.Masque\s*\)\s*\{\s*AppSettingsWarpTransports\s*\(')
         for path, caller, callee in [
+            ('settings/DesktopServersAdapter.kt', 'DesktopServers', 'SharedServersScreen'),
             ('DesktopAppSettingsContent.kt', 'AppSettingsTrafficStats', 'DesktopTrafficStatsScreen'),
             ('settings/DesktopTrafficStatsScreen.kt', 'DesktopTrafficStatsScreen', 'SharedTrafficStatsScreen'),
             ('DesktopAppSettingsContent.kt', 'AppSettingsLogs', 'DesktopLogsScreen'),
@@ -396,6 +472,43 @@ class SharedRoutes(unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.assertRegex(re.sub(route, 'onboardingContent = { onCompleted -> LocalPage(', gate, count=1), route)
 
+    def test_backup_dialog_contract_rejects_replacement_and_extra_ui(self):
+        source = read(ANDROID + 'backup/BackupScreen.kt')
+        require_backup_dialog_adapter(source)
+        for original, replacement in (
+            ('OnboardingBackupDialogs(backup)', 'LocalDialogs(backup)'),
+            ('OnboardingBackupDialogs(backup)', 'OnboardingBackupDialogs(backup); OnboardingBackupDialogs(backup)'),
+            ('OnboardingBackupDialogs(backup)', 'OnboardingBackupDialogs(backup); Column {}'),
+            ('CategoryPickerDialog(', 'LocalDialog('),
+            ('CategoryPickerDialog(', 'CategoryPickerDialog(); Column {}; CategoryPickerDialog('),
+            ('controller.viewModel.confirmPreview(pending.id, selected)', 'otherAction()'),
+            ('controller.viewModel.cancelPreview(pending.id)', 'otherAction()'),
+        ):
+            # The export dialog precedes the import dialog in this source.
+            if original == 'CategoryPickerDialog(':
+                start, _ = body_span(source, 'OnboardingBackupDialogs')
+                position = source.index(original, start)
+                changed = source[:position] + source[position:].replace(original, replacement, 1)
+            else:
+                changed = source.replace(original, replacement, 1)
+            self.assertNotEqual(source, changed)
+            with self.subTest(replacement=replacement), self.assertRaises(AssertionError):
+                require_backup_dialog_adapter(changed)
+        extra = source.replace('controller.preview?.let { pending ->',
+                               'extraPlatformContent(); controller.preview?.let { pending ->', 1)
+        extra += '\n@Composable fun extraPlatformContent() { Column {} }\n'
+        self.assertNotEqual(source, extra)
+        with self.assertRaises(AssertionError):
+            require_backup_dialog_adapter(extra)
+        start, _ = body_span(source, 'CategoryPickerDialog')
+        position = source.index('BackupCategoryPicker(', start)
+        changed = source[:position] + source[position:].replace('BackupCategoryPicker(', 'LocalPicker(', 1)
+        with self.assertRaises(AssertionError):
+            require_backup_dialog_adapter(changed)
+        with self.assertRaises(AssertionError):
+            require_root_renderer('fun Other() { SharedBackupScreen(); OnboardingBackupDialogs(backup) }',
+                                  'Other', 'SharedBackupScreen')
+
     def test_onboarding_backup_uses_common_state_only_on_backup_page(self):
         screen = read(ANDROID + 'onboarding/OnboardingScreen.kt')
         code = remove_dead_blocks(body(screen, 'OnboardingContent'))
@@ -405,6 +518,7 @@ class SharedRoutes(unittest.TestCase):
             self.assertRegex(re.sub(gate, 'rememberOnboardingBackupController(', code, count=1), gate)
         self.assertRegex(code, r'if\s*\(\s*backup\s*!=\s*null\s*\)\s*OnboardingBackupDialogs\s*\(')
         backup = read(ANDROID + 'backup/BackupScreen.kt')
+        require_backup_dialog_adapter(backup)
         require_call(backup, 'BackupScreen', 'rememberOnboardingBackupController')
         require_call(backup, 'BackupScreen', 'OnboardingBackupDialogs')
         require_call_mutations(backup, 'BackupScreen', 'rememberOnboardingBackupController')
@@ -482,6 +596,9 @@ class SharedRoutes(unittest.TestCase):
 
     def test_whole_screen_adapters_render_once_at_root(self):
         for path, function, renderer, allowed in [
+            (ANDROID + 'servers/ServersScreen.kt', 'ServersScreen', 'ServersScreenContent', ('BackHandler',)),
+            (ANDROID + 'servers/ServersScreen.kt', 'ServersScreenContent', 'SharedServersScreen', ('ServersLabels',)),
+            (DESKTOP + 'settings/DesktopServersAdapter.kt', 'DesktopServers', 'SharedServersScreen', ('LaunchedEffect', 'ServersLabels')),
             (ANDROID + 'settings/engines/ByeDpiEngineSettingsScreen.kt', 'ByeDpiEngineSettingsScreen', 'SharedByeDpiSettingsScreen', ('BackHandler', 'ByeDpiScreenLabels')),
             (DESKTOP + 'ByeDpiDesktopSettingsScreen.kt', 'ByeDpiDesktopSettingsScreen', 'DesktopByeDpiSettingsEditor', ()),
             (DESKTOP + 'settings/DesktopByeDpiSettings.kt', 'DesktopByeDpiSettingsEditor', 'SharedByeDpiSettingsScreen', ()),
@@ -501,7 +618,7 @@ class SharedRoutes(unittest.TestCase):
             (DESKTOP + 'DesktopLogsScreen.kt', 'DesktopLogsScreen', 'SharedLogsScreen', ()),
             (ANDROID + 'about/AboutScreen.kt', 'AboutScreen', 'SharedAboutScreen', ('BackHandler',)),
             (DESKTOP + 'settings/DesktopAboutScreen.kt', 'DesktopAboutScreen', 'SharedAboutScreen', ()),
-            (ANDROID + 'backup/BackupScreen.kt', 'BackupScreen', 'SharedBackupScreen', ('BackupResultEffects',)),
+            (ANDROID + 'backup/BackupScreen.kt', 'BackupScreen', 'SharedBackupScreen', ('OnboardingBackupDialogs',)),
             (DESKTOP + 'DesktopBackupScreen.kt', 'DesktopBackupScreen', 'SharedBackupScreen', ()),
             (ANDROID + 'settings/LanguageScreen.kt', 'LanguageScreenContent', 'SharedLanguageScreen', ()),
             (DESKTOP + 'settings/DesktopLanguageScreen.kt', 'DesktopLanguageScreen', 'SharedLanguageScreen', ()),
@@ -530,6 +647,7 @@ class SharedRoutes(unittest.TestCase):
 
     def test_shared_ownership_and_both_builds(self):
         owners = {'SharedOnboardingScreen': 'onboarding/OnboardingPages.kt',
+                  'SharedServersScreen': 'servers/SharedServersScreen.kt',
                   'OnboardingBackup': 'onboarding/OnboardingPages.kt',
                   'SettingsScreenRenderer': 'settings/SettingsScreenFrame.kt',
                   'SettingsScreenFrame': 'settings/SettingsScreenFrame.kt',
@@ -751,7 +869,7 @@ class SharedRoutes(unittest.TestCase):
         desktop = clean(read(DESKTOP + 'DesktopNavigation.kt'))
         enum_body = re.search(r'enum\s+class\s+SettingsDestination\s*\([^)]*\)\s*\{([^}]*)}', desktop).group(1)
         self.assertEqual(set(re.findall(r'\b([A-Za-z][A-Za-z0-9]*)\s*\(', enum_body)), set(
-            'AutoMode ByeDpi Dns Fptn GfVpn Masque Opera Urnetwork Warp Singbox Language Logs TrafficStats Backup About'.split()))
+            'AutoMode ByeDpi Dns Fptn GfVpn Masque Opera Urnetwork Warp Singbox Servers Language Logs TrafficStats Backup About'.split()))
         require_route(read(DESKTOP + 'DesktopAppContent.kt'), 'DesktopHomeSessionContent',
                       r'DesktopTab\.Settings', 'AppSettings')
 

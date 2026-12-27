@@ -14,7 +14,7 @@ class KaringHandoverValidationTest {
 
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
-    fun `failed revalidation restores only if another VPN has not taken ownership`(foreignOwner: Boolean) =
+    fun `failed revalidation leaves any new VPN owner untouched`(foreignOwner: Boolean) =
         runBlocking {
             val foreign = DesktopVpnRouteOwner("tun1", "Office")
             var routes = setOf(route)
@@ -50,8 +50,8 @@ class KaringHandoverValidationTest {
             assertEquals(DesktopEngineStartOutcome.Failed(true, "invalid setup"), result)
             assertEquals(2, validations)
             assertEquals(0, starts)
-            assertEquals(if (foreignOwner) listOf(false) else listOf(false), commands)
-            assertEquals(if (foreignOwner) setOf(foreign) else setOf(route), routes)
+            assertEquals(listOf(false), commands)
+            assertEquals(if (foreignOwner) setOf(foreign) else emptySet(), routes)
             assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
         }
 
@@ -99,7 +99,7 @@ class KaringHandoverValidationTest {
     }
 
     @Test
-    fun `cancellation after release restores without starting the tunnel`() = runBlocking<Unit> {
+    fun `cancellation after release does not restart Karing or start the tunnel`() = runBlocking<Unit> {
         var routes = setOf(route)
         var cancelled = false
         val commands = mutableListOf<Boolean>()
@@ -121,7 +121,7 @@ class KaringHandoverValidationTest {
         ) { error("Unexpected startup") }
         assertEquals(DesktopEngineStartOutcome.Cancelled, result)
         assertEquals(listOf(false), commands)
-        assertEquals(setOf(route), routes)
+        assertEquals(emptySet<DesktopVpnRouteOwner>(), routes)
     }
 
     @Test

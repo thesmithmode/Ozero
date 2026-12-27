@@ -248,6 +248,41 @@ class MainScreenIpInfoCardMatrixTest {
     }
 
     @Test
+    fun `traffic speed and totals availability change independently`() {
+        val speedAvailable = mutableStateOf(false)
+        val totalsAvailable = mutableStateOf(true)
+        composeRule.setContent {
+            OzeroTheme {
+                HomeTrafficCard(
+                    model = HomeTrafficModel(
+                        samples = emptyList(), sessionStartMs = 0L,
+                        rxBps = 12.0, txBps = 34.0, rxBytes = 56L, txBytes = 78L,
+                        totalsAvailable = totalsAvailable.value, speedAvailable = speedAvailable.value,
+                        labels = TrafficTimeframe.entries.associateWith { it.name },
+                        formatSpeed = { "speed-$it" }, formatTotal = { "total-$it" },
+                        formatUptime = { "uptime-$it" },
+                    ),
+                    compact = false,
+                )
+            }
+        }
+        composeRule.onNodeWithText("↓ —  ↑ —").assertIsDisplayed()
+        composeRule.onNodeWithText("uptime-0").assertIsDisplayed()
+        composeRule.onNodeWithText("total-56", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("M5").performClick().assertIsSelected()
+
+        composeRule.runOnIdle {
+            speedAvailable.value = true
+            totalsAvailable.value = false
+        }
+        composeRule.onNodeWithText("↓ speed-12.0  ↑ speed-34.0").assertIsDisplayed()
+        composeRule.onNodeWithText("uptime-0").assertDoesNotExist()
+        composeRule.onNodeWithText("total-56", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("total-78", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("M5").assertIsSelected()
+    }
+
+    @Test
     fun `status badges require their corresponding values`() {
         val show = mutableStateOf(false)
         composeRule.setContent {

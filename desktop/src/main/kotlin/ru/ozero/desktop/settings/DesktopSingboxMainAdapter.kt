@@ -127,6 +127,34 @@ internal fun DesktopSingboxMain(
     )
 }
 
+private fun removeChainProfile(
+    id: String,
+    access: SingboxSettingsAccess,
+    selection: SingboxSubscriptionSelection,
+    profiles: Map<String, DesktopSubscriptionProfile>,
+) {
+    if (access.canEditSubscriptions) {
+        if (id in profiles) {
+            selection.onChainProfileToggle(id, false)
+        } else {
+            selection.onRemoveMissingChainProfile(id)
+        }
+    }
+}
+
+private fun selectDesktopSingboxProfile(
+    id: String,
+    profiles: Map<String, DesktopSubscriptionProfile>,
+    groups: List<DesktopSubscriptionGroup>,
+    access: SingboxSettingsAccess,
+    selection: SingboxSubscriptionSelection,
+) {
+    profiles[id]?.let { profile ->
+        val group = groups.firstOrNull { it.profiles.any { item -> item.id == id } }
+        if (group != null && access.canSelectCached(group.id)) selection.onSelectSubscriptionProfile(profile)
+    }
+}
+
 private fun desktopSingboxActions(
     inputs: DesktopSingboxMainInputs,
     actions: DesktopSingboxMainActions,
@@ -149,12 +177,7 @@ private fun desktopSingboxActions(
         back = onBack,
         openAdvanced = onOpenAdvanced,
         selectAuto = { if (access.canSelectAutomatic) selection.onSelectAutomatic() },
-        selectProfile = { id ->
-            profiles[id]?.let { profile ->
-                val group = groups.firstOrNull { it.profiles.any { item -> item.id == id } }
-                if (group != null && access.canSelectCached(group.id)) selection.onSelectSubscriptionProfile(profile)
-            }
-        },
+        selectProfile = { id -> selectDesktopSingboxProfile(id, profiles, groups, access, selection) },
         toggleGroup = toggleGroup,
         refreshGroup = { id -> if (access.canEditSubscriptions) actions.subscriptions.onRefreshSubscription(id) },
         pingGroup = { id -> if (access.canEditSubscriptions) actions.subscriptions.onProbe(id) },
@@ -177,15 +200,7 @@ private fun desktopSingboxActions(
                 selection.onChainProfileToggle(id, true)
             }
         },
-        chainRemove = { id ->
-            if (access.canEditSubscriptions) {
-                if (id in profiles) {
-                    selection.onChainProfileToggle(id, false)
-                } else {
-                    selection.onRemoveMissingChainProfile(id)
-                }
-            }
-        },
+        chainRemove = { id -> removeChainProfile(id, access, selection, profiles) },
         chainMove = { id, delta -> if (canReorder) selection.onMoveChainProfile(id, delta) },
         showAddMenu = setAddMenu,
         showAddGroup = { show ->

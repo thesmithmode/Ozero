@@ -343,7 +343,7 @@ internal class DesktopAppHomeProjectionTest : MainDesktopActionFixture() {
                 state = UrnetworkDesktopConnection.State.FAILED, cleanupPending = true,
             )
             proxyConnectionSnapshot = proxyConnectionSnapshot.copy(reservedEngineIds = listOf("urnetwork"))
-            finishDesktopConnect(DesktopAutoConnectCoordinator.Result.Cancelled, null, "URNETWORK", listOf("URNETWORK"))
+            finishDesktopConnect(DesktopAutoConnectCoordinator.Result.Cancelled, null, "URNETWORK")
             assertEquals(UrnetworkDesktopConnection.State.STOPPED, urNetworkConnection.snapshot().state)
             assertEquals(State.STOPPED, policyRuntime.snapshot().state)
             val model = homeModel(DesktopHomeAccess.Standard, null)

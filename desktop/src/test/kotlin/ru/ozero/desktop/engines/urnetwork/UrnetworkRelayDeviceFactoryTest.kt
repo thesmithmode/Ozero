@@ -19,8 +19,12 @@ class UrnetworkRelayDeviceFactoryTest {
         native.failDisable = true
 
         assertThrows(IllegalStateException::class.java) { device.close() }
-        assertEquals(listOf("disable", "close:3", "release:3", "deactivate", "close:2", "release:2",
-            "close:1", "release:1", "free"), native.events.drop(1))
+        assertEquals(
+            listOf(
+                "disable", "close:3", "release:3", "deactivate", "close:2", "release:2", "close:1", "release:1", "free",
+            ),
+            native.events.drop(1),
+        )
         device.close()
         assertEquals(2, native.events.count { it == "disable" })
         assertEquals(1, native.events.count { it == "release:3" })
@@ -49,18 +53,27 @@ class UrnetworkRelayDeviceFactoryTest {
         val native = FakeNative().apply { failDisable = true }
         val failure = assertThrows(UrnetworkStartupCleanupException::class.java) { factory(native).open() }
         failure.pendingCleanup.close()
-        assertEquals(listOf("disable", "disable", "close:3", "release:3", "deactivate", "close:2",
-            "release:2", "close:1", "release:1", "free"), native.events)
+        assertEquals(
+            listOf(
+                "disable", "disable", "close:3", "release:3", "deactivate", "close:2", "release:2",
+                "close:1", "release:1", "free",
+            ),
+            native.events,
+        )
     }
 
     private fun factory(native: FakeNative): UrnetworkRelayDeviceFactory {
         val payload = JSONObject().put("clientJwt", "test-jwt")
             .put("networkSpaceJson", "{\"key\":{\"host_name\":\"node.example\"},\"values\":{}}")
             .put("instanceId", "instance-42").put("appVersion", "1.2.3")
-        val config = (UrnetworkDesktopSessionConfig.validate(payload.toString()) as
-            UrnetworkDesktopSessionConfig.Validation.Ready).config
-        return UrnetworkRelayDeviceFactory(storage, "1.2.3", { UrnetworkNativeLibrary.Loaded(native.api, "test") },
-            { _, _, _ -> UrnetworkDesktopAuthBootstrapper.BootstrapResult(1L, 2L, config) })
+        val config = (
+            UrnetworkDesktopSessionConfig.validate(payload.toString()) as
+                UrnetworkDesktopSessionConfig.Validation.Ready
+        ).config
+        return UrnetworkRelayDeviceFactory(
+            storage, "1.2.3", { UrnetworkNativeLibrary.Loaded(native.api, "test") },
+            { _, _, _ -> UrnetworkDesktopAuthBootstrapper.BootstrapResult(1L, 2L, config) },
+        )
     }
 
     private class FakeNative {
@@ -85,8 +98,14 @@ class UrnetworkRelayDeviceFactoryTest {
                     events += "release:$handle"
                     if (handle == 3L && failDeviceRelease) 0.toByte() else 1.toByte()
                 }
-                "urnet_network_space_manager_set_active_network_space" -> { events += "deactivate"; null }
-                "urnet_free_memory" -> { events += "free"; null }
+                "urnet_network_space_manager_set_active_network_space" -> {
+                    events += "deactivate"
+                    null
+                }
+                "urnet_free_memory" -> {
+                    events += "free"
+                    null
+                }
                 else -> error("Unexpected native call: ${method.name}")
             }
         } as UrnetworkNativeApi

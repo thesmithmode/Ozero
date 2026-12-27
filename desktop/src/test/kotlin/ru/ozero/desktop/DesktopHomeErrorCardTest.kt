@@ -29,19 +29,22 @@ class DesktopHomeErrorCardTest {
     }
 
     @Test
-    fun `regional probe guidance remains visible`() = runComposeUiTest {
+    fun `regional probe guidance does not add text to the home screen`() = runComposeUiTest {
         val guidance = "Маршрутизация: добавьте ipapi.co с действием Текущий движок"
         setContent { HomeErrorPage(HomeErrorPageFixture(policyGuidance = guidance)) }
-        onNodeWithText(guidance).assertIsDisplayed()
+        onNodeWithText("Отключено").assertIsDisplayed()
+        onNodeWithText(guidance).assertDoesNotExist()
     }
 
     @Test
-    fun `regional probe guidance names the English routing controls`() = runComposeUiTest {
+    fun `regional probe guidance does not add English controls to the home screen`() = runComposeUiTest {
         setContent {
             HomeErrorPage(HomeErrorPageFixture(policyGuidance = "regional guidance", languageTag = "en"))
         }
-        onNodeWithText("domain rule for ipapi.co", substring = true).assertIsDisplayed()
-        onNodeWithText("Current engine", substring = true).assertIsDisplayed()
+        onNodeWithText("Disconnected").assertIsDisplayed()
+        onNodeWithText("regional guidance").assertDoesNotExist()
+        onNodeWithText("domain rule for ipapi.co", substring = true).assertDoesNotExist()
+        onNodeWithText("Current engine", substring = true).assertDoesNotExist()
     }
 
     @Test

@@ -22,9 +22,11 @@ import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 class UrnetworkDesktopSdkSessionTest {
     @Test
     fun `desktop ABI does not expose device preference loading`() {
-        assertFalse(UrnetworkNativeApi::class.java.methods.any {
-            it.name.contains("device_local_load", ignoreCase = true)
-        })
+        assertFalse(
+            UrnetworkNativeApi::class.java.methods.any {
+                it.name.contains("device_local_load", ignoreCase = true)
+            },
+        )
     }
 
     @Test
@@ -249,19 +251,21 @@ class UrnetworkDesktopSdkSessionTest {
             it.parameterCount == 11
         }
         constructor.isAccessible = true
-        return (constructor.newInstance(
-            api,
-            bootstrap,
-            3L,
-            4L,
-            bridge,
-            pump,
-            lease,
-            null,
-            policy,
-            100L,
-            15_000L,
-        ) as UrnetworkDesktopSdkSession).also { it.startMonitoring() }
+        return (
+            constructor.newInstance(
+                api,
+                bootstrap,
+                3L,
+                4L,
+                bridge,
+                pump,
+                lease,
+                null,
+                policy,
+                100L,
+                15_000L,
+            ) as UrnetworkDesktopSdkSession
+        ).also { it.startMonitoring() }
     }
 
     private fun nativeApi(

@@ -105,8 +105,9 @@ internal object InstalledLinuxFptnPolicySmoke {
         println("OZERO_INSTALLED_FPTN_EGRESS_STARTING")
         val working = token.servers.single()
         val candidates = if (terminating) listOf(working) else listOf(working.copy(port = PORT + 1), working)
-        val started = connection.connectEgressAsync(token.copy(servers = candidates), candidates, SNI)
-            .get(100, TimeUnit.SECONDS)
+        val started = connection.connectEgressAsync(
+            token.copy(servers = candidates), candidates, SNI, automatic = !terminating,
+        ).get(100, TimeUnit.SECONDS)
         if (started != FptnDesktopConnection.StartAttemptResult.ACTIVE) {
             val category = fptnSmokeFailureCategory(connection.snapshot().diagnosticFailure)
             println("OZERO_INSTALLED_FPTN_START_FAILURE category=$category")

@@ -86,15 +86,15 @@ class InstalledLinuxHandoverFailureBoundaryTest {
     }
 
     @Test
-    fun `takeover dispatch and route failures restore only after stopping the owned tunnel`() {
+    fun `takeover fixture failures stop the owned tunnel without restarting Karing`() {
         for (base in listOf(ports().apply { failConnectCommand = 3 }, ports().apply { dropConnectCommand = 3 })) {
             assertThrows(IllegalStateException::class.java) {
                 runBlocking { InstalledLinuxHandoverScenario(base).runScenarios() }
             }
             assertFalse("yield" in base.events)
             assertEquals(2, base.events.count { it == "stop" })
-            assertEquals(4, base.events.count { it == "foreign-start" })
-            assertEquals("foreign0", base.owner?.interfaceName)
+            assertEquals(3, base.events.count { it == "foreign-start" })
+            assertEquals(null, base.owner)
             assertFalse(base.active)
         }
     }
@@ -145,7 +145,7 @@ class InstalledLinuxHandoverFailureBoundaryTest {
     }
 
     @Test
-    fun `cleanup restoration failure remains suppressed behind the traffic failure`() {
+    fun `traffic failure cleans up without invoking the fixture or reconnecting Karing`() {
         for (base in listOf(
             ports().apply {
                 failDns = true
@@ -160,10 +160,9 @@ class InstalledLinuxHandoverFailureBoundaryTest {
                 runBlocking { InstalledLinuxHandoverScenario(base).runScenarios() }
             }
             assertEquals("DNS failed", failure.message)
-            assertEquals(1, failure.suppressed.size)
-            assertTrue(failure.suppressed.single() is IllegalStateException)
+            assertEquals(0, failure.suppressed.size)
             assertEquals(1, base.events.count { it == "stop" })
-            assertEquals(1, base.events.count { it == "foreign-start" })
+            assertEquals(0, base.events.count { it == "foreign-start" })
             assertEquals(null, base.owner)
             assertFalse(base.active)
         }

@@ -90,7 +90,9 @@ class FptnDesktopConnectionEgressStartupFailureMatrixTest {
             },
         )
         try {
-            val result = connection.connectEgressAsync(token, listOf(server, server.copy(port = 8443)), "example.org", automatic = true)
+            val result = connection.connectEgressAsync(
+                token, listOf(server, server.copy(port = 8443)), "example.org", automatic = true,
+            )
                 .get(3, TimeUnit.SECONDS)
             assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED, result)
             assertEquals(1, attempts.get())
@@ -113,7 +115,9 @@ class FptnDesktopConnectionEgressStartupFailureMatrixTest {
             },
         )
         try {
-            val result = connection.connectEgressAsync(token, listOf(server, server.copy(port = 8443)), "example.org", automatic = true)
+            val result = connection.connectEgressAsync(
+                token, listOf(server, server.copy(port = 8443)), "example.org", automatic = true,
+            )
                 .get(3, TimeUnit.SECONDS)
             assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP, result)
             assertSame(failure, connection.snapshot().diagnosticFailure)

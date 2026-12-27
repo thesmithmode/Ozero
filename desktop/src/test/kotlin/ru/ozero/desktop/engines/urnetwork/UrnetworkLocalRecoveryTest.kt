@@ -40,7 +40,8 @@ class UrnetworkLocalRecoveryTest {
     private var routeBusy = false
     private var tunnelBusy = false
     private val provideCalls = LinkedBlockingQueue<Byte>()
-    @Volatile private var provideResult: (Byte) -> Byte = { 1 }
+    @Volatile
+    private var provideResult: (Byte) -> Byte = { 1 }
     private lateinit var callback: UrnetworkNativeApi.PacketBatchCallback
 
     @Volatile
@@ -139,8 +140,13 @@ class UrnetworkLocalRecoveryTest {
     private val credentialVault = object : UrnetworkCredentialVault {
         var value: ByteArray? = null
         override fun load(): ByteArray? = value?.clone()
-        override fun save(value: ByteArray) { this.value = value.clone() }
-        override fun clear() { value = null }
+        override fun save(value: ByteArray) {
+            this.value = value.clone()
+        }
+
+        override fun clear() {
+            value = null
+        }
     }
 
     @Test
@@ -154,15 +160,20 @@ class UrnetworkLocalRecoveryTest {
 
     private val sdkLoader: (String) -> UrnetworkNativeLibrary.Loaded = { UrnetworkNativeLibrary.Loaded(api, "test") }
 
-    private fun start() = UrnetworkDesktopSdkSession.start(tunnel, route, storage, "1.0", sdkLoader = sdkLoader, credentialVault = credentialVault)
+    private fun start() =
+        UrnetworkDesktopSdkSession.start(
+            tunnel, route, storage, "1.0", sdkLoader = sdkLoader, credentialVault = credentialVault,
+        )
 
     @Test
     fun `provide starts disabled follows policy failures and disables on close`() {
         val allow = java.util.concurrent.atomic.AtomicBoolean(false)
         val unknown = java.util.concurrent.atomic.AtomicBoolean(false)
-        val session = UrnetworkDesktopSdkSession.start(tunnel, route, storage, "1.0",
+        val session = UrnetworkDesktopSdkSession.start(
+            tunnel, route, storage, "1.0",
             providePolicy = { if (unknown.get()) error("network unavailable") else allow.get() },
-            providePolicyIntervalMillis = 100L, sdkLoader = sdkLoader, credentialVault = credentialVault)
+            providePolicyIntervalMillis = 100L, sdkLoader = sdkLoader, credentialVault = credentialVault,
+        )
         try {
             assertEquals(0.toByte(), provideCalls.poll(2, TimeUnit.SECONDS))
             allow.set(true)
@@ -180,8 +191,10 @@ class UrnetworkLocalRecoveryTest {
     @Test
     fun `failed provide transition terminates and cleans up the session`() {
         provideResult = { if (it == 1.toByte()) 0 else 1 }
-        val session = UrnetworkDesktopSdkSession.start(tunnel, route, storage, "1.0",
-            providePolicy = { true }, sdkLoader = sdkLoader, credentialVault = credentialVault)
+        val session = UrnetworkDesktopSdkSession.start(
+            tunnel, route, storage, "1.0",
+            providePolicy = { true }, sdkLoader = sdkLoader, credentialVault = credentialVault,
+        )
         assertEquals(0.toByte(), provideCalls.poll(2, TimeUnit.SECONDS))
         assertEquals(1.toByte(), provideCalls.poll(3, TimeUnit.SECONDS))
         assertTrue(session.exitSignal().get(3, TimeUnit.SECONDS).message!!.contains("provide mode failed"))
@@ -193,8 +206,10 @@ class UrnetworkLocalRecoveryTest {
 
     @Test
     fun `lost connection disables providing before reporting exit`() {
-        val session = UrnetworkDesktopSdkSession.start(tunnel, route, storage, "1.0",
-            providePolicy = { true }, sdkLoader = sdkLoader, credentialVault = credentialVault)
+        val session = UrnetworkDesktopSdkSession.start(
+            tunnel, route, storage, "1.0",
+            providePolicy = { true }, sdkLoader = sdkLoader, credentialVault = credentialVault,
+        )
         try {
             assertEquals(0.toByte(), provideCalls.poll(2, TimeUnit.SECONDS))
             assertEquals(1.toByte(), provideCalls.poll(3, TimeUnit.SECONDS))
@@ -220,12 +235,17 @@ class UrnetworkLocalRecoveryTest {
     fun `close does not wait for policy and never enables after stop`() {
         val entered = java.util.concurrent.CountDownLatch(1)
         val finish = java.util.concurrent.CountDownLatch(1)
-        val session = UrnetworkDesktopSdkSession.start(tunnel, route, storage, "1.0",
+        val session = UrnetworkDesktopSdkSession.start(
+            tunnel, route, storage, "1.0",
             providePolicy = {
                 entered.countDown()
-                try { finish.await() } catch (_: InterruptedException) { }
+                try {
+                    finish.await()
+                } catch (_: InterruptedException) {
+                }
                 true
-            }, sdkLoader = sdkLoader, credentialVault = credentialVault)
+            }, sdkLoader = sdkLoader, credentialVault = credentialVault,
+        )
         assertEquals(0.toByte(), provideCalls.poll(2, TimeUnit.SECONDS))
         assertTrue(entered.await(2, TimeUnit.SECONDS))
         try {
@@ -243,14 +263,18 @@ class UrnetworkLocalRecoveryTest {
         val calls = java.util.concurrent.atomic.AtomicInteger()
         val blocked = java.util.concurrent.CountDownLatch(1)
         val release = java.util.concurrent.CountDownLatch(1)
-        val session = UrnetworkDesktopSdkSession.start(tunnel, route, storage, "1.0",
+        val session = UrnetworkDesktopSdkSession.start(
+            tunnel, route, storage, "1.0",
             providePolicy = {
                 if (calls.incrementAndGet() > 1) {
                     blocked.countDown()
                     release.await()
                 }
                 true
-            }, providePolicyIntervalMillis = 300L, provideObservationTtlMillis = 1_000L, sdkLoader = sdkLoader, credentialVault = credentialVault)
+            },
+            providePolicyIntervalMillis = 300L, provideObservationTtlMillis = 1_000L,
+            sdkLoader = sdkLoader, credentialVault = credentialVault,
+        )
         try {
             assertEquals(0.toByte(), provideCalls.poll(2, TimeUnit.SECONDS))
             assertEquals(1.toByte(), provideCalls.poll(3, TimeUnit.SECONDS))
@@ -269,7 +293,8 @@ class UrnetworkLocalRecoveryTest {
         store.save(DesktopUserPreferences(urNetworkProvideNetwork = UrnetworkDesktopProvideNetwork.ALL))
         val entered = java.util.concurrent.CountDownLatch(1)
         val release = java.util.concurrent.CountDownLatch(1)
-        val session = UrnetworkDesktopSdkSession.start(tunnel, route, storage, "1.0",
+        val session = UrnetworkDesktopSdkSession.start(
+            tunnel, route, storage, "1.0",
             providePolicy = {
                 val permitted = store.load().urNetworkProvideNetwork == UrnetworkDesktopProvideNetwork.ALL
                 if (permitted) {
@@ -277,7 +302,8 @@ class UrnetworkLocalRecoveryTest {
                     release.await()
                 }
                 permitted
-            }, providePolicyIntervalMillis = 100L, sdkLoader = sdkLoader, credentialVault = credentialVault)
+            }, providePolicyIntervalMillis = 100L, sdkLoader = sdkLoader, credentialVault = credentialVault,
+        )
         try {
             assertEquals(0.toByte(), provideCalls.poll(2, TimeUnit.SECONDS))
             assertTrue(entered.await(2, TimeUnit.SECONDS))
@@ -475,7 +501,9 @@ class UrnetworkLocalRecoveryTest {
             withHost(settings, { unmetered.get() }) { host ->
                 val active = if (prepared) {
                     host.prepareEgressTarget().also { it.start(it.metadata.bypassRoutes) }
-                } else host.start()
+                } else {
+                    host.start()
+                }
                 try {
                     assertEquals(0.toByte(), provideCalls.poll(2, TimeUnit.SECONDS))
                     assertEquals(1.toByte(), provideCalls.poll(3, TimeUnit.SECONDS))

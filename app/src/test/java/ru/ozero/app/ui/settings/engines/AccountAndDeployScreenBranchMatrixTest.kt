@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
@@ -116,6 +117,36 @@ class AccountAndDeployScreenBranchMatrixTest {
     }
 
     @Test
+    fun `FPTN bypass sheet switches between obfuscation and reality variants`() {
+        val state = MutableStateFlow(FptnSettingsUiState(bypassMethod = FptnBypassMethod.SNI))
+        val viewModel = mockk<FptnEngineSettingsViewModel>(relaxed = true) {
+            every { uiState } returns state
+            every { onBypassMethodChange(any()) } answers {
+                state.value = state.value.copy(bypassMethod = firstArg())
+            }
+        }
+        composeRule.setContent { OzeroTheme { FptnEngineSettingsScreen(onBack = {}, viewModel = viewModel) } }
+        composeRule.onNodeWithTag("fptn_bypass_card").performScrollTo().performClick()
+        composeRule.onNodeWithTag("fptn_sni_field").assertIsDisplayed()
+        composeRule.onNodeWithTag("fptn_bypass_obfuscation").performClick()
+        verify(exactly = 1) { viewModel.onBypassMethodChange(FptnBypassMethod.OBFUSCATION) }
+        composeRule.onAllNodesWithTag("fptn_sni_field").assertCountEquals(0)
+        composeRule.onNodeWithTag("fptn_bypass_reality").performClick()
+        verify(exactly = 1) { viewModel.onBypassMethodChange(FptnBypassMethod.DEFAULT_REALITY) }
+        composeRule.onNodeWithText(composeRule.appString(R.string.fptn_bypass_reality_warning))
+            .performScrollTo().assertIsDisplayed()
+        val variant = FptnBypassMethod.SNI_REALITY_YANDEX_26_4
+        composeRule.onNodeWithTag("fptn_bypass_reality_${variant.name.lowercase()}")
+            .performScrollTo().performClick().assertIsSelected()
+        verify(exactly = 1) { viewModel.onBypassMethodChange(variant) }
+        composeRule.onNodeWithTag("fptn_close").performScrollTo().performClick()
+        composeRule.onNodeWithTag("fptn_bypass_card").performScrollTo().performClick()
+        composeRule.onNodeWithTag("fptn_bypass_reality_${variant.name.lowercase()}")
+            .performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("fptn_close").performScrollTo().performClick()
+    }
+
+    @Test
     fun `MASQUE registration clear busy error and transport branches are rendered and actionable`() {
         val stateFlow = MutableStateFlow(MasqueSettingsUiState())
         val viewModel = mockk<MasqueSettingsViewModel>(relaxed = true) {
@@ -129,6 +160,9 @@ class AccountAndDeployScreenBranchMatrixTest {
         composeRule.onNodeWithText(composeRule.appString(R.string.masque_not_registered)).assertIsDisplayed()
         composeRule.onNodeWithText(composeRule.appString(R.string.masque_register)).performClick()
         composeRule.onNodeWithText(composeRule.appString(R.string.masque_consent)).assertIsDisplayed()
+        composeRule.onNodeWithText(composeRule.appString(R.string.masque_cancel)).performClick()
+        verify(exactly = 0) { viewModel.register() }
+        composeRule.onNodeWithText(composeRule.appString(R.string.masque_register)).performClick()
         composeRule.onNodeWithText(composeRule.appString(R.string.masque_accept)).performClick()
         verify { viewModel.register() }
 
@@ -145,6 +179,9 @@ class AccountAndDeployScreenBranchMatrixTest {
         composeRule.onNodeWithText(composeRule.appString(R.string.masque_error)).assertIsDisplayed()
         composeRule.onNodeWithText(composeRule.appString(R.string.masque_clear)).performClick()
         composeRule.onNodeWithText(composeRule.appString(R.string.masque_clear_warning)).assertIsDisplayed()
+        composeRule.onNodeWithText(composeRule.appString(R.string.masque_cancel)).performClick()
+        verify(exactly = 0) { viewModel.clear() }
+        composeRule.onNodeWithText(composeRule.appString(R.string.masque_clear)).performClick()
         composeRule.onNode(
             hasText(composeRule.appString(R.string.masque_clear)) and hasClickAction() and hasAnyAncestor(isDialog()),
         ).performClick()

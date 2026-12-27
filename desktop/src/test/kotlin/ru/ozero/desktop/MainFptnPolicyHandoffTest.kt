@@ -1,7 +1,9 @@
 package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -151,7 +153,10 @@ internal class MainFptnPolicyHandoffTest : MainOrchestrationFixture() {
         val fixture = DesktopAppTestFixture(home, policy, policyRuntime = runtime, fptnConnection = fptn)
         app(fixture = fixture) {
             click(onNodeWithContentDescription("Подключить VPN"))
-            awaitMessage(message)
+            awaitState { fixture.logStore.readRecent().any { message in it } }
+            awaitMessage("Ошибка")
+            onNodeWithText("Ошибка").assertIsDisplayed()
+            onNodeWithText(message).assertDoesNotExist()
             assertEquals(DesktopVpnController.State.STOPPED, fptn.snapshot().state)
             assertFalse(fptn.snapshot().operationPending)
         }

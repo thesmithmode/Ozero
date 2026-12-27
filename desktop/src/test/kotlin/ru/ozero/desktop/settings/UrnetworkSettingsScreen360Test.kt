@@ -18,7 +18,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
@@ -37,7 +36,6 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationItem
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopPerformanceSettings
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopServices
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopSharedTraffic
-import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopWindow
 import ru.ozero.desktop.engines.urnetwork.UrnetworkServiceLoad
 import ru.ozero.desktop.saveComparisonScreenshot
 
@@ -78,11 +76,11 @@ class UrnetworkSettingsScreen360Test {
                         .testTag("ur_unavailable_360"),
                 ) {
                     UrnetworkDesktopSettingsScreen(
-                            runtimeSupported = false,
+                        runtimeSupported = false,
                         connection = UrnetworkDesktopConnection.Snapshot(
                             UrnetworkDesktopConnection.State.STOPPED, null,
                         ),
-                            )
+                    )
                 }
             }
         }

@@ -33,6 +33,7 @@ import ru.ozero.desktop.settings.DesktopGfVpnCatalogState
 import ru.ozero.desktop.settings.DesktopGfVpnScreenFeedback
 import ru.ozero.desktop.settings.DesktopGfVpnSettingsScreen
 import ru.ozero.desktop.settings.DesktopLanguageScreen
+import ru.ozero.desktop.settings.DesktopServers
 import ru.ozero.desktop.settings.DesktopLogExport
 import ru.ozero.desktop.settings.DesktopMasqueHeader
 import ru.ozero.desktop.settings.DesktopMasqueSettingsScreen
@@ -41,12 +42,14 @@ import ru.ozero.desktop.settings.DesktopRoutingScreen
 import ru.ozero.desktop.settings.DesktopRoutingValueChecker
 import ru.ozero.desktop.settings.DesktopRunningProcesses
 import ru.ozero.desktop.settings.DesktopTrafficStatsScreen
+import ru.ozero.desktop.settings.FptnAdvancedSettings
 import ru.ozero.desktop.settings.FptnDesktopServerSelection
 import ru.ozero.desktop.settings.FptnDesktopSettingsScreen
 import ru.ozero.desktop.settings.FptnSniEditorUiActions
 import ru.ozero.desktop.settings.FptnSniEditorUiState
 import ru.ozero.desktop.settings.FptnTokenActions
 import ru.ozero.desktop.settings.PendingXdgDisableResult
+import ru.ozero.desktop.settings.SingboxDnsSelection
 import ru.ozero.desktop.settings.SingboxImportInputs
 import ru.ozero.desktop.settings.SingboxNavigationActions
 import ru.ozero.desktop.settings.SingboxProfileSettingsScreen
@@ -75,6 +78,8 @@ internal fun DesktopAppState.AppSettings(
 ) {
     if (settingsDestination == null) {
         AppSettingsOverview(modifier)
+    } else if (settingsDestination == SettingsDestination.Servers) {
+        DesktopServers(onBack = navigationState::back, modifier = modifier)
     } else if (settingsDestination == SettingsDestination.Singbox) {
         AppSettingsSingbox(modifier, singboxAdvanced, onSingboxAdvancedBack, onSingboxBack, onSingboxAdvancedOpen)
     } else if (settingsDestination == SettingsDestination.Dns) {
@@ -269,8 +274,7 @@ private fun DesktopAppState.AppSettingsSingbox(
             onBack = onBack,
             onOpenAdvanced = onAdvancedOpen,
         ),
-        dnsPresetId = userPreferences.dnsPresetId,
-        onDnsPresetSelected = desktopDnsSettings.onPresetSelected,
+        dns = SingboxDnsSelection(userPreferences.dnsPresetId, desktopDnsSettings.onPresetSelected),
         scrollState = singboxSettingsScrollState,
         importInputs = SingboxImportInputs(
             profile = profile ?: savedPreview,
@@ -382,12 +386,14 @@ private fun DesktopAppState.AppSettingsFptn(modifier: Modifier) {
         scrollState = fptnSettingsScrollState,
         servers = fptnToken?.servers.orEmpty(),
         savedToken = fptnRawToken.orEmpty(),
-        bypassMethod = userPreferences.fptnBypassMethod,
-        preferences = userPreferences,
-        onExperimentalSave = { network, ip, attempts, pause, reset ->
-            updateFptnExperimentalSettings(network, ip, attempts, pause, reset)
-        },
-        onBypassMethodChange = { updateFptnBypassMethod(it) },
+        advanced = FptnAdvancedSettings(
+            bypassMethod = userPreferences.fptnBypassMethod,
+            preferences = userPreferences,
+            onExperimentalSave = { network, ip, attempts, pause, reset ->
+                updateFptnExperimentalSettings(network, ip, attempts, pause, reset)
+            },
+            onBypassMethodChange = { updateFptnBypassMethod(it) },
+        ),
         onBack = navigationState::back,
         selectedServer = selectedFptnServer,
         sniEditorState = FptnSniEditorUiState(fptnSni, fptnSniDraft, fptnSniError),
@@ -722,48 +728,24 @@ private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
     var query by remember { mutableStateOf("") }
     var showTraffic by remember { mutableStateOf(false) }
     val history = remember { UrnetworkDesktopTrafficHistory() }
-    var dailyBytes by remember { mutableStateOf<List<SharedTrafficDay>>(emptyList()) }
-    var recorded by remember { mutableStateOf<Pair<java.time.LocalDate, Long>?>(null) }
-    var services by remember { mutableStateOf<UrnetworkDesktopServices?>(null) }
+    val dailyBytesState = remember { mutableStateOf<List<SharedTrafficDay>>(emptyList()) }
+    val recordedState = remember { mutableStateOf<Pair<java.time.LocalDate, Long>?>(null) }
+    val servicesState = remember { mutableStateOf<UrnetworkDesktopServices?>(null) }
+    var dailyBytes by dailyBytesState
+    val services by servicesState
     val connected = urNetworkSnapshot.state in setOf(
         UrnetworkDesktopConnection.State.CONNECTED, UrnetworkDesktopConnection.State.VERIFIED,
     )
-    LaunchedEffect(connected, query) {
-        services = if (connected) {
-            services?.copy(
-                locations = emptyList(),
-                locationLoad = ru.ozero.desktop.engines.urnetwork.UrnetworkServiceLoad.LOADING
-            )
-        } else {
-            null
-        }
-        if (connected) {
-            delay(250)
-            while (true) {
-                val snapshot = withContext(Dispatchers.IO) { urNetworkConnection.serviceSnapshot(query) }
-                services = snapshot
-                val traffic = snapshot?.sharedTraffic
-                val today = java.time.LocalDate.now()
-                if (traffic != null && !traffic.stale && (today to traffic.unpaidBytes) != recorded) {
-                    val saved = withContext(Dispatchers.IO) {
-                        runCatching { history.record(traffic.unpaidBytes, today); history.load(today) }.getOrNull()
-                    }
-                    if (saved != null) {
-                        dailyBytes = saved
-                        recorded = today to traffic.unpaidBytes
-                    }
-                }
-                delay(1_000)
-            }
-        }
-    }
+    UrnetworkServicesEffect(connected, query, history, servicesState, dailyBytesState, recordedState)
     LaunchedEffect(showTraffic) {
         if (showTraffic) {
             var loadedDate: java.time.LocalDate? = null
             while (true) {
                 val today = java.time.LocalDate.now()
                 if (today != loadedDate) {
-                    dailyBytes = withContext(Dispatchers.IO) { runCatching { history.load(today) }.getOrDefault(emptyList()) }
+                    dailyBytes = withContext(Dispatchers.IO) {
+                        runCatching { history.load(today) }.getOrDefault(emptyList())
+                    }
                     loadedDate = today
                 }
                 delay(60_000)
@@ -799,9 +781,14 @@ private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
         performance = userPreferences.urNetworkPerformance,
         provideNetwork = userPreferences.urNetworkProvideNetwork,
         onProvideNetworkChange = { network ->
-            if (desktopBackupRestoring || desktopBackupBusy || desktopBackupRecoveryRequired) false
-            else savePreferenceChange(userPreferences.copy(urNetworkProvideNetwork = network),
-                "Не удалось сохранить настройки режима URnetwork.")
+            if (desktopBackupRestoring || desktopBackupBusy || desktopBackupRecoveryRequired) {
+                false
+            } else {
+                savePreferenceChange(
+                    userPreferences.copy(urNetworkProvideNetwork = network),
+                    "Не удалось сохранить настройки режима URnetwork.",
+                )
+            }
         },
         performanceEditable = !desktopBackupRestoring && !desktopBackupBusy && !desktopBackupRecoveryRequired,
         services = services,
@@ -814,7 +801,7 @@ private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
             } else {
                 savePreferenceChange(
                     userPreferences.copy(urNetworkLocation = location),
-                    "Не удалось сохранить регион URnetwork."
+                    "Не удалось сохранить регион URnetwork.",
                 )
             }
         },
@@ -829,6 +816,49 @@ private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
             }
         },
     )
+}
+
+@Composable
+private fun DesktopAppState.UrnetworkServicesEffect(
+    connected: Boolean,
+    query: String,
+    history: UrnetworkDesktopTrafficHistory,
+    services: androidx.compose.runtime.MutableState<UrnetworkDesktopServices?>,
+    dailyBytes: androidx.compose.runtime.MutableState<List<SharedTrafficDay>>,
+    recorded: androidx.compose.runtime.MutableState<Pair<java.time.LocalDate, Long>?>,
+) {
+    LaunchedEffect(connected, query) {
+        services.value = if (connected) {
+            services.value?.copy(
+                locations = emptyList(),
+                locationLoad = ru.ozero.desktop.engines.urnetwork.UrnetworkServiceLoad.LOADING,
+            )
+        } else {
+            null
+        }
+        if (connected) {
+            delay(250)
+            while (true) {
+                val snapshot = withContext(Dispatchers.IO) { urNetworkConnection.serviceSnapshot(query) }
+                services.value = snapshot
+                val traffic = snapshot?.sharedTraffic
+                val today = java.time.LocalDate.now()
+                if (traffic != null && !traffic.stale && (today to traffic.unpaidBytes) != recorded.value) {
+                    val saved = withContext(Dispatchers.IO) {
+                        runCatching {
+                            history.record(traffic.unpaidBytes, today)
+                            history.load(today)
+                        }.getOrNull()
+                    }
+                    if (saved != null) {
+                        dailyBytes.value = saved
+                        recorded.value = today to traffic.unpaidBytes
+                    }
+                }
+                delay(1_000)
+            }
+        }
+    }
 }
 
 @Composable

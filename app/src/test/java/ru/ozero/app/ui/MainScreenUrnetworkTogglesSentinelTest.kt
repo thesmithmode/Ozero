@@ -104,7 +104,8 @@ class MainScreenUrnetworkTogglesSentinelTest {
                 sharedHomeSource.contains("text = peer.value") &&
                 sharedHomeSource.contains("Modifier.testTag(peer.tag)") &&
                 peerColumn.contains("Modifier.weight(1f)") &&
-                peerColumn.contains("text = peerTitle") && peerColumn.contains("peers()"),
+                peerColumn.contains("text = peerTitle") &&
+                peerColumn.contains("peers()"),
             "Общая карточка обязана рендерить число пиров в правой колонке",
         )
         assertTrue(
@@ -124,7 +125,9 @@ class MainScreenUrnetworkTogglesSentinelTest {
                 "не по `manualEngine == EngineId.URNETWORK` — auto-mode иначе теряет правую колонку.",
         )
         assertTrue(
-            mainScreenSource.contains("urnetworkSearchSeconds = if (urnetworkActive) urnetworkPeerSearchSeconds else null"),
+            mainScreenSource.contains(
+                "urnetworkSearchSeconds = if (urnetworkActive) urnetworkPeerSearchSeconds else null",
+            ),
             "Время поиска также должно зависеть от активности URnetwork",
         )
         assertTrue(

@@ -246,6 +246,11 @@ class DesktopPreferencesStore(
             runCatching { UrnetworkDesktopLocationChoice.decode(it) }.getOrNull()
         }
 
+    private fun readWarpTransport(properties: Properties): String =
+        properties.getProperty(KEY_WARP_TRANSPORT_ID)
+            ?.takeIf { it == "WARP" || it == "MASQUE" }
+            ?: if (properties.getProperty(KEY_MANUAL_ENGINE_ID) == "MASQUE") "MASQUE" else "WARP"
+
     private fun preferencesFrom(properties: Properties?): DesktopUserPreferences {
         if (properties == null) return DesktopUserPreferences()
         val removedLast = removedDesktopEngine(properties.getProperty(KEY_LAST_ENGINE_ID))
@@ -272,9 +277,7 @@ class DesktopPreferencesStore(
                 ?.takeIf { id -> DnsPresets.ALL.any { it.id == id } } ?: "cf",
             manualEngineId = properties.getProperty(KEY_MANUAL_ENGINE_ID)
                 ?.takeIf { it in DESKTOP_SELECTABLE_ENGINE_IDS },
-            warpTransportId = properties.getProperty(KEY_WARP_TRANSPORT_ID)
-                ?.takeIf { it == "WARP" || it == "MASQUE" }
-                ?: if (properties.getProperty(KEY_MANUAL_ENGINE_ID) == "MASQUE") "MASQUE" else "WARP",
+            warpTransportId = readWarpTransport(properties),
             singboxChainProfileIds = properties.getProperty(KEY_SINGBOX_CHAIN_PROFILE_IDS)
                 ?.split(',')
                 ?.takeIf { ids ->
@@ -300,8 +303,10 @@ class DesktopPreferencesStore(
             fptnBypassMethod = FptnBypassMethod.fromStrategyName(properties.getProperty(KEY_FPTN_BYPASS_METHOD, "SNI")),
             fptnReconnectOnNetworkChange = properties.getProperty("fptnReconnectOnNetworkChange") != "false",
             fptnReconnectOnIpChange = properties.getProperty("fptnReconnectOnIpChange") == "true",
-            fptnMaxReconnectAttempts = properties.getProperty("fptnMaxReconnectAttempts")?.toIntOrNull()?.takeIf { it in 1..10 } ?: 5,
-            fptnReconnectPauseSeconds = properties.getProperty("fptnReconnectPauseSeconds")?.toIntOrNull()?.takeIf { it in 1..10 } ?: 2,
+            fptnMaxReconnectAttempts = properties.getProperty("fptnMaxReconnectAttempts")
+                ?.toIntOrNull()?.takeIf { it in 1..10 } ?: 5,
+            fptnReconnectPauseSeconds = properties.getProperty("fptnReconnectPauseSeconds")
+                ?.toIntOrNull()?.takeIf { it in 1..10 } ?: 2,
             fptnResetServerOnDisconnect = properties.getProperty("fptnResetServerOnDisconnect") != "false",
             fptnServerId = properties.getProperty(KEY_FPTN_SERVER_ID)?.takeIf(::isFptnServerId),
             singboxSortByName = properties.getProperty(KEY_SINGBOX_SORT_BY_NAME) == "true",
@@ -400,6 +405,14 @@ class DesktopPreferencesStore(
         }
     }
 
+    private fun writeTemporaryPreferences(path: Path, contents: ByteArray) {
+        FileChannel.open(path, StandardOpenOption.WRITE).use { channel ->
+            val buffer = ByteBuffer.wrap(contents)
+            while (buffer.hasRemaining()) channel.write(buffer)
+            channel.force(true)
+        }
+    }
+
     private fun replacePreferencesBytes(contents: ByteArray) {
         if (contents.size > MAX_FILE_SIZE_BYTES) {
             throw IOException("Desktop preferences file exceeds the size limit")
@@ -410,11 +423,7 @@ class DesktopPreferencesStore(
             DesktopPrivateFiles.restrictDirectory(directory)
             val temporaryFile = DesktopPrivateFiles.temporary(directory, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX)
             try {
-                FileChannel.open(temporaryFile, StandardOpenOption.WRITE).use { channel ->
-                    val buffer = ByteBuffer.wrap(contents)
-                    while (buffer.hasRemaining()) channel.write(buffer)
-                    channel.force(true)
-                }
+                writeTemporaryPreferences(temporaryFile, contents)
                 try {
                     Files.move(
                         temporaryFile,

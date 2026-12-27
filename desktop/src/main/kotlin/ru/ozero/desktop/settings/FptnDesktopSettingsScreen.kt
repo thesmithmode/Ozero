@@ -42,6 +42,13 @@ class FptnTokenActions(
     val selectAuto: (() -> Unit)? = null,
 )
 
+data class FptnAdvancedSettings(
+    val bypassMethod: FptnBypassMethod = FptnBypassMethod.DEFAULT,
+    val onBypassMethodChange: (FptnBypassMethod) -> Unit = {},
+    val preferences: DesktopUserPreferences = DesktopUserPreferences(),
+    val onExperimentalSave: (Boolean, Boolean, Int, Int, Boolean) -> Unit = { _, _, _, _, _ -> },
+)
+
 @Composable
 fun FptnDesktopSettingsScreen(
     modifier: Modifier = Modifier,
@@ -57,11 +64,9 @@ fun FptnDesktopSettingsScreen(
     tokenActions: FptnTokenActions = FptnTokenActions(),
     savedToken: String = "",
     onBack: (() -> Unit)? = null,
-    bypassMethod: FptnBypassMethod = FptnBypassMethod.DEFAULT,
-    onBypassMethodChange: (FptnBypassMethod) -> Unit = {},
-    preferences: DesktopUserPreferences = DesktopUserPreferences(),
-    onExperimentalSave: (Boolean, Boolean, Int, Int, Boolean) -> Unit = { _, _, _, _, _ -> },
+    advanced: FptnAdvancedSettings = FptnAdvancedSettings(),
 ) {
+    val (bypassMethod, onBypassMethodChange, preferences, onExperimentalSave) = advanced
     val sharedPolicy = tokenActions.sharedPolicy
     val canSelectServer = !sharedPolicy && canSelectFptnServer(state, operationPending)
     val snackbar = remember { SnackbarHostState() }
@@ -85,7 +90,12 @@ fun FptnDesktopSettingsScreen(
             ),
             tokenEditing = tokenEditing, tokenSaving = !canSelectServer,
             bypassTitle = desktopString("fptn_section_bypass"),
-            bypassSummary = if (bypassMethod.usesSni) "${bypassMethod.displayName} · ${sniEditorState.saved}" else bypassMethod.displayName, bypassEnabled = true,
+            bypassSummary = if (bypassMethod.usesSni) {
+                "${bypassMethod.displayName} · ${sniEditorState.saved}"
+            } else {
+                bypassMethod.displayName
+            },
+            bypassEnabled = true,
             serverTitle = desktopString("fptn_section_servers"),
             serverSummary = when {
                 servers.isEmpty() -> desktopString("fptn_no_token")
@@ -126,38 +136,56 @@ fun FptnDesktopSettingsScreen(
         ),
         categories = FptnCategories(
             options = listOf(
-                FptnOption(desktopString("fptn_bypass_sni_label"), bypassMethod == FptnBypassMethod.SNI,
-                    "fptn_bypass_sni") { onBypassMethodChange(FptnBypassMethod.SNI) },
-                FptnOption(desktopString("fptn_bypass_obfuscation_label"), bypassMethod == FptnBypassMethod.OBFUSCATION,
-                    "fptn_bypass_obfuscation") { onBypassMethodChange(FptnBypassMethod.OBFUSCATION) },
-                FptnOption(desktopString("fptn_bypass_reality_label"), bypassMethod.isReality,
-                    "fptn_bypass_reality") {
+                FptnOption(
+                    desktopString("fptn_bypass_sni_label"), bypassMethod == FptnBypassMethod.SNI,
+                    "fptn_bypass_sni",
+                ) { onBypassMethodChange(FptnBypassMethod.SNI) },
+                FptnOption(
+                    desktopString("fptn_bypass_obfuscation_label"), bypassMethod == FptnBypassMethod.OBFUSCATION,
+                    "fptn_bypass_obfuscation",
+                ) { onBypassMethodChange(FptnBypassMethod.OBFUSCATION) },
+                FptnOption(
+                    desktopString("fptn_bypass_reality_label"), bypassMethod.isReality,
+                    "fptn_bypass_reality",
+                ) {
                     if (!bypassMethod.isReality) onBypassMethodChange(FptnBypassMethod.DEFAULT_REALITY)
                 },
             ),
             variantTitle = if (bypassMethod.isReality) desktopString("fptn_bypass_reality_variant") else null,
-            variants = if (bypassMethod.isReality) FptnBypassMethod.REALITY_METHODS.map { method ->
-                FptnOption(method.displayName, bypassMethod == method,
-                    "fptn_bypass_reality_${method.name.lowercase()}") { onBypassMethodChange(method) }
-            } else emptyList(),
+            variants = if (bypassMethod.isReality) {
+                FptnBypassMethod.REALITY_METHODS.map { method ->
+                    FptnOption(
+                        method.displayName, bypassMethod == method,
+                        "fptn_bypass_reality_${method.name.lowercase()}",
+                    ) { onBypassMethodChange(method) }
+                }
+            } else {
+                emptyList()
+            },
             warning = if (bypassMethod.isReality) desktopString("fptn_bypass_reality_warning") else null,
         ),
-        sni = if (bypassMethod.usesSni) FptnSniEditor(
-            state = FptnSniContentState(
-                draft = sniEditorState.draft,
-                title = desktopString("fptn_section_sni"),
-                description = desktopString("fptn_sni_description"),
-                hint = desktopString("fptn_sni_hint"),
-                reset = desktopString("fptn_sni_reset"),
-                save = desktopString("fptn_sni_save"),
-                enabled = canSelectServer,
-                resetEnabled = sniEditorState.saved != DEFAULT_FPTN_SNI_DOMAIN || sniEditorState.draft != DEFAULT_FPTN_SNI_DOMAIN,
-                saveEnabled = sniEditorState.draft != sniEditorState.saved,
-                supportingText = sniEditorState.error ?: desktopString("desktop_fptn_saved_value", sniEditorState.saved),
-                error = sniEditorState.error != null,
-            ),
-            change = sniEditorActions.onChange, reset = sniEditorActions.onReset, save = sniEditorActions.onSave,
-        ) else null,
+        sni = if (bypassMethod.usesSni) {
+            FptnSniEditor(
+                state = FptnSniContentState(
+                    draft = sniEditorState.draft,
+                    title = desktopString("fptn_section_sni"),
+                    description = desktopString("fptn_sni_description"),
+                    hint = desktopString("fptn_sni_hint"),
+                    reset = desktopString("fptn_sni_reset"),
+                    save = desktopString("fptn_sni_save"),
+                    enabled = canSelectServer,
+                    resetEnabled = sniEditorState.saved != DEFAULT_FPTN_SNI_DOMAIN ||
+                        sniEditorState.draft != DEFAULT_FPTN_SNI_DOMAIN,
+                    saveEnabled = sniEditorState.draft != sniEditorState.saved,
+                    supportingText = sniEditorState.error ?:
+                        desktopString("desktop_fptn_saved_value", sniEditorState.saved),
+                    error = sniEditorState.error != null,
+                ),
+                change = sniEditorActions.onChange, reset = sniEditorActions.onReset, save = sniEditorActions.onSave,
+            )
+        } else {
+            null
+        },
         closeLabel = desktopString("fptn_close"),
         experimental = FptnExperimental(
             button = desktopString("fptn_experimental_button"), title = desktopString("fptn_experimental_title"),

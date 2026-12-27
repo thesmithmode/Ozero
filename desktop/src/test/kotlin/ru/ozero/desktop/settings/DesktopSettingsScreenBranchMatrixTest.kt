@@ -183,18 +183,7 @@ class DesktopSettingsScreenBranchMatrixTest {
                 "профиль из подписки.",
         ).assertExists()
         onNodeWithText("Отмена").performClick()
-        groups.forEach { group ->
-            onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("subscription:${group.id}")
-            onNodeWithTag("singbox-group-menu-${group.id}").performClick()
-            onNodeWithText("Сведения").performClick()
-            val expiry = onNodeWithText("Подписка до:", substring = true)
-            if (group.expiryDate > 0) expiry.assertExists() else expiry.assertDoesNotExist()
-            onNodeWithText(
-                if (group.lastRefreshErrorCode == null) "успешно" else "ошибка",
-                substring = true,
-            ).assertExists()
-            onNodeWithText("Отмена").performClick()
-        }
+        verifySubscriptionDiagnostics(groups)
         listOf(
             "Не удалось проверить TLS-сертификат подписки.",
             "Истекло время ожидания ответа подписки.",
@@ -258,6 +247,21 @@ class DesktopSettingsScreenBranchMatrixTest {
         onNodeWithText("Отмена").performClick()
 
         verifySingboxShareLinkImport()
+    }
+
+    private fun ComposeUiTest.verifySubscriptionDiagnostics(groups: List<DesktopSubscriptionGroup>) {
+        groups.forEach { group ->
+            onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("subscription:${group.id}")
+            onNodeWithTag("singbox-group-menu-${group.id}").performClick()
+            onNodeWithText("Сведения").performClick()
+            val expiry = onNodeWithText("Подписка до:", substring = true)
+            if (group.expiryDate > 0) expiry.assertExists() else expiry.assertDoesNotExist()
+            onNodeWithText(
+                if (group.lastRefreshErrorCode == null) "успешно" else "ошибка",
+                substring = true,
+            ).assertExists()
+            onNodeWithText("Отмена").performClick()
+        }
     }
 
     private fun ComposeUiTest.verifySingboxShareLinkImport() {

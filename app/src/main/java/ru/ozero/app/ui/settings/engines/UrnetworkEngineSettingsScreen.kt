@@ -70,8 +70,12 @@ fun UrnetworkEngineSettingsScreen(
                 )
                 UrnetworkDisconnectedContent(
                     modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
-                    banner = if (insufficientBalance) stringResource(R.string.urnetwork_insufficient_balance_title) to
-                        stringResource(R.string.urnetwork_insufficient_balance_body) else null,
+                    banner = if (insufficientBalance) {
+                        stringResource(R.string.urnetwork_insufficient_balance_title) to
+                            stringResource(R.string.urnetwork_insufficient_balance_body)
+                    } else {
+                        null
+                    },
                     balance = urnetworkBalanceCardState(balanceState),
                     connectFirst = stringResource(R.string.urnetwork_location_connect_first),
                     settings = cardState,
@@ -141,28 +145,54 @@ private fun LocationListContent(
 ) {
     val isBestAvailable = selectedLocation == null || selectedLocation.bestAvailable
     val targets = mutableMapOf<String, UrnetworkSdkBridge.LocationToken>()
-    fun rows(prefix: String, items: List<UrnetworkLocationItem>, selected: (UrnetworkLocationItem) -> Boolean) = items.map { item ->
+    fun rows(
+        prefix: String,
+        items: List<UrnetworkLocationItem>,
+        selected: (UrnetworkLocationItem) -> Boolean,
+    ) = items.map { item ->
         val key = "$prefix/${System.identityHashCode(item.location)}"
         targets[key] = item.location
-        UrnetworkLocationRowState(key, item.name, item.flag, item.providerCount, selected(item),
-            isStable = item.isStable, isStrongPrivacy = item.isStrongPrivacy)
+        UrnetworkLocationRowState(
+            key, item.name, item.flag, item.providerCount, selected(item),
+            isStable = item.isStable, isStrongPrivacy = item.isStrongPrivacy,
+        )
     }
     val groups = listOf(
-        UrnetworkLocationGroupState(stringResource(R.string.urnetwork_location_best_matches), rows("bm", bestMatches) { item ->
-            !isBestAvailable && selectedLocation?.countryCode == item.location.countryCode &&
-                selectedLocation?.region == item.location.region && selectedLocation?.city == item.location.city
-        }),
-        UrnetworkLocationGroupState(null, rows("c", countries) { item ->
-            !isBestAvailable && selectedLocation?.countryCode == item.location.countryCode &&
-                selectedLocation?.region == null && selectedLocation?.city == null
-        }),
-        UrnetworkLocationGroupState(stringResource(R.string.urnetwork_location_regions), rows("r", regions) { item ->
-            !isBestAvailable && selectedLocation?.countryCode == item.location.countryCode &&
-                selectedLocation?.region == item.location.region && selectedLocation?.city == null
-        }),
-        UrnetworkLocationGroupState(stringResource(R.string.urnetwork_location_cities), rows("ct", cities) { item ->
-            !isBestAvailable && selectedLocation?.countryCode == item.location.countryCode && selectedLocation?.city == item.location.city
-        }),
+        UrnetworkLocationGroupState(
+            stringResource(R.string.urnetwork_location_best_matches),
+            rows("bm", bestMatches) { item ->
+                !isBestAvailable &&
+                    selectedLocation?.countryCode == item.location.countryCode &&
+                    selectedLocation?.region == item.location.region &&
+                    selectedLocation?.city == item.location.city
+            },
+        ),
+        UrnetworkLocationGroupState(
+            null,
+            rows("c", countries) { item ->
+                !isBestAvailable &&
+                    selectedLocation?.countryCode == item.location.countryCode &&
+                    selectedLocation?.region == null &&
+                    selectedLocation?.city == null
+            },
+        ),
+        UrnetworkLocationGroupState(
+            stringResource(R.string.urnetwork_location_regions),
+            rows("r", regions) { item ->
+                !isBestAvailable &&
+                    selectedLocation?.countryCode == item.location.countryCode &&
+                    selectedLocation?.region == item.location.region &&
+                    selectedLocation?.city == null
+            },
+        ),
+        UrnetworkLocationGroupState(
+            stringResource(R.string.urnetwork_location_cities),
+            rows("ct", cities) { item ->
+                !isBestAvailable &&
+                    selectedLocation?.countryCode == item.location.countryCode &&
+                    selectedLocation?.city == item.location.city
+            },
+        ),
     )
     val (settingsState, settingsActions) = settingsModel(
         windowType, fixedIp, allowDirect, provideNetworkMode, sharedTrafficBytes,
@@ -173,8 +203,12 @@ private fun LocationListContent(
         balance = urnetworkBalanceCardState(balanceState),
         settings = settingsState,
         actions = settingsActions,
-        banner = if (insufficientBalance) stringResource(R.string.urnetwork_insufficient_balance_title) to
-            stringResource(R.string.urnetwork_insufficient_balance_body) else null,
+        banner = if (insufficientBalance) {
+            stringResource(R.string.urnetwork_insufficient_balance_title) to
+                stringResource(R.string.urnetwork_insufficient_balance_body)
+        } else {
+            null
+        },
         header = UrnetworkLocationHeaderState(
             title = stringResource(R.string.urnetwork_location_title),
             searchHint = stringResource(R.string.urnetwork_search_hint),
@@ -211,7 +245,8 @@ private fun settingsModel(
                 modeTitle = stringResource(R.string.urnetwork_provide_network_mode_title),
                 description = stringResource(R.string.urnetwork_provide_network_mode_desc),
                 choices = listOf(
-                    UrnetworkProvideNetworkMode.WIFI.name to stringResource(R.string.urnetwork_provide_network_mode_wifi),
+                    UrnetworkProvideNetworkMode.WIFI.name to
+                        stringResource(R.string.urnetwork_provide_network_mode_wifi),
                     UrnetworkProvideNetworkMode.ALL.name to stringResource(R.string.urnetwork_provide_network_mode_all),
                 ),
                 selected = provideNetworkMode.name,

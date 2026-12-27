@@ -11,14 +11,20 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
@@ -91,13 +97,23 @@ class UrnetworkSettingsScreen360Test {
     fun notConnectedAndReadyShowRealScreensAt360Dp() {
         val settings = mockk<UrnetworkEngineSettingsViewModel>(relaxed = true)
         every { settings.insufficientBalance } returns MutableStateFlow(false)
-        every { settings.windowType } returns MutableStateFlow(UrnetworkWindowType.AUTO)
-        every { settings.fixedIpSize } returns MutableStateFlow(false)
-        every { settings.allowDirect } returns MutableStateFlow(false)
-        every { settings.provideNetworkMode } returns MutableStateFlow(UrnetworkProvideNetworkMode.WIFI)
+        val window = MutableStateFlow(UrnetworkWindowType.AUTO)
+        val fixedIp = MutableStateFlow(false)
+        val direct = MutableStateFlow(false)
+        val provide = MutableStateFlow(UrnetworkProvideNetworkMode.WIFI)
+        every { settings.windowType } returns window
+        every { settings.fixedIpSize } returns fixedIp
+        every { settings.allowDirect } returns direct
+        every { settings.provideNetworkMode } returns provide
+        every { settings.selectWindowType(any()) } answers { window.value = firstArg() }
+        every { settings.toggleFixedIpSize(any()) } answers { fixedIp.value = firstArg() }
+        every { settings.toggleAllowDirect(any()) } answers { direct.value = firstArg() }
+        every { settings.selectProvideNetworkMode(any()) } answers { provide.value = firstArg() }
         every { settings.balanceState } returns MutableStateFlow(UrnetworkBalanceState.INITIAL)
         every { settings.sharedTrafficBytes } returns MutableStateFlow(0L)
-        val germany = object : UrnetworkSdkBridge.LocationToken { override val countryCode = "DE" }
+        val germany = object : UrnetworkSdkBridge.LocationToken {
+            override val countryCode = "DE"
+        }
         val country = UrnetworkLocationItem(germany, "Germany", "Germany", "DE", "🇩🇪", 15)
         val state = MutableStateFlow<UrnetworkSettingsUiState>(UrnetworkSettingsUiState.Loading)
         val query = MutableStateFlow("")
@@ -139,6 +155,26 @@ class UrnetworkSettingsScreen360Test {
         val readyBounds = viewport.fetchSemanticsNode().boundsInRoot
         rule.runOnIdle { saveComparisonScreenshot(view, readyBounds, "urnetwork-ready-360.png") }
         val scroll = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+        val wifi = app.getString(R.string.urnetwork_provide_network_mode_wifi)
+        val all = app.getString(R.string.urnetwork_provide_network_mode_all)
+        scroll.performScrollToNode(hasText(all))
+        rule.onNodeWithText(wifi).assertIsSelected()
+        rule.onNodeWithText(all).performClick().assertIsSelected()
+        verify(exactly = 1) { settings.selectProvideNetworkMode(UrnetworkProvideNetworkMode.ALL) }
+        rule.onNodeWithText(wifi).performClick().assertIsSelected()
+        verify(exactly = 1) { settings.selectProvideNetworkMode(UrnetworkProvideNetworkMode.WIFI) }
+        val quality = app.getString(R.string.urnetwork_mode_quality)
+        scroll.performScrollToNode(hasText(quality))
+        rule.onNodeWithText(quality).performClick().assertIsSelected()
+        verify(exactly = 1) { settings.selectWindowType(UrnetworkWindowType.QUALITY) }
+        val fixed = rule.onNode(isToggleable() and hasAnyAncestor(hasTestTag("urnetwork_toggle_fixed_ip")))
+        val privacy = rule.onNode(
+            isToggleable() and hasAnyAncestor(hasTestTag("urnetwork_toggle_enhanced_anonymization")),
+        )
+        fixed.performScrollTo().assertIsOff().performClick().assertIsOn()
+        privacy.performScrollTo().assertIsOn().performClick().assertIsOff()
+        verify(exactly = 1) { settings.toggleFixedIpSize(true) }
+        verify(exactly = 1) { settings.toggleAllowDirect(true) }
         val traffic = app.getString(R.string.urnetwork_shared_traffic_title)
         scroll.performScrollToNode(hasText(traffic))
         rule.onNodeWithText(traffic).performClick()

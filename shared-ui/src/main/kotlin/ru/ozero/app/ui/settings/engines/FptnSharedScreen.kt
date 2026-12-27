@@ -120,8 +120,10 @@ internal fun FptnSharedScreen(
             },
             footer = {
                 experimental?.let { model ->
-                    OutlinedButton(onClick = { experimentalOpen = true },
-                        modifier = Modifier.fillMaxWidth().testTag("fptn_experimental_button")) { Text(model.button) }
+                    OutlinedButton(
+                        onClick = { experimentalOpen = true },
+                        modifier = Modifier.fillMaxWidth().testTag("fptn_experimental_button"),
+                    ) { Text(model.button) }
                     Spacer(Modifier.height(16.dp))
                 }
                 statusMessages.forEach { FptnStatusCard(it) }
@@ -129,11 +131,16 @@ internal fun FptnSharedScreen(
         )
         if (bypassOpen && state.bypassEnabled) {
             ModalBottomSheet(onDismissRequest = { bypassOpen = false }, sheetState = bypassSheetState) {
-                Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState())) {
+                Column(
+                    Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState()),
+                ) {
                     categories?.let { FptnCategoryContent(it) }
                     sni?.let { FptnSniContent(it.state, it.change, it.reset, it.save) }
                     if (categories != null) Spacer(Modifier.height(8.dp))
-                    TextButton(onClick = { bypassOpen = false }, modifier = Modifier.fillMaxWidth().testTag("fptn_close")) {
+                    TextButton(
+                        onClick = { bypassOpen = false },
+                        modifier = Modifier.fillMaxWidth().testTag("fptn_close"),
+                    ) {
                         Text(closeLabel)
                     }
                 }

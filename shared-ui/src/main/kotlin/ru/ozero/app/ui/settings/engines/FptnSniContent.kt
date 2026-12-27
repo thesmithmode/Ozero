@@ -42,8 +42,10 @@ internal fun FptnSniContent(
 ) {
     Spacer(Modifier.height(12.dp))
     Text(state.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-    Text(state.description, style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+    Text(
+        state.description, style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
+    )
     val supporting: (@Composable () -> Unit)? = state.supportingText?.let { text ->
         { Text(text) }
     }
@@ -55,10 +57,14 @@ internal fun FptnSniContent(
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("fptn_sni_field"),
     )
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = onReset, enabled = state.enabled && state.resetEnabled,
-            modifier = Modifier.weight(1f).testTag("fptn_sni_reset")) { Text(state.reset) }
-        TextButton(onClick = onSave, enabled = state.enabled && state.saveEnabled,
-            modifier = Modifier.testTag("fptn_sni_save")) { Text(state.save) }
+        OutlinedButton(
+            onClick = onReset, enabled = state.enabled && state.resetEnabled,
+            modifier = Modifier.weight(1f).testTag("fptn_sni_reset"),
+        ) { Text(state.reset) }
+        TextButton(
+            onClick = onSave, enabled = state.enabled && state.saveEnabled,
+            modifier = Modifier.testTag("fptn_sni_save"),
+        ) { Text(state.save) }
     }
 }
 
@@ -68,7 +74,9 @@ internal fun FptnStatusCard(message: String) {
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
     ) {
-        Text(message, modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onErrorContainer)
+        Text(
+            message, modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onErrorContainer,
+        )
     }
 }

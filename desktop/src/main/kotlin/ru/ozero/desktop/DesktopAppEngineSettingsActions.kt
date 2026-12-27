@@ -154,7 +154,10 @@ internal fun DesktopAppState.updateFptnBypassMethod(method: FptnBypassMethod) {
     if (fptnSettingsChangeBlocked()) return
     val updated = userPreferences.copy(fptnBypassMethod = method)
     runCatching { preferencesStore.save(updated) }
-        .onSuccess { userPreferences = updated; fptnServerPreferenceError = null }
+        .onSuccess {
+            userPreferences = updated
+            fptnServerPreferenceError = null
+        }
         .onFailure { fptnServerPreferenceError = "Не удалось сохранить метод обхода FPTN." }
 }
 
@@ -168,7 +171,10 @@ internal fun DesktopAppState.updateFptnExperimentalSettings(
         fptnResetServerOnDisconnect = reset,
     )
     runCatching { preferencesStore.save(updated) }
-        .onSuccess { userPreferences = updated; fptnServerPreferenceError = null }
+        .onSuccess {
+            userPreferences = updated
+            fptnServerPreferenceError = null
+        }
         .onFailure { fptnServerPreferenceError = "Не удалось сохранить настройки FPTN." }
 }
 

@@ -23,8 +23,14 @@ class UrnetworkDesktopRelayTest {
             open = {
                 started.countDown()
                 object : UrnetworkRelayDevice {
-                    override fun setProviding(value: Boolean) { enabled.set(value) }
-                    override fun close() { enabled.set(false); stopped.countDown() }
+                    override fun setProviding(value: Boolean) {
+                        enabled.set(value)
+                    }
+
+                    override fun close() {
+                        enabled.set(false)
+                        stopped.countDown()
+                    }
                 }
             },
             ownership = UrnetworkSdkOwnership(), pollMillis = 5, policyMillis = 5,
@@ -100,8 +106,13 @@ class UrnetworkDesktopRelayTest {
                 beginning.countDown()
                 check(finish.await(2, TimeUnit.SECONDS))
                 object : UrnetworkRelayDevice {
-                    override fun setProviding(value: Boolean) { enabled.set(value) }
-                    override fun close() { closed.countDown() }
+                    override fun setProviding(value: Boolean) {
+                        enabled.set(value)
+                    }
+
+                    override fun close() {
+                        closed.countDown()
+                    }
                 }
             },
             ownership = UrnetworkSdkOwnership(), pollMillis = 5, policyMillis = 5,
@@ -165,15 +176,28 @@ class UrnetworkDesktopRelayTest {
             connected = { true }, policyRevision = revision::get,
             policy = {
                 when (calls.incrementAndGet()) {
-                    2 -> { secondStarted.countDown(); secondRelease.await() }
-                    3 -> { thirdStarted.countDown(); thirdRelease.await() }
+                    2 -> {
+                        secondStarted.countDown()
+                        secondRelease.await()
+                    }
+                    3 -> {
+                        thirdStarted.countDown()
+                        thirdRelease.await()
+                    }
                 }
                 true
             },
-            open = { object : UrnetworkRelayDevice {
-                override fun setProviding(value: Boolean) { enabled.set(value) }
-                override fun close() { enabled.set(false) }
-            } },
+            open = {
+                object : UrnetworkRelayDevice {
+                    override fun setProviding(value: Boolean) {
+                        enabled.set(value)
+                    }
+
+                    override fun close() {
+                        enabled.set(false)
+                    }
+                }
+            },
             ownership = UrnetworkSdkOwnership(), pollMillis = 5, policyMillis = 30, policyTtlMillis = 500,
         )
         relay.start()
@@ -203,7 +227,9 @@ class UrnetworkDesktopRelayTest {
                 started.countDown()
                 object : UrnetworkRelayDevice {
                     override fun setProviding(value: Boolean) = Unit
-                    override fun close() { check(mayClose.get()) }
+                    override fun close() {
+                        check(mayClose.get())
+                    }
                 }
             },
             ownership = UrnetworkSdkOwnership(), pollMillis = 5,
@@ -242,10 +268,18 @@ class UrnetworkDesktopRelayTest {
                 }
                 true
             },
-            open = { object : UrnetworkRelayDevice {
-                override fun setProviding(value: Boolean) { enabled.set(value) }
-                override fun close() { enabled.set(false); closed.countDown() }
-            } },
+            open = {
+                object : UrnetworkRelayDevice {
+                    override fun setProviding(value: Boolean) {
+                        enabled.set(value)
+                    }
+
+                    override fun close() {
+                        enabled.set(false)
+                        closed.countDown()
+                    }
+                }
+            },
             ownership = owner, pollMillis = 5, policyMillis = 30,
             policyTtlMillis = 150, policyRevision = revision::get,
         )

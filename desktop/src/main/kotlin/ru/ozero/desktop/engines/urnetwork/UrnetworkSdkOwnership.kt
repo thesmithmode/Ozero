@@ -22,15 +22,7 @@ internal class UrnetworkSdkOwnership {
         try {
             activeWaiters++
             try {
-                val stop = owner?.requestStop
-                if (stop != null) {
-                    lock.unlock()
-                    try {
-                        stop()
-                    } finally {
-                        lock.lock()
-                    }
-                }
+                requestCurrentOwnerStop()
                 while (owner != null) released.await()
                 return Lease(null).also { owner = it }
             } finally {
@@ -39,6 +31,16 @@ internal class UrnetworkSdkOwnership {
             }
         } finally {
             lock.unlock()
+        }
+    }
+
+    private fun requestCurrentOwnerStop() {
+        val stop = owner?.requestStop ?: return
+        lock.unlock()
+        try {
+            stop()
+        } finally {
+            lock.lock()
         }
     }
 

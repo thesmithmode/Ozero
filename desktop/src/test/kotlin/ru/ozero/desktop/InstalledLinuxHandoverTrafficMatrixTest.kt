@@ -56,13 +56,15 @@ class InstalledLinuxHandoverTrafficMatrixTest {
         override fun snapshot(): Set<DesktopVpnRouteOwner> = owner?.let(::setOf) ?: emptySet()
 
         override fun send(connect: Boolean): Boolean {
-            if (connect) {
-                check(owner == null)
-                owner = foreign
-            } else {
-                check(owner == foreign)
-                owner = null
-            }
+            check(!connect) { "Unexpected Karing start command" }
+            check(owner == foreign)
+            owner = null
+            return true
+        }
+
+        override fun simulateTakeover(): Boolean {
+            check(owner == null)
+            owner = foreign
             return true
         }
 
@@ -121,7 +123,7 @@ class InstalledLinuxHandoverTrafficMatrixTest {
     fun `every traffic witness is required in both handover cycles`() {
         val success = Lab(0)
         runBlocking { InstalledLinuxHandoverScenario(success).runScenarios() }
-        assertEquals(10, success.requestCount)
+        assertEquals(11, success.requestCount)
         assertEquals(2, success.starts)
         assertEquals(2, success.stops)
         assertEquals(1, success.yields)

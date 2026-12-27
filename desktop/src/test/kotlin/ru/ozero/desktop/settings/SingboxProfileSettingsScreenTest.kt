@@ -521,7 +521,8 @@ class SingboxSubscriptionSettingsScreenTest {
     fun `group menu opens details and controls automatic updates`() = runComposeUiTest {
         val events = mutableListOf<String>()
         val source = group(
-            "source", "Source", 0, profiles = listOf(
+            "source", "Source", 0,
+            profiles = listOf(
                 DesktopSubscriptionProfile("node", "Node", profileJson("node.example")),
             ),
         )
@@ -632,22 +633,7 @@ class SingboxSubscriptionSettingsScreenTest {
 
         verifyTlsRetryAndEditing(events)
 
-        addAction("Добавить подписку").performClick()
-        singboxNode(hasSetTextAction() and hasText("Название")).performTextReplacement("New")
-        singboxNode(hasSetTextAction() and hasText("URL подписки")).performTextReplacement("https://new.example/sub")
-        onNodeWithTag("singbox_add_group_confirm").performClick()
-        assertTrue("add:New:https://new.example/sub" in events, events.toString())
-
-        deleteGroup("first").performClick()
-        singboxText("Удалить подписку?").assertIsDisplayed()
-        singboxText("Отмена").performClick()
-        waitForIdle()
-        deleteGroup("second").performClick()
-        onAllNodesWithText("Удалить").let { nodes ->
-            nodes[nodes.fetchSemanticsNodes().size - 1].performClick()
-        }
-        waitForIdle()
-        assertTrue(events.any { it.startsWith("remove:") }, events.toString())
+        verifyAddAndRemoveSubscriptions(events)
 
         openLocalProfile()
         singboxNode(hasTestTag("desktop-singbox-profile-actions")).performClick()
@@ -1100,6 +1086,25 @@ private data class Model(
 )
 
 @OptIn(ExperimentalTestApi::class)
+private fun ComposeUiTest.verifyAddAndRemoveSubscriptions(events: List<String>) {
+    addAction("Добавить подписку").performClick()
+    singboxNode(hasSetTextAction() and hasText("Название")).performTextReplacement("New")
+    singboxNode(hasSetTextAction() and hasText("URL подписки")).performTextReplacement("https://new.example/sub")
+    onNodeWithTag("singbox_add_group_confirm").performClick()
+    assertTrue("add:New:https://new.example/sub" in events, events.toString())
+
+    deleteGroup("first").performClick()
+    singboxText("Удалить подписку?").assertIsDisplayed()
+    singboxText("Отмена").performClick()
+    waitForIdle()
+    deleteGroup("second").performClick()
+    onAllNodesWithText("Удалить").let { nodes ->
+        nodes[nodes.fetchSemanticsNodes().size - 1].performClick()
+    }
+    waitForIdle()
+    assertTrue(events.any { it.startsWith("remove:") }, events.toString())
+}
+
 private fun ComposeUiTest.verifyTlsRetryAndEditing(events: List<String>) {
     openDetails("second")
     click("Повторить без проверки сертификата")

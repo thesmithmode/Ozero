@@ -22,16 +22,21 @@ internal fun UrnetworkLocationsComparisonFixture(
         Surface {
             LazyColumn(Modifier.size(360.dp, 240.dp).testTag("urnetwork_locations_viewport")) {
                 urnetworkLocationGroups(
-                    listOf(UrnetworkLocationGroupState(null, names.map { name ->
-                        UrnetworkLocationRowState(
-                            key = name,
-                            name = name,
-                            flag = if (name == "Germany") "🇩🇪" else "🇯🇵",
-                            providerCount = 5,
-                            selected = selected.value == name,
-                            testTag = "urnetwork_fixture_$name",
-                        )
-                    })),
+                    listOf(
+                        UrnetworkLocationGroupState(
+                            null,
+                            names.map { name ->
+                                UrnetworkLocationRowState(
+                                    key = name,
+                                    name = name,
+                                    flag = if (name == "Germany") "🇩🇪" else "🇯🇵",
+                                    providerCount = 5,
+                                    selected = selected.value == name,
+                                    testTag = "urnetwork_fixture_$name",
+                                )
+                            },
+                        ),
+                    ),
                 ) { selected.value = it }
             }
         }

@@ -1083,8 +1083,10 @@ class SingboxEngineSettingsViewModelCoverageTest {
         assertFalse(imported.autoUpdate)
         assertEquals(11, imported.userOrder)
         assertEquals("Imported", harness.profileDao.insertedProfiles.single().name)
-        assertEquals(harness.groupsFlow.value.single { it.name == imported.name }.id,
-            harness.profileDao.insertedProfiles.single().groupId)
+        assertEquals(
+            harness.groupsFlow.value.single { it.name == imported.name }.id,
+            harness.profileDao.insertedProfiles.single().groupId,
+        )
     }
 
     @Test

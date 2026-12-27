@@ -478,6 +478,22 @@ class SingboxProfilesComposeTest {
     }
 
     @Test
+    fun returningGroupCanBeDeletedAfterItsConfirmationWasTemporarilyDisabled() {
+        render()
+        compose.onNodeWithTag("singbox_delete_group_${group.id}").performClick()
+        val confirm = compose.onNode(
+            hasText(app.getString(R.string.singbox_group_delete)) and hasAnyAncestor(isDialog()),
+        )
+        update { copy(groups = emptyList()) }
+        confirm.assertIsNotEnabled()
+        verify(exactly = 0) { model.onDeleteGroup(any()) }
+        update { copy(groups = listOf(group)) }
+        confirm.assertIsEnabled().performClick()
+        verify(exactly = 1) { model.onDeleteGroup(group.id) }
+        text(R.string.singbox_group_delete_confirm_title).assertDoesNotExist()
+    }
+
+    @Test
     fun localAndRemoteGroupsKeepIndependentRefreshAndSelectionActions() {
         val local = group.copy(id = 9, name = "Local", subscriptionUrl = "")
         val localProfile = profile(21, "Imported").copy(groupId = local.id)

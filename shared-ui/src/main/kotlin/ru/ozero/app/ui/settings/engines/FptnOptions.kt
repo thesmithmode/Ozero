@@ -1,9 +1,25 @@
 package ru.ozero.app.ui.settings.engines
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -26,7 +42,8 @@ internal data class FptnSniEditor(
 internal data class FptnExperimental(
     val button: String, val title: String, val reconnectHeader: String,
     val networkLabel: String, val ipLabel: String, val attemptsHeader: String,
-    val attemptsLabel: @Composable (Int) -> String, val pauseLabel: @Composable (Int) -> String, val othersHeader: String,
+    val attemptsLabel: @Composable (Int) -> String, val pauseLabel: @Composable (Int) -> String,
+    val othersHeader: String,
     val resetLabel: String, val saveLabel: String, val cancelLabel: String,
     val network: Boolean, val ip: Boolean, val attempts: Int, val pause: Int, val reset: Boolean,
     val save: (Boolean, Boolean, Int, Int, Boolean) -> Unit,
@@ -36,22 +53,30 @@ internal data class FptnExperimental(
 internal fun FptnCategoryContent(categories: FptnCategories) {
     categories.options.forEach { option -> FptnOptionRow(option, false) }
     categories.variantTitle?.let {
-        Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 40.dp, top = 8.dp))
+        Text(
+            it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 40.dp, top = 8.dp),
+        )
     }
     categories.variants.forEach { option -> FptnOptionRow(option, true) }
     categories.warning?.let {
-        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(start = 40.dp, top = 4.dp, bottom = 4.dp))
+        Text(
+            it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(start = 40.dp, top = 4.dp, bottom = 4.dp),
+        )
     }
 }
 
 @Composable
 private fun FptnOptionRow(option: FptnOption, nested: Boolean) {
-    Row(verticalAlignment = Alignment.CenterVertically,
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().selectable(selected = option.selected, onClick = option.select)
-            .padding(start = if (nested) 32.dp else 0.dp, end = 16.dp,
-                top = if (nested) 2.dp else 4.dp, bottom = if (nested) 2.dp else 4.dp).testTag(option.tag)) {
+            .padding(
+                start = if (nested) 32.dp else 0.dp, end = 16.dp,
+                top = if (nested) 2.dp else 4.dp, bottom = if (nested) 2.dp else 4.dp,
+            ).testTag(option.tag),
+    ) {
         RadioButton(selected = option.selected, onClick = option.select)
         Text(option.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 8.dp))
     }
@@ -72,18 +97,27 @@ internal fun FptnExperimentalDialog(model: FptnExperimental, dismiss: () -> Unit
             Spacer(Modifier.height(4.dp))
             Text(model.attemptsHeader, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             Text(model.attemptsLabel(attempts), style = MaterialTheme.typography.bodyMedium)
-            Slider(attempts.toFloat(), { attempts = it.toInt() }, valueRange = 1f..10f, steps = 8,
-                modifier = Modifier.testTag("fptn_exp_max_attempts"))
+            Slider(
+                attempts.toFloat(), { attempts = it.toInt() }, valueRange = 1f..10f, steps = 8,
+                modifier = Modifier.testTag("fptn_exp_max_attempts"),
+            )
             Text(model.pauseLabel(pause), style = MaterialTheme.typography.bodyMedium)
-            Slider(pause.toFloat(), { pause = it.toInt() }, valueRange = 1f..10f, steps = 8,
-                modifier = Modifier.testTag("fptn_exp_pause_seconds"))
+            Slider(
+                pause.toFloat(), { pause = it.toInt() }, valueRange = 1f..10f, steps = 8,
+                modifier = Modifier.testTag("fptn_exp_pause_seconds"),
+            )
             Spacer(Modifier.height(4.dp))
             Text(model.othersHeader, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             FptnSwitchRow(model.resetLabel, reset, { reset = it }, "fptn_exp_reset_server")
         }
     }, confirmButton = {
-        TextButton(onClick = { model.save(network, ip, attempts, pause, reset); dismiss() },
-            modifier = Modifier.testTag("fptn_exp_save")) { Text(model.saveLabel) }
+        TextButton(
+            onClick = {
+                model.save(network, ip, attempts, pause, reset)
+                dismiss()
+            },
+            modifier = Modifier.testTag("fptn_exp_save"),
+        ) { Text(model.saveLabel) }
     }, dismissButton = {
         TextButton(onClick = dismiss, modifier = Modifier.testTag("fptn_exp_cancel")) { Text(model.cancelLabel) }
     })

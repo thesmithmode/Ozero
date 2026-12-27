@@ -509,7 +509,9 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
             },
         )
         try {
-            val result = connection.connectEgressAsync(token, listOf(server, server.copy(port = 8443)), "example.org", automatic = true)
+            val result = connection.connectEgressAsync(
+                token, listOf(server, server.copy(port = 8443)), "example.org", automatic = true,
+            )
             assertTrue(entered.await(2, TimeUnit.SECONDS))
             assertTrue(connection.cancelConnect())
             release.countDown()

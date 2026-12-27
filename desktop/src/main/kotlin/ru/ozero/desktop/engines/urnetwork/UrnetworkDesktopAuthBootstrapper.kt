@@ -7,7 +7,6 @@ import java.io.DataOutputStream
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
@@ -119,11 +118,14 @@ internal class UrnetworkDesktopAuthBootstrapper(
         }
         val stored = record
         val cached = AUTHORIZED[cacheKey]?.let(::JSONObject)
-        if (cached != null && cached.optString("identity") == stored.optString("identity") &&
+        if (cached != null &&
+            cached.optString("identity") == stored.optString("identity") &&
             cached.optString("clientId") == stored.optString("clientId")
         ) {
             cached.optString("clientJwt").takeIf(String::isNotBlank)?.let {
-                cached.optString("byJwt").takeIf(String::isNotBlank)?.let { token -> nativeApi.urnet_api_set_by_jwt(api, token) }
+                cached.optString("byJwt").takeIf(String::isNotBlank)?.let { token ->
+                    nativeApi.urnet_api_set_by_jwt(api, token)
+                }
                 return@synchronized it
             }
         }
@@ -184,8 +186,9 @@ internal class UrnetworkDesktopAuthBootstrapper(
         check(operation.getString("endpoint") == endpoint) { "URnetwork client registration endpoint changed" }
         check(!operation.optBoolean("blocked", false)) { "URnetwork client registration requires recovery" }
         val error = PointerByReference()
-        val result = nativeApi.urnet_ozero_register_client(api, operation.getJSONObject("request").toString(),
-            authTimeoutMillis.coerceIn(1L, 300_000L), error)
+        val result = nativeApi.urnet_ozero_register_client(
+            api, operation.getJSONObject("request").toString(), authTimeoutMillis.coerceIn(1L, 300_000L), error,
+        )
         val outcome = UrnetworkNativeLibrary.takeString(nativeApi, error.value)
         val response = UrnetworkNativeLibrary.takeString(nativeApi, result)
         if (outcome != null || response == null) {
@@ -210,7 +213,7 @@ internal class UrnetworkDesktopAuthBootstrapper(
         } catch (failure: IllegalArgumentException) {
             operation.put("blocked", true)
             saveRecord(record)
-            throw IllegalStateException("URnetwork client registration returned an invalid identity")
+            throw IllegalStateException("URnetwork client registration returned an invalid identity", failure)
         }
         record.put("clientId", id)
         record.remove("pendingRegistration")
@@ -254,16 +257,15 @@ internal class UrnetworkDesktopAuthBootstrapper(
             )
     }
 
-    private fun authenticateNetwork(api: Long, identity: DeviceIdentity, allowSignup: Boolean, beforeSignup: () -> Unit): String {
+    private fun authenticateNetwork(
+        api: Long,
+        identity: DeviceIdentity,
+        allowSignup: Boolean,
+        beforeSignup: () -> Unit,
+    ): String {
         val loginMessage = requestWalletChallenge(api, identity.walletAddress)
         val loginProof = identity.walletAuth(loginMessage)
-        try {
-            loginWallet(api, loginProof)?.let { return it }
-        } catch (failure: AuthTransportException) {
-            throw failure
-        } catch (failure: IllegalStateException) {
-            throw failure
-        }
+        loginWallet(api, loginProof)?.let { return it }
         check(allowSignup) { "URnetwork existing identity could not be authenticated" }
 
         // Login consumes its challenge even for an unbound wallet. A challenge failure
@@ -328,8 +330,10 @@ internal class UrnetworkDesktopAuthBootstrapper(
             )
         }
         val payload = parseAuthResponse(response, UrnetworkAuthAction.CLIENT)
-        if (payload.has("client_id")) check(payload.optString("client_id") == clientId) {
-            "URnetwork client identity changed"
+        if (payload.has("client_id")) {
+            check(payload.optString("client_id") == clientId) {
+                "URnetwork client identity changed"
+            }
         }
         return parseClientCredential(response)
     }
@@ -453,15 +457,19 @@ internal class UrnetworkDesktopAuthBootstrapper(
                     val publicBytes = ByteArray(input.remaining()).also(input::get)
                     try {
                         val factory = KeyFactory.getInstance("Ed25519")
-                        return DeviceIdentity(KeyPair(
-                            factory.generatePublic(X509EncodedKeySpec(publicBytes)),
-                            factory.generatePrivate(PKCS8EncodedKeySpec(privateBytes)),
-                        ))
+                        return DeviceIdentity(
+                            KeyPair(
+                                factory.generatePublic(X509EncodedKeySpec(publicBytes)),
+                                factory.generatePrivate(PKCS8EncodedKeySpec(privateBytes)),
+                            ),
+                        )
                     } finally {
                         privateBytes.fill(0)
                         publicBytes.fill(0)
                     }
-                } finally { bytes.fill(0) }
+                } finally {
+                    bytes.fill(0)
+                }
             }
         }
     }

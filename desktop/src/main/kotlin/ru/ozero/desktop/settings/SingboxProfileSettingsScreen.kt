@@ -140,14 +140,18 @@ internal data class SingboxNavigationActions(
     val onOpenAdvanced: () -> Unit = {},
 )
 
+internal data class SingboxDnsSelection(
+    val presetId: String = "cf",
+    val onPresetSelected: (String) -> Unit = {},
+)
+
 @Composable
 internal fun SingboxProfileSettingsScreen(
     modifier: Modifier = Modifier,
     scrollState: LazyListState = rememberLazyListState(),
     advanced: Boolean = false,
     navigation: SingboxNavigationActions = SingboxNavigationActions(),
-    dnsPresetId: String = "cf",
-    onDnsPresetSelected: (String) -> Unit = {},
+    dns: SingboxDnsSelection = SingboxDnsSelection(),
     importInputs: SingboxImportInputs,
     connectionSnapshot: SingboxDesktopConnection.Snapshot,
     subscriptionState: SingboxSubscriptionState = SingboxSubscriptionState(),
@@ -164,7 +168,7 @@ internal fun SingboxProfileSettingsScreen(
             modifier = modifier,
             state = SingboxAdvancedState(
                 sortByName = selection.sortSubscriptionProfilesByName,
-                dnsPresetId = dnsPresetId,
+                dnsPresetId = dns.presetId,
                 dnsOptions = DnsPresets.ALL.map { it.id to it.name },
                 timeoutSeconds = subscriptionState.probe.timeoutSeconds,
                 canEdit = access.canEditSubscriptions,
@@ -202,7 +206,7 @@ internal fun SingboxProfileSettingsScreen(
             ),
             onBack = navigation.onAdvancedBack,
             onSort = selection.onSubscriptionProfileSortChanged,
-            onDns = onDnsPresetSelected,
+            onDns = dns.onPresetSelected,
             onTimeout = subscriptionActions.onProbeTimeout,
             onPing = { subscriptionActions.onProbe(null) },
             onStopProbe = subscriptionActions.onStopProbe,

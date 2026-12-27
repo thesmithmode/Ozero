@@ -5,16 +5,18 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import kotlinx.coroutines.flow.MutableStateFlow
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -41,7 +43,14 @@ class EngineSettingsScreenBranchMatrixTest {
         val viewModel = mockk<ByeDpiEngineSettingsViewModel>(relaxed = true) {
             every { uiState } returns state
         }
-        composeRule.setContent { OzeroTheme { ByeDpiEngineSettingsScreen(onBack = {}, viewModel = viewModel) } }
+        var strategyOpens = 0
+        composeRule.setContent {
+            OzeroTheme {
+                ByeDpiEngineSettingsScreen(
+                    onBack = {}, onOpenStrategyTest = { strategyOpens++ }, viewModel = viewModel,
+                )
+            }
+        }
         composeRule.onNodeWithTag("byedpi_settings").assertIsDisplayed()
 
         val defaultArgs = EngineConfig.ByeDpi().args
@@ -80,11 +89,17 @@ class EngineSettingsScreenBranchMatrixTest {
         composeRule.onNodeWithTag("byedpi_save_btn").assertIsDisplayed()
         composeRule.onNodeWithTag("byedpi_reset_btn").assertIsDisplayed()
         composeRule.onNodeWithTag("byedpi_dns_field").assertIsDisplayed()
-        composeRule.onNodeWithTag("byedpi_save_btn").performClick()
+        composeRule.onNodeWithTag("byedpi_args_field").performTextReplacement("--split 3")
+        verify { viewModel.onArgsChange("--split 3") }
+        composeRule.onNodeWithTag("byedpi_dns_field").performTextReplacement("9.9.9.9")
+        verify { viewModel.onDnsChange("9.9.9.9") }
+        composeRule.onNodeWithTag("byedpi_open_strategy_test_btn").performScrollTo().performClick()
+        composeRule.runOnIdle { assertEquals(1, strategyOpens) }
+        composeRule.onNodeWithTag("byedpi_save_btn").performScrollTo().performClick()
         verify { viewModel.onSave() }
-        composeRule.onNodeWithTag("byedpi_reset_btn").performClick()
+        composeRule.onNodeWithTag("byedpi_reset_btn").performScrollTo().performClick()
         verify { viewModel.onResetToDefault() }
-        composeRule.onNodeWithTag("byedpi_dns_preset_auto").performClick()
+        composeRule.onNodeWithTag("byedpi_dns_preset_auto").performScrollTo().performClick()
         verify { viewModel.onDnsPreset(emptyList()) }
     }
 

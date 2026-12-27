@@ -1,8 +1,122 @@
 [
-  {"file": "home-idle-360x640.png", "width": 360, "height": 640, "desktop_class": "ru.ozero.desktop.DesktopHomeScreenStateMatrixTest"},
-  {"file": "home-idle-360x720.png", "width": 360, "height": 720, "desktop_class": "ru.ozero.desktop.DesktopHomeScreenStateMatrixTest"},
-  {"file": "home-connected-360x720.png", "width": 360, "height": 720, "desktop_class": "ru.ozero.desktop.DesktopHomeScreenStateMatrixTest"},
-  {"file": "home-failed-360x720.png", "width": 360, "height": 720, "desktop_class": "ru.ozero.desktop.DesktopHomeScreenStateMatrixTest"},
-  {"file": "language-system-360.png", "width": 360, "height": 640, "desktop_class": "ru.ozero.desktop.settings.LanguageComparisonScreenshotTest"},
-  {"file": "language-russian-360.png", "width": 360, "height": 640, "desktop_class": "ru.ozero.desktop.settings.LanguageComparisonScreenshotTest"}
+  {
+    "file": "home-idle-360x640.png",
+    "width": 360,
+    "height": 640,
+    "desktop_class": "ru.ozero.desktop.DesktopHomeScreenStateMatrixTest"
+  },
+  {
+    "file": "home-idle-360x720.png",
+    "width": 360,
+    "height": 720,
+    "desktop_class": "ru.ozero.desktop.DesktopHomeScreenStateMatrixTest"
+  },
+  {
+    "file": "home-connected-360x720.png",
+    "width": 360,
+    "height": 720,
+    "desktop_class": "ru.ozero.desktop.DesktopHomeScreenStateMatrixTest"
+  },
+  {
+    "file": "home-failed-360x720.png",
+    "width": 360,
+    "height": 720,
+    "desktop_class": "ru.ozero.desktop.DesktopHomeScreenStateMatrixTest"
+  },
+  {
+    "file": "language-system-360.png",
+    "width": 360,
+    "height": 640,
+    "desktop_class": "ru.ozero.desktop.settings.LanguageComparisonScreenshotTest"
+  },
+  {
+    "file": "language-russian-360.png",
+    "width": 360,
+    "height": 640,
+    "desktop_class": "ru.ozero.desktop.settings.LanguageComparisonScreenshotTest"
+  },
+  {
+    "file": "onboarding-language-360x640.png",
+    "width": 360,
+    "height": 640,
+    "desktop_class": "ru.ozero.desktop.OnboardingProductionScreenshotTest"
+  },
+  {
+    "file": "onboarding-backup-360x640.png",
+    "width": 360,
+    "height": 640,
+    "desktop_class": "ru.ozero.desktop.OnboardingProductionScreenshotTest"
+  },
+  {
+    "file": "byedpi-production-360.png",
+    "width": 360,
+    "height": 640,
+    "desktop_class": "ru.ozero.desktop.ByeDpiProductionScreenshotTest"
+  },
+  {
+    "file": "opera-production-360.png",
+    "width": 360,
+    "height": 640,
+    "desktop_class": "ru.ozero.desktop.settings.OperaProductionScreenshotTest"
+  },
+  {
+    "file": "gfvpn-production-360.png",
+    "width": 360,
+    "height": 640,
+    "desktop_class": "ru.ozero.desktop.settings.EngineSettingsSharedScreenshotTest"
+  },
+  {
+    "file": "fptn-production-360.png",
+    "width": 360,
+    "height": 640,
+    "desktop_class": "ru.ozero.desktop.settings.EngineSettingsSharedScreenshotTest"
+  },
+  {
+    "file": "urnetwork-loading-360.png",
+    "width": 360,
+    "height": 720,
+    "desktop_class": "ru.ozero.desktop.settings.UrnetworkSettingsScreen360Test"
+  },
+  {
+    "file": "urnetwork-offline-360.png",
+    "width": 360,
+    "height": 720,
+    "desktop_class": "ru.ozero.desktop.settings.UrnetworkSettingsScreen360Test"
+  },
+  {
+    "file": "urnetwork-ready-360.png",
+    "width": 360,
+    "height": 720,
+    "desktop_class": "ru.ozero.desktop.settings.UrnetworkSettingsScreen360Test"
+  },
+  {
+    "file": "warp-masque-settings-360.png",
+    "width": 360,
+    "height": 720,
+    "desktop_class": "ru.ozero.desktop.settings.WarpMasqueSettingsScreenshotTest"
+  },
+  {
+    "file": "singbox-screen-360.png",
+    "width": 360,
+    "height": 720,
+    "desktop_class": "ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest"
+  },
+  {
+    "file": "servers-empty-360.png",
+    "width": 360,
+    "height": 640,
+    "desktop_class": "ru.ozero.desktop.settings.ServersComparisonScreenshotTest"
+  },
+  {
+    "file": "servers-selected-360.png",
+    "width": 360,
+    "height": 640,
+    "desktop_class": "ru.ozero.desktop.settings.ServersComparisonScreenshotTest"
+  },
+  {
+    "file": "logs-shared-360.png",
+    "width": 360,
+    "height": 500,
+    "desktop_class": "ru.ozero.desktop.LogComparisonScreenshotTest"
+  }
 ]

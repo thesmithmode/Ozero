@@ -47,9 +47,11 @@ class DesktopBackupArchiveTest {
             17 to combined,
             18 to base.copy(preferences = DesktopUserPreferences(warpTransportId = "MASQUE")),
             18 to combined.copy(preferences = combined.preferences.copy(warpTransportId = "MASQUE")),
-            19 to base.copy(preferences = DesktopUserPreferences(
-                urNetworkProvideNetwork = ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopProvideNetwork.ALL,
-            )),
+            19 to base.copy(
+                preferences = DesktopUserPreferences(
+                    urNetworkProvideNetwork = ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopProvideNetwork.ALL,
+                ),
+            ),
             10 to combined.copy(categories = setOf(BackupCategory.MASQUE)),
         )
         cases.forEach { (expected, data) ->
@@ -58,7 +60,10 @@ class DesktopBackupArchiveTest {
             val restored = DesktopBackupArchive.decrypt(archive, password)
             assertEquals(data.categories, restored.categories)
             assertEquals(data.selectedData().byeDpiSettings, restored.byeDpiSettings)
-            assertEquals(data.selectedData().preferences.urNetworkProvideNetwork, restored.preferences.urNetworkProvideNetwork)
+            assertEquals(
+                data.selectedData().preferences.urNetworkProvideNetwork,
+                restored.preferences.urNetworkProvideNetwork,
+            )
         }
     }
 
@@ -146,8 +151,10 @@ class DesktopBackupArchiveTest {
         val oldWithNewField = document().put("version", 19)
         assertThrows(java.io.IOException::class.java) { decode(oldWithNewField, 19) }
         val preferences = oldWithNewField.getJSONObject("preferences")
-        listOf("fptnBypassMethod", "fptnReconnectOnNetworkChange", "fptnReconnectOnIpChange",
-            "fptnMaxReconnectAttempts", "fptnReconnectPauseSeconds", "fptnResetServerOnDisconnect")
+        listOf(
+            "fptnBypassMethod", "fptnReconnectOnNetworkChange", "fptnReconnectOnIpChange",
+            "fptnMaxReconnectAttempts", "fptnReconnectPauseSeconds", "fptnResetServerOnDisconnect",
+        )
             .forEach(preferences::remove)
         assertEquals(DesktopUserPreferences(), decode(oldWithNewField, 19).preferences)
     }

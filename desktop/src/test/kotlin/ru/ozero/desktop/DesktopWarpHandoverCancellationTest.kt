@@ -8,6 +8,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.params.ParameterizedTest
@@ -63,7 +64,7 @@ internal class DesktopWarpHandoverCancellationTest : MainDesktopActionFixture() 
 
     @ParameterizedTest
     @ValueSource(strings = ["no-lease", "released", "retained"])
-    fun `cancellation during WARP startup restores Karing only after proven cleanup`(cleanup: String) {
+    fun `cancellation during WARP startup cleans up without restarting Karing`(cleanup: String) {
         configureHandover()
         val prompt = DesktopRouteConflictPrompt(
             "WARP", route.interfaceName, "karing", DesktopVpnHandoverManager.KARING,
@@ -89,8 +90,9 @@ internal class DesktopWarpHandoverCancellationTest : MainDesktopActionFixture() 
         } else {
             assertEquals(DesktopEngineStartOutcome.Cancelled, result)
             val closed = if (cleanup == "released") listOf("cleanup") else emptyList()
-            assertEquals(listOf("disconnect", "warp") + closed + "restore", events.toList())
+            assertEquals(listOf("disconnect", "warp") + closed, events.toList())
         }
+        assertFalse(active.get())
     }
 
     private fun pendingLease(retained: Boolean): AutoCloseable {

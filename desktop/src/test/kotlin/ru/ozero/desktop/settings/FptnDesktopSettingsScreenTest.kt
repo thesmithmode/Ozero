@@ -353,9 +353,11 @@ class FptnDesktopSettingsScreenTest {
 
     @Test
     fun `saved token survives failed edit and leaving before save`() = runComposeUiTest {
-        val json = """{"username":"fixture","password":"test","servers":[{"name":"Sample","host":"node.example","port":443}]}"""
+        val json = """{"username":"fixture","password":"test","servers":[""" +
+            """{"name":"Sample","host":"node.example","port":443}]}"""
         val original = "fptn:" + java.util.Base64.getEncoder().encodeToString(json.toByteArray())
-        val replacement = "fptn:" + java.util.Base64.getEncoder().encodeToString(json.replace("Sample", "Replacement").toByteArray())
+        val replacement =
+            "fptn:" + java.util.Base64.getEncoder().encodeToString(json.replace("Sample", "Replacement").toByteArray())
         val server = FptnDesktopServer("Sample", "node.example", 443, "fingerprint", null)
         var saved by mutableStateOf(original)
         var visible by mutableStateOf(true)
@@ -363,15 +365,25 @@ class FptnDesktopSettingsScreenTest {
         val submitted = mutableListOf<String>()
         setContent {
             OzeroDesktopTheme {
-                if (visible) Box(Modifier.size(460.dp, 560.dp)) {
-                    FptnDesktopSettingsScreen(
-                        servers = listOf(server), selectedServer = server,
-                        sniEditorState = FptnSniEditorUiState(DEFAULT_FPTN_SNI_DOMAIN, DEFAULT_FPTN_SNI_DOMAIN, null),
-                        sniEditorActions = FptnSniEditorUiActions({}, {}, {}),
-                        state = DesktopVpnController.State.STOPPED, operationPending = false, failure = null,
-                        onSelectServer = {}, onBack = { visible = false }, savedToken = saved,
-                        tokenActions = FptnTokenActions(save = { submitted.add(it); if (accept) saved = it; accept }),
-                    )
+                if (visible) {
+                    Box(Modifier.size(460.dp, 560.dp)) {
+                        FptnDesktopSettingsScreen(
+                            servers = listOf(server), selectedServer = server,
+                            sniEditorState = FptnSniEditorUiState(
+                                DEFAULT_FPTN_SNI_DOMAIN, DEFAULT_FPTN_SNI_DOMAIN, null,
+                            ),
+                            sniEditorActions = FptnSniEditorUiActions({}, {}, {}),
+                            state = DesktopVpnController.State.STOPPED, operationPending = false, failure = null,
+                            onSelectServer = {}, onBack = { visible = false }, savedToken = saved,
+                            tokenActions = FptnTokenActions(
+                                save = {
+                                    submitted.add(it)
+                                    if (accept) saved = it
+                                    accept
+                                },
+                            ),
+                        )
+                    }
                 }
             }
         }
@@ -384,12 +396,19 @@ class FptnDesktopSettingsScreenTest {
         onNodeWithTag("fptn_token_edit").performScrollTo().performClick()
         onNodeWithTag("fptn_token_field").performTextReplacement("unsaved")
         onNodeWithTag("fptn_back").performClick()
-        runOnIdle { assertEquals(original, saved); visible = true; accept = true }
+        runOnIdle {
+            assertEquals(original, saved)
+            visible = true
+            accept = true
+        }
         onNodeWithTag("fptn_token_edit").performScrollTo().performClick()
         onNodeWithTag("fptn_token_field").assertTextContains(original).performTextReplacement(replacement)
         onNodeWithTag("fptn_token_save").performClick()
         onNodeWithTag("fptn_token_edit").assertExists()
-        runOnIdle { assertEquals(listOf(replacement, replacement), submitted); assertEquals(replacement, saved) }
+        runOnIdle {
+            assertEquals(listOf(replacement, replacement), submitted)
+            assertEquals(replacement, saved)
+        }
     }
 
     @Test

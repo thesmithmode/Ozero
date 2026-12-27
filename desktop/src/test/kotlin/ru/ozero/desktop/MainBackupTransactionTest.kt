@@ -128,11 +128,13 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
     @Test
     fun `legacy import preserves absent stores but an explicitly empty current backup clears them`() {
         val group = cachedSource("Keep subscription")
-        DesktopPreferencesStore().save(DesktopUserPreferences(
-            fptnSniDomain = "keep.example", fptnBypassMethod = FptnBypassMethod.OBFUSCATION,
-            fptnReconnectOnNetworkChange = false, fptnReconnectOnIpChange = true,
-            fptnMaxReconnectAttempts = 7, fptnReconnectPauseSeconds = 4, fptnResetServerOnDisconnect = false,
-        ))
+        DesktopPreferencesStore().save(
+            DesktopUserPreferences(
+                fptnSniDomain = "keep.example", fptnBypassMethod = FptnBypassMethod.OBFUSCATION,
+                fptnReconnectOnNetworkChange = false, fptnReconnectOnIpChange = true,
+                fptnMaxReconnectAttempts = 7, fptnReconnectPauseSeconds = 4, fptnResetServerOnDisconnect = false,
+            ),
+        )
         val masque = saveLocalMasqueProfile()
         saveLocalFptnToken()
         val token = DesktopFptnTokenStore().load()?.rawToken

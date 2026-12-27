@@ -24,7 +24,9 @@ class UrnetworkNetworkCostTest {
                 when {
                     "GetDeviceByIpIface" in command -> if (command.last() == "eth0") {
                         "o \"/org/freedesktop/NetworkManager/Devices/1\""
-                    } else "o \"/org/freedesktop/NetworkManager/Devices/2\""
+                    } else {
+                        "o \"/org/freedesktop/NetworkManager/Devices/2\""
+                    }
                     "/org/freedesktop/NetworkManager/Devices/1" in command -> "u 2"
                     else -> secondCost
                 }
@@ -55,13 +57,15 @@ class UrnetworkNetworkCostTest {
         var reads = 0
         val probe = WindowsNetworkCost(
             interfaces = { devices },
-            adapter = { index -> when (index) {
-                1 -> WindowsNetworkAdapter("Ethernet", id1, true)
-                2 -> WindowsNetworkAdapter("Wi-Fi", id2, true)
-                3 -> WindowsNetworkAdapter("Ozero", listOf(3.toByte()), false)
-                4 -> WindowsNetworkAdapter("Other VPN", listOf(4.toByte()), false)
-                else -> null
-            } },
+            adapter = { index ->
+                when (index) {
+                    1 -> WindowsNetworkAdapter("Ethernet", id1, true)
+                    2 -> WindowsNetworkAdapter("Wi-Fi", id2, true)
+                    3 -> WindowsNetworkAdapter("Ozero", listOf(3.toByte()), false)
+                    4 -> WindowsNetworkAdapter("Other VPN", listOf(4.toByte()), false)
+                    else -> null
+                }
+            },
             costs = { ids ->
                 reads++
                 assertEquals(setOf(id1, id2), ids)

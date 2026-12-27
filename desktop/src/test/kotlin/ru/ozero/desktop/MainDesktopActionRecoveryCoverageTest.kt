@@ -230,7 +230,7 @@ internal class MainDesktopActionRecoveryCoverageTest : MainDesktopActionFixture(
             autoConnectPending = true
             homeSwitchQueued = true
             homeSwitchSelection = DesktopHomeSwitchSelection("WARP", "SINGBOX")
-            finishDesktopConnect(null, IOException("lost result"), "WARP", emptyList())
+            finishDesktopConnect(null, IOException("lost result"), "WARP")
             assertFalse(autoConnectPending)
             assertFalse(homeSwitchQueued)
             assertNull(homeSwitchSelection)

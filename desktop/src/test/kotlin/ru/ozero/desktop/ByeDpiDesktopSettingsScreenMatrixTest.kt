@@ -52,35 +52,37 @@ class ByeDpiDesktopSettingsScreenMatrixTest {
     }
 
     @Test
-    fun `unavailable settings retain the Android layout and failed save can be retried when editable`() = runComposeUiTest {
-        var editable by mutableStateOf(false)
-        val saved = mutableListOf<DesktopByeDpiSettings>()
-        val settings = DesktopByeDpiSettings()
-        setContent {
-            OzeroDesktopTheme {
-                Box(Modifier.size(700.dp, 900.dp)) {
-                    ByeDpiDesktopSettingsScreen(
-                        availability = ByeDpiScreenAvailability(false, "ByeDPI cannot use the system tunnel"),
-                        state = DesktopVpnController.State.VERIFIED,
-                        failure = null,
-                        operationPending = false,
-                        settings = settings,
-                        settingsError = "Не удалось сохранить параметры.",
-                        settingsEditable = editable,
-                        onSaveSettings = { saved += it },
-                        onConnect = {},
-                        onDisconnect = {},
-                    )
+    fun `unavailable settings retain the Android layout and failed save can be retried when editable`() {
+        runComposeUiTest {
+            var editable by mutableStateOf(false)
+            val saved = mutableListOf<DesktopByeDpiSettings>()
+            val settings = DesktopByeDpiSettings()
+            setContent {
+                OzeroDesktopTheme {
+                    Box(Modifier.size(700.dp, 900.dp)) {
+                        ByeDpiDesktopSettingsScreen(
+                            availability = ByeDpiScreenAvailability(false, "ByeDPI cannot use the system tunnel"),
+                            state = DesktopVpnController.State.VERIFIED,
+                            failure = null,
+                            operationPending = false,
+                            settings = settings,
+                            settingsError = "Не удалось сохранить параметры.",
+                            settingsEditable = editable,
+                            onSaveSettings = { saved += it },
+                            onConnect = {},
+                            onDisconnect = {},
+                        )
+                    }
                 }
             }
+            onNodeWithText("ByeDPI cannot use the system tunnel").assertDoesNotExist()
+            onNodeWithText("Не удалось сохранить параметры.")
+                .performScrollTo().assertIsDisplayed()
+            onNodeWithText("Сохранить").performScrollTo().assertIsNotEnabled()
+            runOnIdle { editable = true }
+            onNodeWithText("Сохранить")
+                .assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+            assertEquals(listOf(settings), saved)
         }
-        onNodeWithText("ByeDPI cannot use the system tunnel").assertDoesNotExist()
-        onNodeWithText("Не удалось сохранить параметры.")
-            .performScrollTo().assertIsDisplayed()
-        onNodeWithText("Сохранить").performScrollTo().assertIsNotEnabled()
-        runOnIdle { editable = true }
-        onNodeWithText("Сохранить")
-            .assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
-        assertEquals(listOf(settings), saved)
     }
 }

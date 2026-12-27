@@ -133,13 +133,16 @@ class InstalledLinuxVpnHandoverSmokeTest {
         }
 
         override fun send(connect: Boolean): Boolean {
-            events += if (connect) "foreign-start" else "foreign-stop"
-            if (!connect) {
-                val afterYield = events.contains("yield")
-                if (rejectDisconnectCommand || (afterYield && rejectDisconnectAfterYield)) return false
-                if (!retainForeignOnDisconnect && !(afterYield && retainForeignAfterYield)) owner = null
-                return true
-            }
+            check(!connect) { "Unexpected Karing start command" }
+            events += "foreign-stop"
+            val afterYield = events.contains("yield")
+            if (rejectDisconnectCommand || (afterYield && rejectDisconnectAfterYield)) return false
+            if (!retainForeignOnDisconnect && !(afterYield && retainForeignAfterYield)) owner = null
+            return true
+        }
+
+        override fun simulateTakeover(): Boolean {
+            events += "foreign-start"
             connects++
             if (connects == failConnectCommand) return false
             if (connects == dropConnectCommand) return true
@@ -221,17 +224,17 @@ class InstalledLinuxVpnHandoverSmokeTest {
     }
 
     @Test
-    fun `DNS failure stops only the owned session and restores competitor`() {
+    fun `DNS failure stops only the owned session without starting competitor`() {
         val ports = Ports().apply { failDns = true }
         assertThrows(IllegalStateException::class.java) {
             runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
         }
         assertEquals(
-            listOf("competitor-active", "foreign-stop", "start", "handover", "stop", "foreign-start"),
+            listOf("competitor-active", "foreign-stop", "start", "handover", "stop"),
             ports.events,
         )
         assertFalse(ports.active)
-        assertEquals("foreign0", ports.owner?.interfaceName)
+        assertEquals(null, ports.owner)
     }
 
     @Test
@@ -256,8 +259,8 @@ class InstalledLinuxVpnHandoverSmokeTest {
     fun `each milestone failure leaves the correct owner and never repeats a switch`() {
         val cases = listOf(
             Triple("competitor-active", 0, 0),
-            Triple("handover", 1, 1),
-            Triple("traffic-dns-split", 1, 1),
+            Triple("handover", 1, 0),
+            Triple("traffic-dns-split", 1, 0),
             Triple("stop-restore", 1, 1),
             Triple("rollback", 1, 2),
             Triple("takeover", 2, 3),
@@ -272,7 +275,8 @@ class InstalledLinuxVpnHandoverSmokeTest {
             assertEquals(starts, ports.events.count { it == "stop" })
             assertEquals(restores, ports.events.count { it == "foreign-start" })
             assertFalse(ports.active)
-            assertEquals("foreign0", ports.owner?.interfaceName)
+            val expectedOwner = if (stage == "handover" || stage == "traffic-dns-split") null else "foreign0"
+            assertEquals(expectedOwner, ports.owner?.interfaceName)
             assertEquals(stage, ports.events.last { it in cases.map { entry -> entry.first } })
         }
     }
@@ -308,8 +312,8 @@ class InstalledLinuxVpnHandoverSmokeTest {
                 assertEquals("other0", ports.owner?.interfaceName)
                 assertFalse("foreign-start" in ports.events)
             } else {
-                assertEquals("foreign0", ports.owner?.interfaceName)
-                assertEquals(1, ports.events.count { it == "foreign-start" })
+                assertEquals(null, ports.owner)
+                assertFalse("foreign-start" in ports.events)
             }
             assertFalse("yield" in ports.events)
         }
@@ -342,15 +346,15 @@ class InstalledLinuxVpnHandoverSmokeTest {
     }
 
     @Test
-    fun `a transient inspection failure after a confirmed stop still restores the competitor`() {
+    fun `a transient inspection failure after a confirmed stop leaves competitor stopped`() {
         val ports = Ports().apply { unknownOnceAfterStop = true }
         assertThrows(IllegalStateException::class.java) {
             runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
         }
         assertFalse(ports.active)
-        assertEquals("foreign0", ports.owner?.interfaceName)
+        assertEquals(null, ports.owner)
         assertEquals(1, ports.events.count { it == "stop" })
-        assertEquals(1, ports.events.count { it == "foreign-start" })
+        assertEquals(0, ports.events.count { it == "foreign-start" })
     }
 
     @Test
@@ -404,13 +408,13 @@ class InstalledLinuxVpnHandoverSmokeTest {
     }
 
     @Test
-    fun `failed startup restores the verified competitor only after confirmed cleanup`() {
+    fun `failed startup leaves the verified competitor stopped`() {
         val ports = Ports().apply { failedStart = true }
         assertThrows(IllegalStateException::class.java) {
             runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
         }
-        assertEquals(1, ports.events.count { it == "foreign-start" })
-        assertEquals("foreign0", ports.owner?.interfaceName)
+        assertEquals(0, ports.events.count { it == "foreign-start" })
+        assertEquals(null, ports.owner)
         assertFalse(ports.active)
     }
 
@@ -587,12 +591,12 @@ class InstalledLinuxVpnHandoverSmokeTest {
             runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
         }
         assertFalse(ports.active)
-        assertEquals("foreign0", ports.owner?.interfaceName)
+        assertEquals(null, ports.owner)
         assertFalse(ports.events.contains("traffic-dns-split"))
     }
 
     @Test
-    fun `failed traffic prerequisites restore the released competitor`() {
+    fun `failed traffic prerequisites leave the released competitor stopped`() {
         val cases = listOf(
             Ports().apply { badRouteFor = InstalledLinuxVpnHandoverSmoke.SPLIT },
             Ports().apply { badRouteFor = InstalledLinuxVpnHandoverSmoke.DNS },
@@ -604,7 +608,7 @@ class InstalledLinuxVpnHandoverSmokeTest {
                 runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
             }
             assertFalse(ports.active)
-            assertEquals("foreign0", ports.owner?.interfaceName)
+            assertEquals(null, ports.owner)
             assertEquals(1, ports.events.count { it == "stop" })
             assertFalse(ports.events.contains("traffic-dns-split"))
         }
@@ -630,7 +634,7 @@ class InstalledLinuxVpnHandoverSmokeTest {
         }
         assertTrue(ports.policyChanged)
         assertFalse(ports.active)
-        assertEquals("foreign0", ports.owner?.interfaceName)
+        assertEquals(null, ports.owner)
     }
 
     private data class Files(

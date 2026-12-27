@@ -58,7 +58,10 @@ internal class WindowsUrnetworkCredentialVault(
         Unit
     }
 
-    override fun clear() = guarded { Files.deleteIfExists(file); Unit }
+    override fun clear() = guarded {
+        Files.deleteIfExists(file)
+        Unit
+    }
 }
 
 internal class LinuxUrnetworkCredentialVault(private val directory: Path) : UrnetworkCredentialVault {
@@ -90,7 +93,10 @@ internal class LinuxUrnetworkCredentialVault(private val directory: Path) : Urne
         Unit
     }
 
-    override fun clear() = guarded { Files.deleteIfExists(file); Unit }
+    override fun clear() = guarded {
+        Files.deleteIfExists(file)
+        Unit
+    }
 }
 
 internal fun urnetworkCredentialVault(directory: Path): UrnetworkCredentialVault = when {

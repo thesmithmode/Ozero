@@ -328,7 +328,7 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
     @ValueSource(
         strings = [
             "consent", "manual-retry", "manual-engine", "cancel", "cleanup-pending", "restore-start", "restore-probe",
-            "changed-route", "new-owner", "second-conflict", "last-candidate", "restore-unknown",
+            "changed-route", "new-owner", "second-conflict", "last-candidate", "restore-unknown", "auto-karing-fallback",
             "manual-karing-unreachable", "manual-karing-verified", "manual-karing-ambiguous",
             "manual-karing-partial", "manual-karing-cancel", "manual-karing-cleanup", "manual-karing-prompt-replaced",
         ],
@@ -385,7 +385,11 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
                     probeEntered.set(true)
                     withContext(NonCancellable) { probeRelease.await() }
                 }
-                if (session.engineId == "warp" &&
+                if (session.engineId == "fptn" && scenario in setOf("restore-start", "restore-probe", "restore-unknown")) {
+                    LinuxPolicyProbeResult.Unavailable(
+                        "FPTN unreachable", LinuxPolicyProbeResult.UnavailableKind.PROBE_ENDPOINTS_UNREACHABLE,
+                    )
+                } else if (session.engineId == "warp" &&
                     scenario !in setOf(
                         "manual-karing-verified", "manual-karing-cancel", "cancel",
                     )
@@ -447,7 +451,7 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
             assertTrue(related.any { "subject=restore status=finish_skipped" in it })
         } else {
             assertTrue(related.none { "subject=https status=confirmed" in it })
-            assertTrue(related.any { "subject=restore status=confirmed" in it })
+            assertTrue(related.any { "subject=restore status=finish_skipped" in it })
             if (expected == "cancelled") {
                 assertTrue(related.any { "outcome=cancel_requested" in it })
             }
@@ -517,7 +521,7 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
                     state.handoverRetryInProgress = false
                 }
                 probeRelease.complete(Unit)
-                awaitState { "karing:true" in events }
+                awaitState { "warp:close" in events }
                 settle()
                 assertSame(replacement, state.handoverPrompt)
             } finally {
@@ -556,7 +560,7 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
     private fun conflictingWarp(scenario: String, events: MutableList<String>): DesktopWarpConnection {
         val attempts = AtomicInteger()
         val cleanupAttempts = AtomicInteger()
-        val karing = scenario.startsWith("restore-") || scenario.startsWith("manual-karing-")
+        val karing = scenario.startsWith("restore-") || scenario.startsWith("manual-karing-") || scenario == "auto-karing-fallback"
         val conflict = LinuxHelperBrokerException(
             "Conflict",
             errorCode = "ROUTE_CONFLICT",
@@ -597,21 +601,14 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
     private fun assertHandoverResult(state: DesktopAppState, events: List<String>, scenario: String) {
         val runtime = state.policyRuntime
         val probes = events.filter { it.startsWith("probe:") }
-        val karing = scenario.startsWith("restore-") || scenario.startsWith("manual-karing-")
+        val karing = scenario.startsWith("restore-") || scenario.startsWith("manual-karing-") || scenario == "auto-karing-fallback"
         val helperConsent = scenario != "manual-retry" && !karing
         val blocked = scenario == "changed-route" || scenario == "new-owner"
         assertEquals(
             if (blocked) listOf("request:false") else listOf("request:false", "request:$helperConsent"),
             events.filter { it.startsWith("request:") },
         )
-        val expectedCommands = when {
-            scenario in setOf(
-                "restore-unknown", "manual-karing-verified", "manual-karing-ambiguous", "manual-karing-partial",
-                "manual-karing-cleanup",
-            ) -> listOf("karing:false")
-            karing -> listOf("karing:false", "karing:true")
-            else -> emptyList()
-        }
+        val expectedCommands = if (karing) listOf("karing:false") else emptyList()
         assertEquals(expectedCommands, events.filter { it.startsWith("karing:") })
         when (scenario) {
             "last-candidate" -> {
@@ -632,15 +629,25 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
                 assertEquals(listOf("FPTN"), state.handoverPrompt?.remainingAutoPriority)
             }
             "restore-start", "restore-probe", "restore-unknown" -> {
-                assertEquals("Не удалось восстановить подключение Karing.", state.handoverRetryError)
+                assertEquals("FPTN unreachable", state.handoverRetryError)
                 assertNull(runtime.currentPolicySession)
-                assertEquals(if (scenario == "restore-start") emptyList() else listOf("probe:warp"), probes)
+                assertTrue(state.homeFailureCleanupComplete)
+                assertEquals(
+                    if (scenario == "restore-start") listOf("probe:fptn") else listOf("probe:warp", "probe:fptn"),
+                    probes,
+                )
+                assertTrue("egress:routes" in events)
+                assertTrue("egress:tun" in events)
+                if (scenario != "restore-start") {
+                    assertTrue(events.indexOf("routes:close") in 0 until events.indexOf("warp:close"))
+                    assertTrue(events.indexOf("warp:close") < events.indexOf("probe:fptn"))
+                }
             }
             "manual-karing-unreachable", "manual-karing-cancel" -> {
                 assertEquals(listOf("probe:warp"), probes)
                 assertNull(runtime.currentPolicySession)
                 assertTrue(events.indexOf("routes:close") in 0 until events.indexOf("warp:close"))
-                assertTrue(events.indexOf("warp:close") < events.indexOf("karing:true"))
+                assertFalse("karing:true" in events)
             }
             "manual-karing-prompt-replaced" -> {
                 assertEquals("tun-replacement", state.handoverPrompt?.interfaceName)

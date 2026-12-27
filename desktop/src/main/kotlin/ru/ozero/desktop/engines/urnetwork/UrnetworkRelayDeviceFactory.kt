@@ -56,21 +56,29 @@ internal class UrnetworkRelayDeviceFactory(
             api.urnet_device_close(handle)
             deviceClosed = true
         }
-        val cleanup = SequentialStartupCleanup(buildList {
-            if (device != 0L) {
-                add(AutoCloseable {
-                    if (!deviceClosed) {
-                        runCatching { check(api.urnet_ozero_set_providing(device, 0) != 0.toByte()) }
-                            .onFailure { if (provideFailure == null) provideFailure = it }
-                    }
-                    deviceCleanup.close()
-                })
-            }
-            add(AutoCloseable { api.urnet_network_space_manager_set_active_network_space(identity.managerHandle, 0L) })
-            add(NativeStartupHandle(api, identity.networkSpaceHandle, api::urnet_network_space_close))
-            add(NativeStartupHandle(api, identity.managerHandle, api::urnet_network_space_manager_close))
-            add(AutoCloseable { api.urnet_free_memory() })
-        })
+        val cleanup = SequentialStartupCleanup(
+            buildList {
+                if (device != 0L) {
+                    add(
+                        AutoCloseable {
+                            if (!deviceClosed) {
+                                runCatching { check(api.urnet_ozero_set_providing(device, 0) != 0.toByte()) }
+                                    .onFailure { if (provideFailure == null) provideFailure = it }
+                            }
+                            deviceCleanup.close()
+                        },
+                    )
+                }
+                add(
+                    AutoCloseable {
+                        api.urnet_network_space_manager_set_active_network_space(identity.managerHandle, 0L)
+                    },
+                )
+                add(NativeStartupHandle(api, identity.networkSpaceHandle, api::urnet_network_space_close))
+                add(NativeStartupHandle(api, identity.managerHandle, api::urnet_network_space_manager_close))
+                add(AutoCloseable { api.urnet_free_memory() })
+            },
+        )
         return object : AutoCloseable {
             @Synchronized
             override fun close() {

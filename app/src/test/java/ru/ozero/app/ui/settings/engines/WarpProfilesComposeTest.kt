@@ -156,8 +156,13 @@ class WarpProfilesComposeTest {
         compose.onNodeWithText("hidden").assertDoesNotExist()
         tag("warp_generate_button").performClick()
         verify(exactly = 2) { model.onGenerate() }
-        update(configured.copy(isRegistering = true, progressMirror = "Регистрация устройства", progressCurrent = 2, progressTotal = 5))
-        compose.onNodeWithText(app.getString(R.string.warp_progress_mirror_fmt, "Регистрация устройства")).assertIsDisplayed()
+        update(
+            configured.copy(
+                isRegistering = true, progressMirror = "Регистрация устройства", progressCurrent = 2, progressTotal = 5,
+            ),
+        )
+        compose.onNodeWithText(app.getString(R.string.warp_progress_mirror_fmt, "Регистрация устройства"))
+            .assertIsDisplayed()
         tag("warp_import_button").assertDoesNotExist()
         remaining.assertDoesNotExist()
         tag("warp_cancel_button").performClick()

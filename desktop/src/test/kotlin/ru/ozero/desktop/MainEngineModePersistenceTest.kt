@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
@@ -63,6 +64,7 @@ internal class MainEngineModePersistenceTest : MainOrchestrationFixture() {
             for (case in cases) {
                 runOnIdle { fixture.navigationState.openHomeDestination(case.destination) }
                 settle()
+                if (case.destination == SettingsDestination.Masque) click(onNodeWithTag("warp_transport_masque"))
                 val toggle = onNode(isToggleable() and hasAnySibling(hasText(case.label)))
                 toggle.assertIsOff()
                 blockWrites(DesktopPaths.current.preferences()) {
@@ -94,6 +96,7 @@ internal class MainEngineModePersistenceTest : MainOrchestrationFixture() {
             )
             store.save(initial)
             app(case.destination) {
+                if (case.destination == SettingsDestination.Masque) click(onNodeWithTag("warp_transport_masque"))
                 val toggle = onNode(isToggleable() and hasAnySibling(hasText(case.label)))
                 toggle.assertIsOn()
                 click(toggle)
@@ -120,6 +123,60 @@ internal class MainEngineModePersistenceTest : MainOrchestrationFixture() {
             click(warp)
             onNodeWithText("Не удалось сохранить выбранный движок в настройках ПК.").assertDoesNotExist()
             assertEquals(initial.copy(manualEngineId = "WARP"), store.load())
+        }
+    }
+
+    @Test
+    fun `Auto priority reorder retries a failed save without changing manual selection`() {
+        val store = DesktopPreferencesStore()
+        val initial = DesktopUserPreferences(
+            manualEngineId = "SINGBOX",
+            engineAutoPriority = listOf("FPTN", "SINGBOX", "WARP"),
+        )
+        store.save(initial)
+        app(SettingsDestination.AutoMode) {
+            val moveUp = onNodeWithTag("auto_priority_up_SINGBOX")
+            onNodeWithTag("auto_priority_up_FPTN").assertIsNotEnabled()
+            blockWrites(DesktopPaths.current.preferences()) {
+                click(moveUp)
+                onNodeWithText("Не удалось сохранить порядок Auto-режима.").assertExists()
+            }
+            assertEquals(initial, store.load())
+            click(moveUp)
+            onNodeWithText("Не удалось сохранить порядок Auto-режима.").assertDoesNotExist()
+            assertEquals(initial.copy(engineAutoPriority = listOf("SINGBOX", "FPTN", "WARP")), store.load())
+            click(onNodeWithTag("auto_priority_down_SINGBOX"))
+            assertEquals(initial, store.load())
+        }
+    }
+
+    @Test
+    fun `WARP transport preview keeps selection until apply and retries failed persistence`() {
+        val store = DesktopPreferencesStore()
+        val initial = DesktopUserPreferences(manualEngineId = "WARP", warpTransportId = "WARP")
+        store.save(initial)
+        app(SettingsDestination.Warp) {
+            onNodeWithTag("warp_transport_awg").assertIsSelected()
+            onNodeWithTag("warp_transport_apply").assertIsNotEnabled()
+            click(onNodeWithTag("warp_transport_masque"))
+            onNodeWithTag("warp_transport_masque").assertIsSelected()
+            assertEquals(initial, store.load())
+            blockWrites(DesktopPaths.current.preferences()) {
+                click(onNodeWithTag("warp_transport_apply"))
+                onNodeWithText("Не удалось сохранить выбранный движок в настройках ПК.").assertExists()
+            }
+            assertEquals(initial, store.load())
+            click(onNodeWithTag("warp_transport_apply"))
+            assertEquals(initial.copy(warpTransportId = "MASQUE"), store.load())
+            onNodeWithTag("warp_transport_apply").assertIsNotEnabled()
+            click(onNodeWithContentDescription("Назад"))
+        }
+        app(SettingsDestination.Warp) {
+            onNodeWithTag("warp_transport_masque").assertIsSelected()
+            click(onNodeWithTag("warp_transport_awg"))
+            assertEquals("MASQUE", store.load().warpTransportId)
+            click(onNodeWithTag("warp_transport_apply"))
+            assertEquals(initial, store.load())
         }
     }
 
@@ -157,6 +214,7 @@ internal class MainEngineModePersistenceTest : MainOrchestrationFixture() {
         )
         store.save(DesktopMasqueSettings(profile, MasqueTransport.H2))
         app(SettingsDestination.Masque) {
+            click(onNodeWithTag("warp_transport_masque"))
             click("Удалить профиль")
             click("Отмена")
             assertEquals(profile.exportJson(), store.load().profile?.exportJson())

@@ -71,7 +71,10 @@ class WindowsDirectClassifierRuntimeStagerTest {
         val events = mutableListOf<String>()
         val stager = WindowsDirectClassifierRuntimeStager(
             prepareRoot = { root },
-            createDirectory = { path -> events += "create-directory"; Files.createDirectory(path) },
+            createDirectory = { path ->
+                events += "create-directory"
+                Files.createDirectory(path)
+            },
             createFile = { path ->
                 events += "create-${path.fileName}"
                 Files.newOutputStream(path, java.nio.file.StandardOpenOption.CREATE_NEW)
@@ -79,7 +82,10 @@ class WindowsDirectClassifierRuntimeStagerTest {
             protectSession = { _, _ -> events += "protect" },
             verifyDirectory = { events += "verify-directory" },
             openResource = { "payload".byteInputStream() },
-            verifyFile = { path, _ -> events += "verify-${path.fileName}"; true },
+            verifyFile = { path, _ ->
+                events += "verify-${path.fileName}"
+                true
+            },
             deleteTree = ::deleteTree,
         )
         val runtime = stager.stage(caller, UUID.randomUUID())

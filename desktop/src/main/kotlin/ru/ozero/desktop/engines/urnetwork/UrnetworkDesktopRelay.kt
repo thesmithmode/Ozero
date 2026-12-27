@@ -67,15 +67,15 @@ internal class UrnetworkDesktopRelay(
         LockSupport.unpark(thread)
     }
 
-    private fun isWanted(): Boolean = !stopping.get() && !preempted.get() &&
-        runCatching(connected).getOrDefault(false)
+    private fun isWanted(): Boolean =
+        !stopping.get() && !preempted.get() && runCatching(connected).getOrDefault(false)
 
     private fun run() {
         while (true) {
             val now = System.nanoTime()
             if (!isWanted()) {
                 closeResources()
-                if (stopping.get() && cleanup == null && device == null && lease == null) {
+                if (stopping.get() && resourcesClosed()) {
                     closeObserver()
                     return
                 }
@@ -83,40 +83,54 @@ internal class UrnetworkDesktopRelay(
             } else if (closing || cleanup != null) {
                 closeResources()
             } else if (device == null && (retryAt == 0L || now - retryAt >= 0)) {
-                lease = ownership.tryAcquireRelay(::requestPreemption)
-                if (lease != null) {
-                    try {
-                        device = open()
-                        generation.incrementAndGet()
-                        observing.set(true)
-                        LockSupport.unpark(policyThread)
-                    } catch (failure: Throwable) {
-                        cleanup = (failure as? UrnetworkStartupCleanupException)?.pendingCleanup
-                        closeResources()
-                        retryAt = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-                    }
-                }
+                openRelay()
             } else if (device != null) {
-                val currentRevision = policyRevision()
-                val sample = observation.get()
-                val valid = sample != null && sample.generation == generation.get() &&
-                    sample.revision == currentRevision && currentRevision != Long.MIN_VALUE &&
-                    now - sample.expiresAt < 0 && isWanted()
-                val next = valid && sample!!.allowed
-                try {
-                    if (next != enabled) device!!.setProviding(next)
-                    enabled = next
-                    if (enabled && (!isWanted() || currentRevision != policyRevision())) {
-                        device!!.setProviding(false)
-                        enabled = false
-                    }
-                } catch (_: Throwable) {
-                    closeResources()
-                    retryAt = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-                }
+                updateProviding(now)
             }
             LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(pollMillis))
         }
+    }
+
+    private fun openRelay() {
+        lease = ownership.tryAcquireRelay(::requestPreemption)
+        if (lease != null) {
+            try {
+                device = open()
+                generation.incrementAndGet()
+                observing.set(true)
+                LockSupport.unpark(policyThread)
+            } catch (failure: Throwable) {
+                cleanup = (failure as? UrnetworkStartupCleanupException)?.pendingCleanup
+                closeResources()
+                retryAt = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            }
+        }
+    }
+
+    private fun updateProviding(now: Long) {
+        val currentRevision = policyRevision()
+        val sample = observation.get()
+        val valid = sample != null && isCurrent(sample, currentRevision, now)
+        val next = valid && sample!!.allowed
+        try {
+            if (next != enabled) device!!.setProviding(next)
+            enabled = next
+            if (enabled && (!isWanted() || currentRevision != policyRevision())) {
+                device!!.setProviding(false)
+                enabled = false
+            }
+        } catch (_: Throwable) {
+            closeResources()
+            retryAt = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        }
+    }
+
+    private fun resourcesClosed(): Boolean = cleanup == null && device == null && lease == null
+
+    private fun isCurrent(sample: Observation, revision: Long, now: Long): Boolean {
+        val matchingRevision = sample.revision == revision && revision != Long.MIN_VALUE
+        val fresh = sample.generation == generation.get() && now - sample.expiresAt < 0
+        return matchingRevision && fresh && isWanted()
     }
 
     private fun observePolicy() {
@@ -131,8 +145,12 @@ internal class UrnetworkDesktopRelay(
             val allowed = currentRevision != Long.MIN_VALUE && runCatching(policy).getOrDefault(false)
             if (stopping.get()) return
             if (observing.get() && generation.get() == currentGeneration) {
-                observation.set(Observation(allowed, currentRevision, currentGeneration,
-                    startedAt + TimeUnit.MILLISECONDS.toNanos(policyTtlMillis)))
+                observation.set(
+                    Observation(
+                        allowed, currentRevision, currentGeneration,
+                        startedAt + TimeUnit.MILLISECONDS.toNanos(policyTtlMillis),
+                    ),
+                )
                 LockSupport.unpark(thread)
             }
             LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(policyMillis))

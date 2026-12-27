@@ -515,6 +515,7 @@ private fun DesktopAppState.DesktopHomeSessionContent(
             val warpPage = selectedTab == DesktopTab.Settings &&
                 (settingsDestination == SettingsDestination.Warp || settingsDestination == SettingsDestination.Masque)
             val sharedHeaderDestinations = setOf(
+                SettingsDestination.Servers,
                 SettingsDestination.Language,
                 SettingsDestination.About,
                 SettingsDestination.Backup,

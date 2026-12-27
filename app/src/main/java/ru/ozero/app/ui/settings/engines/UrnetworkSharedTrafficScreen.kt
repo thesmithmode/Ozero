@@ -39,7 +39,9 @@ internal data class UrnetworkSharedTrafficUiState(
 internal fun UrnetworkSharedTrafficContent(state: UrnetworkSharedTrafficUiState, onBack: () -> Unit) {
     val peakFormat = stringResource(R.string.urnetwork_shared_traffic_chart_peak, "%s")
     UrnetworkSharedTrafficRenderer(
-        state = SharedTrafficState(state.unpaidBytes, state.isLoading, state.dailyBytes.map { SharedTrafficDay(it.date, it.bytes) }),
+        state = SharedTrafficState(
+            state.unpaidBytes, state.isLoading, state.dailyBytes.map { SharedTrafficDay(it.date, it.bytes) },
+        ),
         labels = SharedTrafficLabels(
             title = stringResource(R.string.urnetwork_shared_traffic_title),
             chartTitle = stringResource(R.string.urnetwork_shared_traffic_chart_title),

@@ -369,6 +369,42 @@ private fun DesktopAuthPromptEffect(
     }
 }
 
+private fun createUrnetworkRelay(
+    connection: SingboxDesktopConnection,
+    warpConnection: DesktopWarpConnection,
+    policyRuntime: DesktopPolicyRuntime,
+    byeDpiRuntime: LinuxDesktopVpnRuntime,
+    fptnConnection: FptnDesktopConnection,
+    urNetworkConnection: UrnetworkDesktopConnection,
+): UrnetworkDesktopRelay {
+    val factory = UrnetworkRelayDeviceFactory(DesktopPaths.current.urNetwork(), "desktop-1")
+    return UrnetworkDesktopRelay(
+        connected = {
+            fun connected(state: DesktopVpnController.State) =
+                state == DesktopVpnController.State.ACTIVE_UNVERIFIED ||
+                    state == DesktopVpnController.State.VERIFIED
+            val singbox = connection.refreshSnapshot()
+            val warp = warpConnection.snapshot()
+            val proxy = policyRuntime.snapshot()
+            val fptn = fptnConnection.snapshot()
+            val singboxConnected = connected(singbox.state) && !singbox.operationPending && !singbox.disconnecting
+            val warpConnected =
+                (warp.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED ||
+                    warp.state == DesktopWarpConnection.State.VERIFIED) && !warp.operationPending
+            val proxyConnected = connected(proxy.state) && !proxy.operationPending && !proxy.disconnecting
+            val fptnConnected = connected(fptn.state) && !fptn.operationPending
+            val coreConnected = singboxConnected || warpConnected || proxyConnected
+            urNetworkConnection.snapshot().state == UrnetworkDesktopConnection.State.STOPPED &&
+                (coreConnected || connected(byeDpiRuntime.state) || fptnConnected)
+        },
+        policy = {
+            DesktopPreferencesStore().load().urNetworkProvideNetwork == UrnetworkDesktopProvideNetwork.ALL ||
+                UrnetworkNetworkCost.unmetered()
+        },
+        open = factory::open,
+    )
+}
+
 @OptIn(ExperimentalComposeUiApi::class)
 internal fun runDesktopApplication(
     exitProcessOnExit: Boolean = true,
@@ -383,27 +419,8 @@ internal fun runDesktopApplication(
     val fptnConnection = remember { FptnDesktopConnection() }
     val urNetworkConnection = rememberUrnetworkDesktopConnection()
     val urNetworkRelay = remember {
-        val factory = UrnetworkRelayDeviceFactory(DesktopPaths.current.urNetwork(), "desktop-1")
-        UrnetworkDesktopRelay(
-            connected = {
-                fun connected(state: DesktopVpnController.State) =
-                    state == DesktopVpnController.State.ACTIVE_UNVERIFIED || state == DesktopVpnController.State.VERIFIED
-                val singbox = connection.refreshSnapshot()
-                val warp = warpConnection.snapshot()
-                val proxy = policyRuntime.snapshot()
-                val fptn = fptnConnection.snapshot()
-                urNetworkConnection.snapshot().state == UrnetworkDesktopConnection.State.STOPPED &&
-                    ((connected(singbox.state) && !singbox.operationPending && !singbox.disconnecting) ||
-                        ((warp.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED ||
-                            warp.state == DesktopWarpConnection.State.VERIFIED) && !warp.operationPending) ||
-                        (connected(proxy.state) && !proxy.operationPending && !proxy.disconnecting) ||
-                        connected(byeDpiRuntime.state) || (connected(fptn.state) && !fptn.operationPending))
-            },
-            policy = {
-                DesktopPreferencesStore().load().urNetworkProvideNetwork == UrnetworkDesktopProvideNetwork.ALL ||
-                    UrnetworkNetworkCost.unmetered()
-            },
-            open = factory::open,
+        createUrnetworkRelay(
+            connection, warpConnection, policyRuntime, byeDpiRuntime, fptnConnection, urNetworkConnection,
         )
     }
     DisposableEffect(urNetworkRelay) {

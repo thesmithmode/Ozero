@@ -31,8 +31,13 @@ class UrnetworkAuthRecoveryMatrixTest {
     private class MemoryVault : UrnetworkCredentialVault {
         var value: ByteArray? = null
         override fun load() = value?.clone()
-        override fun save(value: ByteArray) { this.value = value.clone() }
-        override fun clear() { value = null }
+        override fun save(value: ByteArray) {
+            this.value = value.clone()
+        }
+
+        override fun clear() {
+            value = null
+        }
     }
     private var lastVault = MemoryVault()
 
@@ -84,7 +89,10 @@ class UrnetworkAuthRecoveryMatrixTest {
         }
     }
 
-    private fun start(api: UrnetworkNativeApi, version: String = "1.0"): UrnetworkDesktopAuthBootstrapper.BootstrapResult {
+    private fun start(
+        api: UrnetworkNativeApi,
+        version: String = "1.0",
+    ): UrnetworkDesktopAuthBootstrapper.BootstrapResult {
         lastVault = MemoryVault()
         return UrnetworkDesktopAuthBootstrapper(api, storage, version, vault = lastVault) { "new-device" }.bootstrap()
     }
@@ -136,7 +144,12 @@ class UrnetworkAuthRecoveryMatrixTest {
     private fun verifyProof(proof: JSONObject, number: Int) {
         val expected = JSONObject(challenge(number)).getString("message_template")
         assertEquals(expected, proof.getString("wallet_message"))
-        val record = ByteBuffer.wrap(Base64.getDecoder().decode(JSONObject(String(checkNotNull(lastVault.value), Charsets.UTF_8)).getString("identity")))
+        val record =
+            ByteBuffer.wrap(
+                Base64.getDecoder().decode(
+                    JSONObject(String(checkNotNull(lastVault.value), Charsets.UTF_8)).getString("identity"),
+                ),
+            )
         record.position(Int.SIZE_BYTES + record.int)
         val key = X509EncodedKeySpec(ByteArray(record.remaining()).also(record::get))
         val verifier = Signature.getInstance("Ed25519")
@@ -178,7 +191,12 @@ class UrnetworkAuthRecoveryMatrixTest {
             native.challengeResponse = { number -> challenge(number) }
             val requests = mutableListOf<JSONObject>()
             val api = object : UrnetworkNativeApi by native.api {
-                override fun urnet_api_network_create(api: Long, argsJson: String, callback: AuthCallback, userData: Pointer?) {
+                override fun urnet_api_network_create(
+                    api: Long,
+                    argsJson: String,
+                    callback: AuthCallback,
+                    userData: Pointer?,
+                ) {
                     requests += JSONObject(argsJson)
                     callback.invoke(userData, invalid, null)
                 }
@@ -297,7 +315,9 @@ class UrnetworkAuthRecoveryMatrixTest {
             }
         }
         val error = assertThrows(IllegalStateException::class.java) {
-            UrnetworkDesktopAuthBootstrapper(api, storage, "1.0", authTimeoutMillis = 10, vault = MemoryVault()).bootstrap()
+            UrnetworkDesktopAuthBootstrapper(
+                api, storage, "1.0", authTimeoutMillis = 10, vault = MemoryVault(),
+            ).bootstrap()
         }
         assertEquals("URnetwork auth: action=challenge category=timeout", error.message)
         assertReleased(native)
@@ -311,7 +331,9 @@ class UrnetworkAuthRecoveryMatrixTest {
     @Test
     fun `client auth timeout ignores a late credential and allows a fresh request`() {
         val savedVault = MemoryVault()
-        UrnetworkDesktopAuthBootstrapper(FakeNative(loginResult = LOGIN).api, storage.resolve("seed"), "1.0", vault = savedVault).bootstrap()
+        UrnetworkDesktopAuthBootstrapper(
+            FakeNative(loginResult = LOGIN).api, storage.resolve("seed"), "1.0", vault = savedVault,
+        ).bootstrap()
         val native = FakeNative(loginResult = LOGIN)
         var staleCallback: AuthCallback? = null
         var staleToken: Pointer? = null
@@ -334,18 +356,26 @@ class UrnetworkAuthRecoveryMatrixTest {
             }
         }
         val failure = assertThrows(IllegalStateException::class.java) {
-            UrnetworkDesktopAuthBootstrapper(api, storage.resolve("attempt"), "1.0", authTimeoutMillis = 10, vault = savedVault).bootstrap()
+            UrnetworkDesktopAuthBootstrapper(
+                api, storage.resolve("attempt"), "1.0", authTimeoutMillis = 10, vault = savedVault,
+            ).bootstrap()
         }
         assertEquals("URnetwork auth: action=client category=timeout", failure.message)
         assertTrue(native.createArgs.isEmpty())
         assertReleased(native)
-        assertEquals("fresh", UrnetworkDesktopAuthBootstrapper(api, storage.resolve("retry"), "1.0", vault = savedVault).bootstrap().config.clientJwtForRuntime())
+        assertEquals(
+            "fresh",
+            UrnetworkDesktopAuthBootstrapper(api, storage.resolve("retry"), "1.0", vault = savedVault)
+                .bootstrap().config.clientJwtForRuntime(),
+        )
     }
 
     @Test
     fun `interrupting pending client auth releases its owners and ignores its late callback`() {
         val savedVault = MemoryVault()
-        UrnetworkDesktopAuthBootstrapper(FakeNative(loginResult = LOGIN).api, storage.resolve("seed"), "1.0", vault = savedVault).bootstrap()
+        UrnetworkDesktopAuthBootstrapper(
+            FakeNative(loginResult = LOGIN).api, storage.resolve("seed"), "1.0", vault = savedVault,
+        ).bootstrap()
         val native = FakeNative(loginResult = LOGIN)
         val entered = CountDownLatch(1)
         val pending = AtomicReference<() -> Unit>()
@@ -361,7 +391,13 @@ class UrnetworkAuthRecoveryMatrixTest {
                 entered.countDown()
             }
         }
-        val worker = thread(isDaemon = true) { runCatching { UrnetworkDesktopAuthBootstrapper(api, storage.resolve("attempt"), "1.0", vault = savedVault).bootstrap() }.onFailure(failure::set) }
+        val worker =
+            thread(isDaemon = true) {
+                runCatching {
+                    UrnetworkDesktopAuthBootstrapper(api, storage.resolve("attempt"), "1.0", vault = savedVault)
+                        .bootstrap()
+                }.onFailure(failure::set)
+            }
         try {
             assertTrue(entered.await(5, TimeUnit.SECONDS))
         } finally {
@@ -373,7 +409,12 @@ class UrnetworkAuthRecoveryMatrixTest {
         assertTrue(failure.get() is InterruptedException)
         assertTrue(native.createArgs.isEmpty())
         assertReleased(native)
-        assertEquals("client-jwt", UrnetworkDesktopAuthBootstrapper(FakeNative(loginResult = LOGIN).api, storage.resolve("retry"), "1.0", vault = savedVault).bootstrap().config.clientJwtForRuntime())
+        assertEquals(
+            "client-jwt",
+            UrnetworkDesktopAuthBootstrapper(
+                FakeNative(loginResult = LOGIN).api, storage.resolve("retry"), "1.0", vault = savedVault,
+            ).bootstrap().config.clientJwtForRuntime(),
+        )
     }
 
     @Test
@@ -402,7 +443,9 @@ class UrnetworkAuthRecoveryMatrixTest {
             ) = Unit
         }
         val failure = assertThrows(IllegalStateException::class.java) {
-            UrnetworkDesktopAuthBootstrapper(api, storage, "1.0", authTimeoutMillis = 10, vault = MemoryVault()).bootstrap()
+            UrnetworkDesktopAuthBootstrapper(
+                api, storage, "1.0", authTimeoutMillis = 10, vault = MemoryVault(),
+            ).bootstrap()
         }
         assertEquals("URnetwork auth: action=login category=timeout", failure.message)
         assertTrue(native.createArgs.isEmpty())
