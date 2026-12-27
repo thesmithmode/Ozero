@@ -88,11 +88,12 @@ internal fun DesktopAppState.AppSettings(
     } else if (settingsDestination == SettingsDestination.TrafficStats) {
         AppSettingsTrafficStats(modifier)
     } else if (settingsDestination == SettingsDestination.About) {
-        DesktopAboutScreen(modifier = modifier)
+        DesktopAboutScreen(onBack = navigationState::back, modifier = modifier)
     } else if (settingsDestination == SettingsDestination.Urnetwork) {
         AppSettingsUrnetwork(modifier)
     } else if (settingsDestination == SettingsDestination.Backup) {
         DesktopBackupScreen(
+            onBack = navigationState::back,
             modifier = modifier,
             message = desktopBackupMessage,
             busy = desktopBackupBusy,
@@ -620,6 +621,7 @@ internal fun DesktopAppState.AppSettingsGfVpn(
 @Composable
 private fun DesktopAppState.AppSettingsLogs(modifier: Modifier) {
     DesktopLogsScreen(
+        onBack = navigationState::back,
         modifier = modifier,
         entries = desktopLogEntries,
         error = desktopLogError,

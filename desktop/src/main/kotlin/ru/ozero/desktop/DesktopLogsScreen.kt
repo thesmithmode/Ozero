@@ -44,6 +44,7 @@ internal fun DesktopLogsScreen(
     onClear: () -> Unit,
     onCopy: (String) -> Unit,
     onExport: (String) -> Unit,
+    onBack: () -> Unit = {},
 ) {
     var selectedComponent by remember { mutableStateOf(DesktopLogFilter.ALL) }
     var selectedLevel by remember { mutableStateOf(DesktopLogFilter.ALL) }
@@ -55,6 +56,9 @@ internal fun DesktopLogsScreen(
     }
     val language = LocalDesktopLanguageTag.current
     SharedLogsScreen(
+        title = desktopString("logs_title"),
+        onBack = onBack,
+        backDescription = desktopString("logs_back_cd"),
         state = SharedLogsState(
             entries = filteredEntries,
             components = components.map { item ->

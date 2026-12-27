@@ -2,7 +2,6 @@ package ru.ozero.desktop
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -16,10 +15,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import ru.ozero.app.ui.backup.BackupCategoryOption
 import ru.ozero.app.ui.backup.BackupCategoryPicker
-import ru.ozero.app.ui.backup.BackupScreenContent
+import ru.ozero.app.ui.backup.SharedBackupScreen
 import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.settings.desktopString
 
@@ -30,11 +28,15 @@ internal fun DesktopBackupScreen(
     busy: Boolean,
     onExport: (Set<BackupCategory>) -> Unit,
     onImport: (Set<BackupCategory>) -> Unit,
+    onBack: () -> Unit = {},
 ) {
     var selected by remember { mutableStateOf(BackupCategory.standard) }
     var chooseCategories by remember { mutableStateOf(false) }
     var confirmImport by remember { mutableStateOf(false) }
-    BackupScreenContent(
+    SharedBackupScreen(
+        title = desktopString("backup_title"),
+        onBack = onBack,
+        backDescription = desktopString("settings_back"),
         warning = desktopString("desktop_backup_password_warning"),
         exportLabel = desktopString("backup_export_button"),
         importLabel = desktopString("backup_import_button"),
@@ -43,7 +45,7 @@ internal fun DesktopBackupScreen(
         importOnly = false,
         onExport = { onExport(selected) },
         onImport = { confirmImport = true },
-        modifier = modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+        modifier = modifier,
         progressModifier = Modifier.testTag("desktop-backup-progress"),
         scrollActions = true,
         status = {

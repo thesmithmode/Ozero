@@ -12,7 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import java.awt.Desktop
 import java.net.URI
-import ru.ozero.app.ui.about.AboutContent
+import ru.ozero.app.ui.about.SharedAboutScreen
 import ru.ozero.app.ui.about.TELEGRAM_URL
 import ru.ozero.desktop.LocalWindowsNetworkServiceHelp
 import ru.ozero.desktop.OZERO_RELEASES_URL
@@ -25,11 +25,14 @@ internal fun DesktopAboutScreen(
     openLink: (URI) -> Unit = { Desktop.getDesktop().browse(it) },
     appVersionName: String = desktopAppVersionName(),
     isWindows: Boolean = System.getProperty("os.name").startsWith("Windows", ignoreCase = true),
+    onBack: () -> Unit = {},
 ) {
     var expanded by remember { mutableStateOf(false) }
     var linkOpenFailed by remember { mutableStateOf(false) }
     var releasesOpenFailed by remember { mutableStateOf(false) }
-    AboutContent(
+    SharedAboutScreen(
+        title = desktopString("about_title"),
+        onBack = onBack,
         version = desktopString("about_version", appVersionName),
         channel = desktopString("about_telegram_channel"),
         modifier = modifier,

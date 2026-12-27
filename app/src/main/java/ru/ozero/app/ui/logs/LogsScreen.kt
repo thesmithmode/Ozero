@@ -10,18 +10,12 @@ import android.os.Looper
 import android.os.PersistableBundle
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.DropdownMenu
@@ -30,10 +24,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -97,7 +89,6 @@ internal fun LogsScreenContent(
     val ctx = LocalContext.current
     var exportMenuAction by remember { mutableStateOf<ExportAction?>(null) }
 
-    val separateActions = LocalDensity.current.fontScale > 1f
     val actions: @Composable () -> Unit = {
         Box {
             TextButton(
@@ -141,42 +132,15 @@ internal fun LogsScreenContent(
             Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.logs_clear_cd))
         }
     }
-    Scaffold(
-        topBar = {
-            Column {
-                TopAppBar(
-                    title = { Text(stringResource(R.string.logs_title)) },
-                    navigationIcon = {
-                        IconButton(
-                            onClick = onBack,
-                            modifier = Modifier.testTag(LogsScreenTestTags.BACK),
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = stringResource(R.string.logs_back_cd),
-                            )
-                        }
-                    },
-                    actions = { if (!separateActions) actions() },
-                )
-                if (separateActions) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface),
-                        horizontalArrangement = Arrangement.End,
-                    ) { actions() }
-                }
-            }
-        },
-    ) { padding ->
-        LogsBody(
-            state = state,
-            padding = padding,
-            onTagFilter = onTagFilter,
-            onLevelFilter = onLevelFilter,
-            onExport = { exportMenuAction = ExportAction.SHARE },
-            onClear = onClear,
-        )
-    }
+    LogsBody(
+        state = state,
+        onBack = onBack,
+        topActions = actions,
+        onTagFilter = onTagFilter,
+        onLevelFilter = onLevelFilter,
+        onExport = { exportMenuAction = ExportAction.SHARE },
+        onClear = onClear,
+    )
 }
 
 @Composable
@@ -232,13 +196,19 @@ private val LEVEL_FILTERS = listOf(FILTER_ALL, "TRACE", "DEBUG", "INFO", "WARN",
 @Composable
 private fun LogsBody(
     state: LogsUiState,
-    padding: PaddingValues,
+    onBack: () -> Unit,
+    topActions: @Composable () -> Unit,
     onTagFilter: (String) -> Unit,
     onLevelFilter: (String) -> Unit,
     onExport: () -> Unit,
     onClear: () -> Unit,
 ) {
     SharedLogsScreen(
+        title = stringResource(R.string.logs_title),
+        onBack = onBack,
+        backDescription = stringResource(R.string.logs_back_cd),
+        backTag = LogsScreenTestTags.BACK,
+        topActions = topActions,
         state = SharedLogsState(
             entries = state.filteredEntries,
             components = state.availableTags.map { LogFilterOption(it, it, LogsScreenTestTags.filterChip(it)) },
@@ -251,7 +221,6 @@ private fun LogsBody(
         colors = androidLogColors(),
         emptyColor = OzeroPalette.Text3,
         key = ::logEntryLazyKey,
-        modifier = Modifier.padding(padding),
         footer = {
             LogFooter(
                 filtered = state.filteredEntries.size,

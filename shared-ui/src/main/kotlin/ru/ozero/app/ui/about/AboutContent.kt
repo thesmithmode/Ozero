@@ -29,6 +29,32 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import ru.ozero.app.ui.common.SharedLeafScreen
+
+@Composable
+internal fun SharedAboutScreen(
+    title: String,
+    version: String,
+    channel: String,
+    onBack: () -> Unit,
+    openChannel: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onVersionClick: (() -> Unit)? = null,
+    details: @Composable () -> Unit = {},
+) {
+    SharedLeafScreen(title, onBack, modifier.testTag("about")) { padding ->
+        AboutContent(
+            version = version,
+            channel = channel,
+            openChannel = openChannel,
+            modifier = Modifier.padding(padding),
+            enabled = enabled,
+            onVersionClick = onVersionClick,
+            details = details,
+        )
+    }
+}
 
 @Composable
 internal fun AboutContent(
