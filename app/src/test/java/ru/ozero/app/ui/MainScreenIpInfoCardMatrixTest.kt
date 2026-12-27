@@ -176,16 +176,24 @@ class MainScreenIpInfoCardMatrixTest {
             OzeroTheme {
                 HomeStatusCards(
                     killswitchText = null, stagnationText = null, degradedText = null, degradedHint = null,
-                    ip = if (visible.value) HomeIpModel(
-                        title = "IP", status = ExitNodeStatus.Value("203.0.113.7", null, null, null),
-                        loadingText = "Loading", refreshText = "Refresh", unknownText = "Unknown",
-                        peer = HomePeerValue("Peers", "3", MainScreenTestTags.URNETWORK_PEER_COUNT),
-                        onRefresh = { refreshes.incrementAndGet() }, tagged = true,
-                    ) else null,
-                    proxy = if (visible.value) HomeProxyModel(
-                        title = "Proxy", type = "SOCKS", host = "127.0.0.1", port = "1080",
-                        copyLabel = "Copy", hint = "Local", copyValue = "127.0.0.1:1080",
-                    ) else null,
+                    ip = if (visible.value) {
+                        HomeIpModel(
+                            title = "IP", status = ExitNodeStatus.Value("203.0.113.7", null, null, null),
+                            loadingText = "Loading", refreshText = "Refresh", unknownText = "Unknown",
+                            peer = HomePeerValue("Peers", "3", MainScreenTestTags.URNETWORK_PEER_COUNT),
+                            onRefresh = { refreshes.incrementAndGet() }, tagged = true,
+                        )
+                    } else {
+                        null
+                    },
+                    proxy = if (visible.value) {
+                        HomeProxyModel(
+                            title = "Proxy", type = "SOCKS", host = "127.0.0.1", port = "1080",
+                            copyLabel = "Copy", hint = "Local", copyValue = "127.0.0.1:1080",
+                        )
+                    } else {
+                        null
+                    },
                     onCopyProxy = { copied = it }, traffic = null,
                 )
             }

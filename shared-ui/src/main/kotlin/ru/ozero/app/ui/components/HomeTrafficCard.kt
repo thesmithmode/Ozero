@@ -78,7 +78,9 @@ internal fun HomeTrafficCard(model: HomeTrafficModel, compact: Boolean, modifier
                             }
                         }
                     }
-                } else Modifier
+                } else {
+                    Modifier
+                }
                 modifier.then(wheel).horizontalScroll(scroll)
             },
         )

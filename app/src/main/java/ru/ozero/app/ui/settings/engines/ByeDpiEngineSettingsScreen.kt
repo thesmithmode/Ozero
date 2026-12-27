@@ -31,8 +31,11 @@ fun ByeDpiEngineSettingsScreen(
         strategySummary = stringResource(R.string.strategy_test_summary),
     )
     val commandStatus = content?.let {
-        if (it.usingDefault) stringResource(R.string.byedpi_using_default_fmt, it.defaultArgs)
-        else stringResource(R.string.byedpi_using_override)
+        if (it.usingDefault) {
+            stringResource(R.string.byedpi_using_default_fmt, it.defaultArgs)
+        } else {
+            stringResource(R.string.byedpi_using_override)
+        }
     }
     SharedByeDpiSettingsScreen(
         labels = labels,

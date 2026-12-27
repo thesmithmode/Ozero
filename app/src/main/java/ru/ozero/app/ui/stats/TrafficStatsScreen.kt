@@ -150,19 +150,26 @@ internal fun TrafficStatsScreenContent(
     val sessionItems = state.sessions.map { session ->
         TrafficStatsSessionItem(
             id = session.id.toString(),
-            title = "${dateFormat.format(Date(session.startedAt))} · ${session.engineId} · ${BytesFormatter.durationHms(session.durationMs)}",
-            traffic = stringResource(R.string.stats_history_traffic,
-                BytesFormatter.humanReadable(session.rxBytes), BytesFormatter.humanReadable(session.txBytes)),
+            title = "${dateFormat.format(Date(session.startedAt))} · ${session.engineId} · " +
+                BytesFormatter.durationHms(session.durationMs),
+            traffic = stringResource(
+                R.string.stats_history_traffic,
+                BytesFormatter.humanReadable(session.rxBytes), BytesFormatter.humanReadable(session.txBytes),
+            ),
         )
     }
     Scaffold(
         modifier = Modifier.testTag(TrafficStatsTestTags.ROOT), snackbarHost = snackbarHost,
-        topBar = { TopAppBar(
-            title = { Text(stringResource(R.string.stats_traffic_title)) },
-            navigationIcon = { IconButton(onClick = callbacks.onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-            } },
-        ) },
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.stats_traffic_title)) },
+                navigationIcon = {
+                    IconButton(onClick = callbacks.onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                    }
+                },
+            )
+        },
     ) { padding ->
         SharedTrafficStatsScreen(
             periods = TrafficTimeframe.entries, period = state.timeframe,
@@ -174,17 +181,24 @@ internal fun TrafficStatsScreenContent(
             sent = BytesFormatter.humanReadable(state.summary.totalTx),
             sessionCountText = "${state.summary.sessionCount} ${labels.sessions}",
             chart = chart,
-            engineSummaries = state.engineSummaries.map { TrafficStatsEngineItem(it.engineId,
-                BytesFormatter.humanReadable(it.rx), BytesFormatter.humanReadable(it.tx)) },
+            engineSummaries = state.engineSummaries.map {
+                TrafficStatsEngineItem(
+                    it.engineId, BytesFormatter.humanReadable(it.rx), BytesFormatter.humanReadable(it.tx),
+                )
+            },
             sessions = sessionItems, sessionsExpanded = state.sessionsExpanded,
             onToggleSessions = { callbacks.onSessionsExpandedChange(!state.sessionsExpanded) },
             sorts = SessionSort.entries, sort = state.sessionSort,
-            sortLabel = { sort -> stringResource(when (sort) {
-                SessionSort.TIME_DESC -> R.string.stats_history_sort_time_desc
-                SessionSort.TIME_ASC -> R.string.stats_history_sort_time_asc
-                SessionSort.TRAFFIC_DESC -> R.string.stats_history_sort_traffic_desc
-                SessionSort.DURATION_DESC -> R.string.stats_history_sort_duration_desc
-            }) },
+            sortLabel = { sort ->
+                stringResource(
+                    when (sort) {
+                        SessionSort.TIME_DESC -> R.string.stats_history_sort_time_desc
+                        SessionSort.TIME_ASC -> R.string.stats_history_sort_time_asc
+                        SessionSort.TRAFFIC_DESC -> R.string.stats_history_sort_traffic_desc
+                        SessionSort.DURATION_DESC -> R.string.stats_history_sort_duration_desc
+                    },
+                )
+            },
             onSort = callbacks.onSessionSortSelect, onClearSessions = callbacks.onClearSessions,
             onDeleteSession = { callbacks.onDeleteSession(it.toLong()) }, labels = labels,
             modifier = Modifier.padding(padding),
@@ -197,13 +211,22 @@ private fun trafficChartData(data: TrafficChartData, timeframe: TrafficTimeframe
     val largeText = LocalDensity.current.fontScale > 1f
     val axisSteps = if (largeText) LARGE_TEXT_CHART_AXIS_STEPS else CHART_AXIS_STEPS
     val niceMax = remember(data) { chartNiceMax(data.lines.values.flatten().maxOrNull()?.toFloat() ?: 0f) }
-    val axisLabels = remember(niceMax, axisSteps) { chartAxisLabels(niceMax, axisSteps).map(BytesFormatter::humanReadable) }
+    val axisLabels = remember(niceMax, axisSteps) {
+        chartAxisLabels(niceMax, axisSteps).map(BytesFormatter::humanReadable)
+    }
     val bucketLabels = remember(data.buckets, timeframe) { buildBucketLabels(data.buckets, timeframe) }
     val visibleLabels = if (largeText && bucketLabels.size > 3) {
         listOf(bucketLabels.first(), bucketLabels[bucketLabels.lastIndex / 2], bucketLabels.last())
-    } else bucketLabels
-    return StatsChartData(data.buckets.size, data.lines, niceMax, axisSteps, axisLabels, visibleLabels,
-        data.lines.keys.associateWith { if (it == ENGINE_ID_ALL) ALL_LINE_COLOR else engineLineColor(it) }, OzeroPalette.Text3)
+    } else {
+        bucketLabels
+    }
+    return StatsChartData(
+        data.buckets.size, data.lines, niceMax, axisSteps, axisLabels, visibleLabels,
+        data.lines.keys.associateWith {
+            if (it == ENGINE_ID_ALL) ALL_LINE_COLOR else engineLineColor(it)
+        },
+        OzeroPalette.Text3,
+    )
 }
 
 private fun buildBucketLabels(

@@ -168,8 +168,10 @@ internal fun ExpertMainContent(
     val onOpenEngineParams = callbacks.onOpenEngineParams
     val onOpenSplitTunnel = callbacks.onOpenSplitTunnel
     val onOpenSettings = callbacks.onOpenSettings
-    val visualConnected = isConnected || switching != null ||
-        tunnelState is TunnelState.Probing || tunnelState is TunnelState.Connecting
+    val visualConnected = isConnected ||
+        switching != null ||
+        tunnelState is TunnelState.Probing ||
+        tunnelState is TunnelState.Connecting
     SharedHomeScreen(
         scrollState = rememberScrollState(),
         status = HomeConnectionStatusModel(
@@ -264,7 +266,9 @@ private fun expertStatusModel(
                 urnetworkPeerCount = if (urnetworkActive) urnetworkPeerCount else null,
                 urnetworkSearchSeconds = if (urnetworkActive) urnetworkPeerSearchSeconds else null,
             )
-        } else null,
+        } else {
+            null
+        },
         proxy = proxyEndpointModel(trafficMode, tunnelState, switching),
         onCopyProxy = { clipboard.setText(AnnotatedString(it)) },
         traffic = homeTrafficModel(stats, speedHistory),
@@ -362,7 +366,9 @@ private fun ipInfoModel(
             else -> stringResource(R.string.engine_status_peers_unavailable) to MainScreenTestTags.URNETWORK_PEER_COUNT
         }
         HomePeerValue(stringResource(R.string.engine_status_peers_title), label, tag)
-    } else null
+    } else {
+        null
+    }
     return HomeIpModel(
         title = stringResource(R.string.ip_card_title), status = status,
         loadingText = stringResource(R.string.ip_card_loading), refreshText = stringResource(R.string.ip_card_refresh),

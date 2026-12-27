@@ -108,26 +108,44 @@ fun <P : Enum<P>, S> SharedTrafficStatsScreen(
 ) {
     val chartHeight = if (LocalDensity.current.fontScale > 1f) 216.dp else 180.dp
     TrafficStatsList(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp), state = listState) {
-        if (hasNotices) item { notices() }
+        if (hasNotices) {
+            item { notices() }
+        }
         item { StatsPeriods(periods, period, onPeriod, periodLabel) }
-        if (engines.size > 1 || selectedEngines.isNotEmpty()) item {
-            StatsEngineFilterRow((engines + selectedEngines).distinct().sorted(), selectedEngines, onEngine,
-                onClearEngines, labels.clearFilter, colorForEngine)
+        if (engines.size > 1 || selectedEngines.isNotEmpty()) {
+            item {
+                StatsEngineFilterRow(
+                    (engines + selectedEngines).distinct().sorted(), selectedEngines, onEngine,
+                    onClearEngines, labels.clearFilter, colorForEngine,
+                )
+            }
         }
         item { StatsSummary(received, sent, sessionCountText) }
-        if (hasAfterSummary) item { afterSummary() }
+        if (hasAfterSummary) {
+            item { afterSummary() }
+        }
         if (chart != null && chart.bucketCount >= 2) {
             item { StatsTrafficChart(chart, Modifier.fillMaxWidth().height(chartHeight).testTag(chartTag)) }
-            item { StatsChartLegend(chart.lines.keys.filter { it != "__all__" }.sorted(), chart.lines.size > 2,
-                labels.allEngines, OzeroPalette.Text, OzeroPalette.Text2, colorForEngine) }
+            item {
+                StatsChartLegend(
+                    chart.lines.keys.filter { it != "__all__" }.sorted(), chart.lines.size > 2,
+                    labels.allEngines, OzeroPalette.Text, OzeroPalette.Text2, colorForEngine,
+                )
+            }
         }
-        if (engineSummaries.size > 1) item { TrafficEngineBreakdown(engineSummaries, colorForEngine) }
+        if (engineSummaries.size > 1) {
+            item { TrafficEngineBreakdown(engineSummaries, colorForEngine) }
+        }
         item {
-            TrafficSessionsHeader(sessions.size, sessionsExpanded, onToggleSessions, sorts, sort, sortLabel,
-                onSort, onClearSessions, labels)
+            TrafficSessionsHeader(
+                sessions.size, sessionsExpanded, onToggleSessions, sorts, sort, sortLabel,
+                onSort, onClearSessions, labels,
+            )
         }
         if (sessionsExpanded) {
-            if (sessions.isEmpty() && hasEmptySessions) item { emptySessions() }
+            if (sessions.isEmpty() && hasEmptySessions) {
+                item { emptySessions() }
+            }
             items(sessions, key = { it.id }) { session ->
                 TrafficSessionCard(session, labels.deleteDescription, deleteTagPrefix) { onDeleteSession(session.id) }
             }
@@ -141,16 +159,23 @@ private fun TrafficEngineBreakdown(items: List<TrafficStatsEngineItem>, color: (
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
             items.forEachIndexed { index, item ->
-                if (index > 0) HorizontalDivider(Modifier.padding(vertical = 6.dp), color = OzeroPalette.Line)
+                if (index > 0) {
+                    HorizontalDivider(Modifier.padding(vertical = 6.dp), color = OzeroPalette.Line)
+                }
                 val name: @Composable () -> Unit = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Surface(Modifier.size(8.dp), CircleShape, color(item.id), content = {})
                         Text(item.id, style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 val values: @Composable () -> Unit = {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("↓ ${item.received}", style = MaterialTheme.typography.bodySmall, color = OzeroPalette.Aqua)
+                        Text(
+                            "↓ ${item.received}", style = MaterialTheme.typography.bodySmall, color = OzeroPalette.Aqua,
+                        )
                         Text("↑ ${item.sent}", style = MaterialTheme.typography.bodySmall, color = OzeroPalette.Amber)
                     }
                 }
@@ -175,36 +200,48 @@ private fun TrafficEngineBreakdown(items: List<TrafficStatsEngineItem>, color: (
 }
 
 @Composable
-private fun <S> TrafficSessionsHeader(count: Int, expanded: Boolean, toggle: () -> Unit,
+private fun <S> TrafficSessionsHeader(
+    count: Int, expanded: Boolean, toggle: () -> Unit,
     sorts: List<S>, sort: S, sortLabel: @Composable (S) -> String, onSort: (S) -> Unit,
-    onClear: () -> Unit, labels: TrafficStatsLabels) {
+    onClear: () -> Unit, labels: TrafficStatsLabels,
+) {
     var confirm by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     val title: @Composable () -> Unit = {
         TextButton(onClick = toggle, modifier = Modifier.testTag("sessions_toggle")) {
-            Icon(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null, Modifier.size(18.dp))
+            Icon(
+                if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null, Modifier.size(18.dp),
+            )
             Spacer(Modifier.width(4.dp))
             Text(labels.sessions + if (count > 0) " ($count)" else "", style = MaterialTheme.typography.bodySmall)
         }
     }
     val actions: @Composable () -> Unit = {
-        if (expanded) Row(verticalAlignment = Alignment.CenterVertically) {
-            if (count > 0) IconButton(onClick = { confirm = true }, modifier = Modifier.testTag("clear_sessions")) {
-                Icon(Icons.Filled.Delete, labels.clearDescription)
-            }
-            Box {
-                IconButton(onClick = { menu = true }, modifier = Modifier.testTag("sort_menu")
-                    .semantics { contentDescription = labels.sortDescription }) {
-                    Text("↕", style = MaterialTheme.typography.bodySmall)
+        if (expanded) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (count > 0) {
+                    IconButton(onClick = { confirm = true }, modifier = Modifier.testTag("clear_sessions")) {
+                        Icon(Icons.Filled.Delete, labels.clearDescription)
+                    }
                 }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    sorts.forEach { option -> DropdownMenuItem(
-                        text = { Text((if (option == sort) "✓ " else "    ") + sortLabel(option)) },
-                        onClick = {
-                            onSort(option)
-                            menu = false
-                        },
-                    ) }
+                Box {
+                    IconButton(
+                        onClick = { menu = true }, modifier = Modifier.testTag("sort_menu")
+                            .semantics { contentDescription = labels.sortDescription },
+                    ) {
+                        Text("↕", style = MaterialTheme.typography.bodySmall)
+                    }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        sorts.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text((if (option == sort) "✓ " else "    ") + sortLabel(option)) },
+                                onClick = {
+                                    onSort(option)
+                                    menu = false
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -224,27 +261,41 @@ private fun <S> TrafficSessionsHeader(count: Int, expanded: Boolean, toggle: () 
             actions()
         }
     }
-    if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text(labels.clearTitle) },
-        text = { Text(labels.clearMessage) }, confirmButton = {
-            TextButton(onClick = {
-                    confirm = false
-                    onClear()
-                },
-                colors = ButtonDefaults.textButtonColors(contentColor = OzeroPalette.StateDanger)) { Text(labels.clearConfirm) }
-        }, dismissButton = { TextButton(onClick = { confirm = false }) { Text(labels.clearCancel) } })
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false }, title = { Text(labels.clearTitle) },
+            text = { Text(labels.clearMessage) }, confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirm = false
+                        onClear()
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = OzeroPalette.StateDanger),
+                ) { Text(labels.clearConfirm) }
+            }, dismissButton = { TextButton(onClick = { confirm = false }) { Text(labels.clearCancel) } },
+        )
+    }
 }
 
 @Composable
-private fun TrafficSessionCard(session: TrafficStatsSessionItem, deleteDescription: String,
-    deleteTagPrefix: String, onDelete: () -> Unit) {
-    Card(Modifier.fillMaxWidth().testTag("session_card"),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically) {
+private fun TrafficSessionCard(
+    session: TrafficStatsSessionItem, deleteDescription: String,
+    deleteTagPrefix: String, onDelete: () -> Unit,
+) {
+    Card(
+        Modifier.fillMaxWidth().testTag("session_card"),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Row(
+            Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(session.title, style = MaterialTheme.typography.bodyMedium)
                 Text(session.traffic, style = MaterialTheme.typography.bodySmall)
-                session.status?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = OzeroPalette.Amber) }
+                session.status?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = OzeroPalette.Amber)
+                }
             }
             IconButton(onClick = onDelete, modifier = Modifier.testTag(deleteTagPrefix + session.id)) {
                 Icon(Icons.Filled.Delete, deleteDescription, tint = OzeroPalette.StateDanger)

@@ -1,11 +1,34 @@
 package ru.ozero.app.ui.settings.engines
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -53,7 +76,10 @@ internal fun SingboxAdvancedScreen(
             title = { Text(labels.restoreTitle) },
             text = { Text(labels.restoreConfirm) },
             confirmButton = {
-                TextButton(onClick = { showRestore = false; onRestore() }, enabled = state.canEdit) {
+                TextButton(onClick = {
+                    showRestore = false
+                    onRestore()
+                }, enabled = state.canEdit) {
                     Text(labels.restore)
                 }
             },
@@ -80,50 +106,79 @@ internal fun SingboxAdvancedScreen(
                 Text(labels.sort, style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(4.dp))
                 listOf(false to labels.latency, true to labels.name).forEach { (byName, label) ->
-                    SingboxSortChoice(label, state.sortByName == byName, state.canEdit,
+                    SingboxSortChoice(
+                        label, state.sortByName == byName, state.canEdit,
                         Modifier.testTag("singbox-sort-" + if (byName) "name" else "latency")
-                            .clickable(enabled = state.canEdit) { onSort(byName) })
+                            .clickable(enabled = state.canEdit) { onSort(byName) },
+                    )
                 }
             },
             dns = {
-                SingboxAdvancedDnsSection(labels.dns, labels.dnsSummary, state.dnsOptions,
-                    state.dnsPresetId, state.canEdit, onDns)
+                SingboxAdvancedDnsSection(
+                    labels.dns, labels.dnsSummary, state.dnsOptions,
+                    state.dnsPresetId, state.canEdit, onDns,
+                )
             },
             probeTimeout = {
-                SingboxProbeTimeoutSection(timeout, labels.timeout, labels.timeoutValue(timeout), labels.timeoutHint,
+                SingboxProbeTimeoutSection(
+                    timeout, labels.timeout, labels.timeoutValue(timeout), labels.timeoutHint,
                     state.canEdit, onChange = {
                         timeout = it
                         if (!state.commitTimeoutOnRelease) onTimeout(it)
-                    }, onChangeFinished = { if (state.commitTimeoutOnRelease) onTimeout(timeout) })
+                    }, onChangeFinished = { if (state.commitTimeoutOnRelease) onTimeout(timeout) },
+                )
             },
             actions = {
                 Text(labels.actions, style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(8.dp))
                 val stopping = state.canStopProbe && (state.probeRunning || state.probeCleanupPending)
-                Button(onClick = { if (stopping) onStopProbe() else onPing() },
+                Button(
+                    onClick = { if (stopping) onStopProbe() else onPing() },
                     enabled = stopping || state.canPing,
-                    modifier = Modifier.fillMaxWidth().testTag("singbox_adv_ping_all")) {
-                    Text(if (state.probeCleanupPending && stopping) labels.retryStop else if (stopping) labels.stop else labels.ping)
+                    modifier = Modifier.fillMaxWidth().testTag("singbox_adv_ping_all"),
+                ) {
+                    Text(
+                        if (state.probeCleanupPending && stopping) {
+                            labels.retryStop
+                        } else if (stopping) {
+                            labels.stop
+                        } else {
+                            labels.ping
+                        },
+                    )
                 }
                 if (state.canStopProbe && state.probeRunning && state.probeTotal > 0) {
                     val completed = (state.probeTotal - state.probePending).coerceIn(0, state.probeTotal)
-                    LinearProgressIndicator(progress = { completed.toFloat() / state.probeTotal }, modifier = Modifier.fillMaxWidth())
+                    LinearProgressIndicator(
+                        progress = { completed.toFloat() / state.probeTotal },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     Text("$completed / ${state.probeTotal}", style = MaterialTheme.typography.bodySmall)
                 }
                 state.probeError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = onRefresh, enabled = state.canRefresh,
-                    modifier = Modifier.fillMaxWidth().testTag("singbox_adv_refresh_all")) { Text(labels.refresh) }
+                Button(
+                    onClick = onRefresh, enabled = state.canRefresh,
+                    modifier = Modifier.fillMaxWidth().testTag("singbox_adv_refresh_all"),
+                ) { Text(labels.refresh) }
             },
             subscriptions = {
                 Text(labels.subscriptions, style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(4.dp))
-                Text(labels.restoreHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    labels.restoreHint, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = { showRestore = true }, enabled = state.canEdit && !state.restoring,
-                    modifier = Modifier.fillMaxWidth().testTag("singbox_restore_defaults_button")) {
+                Button(
+                    onClick = { showRestore = true }, enabled = state.canEdit && !state.restoring,
+                    modifier = Modifier.fillMaxWidth().testTag("singbox_restore_defaults_button"),
+                ) {
                     if (state.restoring) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp), strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
                         Spacer(Modifier.width(8.dp))
                     }
                     Text(labels.restore)

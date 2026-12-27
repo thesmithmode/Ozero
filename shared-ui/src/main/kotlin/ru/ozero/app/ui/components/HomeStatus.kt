@@ -162,7 +162,11 @@ internal fun HomeStatusCards(
     }
     if (degradedText != null && degradedHint != null) {
         Column(modifier = Modifier.testTag(MainScreenTestTags.HEALTH_DEGRADED_BADGE)) {
-            Text(text = degradedText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            Text(
+                text = degradedText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
             Text(
                 text = degradedHint,
                 style = MaterialTheme.typography.bodySmall,

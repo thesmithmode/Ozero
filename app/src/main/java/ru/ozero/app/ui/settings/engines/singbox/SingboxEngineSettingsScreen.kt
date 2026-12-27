@@ -160,18 +160,24 @@ private fun singboxMainState(state: SingboxSettingsUiState): SingboxMainState {
                             singboxProbeErrorText(profile.probeError)
                         else -> stringResource(R.string.singbox_latency_untested)
                     }
-                    SingboxMainProfile(profile.id.toString(), display.title, display.subtitle,
+                    SingboxMainProfile(
+                        profile.id.toString(), display.title, display.subtitle,
                         selected = profile.id == state.selectedProfileId,
                         testing = profile.id in state.testingProfileIds,
                         pending = profile.id in state.pendingProfileIds,
                         status = status, latencyMs = profile.latencyMs.takeIf { it >= 0 }?.toLong(),
-                        probeFailed = profile.latencyMs == SingboxProbeService.LATENCY_FAILED)
+                        probeFailed = profile.latencyMs == SingboxProbeService.LATENCY_FAILED,
+                    )
                 },
             )
         },
         autoSelected = state.isAutoSelectMode,
-        currentServer = if (state.isAutoSelectMode) null else state.selectedProfileId?.let(profiles::get)?.let {
-            singboxCurrentServer(it.name, stringResource(R.string.singbox_current_server, "%s"))
+        currentServer = if (state.isAutoSelectMode) {
+            null
+        } else {
+            state.selectedProfileId?.let(profiles::get)?.let {
+                singboxCurrentServer(it.name, stringResource(R.string.singbox_current_server, "%s"))
+            }
         },
         chain = chain.mapIndexed { index, profile ->
             SingboxMainChainEntry(
@@ -186,19 +192,24 @@ private fun singboxMainState(state: SingboxSettingsUiState): SingboxMainState {
         addGroupName = state.addGroupName, addGroupUrl = state.addGroupUrl,
         addGroupError = state.addGroupError?.let {
             stringResource(
-                if (it == "invalid_url") R.string.singbox_refresh_error_invalid_url
-                else R.string.singbox_add_error_empty_fields,
+                if (it == "invalid_url") {
+                    R.string.singbox_refresh_error_invalid_url
+                } else {
+                    R.string.singbox_add_error_empty_fields
+                },
             )
         },
         showManualLinks = state.showAddManualLinksDialog, manualInput = state.manualLinksInput,
         manualGroupName = state.manualLinksGroupName,
         manualError = state.manualLinksError?.let {
-            stringResource(when (it) {
-                "empty" -> R.string.singbox_manual_links_error_empty
-                "unsupported" -> R.string.singbox_manual_links_error_unsupported
-                "storage" -> R.string.singbox_manual_links_error_storage
-                else -> R.string.singbox_manual_links_error_parse
-            })
+            stringResource(
+                when (it) {
+                    "empty" -> R.string.singbox_manual_links_error_empty
+                    "unsupported" -> R.string.singbox_manual_links_error_unsupported
+                    "storage" -> R.string.singbox_manual_links_error_storage
+                    else -> R.string.singbox_manual_links_error_parse
+                },
+            )
         },
         savingManual = state.savingManualLinks, showInsecureConfirmation = state.pendingInsecureRefreshGroupId != null,
     )

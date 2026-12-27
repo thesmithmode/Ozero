@@ -141,5 +141,4 @@ class OperaContentOptionsTest {
         rule.onNodeWithText("Fast").performScrollTo().assertIsDisplayed()
         assertEquals(listOf("region:US", "strategy:FAST", "server:server", "server:null"), events)
     }
-
 }

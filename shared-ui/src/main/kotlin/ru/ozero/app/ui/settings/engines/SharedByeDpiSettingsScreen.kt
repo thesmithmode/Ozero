@@ -155,5 +155,7 @@ fun SharedByeDpiSettingsScreen(
                 }
             })
         }) { Content(it) }
-    } else Content(PaddingValues())
+    } else {
+        Content(PaddingValues())
+    }
 }

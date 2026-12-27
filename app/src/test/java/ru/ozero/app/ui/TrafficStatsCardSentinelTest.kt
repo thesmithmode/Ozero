@@ -16,7 +16,8 @@ class TrafficStatsCardSentinelTest {
 
     @Test
     fun `missing Android stats produce visible zero values`() {
-        val model = source.substringAfter("private fun homeTrafficModel(").substringBefore("internal fun pickStatusLabelRes(")
+        val model = source.substringAfter("private fun homeTrafficModel(")
+            .substringBefore("internal fun pickStatusLabelRes(")
         assertTrue(model.contains("stats: TunnelStats?"))
         assertTrue(model.contains("stats?.bpsIn ?: 0.0"))
         assertTrue(model.contains("stats?.bpsOut ?: 0.0"))
@@ -40,7 +41,11 @@ class TrafficStatsCardSentinelTest {
         assertTrue(badges.contains("ip = if (visualConnected)"))
         assertFalse(Regex("if\\s*\\(\\s*stats\\s*!=\\s*null\\s*\\)").containsMatchIn(badges))
         val cards = shared("HomeStatus")
-        assertTrue(cards.contains("if (traffic != null) HomeTrafficCard(traffic, compact, Modifier.padding(horizontal = 16.dp))"))
+        assertTrue(
+            cards.contains(
+                "if (traffic != null) HomeTrafficCard(traffic, compact, Modifier.padding(horizontal = 16.dp))",
+            ),
+        )
         assertTrue(shared("HomeTrafficCard").contains("TrafficCard("))
         assertFalse(source.contains("TrafficCard("))
     }

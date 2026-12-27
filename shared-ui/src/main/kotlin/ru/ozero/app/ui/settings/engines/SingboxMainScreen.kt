@@ -196,8 +196,10 @@ internal fun SingboxMainScreen(
     var confirmProbe by remember { mutableStateOf(false) }
     var addChain by remember { mutableStateOf(false) }
     if (state.showInsecureConfirmation) {
-        SingboxConfirmDialog(labels.insecureTitle, labels.insecureMessage, labels.insecureConfirm, labels.cancel,
-            onConfirm = { actions.confirmInsecure(true) }, onDismiss = { actions.confirmInsecure(false) })
+        SingboxConfirmDialog(
+            labels.insecureTitle, labels.insecureMessage, labels.insecureConfirm, labels.cancel,
+            onConfirm = { actions.confirmInsecure(true) }, onDismiss = { actions.confirmInsecure(false) },
+        )
     }
     deleting?.let { group ->
         val current = state.groups.firstOrNull { it.id == group.id }
@@ -206,7 +208,8 @@ internal fun SingboxMainScreen(
         } else {
             labels.deleteMessage(group.title)
         }
-        SingboxConfirmDialog(labels.deleteTitle, message, labels.delete, labels.cancel,
+        SingboxConfirmDialog(
+            labels.deleteTitle, message, labels.delete, labels.cancel,
             onConfirm = {
                 deleting = null
                 if (state.groups.any { it.id == group.id && it.deleteEnabled }) actions.deleteGroup(group.id)
@@ -216,7 +219,8 @@ internal fun SingboxMainScreen(
         )
     }
     if (confirmProbe) {
-        SingboxConfirmDialog(labels.probeTitle, labels.probeMessage, labels.probeConfirm, labels.cancel,
+        SingboxConfirmDialog(
+            labels.probeTitle, labels.probeMessage, labels.probeConfirm, labels.cancel,
             onConfirm = {
                 confirmProbe = false
                 actions.pingAll()
@@ -239,12 +243,15 @@ internal fun SingboxMainScreen(
             onDismissRequest = { actions.showManualLinks(false) }, title = { Text(labels.addManual) },
             text = {
                 Column {
-                    OutlinedTextField(value = state.manualGroupName, enabled = !state.savingManual,
+                    OutlinedTextField(
+                        value = state.manualGroupName, enabled = !state.savingManual,
                         onValueChange = actions.manualGroupName, label = { Text(labels.manualName) },
                         placeholder = { Text(labels.groupNamePlaceholder) },
-                        modifier = Modifier.fillMaxWidth(), singleLine = true)
+                        modifier = Modifier.fillMaxWidth(), singleLine = true,
+                    )
                     Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(value = state.manualInput, enabled = !state.savingManual,
+                    OutlinedTextField(
+                        value = state.manualInput, enabled = !state.savingManual,
                         onValueChange = actions.manualInput, modifier = Modifier.fillMaxWidth(),
                         placeholder = { Text("vless://, vmess://, trojan://, ss://") },
                         isError = state.manualError != null,
@@ -253,7 +260,8 @@ internal fun SingboxMainScreen(
                         } else {
                             null
                         },
-                        singleLine = false, minLines = 3)
+                        singleLine = false, minLines = 3,
+                    )
                 }
             },
             confirmButton = {
@@ -268,18 +276,23 @@ internal fun SingboxMainScreen(
             IconButton(onClick = actions.back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null) }
         }, actions = {
             Box {
-                IconButton(onClick = { actions.showAddMenu(true) }, enabled = state.addEnabled,
-                    modifier = Modifier.testTag("singbox_add_button")) {
+                IconButton(
+                    onClick = { actions.showAddMenu(true) }, enabled = state.addEnabled,
+                    modifier = Modifier.testTag("singbox_add_button"),
+                ) {
                     Icon(Icons.Default.Add, contentDescription = null)
                 }
                 DropdownMenu(expanded = state.showAddMenu, onDismissRequest = { actions.showAddMenu(false) }) {
                     DropdownMenuItem(
                         text = { Text(labels.addSubscription) }, enabled = state.addSubscriptionEnabled, onClick = {
-                        actions.showAddMenu(false)
-                        actions.showAddGroup(true)
-                    })
-                    DropdownMenuItem(text = { Text(labels.addManual) }, enabled = state.manualLinksEnabled,
-                        onClick = { actions.showManualLinks(true) })
+                            actions.showAddMenu(false)
+                            actions.showAddGroup(true)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(labels.addManual) }, enabled = state.manualLinksEnabled,
+                        onClick = { actions.showManualLinks(true) },
+                    )
                     DropdownMenuItem(text = { Text(labels.addFile) }, enabled = state.importFileEnabled, onClick = {
                         actions.showAddMenu(false)
                         actions.importFile()
@@ -294,7 +307,8 @@ internal fun SingboxMainScreen(
                 TextButton(
                     onClick = { confirmProbe = true },
                     enabled = state.groups.isNotEmpty() && state.pingAllEnabled,
-                    modifier = Modifier.testTag("singbox_ping_all_button")) {
+                    modifier = Modifier.testTag("singbox_ping_all_button"),
+                ) {
                     Text(labels.pingAll, style = MaterialTheme.typography.labelMedium)
                 }
             }
@@ -307,8 +321,10 @@ internal fun SingboxMainScreen(
             } else if (state.refreshing) {
                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
             } else {
-                IconButton(onClick = actions.refreshAll, enabled = state.canRefreshAll,
-                    modifier = Modifier.testTag("singbox_refresh_all_button")) {
+                IconButton(
+                    onClick = actions.refreshAll, enabled = state.canRefreshAll,
+                    modifier = Modifier.testTag("singbox_refresh_all_button"),
+                ) {
                     Icon(Icons.Default.Refresh, contentDescription = labels.refreshAll)
                 }
             }
@@ -351,7 +367,8 @@ internal fun SingboxMainScreen(
                         Text(
                             it, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 12.dp, bottom = 4.dp))
+                            modifier = Modifier.padding(start = 12.dp, bottom = 4.dp),
+                        )
                     }
                     Spacer(Modifier.height(4.dp))
                     HorizontalDivider()
@@ -375,34 +392,41 @@ internal fun SingboxMainScreen(
                                 onRemove = { actions.chainRemove(entry.id) },
                                 onMoveUp = { actions.chainMove(entry.id, -1) },
                                 onMoveDown = { actions.chainMove(entry.id, 1) },
-                                testTagPrefix = entry.testTagPrefix)
+                                testTagPrefix = entry.testTagPrefix,
+                            )
                         }
                         if (state.chain.isNotEmpty()) Spacer(Modifier.height(8.dp))
                         TextButton(
                             onClick = { addChain = true },
                             enabled = state.chainEnabled && state.chainAddable.any { it.enabled },
-                            modifier = Modifier.testTag("singbox_chain_add")) {
+                            modifier = Modifier.testTag("singbox_chain_add"),
+                        ) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
                             Text(labels.chainAdd)
                         }
                         if (addChain) {
-                            AlertDialog(onDismissRequest = { addChain = false }, title = { Text(labels.chainAdd) },
+                            AlertDialog(
+                                onDismissRequest = { addChain = false }, title = { Text(labels.chainAdd) },
                                 text = {
                                     LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
                                         items(state.chainAddable, key = { it.id }) { entry ->
-                                            Row(modifier = Modifier.fillMaxWidth().clickable(enabled = entry.enabled) {
-                                                addChain = false
-                                                actions.chainAdd(entry.id)
-                                            }.padding(vertical = 12.dp),
-                                                verticalAlignment = Alignment.CenterVertically) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth()
+                                                    .clickable(enabled = entry.enabled) {
+                                                        addChain = false
+                                                        actions.chainAdd(entry.id)
+                                                    }.padding(vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
                                                 Text(entry.name, style = MaterialTheme.typography.bodyMedium)
                                             }
                                         }
                                     }
                                 }, confirmButton = {}, dismissButton = {
                                     TextButton(onClick = { addChain = false }) { Text(labels.cancel) }
-                                })
+                                },
+                            )
                         }
                     }
                     Spacer(Modifier.height(8.dp))
@@ -427,12 +451,15 @@ internal fun SingboxMainScreen(
                         items(group.profiles, key = { "profile:${group.id}:${it.id}" }) { profile ->
                             SingboxMainProfileItem(profile, actions)
                         }
-                        if (group.profiles.isNotEmpty()) item(key = "subscription-spacing:${group.id}") {
-                            Spacer(Modifier.height(4.dp))
+                        if (group.profiles.isNotEmpty()) {
+                            item(key = "subscription-spacing:${group.id}") {
+                                Spacer(Modifier.height(4.dp))
+                            }
                         }
                     }
                 }
-            }, trailing = { Spacer(Modifier.height(24.dp)) })
+            }, trailing = { Spacer(Modifier.height(24.dp)) },
+        )
     }
 }
 
@@ -443,9 +470,11 @@ private fun SingboxMainGroupItem(
     canCancelRefresh: Boolean, renderProfiles: Boolean, onDelete: () -> Unit,
 ) {
     Column {
-        SingboxSubscriptionHeader(group.title, group.status, group.expanded, group.failed,
+        SingboxSubscriptionHeader(
+            group.title, group.status, group.expanded, group.failed,
             modifier = (group.toggleTag?.let { Modifier.testTag(it) } ?: Modifier)
-                .clickable(enabled = group.toggleEnabled) { actions.toggleGroup(group.id) }) {
+                .clickable(enabled = group.toggleEnabled) { actions.toggleGroup(group.id) },
+        ) {
             if (group.refreshing || group.pinging) {
                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                 if (!group.refreshing || canCancelRefresh) {
@@ -469,15 +498,19 @@ private fun SingboxMainGroupItem(
                     }
                 }
             }
-            IconButton(onClick = onDelete, enabled = group.deleteEnabled,
-                modifier = Modifier.size(36.dp).testTag("singbox_delete_group_${group.id}")) {
+            IconButton(
+                onClick = onDelete, enabled = group.deleteEnabled,
+                modifier = Modifier.size(36.dp).testTag("singbox_delete_group_${group.id}"),
+            ) {
                 Icon(Icons.Default.Delete, contentDescription = labels.delete)
             }
             if (group.extraActions.isNotEmpty()) {
                 var expanded by remember { mutableStateOf(false) }
                 Box {
-                    IconButton(onClick = { expanded = true },
-                        modifier = (group.menuTag?.let { Modifier.testTag(it) } ?: Modifier).size(36.dp)) {
+                    IconButton(
+                        onClick = { expanded = true },
+                        modifier = (group.menuTag?.let { Modifier.testTag(it) } ?: Modifier).size(36.dp),
+                    ) {
                         Icon(Icons.Default.MoreVert, contentDescription = null)
                     }
                     DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
@@ -493,8 +526,10 @@ private fun SingboxMainGroupItem(
         }
         if (group.expanded) {
             group.error?.let { error ->
-                Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(start = 28.dp, bottom = 8.dp))
+                Text(
+                    error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(start = 28.dp, bottom = 8.dp),
+                )
             }
             if (group.profiles.isEmpty() && !group.refreshing && group.error == null) {
                 Text(
@@ -521,10 +556,13 @@ private fun SingboxMainProfileItem(profile: SingboxMainProfile, actions: Singbox
                 else -> Text(
                     profile.status, style = MaterialTheme.typography.labelSmall,
                     color = when {
-                        profile.latencyMs != null -> singboxLatencyColor(profile.latencyMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                        profile.latencyMs != null -> singboxLatencyColor(
+                            profile.latencyMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                        )
                         profile.probeFailed -> MaterialTheme.colorScheme.error
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    },
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
         },
