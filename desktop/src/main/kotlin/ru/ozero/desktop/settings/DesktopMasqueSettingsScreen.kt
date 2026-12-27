@@ -1,13 +1,12 @@
 package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import ru.ozero.app.ui.settings.engines.MasqueChoice
 import ru.ozero.app.ui.settings.engines.MasqueLabels
-import ru.ozero.app.ui.settings.engines.MasqueSettingsContent
+import ru.ozero.app.ui.settings.engines.MasqueScreenContent
 import ru.ozero.desktop.engines.masque.MasqueTransport
 
 @Composable
@@ -23,10 +22,16 @@ fun DesktopMasqueSettingsScreen(
     onClear: () -> Unit,
     onTransport: (MasqueTransport) -> Unit,
     onAutoEnabled: (Boolean) -> Unit,
+    onBack: () -> Unit = {},
+    contentHeader: @Composable () -> Unit = {},
     modifier: Modifier = Modifier,
     scrollState: ScrollState = rememberScrollState(),
 ) {
-    MasqueSettingsContent(
+    MasqueScreenContent(
+        title = desktopString("warp_settings_title"),
+        backLabel = desktopString("settings_back"),
+        onBack = onBack,
+        contentHeader = contentHeader,
         registered = registered,
         enabled = !busy && !active,
         busy = busy,
@@ -38,7 +43,7 @@ fun DesktopMasqueSettingsScreen(
         onClear = onClear,
         onTransport = { onTransport(MasqueTransport.valueOf(it.name)) },
         onAuto = onAutoEnabled,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier,
         scrollState = scrollState,
         openTerms = ::openCloudflareTerms,
         labels = MasqueLabels(

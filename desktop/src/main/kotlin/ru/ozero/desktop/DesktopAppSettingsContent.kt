@@ -102,6 +102,7 @@ internal fun DesktopAppState.AppSettings(
     } else if (settingsDestination == SettingsDestination.Language) {
         DesktopLanguageScreen(
             modifier = modifier,
+            onBack = navigationState::back,
             currentTag = userPreferences.languageTag,
             saveError = profileSaveError,
             onSelect = { tag ->
@@ -551,9 +552,11 @@ private fun DesktopAppState.AppSettingsOpera(modifier: Modifier) {
 }
 
 @Composable
-internal fun DesktopAppState.AppSettingsMasque(modifier: Modifier) {
+internal fun DesktopAppState.AppSettingsMasque(modifier: Modifier, contentHeader: @Composable () -> Unit) {
     DesktopMasqueSettingsScreen(
         modifier = modifier,
+        onBack = navigationState::back,
+        contentHeader = contentHeader,
         scrollState = masqueSettingsScrollState,
         registered = masqueSettings.profile != null,
         transport = masqueSettings.transport,

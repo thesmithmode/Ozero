@@ -1,19 +1,8 @@
 package ru.ozero.app.ui.settings
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -28,46 +17,23 @@ fun LanguageScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val currentTag = (state as? SettingsUiState.Content)?.model?.uiLocaleTag
     BackHandler(onBack = onBack)
-    LanguageScreenContent(
-        currentTag = currentTag,
-        onBack = onBack,
-        onSelect = viewModel::onUiLocaleSelect,
-    )
+    LanguageScreenContent(currentTag = currentTag, onBack = onBack, onSelect = viewModel::onUiLocaleSelect)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LanguageScreenContent(
     currentTag: String?,
     onBack: () -> Unit,
     onSelect: (String?) -> Unit,
 ) {
-    Scaffold(
-        modifier = Modifier.testTag(LanguageScreenTestTags.SCREEN),
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.settings_language_title)) },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag(LanguageScreenTestTags.BACK),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.settings_back),
-                        )
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        LanguageList(
-            locales = languageLabels(),
-            currentTag = currentTag,
-            onSelect = onSelect,
-            modifier = Modifier.padding(padding),
-        )
-    }
+    SharedLanguageScreen(
+        locales = languageLabels(),
+        currentTag = currentTag,
+        title = stringResource(R.string.settings_language_title),
+        backLabel = stringResource(R.string.settings_back),
+        onBack = onBack,
+        onSelect = onSelect,
+    )
 }
 
 @Composable
@@ -89,11 +55,4 @@ private fun languageLabels(): List<Pair<String?, String>> {
     val supported = LocaleApplier.SUPPORTED_TAGS.toSet()
     return allLocales.filter { (tag, _) -> (tag ?: "") in supported }
         .map { (tag, labelRes) -> tag to stringResource(labelRes) }
-}
-
-object LanguageScreenTestTags {
-    const val SCREEN = "language_screen"
-    const val BACK = "language_back"
-    private const val ROW_PREFIX = "language_row_"
-    fun rowTag(tag: String?): String = ROW_PREFIX + (tag ?: "system")
 }

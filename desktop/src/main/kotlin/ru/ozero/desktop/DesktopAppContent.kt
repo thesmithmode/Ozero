@@ -537,7 +537,13 @@ private fun DesktopAppState.DesktopHomeSessionContent(
             val singboxPage = selectedTab == DesktopTab.Settings && settingsDestination == SettingsDestination.Singbox
             val warpPage = selectedTab == DesktopTab.Settings &&
                 (settingsDestination == SettingsDestination.Warp || settingsDestination == SettingsDestination.Masque)
-            if (selectedTab != DesktopTab.Home && !warpPage) {
+            val sharedHeaderPage = selectedTab == DesktopTab.Settings && settingsDestination in setOf(
+                SettingsDestination.Language,
+                SettingsDestination.About,
+                SettingsDestination.Backup,
+                SettingsDestination.Logs,
+            )
+            if (selectedTab != DesktopTab.Home && !warpPage && !sharedHeaderPage) {
                 DesktopHeader(
                     title = desktopAdvancedTitleKey(singboxPage, singboxAdvanced, gfVpnPage, gfVpnAdvanced)
                         ?.let { desktopString(it) } ?: desktopScreenTitle(selectedTab, settingsDestination),

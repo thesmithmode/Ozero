@@ -5,9 +5,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import ru.ozero.app.ui.settings.LanguageList
+import ru.ozero.app.ui.settings.SharedLanguageScreen
 
 /** Android string resource with the language name shown in the «Язык» list, per supported tag. */
 internal fun desktopLanguageLabelKey(tag: String?): String = when (tag) {
@@ -35,16 +34,19 @@ internal object DesktopLanguageScreenTestTags {
 internal fun DesktopLanguageScreen(
     currentTag: String?,
     onSelect: (String?) -> Unit,
+    onBack: () -> Unit = {},
     modifier: Modifier = Modifier,
     saveError: String? = null,
 ) {
-    LanguageList(
+    SharedLanguageScreen(
         locales = DesktopStrings.SUPPORTED_TAGS.map { it.ifEmpty { null } }
             .map { tag -> tag to desktopString(desktopLanguageLabelKey(tag)) },
         currentTag = currentTag,
         onSelect = onSelect,
-        modifier = modifier.testTag(DesktopLanguageScreenTestTags.SCREEN),
-        rowTag = DesktopLanguageScreenTestTags::rowTag,
+        onBack = onBack,
+        title = desktopString("settings_language_title"),
+        backLabel = desktopString("settings_back"),
+        modifier = modifier,
         leadingContent = saveError?.let { error ->
             {
                 Text(
