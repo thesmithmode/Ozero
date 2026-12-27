@@ -1,9 +1,11 @@
 package ru.ozero.app.ui.settings.engines.singbox
 
 import androidx.compose.ui.graphics.Color
-import kotlin.test.assertEquals
+
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import ru.ozero.app.ui.settings.engines.singboxLatencyColor
 
 class SingboxLatencyColorTest {
     @Test

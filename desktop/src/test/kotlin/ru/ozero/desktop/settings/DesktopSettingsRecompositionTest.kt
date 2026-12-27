@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -103,13 +104,14 @@ class DesktopSettingsRecompositionTest {
                 )
             }
         }
-        val importAction = onNodeWithText("Выбрать другой JSON-профиль")
-        importAction.assertIsNotEnabled()
+        val addMenu = onNodeWithTag("singbox_add_button")
+        addMenu.assertIsNotEnabled()
         val warning = onNodeWithText("Ранее выбранный профиль sing-box недоступен.", substring = true)
         warning.assertExists()
         onNodeWithText("Экспортировать JSON-профиль").assertDoesNotExist()
         runOnIdle { disconnecting = false }
-        importAction.assertIsEnabled().performClick()
+        addMenu.assertIsEnabled().performClick()
+        onNodeWithText("Импортировать JSON-профиль").assertIsEnabled().performClick()
         runOnIdle { id = "new" }
         warning.assertDoesNotExist()
         onNodeWithText("Сохранить выбранный профиль").performScrollTo().performClick()
@@ -186,6 +188,7 @@ class DesktopSettingsRecompositionTest {
             fun export(path: Path?) {
                 val before = requests
                 selection = path
+                onNodeWithTag("desktop-singbox-profile-actions").performClick()
                 onNodeWithText("Экспортировать JSON-профиль").performClick()
                 onNodeWithText("JSON-файл содержит адреса серверов", substring = true).assertExists()
                 assertEquals(before, requests)

@@ -27,7 +27,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.settings.DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG
-import ru.ozero.desktop.settings.DESKTOP_SUBSCRIPTION_REMOVE_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
@@ -109,12 +108,12 @@ class DesktopAppSubscriptionRemovalTest {
                 onNodeWithText("Cached primary").assertIsDisplayed()
                 onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("subscription:$groupId")
 
-                val subscriptionRemoveTag = "$DESKTOP_SUBSCRIPTION_REMOVE_TEST_TAG_PREFIX$groupId"
+                val subscriptionRemoveTag = "singbox_delete_group_$groupId"
                 onNodeWithTag(subscriptionRemoveTag)
                     .performSemanticsAction(SemanticsActions.OnClick)
                 settle()
                 onNodeWithText("Удалить подписку?").assertIsDisplayed()
-                onAllNodesWithText("Удалить")[1].performClick()
+                onNodeWithText("Удалить").performClick()
                 settle()
 
                 assertEquals("singbox", preferencesStore.load().lastEngineId)

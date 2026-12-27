@@ -1,7 +1,6 @@
 package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
@@ -25,7 +24,6 @@ import ru.ozero.app.ui.settings.engines.SingboxChainComparisonFixture
 import ru.ozero.app.ui.settings.engines.SingboxConfirmDialog
 import ru.ozero.app.ui.settings.engines.SingboxSelectionComparisonFixture
 import ru.ozero.app.ui.settings.engines.SingboxSubscriptionFieldsComparisonFixture
-import ru.ozero.desktop.DesktopHeader
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
@@ -106,10 +104,8 @@ class SingboxSelectionComparisonScreenshotTest {
                     modifier = Modifier.size(360.dp, 720.dp).testTag("singbox_desktop_screen"),
                     color = OzeroDesktopPalette.Bg0,
                 ) {
-                    Column(Modifier.fillMaxSize()) {
-                        DesktopHeader(title = desktopString("settings_singbox_title"), onBack = {})
-                        SingboxProfileSettingsScreen(
-                            modifier = Modifier.weight(1f),
+                    SingboxProfileSettingsScreen(
+                            modifier = Modifier.fillMaxSize(),
                             importInputs = SingboxImportInputs(
                                 profile = null,
                                 profileId = null,
@@ -128,7 +124,6 @@ class SingboxSelectionComparisonScreenshotTest {
                             onImport = {},
                             onSaveSelection = {},
                         )
-                    }
                 }
             }
         }
@@ -137,7 +132,7 @@ class SingboxSelectionComparisonScreenshotTest {
         onNodeWithText("Fixture subscription").assertIsDisplayed()
         onNodeWithText("Berlin").assertIsDisplayed()
         onNodeWithTag("desktop-singbox-chain-berlin-down").assertIsDisplayed()
-        saveComparisonScreenshot(viewport, "singbox-desktop-screen-360.png")
+        saveComparisonScreenshot(viewport, "singbox-screen-360.png")
     }
 
     @Test

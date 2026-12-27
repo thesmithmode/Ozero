@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
@@ -82,7 +83,8 @@ internal class MainRecoveryStorageTest : MainOrchestrationFixture() {
             assertFalse(address in contents || id in contents)
         }
         app(SettingsDestination.Singbox) {
-            singboxText("Экспортировать JSON-профиль").assertIsEnabled()
+            locateSingbox(hasTestTag("desktop-singbox-profile-actions")).performClick()
+            onNodeWithText("Экспортировать JSON-профиль").assertIsEnabled()
             val savedProfile = checkNotNull(DesktopSingboxProfileStore().load())
             assertTrue(address in savedProfile.sourceJson)
             assertEquals(savedProfile.desktopSelectionId(), store.load().selectedServerId)

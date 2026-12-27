@@ -188,6 +188,28 @@ private class UiGuard(private val factory: KtPsiFactory) {
         return errors
     }
 
+    fun singboxAdapterLayoutCalls(snapshot: Snapshot): List<String> {
+        val path = "${DESKTOP}ru/ozero/desktop/settings/DesktopSingboxMainAdapter.kt"
+        val file = parse(snapshot.kotlin)[path] ?: return listOf("missing adapter")
+        val main = children<KtNamedFunction>(file).firstOrNull { it.name == "DesktopSingboxMain" }
+            ?: return listOf("missing DesktopSingboxMain")
+        return children<KtCallExpression>(main).mapNotNull { it.calleeExpression?.text }
+            .filter { it in layoutCalls || it == "AlertDialog" }
+    }
+
+    fun singboxHostLayoutOutsideDialogs(snapshot: Snapshot): List<String> {
+        val path = "${DESKTOP}ru/ozero/desktop/settings/SingboxProfileSettingsScreen.kt"
+        val file = parse(snapshot.kotlin)[path] ?: return listOf("missing host")
+        val host = children<KtNamedFunction>(file).firstOrNull { it.name == "SingboxProfileSettingsScreen" }
+            ?: return listOf("missing SingboxProfileSettingsScreen")
+        return children<KtCallExpression>(host).filter { call ->
+            (call.calleeExpression?.text in layoutCalls || call.calleeExpression?.text == "AlertDialog") &&
+                generateSequence(call.parent) { it.parent }.takeWhile { it != host }
+                    .filterIsInstance<org.jetbrains.kotlin.psi.KtValueArgument>()
+                    .none { it.getArgumentName()?.text == "extraDialogs" }
+        }.mapNotNull { it.calleeExpression?.text }
+    }
+
     fun missingRequiredRoutes(snapshot: Snapshot, routes: List<RequiredRoute>): List<String> {
         val files = parse(snapshot.kotlin)
         return routes.filterNot { route ->
@@ -345,6 +367,16 @@ class SharedUiArchitectureTest {
     }
 
     @Test
+    fun `singbox adapter contains no platform layout`() = withGuard { guard ->
+        val calls = guard.singboxAdapterLayoutCalls(current())
+        assertTrue(calls.isEmpty(), calls.joinToString(", "))
+        val outsideDialogs = guard.singboxHostLayoutOutsideDialogs(current())
+        assertTrue(outsideDialogs.isEmpty(), outsideDialogs.joinToString(", "))
+        val shared = current().kotlin.getValue("${SHARED}ru/ozero/app/ui/settings/engines/SingboxMainScreen.kt")
+        assertTrue("extraContent" !in shared && "extraTopActions" !in shared)
+    }
+
+    @Test
     fun `both platforms keep their new shared ui connections`() = withGuard { guard ->
         val android = "${ANDROID}ru/ozero/app/ui/"
         val desktop = "${DESKTOP}ru/ozero/desktop/"
@@ -368,13 +400,13 @@ class SharedUiArchitectureTest {
             d("settings/DesktopGfVpnSettingsScreen.kt", "DesktopGfVpnSettingsScreen", engines + "gfVpnMainScreen"),
             a(
                 "settings/engines/singbox/SingboxEngineSettingsScreen.kt",
-                "SingboxSettingsContent",
-                engines + "SingboxSettingsContent",
+                "SingboxEngineSettingsScreen",
+                engines + "SingboxMainScreen",
             ),
             d(
-                "settings/SingboxProfileSettingsScreen.kt",
-                "SingboxProfileSettingsScreen",
-                engines + "SingboxSettingsContent",
+                "settings/DesktopSingboxMainAdapter.kt",
+                "DesktopSingboxMain",
+                engines + "SingboxMainScreen",
             ),
             a(
                 "settings/engines/WarpEngineSettingsScreen.kt",

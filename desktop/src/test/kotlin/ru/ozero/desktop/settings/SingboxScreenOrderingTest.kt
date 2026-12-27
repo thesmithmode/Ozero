@@ -24,7 +24,7 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 @OptIn(ExperimentalTestApi::class)
 class SingboxScreenOrderingTest {
     @Test
-    fun `subscription appears before import and valid selection has no missing profile warning`() = runComposeUiTest {
+    fun `subscription and import remain accessible and valid selection has no missing profile warning`() = runComposeUiTest {
         var selected by mutableStateOf("primary")
         var imports = 0
         val group = DesktopSubscriptionGroup(
@@ -53,8 +53,9 @@ class SingboxScreenOrderingTest {
                 }
             }
         }
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("subscription:fixture")
         onNodeWithText("Fixture subscription").assertIsDisplayed()
-        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("profile")
+        onNodeWithTag("singbox_add_button").performClick()
         onNodeWithText("Import JSON profile").assertIsDisplayed().assertIsEnabled().performClick()
         assertEquals(1, imports)
         onNodeWithText("The previously selected sing-box profile is unavailable", substring = true).assertDoesNotExist()

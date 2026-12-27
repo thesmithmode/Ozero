@@ -23,10 +23,11 @@ internal class MainProfileFileImportTest : MainOrchestrationFixture() {
         val prefs = DesktopPreferencesStore()
         app(SettingsDestination.Singbox) { fixture ->
             fixture.singboxProfileFile = file
-            click("Импортировать JSON-профиль")
+            openSingboxAdd("Импортировать JSON-профиль")
             awaitMessage("Сохранить выбранный профиль")
             fixture.singboxProfileFile = null
-            click("Выбрать другой JSON-профиль")
+            closeSingboxDialog()
+            openSingboxAdd("Импортировать JSON-профиль")
             onNodeWithText("Сохранить выбранный профиль").assertExists()
             blockWrites(DesktopPaths.current.preferences()) {
                 click("Сохранить выбранный профиль")
@@ -42,6 +43,7 @@ internal class MainProfileFileImportTest : MainOrchestrationFixture() {
         }
         app(SettingsDestination.Singbox) {
             assertEquals(json, DesktopSingboxProfileStore().load()?.sourceJson)
+            openSingboxMore("Локальный профиль")
             onNodeWithText("Выбор сохранён").assertIsNotEnabled()
         }
     }
@@ -56,23 +58,23 @@ internal class MainProfileFileImportTest : MainOrchestrationFixture() {
         val initial = DesktopUserPreferences(lastEngineId = "singbox", selectedServerId = "sb-${selected.id}")
         prefs.save(initial)
         app(SettingsDestination.Singbox) { fixture ->
-            scrollLazy("profile")
             val invalid = home.resolve("invalid.json").toFile()
             fixture.singboxProfileFile = invalid
-            click("Выбрать другой JSON-профиль")
+            openSingboxAdd("Импортировать JSON-профиль")
             awaitMessage("Не удалось прочитать JSON-файл профиля.")
             assertEquals(listOf(source), store.load())
             assertEquals(initial, prefs.load())
+            closeSingboxDialog()
             profileAction(source, selected, "Выбран").assertIsNotEnabled()
             singboxText(selected.name).assertExists()
-            scrollLazy("profile")
             invalid.writeText("")
-            click("Выбрать другой JSON-профиль")
+            openSingboxAdd("Импортировать JSON-профиль")
             awaitMessage("The sing-box JSON profile is empty.")
-            onNodeWithText("Выбор сохранён").assertIsNotEnabled()
+            closeSingboxDialog()
+            profileAction(source, selected, "Выбран").assertIsNotEnabled()
             assertEquals(initial, prefs.load())
             invalid.writeText(selected.profileJson.replace("node0.example", "manual.example"))
-            click("Выбрать другой JSON-профиль")
+            openSingboxAdd("Импортировать JSON-профиль")
             awaitMessage("Сохранить выбранный профиль")
             onNodeWithText("The sing-box JSON profile is empty.").assertDoesNotExist()
             assertEquals(initial, prefs.load())

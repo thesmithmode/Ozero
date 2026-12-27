@@ -28,14 +28,14 @@ internal class MainSubscriptionIdentityTest : MainOrchestrationFixture() {
         app(SettingsDestination.Singbox) {
             click(profileAction(second, selected, "Выбрать"))
             assertEquals("sb-${selected.id}", prefs.load().selectedServerId)
-            singboxText("Выбор сохранён").assertIsNotEnabled()
+            profileAction(second, selected, "Выбран").assertIsNotEnabled()
             click(groupAction(second, "↑"))
-            singboxText("Выбор сохранён").assertIsNotEnabled()
+            profileAction(second, selected, "Выбран").assertIsNotEnabled()
             click(groupAction(second, "↓"))
-            singboxText("Выбор сохранён").assertIsNotEnabled()
+            profileAction(second, selected, "Выбран").assertIsNotEnabled()
         }
         app(SettingsDestination.Singbox) {
-            singboxText("Выбор сохранён").assertIsNotEnabled()
+            profileAction(second, selected, "Выбран").assertIsNotEnabled()
             assertEquals("sb-${selected.id}", prefs.load().selectedServerId)
         }
     }
@@ -59,7 +59,7 @@ internal class MainSubscriptionIdentityTest : MainOrchestrationFixture() {
         app(SettingsDestination.Singbox) { fixture ->
             singboxText("Выбор сохранён").assertIsNotEnabled()
             fixture.singboxProfileFile = file
-            click("Выбрать другой JSON-профиль")
+            openSingboxAdd("Импортировать JSON-профиль")
             awaitMessage("Сохранить выбранный профиль")
             assertEquals(original, store.load()?.sourceJson)
             blockWrites(DesktopPaths.current.preferences()) {
@@ -105,7 +105,6 @@ internal class MainSubscriptionIdentityTest : MainOrchestrationFixture() {
         app(SettingsDestination.Singbox) {
             assertEquals(listOf(source), store.load())
             assertEquals("sb-${selected.id}", prefs.load().selectedServerId)
-            singboxText("Выбор сохранён").assertIsNotEnabled()
             profileAction(source, selected, "Выбран").assertIsNotEnabled()
             singboxText(selected.name).assertExists()
         }

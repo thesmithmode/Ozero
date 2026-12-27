@@ -23,9 +23,10 @@ internal fun SingboxSubscriptionEditorDialog(
     confirmEnabled: Boolean = true,
     nameEnabled: Boolean = true,
     urlEnabled: Boolean = true,
+    dismissEnabled: Boolean = true,
 ) {
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (dismissEnabled) onDismiss() },
         title = { Text(title) },
         text = {
             SingboxSubscriptionFields(
@@ -48,6 +49,6 @@ internal fun SingboxSubscriptionEditorDialog(
                 modifier = Modifier.testTag("singbox_add_group_confirm"),
             ) { Text(confirmLabel) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(cancelLabel) } },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = dismissEnabled) { Text(cancelLabel) } },
     )
 }

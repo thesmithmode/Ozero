@@ -26,6 +26,7 @@ internal data class SingboxChainStepPresentation(
     val first: Boolean,
     val last: Boolean,
     val enabled: Boolean = true,
+    val removeEnabled: Boolean = enabled,
 )
 
 /** Android's chain row with platform-owned ordering and persistence. */
@@ -62,7 +63,7 @@ internal fun SingboxChainStepRow(
         ) { Icon(Icons.Default.KeyboardArrowDown, contentDescription = null) }
         IconButton(
             onClick = onRemove,
-            enabled = presentation.enabled,
+            enabled = presentation.removeEnabled,
             modifier = Modifier.size(36.dp).then(tag("remove")),
         ) { Icon(Icons.Default.Delete, contentDescription = presentation.removeLabel) }
     }

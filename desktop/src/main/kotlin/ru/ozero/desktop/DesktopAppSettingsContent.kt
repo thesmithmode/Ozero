@@ -62,12 +62,14 @@ internal fun DesktopAppState.AppSettings(
     singboxAdvanced: Boolean = false,
     gfVpnAdvanced: Boolean = false,
     onSingboxAdvancedBack: () -> Unit = {},
+    onSingboxBack: () -> Unit = {},
+    onSingboxAdvancedOpen: () -> Unit = {},
     onGfVpnAdvancedChanged: (Boolean) -> Unit = {},
 ) {
     if (settingsDestination == null) {
         AppSettingsOverview(modifier)
     } else if (settingsDestination == SettingsDestination.Singbox) {
-        AppSettingsSingbox(modifier, singboxAdvanced, onSingboxAdvancedBack)
+        AppSettingsSingbox(modifier, singboxAdvanced, onSingboxAdvancedBack, onSingboxBack, onSingboxAdvancedOpen)
     } else if (settingsDestination == SettingsDestination.Dns) {
         DesktopDnsSettingsScreen(
             modifier = modifier,
@@ -230,7 +232,9 @@ internal fun singboxTunStatusKey(owner: String?, access: DesktopHomeAccess): Str
 }
 
 @Composable
-private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier, advanced: Boolean, onAdvancedBack: () -> Unit) {
+private fun DesktopAppState.AppSettingsSingbox(
+    modifier: Modifier, advanced: Boolean, onAdvancedBack: () -> Unit, onBack: () -> Unit, onAdvancedOpen: () -> Unit,
+) {
     var savedPreview by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
     val hasSubscriptionSelection = hasSelectedSingboxSubscription
     LaunchedEffect(
@@ -253,6 +257,8 @@ private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier, advanced: Boo
         modifier = modifier,
         advanced = advanced,
         onAdvancedBack = onAdvancedBack,
+        onBack = onBack,
+        onOpenAdvanced = onAdvancedOpen,
         dnsPresetId = userPreferences.dnsPresetId,
         onDnsPresetSelected = desktopDnsSettings.onPresetSelected,
         scrollState = singboxSettingsScrollState,
@@ -334,6 +340,20 @@ private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier, advanced: Boo
         onSaveSelection = {
             val preview = savedPreview
             if (profile == null && preview != null) saveSavedSingboxPreview(preview) else saveSingboxProfileSelection()
+        },
+        isCurrentImportedProfile = { candidate ->
+            val active = profile
+            if (active != null) {
+                active.desktopSelectionId() == candidate.desktopSelectionId() && active.sourceJson == candidate.sourceJson
+            } else {
+                savedPreview?.desktopSelectionId() == candidate.desktopSelectionId() &&
+                    savedPreview?.sourceJson == candidate.sourceJson &&
+                    runCatching {
+                        singboxProfileStore.load()?.let { stored ->
+                            stored.desktopSelectionId() == candidate.desktopSelectionId() && stored.sourceJson == candidate.sourceJson
+                        } == true
+                    }.getOrDefault(false)
+            }
         },
     )
 }

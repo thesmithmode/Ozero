@@ -480,9 +480,10 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             val savedSelection = onNodeWithText("Выбор сохранён")
             scrollTo(reopenedScroll, savedSelection)
             savedSelection.assertIsDisplayed().assertIsNotEnabled()
-            val export = onNodeWithText("Экспортировать JSON-профиль")
-            scrollTo(reopenedScroll, export)
-            export.assertIsEnabled().assertIsDisplayed()
+            val menu = onNodeWithTag("desktop-singbox-profile-actions")
+            scrollTo(reopenedScroll, menu)
+            menu.performClick()
+            onNodeWithText("Экспортировать JSON-профиль").assertIsEnabled().assertIsDisplayed()
         }
     }
 

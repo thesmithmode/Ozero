@@ -547,22 +547,11 @@ private fun DesktopAppState.DesktopHomeSessionContent(
                 SettingsDestination.ByeDpi,
             )
             val sharedHeaderPage = selectedTab == DesktopTab.Settings && settingsDestination in sharedHeaderDestinations
-            if (selectedTab != DesktopTab.Home && !warpPage && !sharedHeaderPage && !(singboxPage && singboxAdvanced)) {
+            if (selectedTab != DesktopTab.Home && !warpPage && !sharedHeaderPage && !singboxPage) {
                 DesktopHeader(
                     title = desktopAdvancedTitleKey(singboxPage, singboxAdvanced, gfVpnPage, gfVpnAdvanced)
                         ?.let { desktopString(it) } ?: desktopScreenTitle(selectedTab, settingsDestination),
                     actions = {
-                        if (singboxPage && !singboxAdvanced) {
-                            IconButton(
-                                onClick = { singboxAdvanced = true },
-                                modifier = Modifier.testTag("singbox_advanced_settings_button"),
-                            ) {
-                                Icon(
-                                    Icons.Filled.Settings,
-                                    contentDescription = desktopString("singbox_advanced_title"),
-                                )
-                            }
-                        }
                         if (gfVpnPage && !gfVpnAdvanced) {
                             IconButton(onClick = { gfVpnAdvanced = true }) {
                                 Icon(Icons.Filled.Settings, contentDescription = desktopString("gfvpn_advanced_title"))
@@ -589,9 +578,13 @@ private fun DesktopAppState.DesktopHomeSessionContent(
                 )
                 DesktopTab.Servers -> AppSettingsGfVpn(Modifier.weight(1f), gfVpnAdvanced) { gfVpnAdvanced = it }
                 DesktopTab.SplitTunnel -> AppSplitTunnel(Modifier.weight(1f))
-                DesktopTab.Settings -> AppSettings(Modifier.weight(1f), singboxAdvanced, gfVpnAdvanced, onSingboxAdvancedBack = { singboxAdvanced = false }) {
-                    gfVpnAdvanced = it
-                }
+                DesktopTab.Settings -> AppSettings(
+                    Modifier.weight(1f), singboxAdvanced, gfVpnAdvanced,
+                    onSingboxAdvancedBack = { singboxAdvanced = false },
+                    onSingboxBack = { navigationState.back() },
+                    onSingboxAdvancedOpen = { singboxAdvanced = true },
+                    onGfVpnAdvancedChanged = { gfVpnAdvanced = it },
+                )
             }
         }
         HandoverPromptDialog()

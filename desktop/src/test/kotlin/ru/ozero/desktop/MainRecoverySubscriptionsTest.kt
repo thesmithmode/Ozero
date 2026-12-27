@@ -5,7 +5,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextReplacement
 import com.sun.net.httpserver.HttpServer
@@ -90,12 +90,12 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
         val before = select(if (retain) second else first)
         app(SettingsDestination.Singbox) {
             blockWrites(DesktopPaths.current.subscriptions()) {
-                click(singboxText("Обновить все"))
+                click(onNodeWithTag("singbox_refresh_all_button"))
                 awaitEditorMessage("Не удалось безопасно сохранить обновлённые подписки.")
             }
             assertEquals(original, store.load())
             assertEquals(before, preferences.load())
-            click(singboxText("Обновить все"))
+            click(onNodeWithTag("singbox_refresh_all_button"))
             awaitEditorMessage("Не удалось обновить подписок: 1 из 2.")
             awaitState { store.load().first().profiles.any { it.name == "Replacement" } }
             val (fresh, failed) = store.load()
@@ -115,9 +115,10 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
         val before = select(group)
         app(SettingsDestination.Singbox) {
             blockWrites(DesktopPaths.current.preferences()) {
-                click(singboxText("Обновить все"))
-                scrollLazy("profile")
+                click(onNodeWithTag("singbox_refresh_all_button"))
+                openSingboxMore("Состояние")
                 awaitMessage("Обновите выбор sing-box: сервер из подписки изменился.")
+                closeSingboxDialog()
             }
             assertEquals(before, preferences.load())
             assertEquals("Replacement", store.load().single().profiles.single().name)
@@ -132,6 +133,7 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
         val cached = cachedSource("Stable").copy(url = "$base/fail")
         store.save(listOf(cached))
         app(SettingsDestination.Singbox) {
+            openSingboxAdd("Добавить подписку")
             locateSingbox(hasSetTextAction() and hasText("Название")).performTextReplacement("New")
             settle()
             locateSingbox(hasSetTextAction() and hasText("URL подписки")).performTextReplacement("$base/fresh")
@@ -188,26 +190,31 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
         app(SettingsDestination.Singbox) {
             val review = "Повторить без проверки сертификата"
             val accept = "Доверять и повторить"
-            click(groupAction(group, review))
+            openGroupDetails(group)
+            click(onNodeWithText(review))
             click("Отмена")
             assertEquals(group, store.load().single())
             blockWrites(DesktopPaths.current.subscriptions()) {
-                click(groupAction(group, review))
+                click(onNodeWithText(review))
                 click(accept)
+                click("Отмена")
                 awaitEditorMessage("Не удалось сохранить настройку TLS.")
             }
             assertEquals(0, requests.get())
             assertEquals(group, store.load().single())
-            click(groupAction(group, review))
+            openGroupDetails(group)
+            click(onNodeWithText(review))
             click(accept)
+            click("Отмена")
             awaitState { store.load().single().profiles.any { it.name == "Replacement" } }
             val fresh = store.load().single()
             profileAction(fresh, fresh.profiles.single(), "Replacement").assertExists()
             assertTrue(fresh.allowInsecureTls)
             assertNull(fresh.lastRefreshErrorCode)
             assertEquals(1, requests.get())
-            scrollLazy("subscription:${fresh.id}")
+            openGroupDetails(fresh)
             onNodeWithText(review).assertDoesNotExist()
+            click("Отмена")
         }
     }
 
@@ -220,7 +227,7 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
         app(SettingsDestination.Singbox) {
             blockWrites(DesktopPaths.current.preferences()) {
                 click(groupAction(group, "Удалить"))
-                click(onAllNodesWithText("Удалить")[1])
+                click(onNodeWithText("Удалить"))
                 awaitEditorMessage("Не удалось очистить удалённые профили из цепочки sing-box.")
             }
             assertTrue(store.load().isEmpty())

@@ -16,6 +16,8 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
@@ -173,18 +175,18 @@ class DesktopSettingsScreenBranchMatrixTest {
         }
 
         singboxText("Обновляются все подписки…").assertExists()
-        singboxText("Обновление подписок…").assertIsNotEnabled()
         singboxText(
             "Для цепочки сначала выберите основной " +
                 "профиль из подписки.",
         ).assertExists()
         groups.forEach { group ->
-            val expiry = singboxGroupText(group.id, "Подписка до:", substring = true)
+            onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("subscription:${group.id}")
+            onNodeWithTag("singbox-group-menu-${group.id}").performClick()
+            onNodeWithText("Сведения").performClick()
+            val expiry = onNodeWithText("Подписка до:", substring = true)
             if (group.expiryDate > 0) expiry.assertExists() else expiry.assertDoesNotExist()
-            singboxGroupText(
-                group.id, if (group.lastRefreshErrorCode == null) "успешно" else "ошибка",
-                substring = true
-            ).assertExists()
+            onNodeWithText(if (group.lastRefreshErrorCode == null) "успешно" else "ошибка", substring = true).assertExists()
+            onNodeWithText("Отмена").performClick()
         }
         listOf(
             "Не удалось проверить TLS-сертификат подписки.",
@@ -196,7 +198,6 @@ class DesktopSettingsScreenBranchMatrixTest {
             "URL подписки некорректен.",
             "Не удалось обновить подписку.",
         ).forEach { singboxText(it).assertExists() }
-        singboxText("Разобрать ссылки").assertExists()
         onNodeWithText(
             "Пропущено серверов, не поддерживаемых desktop-версией sing-box:",
             substring = true,
@@ -215,38 +216,42 @@ class DesktopSettingsScreenBranchMatrixTest {
         onNodeWithText("Выбор сохранён").assertDoesNotExist()
         singboxText("Сохранить выбранный профиль").assertIsEnabled()
 
-        singboxText("Экспортировать JSON-профиль").performClick()
-        singboxText("Экспортировать профиль sing-box?").assertIsDisplayed()
-        singboxText("Отмена").performClick()
+        singboxNode(androidx.compose.ui.test.hasTestTag("desktop-singbox-profile-actions")).performClick()
+        onNodeWithText("Экспортировать JSON-профиль").performClick()
+        onNodeWithText("Экспортировать профиль sing-box?").assertIsDisplayed()
+        onNodeWithText("Отмена").performClick()
         savedProfileId = "main-profile"
         waitForIdle()
         singboxText("Выбор сохранён").assertExists()
 
-        singboxText("Повторить без проверки сертификата")
-            .performScrollTo()
-            .performClick()
-        singboxText("Отключить проверку TLS?").assertIsDisplayed()
-        singboxText("Доверять и повторить").performClick()
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("subscription:source-tls_certificate")
+        onNodeWithTag("singbox-group-menu-source-tls_certificate").performClick()
+        onNodeWithText("Сведения").performClick()
+        onNodeWithText("Повторить без проверки сертификата").performClick()
+        onNodeWithText("Отключить проверку TLS?").assertIsDisplayed()
+        onNodeWithText("Доверять и повторить").performClick()
         waitForIdle()
         assertTrue("insecure:source-tls_certificate" in events, events.toString())
+        onNodeWithText("Отмена").performClick()
         singboxText("Import diagnostic").assertExists()
         singboxText("Preferences diagnostic").assertExists()
         singboxText("Global subscription diagnostic").assertExists()
 
-        singboxNode(hasSetTextAction() and hasText("Ссылки серверов"))
-            .performScrollTo()
+        onNodeWithTag("singbox_add_button").performClick()
+        onNodeWithText("Вставить ссылки серверов").performClick()
+        onNode(hasSetTextAction() and hasText("Ссылки серверов"))
             .performTextReplacement(
                 "vless://00000000-0000-4000-8000-000000000000@edge.example:443?" +
                     "encryption=none&security=tls&sni=edge.example#Imported\n" +
                     "vless://00000000-0000-4000-8000-000000000000@other.example:443?" +
                     "encryption=none&security=tls&sni=other.example&type=splithttp#Unsupported",
             )
-        singboxText("Разобрать ссылки").performScrollTo().performClick()
-        singboxText(
+        onNodeWithText("Разобрать ссылки").performClick()
+        onNodeWithText(
             "Пропущено серверов, не поддерживаемых desktop-версией " +
                 "sing-box: 1.",
         ).assertExists()
-        singboxText("Imported").assertExists()
+        onNodeWithText("Imported").assertExists()
     }
 
     @Test

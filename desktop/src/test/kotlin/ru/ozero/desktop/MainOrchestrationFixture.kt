@@ -5,6 +5,7 @@ import androidx.compose.runtime.InternalComposeApi
 import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.tooling.CompositionData
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -13,8 +14,11 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performSemanticsAction
@@ -183,10 +187,46 @@ internal abstract class MainOrchestrationFixture {
 
     protected fun ComposeUiTest.singboxText(text: String) = locateSingbox(hasText(text))
 
+    protected fun ComposeUiTest.dismissSingboxMenu() {
+        onRoot().performKeyInput { keyDown(Key.Escape); keyUp(Key.Escape) }
+        settle()
+    }
+
+    protected fun ComposeUiTest.openSingboxAdd(label: String) {
+        click(onNodeWithTag("singbox_add_button"))
+        click(label)
+    }
+
+    protected fun ComposeUiTest.openSingboxMore(label: String) {
+        click(onNodeWithTag("singbox_more_button"))
+        click(label)
+    }
+
+    protected fun ComposeUiTest.closeSingboxDialog() {
+        click("Отмена")
+    }
+
+    protected fun ComposeUiTest.openGroupDetails(group: DesktopSubscriptionGroup) {
+        click(groupAction(group, "Сведения"))
+    }
+
     protected fun ComposeUiTest.groupAction(group: DesktopSubscriptionGroup, text: String): SemanticsNodeInteraction {
         scrollLazy("subscription:${group.id}")
-        val scope = hasAnyAncestor(hasTestTag(DESKTOP_SUBSCRIPTION_GROUP_TEST_TAG_PREFIX + group.id))
-        return locateSingbox(hasText(text) and scope)
+        return when (text) {
+            "Удалить" -> onNodeWithTag("singbox_delete_group_${group.id}")
+            "Обновить" -> onNode(
+                hasContentDescription(text) and hasClickAction() and
+                    hasAnyAncestor(hasTestTag(DESKTOP_SUBSCRIPTION_GROUP_TEST_TAG_PREFIX + group.id)),
+            )
+            else -> {
+                click(onNodeWithTag("singbox-group-menu-${group.id}"))
+                onNode(hasText(when (text) {
+                    "↑" -> "Переместить вверх"
+                    "↓" -> "Переместить вниз"
+                    else -> text
+                }))
+            }
+        }
     }
 
     protected fun ComposeUiTest.profileAction(
@@ -194,10 +234,24 @@ internal abstract class MainOrchestrationFixture {
         profile: DesktopSubscriptionProfile,
         text: String,
     ): SemanticsNodeInteraction {
-        scrollLazy("profile:${group.id}:${profile.id}")
-        val tag = "$DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX${group.id}:${profile.id}-row"
-        val scope = hasAnyAncestor(hasTestTag(tag))
-        return locateSingbox(hasText(text) and scope)
+        return when {
+            text == "Добавить в цепочку" -> {
+                scrollLazy("chain")
+                val add = onNodeWithTag("singbox_chain_add")
+                if (runCatching { add.assertIsEnabled() }.isFailure) return add
+                click(add)
+                onNode(hasText(profile.name) and hasClickAction())
+            }
+            text.startsWith("Узел ") -> {
+                scrollLazy("chain")
+                onNodeWithTag("desktop-singbox-chain-${profile.id}-remove")
+            }
+            else -> {
+                scrollLazy("profile:${group.id}:${profile.id}")
+                val tag = "$DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX${group.id}:${profile.id}"
+                if (text == profile.name) onNode(hasTestTag(tag) and hasText(text)) else onNodeWithTag(tag)
+            }
+        }
     }
 
     protected fun blockWrites(path: Path, action: () -> Unit) {

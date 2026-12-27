@@ -4,59 +4,26 @@ import android.content.ContentResolver
 import android.database.sqlite.SQLiteException
 import android.net.Uri
 import android.provider.OpenableColumns
-import androidx.activity.compose.ManagedActivityResultLauncher
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.text.DateFormat
+import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -64,24 +31,20 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import ru.ozero.app.R
-import ru.ozero.app.ui.settings.engines.SingboxAutoSelectionRow
-import ru.ozero.app.ui.settings.engines.SingboxChainHeading
-import ru.ozero.app.ui.settings.engines.SingboxChainStepPresentation
-import ru.ozero.app.ui.settings.engines.SingboxChainStepRow
-import ru.ozero.app.ui.settings.engines.SingboxProfileSelectionRow
-import ru.ozero.app.ui.settings.engines.SingboxConfirmDialog
-import ru.ozero.app.ui.settings.engines.SingboxSubscriptionEditorDialog
-import ru.ozero.app.ui.settings.engines.SingboxSubscriptionFieldLabels
-import ru.ozero.app.ui.settings.engines.SingboxSubscriptionHeader
+import ru.ozero.app.ui.settings.engines.SingboxMainActions
+import ru.ozero.app.ui.settings.engines.SingboxMainChainEntry
+import ru.ozero.app.ui.settings.engines.SingboxMainGroup
+import ru.ozero.app.ui.settings.engines.SingboxMainLabels
+import ru.ozero.app.ui.settings.engines.SingboxMainProfile
+import ru.ozero.app.ui.settings.engines.SingboxMainScreen
+import ru.ozero.app.ui.settings.engines.SingboxMainState
+import ru.ozero.app.ui.settings.engines.singboxCurrentServer
+import ru.ozero.app.ui.settings.engines.singboxLatencyText
+import ru.ozero.app.ui.settings.engines.toSingboxProfileDisplay
 import ru.ozero.app.util.InputTooLargeException
 import ru.ozero.app.util.readTextBounded
-import ru.ozero.singboxroom.entity.ProxyProfile
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 import ru.ozero.singboxsubscription.SubscriptionRefreshErrorCode
-import java.io.FileNotFoundException
-import java.io.IOException
-import java.text.DateFormat
-import java.util.Date
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -134,399 +97,150 @@ fun SingboxEngineSettingsScreen(
         )
     }
 
-    if (state.showAddGroupDialog) {
-        AddGroupDialog(
-            name = state.addGroupName,
-            url = state.addGroupUrl,
-            error = state.addGroupError,
-            onNameChanged = { viewModel.onAddGroupFieldChanged(name = it) },
-            onUrlChanged = { viewModel.onAddGroupFieldChanged(url = it) },
-            onConfirm = viewModel::onAddGroupConfirm,
-            onDismiss = { viewModel.onAddGroupDialog(false) },
-        )
-    }
-
-    if (state.showAddManualLinksDialog) {
-        AddManualLinksDialog(
-            input = state.manualLinksInput,
-            groupName = state.manualLinksGroupName,
-            error = state.manualLinksError,
-            saving = state.savingManualLinks,
-            onInputChanged = { viewModel.onManualLinksFieldChanged(input = it) },
-            onGroupNameChanged = { viewModel.onManualLinksFieldChanged(groupName = it) },
-            onConfirm = { viewModel.onConfirmManualLinks() },
-            onDismiss = { viewModel.onShowAddManualLinksDialog(false) },
-        )
-    }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.settings_singbox_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-                    }
-                },
-                actions = {
-                    SingboxTopBarActions(
-                        state = state,
-                        viewModel = viewModel,
-                        filePickerLauncher = filePickerLauncher,
-                        onOpenAdvanced = onOpenAdvanced,
-                    )
-                },
-            )
-        },
-    ) { padding ->
-        SingboxSettingsContent(state = state, viewModel = viewModel, modifier = Modifier.padding(padding))
-    }
-}
-
-@Composable
-private fun SingboxSettingsContent(
-    state: SingboxSettingsUiState,
-    viewModel: SingboxEngineSettingsViewModel,
-    modifier: Modifier = Modifier,
-) {
-    var pendingDeleteGroup by remember { mutableStateOf<SubscriptionGroup?>(null) }
-    if (state.pendingInsecureRefreshGroupId != null) {
-        SingboxConfirmDialog(
-            title = stringResource(R.string.singbox_insecure_retry_title),
-            message = stringResource(R.string.singbox_insecure_retry_message),
-            confirmLabel = stringResource(R.string.singbox_insecure_retry_confirm),
-            cancelLabel = stringResource(R.string.singbox_cancel),
-            onConfirm = { viewModel.onConfirmInsecureRefresh(true) },
-            onDismiss = { viewModel.onConfirmInsecureRefresh(false) },
-        )
-    }
-    pendingDeleteGroup?.let { group ->
-        SingboxConfirmDialog(
-            title = stringResource(R.string.singbox_group_delete_confirm_title),
-            message = stringResource(R.string.singbox_group_delete_confirm_message, group.name),
-            confirmLabel = stringResource(R.string.singbox_group_delete),
-            cancelLabel = stringResource(R.string.singbox_cancel),
-            onConfirm = {
-                pendingDeleteGroup = null
-                viewModel.onDeleteGroup(group)
+    val mainState = singboxMainState(state)
+    val labels = singboxMainLabels()
+    SingboxMainScreen(
+        state = mainState,
+        labels = labels,
+        actions = SingboxMainActions(
+            back = onBack,
+            openAdvanced = onOpenAdvanced,
+            selectAuto = { viewModel.onSetAutoSelect(true) },
+            selectProfile = { id ->
+                state.allProfiles.firstOrNull { it.id.toString() == id }?.let(viewModel::onProfileSelect)
             },
-            onDismiss = { pendingDeleteGroup = null },
-        )
-    }
-    ru.ozero.app.ui.settings.engines.SingboxSettingsContent(
-        modifier = modifier.padding(horizontal = 16.dp),
-        leading = { Spacer(Modifier.height(8.dp)) },
-        autoSelection = {
-            if (state.groups.isNotEmpty()) {
-                AutoSelectModeItem(
-                    isSelected = state.isAutoSelectMode,
-                    onClick = { viewModel.onSetAutoSelect(true) },
-                )
-                if (!state.isAutoSelectMode) {
-                    state.allProfiles.firstOrNull { it.id == state.selectedProfileId }?.let { selectedProfile ->
-                        Text(
-                            text = stringResource(R.string.singbox_current_server, selectedProfile.name),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 12.dp, bottom = 4.dp),
-                        )
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                HorizontalDivider()
-                Spacer(Modifier.height(8.dp))
-            }
-        },
-        chain = {
-            if (state.allProfiles.isNotEmpty()) {
-                SingboxChainSection(
-                    allProfiles = state.allProfiles,
-                    chainProfileIds = state.chainProfileIds,
-                    selectedProfileId = state.selectedProfileId,
-                    onAdd = viewModel::onChainProfileAdd,
-                    onRemove = viewModel::onChainProfileRemove,
-                    onMove = viewModel::onChainProfileMove,
-                )
-                Spacer(Modifier.height(8.dp))
-                HorizontalDivider()
-                Spacer(Modifier.height(8.dp))
-            }
-        },
-        groups = {
-            items(state.groups, key = { it.id }) { group ->
-                val groupUiState = SubscriptionGroupUiState(
-                    group = group,
-                    isExpanded = state.expandedGroupId == group.id,
-                    profiles = state.groupProfiles[group.id] ?: emptyList(),
-                    selectedProfileId = state.selectedProfileId,
-                    isRefreshing = group.id in state.isRefreshing,
-                    isPinging = group.id in state.isPinging,
-                    refreshError = state.groupRefreshErrors[group.id],
-                    testingProfileIds = state.testingProfileIds,
-                    pendingProfileIds = state.pendingProfileIds,
-                )
-                val groupActions = SubscriptionGroupActions(
-                    onToggle = { viewModel.onGroupExpand(group.id) },
-                    onRefresh = { viewModel.onRefresh(group.id) },
-                    onPing = { viewModel.onPing(group.id) },
-                    onCancelRefresh = { viewModel.onCancel(refresh = true) },
-                    onCancelPing = { viewModel.onCancel(ping = true) },
-                    onDelete = { pendingDeleteGroup = group },
-                    onProfileSelect = { viewModel.onProfileSelect(it) },
-                    onAllowInsecureTls = { viewModel.onAllowInsecureSubscriptionTls(group, it) },
-                )
-                Column {
-                    SubscriptionGroupItem(groupUiState, groupActions)
-                    Spacer(Modifier.height(4.dp))
-                }
-            }
-        },
-        trailing = { Spacer(Modifier.height(24.dp)) },
+            toggleGroup = { viewModel.onGroupExpand(it.toLong()) },
+            refreshGroup = { viewModel.onRefresh(it.toLong()) },
+            pingGroup = { viewModel.onPing(it.toLong()) },
+            deleteGroup = { id -> state.groups.firstOrNull { it.id.toString() == id }?.let(viewModel::onDeleteGroup) },
+            cancelRefresh = { viewModel.onCancel(refresh = true) },
+            cancelPing = { viewModel.onCancel(ping = true) },
+            refreshAll = { viewModel.onRefresh() },
+            pingAll = { viewModel.onPing() },
+            chainAdd = { id ->
+                state.allProfiles.firstOrNull { it.id.toString() == id }?.let(viewModel::onChainProfileAdd)
+            },
+            chainRemove = { viewModel.onChainProfileRemove(it.toLong()) },
+            chainMove = { id, delta -> viewModel.onChainProfileMove(id.toLong(), delta) },
+            showAddMenu = viewModel::onShowAddMenu,
+            showAddGroup = viewModel::onAddGroupDialog,
+            addGroupName = { viewModel.onAddGroupFieldChanged(name = it) },
+            addGroupUrl = { viewModel.onAddGroupFieldChanged(url = it) },
+            confirmAddGroup = viewModel::onAddGroupConfirm,
+            showManualLinks = viewModel::onShowAddManualLinksDialog,
+            manualInput = { viewModel.onManualLinksFieldChanged(input = it) },
+            manualGroupName = { viewModel.onManualLinksFieldChanged(groupName = it) },
+            confirmManual = { viewModel.onConfirmManualLinks() },
+            importFile = { filePickerLauncher.launch(arrayOf("text/*", "application/octet-stream")) },
+            confirmInsecure = viewModel::onConfirmInsecureRefresh,
+        ),
     )
 }
 
+@Suppress("CyclomaticComplexMethod", "CognitiveComplexMethod", "NestedBlockDepth")
 @Composable
-private fun SingboxChainSection(
-    allProfiles: List<ProxyProfile>,
-    chainProfileIds: List<Long>,
-    selectedProfileId: Long?,
-    onAdd: (ProxyProfile) -> Unit,
-    onRemove: (Long) -> Unit,
-    onMove: (Long, Int) -> Unit,
-) {
-    var showChainAddDialog by remember { mutableStateOf(false) }
-    val chain = if (chainProfileIds.isEmpty()) {
-        emptyList()
-    } else {
-        val profilesById = allProfiles.associateBy { it.id }
-        chainProfileIds
-            .mapNotNull { profilesById[it] }
-            .filterNot { it.id == selectedProfileId }
-    }
-    val canAdd = allProfiles.any { profile -> profile.id != selectedProfileId && profile.id !in chainProfileIds }
-    Column(modifier = Modifier.fillMaxWidth()) {
-        SingboxChainHeading(
-            title = stringResource(R.string.singbox_chain_title),
-            summary = stringResource(R.string.singbox_chain_summary),
-            empty = if (chain.isEmpty()) stringResource(R.string.singbox_chain_empty) else null,
-        )
-        if (chain.isNotEmpty()) {
-            chain.forEachIndexed { index, profile ->
-                SingboxChainStepRow(
-                    presentation = SingboxChainStepPresentation(
-                        name = profile.name,
-                        stepLabel = stringResource(R.string.singbox_chain_step, index + 1),
-                        removeLabel = stringResource(R.string.singbox_chain_remove),
-                        first = index == 0,
-                        last = index == chain.lastIndex,
-                    ),
-                    onRemove = { onRemove(profile.id) },
-                    onMoveUp = { onMove(profile.id, -1) },
-                    onMoveDown = { onMove(profile.id, 1) },
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-        }
-        TextButton(
-            onClick = { showChainAddDialog = true },
-            enabled = canAdd,
-            modifier = Modifier.testTag("singbox_chain_add"),
-        ) {
-            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(4.dp))
-            Text(stringResource(R.string.singbox_chain_add))
-        }
-        if (showChainAddDialog) {
-            val addable = allProfiles.filter { profile ->
-                profile.id != selectedProfileId && profile.id !in chainProfileIds
-            }
-            AlertDialog(
-                onDismissRequest = { showChainAddDialog = false },
-                title = { Text(stringResource(R.string.singbox_chain_add)) },
-                text = {
-                    LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
-                        items(addable, key = { it.id }) { profile ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        showChainAddDialog = false
-                                        onAdd(profile)
-                                    }
-                                    .padding(vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(profile.name, style = MaterialTheme.typography.bodyMedium)
-                            }
-                        }
+private fun singboxMainState(state: SingboxSettingsUiState): SingboxMainState {
+    val profiles = state.allProfiles.associateBy { it.id }
+    val chain = state.chainProfileIds.mapNotNull(profiles::get).filterNot { it.id == state.selectedProfileId }
+    val addable = state.allProfiles.filter { it.id != state.selectedProfileId && it.id !in state.chainProfileIds }
+    return SingboxMainState(
+        groups = state.groups.map { group ->
+            val error = state.groupRefreshErrors[group.id] ?: group.lastRefreshErrorCode
+            SingboxMainGroup(
+                id = group.id.toString(), title = group.name, status = subscriptionGroupStatusText(group),
+                expanded = state.expandedGroupId == group.id, failed = group.lastRefreshErrorCode != null,
+                refreshing = group.id in state.isRefreshing, pinging = group.id in state.isPinging,
+                hasRefreshSource = group.hasRefreshSource,
+                error = error?.let { stringResource(R.string.singbox_refresh_error, singboxRefreshErrorText(it)) },
+                profiles = (state.groupProfiles[group.id] ?: emptyList()).map { profile ->
+                    val display = profile.name.toSingboxProfileDisplay()
+                    val status = when {
+                        profile.latencyMs >= 0 -> singboxLatencyText(profile.latencyMs.toLong())
+                        profile.latencyMs == SingboxProbeService.LATENCY_FAILED ->
+                            singboxProbeErrorText(profile.probeError)
+                        else -> stringResource(R.string.singbox_latency_untested)
                     }
-                },
-                confirmButton = {},
-                dismissButton = {
-                    TextButton(onClick = { showChainAddDialog = false }) {
-                        Text(stringResource(R.string.singbox_cancel))
-                    }
+                    SingboxMainProfile(profile.id.toString(), display.title, display.subtitle,
+                        selected = profile.id == state.selectedProfileId,
+                        testing = profile.id in state.testingProfileIds,
+                        pending = profile.id in state.pendingProfileIds,
+                        status = status, latencyMs = profile.latencyMs.takeIf { it >= 0 }?.toLong(),
+                        probeFailed = profile.latencyMs == SingboxProbeService.LATENCY_FAILED)
                 },
             )
-        }
-    }
-}
-
-@Composable
-private fun AutoSelectModeItem(
-    isSelected: Boolean,
-    onClick: () -> Unit,
-) {
-    SingboxAutoSelectionRow(
-        selected = isSelected,
-        enabled = true,
-        title = stringResource(R.string.singbox_auto_mode_title),
-        description = stringResource(R.string.singbox_auto_mode_desc),
-        modifier = Modifier.clickable(onClick = onClick).testTag("singbox_auto_mode_item"),
+        },
+        autoSelected = state.isAutoSelectMode,
+        currentServer = if (state.isAutoSelectMode) null else state.selectedProfileId?.let(profiles::get)?.let {
+            singboxCurrentServer(it.name, stringResource(R.string.singbox_current_server, "%s"))
+        },
+        chain = chain.mapIndexed { index, profile ->
+            SingboxMainChainEntry(
+                profile.id.toString(), profile.name, stringResource(R.string.singbox_chain_step, index + 1),
+            )
+        },
+        chainAddable = addable.map { SingboxMainChainEntry(it.id.toString(), it.name) },
+        showChain = state.allProfiles.isNotEmpty(), pinging = state.isPinging.isNotEmpty(),
+        refreshing = state.isRefreshing.isNotEmpty(),
+        canRefreshAll = state.groups.any(SubscriptionGroup::hasRefreshSource),
+        showAddMenu = state.showAddMenu, showAddGroup = state.showAddGroupDialog,
+        addGroupName = state.addGroupName, addGroupUrl = state.addGroupUrl,
+        addGroupError = state.addGroupError?.let {
+            stringResource(
+                if (it == "invalid_url") R.string.singbox_refresh_error_invalid_url
+                else R.string.singbox_add_error_empty_fields,
+            )
+        },
+        showManualLinks = state.showAddManualLinksDialog, manualInput = state.manualLinksInput,
+        manualGroupName = state.manualLinksGroupName,
+        manualError = state.manualLinksError?.let {
+            stringResource(when (it) {
+                "empty" -> R.string.singbox_manual_links_error_empty
+                "unsupported" -> R.string.singbox_manual_links_error_unsupported
+                "storage" -> R.string.singbox_manual_links_error_storage
+                else -> R.string.singbox_manual_links_error_parse
+            })
+        },
+        savingManual = state.savingManualLinks, showInsecureConfirmation = state.pendingInsecureRefreshGroupId != null,
     )
 }
 
-private data class SubscriptionGroupUiState(
-    val group: SubscriptionGroup,
-    val isExpanded: Boolean,
-    val profiles: List<ProxyProfile>,
-    val selectedProfileId: Long?,
-    val isRefreshing: Boolean,
-    val isPinging: Boolean,
-    val refreshError: String?,
-    val testingProfileIds: Set<Long>,
-    val pendingProfileIds: Set<Long>,
-)
-
-private data class SubscriptionGroupActions(
-    val onToggle: () -> Unit,
-    val onRefresh: () -> Unit,
-    val onPing: () -> Unit,
-    val onCancelRefresh: () -> Unit,
-    val onCancelPing: () -> Unit,
-    val onDelete: () -> Unit,
-    val onProfileSelect: (ProxyProfile) -> Unit,
-    val onAllowInsecureTls: (Boolean) -> Unit,
-)
-
 @Composable
-private fun SubscriptionGroupItem(
-    state: SubscriptionGroupUiState,
-    actions: SubscriptionGroupActions,
-) {
-    val group = state.group
-    Column {
-        SingboxSubscriptionHeader(
-            title = group.name,
-            status = subscriptionGroupStatusText(group),
-            expanded = state.isExpanded,
-            failed = group.lastRefreshErrorCode != null,
-            modifier = Modifier.clickable(onClick = actions.onToggle),
-        ) {
-            if (state.isRefreshing) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                IconButton(onClick = actions.onCancelRefresh, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.Close, contentDescription = null)
-                }
-            } else if (state.isPinging) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                IconButton(onClick = actions.onCancelPing, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.Close, contentDescription = null)
-                }
-            } else {
-                TextButton(onClick = actions.onPing) {
-                    Text(
-                        text = stringResource(R.string.singbox_group_ping),
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
-                if (group.hasRefreshSource) {
-                    IconButton(onClick = actions.onRefresh, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.singbox_group_refresh))
-                    }
-                }
-            }
-            IconButton(
-                onClick = actions.onDelete,
-                modifier = Modifier
-                    .size(36.dp)
-                    .testTag("singbox_delete_group_${group.id}"),
-            ) {
-                Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.singbox_group_delete))
-            }
-        }
-
-        if (state.isExpanded) {
-            val refreshError = state.refreshError ?: group.lastRefreshErrorCode
-            if (refreshError != null) {
-                Text(
-                    text = stringResource(R.string.singbox_refresh_error, singboxRefreshErrorText(refreshError)),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(start = 28.dp, bottom = 8.dp),
-                )
-            }
-            if (state.profiles.isEmpty() && !state.isRefreshing && refreshError == null) {
-                Text(
-                    text = stringResource(R.string.singbox_no_profiles_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(start = 28.dp, bottom = 8.dp),
-                )
-            } else {
-                state.profiles.forEach { profile ->
-                    ProfileItem(
-                        profile = profile,
-                        isSelected = profile.id == state.selectedProfileId,
-                        isTesting = profile.id in state.testingProfileIds,
-                        isPending = profile.id in state.pendingProfileIds,
-                        onSelect = { actions.onProfileSelect(profile) },
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProfileItem(
-    profile: ProxyProfile,
-    isSelected: Boolean,
-    isTesting: Boolean,
-    isPending: Boolean,
-    onSelect: () -> Unit,
-) {
-    val display = remember(profile.name) { profile.name.toSingboxProfileDisplay() }
-    SingboxProfileSelectionRow(
-        selected = isSelected,
-        enabled = true,
-        title = display.title,
-        subtitle = display.subtitle,
-        modifier = Modifier.clickable(onClick = onSelect),
-        status = {
-            when {
-                isTesting -> CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                isPending -> Unit
-                profile.latencyMs >= 0 -> Text(
-                    text = "${profile.latencyMs} ms",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = singboxLatencyColor(profile.latencyMs),
-                    maxLines = 1,
-                )
-                profile.latencyMs == SingboxProbeService.LATENCY_FAILED -> Text(
-                    text = singboxProbeErrorText(profile.probeError),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                else -> Text(
-                    text = stringResource(R.string.singbox_latency_untested),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            }
-        },
+private fun singboxMainLabels(): SingboxMainLabels {
+    val context = LocalContext.current
+    return SingboxMainLabels(
+        title = stringResource(R.string.settings_singbox_title),
+        autoTitle = stringResource(R.string.singbox_auto_mode_title),
+        autoDescription = stringResource(R.string.singbox_auto_mode_desc),
+        chainTitle = stringResource(R.string.singbox_chain_title),
+        chainSummary = stringResource(R.string.singbox_chain_summary),
+        chainEmpty = stringResource(R.string.singbox_chain_empty),
+        chainAdd = stringResource(R.string.singbox_chain_add),
+        chainRemove = stringResource(R.string.singbox_chain_remove),
+        ping = stringResource(R.string.singbox_group_ping),
+        refresh = stringResource(R.string.singbox_group_refresh),
+        delete = stringResource(R.string.singbox_group_delete),
+        noProfiles = stringResource(R.string.singbox_no_profiles_hint),
+        addSubscription = stringResource(R.string.singbox_add_menu_subscription),
+        addManual = stringResource(R.string.singbox_add_menu_manual),
+        addFile = stringResource(R.string.singbox_add_menu_file),
+        pingAll = stringResource(R.string.singbox_ping_all_button),
+        refreshAll = stringResource(R.string.singbox_refresh_all_button),
+        cancel = stringResource(R.string.singbox_cancel),
+        save = stringResource(R.string.singbox_save_button),
+        deleteTitle = stringResource(R.string.singbox_group_delete_confirm_title),
+        deleteMessage = { context.getString(R.string.singbox_group_delete_confirm_message, it) },
+        insecureTitle = stringResource(R.string.singbox_insecure_retry_title),
+        insecureMessage = stringResource(R.string.singbox_insecure_retry_message),
+        insecureConfirm = stringResource(R.string.singbox_insecure_retry_confirm),
+        probeTitle = stringResource(R.string.singbox_probe_all_privacy_title),
+        probeMessage = stringResource(R.string.singbox_probe_all_privacy_message),
+        probeConfirm = stringResource(R.string.singbox_probe_all_privacy_confirm),
+        addGroupTitle = stringResource(R.string.singbox_add_group_title),
+        addGroupConfirm = stringResource(R.string.singbox_add_group_button),
+        groupName = stringResource(R.string.singbox_group_name_hint),
+        groupUrl = stringResource(R.string.singbox_group_url_hint),
+        groupNamePlaceholder = stringResource(R.string.singbox_group_name_auto_hint),
+        manualName = stringResource(R.string.singbox_manual_links_name_hint),
     )
 }
 
@@ -565,240 +279,6 @@ private fun singboxRefreshErrorText(errorCode: String): String = when (errorCode
     else -> stringResource(R.string.singbox_refresh_error_unknown)
 }
 
-private const val MAX_SINGBOX_PROFILE_DISPLAY_NAME_CHARS = 512
-private const val MAX_SINGBOX_PROFILE_DISPLAY_PARTS = 8
-
-internal data class SingboxProfileDisplay(
-    val title: String,
-    val subtitle: String,
-)
-
-internal fun String.toSingboxProfileDisplay(): SingboxProfileDisplay {
-    val boundedName = take(MAX_SINGBOX_PROFILE_DISPLAY_NAME_CHARS)
-    val parts = boundedName.split("|", limit = MAX_SINGBOX_PROFILE_DISPLAY_PARTS)
-        .map { it.trim() }
-        .filter { it.isNotEmpty() }
-    if (parts.size < 2) return SingboxProfileDisplay(boundedName.trim(), "")
-    val sniPart = parts.firstOrNull { it.contains("SNI:", ignoreCase = true) }
-    val host = sniPart
-        ?.substringAfter("SNI:", "")
-        ?.replace("✅", "")
-        ?.trim()
-        .orEmpty()
-    val title = host.ifEmpty { parts.first() }
-    val subtitle = parts
-        .filterNot { it == sniPart }
-        .joinToString(" · ")
-    return SingboxProfileDisplay(title, subtitle)
-}
-
-@Composable
-private fun AddGroupDialog(
-    name: String,
-    url: String,
-    error: String?,
-    onNameChanged: (String) -> Unit,
-    onUrlChanged: (String) -> Unit,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    SingboxSubscriptionEditorDialog(
-        name = name,
-        url = url,
-        labels = SingboxSubscriptionFieldLabels(
-            name = stringResource(R.string.singbox_group_name_hint),
-            url = stringResource(R.string.singbox_group_url_hint),
-            namePlaceholder = stringResource(R.string.singbox_group_name_auto_hint),
-        ),
-        title = stringResource(R.string.singbox_add_group_title),
-        confirmLabel = stringResource(R.string.singbox_add_group_button),
-        cancelLabel = stringResource(R.string.singbox_cancel),
-        error = error?.let {
-            if (it == "invalid_url") {
-                stringResource(R.string.singbox_refresh_error_invalid_url)
-            } else {
-                stringResource(R.string.singbox_add_error_empty_fields)
-            }
-        },
-        onNameChanged = onNameChanged,
-        onUrlChanged = onUrlChanged,
-        onConfirm = onConfirm,
-        onDismiss = onDismiss,
-    )
-}
-
-@Composable
-private fun SingboxTopBarActions(
-    state: SingboxSettingsUiState,
-    viewModel: SingboxEngineSettingsViewModel,
-    filePickerLauncher: ManagedActivityResultLauncher<Array<String>, Uri?>,
-    onOpenAdvanced: () -> Unit,
-) {
-    var showAllGroupsProbeDialog by remember { mutableStateOf(false) }
-    if (showAllGroupsProbeDialog) {
-        AlertDialog(
-            onDismissRequest = { showAllGroupsProbeDialog = false },
-            title = { Text(stringResource(R.string.singbox_probe_all_privacy_title)) },
-            text = { Text(stringResource(R.string.singbox_probe_all_privacy_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showAllGroupsProbeDialog = false
-                        viewModel.onPing()
-                    },
-                ) {
-                    Text(stringResource(R.string.singbox_probe_all_privacy_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAllGroupsProbeDialog = false }) {
-                    Text(stringResource(R.string.singbox_cancel))
-                }
-            },
-        )
-    }
-    Box {
-        IconButton(
-            onClick = { viewModel.onShowAddMenu(true) },
-            modifier = Modifier.testTag("singbox_add_button"),
-        ) {
-            Icon(Icons.Default.Add, contentDescription = null)
-        }
-        DropdownMenu(
-            expanded = state.showAddMenu,
-            onDismissRequest = { viewModel.onShowAddMenu(false) },
-        ) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.singbox_add_menu_subscription)) },
-                onClick = {
-                    viewModel.onShowAddMenu(false)
-                    viewModel.onAddGroupDialog(true)
-                },
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.singbox_add_menu_manual)) },
-                onClick = { viewModel.onShowAddManualLinksDialog(true) },
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.singbox_add_menu_file)) },
-                onClick = {
-                    viewModel.onShowAddMenu(false)
-                    filePickerLauncher.launch(arrayOf("text/*", "application/octet-stream"))
-                },
-            )
-        }
-    }
-    if (state.isPinging.isNotEmpty()) {
-        IconButton(
-            onClick = { viewModel.onCancel(ping = true) },
-            modifier = Modifier.testTag("singbox_cancel_ping_button"),
-        ) {
-            Icon(Icons.Default.Close, contentDescription = null)
-        }
-    } else {
-        TextButton(
-            onClick = { showAllGroupsProbeDialog = true },
-            enabled = state.groups.isNotEmpty(),
-            modifier = Modifier.testTag("singbox_ping_all_button"),
-        ) {
-            Text(
-                text = stringResource(R.string.singbox_ping_all_button),
-                style = MaterialTheme.typography.labelMedium,
-            )
-        }
-    }
-    if (state.isRefreshing.isNotEmpty()) {
-        IconButton(
-            onClick = { viewModel.onCancel(refresh = true) },
-            modifier = Modifier.testTag("singbox_cancel_refresh_button"),
-        ) {
-            Icon(Icons.Default.Close, contentDescription = null)
-        }
-    } else {
-        IconButton(
-            onClick = { viewModel.onRefresh() },
-            enabled = state.groups.any(SubscriptionGroup::hasRefreshSource),
-            modifier = Modifier.testTag("singbox_refresh_all_button"),
-        ) {
-            Icon(
-                Icons.Default.Refresh,
-                contentDescription = stringResource(R.string.singbox_refresh_all_button),
-            )
-        }
-    }
-    IconButton(
-        onClick = onOpenAdvanced,
-        modifier = Modifier.testTag("singbox_advanced_settings_button"),
-    ) {
-        Icon(Icons.Filled.Settings, contentDescription = null)
-    }
-}
-
-@Composable
-private fun AddManualLinksDialog(
-    input: String,
-    groupName: String,
-    error: String?,
-    saving: Boolean,
-    onInputChanged: (String) -> Unit,
-    onGroupNameChanged: (String) -> Unit,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.singbox_add_menu_manual)) },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = groupName,
-                    enabled = !saving,
-                    onValueChange = onGroupNameChanged,
-                    label = { Text(stringResource(R.string.singbox_manual_links_name_hint)) },
-                    placeholder = { Text(stringResource(R.string.singbox_group_name_auto_hint)) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = input,
-                    enabled = !saving,
-                    onValueChange = onInputChanged,
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("vless://, vmess://, trojan://, ss://") },
-                    isError = error != null,
-                    supportingText = if (error != null) {
-                        {
-                            Text(
-                                when (error) {
-                                    "empty" -> stringResource(R.string.singbox_manual_links_error_empty)
-                                    "unsupported" -> stringResource(R.string.singbox_manual_links_error_unsupported)
-                                    "storage" -> stringResource(R.string.singbox_manual_links_error_storage)
-                                    else -> stringResource(R.string.singbox_manual_links_error_parse)
-                                },
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                    singleLine = false,
-                    minLines = 3,
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onConfirm, enabled = !saving) {
-                Text(stringResource(R.string.singbox_save_button))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.singbox_cancel))
-            }
-        },
-    )
-}
-
 @Composable
 internal fun singboxProbeErrorText(probeError: String?): String =
     when (probeError) {
@@ -809,31 +289,6 @@ internal fun singboxProbeErrorText(probeError: String?): String =
         SingboxProbeService.PROBE_ERROR_FAILED -> stringResource(R.string.singbox_latency_failed)
         else -> stringResource(R.string.singbox_latency_failed)
     }
-
-internal fun singboxLatencyColor(latencyMs: Int): Color {
-    val points = listOf(
-        0f to Color(0xFF00A651),
-        100f to Color(0xFF00A651),
-        500f to Color(0xFFB7D500),
-        1_000f to Color(0xFFFFD600),
-        2_000f to Color(0xFFD50000),
-        3_000f to Color(0xFF050505),
-    )
-    val value = latencyMs.coerceAtLeast(0).toFloat()
-    val upperIndex = points.indexOfFirst { it.first >= value }.takeIf { it >= 0 } ?: points.lastIndex
-    if (upperIndex == 0) return points.first().second
-    val lower = points[upperIndex - 1]
-    val upper = points[upperIndex]
-    val fraction = ((value - lower.first) / (upper.first - lower.first)).coerceIn(0f, 1f)
-    return lerpColor(lower.second, upper.second, fraction)
-}
-
-private fun lerpColor(start: Color, end: Color, fraction: Float): Color = Color(
-    red = start.red + (end.red - start.red) * fraction,
-    green = start.green + (end.green - start.green) * fraction,
-    blue = start.blue + (end.blue - start.blue) * fraction,
-    alpha = start.alpha + (end.alpha - start.alpha) * fraction,
-)
 
 private fun ContentResolver.importDisplayName(uri: Uri): String? {
     // Document IDs are opaque. A missing metadata column must not discard a readable file.

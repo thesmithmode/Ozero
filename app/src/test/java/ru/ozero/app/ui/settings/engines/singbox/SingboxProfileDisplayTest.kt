@@ -1,8 +1,11 @@
 package ru.ozero.app.ui.settings.engines.singbox
 
-import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+
+import org.junit.jupiter.api.Test
+import ru.ozero.app.ui.settings.engines.SingboxProfileDisplay
+import ru.ozero.app.ui.settings.engines.toSingboxProfileDisplay
 
 private const val HUGE_SEPARATOR_COUNT = 10_000
 private const val HUGE_SINGLE_PART_LENGTH = 2_000

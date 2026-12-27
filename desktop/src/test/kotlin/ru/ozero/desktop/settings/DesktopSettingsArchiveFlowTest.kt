@@ -13,14 +13,13 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
@@ -193,36 +192,33 @@ class DesktopSettingsArchiveFlowTest {
                     }
                 }
             }
-            fun action(text: String): androidx.compose.ui.test.SemanticsNodeInteraction {
-                val matcher = hasClickAction() and hasText(text)
-                onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToNode(matcher)
-                return onNode(matcher)
+            fun openEdit() {
+                onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("subscription:${initial.id}")
+                onNodeWithTag("singbox-group-menu-${initial.id}").performClick()
+                onNodeWithText("Изменить").performClick()
             }
             fun editField(label: String, value: String) {
-                val matcher = hasText(label) and hasSetTextAction()
-                onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToNode(matcher)
-                onNode(matcher).performTextReplacement(value)
+                onNode(hasText(label) and hasSetTextAction()).performTextReplacement(value)
             }
-            action("Изменить").performScrollTo().performClick()
+            openEdit()
             editField("Название", "Отменённое изменение")
-            action("Отменить изменение").performScrollTo().performClick()
+            onNodeWithText("Отмена").performClick()
             assertEquals(initial, store.load().single())
-            action("Изменить").performScrollTo().performClick()
+            openEdit()
             editField("Название", "  Новый источник  ")
             editField("URL подписки", "  https://b.example/catalog  ")
             refreshing = initial.id
-            action("Сохранить подписку").assertIsNotEnabled()
+            onNodeWithText("Сохранить подписку").assertIsNotEnabled()
             refreshing = null
             available = false
-            action("Сохранить подписку").assertIsNotEnabled()
+            onNodeWithText("Сохранить подписку").assertIsNotEnabled()
             assertEquals(0, edits)
             available = true
-            action("Сохранить подписку").performScrollTo().assertIsEnabled().performClick()
-            action("Добавить подписку").assertIsNotEnabled()
+            onNodeWithText("Сохранить подписку").assertIsEnabled().performClick()
             assertEquals(1, edits)
             val saved = DesktopSubscriptionStore(file).load().single()
             assertEquals(initial.copy(name = "Новый источник", url = "https://b.example/catalog"), saved)
-            action("Изменить").performScrollTo().performClick()
+            openEdit()
             onNode(hasSetTextAction() and hasText(saved.url)).performScrollTo().assertIsDisplayed()
         }
 }

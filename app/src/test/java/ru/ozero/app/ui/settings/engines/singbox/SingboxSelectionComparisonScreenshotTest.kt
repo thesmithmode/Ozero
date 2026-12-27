@@ -119,6 +119,7 @@ class SingboxSelectionComparisonScreenshotTest {
     }
 
     @Test
+    @Config(qualifiers = "en-w360dp-h720dp-mdpi")
     fun actualAndroidScreenWithChainAt360Dp() {
         val group = SubscriptionGroup(
             id = 8, name = "Fixture subscription", subscriptionUrl = "https://example.org/sub",
@@ -130,6 +131,7 @@ class SingboxSelectionComparisonScreenshotTest {
             groups = listOf(group),
             allProfiles = profiles,
             groupProfiles = mapOf(group.id to profiles),
+            expandedGroupId = group.id,
             selectedProfileId = 1,
             chainProfileIds = listOf(2, 3),
         )
@@ -144,8 +146,11 @@ class SingboxSelectionComparisonScreenshotTest {
             }
         }
         val viewport = compose.onNodeWithTag("singbox_android_screen").assertIsDisplayed()
+        compose.onNodeWithText("Sing-box").assertIsDisplayed()
+        compose.onNodeWithText("Fixture subscription").assertIsDisplayed()
+        compose.onNodeWithText("Berlin").assertIsDisplayed()
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
-        compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-android-screen-360.png") }
+        compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-screen-360.png") }
     }
 
     @Test

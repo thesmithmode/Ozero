@@ -65,7 +65,11 @@ internal fun SingboxAdvancedScreen(
         topBar = {
             TopAppBar(
                 title = { Text(labels.title) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) } },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("singbox_advanced_back")) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, null)
+                    }
+                },
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },

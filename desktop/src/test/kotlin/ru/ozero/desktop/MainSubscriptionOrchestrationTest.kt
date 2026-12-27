@@ -12,7 +12,6 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isToggleable
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextReplacement
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -136,7 +135,9 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
         store.save(initial)
         app(SettingsDestination.Singbox) {
             groupAction(initial[0], "↑").assertIsNotEnabled()
+            dismissSingboxMenu()
             groupAction(initial[1], "↓").assertIsNotEnabled()
+            dismissSingboxMenu()
             blockWrites(DesktopPaths.current.subscriptions()) {
                 click(groupAction(initial[0], "↓"))
                 singboxText("Не удалось изменить порядок подписок.").assertExists()
@@ -178,46 +179,48 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
         val preferences = DesktopPreferencesStore()
         preferences.save(DesktopUserPreferences())
         app(SettingsDestination.Singbox) {
-            scrollLazy("subscriptions")
+            click(onNode(hasTestTag("singbox_advanced_settings_button")))
             val sort = onNode(hasTestTag("singbox-sort-name"))
             blockWrites(DesktopPaths.current.preferences()) {
                 click(sort)
+                click(onNode(hasTestTag("singbox_advanced_back")))
                 singboxText("Не удалось сохранить порядок серверов sing-box.").assertExists()
             }
             assertFalse(preferences.load().singboxSortByName)
-            scrollLazy("subscriptions")
+            click(onNode(hasTestTag("singbox_advanced_settings_button")))
             click(sort)
+            click(onNode(hasTestTag("singbox_advanced_back")))
             assertTrue(preferences.load().singboxSortByName)
             scrollLazy("profile:${group.id}:${group.profiles.last().id}")
             assertTrue(
                 onNodeWithText("Local Alpha").fetchSemanticsNode().positionInRoot.y <
                     onNodeWithText("Local Zulu").fetchSemanticsNode().positionInRoot.y,
             )
-            scrollLazy("subscriptions")
+            click(onNode(hasTestTag("singbox_advanced_settings_button")))
             click(onNode(hasTestTag("singbox-sort-latency")))
+            click(onNode(hasTestTag("singbox_advanced_back")))
             assertFalse(preferences.load().singboxSortByName)
 
-            scrollLazy("subscription:${group.id}")
+            openGroupDetails(group)
             val tls = switchFor("Не проверять сертификат TLS").assertIsOn()
             blockWrites(DesktopPaths.current.subscriptions()) {
                 click(tls)
+                click(onNodeWithText("Отмена"))
                 singboxText("Не удалось включить проверку TLS.").assertExists()
             }
             assertTrue(store.load().single().allowInsecureTls)
-            scrollLazy("subscription:${group.id}")
-            click(tls)
+            openGroupDetails(group)
+            click(switchFor("Не проверять сертификат TLS"))
+            click(onNodeWithText("Отмена"))
             assertFalse(store.load().single().allowInsecureTls)
-            scrollLazy("subscription:${group.id}")
-            val auto = switchFor("Обновлять автоматически")
             blockWrites(DesktopPaths.current.subscriptions()) {
-                click(auto)
+                click(groupAction(group, "Включить автообновление"))
                 singboxText("Не удалось сохранить Auto-обновление подписки.").assertExists()
             }
             assertFalse(store.load().single().autoUpdate)
-            scrollLazy("subscription:${group.id}")
-            click(auto)
+            click(groupAction(group, "Включить автообновление"))
             assertTrue(store.load().single().autoUpdate)
-            click(auto)
+            click(groupAction(group, "Отключить автообновление"))
             assertEquals(group.copy(allowInsecureTls = false), store.load().single())
         }
     }
@@ -226,6 +229,7 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
     fun `invalid subscription URL fails local validation before scheduling any refresh`() {
         val store = DesktopSubscriptionStore()
         app(SettingsDestination.Singbox) {
+            openSingboxAdd("Добавить подписку")
             locateSingbox(hasSetTextAction() and hasText("Название")).performTextReplacement("Offline")
             settle()
             locateSingbox(hasSetTextAction() and hasText("URL подписки")).performTextReplacement("invalid")
@@ -248,6 +252,6 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
     private fun ComposeUiTest.removeSource(group: DesktopSubscriptionGroup) {
         click(groupAction(group, "Удалить"))
         onNodeWithText("Удалить подписку?").assertExists()
-        click(onAllNodesWithText("Удалить")[1])
+        click(onNodeWithText("Удалить"))
     }
 }

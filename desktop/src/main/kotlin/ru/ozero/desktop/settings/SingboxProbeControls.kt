@@ -1,13 +1,13 @@
 package ru.ozero.desktop.settings
 
 import androidx.compose.runtime.Composable
+import ru.ozero.app.ui.settings.engines.singboxLatencyText
 import ru.ozero.enginesingbox.RoutedProbeResult
 
 @Composable
 internal fun singboxProbeLabel(profileId: String, probe: SingboxProbePresentation): String {
-    if (profileId in probe.pending) return desktopSingboxText("Проверка…", "Testing…")
     val result = probe.results[profileId] ?: return desktopString("singbox_latency_untested")
-    result.latencyMs?.let { return desktopSingboxText("$it мс", "$it ms") }
+    result.latencyMs?.let { return singboxLatencyText(it) }
     return desktopString(
         when {
             result.unsupported -> "singbox_latency_unsupported"
