@@ -601,6 +601,42 @@ class AggregateTest(unittest.TestCase):
                              {"type": "BRANCH", "covered": "1", "missed": str(missed)})
             self.assertEqual(package.findall("sourcefile"), [])
 
+    def test_single_line_inlined_methods_split_exactly_even_on_overlapping_lines(self):
+        report = self.root / "mixed-proven.xml"
+        sources = {"pkg/Screen.kt": Path("shared-ui/Screen.kt"), "pkg/Other.kt": Path("desktop/Other.kt")}
+
+        def inline(name, line, mi, ci, mb, cb):
+            return (
+                f'<class name="pkg/{name}Kt$$inlined$items" sourcefilename="LazyDsl.kt">'
+                f'<method name="invoke" desc="()V" line="{line}">'
+                f'<counter type="INSTRUCTION" missed="{mi}" covered="{ci}"/>'
+                f'<counter type="LINE" missed="{int(not ci)}" covered="{int(bool(ci))}"/>'
+                f'<counter type="BRANCH" missed="{mb}" covered="{cb}"/></method></class>'
+            )
+
+        text = ('<report><package name="pkg">' + inline("Screen", 176, 8, 0, 2, 0) +
+                inline("Other", 176, 1, 7, 1, 1) + inline("Third", 177, 0, 2, 0, 0) +
+                '<sourcefile name="LazyDsl.kt"><line nr="176" mi="9" ci="7" mb="3" cb="1"/>'
+                '<line nr="177" mi="0" ci="2" mb="0" cb="0"/></sourcefile></package></report>')
+        report.write_text(text)
+        owners = {"pkg/ThirdKt": sources["pkg/Other.kt"]}
+        for shared, expected in ((True, [(176, 8, 0, 2, 0)]), (False, [(176, 1, 7, 1, 1), (177, 0, 2, 0, 0)])):
+            output = coverage.filter_jacoco_sources(report, sources, shared, self.root / f"{shared}.xml", owners)
+            root = ET.parse(output).getroot()
+            self.assertEqual(len(root.findall(".//class")), len(expected))
+            self.assertEqual([tuple(int(line.attrib[k]) for k in ("nr", "mi", "ci", "mb", "cb"))
+                              for line in root.findall(".//line")], expected)
+            lines, branches = defaultdict(list), defaultdict(list)
+            coverage.add_jacoco_lines(output, lines, branches)
+            self.assertEqual(branches[("pkg/LazyDsl.kt", 176)], [(0, 2)] if shared else [(1, 2)])
+        for invalid in (text.replace('mi="9"', 'mi="8"'), text.replace('mb="3"', 'mb="2"'),
+                        text.replace('line="176"', 'line="178"'), text.replace('type="LINE"', 'type="CLASS"'),
+                        text.replace('type="LINE" missed="1"', 'type="LINE" missed="2"'),
+                        text.replace("OtherKt$$inlined$items", "OtherKt$Other")):
+            report.write_text(invalid)
+            with self.assertRaisesRegex(ValueError, "mixed platform ownership"):
+                coverage.filter_jacoco_sources(report, sources, True, self.root / "rejected.xml", owners)
+
     def test_mixed_inline_source_owners_fail_closed(self):
         report = self.root / "mixed.xml"
         report.write_text('<report><package name="pkg">'

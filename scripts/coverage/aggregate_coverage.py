@@ -715,15 +715,54 @@ def stage_shared_ui(root: Path, names: set[str], hits: dict[str, set[str]],
         shutil.copyfile(matching[0] if matching else candidates[0], target)
 
 
+def partition_inline_lines(node: ET.Element, classes: list[tuple[ET.Element, Path | None]],
+                           shared: bool, prefix: str) -> None:
+    """Split an inlined library source only when single-line methods explain every probe."""
+    error = f"JaCoCo source has mixed platform ownership: {prefix}/{node.attrib['name']}"
+    totals = defaultdict(lambda: defaultdict(int))
+    selected = defaultdict(lambda: defaultdict(int))
+    for cls, source in classes:
+        if source is None or "$$inlined$" not in cls.attrib["name"]:
+            raise ValueError(error)
+        for method in cls.findall("method"):
+            counters = {item.attrib["type"]: item for item in method.findall("counter")}
+            line = counters.get("LINE")
+            number = method.get("line")
+            if (line is None or not number or "INSTRUCTION" not in counters or
+                    int(line.attrib["missed"]) + int(line.attrib["covered"]) != 1):
+                raise ValueError(error)
+            for kind, suffix in (("INSTRUCTION", "i"), ("BRANCH", "b")):
+                for attr in ("missed", "covered"):
+                    key = attr[0] + suffix
+                    value = int(counters[kind].attrib[attr]) if kind in counters else 0
+                    totals[number][key] += value
+                    if is_shared_ui(source) == shared:
+                        selected[number][key] += value
+    if any(not {"nr", "mi", "ci", "mb", "cb"} <= line.attrib.keys() for line in node.findall("line")):
+        raise ValueError(error)
+    expected = {line.attrib["nr"]: {k: int(line.attrib[k]) for k in ("mi", "ci", "mb", "cb")}
+                for line in node.findall("line")}
+    if not expected or len(expected) != len(node.findall("line")) or expected != totals:
+        raise ValueError(error)
+    # Only the per-line metrics are compared from sourcefile nodes. Preserve class
+    # and method counters in their entirety under their original owners.
+    node[:] = []
+    for number, counts in selected.items():
+        ET.SubElement(node, "line", nr=number, **{key: str(value) for key, value in counts.items()})
+
+
 def filter_jacoco_sources(report: Path, sources: dict[str, Path], shared: bool, output: Path,
                           owners: dict[str, Path] | None = None) -> Path:
     tree = ET.parse(report)
     for package in tree.getroot().findall(".//package"):
         prefix = package.get("name", "")
         categories = defaultdict(set)
+        by_filename = defaultdict(list)
         for cls in package.findall("class"):
             source = class_source(cls.attrib["name"], cls.get("sourcefilename", ""), sources, owners)
-            categories[cls.get("sourcefilename", "")].add(bool(source and is_shared_ui(source)))
+            filename = cls.get("sourcefilename", "")
+            categories[filename].add(bool(source and is_shared_ui(source)))
+            by_filename[filename].append((cls, source))
         for node in list(package):
             if node.tag not in ("class", "sourcefile"):
                 continue
@@ -735,11 +774,12 @@ def filter_jacoco_sources(report: Path, sources: dict[str, Path], shared: bool, 
                 # Kotlin may emit a counterless SourceFile placeholder for inlined
                 # library helpers from both owners (e.g. Comparisons.kt). Keep the
                 # owning classes and their method counters; the empty node has no
-                # line or branch to attribute. Populated mixed nodes still fail.
+                # line or branch to attribute. For populated nodes require an exact split.
+                if len(node):
+                    partition_inline_lines(node, by_filename[filename], shared, prefix)
                 if len(node) == 0:
                     package.remove(node)
-                    continue
-                raise ValueError(f"JaCoCo source has mixed platform ownership: {prefix}/{filename}")
+                continue
             category = next(iter(kinds)) if kinds else bool(source and is_shared_ui(source))
             if category != shared:
                 package.remove(node)
