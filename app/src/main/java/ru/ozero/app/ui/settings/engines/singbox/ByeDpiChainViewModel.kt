@@ -17,7 +17,11 @@ import javax.inject.Inject
 internal fun canChangeByeDpiChain(enabled: Boolean, available: Boolean, idle: Boolean): Boolean =
     idle && (!enabled || available)
 
-internal data class ByeDpiChainState(val enabled: Boolean = false, val available: Boolean = false, val idle: Boolean = false)
+internal data class ByeDpiChainState(
+    val enabled: Boolean = false,
+    val available: Boolean = false,
+    val idle: Boolean = false,
+)
 
 internal fun initialByeDpiChainState() = ByeDpiChainState(available = true)
 
@@ -29,7 +33,8 @@ class ByeDpiChainViewModel @Inject constructor(
 ) : ViewModel() {
     private val available = engines.any {
         it.id == EngineId.BYEDPI && it.capabilities.providesLocalSocksWithoutUpstream
-    } && engines.any { it.id == EngineId.SINGBOX && it.capabilities.supportsUpstreamSocks }
+    } &&
+        engines.any { it.id == EngineId.SINGBOX && it.capabilities.supportsUpstreamSocks }
 
     internal val state = combine(settings.settings, tunnel.state) { settings, tunnelState ->
         ByeDpiChainState(settings.singboxUseByeDpiUpstream, available, tunnelState is TunnelState.Idle)

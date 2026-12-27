@@ -118,13 +118,16 @@ fun SingboxEngineSettingsScreen(
                     .firstOrNull { it.id.toString() == id }?.let(viewModel::onProfileSelect)
             },
             selectAutoGroup = { viewModel.onSelectAutoGroup(it.toLong()) },
-            setCountryExcluded = { group, country, excluded ->
-                viewModel.onSetCountryExcluded(group.toLong(), country, excluded)
+            setExcludedCountries = { group, countries ->
+                viewModel.onSetExcludedCountries(group.toLong(), countries)
             },
             pinProfile = { id, pinned ->
                 val profileId = id.toLong()
-                if (pinned) state.allProfiles.firstOrNull { it.id == profileId }?.let(viewModel::onPinProfile)
-                else viewModel.onUnpinProfile(profileId)
+                if (pinned) {
+                    state.allProfiles.firstOrNull { it.id == profileId }?.let(viewModel::onPinProfile)
+                } else {
+                    viewModel.onUnpinProfile(profileId)
+                }
             },
             toggleGroup = { viewModel.onGroupExpand(it.toLong()) },
             refreshGroup = { viewModel.onRefresh(it.toLong()) },
@@ -167,6 +170,7 @@ private fun singboxMainState(state: SingboxSettingsUiState): SingboxMainState {
             val error = state.groupRefreshErrors[group.id] ?: group.lastRefreshErrorCode
             SingboxMainGroup(
                 id = group.id.toString(), title = group.name, status = subscriptionGroupStatusText(group),
+                menuTag = "singbox-group-menu-${group.id}",
                 expanded = state.expandedGroupId == group.id, failed = group.lastRefreshErrorCode != null,
                 refreshing = group.id in state.isRefreshing, pinging = group.id in state.isPinging,
                 hasRefreshSource = group.hasRefreshSource,
@@ -198,6 +202,7 @@ private fun singboxMainState(state: SingboxSettingsUiState): SingboxMainState {
             )
         },
         autoSelected = state.isAutoSelectMode && state.autoGroupId == null,
+        missingPinnedProfileId = state.pinnedProfileId?.takeIf { it !in profiles }?.toString(),
         currentServer = if (state.isAutoSelectMode) {
             null
         } else {
@@ -249,6 +254,7 @@ private fun singboxMainLabels(): SingboxMainLabels {
     val context = LocalContext.current
     return SingboxMainLabels(
         title = stringResource(R.string.settings_singbox_title),
+        groupSettings = stringResource(R.string.settings_title),
         autoTitle = stringResource(R.string.singbox_auto_mode_title),
         autoDescription = stringResource(R.string.singbox_auto_mode_desc),
         chainTitle = stringResource(R.string.singbox_chain_title),
@@ -282,7 +288,7 @@ private fun singboxMainLabels(): SingboxMainLabels {
         groupNamePlaceholder = stringResource(R.string.singbox_group_name_auto_hint),
         manualName = stringResource(R.string.singbox_manual_links_name_hint),
         groupAuto = stringResource(R.string.engine_chip_auto),
-        excluded = stringResource(R.string.split_tunnel_short_blocklist),
+        excluded = stringResource(R.string.singbox_exclude_countries),
         pin = stringResource(R.string.saved_strategy_pin),
         unpin = stringResource(R.string.saved_strategy_unpin),
     )

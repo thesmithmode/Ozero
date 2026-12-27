@@ -62,9 +62,24 @@ class SingboxSessionRecoveryTest {
         every { process.stopAndWait(any(), any()) } returns false
         engine.stop()
         assertFalse(engine.isStoppedForRetry())
+        verify(exactly = 1) { context.unbindService(connections.single()) }
         every { process.stopAndWait(any(), any()) } returns true
         engine.stop()
         assertTrue(engine.isStoppedForRetry())
+    }
+
+    @Test
+    fun `new start cannot replace an unconfirmed stopped owner`() = runTest {
+        assertIs<StartResult.Success>(engine.start(config(proxy = true), Upstream.None))
+        every { process.stopAndWait(any(), any()) } returns false
+        engine.stop()
+        assertIs<StartResult.Failure>(engine.start(config(proxy = true), Upstream.None))
+        verify(exactly = 1) { process.startProxyMode(any(), any(), any()) }
+        assertFalse(engine.isStoppedForRetry())
+        every { process.stopAndWait(any(), any()) } returns true
+        engine.stop()
+        assertTrue(engine.isStoppedForRetry())
+        assertIs<StartResult.Success>(engine.start(config(proxy = true), Upstream.None))
     }
 
     init {

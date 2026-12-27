@@ -25,6 +25,7 @@ import ru.ozero.desktop.settings.DesktopLogFilter
 import ru.ozero.desktop.settings.desktopString
 import ru.ozero.enginescore.RouteLogEvent
 import ru.ozero.enginescore.RouteLogs
+import ru.ozero.enginescore.formatRouteLogEvent
 
 @Composable
 internal fun DesktopLogsScreen(
@@ -77,7 +78,7 @@ internal fun DesktopLogsScreen(
             onLevel = { selectedLevel = it },
             onCopy = { level -> onCopy(exportLogs(entries, level, false)) },
             onShare = { level -> onExport(exportLogs(entries, level, true)) },
-            onClear = onClear,
+            onClear = { RouteLogs.buffer.clear(); onClear() },
         ),
         key = { index, item -> "${item.timestamp}-$index-${item.component}" },
         present = { item ->
@@ -101,5 +102,5 @@ private fun exportLogs(entries: List<String>, level: String, trailingNewline: Bo
 }
 
 internal fun routeLogLines(events: List<RouteLogEvent>): List<String> = events.map {
-    "${Instant.ofEpochMilli(it.timestampMs)} INFO [route] #${it.sequence} ${it.network} ${it.path}${it.outbound?.let { outbound -> " $outbound" }.orEmpty()}"
+    "${Instant.ofEpochMilli(it.timestampMs)} INFO [route] ${formatRouteLogEvent(it)}"
 }

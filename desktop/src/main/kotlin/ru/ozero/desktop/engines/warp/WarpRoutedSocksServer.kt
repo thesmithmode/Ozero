@@ -87,7 +87,7 @@ internal class WarpRoutedSocksServer(
     private val routeActive: () -> Boolean,
     hostnameResolver: ((String) -> Array<InetAddress>)? = null,
     private val warpTargetSocketConnector: WarpTargetSocketConnector? = null,
-    private val destinationAllowed: (InetAddress) -> Boolean = ::isPublicUnicast,
+    private val destinationAllowed: (InetAddress) -> Boolean = WarpPublicAddressPolicy::isPublicUnicast,
     private val ipv4Only: Boolean = false,
     private val createOwnedHostnameResolver: () -> OwnedHostnameResolver = { secureHostnameResolver(ipv4Only) },
     private val onConfirmedWarpTcp: () -> Unit = {},
@@ -416,7 +416,7 @@ internal class WarpRoutedSocksServer(
         }
         override fun releaseLocal(socket: DatagramSocket) = release(socket)
         override fun releaseRemote(association: WarpScopedDatagramAssociation) = release(association.controlSocket)
-        override fun decode(frame: ByteArray) = decodeUdpRequest(frame)
+        override fun decode(frame: ByteArray) = WarpSocksAddressCodec.decodeUdpRequest(frame)
         override fun resolve(host: String, port: Int) = this@WarpRoutedSocksServer.resolve(host, port)
         override fun watch(name: String, action: () -> Unit) {
             startTrackedThread(name, action)
@@ -521,7 +521,7 @@ internal class WarpRoutedSocksServer(
                     continue
                 }
                 val frame = packet.data.copyOfRange(packet.offset, packet.offset + packet.length)
-                val decoded = decodeUdpRequest(frame) ?: continue
+                val decoded = WarpSocksAddressCodec.decodeUdpRequest(frame) ?: continue
                 if (clientEndpoint == null) {
                     if (request.port != 0 && packet.port != request.port) continue
                     clientEndpoint = source
@@ -566,7 +566,7 @@ internal class WarpRoutedSocksServer(
             reply(output, SOCKS_COMMAND_UNSUPPORTED)
             return null
         }
-        val address = readAddress(input, type) ?: run {
+        val address = WarpSocksAddressCodec.readAddress(input, type) ?: run {
             reply(output, SOCKS_ADDRESS_UNSUPPORTED)
             return null
         }
@@ -576,46 +576,6 @@ internal class WarpRoutedSocksServer(
             return null
         }
         return SocksRequest(command, address.first, port, address.second)
-    }
-
-    private fun readAddress(input: DataInputStream, type: Int): Pair<String, ByteArray>? {
-        return when (type) {
-            SOCKS_IPV4, SOCKS_IPV6 -> {
-                val bytes = ByteArray(if (type == SOCKS_IPV4) 4 else 16).also(input::readFully)
-                InetAddress.getByAddress(bytes).hostAddress to (byteArrayOf(type.toByte()) + bytes)
-            }
-            SOCKS_DOMAIN -> {
-                val size = input.readUnsignedByte()
-                if (size !in 1..MAX_DOMAIN_BYTES) return null
-                val bytes = ByteArray(size).also(input::readFully)
-                val host = bytes.toString(Charsets.US_ASCII)
-                if (!isValidHost(host)) return null
-                host.lowercase() to (byteArrayOf(type.toByte(), size.toByte()) + bytes)
-            }
-            else -> null
-        }
-    }
-
-    private fun decodeUdpRequest(frame: ByteArray): WarpSocksUdpRequest? {
-        // A one-byte domain needs only eight header bytes, less than an IPv4 destination.
-        if (frame.size < UDP_HEADER_MIN_BYTES ||
-            frame[0] != 0.toByte() ||
-            frame[1] != 0.toByte() ||
-            frame[2] != 0.toByte()
-        ) {
-            return null
-        }
-        val input = DataInputStream(frame.inputStream(3, frame.size - 3))
-        return try {
-            val (host, encodedAddress) = readAddress(input, input.readUnsignedByte()) ?: return null
-            val port = input.readUnsignedShort()
-            if (port == 0) return null
-            WarpSocksUdpRequest(
-                host, port, encodedAddress, frame.copyOfRange(frame.size - input.available(), frame.size),
-            )
-        } catch (_: java.io.EOFException) {
-            null
-        }
     }
 
     private fun resolve(host: String, port: Int): List<InetSocketAddress> {
@@ -764,14 +724,6 @@ internal class WarpRoutedSocksServer(
 
     private fun isIpLiteral(value: String): Boolean = value.all { it.isDigit() || it == '.' } || ':' in value
 
-    private fun isValidHost(value: String): Boolean =
-        value.split('.').all { label ->
-            label.length in 1..63 &&
-                label.first().isLetterOrDigit() &&
-                label.last().isLetterOrDigit() &&
-                label.all { it.isLetterOrDigit() || it == '-' }
-        }
-
     companion object {
         private const val LOOPBACK_HOST = "127.0.0.1"
         private val LOOPBACK = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
@@ -785,7 +737,6 @@ internal class WarpRoutedSocksServer(
         private const val SOCKS_UDP_ASSOCIATE = 3
         private const val SOCKS_IPV4 = 1
         private const val SOCKS_DOMAIN = 3
-        private const val SOCKS_IPV6 = 4
         private const val SOCKS_OK = 0
         private const val SOCKS_GENERAL_FAILURE = 1
         private const val SOCKS_COMMAND_UNSUPPORTED = 7
@@ -794,57 +745,12 @@ internal class WarpRoutedSocksServer(
         private const val MAX_AUTH_METHODS = 32
         private const val MAX_CLIENTS = 64
         private const val MAX_UDP_DESTINATIONS = 256
-        private const val MAX_DOMAIN_BYTES = 253
         private const val MAX_UDP_PACKET_BYTES = 65_507
-        private const val UDP_HEADER_MIN_BYTES = 8
         private const val COPY_BUFFER_SIZE = 16 * 1024
         private const val HANDSHAKE_TIMEOUT_MS = 10_000
         private const val CONNECT_TIMEOUT_MS = 10_000
         private const val ROUTE_POLL_TIMEOUT_MS = 500
         private const val CLOSE_WAIT_MS = 5_000L
-
-        private val BLOCKED_IPV4_NETWORKS = listOf(
-            byteArrayOf(0, 0, 0, 0) to 8,
-            byteArrayOf(10, 0, 0, 0) to 8,
-            byteArrayOf(100, 64, 0, 0) to 10,
-            byteArrayOf(127, 0, 0, 0) to 8,
-            byteArrayOf(169.toByte(), 254.toByte(), 0, 0) to 16,
-            byteArrayOf(172.toByte(), 16, 0, 0) to 12,
-            byteArrayOf(192.toByte(), 0, 0, 0) to 24,
-            byteArrayOf(192.toByte(), 0, 2, 0) to 24,
-            byteArrayOf(192.toByte(), 88.toByte(), 99, 0) to 24,
-            byteArrayOf(192.toByte(), 168.toByte(), 0, 0) to 16,
-            byteArrayOf(198.toByte(), 18, 0, 0) to 15,
-            byteArrayOf(198.toByte(), 51, 100, 0) to 24,
-            byteArrayOf(203.toByte(), 0, 113, 0) to 24,
-            byteArrayOf(224.toByte(), 0, 0, 0) to 4,
-            byteArrayOf(240.toByte(), 0, 0, 0) to 4,
-        )
-
-        private fun isPublicUnicast(address: InetAddress): Boolean = when (address) {
-            is Inet4Address -> {
-                val bytes = address.address
-                !address.isAnyLocalAddress &&
-                    !address.isLoopbackAddress &&
-                    !address.isLinkLocalAddress &&
-                    !address.isSiteLocalAddress &&
-                    BLOCKED_IPV4_NETWORKS.none { (network, prefix) -> matches(bytes, network, prefix) }
-            }
-            // Only 2000::/3 enters the IPv6 tunnel. This prefix excludes unspecified,
-            // loopback, link-local, site-local and multicast addresses.
-            is Inet6Address -> (address.address[0].toInt() and 0xe0) == 0x20
-            else -> false
-        }
-
-        private fun matches(address: ByteArray, network: ByteArray, prefixBits: Int): Boolean {
-            if (address.size != network.size) return false
-            val fullBytes = prefixBits / Byte.SIZE_BITS
-            val remainingBits = prefixBits % Byte.SIZE_BITS
-            for (index in 0 until fullBytes) if (address[index] != network[index]) return false
-            if (remainingBits == 0) return true
-            val mask = (0xff shl (Byte.SIZE_BITS - remainingBits)) and 0xff
-            return (address[fullBytes].toInt() and mask) == (network[fullBytes].toInt() and mask)
-        }
     }
 }
 

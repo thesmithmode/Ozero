@@ -13,6 +13,32 @@ import kotlin.test.assertTrue
 
 class ChainOrchestratorRetryCleanupTest {
     @Test
+    fun failedRetryCleanupPreventsStartingAnotherEngine() = runTest {
+        val plugin = Stoppable { error("stop failed") }
+        val orchestrator = ChainOrchestrator(setOf(plugin))
+        val step = ChainStep(plugin.id, EngineConfig.ByeDpi())
+        assertTrue(orchestrator.start(listOf(step)) is ChainResult.Success)
+        assertFalse(orchestrator.stopForRetry())
+        assertTrue(orchestrator.start(listOf(step)) is ChainResult.Failure)
+    }
+
+    @Test
+    fun normalStopRetainsUnconfirmedRetryCleanupUntilItSucceeds() = runTest {
+        val plugin = Stoppable { }
+        plugin.confirmed = false
+        val orchestrator = ChainOrchestrator(setOf(plugin))
+        val step = ChainStep(plugin.id, EngineConfig.ByeDpi())
+        assertTrue(orchestrator.start(listOf(step)) is ChainResult.Success)
+        assertFalse(orchestrator.stopForRetry())
+        orchestrator.stop()
+        orchestrator.stop()
+        assertTrue(orchestrator.start(listOf(step)) is ChainResult.Failure)
+        plugin.confirmed = true
+        orchestrator.stop()
+        assertTrue(orchestrator.start(listOf(step)) is ChainResult.Success)
+    }
+
+    @Test
     fun unconfirmedStopBlocksRetryUntilNormalCleanupSucceeds() = runTest {
         val plugin = Stoppable { }
         plugin.confirmed = false
@@ -24,6 +50,7 @@ class ChainOrchestratorRetryCleanupTest {
         orchestrator.stop()
         assertTrue(orchestrator.stopForRetry())
     }
+
     @Test
     fun failedCleanupBlocksRetryAndIsRetriedByNormalStop() = runTest {
         val plugin = Stoppable { attempt -> if (attempt == 1) error("failed") }
@@ -88,7 +115,9 @@ class ChainOrchestratorRetryCleanupTest {
                     orchestrator.start(listOf(ChainStep(plugin.id, EngineConfig.ByeDpi())))
                 }
             } else {
-                assertTrue(orchestrator.start(listOf(ChainStep(plugin.id, EngineConfig.ByeDpi()))) is ChainResult.Failure)
+                assertTrue(
+                    orchestrator.start(listOf(ChainStep(plugin.id, EngineConfig.ByeDpi()))) is ChainResult.Failure,
+                )
             }
             assertEquals(1, stops)
         }
@@ -114,7 +143,9 @@ class ChainOrchestratorRetryCleanupTest {
         override fun isStoppedForRetry() = confirmed
         override fun stopTimeoutMs() = 1L
         override suspend fun start(config: EngineConfig, upstream: Upstream): StartResult = StartResult.Success(1080)
-        override suspend fun stop() { onStop(++stopCalls) }
+        override suspend fun stop() {
+            onStop(++stopCalls)
+        }
         override suspend fun probe(): ProbeResult = ProbeResult.Failure("unused")
         override fun stats(): Flow<EngineStats> = emptyFlow()
     }

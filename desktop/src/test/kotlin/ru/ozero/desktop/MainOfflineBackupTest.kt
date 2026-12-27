@@ -101,7 +101,7 @@ internal class MainOfflineBackupTest : MainOrchestrationFixture() {
         val store = DesktopPreferencesStore()
         store.save(selection)
         DesktopSubscriptionStore().save(listOf(group))
-        val latest = selection.copy(lastEngineId = "warp", selectedServerId = null)
+        val latest = selection.copy(lastEngineId = "warp", selectedServerId = null, singboxSelectionId = null)
         app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
             store.save(latest)
             confirmBackupExport()

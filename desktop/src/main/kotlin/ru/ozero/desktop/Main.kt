@@ -392,7 +392,7 @@ private fun createUrnetworkRelay(
                 (
                     warp.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED ||
                         warp.state == DesktopWarpConnection.State.VERIFIED
-                ) &&
+                    ) &&
                     !warp.operationPending
             val proxyConnected = connected(proxy.state) && !proxy.operationPending && !proxy.disconnecting
             val fptnConnected = connected(fptn.state) && !fptn.operationPending

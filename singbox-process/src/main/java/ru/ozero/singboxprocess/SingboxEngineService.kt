@@ -225,7 +225,9 @@ open class SingboxEngineService : Service() {
 
         override fun getStats(): SingboxStats = SingboxStats(available = false)
 
-        override fun getRouteEvents(): Array<String> = RouteLogs.buffer.events.value.map(::encodeRouteLogEvent).toTypedArray()
+        override fun getRouteEvents(): Array<String> =
+            RouteLogs.buffer.events.value.map(::encodeRouteLogEvent).toTypedArray()
+        override fun clearRouteEvents() = RouteLogs.buffer.clear()
     }
 
     override fun onCreate() {

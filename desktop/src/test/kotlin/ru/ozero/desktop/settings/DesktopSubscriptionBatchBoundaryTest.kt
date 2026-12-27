@@ -8,6 +8,65 @@ import org.junit.jupiter.api.Test
 
 class DesktopSubscriptionBatchBoundaryTest {
     @Test
+    fun `full store keeps its old entry when even failure metadata cannot fit`() {
+        val original = listOf(subscription("large", 0), subscription("other", 1))
+        val candidates = original.map { it.copy(lastUpdated = 500, lastAttemptAt = 500) }
+        val result = fitDesktopSubscriptionRefreshes(original, candidates) { groups ->
+            groups.first().lastAttemptAt == 0L && groups.first().lastRefreshErrorCode == null
+        }
+
+        assertEquals(original.first(), result.first())
+        assertEquals(candidates.last(), result.last())
+    }
+
+    @Test
+    fun `large earlier result cannot exhaust capacity needed by smaller independent updates`() {
+        val original = (0 until 3).map { index -> subscription("source$index", index) }
+        val candidates = original.mapIndexed { index, group ->
+            group.copy(
+                lastAttemptAt = 500,
+                lastUpdated = 500,
+                profiles = listOf(DesktopSubscriptionProfile("new$index", "New", "x".repeat(if (index == 0) 4 else 2))),
+            )
+        }
+        val result = fitDesktopSubscriptionRefreshes(original, candidates) { groups ->
+            groups.sumOf { group -> group.profiles.sumOf { it.profileJson.length } } <= 4
+        }
+
+        assertEquals(emptyList<DesktopSubscriptionProfile>(), result[0].profiles)
+        assertEquals("body_too_large", result[0].lastRefreshErrorCode)
+        assertEquals(candidates.drop(1), result.drop(1))
+    }
+
+    @Test
+    fun `oversized refreshed source retains its cache and retry delay while other sources commit`() {
+        val now = 2_000_000L
+        val original = (0 until 9).map { index ->
+            subscription("source$index", index).copy(
+                profiles = listOf(DesktopSubscriptionProfile("old$index", "Cached", "{}")),
+                serverCount = 1,
+            )
+        }
+        val refreshed = original.mapIndexed { index, group ->
+            group.copy(
+                lastUpdated = now,
+                lastAttemptAt = now,
+                profiles = listOf(DesktopSubscriptionProfile("new$index", "New", "{}")),
+            )
+        }
+
+        val result = fitDesktopSubscriptionRefreshes(original, refreshed) { groups ->
+            groups.none { group -> group.profiles.any { it.id == "new2" } }
+        }
+
+        assertEquals(original[2].profiles, result[2].profiles)
+        assertEquals(now, result[2].lastAttemptAt)
+        assertEquals("body_too_large", result[2].lastRefreshErrorCode)
+        assertEquals(refreshed.filterIndexed { index, _ -> index != 2 }, result.filterIndexed { index, _ -> index != 2 })
+        assertEquals(emptyList<DesktopSubscriptionGroup>(), dueDesktopSubscriptions(result, now + 60_000L))
+    }
+
+    @Test
     fun `refresh records unknown failure without discarding cached subscription data`() = runBlocking {
         val cachedProfile = DesktopSubscriptionProfile("cached", "Cached profile", "{}")
         val group = subscription("cached", order = 0).copy(

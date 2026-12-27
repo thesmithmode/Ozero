@@ -1,6 +1,41 @@
 {
   "version": 1,
   "groups": [
-    {"name": "zeng2", "url": "https://raw.githubusercontent.com/zieng2/wl/main/vless_universal.txt"}
+    {
+      "name": "zeng2",
+      "url": "https://raw.githubusercontent.com/zieng2/wl/main/vless_universal.txt"
+    },
+    {
+      "name": "hussaroff",
+      "url": "https://raw.githubusercontent.com/hussaroff/lte-universal-checked/main/whitelist.txt"
+    },
+    {
+      "name": "igareck mobile",
+      "url": "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/Vless-Reality-White-Lists-Rus-Mobile.txt"
+    },
+    {
+      "name": "igareck CIDR",
+      "url": "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/WHITE-CIDR-RU-all.txt"
+    },
+    {
+      "name": "cyberportal",
+      "url": "https://raw.githubusercontent.com/NullCoreDeveloper/cyberportal-mirror/master/cp-042.txt"
+    },
+    {
+      "name": "AetrisVPN",
+      "url": "https://raw.githubusercontent.com/flaafix/AetrisVPN/main/AetrisVPN.txt"
+    },
+    {
+      "name": "igareck",
+      "url": "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/BLACK_VLESS_RUS.txt"
+    },
+    {
+      "name": "igareck mobile black",
+      "url": "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/BLACK_VLESS_RUS_mobile.txt"
+    },
+    {
+      "name": "bypass",
+      "url": "https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-all.txt"
+    }
   ]
 }

@@ -31,7 +31,8 @@ internal class MainSubscriptionStartupSeedingTest : MainDesktopActionFixture() {
                 )
                 userPreferences = userPreferences.copy(
                     lastEngineId = SINGBOX_ENGINE_ID,
-                    selectedServerId = SINGBOX_PROFILE_ID_PREFIX + cached.id,
+                    singboxSelectionId = SINGBOX_PROFILE_ID_PREFIX + cached.id,
+                    singboxPinnedProfileId = cached.id,
                 )
                 preferencesStore.save(userPreferences)
                 subscriptionGroups = listOf(custom)

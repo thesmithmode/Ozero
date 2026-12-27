@@ -59,7 +59,12 @@ internal object ModernProtocolParser {
                 obfsPassword = q["obfs-password"].orEmpty()
             }
             "tuic" -> TuicBean().apply {
-                require(q.keys.all { it in setOf("sni", "alpn", "allow_insecure", "insecure", "congestion_control", "udp_relay_mode", "udp_over_stream", "zero_rtt_handshake", "heartbeat") })
+                require(q.keys.all {
+                    it in setOf(
+                        "sni", "alpn", "allow_insecure", "insecure", "congestion_control", "udp_relay_mode",
+                        "udp_over_stream", "zero_rtt_handshake", "heartbeat",
+                    )
+                })
                 require(':' in user)
                 uuid = decode(user.substringBefore(':'))
                 password = decode(user.substringAfter(':'))
@@ -70,7 +75,12 @@ internal object ModernProtocolParser {
                 heartbeat = q["heartbeat"].orEmpty()
             }
             "anytls" -> AnyTlsBean().apply {
-                require(q.keys.all { it in setOf("sni", "alpn", "insecure", "allow_insecure", "idle_session_check_interval", "idle_session_timeout", "min_idle_session") })
+                require(q.keys.all {
+                    it in setOf(
+                        "sni", "alpn", "insecure", "allow_insecure", "idle_session_check_interval",
+                        "idle_session_timeout", "min_idle_session",
+                    )
+                })
                 password = decode(user)
                 idleSessionCheckInterval = q["idle_session_check_interval"].orEmpty()
                 idleSessionTimeout = q["idle_session_timeout"].orEmpty()
@@ -87,7 +97,9 @@ internal object ModernProtocolParser {
         if (ports.contains(',') || ports.contains('-')) {
             require(bean is Hysteria2Bean)
             bean.serverPorts = ports
-        } else require(ports.toInt() == firstPort)
+        } else {
+            require(ports.toInt() == firstPort)
+        }
         bean.sni = q["sni"].orEmpty()
         bean.alpn = q["alpn"].orEmpty()
         bean.name = remainder.substringAfter('#', "").let(::decode)
@@ -99,8 +111,12 @@ internal object ModernProtocolParser {
         val allowedCommon = setOf("type", "tag", "server", "server_port", "password", "tls")
         val type = fields["type"] as? String ?: error("Invalid type")
         val allowed = when (type) {
-            "hysteria2" -> allowedCommon + setOf("server_ports", "hop_interval", "up_mbps", "down_mbps", "obfs", "network")
-            "tuic" -> allowedCommon + setOf("uuid", "congestion_control", "udp_relay_mode", "udp_over_stream", "zero_rtt_handshake", "heartbeat", "network")
+            "hysteria2" -> allowedCommon +
+                setOf("server_ports", "hop_interval", "up_mbps", "down_mbps", "obfs", "network")
+            "tuic" -> allowedCommon + setOf(
+                "uuid", "congestion_control", "udp_relay_mode", "udp_over_stream", "zero_rtt_handshake",
+                "heartbeat", "network",
+            )
             "anytls" -> allowedCommon + setOf("idle_session_check_interval", "idle_session_timeout", "min_idle_session")
             else -> error("Unknown protocol")
         }
@@ -109,7 +125,11 @@ internal object ModernProtocolParser {
         val tls = fields["tls"] as? Map<*, *> ?: error("TLS required")
         require(tls.keys.all { it in setOf("enabled", "server_name", "alpn", "insecure") })
         require(tls["enabled"] == true && !bool(tls["insecure"]))
-        val common = mutableMapOf<String, Any?>("type" to type, "name" to fields["tag"], "server" to fields["server"], "port" to fields["server_port"], "password" to fields["password"], "sni" to tls["server_name"], "alpn" to tls["alpn"])
+        val common = mutableMapOf<String, Any?>(
+            "type" to type, "name" to fields["tag"], "server" to fields["server"],
+            "port" to fields["server_port"], "password" to fields["password"],
+            "sni" to tls["server_name"], "alpn" to tls["alpn"],
+        )
         when (type) {
             "hysteria2" -> {
                 common["ports"] = fields["server_ports"]
@@ -124,18 +144,30 @@ internal object ModernProtocolParser {
                 }
                 common["network"] = fields["network"]
             }
-            "tuic" -> listOf("uuid", "congestion_control", "udp_relay_mode", "udp_over_stream", "zero_rtt_handshake", "heartbeat", "network").forEach { common[it.replace('_', '-')] = fields[it] }
-            "anytls" -> listOf("idle_session_check_interval", "idle_session_timeout", "min_idle_session").forEach { common[it.replace('_', '-')] = fields[it] }
+            "tuic" -> listOf(
+                "uuid", "congestion_control", "udp_relay_mode", "udp_over_stream", "zero_rtt_handshake",
+                "heartbeat", "network",
+            ).forEach { common[it.replace('_', '-')] = fields[it] }
+            "anytls" -> listOf(
+                "idle_session_check_interval", "idle_session_timeout", "min_idle_session",
+            ).forEach { common[it.replace('_', '-')] = fields[it] }
         }
         return yaml(common)
     }
 
     fun yaml(fields: Map<String, Any?>): ModernTlsBean {
         val type = fields.text("type").lowercase()
-        val common = setOf("type", "name", "server", "port", "password", "sni", "servername", "alpn", "skip-cert-verify", "allowInsecure", "udp")
+        val common = setOf(
+            "type", "name", "server", "port", "password", "sni", "servername", "alpn", "skip-cert-verify",
+            "allowInsecure", "udp",
+        )
         val allowed = when (type) {
-            "hy2", "hysteria2" -> common + setOf("ports", "hop-interval", "up", "down", "obfs", "obfs-password", "network")
-            "tuic" -> common + setOf("uuid", "congestion-controller", "congestion-control", "udp-relay-mode", "udp-over-stream", "zero-rtt-handshake", "heartbeat", "network")
+            "hy2", "hysteria2" -> common +
+                setOf("ports", "hop-interval", "up", "down", "obfs", "obfs-password", "network")
+            "tuic" -> common + setOf(
+                "uuid", "congestion-controller", "congestion-control", "udp-relay-mode", "udp-over-stream",
+                "zero-rtt-handshake", "heartbeat", "network",
+            )
             "anytls" -> common + setOf("idle-session-check-interval", "idle-session-timeout", "min-idle-session")
             else -> error("Unknown protocol")
         }
@@ -172,7 +204,9 @@ internal object ModernProtocolParser {
         }
         bean.serverAddress = fields.text("server")
         bean.serverPort = integer(fields["port"])
-        if (bean is Hysteria2Bean && bean.serverPort == 0 && bean.serverPorts.isNotBlank()) bean.serverPort = bean.serverPorts.substringBefore(',').substringBefore(':').substringBefore('-').toInt()
+        if (bean is Hysteria2Bean && bean.serverPort == 0 && bean.serverPorts.isNotBlank()) {
+            bean.serverPort = bean.serverPorts.substringBefore(',').substringBefore(':').substringBefore('-').toInt()
+        }
         bean.name = fields.text("name")
         bean.password = fields.text("password")
         bean.sni = fields.text("sni").ifEmpty { fields.text("servername") }

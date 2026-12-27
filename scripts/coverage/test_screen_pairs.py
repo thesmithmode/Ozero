@@ -8,9 +8,13 @@ from pathlib import Path
 from scripts.coverage.screen_pairs import HERE, check_screens, check_shard_reports, shard_for, validate_manifest
 
 
-def png(width, height):
-    chunk = struct.pack(">4sIIBBBBB", b"IHDR", width, height, 8, 6, 0, 0, 0)
-    return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + chunk + struct.pack(">I", zlib.crc32(chunk))
+def png(width, height, pixels=None, colour=6):
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    header = struct.pack(">IIBBBBB", width, height, 8, colour, 0, 0, 0)
+    if pixels is None:
+        pixels = (b"\0" + b"\0" * (width * (3 if colour == 2 else 4))) * height
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b"")
 
 
 class ScreenPairTest(unittest.TestCase):
@@ -41,6 +45,29 @@ class ScreenPairTest(unittest.TestCase):
             damaged[-1] ^= 1
             (root / "home.png").write_bytes(damaged)
             self.assertTrue(check_screens(root, pairs, "android"))
+
+    def test_header_only_and_truncated_image_fail(self):
+        pairs = [{"file": "home.png", "width": 360, "height": 640,
+                  "desktop_class": "ru.ozero.desktop.HomeTest"}]
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "home.png"
+            complete = png(360, 640)
+            for incomplete in (complete[:33], complete[:-12], complete[:-1], png(360, 640, b"\0")):
+                path.write_bytes(incomplete)
+                self.assertTrue(check_screens(path.parent, pairs, "android"))
+                self.assertTrue(check_screens(path.parent, pairs, "desktop"))
+
+    def test_rgb_and_rgba_captures_are_accepted_but_invalid_scanlines_fail(self):
+        pairs = [{"file": "home.png", "width": 2, "height": 1,
+                  "desktop_class": "ru.ozero.desktop.HomeTest"}]
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "home.png"
+            for colour in (2, 6):
+                path.write_bytes(png(2, 1, colour=colour))
+                self.assertEqual([], check_screens(path.parent, pairs, "android"))
+                self.assertEqual([], check_screens(path.parent, pairs, "desktop"))
+            path.write_bytes(png(2, 1, b"\x05" + b"\0" * 8))
+            self.assertTrue(check_screens(path.parent, pairs, "android"))
 
     def test_manifest_rejects_missing_duplicate_or_changed_pair(self):
         from scripts.coverage.screen_pairs import EXPECTED_PAIRS, validate_manifest

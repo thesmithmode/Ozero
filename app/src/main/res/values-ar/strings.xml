@@ -96,6 +96,7 @@
     <string name="split_tunnel_short_all">الكل</string>
     <string name="split_tunnel_short_bypass_lan">بدون LAN</string>
     <string name="split_tunnel_short_allowlist">قائمة سماح</string>
+    <string name="singbox_exclude_countries">استبعاد البلدان</string>
     <string name="split_tunnel_short_blocklist">قائمة حظر</string>
 
     <string name="servers_title">الخوادم — قفزة مزدوجة</string>

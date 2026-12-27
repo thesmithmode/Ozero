@@ -202,7 +202,6 @@ class ByeDpiEngine(
     private fun rotateProxyLane(reason: String) {
         proxyDispatcher = newProxyDispatcher()
         proxyScope = CoroutineScope(SupervisorJob() + (testDispatcherOverride ?: proxyDispatcher))
-        nativeMayBeWedged.set(false)
         PersistentLoggers.warn(TAG, "$reason — new ByeDPI proxy lane")
     }
 

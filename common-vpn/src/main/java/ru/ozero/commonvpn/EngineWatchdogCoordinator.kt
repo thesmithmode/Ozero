@@ -124,10 +124,7 @@ class EngineWatchdogCoordinator(
                                     "($consecutiveRecoverFailures/$PEER_WATCHDOG_MAX_FAILED_RECOVERS)",
                             )
                             if (consecutiveRecoverFailures >= PEER_WATCHDOG_MAX_FAILED_RECOVERS) {
-                                if (generation != watcherGeneration.get() || stopping.get()) return@launch
-                                if (!retryConfirmedFailure(engineId)) {
-                                    handleEngineFailure(engineId, "peer watchdog recover failed: ${result.reason}")
-                                }
+                                handleFinalPeerFailure(engineId, generation, result.reason)
                                 return@launch
                             }
                             zeroPeersPolls = 0
@@ -142,6 +139,13 @@ class EngineWatchdogCoordinator(
             }
         }
         peerWatchJobRef.set(job)
+    }
+
+    private suspend fun handleFinalPeerFailure(engineId: EngineId, generation: Long, reason: String) {
+        if (generation != watcherGeneration.get() || stopping.get()) return
+        if (!retryConfirmedFailure(engineId)) {
+            handleEngineFailure(engineId, "peer watchdog recover failed: $reason")
+        }
     }
 
     fun startRoutedProbeWatchdog(engineId: EngineId, probeEngineId: EngineId = engineId) {

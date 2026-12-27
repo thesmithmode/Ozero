@@ -257,7 +257,8 @@ internal class DesktopAppState(
     val warpProfileStore = run { DesktopWarpProfileStore() }
     val loadedWarpProfiles = run { runCatching { warpProfileStore.load() } }
     var warpProfileStoreAvailable by mutableStateOf(loadedWarpProfiles.isSuccess)
-    var warpProfiles: List<DesktopWarpProfileSlot> by invalidatingConfigState(loadedWarpProfiles.getOrDefault(emptyList()))
+    var warpProfiles: List<DesktopWarpProfileSlot> by
+        invalidatingConfigState(loadedWarpProfiles.getOrDefault(emptyList()))
     val masqueProfileStore = run { DesktopMasqueProfileStore() }
     val loadedMasqueSettings = run { runCatching { masqueProfileStore.load() } }
     var masqueSettings: DesktopMasqueSettings by

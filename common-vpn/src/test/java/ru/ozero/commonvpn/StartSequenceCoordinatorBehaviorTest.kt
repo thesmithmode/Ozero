@@ -49,6 +49,22 @@ import kotlin.test.assertTrue
 class StartSequenceCoordinatorBehaviorTest {
 
     @Test
+    fun `changing automatic selection during cleanup prevents retry`() = runTest {
+        val initial = SettingsModel(trafficMode = TrafficMode.PROXY, manualEngine = null,
+            engineAutoPriority = listOf(EngineId.BYEDPI, EngineId.WARP))
+        val settings = MutableStateFlow(initial)
+        val first = FakeEnginePlugin(EngineId.BYEDPI, 2080, capabilities = standaloneProxyCapabilities(),
+            onStop = { settings.value = initial.copy(manualEngine = EngineId.BYEDPI) })
+        val second = FakeEnginePlugin(EngineId.WARP, 2081, capabilities = standaloneProxyCapabilities())
+        val fixture = startFixture(first, second, settings = initial, settingsFlow = settings, network = { 1 })
+        fixture.coordinator.run()
+        val retry = fixture.coordinator.claimConfirmedFailure(first.id)
+        assertTrue(retry != null)
+        retry()
+        assertEquals(0, second.startedConfigs.size)
+    }
+
+    @Test
     fun `confirmed failure after connection tries the next auto engine once`() = runTest {
         val first = FakeEnginePlugin(EngineId.BYEDPI, 2080, capabilities = standaloneProxyCapabilities())
         val second = FakeEnginePlugin(EngineId.WARP, 2081, capabilities = standaloneProxyCapabilities())
@@ -1623,13 +1639,32 @@ class StartSequenceCoordinatorBehaviorTest {
         val lockdown = mockk<ParcelFileDescriptor>(relaxed = true)
         val lockdownBuilder = mockk<VpnService.Builder> { every { establish() } returns lockdown }
         val failedBuilder = mockk<VpnService.Builder> { every { establish() } returns null }
-        every { fixture.tunBuilderHelper.buildTunBuilder(any(), any(), any(), any()) } returns lockdownBuilder
-        every { fixture.tunBuilderHelper.buildTunBuilder(any(), any(), any()) } returns failedBuilder
+        every { fixture.tunBuilderHelper.buildTunBuilder(any(), any(), any(), any()) } returnsMany
+            listOf(lockdownBuilder, failedBuilder)
         every { fixture.engineWatchdog.handleEngineFailure(any(), any()) } returns true
         fixture.coordinator.run()
         assertEquals(0, second.startedConfigs.size)
         assertEquals(lockdown, fixture.state.lockdownStartupFdRef.get())
         verify(exactly = 0) { lockdown.close() }
+    }
+
+    @Test
+    fun `failed TUN establishment does not retry after permission is revoked`() = runTest {
+        val first = FakeEnginePlugin(EngineId.BYEDPI, capabilities = tunnelCapabilities())
+        val second = FakeEnginePlugin(EngineId.WARP, capabilities = tunnelCapabilities())
+        val fixture = startFixture(
+            first,
+            second,
+            settings = SettingsModel(manualEngine = null, engineAutoPriority = listOf(first.id, second.id)),
+            vpnPermissionGranted = { false },
+        )
+        val failedBuilder = mockk<VpnService.Builder> { every { establish() } returns null }
+        every { fixture.tunBuilderHelper.buildTunBuilder(any(), any(), any()) } returns failedBuilder
+
+        fixture.coordinator.run()
+
+        assertEquals(1, first.startedConfigs.size)
+        assertEquals(0, second.startedConfigs.size)
     }
 
     @Test
@@ -1705,6 +1740,31 @@ class StartSequenceCoordinatorBehaviorTest {
     }
 
     @Test
+    fun `changed network during successful start terminates without next engine`() = runTest {
+        var network = 1
+        val first = FakeEnginePlugin(EngineId.BYEDPI, capabilities = standaloneProxyCapabilities(), onStart = { network = 2 })
+        val second = FakeEnginePlugin(EngineId.WARP, capabilities = standaloneProxyCapabilities())
+        val fixture = startFixture(first, second, settings = SettingsModel(trafficMode = TrafficMode.PROXY,
+            engineAutoPriority = listOf(first.id, second.id)), network = { network })
+        fixture.coordinator.run()
+        assertTrue(fixture.stopRequested.get())
+        assertEquals(0, second.startedConfigs.size)
+    }
+
+    @Test
+    fun `changing automatic selection to manual during successful startup terminates stale session`() = runTest {
+        val initial = SettingsModel(trafficMode = TrafficMode.PROXY, engineAutoPriority = listOf(EngineId.BYEDPI, EngineId.WARP))
+        val settings = MutableStateFlow(initial)
+        val first = FakeEnginePlugin(EngineId.BYEDPI, capabilities = standaloneProxyCapabilities(),
+            onStart = { settings.value = initial.copy(manualEngine = EngineId.WARP) })
+        val second = FakeEnginePlugin(EngineId.WARP, capabilities = standaloneProxyCapabilities())
+        val fixture = startFixture(first, second, settings = initial, settingsFlow = settings, network = { 1 })
+        fixture.coordinator.run()
+        assertTrue(fixture.stopRequested.get())
+        assertEquals(0, second.startedConfigs.size)
+    }
+
+    @Test
     fun `manual success clears the prior failure on its network`() = runTest {
         val history = EngineAttemptHistory { 0L }
         history.failed(1, EngineId.BYEDPI)
@@ -1724,6 +1784,7 @@ class StartSequenceCoordinatorBehaviorTest {
         chainOrchestrator: ChainOrchestrator = ChainOrchestrator(engines.toSet()),
         history: EngineAttemptHistory? = null,
         network: () -> Any? = { null },
+        vpnPermissionGranted: () -> Boolean = { true },
     ): StartFixture {
         val tunnelController = TunnelController()
         val healthMonitor = mockk<HealthMonitor>(relaxed = true)
@@ -1774,6 +1835,7 @@ class StartSequenceCoordinatorBehaviorTest {
             stopVpnRequest = { stopRequested.set(true) },
             attemptHistory = history,
             physicalNetwork = network,
+            vpnPermissionGranted = vpnPermissionGranted,
         )
         return StartFixture(
             coordinator = coordinator,

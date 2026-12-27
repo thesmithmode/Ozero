@@ -105,6 +105,30 @@ class DesktopSubscriptionStore(
     @Throws(IOException::class)
     fun save(groups: List<DesktopSubscriptionGroup>) {
         validateGroups(groups)
+        val contents = encode(groups)
+        try {
+            restore(contents)
+        } finally {
+            contents.fill(0)
+        }
+    }
+
+    /** Check the exact encoded size without creating or replacing a file. */
+    internal fun canStore(groups: List<DesktopSubscriptionGroup>): Boolean {
+        try {
+            validateGroups(groups)
+        } catch (_: IllegalArgumentException) {
+            return false
+        }
+        val contents = encode(groups)
+        return try {
+            contents.size <= MAX_STORE_BYTES
+        } finally {
+            contents.fill(0)
+        }
+    }
+
+    private fun encode(groups: List<DesktopSubscriptionGroup>): ByteArray {
         val groupArray = JSONArray()
         groups.sortedBy(DesktopSubscriptionGroup::userOrder).forEach { group ->
             val profileArray = JSONArray()
@@ -135,13 +159,8 @@ class DesktopSubscriptionStore(
                     .put("profiles", profileArray),
             )
         }
-        val contents = JSONObject().put("version", VERSION).put("groups", groupArray)
+        return JSONObject().put("version", VERSION).put("groups", groupArray)
             .toString().toByteArray(Charsets.UTF_8)
-        try {
-            restore(contents)
-        } finally {
-            contents.fill(0)
-        }
     }
 
     /** Restores a bounded snapshot or the original absence of the store. */

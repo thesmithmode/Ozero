@@ -55,6 +55,7 @@ import ru.ozero.singboxroom.entity.SubscriptionGroup
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class EngineScreenRecompositionTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+    private val chainModel = singboxChainTestViewModel()
 
     private fun tag(id: String) = rule.onNodeWithTag(id)
     private fun label(id: Int) = rule.activity.getString(id)
@@ -275,7 +276,9 @@ class EngineScreenRecompositionTest {
             allProfiles = listOf(server),
         )
         val controller = SingboxOwner(initial)
-        rule.setContent { OzeroTheme { SingboxEngineSettingsScreen({}, viewModel = controller.model) } }
+        rule.setContent {
+            OzeroTheme { SingboxEngineSettingsScreen({}, viewModel = controller.model, chainViewModel = chainModel) }
+        }
         val current = rule.onNodeWithText(rule.activity.getString(R.string.singbox_current_server, server.name))
         current.assertExists()
         tag("singbox_chain_add").assertIsNotEnabled()
@@ -307,7 +310,9 @@ class EngineScreenRecompositionTest {
         val opens = mutableListOf<SingboxOwner>()
         rule.setContent {
             val current = owner.value
-            OzeroTheme { SingboxEngineSettingsScreen({}, { opens += current }, current.model) }
+            OzeroTheme {
+                SingboxEngineSettingsScreen({}, { opens += current }, current.model, chainViewModel = chainModel)
+            }
         }
         val advanced = tag("singbox_advanced_settings_button")
         advanced.performClick()
@@ -375,7 +380,9 @@ class EngineScreenRecompositionTest {
         val first = SingboxOwner(initial)
         val next = SingboxOwner(initial.copy(selectedProfileId = c.id, chainProfileIds = listOf(d.id, b.id)))
         val owner = mutableStateOf(first)
-        rule.setContent { OzeroTheme { SingboxEngineSettingsScreen({}, viewModel = owner.value.model) } }
+        rule.setContent {
+            OzeroTheme { SingboxEngineSettingsScreen({}, viewModel = owner.value.model, chainViewModel = chainModel) }
+        }
         val add = tag("singbox_chain_add")
         val remove = rule.onAllNodesWithContentDescription(label(R.string.singbox_chain_remove))
         remove[0].performClick()

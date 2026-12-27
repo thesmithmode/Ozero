@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import ru.ozero.corestorage.dao.AppSplitRuleDao
 import ru.ozero.corestorage.entity.AppSplitRule
 import ru.ozero.enginescore.settings.AutoStartGateway
@@ -66,8 +67,15 @@ class AppBackupManager(
             splitRules = splitRules,
             strategy = strategy,
             masque = if (BackupCategory.MASQUE in categories) exportMasque() else null,
-            singbox = if (BackupCategory.SINGBOX in categories) singboxProvider?.export() else null,
+            singbox = if (BackupCategory.SINGBOX in categories) exportSingbox(prefs) else null,
         )
+    }
+
+    private suspend fun exportSingbox(prefs: Preferences): BackupSingbox? {
+        val provider = singboxProvider ?: return null
+        val enabled = prefs[SettingsKeys.SINGBOX_USE_BYEDPI_UPSTREAM] == true
+        val snapshot = provider.export() ?: if (enabled) BackupSingbox("""{"groups":[],"chain":[]}""") else return null
+        return BackupSingbox(JSONObject(snapshot.json).put("byeDpiUpstream", enabled).toString())
     }
 
     private suspend fun exportMasque(): BackupMasque? {
@@ -208,7 +216,16 @@ class AppBackupManager(
         // Sing-box validates and stages all relationships before writing. Fail before changing
         // unrelated settings if this selected section cannot be restored on the device.
         data.singbox?.takeIf { BackupCategory.SINGBOX in categories }?.let {
-            requireNotNull(singboxProvider) { "Sing-box restore unavailable" }.restore(it)
+            val json = JSONObject(it.json)
+            val raw = if (json.has("byeDpiUpstream")) json.get("byeDpiUpstream") else false
+            require(raw is Boolean) { "Invalid sing-box upstream flag" }
+            val provider = requireNotNull(singboxProvider) { "Sing-box restore unavailable" }
+            withContext(NonCancellable) {
+                // Enable protection before restoring an upstream-dependent selection; disable only after success.
+                if (raw) ozeroSettings.edit { prefs -> prefs[SettingsKeys.SINGBOX_USE_BYEDPI_UPSTREAM] = true }
+                provider.restore(it)
+                if (!raw) ozeroSettings.edit { prefs -> prefs[SettingsKeys.SINGBOX_USE_BYEDPI_UPSTREAM] = false }
+            }
         }
         val strategy = data.strategy?.takeIf { BackupCategory.STRATEGY in categories }
         val pairedStrategy = strategy?.takeIf {

@@ -1,5 +1,11 @@
 package ru.ozero.singboxconfig
 
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import org.json.JSONObject
 import org.junit.jupiter.api.Test
 import ru.ozero.singboxfmt.AbstractBean
@@ -8,12 +14,6 @@ import ru.ozero.singboxfmt.Hysteria2Bean
 import ru.ozero.singboxfmt.KryoSerializer
 import ru.ozero.singboxfmt.ModernTlsBean
 import ru.ozero.singboxfmt.TuicBean
-import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
-import kotlin.test.assertIs
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 class ModernOutboundConfigTest {
     @Test

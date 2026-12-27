@@ -56,10 +56,10 @@ import ru.ozero.singboxfmt.StandardV2RayBean
 import ru.ozero.singboxfmt.TrojanBean
 import ru.ozero.singboxfmt.VLESSBean
 import ru.ozero.singboxfmt.VMessBean
+import ru.ozero.singboxfmt.filterSingboxAutomaticProfilesByGroup
 import ru.ozero.singboxfmt.protocolLabel
 import ru.ozero.singboxroom.dao.ProxyChainDao
 import ru.ozero.singboxroom.dao.ProxyProfileDao
-import ru.ozero.singboxfmt.filterSingboxAutomaticProfiles
 import ru.ozero.singboxroom.entity.ProxyProfile
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -229,6 +229,9 @@ class SingboxEngine @Inject constructor(
     override suspend fun start(config: EngineConfig, upstream: Upstream): StartResult {
         require(config is EngineConfig.Singbox) { "SingboxEngine requires EngineConfig.Singbox" }
         return lifecycleMutex.withLock {
+            if (unconfirmedStopProxy != null) {
+                return@withLock StartResult.Failure("previous sing-box runtime has not stopped")
+            }
             val generation = lifecycleGeneration.incrementAndGet()
             activeProfileId = config.profileId
 
@@ -727,7 +730,7 @@ class SingboxEngine @Inject constructor(
             activeAutoSelect = false
             activeTunAutoSelect = false
             activeSocksPort = 0
-            val p = proxy
+            val p = proxy ?: unconfirmedStopProxy
             if (p != null) {
                 val stopped = runCatching {
                     val stopped = p.stopAndWait(runtimeOwnerId, REMOTE_STOP_TIMEOUT_MS)
@@ -735,12 +738,13 @@ class SingboxEngine @Inject constructor(
                     stopped
                 }.onFailure { logConfigException("proxy stop", it) }.getOrDefault(false)
                 retryStopConfirmed = stopped
-                if (!stopped) return@withLock
+                unconfirmedStopProxy = if (stopped) null else p
             }
             close()
         }
     }
 
+    private var unconfirmedStopProxy: ISingboxEngineProcess? = null
     @Volatile private var retryStopConfirmed = true
     override fun isStoppedForRetry(): Boolean = retryStopConfirmed
 
@@ -1002,11 +1006,16 @@ class SingboxEngine @Inject constructor(
 
     private suspend fun loadAutomaticCandidates(prefs: Preferences): List<ProxyProfile> {
         val group = prefs[SINGBOX_AUTO_GROUP_KEY]
-        if (group == null) return profileDao.getAutoCandidatesFlow(MAX_AUTO_PROFILE_SCAN).first()
-        val profiles = profileDao.getByGroupIdFlow(group).first()
-        return filterSingboxAutomaticProfiles(
-            profiles, group, prefs[singboxExcludedCountriesKey(group)].orEmpty(), MAX_AUTO_PROFILE_SCAN,
-            ProxyProfile::groupId, ProxyProfile::name,
+        val hasExclusions = prefs.asMap().any { (key, value) ->
+            key.name.startsWith("singbox_auto_excluded_countries_") && value is Set<*> && value.isNotEmpty()
+        }
+        if (group == null && !hasExclusions) return profileDao.getAutoCandidatesFlow(MAX_AUTO_PROFILE_SCAN).first()
+        val profiles = if (group == null) profileDao.getAllFlow().first() else profileDao.getByGroupIdFlow(group).first()
+        val exclusions = profiles.map(ProxyProfile::groupId).distinct().associateWith {
+            prefs[singboxExcludedCountriesKey(it)].orEmpty()
+        }
+        return filterSingboxAutomaticProfilesByGroup(
+            profiles, group, exclusions, MAX_AUTO_PROFILE_SCAN, ProxyProfile::groupId, ProxyProfile::name,
         )
     }
 

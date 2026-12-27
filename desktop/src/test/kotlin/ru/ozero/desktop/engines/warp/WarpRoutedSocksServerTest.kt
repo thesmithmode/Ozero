@@ -363,6 +363,7 @@ class WarpRoutedSocksServerTest {
 
     @Test
     fun `TCP CONNECT relays only to permitted destination and closes before route release`() {
+        val confirmedWarp = AtomicInteger()
         ServerSocket(0, 1, LOOPBACK).use { upstream ->
             val upstreamThread = Thread {
                 upstream.accept().use { socket ->
@@ -377,6 +378,7 @@ class WarpRoutedSocksServerTest {
                 routeActive::get,
                 hostnameResolver = { error("Numeric IP destinations must not use DNS") },
                 destinationAllowed = { it.isLoopbackAddress },
+                onConfirmedWarpTcp = { confirmedWarp.incrementAndGet() },
             )
             val endpoint = server.start()
             Socket(endpoint.host, endpoint.port).use { client ->
@@ -394,6 +396,7 @@ class WarpRoutedSocksServerTest {
                 assertEquals(11, input.read())
                 assertEquals(12, input.read())
                 assertEquals(13, input.read())
+                assertEquals(0, confirmedWarp.get())
                 routeActive.set(false)
                 server.close()
                 assertEquals(-1, input.read())

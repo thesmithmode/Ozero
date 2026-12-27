@@ -795,7 +795,6 @@ private fun addAnyTlsOptions(out: JSONObject, bean: AnyTlsBean) {
     if (bean.minIdleSession != 0) out.put("min_idle_session", bean.minIdleSession)
 }
 
-
 private fun AbstractBean.hasRoutableServerAddress(): Boolean {
     val host = serverAddress.trim().trim('[', ']').lowercase()
     return host.isNotEmpty() &&

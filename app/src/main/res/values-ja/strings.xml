@@ -96,6 +96,7 @@
     <string name="split_tunnel_short_all">全</string>
     <string name="split_tunnel_short_bypass_lan">LAN除外</string>
     <string name="split_tunnel_short_allowlist">許可</string>
+    <string name="singbox_exclude_countries">国を除外</string>
     <string name="split_tunnel_short_blocklist">遮断</string>
 
     <string name="servers_title">サーバー — ダブルホップ</string>

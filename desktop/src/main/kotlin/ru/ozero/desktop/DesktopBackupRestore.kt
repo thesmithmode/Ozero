@@ -111,9 +111,12 @@ private fun DesktopAppState.restoredPreferences(
         urNetworkTermsAccepted = !onboardingImport && source.urNetworkTermsAccepted,
         selectedServerId = source.selectedServerId.takeIf { selected },
         singboxSelectionId = source.singboxSelectionId.takeIf {
-            source.singboxAutoSelect || selectedSingbox != null ||
-                (source.singboxPinnedProfileId != null &&
-                    source.singboxPinnedProfileId == source.selectedSingboxSubscriptionId())
+            source.singboxAutoSelect ||
+                selectedSingbox != null ||
+                (
+                    source.singboxPinnedProfileId != null &&
+                        source.singboxPinnedProfileId == source.selectedSingboxSubscriptionId()
+                )
         },
         fptnSniDomain = if (backup.containsFptnTokenSection) source.fptnSniDomain else userPreferences.fptnSniDomain,
         fptnBypassMethod = if (backup.containsFptnTokenSection) {

@@ -932,12 +932,13 @@ private fun DesktopAppState.startDesktopSelection(
     val expectedPriority = userPreferences.engineAutoPriority.toList()
     val configurationRevision = autoHistory.revision()
     val selectionCurrent = {
-        autoHistory.isCurrent(configurationRevision) && if (manualEngineId == null) {
-            userPreferences.effectiveManualEngineId() == null &&
-                userPreferences.engineAutoPriority == expectedPriority
-        } else {
-            userPreferences.effectiveManualEngineId() == manualEngineId
-        }
+        autoHistory.isCurrent(configurationRevision) &&
+            if (manualEngineId == null) {
+                userPreferences.effectiveManualEngineId() == null &&
+                    userPreferences.engineAutoPriority == expectedPriority
+            } else {
+                userPreferences.effectiveManualEngineId() == manualEngineId
+            }
     }
     val selection = DesktopSelection(
         priority.takeIf { manualEngineId == null }, retryPrompt != null, retryGuard, operaGuard,
@@ -962,7 +963,8 @@ private fun DesktopAppState.startDesktopSelection(
         },
         allowFallback = selection.autoPriority != null,
         selectionCurrent = {
-            selectionCurrent() && autoHistorySelection.value.isCurrent() &&
+            selectionCurrent() &&
+                autoHistorySelection.value.isCurrent() &&
                 autoHistorySelection.value.sameNetwork(DesktopPhysicalNetworkFingerprint.currentForPolicy())
         },
         onOutcome = { engine, outcome ->

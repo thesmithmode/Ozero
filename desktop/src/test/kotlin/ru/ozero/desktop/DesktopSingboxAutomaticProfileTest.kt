@@ -53,18 +53,39 @@ internal class DesktopSingboxAutomaticProfileTest {
     @Test
     fun `group policy filters excluded countries before building URLTest`() {
         val first = autoSubscription("first.example", "second.example")
-        val selected = first.copy(profiles = listOf(
-            first.profiles[0].copy(name = "🇩🇪 Germany"),
-            first.profiles[1].copy(name = "🇫🇷 France"),
-        ))
+        val selected = first.copy(
+            profiles = listOf(
+                first.profiles[0].copy(name = "🇩🇪 Germany"),
+                first.profiles[1].copy(name = "🇫🇷 France"),
+            ),
+        )
         val other = autoSubscription("third.example")
-        val plan = createDesktopSingboxAutomaticPlan(listOf(other, selected), emptyList(), false, selected.id, setOf("DE"))
+        val plan = createDesktopSingboxAutomaticPlan(
+            listOf(other, selected), emptyList(), false, selected.id, setOf("DE"),
+        )
         assertEquals(1, plan.candidateCount)
         val outbounds = JSONObject(plan.profile.sourceJson).getJSONArray("outbounds")
         assertEquals("second.example", outbounds.getJSONObject(1).getString("server"))
         assertThrows(IllegalArgumentException::class.java) {
             createDesktopSingboxAutomaticPlan(listOf(other), emptyList(), false, selected.id, emptySet())
         }
+    }
+
+    @Test
+    fun `global auto excludes countries only in their configured group and invalidates cache`() {
+        val firstBase = autoSubscription((1..51).map { "excluded$it.example" }, order = 0)
+        val secondBase = autoSubscription("allowed.example", order = 1)
+        val first = firstBase.copy(profiles = firstBase.profiles.map { it.copy(name = "DE-01") })
+        val second = secondBase.copy(profiles = secondBase.profiles.map { it.copy(name = "DE-02") })
+        val groups = listOf(first, second)
+        val catalog = DesktopSingboxAutomaticCatalog()
+        assertEquals(50, catalog.plan(groups, emptyList(), false).getOrThrow().candidateCount)
+        val plan = catalog.plan(
+            groups, emptyList(), false, excludedCountriesByGroup = mapOf(first.id to setOf("DE")),
+        ).getOrThrow()
+        assertEquals(1, plan.candidateCount)
+        val outbounds = JSONObject(plan.profile.sourceJson).getJSONArray("outbounds")
+        assertEquals("allowed.example", outbounds.getJSONObject(1).getString("server"))
     }
 
     @Test

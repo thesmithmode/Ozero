@@ -21,6 +21,7 @@ internal class MainProfileFileImportTest : MainOrchestrationFixture() {
         val json = cachedSource("Manual").profiles.first().profileJson
         val file = home.resolve("manual.json").toFile().apply { writeText(json) }
         val prefs = DesktopPreferencesStore()
+        val initial = prefs.load()
         app(SettingsDestination.Singbox) { fixture ->
             fixture.singboxProfileFile = file
             openSingboxAdd("Загрузить из файла")
@@ -36,8 +37,9 @@ internal class MainProfileFileImportTest : MainOrchestrationFixture() {
             click("Сохранить выбранный профиль")
             onNodeWithText("Выбор сохранён").assertIsNotEnabled()
             val saved = prefs.load()
-            assertEquals("singbox", saved.lastEngineId)
-            assertTrue(saved.selectedServerId.orEmpty().matches(Regex("sb-[a-f0-9]{48}")))
+            assertEquals(initial.lastEngineId, saved.lastEngineId)
+            assertEquals(initial.selectedServerId, saved.selectedServerId)
+            assertTrue(saved.singboxSelectionId.orEmpty().matches(Regex("sb-[a-f0-9]{48}")))
             assertFalse(DesktopPaths.current.preferences().toFile().readText().contains("node0.example"))
             assertTrue(DesktopSubscriptionStore().load().isEmpty())
         }

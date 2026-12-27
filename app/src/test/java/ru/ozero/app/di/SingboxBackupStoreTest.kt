@@ -32,6 +32,9 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import ru.ozero.app.ui.settings.engines.singbox.SingboxProbeService
 import ru.ozero.corebackup.BackupSingbox
+import ru.ozero.enginesingbox.SINGBOX_AUTO_GROUP_KEY
+import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
+import ru.ozero.enginesingbox.singboxExcludedCountriesKey
 import ru.ozero.singboxfmt.KryoSerializer
 import ru.ozero.singboxfmt.ShadowsocksBean
 import ru.ozero.singboxfmt.TrojanBean
@@ -141,6 +144,49 @@ class SingboxBackupStoreTest {
     }
 
     @Test
+    fun automaticPolicyRoundTripsWithRemappedIdsAndLegacyArchiveClearsPolicy() = runBlocking {
+        val source = database()
+        val a = source.subscriptionGroupDao().insert(SubscriptionGroup(name = "A"))
+        val b = source.subscriptionGroupDao().insert(SubscriptionGroup(name = "B"))
+        val profile = source.proxyProfileDao().insert(row(b, "Pinned"))
+        val sourcePrefs = Prefs()
+        sourcePrefs.edit {
+            it[SingboxProbeService.SELECTED_PROFILE_KEY] = -1L
+            it[SINGBOX_AUTO_GROUP_KEY] = b
+            it[SINGBOX_PINNED_PROFILE_KEY] = profile
+            it[singboxExcludedCountriesKey(a)] = setOf("DE")
+            it[singboxExcludedCountriesKey(b)] = setOf("JP")
+        }
+        val archive = requireNotNull(SingboxBackupStore(source, sourcePrefs, context).export())
+        val destination = database()
+        val old = destination.subscriptionGroupDao().insert(SubscriptionGroup(id = 100, name = "Old"))
+        destination.proxyProfileDao().insert(row(old, "Old").copy(id = 100))
+        val prefs = Prefs()
+        prefs.edit { it[singboxExcludedCountriesKey(old)] = setOf("FR") }
+        val store = SingboxBackupStore(destination, prefs, context)
+        store.restore(archive)
+        val groups = destination.subscriptionGroupDao().getAll()
+        val newA = groups.single { it.name == "A" }.id
+        val newB = groups.single { it.name == "B" }.id
+        val newProfile = destination.proxyProfileDao().getByGroupId(newB).single().id
+        val restored = prefs.data.first()
+        assertEquals(newB, restored[SINGBOX_AUTO_GROUP_KEY])
+        assertEquals(newProfile, restored[SINGBOX_PINNED_PROFILE_KEY])
+        assertEquals(setOf("DE"), restored[singboxExcludedCountriesKey(newA)])
+        assertEquals(setOf("JP"), restored[singboxExcludedCountriesKey(newB)])
+        assertNull(restored[singboxExcludedCountriesKey(old)])
+
+        val legacy = JSONObject(archive.json).apply {
+            remove("autoGroup"); remove("pinnedProfile"); remove("autoExcludedCountries")
+        }
+        store.restore(BackupSingbox(legacy.toString()))
+        val cleared = prefs.data.first()
+        assertNull(cleared[SINGBOX_AUTO_GROUP_KEY])
+        assertNull(cleared[SINGBOX_PINNED_PROFILE_KEY])
+        assertTrue(cleared.asMap().keys.none { it.name.startsWith("singbox_auto_excluded_countries_") })
+    }
+
+    @Test
     fun brokenReferencesAndPreferencesFailureLeaveExistingDatabaseUntouched() = runBlocking {
         val db = database()
         val group = db.subscriptionGroupDao().insert(SubscriptionGroup(name = "Original"))
@@ -150,6 +196,12 @@ class SingboxBackupStoreTest {
         prefs.edit { it[SingboxProbeService.SELECTED_PROFILE_KEY] = -1L }
         val store = SingboxBackupStore(db, prefs, context)
         val valid = requireNotNull(store.export())
+        val missingGroup = BackupSingbox(JSONObject(valid.json).put("autoGroup", group + 300L).toString())
+        val missingPin = BackupSingbox(JSONObject(valid.json).put("pinnedProfile", item + 300L).toString())
+        val invalidExclusions = BackupSingbox(JSONObject(valid.json).put("autoExcludedCountries", "bad").toString())
+        assertTrue(runCatching { store.restore(invalidExclusions) }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { store.restore(missingGroup) }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { store.restore(missingPin) }.exceptionOrNull() is IllegalArgumentException)
         val missing = BackupSingbox(JSONObject(valid.json).put("selected", item + 300L).toString())
         assertTrue(runCatching { store.restore(missing) }.exceptionOrNull() is IllegalArgumentException)
         prefs.failWrites = true
@@ -179,9 +231,13 @@ class SingboxBackupStoreTest {
             it[SingboxProbeService.BEAN_KEY] = row.beanBlob
         }
         val backup = requireNotNull(store.export())
+        prefs.edit { it[SINGBOX_AUTO_GROUP_KEY] = group; it[SINGBOX_PINNED_PROFILE_KEY] = oldId; it[singboxExcludedCountriesKey(group)] = setOf("DE") }
         prefs.failOnceAfterSaving = { it }
         assertTrue(runCatching { store.restore(backup) }.exceptionOrNull() is IOException)
         val afterRollback = prefs.data.first()
+        assertEquals(group, afterRollback[SINGBOX_AUTO_GROUP_KEY])
+        assertEquals(oldId, afterRollback[SINGBOX_PINNED_PROFILE_KEY])
+        assertEquals(setOf("DE"), afterRollback[singboxExcludedCountriesKey(group)])
         assertEquals(oldId, afterRollback[SingboxProbeService.SELECTED_PROFILE_KEY])
         assertTrue(row.beanBlob.contentEquals(afterRollback[SingboxProbeService.BEAN_KEY]))
         assertEquals(oldId, db.proxyProfileDao().getByGroupId(group).single().id)
@@ -323,6 +379,14 @@ class SingboxBackupStoreTest {
         db.proxyProfileDao().insert(row(group, "Still stored").copy(protocolType = 0))
         assertTrue(runCatching { store.export() }.exceptionOrNull() is IllegalArgumentException)
         assertEquals("Still stored", db.proxyProfileDao().getByGroupId(group).single().name)
+    }
+
+    @Test
+    fun backupDoesNotSilentlyDropMissingAutomaticGroupOnEmptyCatalog() = runBlocking {
+        val prefs = Prefs()
+        prefs.edit { it[SINGBOX_AUTO_GROUP_KEY] = 999L }
+        val store = SingboxBackupStore(database(), prefs, context)
+        assertTrue(runCatching { store.export() }.exceptionOrNull() is IllegalArgumentException)
     }
 
     @Test

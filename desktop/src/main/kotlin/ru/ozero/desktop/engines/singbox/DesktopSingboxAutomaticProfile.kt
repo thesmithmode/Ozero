@@ -10,7 +10,7 @@ import ru.ozero.desktop.settings.DESKTOP_SUBSCRIPTION_SOCKS_PORT
 import ru.ozero.singboxsubscription.parser.RawShareLinksParser
 import ru.ozero.singboxconfig.ConfigBuilder
 import ru.ozero.singboxfmt.normalizeSingboxUtlsFingerprint
-import ru.ozero.singboxfmt.filterSingboxAutomaticProfiles
+import ru.ozero.singboxfmt.filterSingboxAutomaticProfilesByGroup
 
 internal data class DesktopSingboxAutomaticPlan(
     val profile: SingboxDesktopProfile,
@@ -25,6 +25,7 @@ internal class DesktopSingboxAutomaticCatalog {
         val ipv6Enabled: Boolean,
         val groupId: String?,
         val excludedCountries: Set<String>,
+        val excludedCountriesByGroup: Map<String, Set<String>>,
         val result: Result<DesktopSingboxAutomaticPlan>,
     )
 
@@ -36,13 +37,24 @@ internal class DesktopSingboxAutomaticCatalog {
         ipv6Enabled: Boolean,
         groupId: String? = null,
         excludedCountries: Set<String> = emptySet(),
+        excludedCountriesByGroup: Map<String, Set<String>> = emptyMap(),
     ): Result<DesktopSingboxAutomaticPlan> {
         snapshot?.takeIf {
-            it.groups === groups && it.wrapperIds == wrapperIds && it.ipv6Enabled == ipv6Enabled &&
-                it.groupId == groupId && it.excludedCountries == excludedCountries
+            it.groups === groups &&
+                it.wrapperIds == wrapperIds &&
+                it.ipv6Enabled == ipv6Enabled &&
+                it.groupId == groupId &&
+                it.excludedCountries == excludedCountries &&
+                it.excludedCountriesByGroup == excludedCountriesByGroup
         }?.let { return it.result }
-        val result = runCatching { createDesktopSingboxAutomaticPlan(groups, wrapperIds, ipv6Enabled, groupId, excludedCountries) }
-        snapshot = Snapshot(groups, wrapperIds, ipv6Enabled, groupId, excludedCountries, result)
+        val result = runCatching {
+            createDesktopSingboxAutomaticPlan(
+                groups, wrapperIds, ipv6Enabled, groupId, excludedCountries, excludedCountriesByGroup,
+            )
+        }
+        snapshot = Snapshot(
+            groups, wrapperIds, ipv6Enabled, groupId, excludedCountries, excludedCountriesByGroup, result,
+        )
         return result
     }
 }
@@ -53,6 +65,7 @@ internal fun createDesktopSingboxAutomaticPlan(
     ipv6Enabled: Boolean,
     groupId: String? = null,
     excludedCountries: Set<String> = emptySet(),
+    excludedCountriesByGroup: Map<String, Set<String>> = emptyMap(),
 ): DesktopSingboxAutomaticPlan {
     val profiles = groups.sortedBy(DesktopSubscriptionGroup::userOrder)
         .flatMap(DesktopSubscriptionGroup::profiles)
@@ -69,10 +82,16 @@ internal fun createDesktopSingboxAutomaticPlan(
     val budgets = ConfigBuilder.cachedAutoProxyCandidateBudgets(wrappers, DESKTOP_SUBSCRIPTION_SOCKS_PORT, ipv6Enabled)
     require(budgets[1] > 0) { "Цепочка sing-box слишком велика для автоматического выбора." }
     val eligible = groups.sortedBy(DesktopSubscriptionGroup::userOrder)
-        .asSequence().filter { groupId == null || it.id == groupId }.flatMap { it.profiles.asSequence() }.toList()
-    val filtered = filterSingboxAutomaticProfiles(
-        eligible, null as String?, excludedCountries, Int.MAX_VALUE, { "" }, DesktopSubscriptionProfile::name,
-    )
+        .flatMap { group -> group.profiles.map { group.id to it } }
+    val exclusions = if (excludedCountries.isEmpty()) {
+        excludedCountriesByGroup
+    } else {
+        val fallbackGroups = if (groupId == null) groups.map { it.id } else listOf(groupId)
+        fallbackGroups.associateWith { excludedCountries } + excludedCountriesByGroup
+    }
+    val filtered = filterSingboxAutomaticProfilesByGroup(
+        eligible, groupId, exclusions, Int.MAX_VALUE, { it.first }, { it.second.name },
+    ).map { it.second }
     val candidates = boundedAutomaticCandidates(filtered, wrapperIds, wrapperKeys, wrappers.size, budgets, ipv6Enabled)
     require(candidates.isNotEmpty()) { "Нет доступных серверов подписок для авто-выбора sing-box." }
     val config = ConfigBuilder.buildCachedAutoProxyConfig(
@@ -274,7 +293,7 @@ private fun validateAutomaticTransport(transport: JSONObject) {
             // malformed percent escape even in the raw query or fragment.
             key == "path" -> require(value is String && ConfigBuilder.supportsNativeHttpPath(value))
             key == "headers" -> require(
-                value is JSONObject && value.keys().asSequence().all { it == "Host" && value.get(it) is String }
+                value is JSONObject && value.keys().asSequence().all { it == "Host" && value.get(it) is String },
             )
             key == "host" && transport.optString("type") == "http" ->
                 require(value is JSONArray && (0 until value.length()).all { value.get(it) is String })
@@ -289,8 +308,13 @@ private val AUTOMATIC_PROTOCOL_FIELDS = mapOf(
     "vmess" to setOf("uuid", "alter_id", "security", "transport", "tls", "packet_encoding"),
     "trojan" to setOf("password", "transport", "tls"),
     "shadowsocks" to setOf("password", "method"),
-    "hysteria2" to setOf("password", "server_ports", "hop_interval", "up_mbps", "down_mbps", "obfs", "network", "tls"),
-    "tuic" to setOf("password", "uuid", "congestion_control", "udp_relay_mode", "udp_over_stream", "zero_rtt_handshake", "heartbeat", "network", "tls"),
+    "hysteria2" to
+        setOf("password", "server_ports", "hop_interval", "up_mbps", "down_mbps", "obfs", "network", "tls"),
+    "tuic" to
+        setOf(
+            "password", "uuid", "congestion_control", "udp_relay_mode", "udp_over_stream", "zero_rtt_handshake",
+            "heartbeat", "network", "tls",
+        ),
     "anytls" to setOf("password", "idle_session_check_interval", "idle_session_timeout", "min_idle_session", "tls"),
 )
 

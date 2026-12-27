@@ -107,6 +107,37 @@ class AppBackupManagerTest {
     }
 
     @Test
+    fun `singbox backup restores explicit upstream and old archive disables it`() = runTest {
+        val provider = object : SingboxBackupProvider {
+            override suspend fun export() = BackupSingbox("""{"groups":[],"chain":[]}""")
+            override suspend fun restore(data: BackupSingbox) = Unit
+        }
+        val manager = AppBackupManager(ozeroDs, warpStore, urnStore, splitDao, singboxProvider = provider)
+        ozeroDs.edit { it[SettingsKeys.SINGBOX_USE_BYEDPI_UPSTREAM] = true }
+        val exported = manager.export(setOf(BackupCategory.SINGBOX))
+        assertTrue(JSONObject(requireNotNull(exported.singbox).json).getBoolean("byeDpiUpstream"))
+        ozeroDs.edit { it[SettingsKeys.SINGBOX_USE_BYEDPI_UPSTREAM] = false }
+        manager.import(exported, setOf(BackupCategory.SINGBOX))
+        assertEquals(true, ozeroDs.data.first()[SettingsKeys.SINGBOX_USE_BYEDPI_UPSTREAM])
+        val old = exported.copy(singbox = BackupSingbox("""{"groups":[],"chain":[]}"""))
+        manager.import(old, setOf(BackupCategory.SINGBOX))
+        assertEquals(false, ozeroDs.data.first()[SettingsKeys.SINGBOX_USE_BYEDPI_UPSTREAM])
+    }
+
+    @Test
+    fun `failed singbox restore keeps existing upstream enabled`() = runTest {
+        val provider = object : SingboxBackupProvider {
+            override suspend fun export() = BackupSingbox("""{"groups":[],"chain":[]}""")
+            override suspend fun restore(data: BackupSingbox) { throw java.io.IOException("fixture") }
+        }
+        val manager = AppBackupManager(ozeroDs, warpStore, urnStore, splitDao, singboxProvider = provider)
+        val archive = manager.export(setOf(BackupCategory.SINGBOX))
+        ozeroDs.edit { it[SettingsKeys.SINGBOX_USE_BYEDPI_UPSTREAM] = true }
+        assertTrue(runCatching { manager.import(archive, setOf(BackupCategory.SINGBOX)) }.isFailure)
+        assertEquals(true, ozeroDs.data.first()[SettingsKeys.SINGBOX_USE_BYEDPI_UPSTREAM])
+    }
+
+    @Test
     fun `full encrypted archive restores sing-box only when selected and legacy backups remain unchanged`() = runTest {
         val snapshot = BackupSingbox("""{"groups":[],"chain":[],"selected":-1}""")
         val restored = mutableListOf<BackupSingbox>()

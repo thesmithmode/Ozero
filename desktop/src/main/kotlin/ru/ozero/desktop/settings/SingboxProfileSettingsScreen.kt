@@ -12,11 +12,9 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -97,8 +95,9 @@ internal data class SingboxSubscriptionSelection(
     val excludedCountriesByGroup: Map<String, Set<String>> = emptyMap(),
     val pinnedProfileId: String? = null,
     val onSelectAutoGroup: (String) -> Unit = {},
-    val onSetCountryExcluded: (String, String, Boolean) -> Unit = { _, _, _ -> },
+    val onSetExcludedCountries: (String, Set<String>) -> Unit = { _, _ -> },
     val onPinProfile: (DesktopSubscriptionProfile, Boolean) -> Unit = { _, _ -> },
+    val onUnpinMissingProfile: (String) -> Unit = {},
     val automaticSelected: Boolean = false,
     val automaticUnavailable: Boolean = false,
     val onSelectAutomatic: () -> Unit = {},

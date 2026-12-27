@@ -37,18 +37,34 @@ fun singboxCountryChoices(names: List<String>, excludedCountries: Set<String>): 
 
 /** Null group retains the legacy all-groups mode. Unknown country remains eligible. */
 fun <T, G> filterSingboxAutomaticProfiles(
-    profiles: List<T>,
-    group: G?,
-    excludedCountries: Set<String>,
-    limit: Int,
-    groupOf: (T) -> G,
-    nameOf: (T) -> String,
+    profiles: List<T>, group: G?, excludedCountries: Set<String>, limit: Int,
+    groupOf: (T) -> G, nameOf: (T) -> String,
+): List<T> = filterSingboxAutomaticProfilesInternal(
+    profiles, group, limit, groupOf, nameOf, { excludedCountries },
+)
+
+/** Each profile uses the exclusions of its own group, including in all-groups mode. */
+fun <T, G> filterSingboxAutomaticProfilesByGroup(
+    profiles: List<T>, group: G?, excludedCountriesByGroup: Map<G, Set<String>>, limit: Int,
+    groupOf: (T) -> G, nameOf: (T) -> String,
+): List<T> = filterSingboxAutomaticProfilesInternal(
+    profiles, group, limit, groupOf, nameOf, { excludedCountriesByGroup[it].orEmpty() },
+)
+
+private fun <T, G> filterSingboxAutomaticProfilesInternal(
+    profiles: List<T>, group: G?, limit: Int, groupOf: (T) -> G, nameOf: (T) -> String,
+    exclusions: (G) -> Set<String>,
 ): List<T> {
     if (limit <= 0) return emptyList()
-    val excluded = excludedCountries.mapNotNull(::normalizeSingboxCountry).toSet()
+    val normalized = mutableMapOf<G, Set<String>>()
     return profiles.asSequence()
         .filter { group == null || groupOf(it) == group }
-        .filter { singboxCountryFromName(nameOf(it)) !in excluded }
+        .filter { profile ->
+            val excluded = normalized.getOrPut(groupOf(profile)) {
+                exclusions(groupOf(profile)).mapNotNull(::normalizeSingboxCountry).toSet()
+            }
+            singboxCountryFromName(nameOf(profile)) !in excluded
+        }
         .take(limit)
         .toList()
 }

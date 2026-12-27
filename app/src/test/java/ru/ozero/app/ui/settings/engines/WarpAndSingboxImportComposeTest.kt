@@ -60,6 +60,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class WarpAndSingboxImportComposeTest {
     @get:Rule
     val compose = createComposeRule()
+    private val chainModel = singboxChainTestViewModel()
 
     private val app get() = ApplicationProvider.getApplicationContext<Application>()
     private val resolver get() = shadowOf(app.contentResolver)
@@ -167,7 +168,7 @@ class WarpAndSingboxImportComposeTest {
                     if (showWarp.value) {
                         WarpEngineSettingsScreen(onBack = {}, viewModel = warp)
                     } else {
-                        SingboxEngineSettingsScreen(onBack = {}, viewModel = singbox)
+                        SingboxEngineSettingsScreen(onBack = {}, viewModel = singbox, chainViewModel = chainModel)
                     }
                 }
             }
@@ -284,7 +285,9 @@ class WarpAndSingboxImportComposeTest {
         }
         compose.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
-                OzeroTheme { SingboxEngineSettingsScreen(onBack = {}, viewModel = model) }
+                OzeroTheme {
+                    SingboxEngineSettingsScreen(onBack = {}, viewModel = model, chainViewModel = chainModel)
+                }
             }
         }
         chooseSingbox(null)
@@ -340,7 +343,9 @@ class WarpAndSingboxImportComposeTest {
         }
         compose.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
-                OzeroTheme { SingboxEngineSettingsScreen(onBack = {}, viewModel = model) }
+                OzeroTheme {
+                    SingboxEngineSettingsScreen(onBack = {}, viewModel = model, chainViewModel = chainModel)
+                }
             }
         }
 

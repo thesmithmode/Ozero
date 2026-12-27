@@ -63,7 +63,9 @@ internal class MainDesktopStateBoundaryTest : MainDesktopActionFixture() {
         val id = "a".repeat(48)
         val preferences = DesktopUserPreferences(lastEngineId = "singbox", selectedServerId = "sb-$id")
         assertTrue(preferences.isLocalSingboxSelection())
-        assertTrue(preferences.copy(lastEngineId = "warp", selectedServerId = "warp-profile-1").isLocalSingboxSelection())
+        assertTrue(
+            preferences.copy(lastEngineId = "warp", selectedServerId = "warp-profile-1").isLocalSingboxSelection(),
+        )
         assertFalse(preferences.copy(singboxSelectionId = "sb-${id.uppercase()}").isLocalSingboxSelection())
     }
 }

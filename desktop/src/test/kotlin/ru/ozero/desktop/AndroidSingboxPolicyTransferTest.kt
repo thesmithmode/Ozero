@@ -12,8 +12,11 @@ class AndroidSingboxPolicyTransferTest {
     @Test
     fun `portable policy references are mapped to imported groups and profiles`() {
         val bean = VLESSBean().apply {
-            serverAddress = "example.test"; serverPort = 443
-            uuid = "00000000-0000-4000-8000-000000000000"; encryption = "none"; security = "tls"
+            serverAddress = "example.test"
+            serverPort = 443
+            uuid = "00000000-0000-4000-8000-000000000000"
+            encryption = "none"
+            security = "tls"
         }
         val row = JSONObject().put("id", 7).put("name", "DE").put("profile", PortableProfileJson.encode(bean))
         val group = JSONObject().put("id", 42).put("name", "Group").put("url", "")

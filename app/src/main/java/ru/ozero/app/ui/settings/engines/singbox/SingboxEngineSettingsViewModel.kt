@@ -211,7 +211,9 @@ class SingboxEngineSettingsViewModel @Inject constructor(
             selectedProfileId = prefs[SingboxProbeService.SELECTED_PROFILE_KEY],
             autoGroupId = prefs[SINGBOX_AUTO_GROUP_KEY],
             pinnedProfileId = prefs[SINGBOX_PINNED_PROFILE_KEY],
-            excludedCountriesByGroup = groups.associate { it.id to prefs[singboxExcludedCountriesKey(it.id)].orEmpty() },
+            excludedCountriesByGroup = groups.associate {
+                it.id to prefs[singboxExcludedCountriesKey(it.id)].orEmpty()
+            },
             isAutoSelectMode = prefs[SingboxProbeService.SELECTED_PROFILE_KEY] == -1L,
             chainProfileIds = chainSteps.map { it.profileId },
             groupProfiles = sortedProfiles,
@@ -294,13 +296,12 @@ class SingboxEngineSettingsViewModel @Inject constructor(
         }
     }
 
-    fun onSetCountryExcluded(groupId: Long, country: String, excluded: Boolean) {
-        val code = ru.ozero.singboxfmt.normalizeSingboxCountry(country) ?: return
+    fun onSetExcludedCountries(groupId: Long, countries: Set<String>) {
+        val normalized = countries.map { ru.ozero.singboxfmt.normalizeSingboxCountry(it) ?: return }.toSet()
         viewModelScope.launch {
             dataStore.edit { prefs ->
                 val key = singboxExcludedCountriesKey(groupId)
-                val current = prefs[key].orEmpty()
-                prefs[key] = if (excluded) current + code else current - code
+                if (normalized.isEmpty()) prefs.remove(key) else prefs[key] = normalized
             }
         }
     }

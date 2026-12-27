@@ -6,6 +6,8 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.hasClickAction
@@ -13,6 +15,7 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasParent
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -20,6 +23,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.AnnotatedString
 import androidx.test.core.app.ApplicationProvider
@@ -34,6 +38,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.R
+import ru.ozero.app.ui.settings.engines.singboxChainTestViewModel
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.singboxroom.entity.ProxyProfile
 import ru.ozero.singboxroom.entity.SubscriptionGroup
@@ -50,6 +55,7 @@ class SingboxProfilesComposeTest {
 
     private val app get() = ApplicationProvider.getApplicationContext<Application>()
     private val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
+    private val chainModel = singboxChainTestViewModel()
     private val group = SubscriptionGroup(id = 8, name = "Routes", subscriptionUrl = "https://example.org/list")
     private val state = MutableStateFlow(SingboxSettingsUiState(groups = listOf(group)))
 
@@ -57,7 +63,9 @@ class SingboxProfilesComposeTest {
         state.value = initial
         every { model.state } returns state
         compose.setContent {
-            OzeroTheme { SingboxEngineSettingsScreen(onBack = {}, viewModel = model) }
+            OzeroTheme {
+                SingboxEngineSettingsScreen(onBack = {}, viewModel = model, chainViewModel = chainModel)
+            }
         }
     }
 
@@ -112,6 +120,77 @@ class SingboxProfilesComposeTest {
         compose.onNodeWithText(app.getString(R.string.singbox_current_server, active.name)).assertDoesNotExist()
         compose.onNodeWithTag("singbox_auto_mode_item").performClick()
         verify { model.onSetAutoSelect(true) }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h1100dp")
+    fun groupAutoManualSelectionAndPinOptionsDispatchThroughAndroidAdapter() {
+        val target = profile(11, "Berlin")
+        render(
+            state.value.copy(
+                expandedGroupId = group.id, allProfiles = listOf(target),
+                groupProfiles = mapOf(group.id to listOf(target)),
+            ),
+        )
+        compose.onNodeWithTag("singbox-group-auto-${group.id}").performClick()
+        verify(exactly = 1) { model.onSelectAutoGroup(group.id) }
+        compose.onNodeWithText("Berlin").performClick()
+        verify(exactly = 1) { model.onProfileSelect(target) }
+        compose.onNodeWithTag("singbox-profile-menu-${target.id}").performClick()
+        text(R.string.saved_strategy_pin).performClick()
+        verify(exactly = 1) { model.onPinProfile(target) }
+        update { copy(pinnedProfileId = target.id) }
+        compose.onNodeWithTag("singbox-profile-menu-${target.id}").performClick()
+        text(R.string.saved_strategy_unpin).performClick()
+        verify(exactly = 1) { model.onUnpinProfile(target.id) }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h720dp")
+    fun groupControlsRemainReachableOnCompactAndroidScreen() {
+        val target = profile(11, "Berlin")
+        render(
+            state.value.copy(
+                expandedGroupId = group.id, allProfiles = listOf(target),
+                groupProfiles = mapOf(group.id to listOf(target)),
+            ),
+        )
+        compose.onNode(hasScrollAction()).performScrollToNode(hasTestTag("singbox-group-auto-${group.id}"))
+        compose.onNodeWithTag("singbox-group-auto-${group.id}").performClick()
+        verify(exactly = 1) { model.onSelectAutoGroup(group.id) }
+        compose.onNode(hasScrollAction()).performScrollToNode(hasTestTag("singbox-profile-menu-${target.id}"))
+        compose.onNodeWithText("Berlin").performClick()
+        verify(exactly = 1) { model.onProfileSelect(target) }
+        compose.onNodeWithTag("singbox-profile-menu-${target.id}").performClick()
+        text(R.string.saved_strategy_pin).performClick()
+        verify(exactly = 1) { model.onPinProfile(target) }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h1100dp")
+    fun missingPinnedProfileCanBeUnpinnedThroughAndroidOptions() {
+        render(state.value.copy(pinnedProfileId = 99L, selectedProfileId = 99L))
+        compose.onNodeWithTag("singbox_more_button").performClick()
+        text(R.string.saved_strategy_unpin).performClick()
+        verify(exactly = 1) { model.onUnpinProfile(99L) }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h1100dp")
+    fun countryOptionsSaveOneCompleteSetThroughAndroidAdapter() {
+        val profiles = listOf(profile(11, "🇩🇪 Berlin"), profile(12, "🇫🇷 Paris"))
+        render(
+            state.value.copy(
+                expandedGroupId = group.id, allProfiles = profiles,
+                groupProfiles = mapOf(group.id to profiles), excludedCountriesByGroup = mapOf(group.id to setOf("DE")),
+            ),
+        )
+        compose.onNodeWithTag("singbox-group-menu-${group.id}").performClick()
+        text(R.string.singbox_exclude_countries).performClick()
+        compose.onNodeWithTag("singbox-country-DE").assertIsOn().performClick().assertIsOff()
+        compose.onNodeWithTag("singbox-country-FR").assertIsOff().performClick().assertIsOn()
+        text(R.string.singbox_save_button).performClick()
+        verify(exactly = 1) { model.onSetExcludedCountries(group.id, setOf("FR")) }
     }
 
     @Test
@@ -527,7 +606,10 @@ class SingboxProfilesComposeTest {
         every { model.state } returns state
         compose.setContent {
             OzeroTheme {
-                SingboxEngineSettingsScreen(onBack = { backs++ }, onOpenAdvanced = { advanced++ }, viewModel = model)
+                SingboxEngineSettingsScreen(
+                    onBack = { backs++ }, onOpenAdvanced = { advanced++ },
+                    viewModel = model, chainViewModel = chainModel,
+                )
             }
         }
         compose.onNodeWithTag("singbox_advanced_settings_button").performClick()

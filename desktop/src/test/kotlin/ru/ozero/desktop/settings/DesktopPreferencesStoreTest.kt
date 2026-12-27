@@ -48,16 +48,20 @@ class DesktopPreferencesStoreTest {
     @Test
     fun `explicit singbox reset cannot revive legacy choice`() {
         val store = DesktopPreferencesStore(temporaryDirectory.resolve("reset.properties"))
-        store.save(DesktopUserPreferences(lastEngineId = "singbox", selectedServerId = "sb-old", singboxSelectionId = null))
+        store.save(
+            DesktopUserPreferences(lastEngineId = "singbox", selectedServerId = "sb-old", singboxSelectionId = null),
+        )
         assertEquals(null, store.load().singboxSelectionId)
     }
 
     @Test
     fun `preferences backup preserves independent selection and group policy`() {
         val store = DesktopPreferencesStore(temporaryDirectory.resolve("prefs.properties"))
-        val expected = DesktopUserPreferences(lastEngineId = "WARP", selectedServerId = "warp-slot",
+        val expected = DesktopUserPreferences(
+            lastEngineId = "WARP", selectedServerId = "warp-slot",
             singboxSelectionId = "sb-profile", singboxAutoSelect = true, singboxAutoGroupId = "group-1",
-            singboxExcludedCountriesByGroup = mapOf("group-1" to setOf("DE")), singboxPinnedProfileId = "profile")
+            singboxExcludedCountriesByGroup = mapOf("group-1" to setOf("DE")), singboxPinnedProfileId = "profile",
+        )
         val backup = temporaryDirectory.resolve("backup.properties")
         store.exportBackup(backup, expected)
         val restored = store.importBackup(backup)

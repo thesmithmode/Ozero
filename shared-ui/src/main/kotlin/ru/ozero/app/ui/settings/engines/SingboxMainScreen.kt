@@ -2,6 +2,8 @@ package ru.ozero.app.ui.settings.engines
 
 import ru.ozero.app.ui.settings.SettingsToggle
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,8 +24,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -142,6 +142,8 @@ internal data class SingboxMainState(
     val manualLinksEnabled: Boolean = true,
     val importFileEnabled: Boolean = true,
     val showAuto: Boolean = groups.isNotEmpty(),
+    val missingPinnedProfileId: String? = null,
+    val unpinMissingEnabled: Boolean = true,
     val addGroupConfirmEnabled: Boolean = true,
     val canCancelRefresh: Boolean = true,
     val listTag: String? = null,
@@ -167,6 +169,7 @@ internal data class SingboxMainLabels(
     val excluded: String = "",
     val pin: String = "",
     val unpin: String = "",
+    val groupSettings: String = "",
 )
 
 @Suppress("LongParameterList")
@@ -198,7 +201,7 @@ internal data class SingboxMainActions(
     val importFile: () -> Unit,
     val confirmInsecure: (Boolean) -> Unit,
     val selectAutoGroup: (String) -> Unit = {},
-    val setCountryExcluded: (String, String, Boolean) -> Unit = { _, _, _ -> },
+    val setExcludedCountries: (String, Set<String>) -> Unit = { _, _ -> },
     val pinProfile: (String, Boolean) -> Unit = { _, _ -> },
     val groupExtra: (String, String) -> Unit = { _, _ -> },
     val byeDpiChainChange: (Boolean) -> Unit = {},
@@ -230,13 +233,17 @@ internal fun SingboxMainScreen(
                         items(countries, key = { it.code }) { country ->
                             Row(
                                 modifier = Modifier.fillMaxWidth().testTag("singbox-country-${country.code}")
-                                    .clickable {
-                                        countryDraft = if (country.code in countryDraft) {
-                                            countryDraft - country.code
-                                        } else {
-                                            countryDraft + country.code
-                                        }
-                                    },
+                                    .toggleable(
+                                        value = country.code in countryDraft,
+                                        role = Role.Checkbox,
+                                        onValueChange = { checked ->
+                                            countryDraft = if (checked) {
+                                                countryDraft + country.code
+                                            } else {
+                                                countryDraft - country.code
+                                            }
+                                        },
+                                    ),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Checkbox(checked = country.code in countryDraft, onCheckedChange = null)
@@ -245,14 +252,12 @@ internal fun SingboxMainScreen(
                         }
                     }
                 },
-                confirmButton = { TextButton(onClick = {
-                    (group.excludedCountries + countryDraft).forEach { code ->
-                        if ((code in group.excludedCountries) != (code in countryDraft)) {
-                            actions.setCountryExcluded(id, code, code in countryDraft)
-                        }
-                    }
-                    countryGroup = null
-                }) { Text(labels.save) } },
+                confirmButton = {
+                    TextButton(onClick = {
+                        actions.setExcludedCountries(id, countryDraft)
+                        countryGroup = null
+                    }) { Text(labels.save) }
+                },
                 dismissButton = { TextButton(onClick = { countryGroup = null }) { Text(labels.cancel) } },
             )
         }
@@ -316,7 +321,8 @@ internal fun SingboxMainScreen(
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = state.manualInput, enabled = !state.savingManual,
-                        onValueChange = actions.manualInput, modifier = Modifier.fillMaxWidth().testTag("singbox_manual_input"),
+                        onValueChange = actions.manualInput,
+                        modifier = Modifier.fillMaxWidth().testTag("singbox_manual_input"),
                         placeholder = { Text("vless://, vmess://, trojan://, ss://") },
                         isError = state.manualError != null,
                         supportingText = if (state.manualError != null) {
@@ -329,8 +335,10 @@ internal fun SingboxMainScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = actions.confirmManual, enabled = !state.savingManual,
-                    modifier = Modifier.testTag("singbox_manual_save")) { Text(labels.save) }
+                TextButton(
+                    onClick = actions.confirmManual, enabled = !state.savingManual,
+                    modifier = Modifier.testTag("singbox_manual_save"),
+                ) { Text(labels.save) }
             },
             dismissButton = { TextButton(onClick = { actions.showManualLinks(false) }) { Text(labels.cancel) } },
         )
@@ -395,13 +403,19 @@ internal fun SingboxMainScreen(
                     Icon(Icons.Default.Refresh, contentDescription = labels.refreshAll)
                 }
             }
-            if (state.menuActions.isNotEmpty()) {
+            if (state.menuActions.isNotEmpty() || state.missingPinnedProfileId != null) {
                 var menuOpen by remember { mutableStateOf(false) }
                 Box {
                     IconButton(onClick = { menuOpen = true }, modifier = Modifier.testTag("singbox_more_button")) {
-                        Icon(Icons.Default.MoreVert, contentDescription = null)
+                        Icon(Icons.Default.MoreVert, contentDescription = labels.groupSettings)
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        state.missingPinnedProfileId?.let { id ->
+                            DropdownMenuItem(text = { Text(labels.unpin) }, enabled = state.unpinMissingEnabled, onClick = {
+                                menuOpen = false
+                                actions.pinProfile(id, false)
+                            })
+                        }
                         state.menuActions.forEach { action ->
                             DropdownMenuItem(text = { Text(action.label) }, enabled = action.enabled, onClick = {
                                 menuOpen = false
@@ -522,7 +536,10 @@ internal fun SingboxMainScreen(
                             SingboxMainGroupItem(
                                 group, labels, actions, state.canCancelRefresh,
                                 renderProfiles = !state.virtualizeProfiles, onDelete = { deleting = group },
-                                onCountries = { countryDraft = group.excludedCountries; countryGroup = group.id },
+                                onCountries = {
+                                    countryDraft = group.excludedCountries
+                                    countryGroup = group.id
+                                },
                             )
                             if (!state.virtualizeProfiles || !group.expanded || group.profiles.isEmpty()) {
                                 Spacer(Modifier.height(4.dp))
@@ -593,20 +610,17 @@ private fun SingboxMainGroupItem(
                         onClick = { expanded = true },
                         modifier = (group.menuTag?.let { Modifier.testTag(it) } ?: Modifier).size(36.dp),
                     ) {
-                        Icon(Icons.Default.MoreVert, contentDescription = null)
+                        Icon(Icons.Default.MoreVert, contentDescription = labels.groupSettings)
                     }
                     DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                         if (group.policyEnabled) {
-                            DropdownMenuItem(text = { Text(labels.groupAuto) },
-                                leadingIcon = { RadioButton(selected = group.autoSelected, onClick = null) },
+                            DropdownMenuItem(
+                                text = { Text(labels.excluded) },
                                 onClick = {
-                                expanded = false
-                                actions.selectAutoGroup(group.id)
-                            })
-                            DropdownMenuItem(text = { Text(labels.excluded) }, onClick = {
-                                expanded = false
-                                onCountries()
-                            })
+                                    expanded = false
+                                    onCountries()
+                                },
+                            )
                         }
                         group.extraActions.forEach { action ->
                             DropdownMenuItem(text = { Text(action.label) }, enabled = action.enabled, onClick = {
@@ -617,6 +631,13 @@ private fun SingboxMainGroupItem(
                     }
                 }
             }
+        }
+        TextButton(
+            onClick = { actions.selectAutoGroup(group.id) }, enabled = group.policyEnabled,
+            modifier = Modifier.padding(start = 28.dp).testTag("singbox-group-auto-${group.id}"),
+        ) {
+            RadioButton(selected = group.autoSelected, onClick = null)
+            Text(labels.groupAuto)
         }
         if (group.expanded) {
             group.error?.let { error ->
@@ -638,7 +659,11 @@ private fun SingboxMainGroupItem(
 }
 
 @Composable
-private fun SingboxMainProfileItem(profile: SingboxMainProfile, labels: SingboxMainLabels, actions: SingboxMainActions) {
+private fun SingboxMainProfileItem(
+    profile: SingboxMainProfile,
+    labels: SingboxMainLabels,
+    actions: SingboxMainActions,
+) {
     val profileModifier = profile.testTag?.let { Modifier.testTag(it) } ?: Modifier
     SingboxProfileSelectionRow(
         profile.selected, profile.enabled, profile.title, profile.subtitle,
@@ -661,14 +686,20 @@ private fun SingboxMainProfileItem(profile: SingboxMainProfile, labels: SingboxM
             }
         },
         trailing = {
-            IconButton(
-                onClick = { actions.pinProfile(profile.id, !profile.pinned) }, enabled = profile.pinEnabled,
-                modifier = Modifier.size(36.dp).testTag("singbox-pin-${profile.id}"),
-            ) {
-                Icon(
-                    if (profile.pinned) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                    contentDescription = if (profile.pinned) labels.unpin else labels.pin,
-                )
+            var menuOpen by remember { mutableStateOf(false) }
+            Box {
+                IconButton(
+                    onClick = { menuOpen = true }, enabled = profile.pinEnabled,
+                    modifier = Modifier.size(36.dp).testTag("singbox-profile-menu-${profile.id}"),
+                ) {
+                    Icon(Icons.Default.MoreVert, contentDescription = labels.groupSettings)
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(text = { Text(if (profile.pinned) labels.unpin else labels.pin) }, onClick = {
+                        menuOpen = false
+                        actions.pinProfile(profile.id, !profile.pinned)
+                    })
+                }
             }
         },
     )

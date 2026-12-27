@@ -15,6 +15,10 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class EngineApiValueMatrixTest {
+    @Test
+    fun explicitSingboxUpstreamNamesTheByeDpiEngine() {
+        assertEquals(EngineId.BYEDPI, EngineChains.singboxExplicitUpstream)
+    }
 
     @ParameterizedTest
     @MethodSource("capabilityCases")

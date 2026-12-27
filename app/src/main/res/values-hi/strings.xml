@@ -96,6 +96,7 @@
     <string name="split_tunnel_short_all">सभी</string>
     <string name="split_tunnel_short_bypass_lan">LAN बायपास</string>
     <string name="split_tunnel_short_allowlist">अनुमत</string>
+    <string name="singbox_exclude_countries">देश बाहर रखें</string>
     <string name="split_tunnel_short_blocklist">अवरुद्ध</string>
 
     <string name="servers_title">सर्वर — डबल-हॉप</string>

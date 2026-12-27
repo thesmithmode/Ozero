@@ -43,6 +43,7 @@ class EngineAttemptHistoryTest {
         now += TimeUnit.MINUTES.toNanos(2)
         assertEquals(emptyList<EngineId>(), history.candidates(1, listOf(EngineId.WARP)))
     }
+
     @Test
     fun configurationChangeClearsOnlyAffectedFailuresWithoutReordering() {
         val history = EngineAttemptHistory { 0L }
@@ -55,5 +56,4 @@ class EngineAttemptHistoryTest {
         history.clearAll()
         assertEquals(listOf(EngineId.WARP), history.candidates(2, listOf(EngineId.WARP)))
     }
-
 }

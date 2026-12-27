@@ -18,6 +18,15 @@ class SingboxAutomaticPolicyTest {
     }
 
     @Test
+    fun `global automatic selection applies each group exclusion before the limit`() {
+        val profiles = listOf(Profile(1, "DE-01"), Profile(1, "DE-02"), Profile(2, "DE-03"), Profile(1, "FR-01"))
+        val selected = filterSingboxAutomaticProfilesByGroup(
+            profiles, null, mapOf(1L to setOf("DE")), 2, Profile::group, Profile::name,
+        )
+        assertEquals(listOf("DE-03", "FR-01"), selected.map(Profile::name))
+    }
+
+    @Test
     fun `unknown countries stay eligible and country codes normalize`() {
         assertEquals("DE", singboxCountryFromName("🇩🇪 Frankfurt"))
         assertEquals("GB", singboxCountryFromName("UK-1"))
@@ -39,6 +48,28 @@ class SingboxAutomaticPolicyTest {
     }
 
     @Test
+    fun `explicit tokens normalize and unrecognized flags allow later country labels`() {
+        assertEquals("GB", normalizeSingboxCountry(" uk "))
+        assertNull(normalizeSingboxCountry("ZZ"))
+        assertEquals("IT", singboxCountryFromName("IT server", allowAmbiguousTokens = true))
+        assertNull(singboxCountryFromName("IT server"))
+        assertNull(singboxCountryFromName("[SS] proxy"))
+        assertEquals("FR", singboxCountryFromName("🇿🇿 FR-01"))
+        assertNull(singboxCountryFromName("🇿🇿 Unknown"))
+    }
+
+    @Test
+    fun `zero and negative limits yield no automatic candidates`() {
+        val profiles = listOf(Profile(1, "DE-01"))
+        for (limit in listOf(0, -1)) {
+            assertEquals(
+                emptyList(),
+                filterSingboxAutomaticProfiles(profiles, null, emptySet(), limit, Profile::group, Profile::name),
+            )
+        }
+    }
+
+    @Test
     fun `country choices include stale exclusions and deduplicate current countries`() {
         assertEquals(setOf("DE", "FR"), singboxCountryChoices(listOf("🇩🇪 Berlin", "[DE] Frankfurt"), setOf("FR")))
     }
@@ -46,6 +77,9 @@ class SingboxAutomaticPolicyTest {
     @Test
     fun `empty matching group yields no fallback`() {
         val profiles = listOf(Profile(2, "🇩🇪 Frankfurt"))
-        assertEquals(emptyList(), filterSingboxAutomaticProfiles(profiles, 1L, emptySet(), 50, Profile::group, Profile::name))
+        assertEquals(
+            emptyList(),
+            filterSingboxAutomaticProfiles(profiles, 1L, emptySet(), 50, Profile::group, Profile::name),
+        )
     }
 }

@@ -267,6 +267,7 @@ private fun DesktopAppState.AppSettingsSingbox(
         }
     }
     val autoPlan = if (singboxAutomaticSelected) singboxAutomaticPlan else null
+    val saveFailed = desktopString("desktop_onboarding_save_failed")
     SingboxProfileSettingsScreen(
         modifier = modifier,
         advanced = advanced,
@@ -316,32 +317,16 @@ private fun DesktopAppState.AppSettingsSingbox(
                 timeoutSeconds = userPreferences.singboxProbeTimeoutSeconds,
             ),
         ),
-        subscriptionActions = SingboxSubscriptionActions(
-            onImportManualLinks = importManualSingboxLinks,
-            onClearManualImportError = { manualImportError = null },
-            onAddSubscription = addSubscription,
-            onEditSubscription = editSubscription,
-            onRefreshSubscription = { id -> refreshSubscription(id, null) },
-            onRefreshAllSubscriptions = refreshAllSubscriptions,
-            onRemoveSubscription = removeSubscription,
-            onMoveSubscription = moveSubscription,
-            onAllowInsecureTlsRetry = allowInsecureTlsRetry,
-            onDisableInsecureTls = disableInsecureTls,
-            onToggleAutoUpdate = toggleSubscriptionAutoUpdate,
-            onProbe = ::startSingboxServerProbe,
-            onStopProbe = ::stopSingboxServerProbe,
-            onProbeTimeout = ::saveSingboxProbeTimeout,
-        ),
+        subscriptionActions = singboxSubscriptionActions(),
         selection = SingboxSubscriptionSelection(
             byeDpiChainEnabled = userPreferences.desktopProxyChainEnabled,
             byeDpiChainAvailable = byeDpiCapabilities.availableForFullTunnel,
             onByeDpiChainChange = { enabled ->
-                if (!cachedSingboxSelectionBlocked(includeLive = true) &&
-                    !desktopProbeBlocksConnection && (!enabled || byeDpiCapabilities.availableForFullTunnel)
-                ) {
+                val idle = !cachedSingboxSelectionBlocked(includeLive = true) && !desktopProbeBlocksConnection
+                if (idle && (!enabled || byeDpiCapabilities.availableForFullTunnel)) {
                     savePreferenceChange(
                         userPreferences.copy(desktopProxyChainEnabled = enabled),
-                        desktopString("desktop_onboarding_save_failed"),
+                        saveFailed,
                     )
                 }
             },
@@ -357,8 +342,9 @@ private fun DesktopAppState.AppSettingsSingbox(
             excludedCountriesByGroup = userPreferences.singboxExcludedCountriesByGroup,
             pinnedProfileId = userPreferences.singboxPinnedProfileId,
             onSelectAutoGroup = { selectAutomaticSingbox(it) },
-            onSetCountryExcluded = ::setSingboxCountryExcluded,
+            onSetExcludedCountries = ::setSingboxExcludedCountries,
             onPinProfile = ::pinSingboxProfile,
+            onUnpinMissingProfile = ::unpinSingboxProfile,
             automaticSelected = singboxAutomaticSelected,
             automaticUnavailable = autoPlan?.isFailure == true,
             onSelectAutomatic = { selectAutomaticSingbox() },
@@ -380,6 +366,23 @@ private fun DesktopAppState.AppSettingsSingbox(
         isCurrentImportedProfile = { candidate -> isCurrentSingboxPreview(candidate, savedPreview) },
     )
 }
+
+private fun DesktopAppState.singboxSubscriptionActions() = SingboxSubscriptionActions(
+    onImportManualLinks = importManualSingboxLinks,
+    onClearManualImportError = { manualImportError = null },
+    onAddSubscription = addSubscription,
+    onEditSubscription = editSubscription,
+    onRefreshSubscription = { id -> refreshSubscription(id, null) },
+    onRefreshAllSubscriptions = refreshAllSubscriptions,
+    onRemoveSubscription = removeSubscription,
+    onMoveSubscription = moveSubscription,
+    onAllowInsecureTlsRetry = allowInsecureTlsRetry,
+    onDisableInsecureTls = disableInsecureTls,
+    onToggleAutoUpdate = toggleSubscriptionAutoUpdate,
+    onProbe = ::startSingboxServerProbe,
+    onStopProbe = ::stopSingboxServerProbe,
+    onProbeTimeout = ::saveSingboxProbeTimeout,
+)
 
 private fun DesktopAppState.isCurrentSingboxPreview(
     candidate: SingboxDesktopProfile,

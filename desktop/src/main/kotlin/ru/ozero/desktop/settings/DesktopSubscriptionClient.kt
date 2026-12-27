@@ -171,7 +171,13 @@ class DesktopSubscriptionClient(
             )
         }
         if (rejectedModern > 0) {
-            runCatching { DesktopLogStore().append(DesktopLogStore.Level.WARN, "sing-box", "Subscription rejected unsupported modern profiles: $rejectedModern") }
+            runCatching {
+                DesktopLogStore().append(
+                    DesktopLogStore.Level.WARN,
+                    "sing-box",
+                    "Subscription rejected unsupported modern profiles: $rejectedModern",
+                )
+            }
         }
         if (beans.isEmpty()) {
             throw DesktopSubscriptionRefreshException(ERROR_NO_PROFILES, "Subscription contains no servers.")

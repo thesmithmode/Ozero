@@ -11,7 +11,9 @@ import ru.ozero.desktop.engines.singbox.runtimeJson
 class DesktopSingboxShareLinkImporterTest {
     @Test
     fun `blank group name receives the same default as Android`() {
-        val store = DesktopSubscriptionStore(java.nio.file.Files.createTempDirectory("manual-default").resolve("subscriptions.json"))
+        val store = DesktopSubscriptionStore(
+            java.nio.file.Files.createTempDirectory("manual-default").resolve("subscriptions.json"),
+        )
         val groups = importDesktopManualSingboxGroup(store, emptyList(), "  ", vlessLink("one.example", "One"))
         assertEquals("Ozero-1", groups.single().name)
     }

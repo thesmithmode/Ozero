@@ -96,6 +96,7 @@
     <string name="split_tunnel_short_all">Alle</string>
     <string name="split_tunnel_short_bypass_lan">Ohne LAN</string>
     <string name="split_tunnel_short_allowlist">Erlaubt</string>
+    <string name="singbox_exclude_countries">Länder ausschließen</string>
     <string name="split_tunnel_short_blocklist">Blockiert</string>
 
     <string name="servers_title">Server — Doppelhop</string>

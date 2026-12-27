@@ -27,7 +27,16 @@ class ModernLibboxConfigCheckTest {
             .getMethod("newCommandClient", handlerType, optionsType).invoke(null, handler, options)
         client.javaClass.getMethod("connect")
         client.javaClass.getMethod("disconnect")
-        handlerType.getMethod("writeConnectionEvents", Class.forName("io.nekohasekai.libbox.ConnectionEvents"))
+        val eventsType = Class.forName("io.nekohasekai.libbox.ConnectionEvents")
+        handlerType.getMethod("writeConnectionEvents", eventsType)
+        eventsType.getMethod("iterator")
+        val iteratorType = Class.forName("io.nekohasekai.libbox.ConnectionEventIterator")
+        iteratorType.getMethod("hasNext")
+        val eventType = iteratorType.getMethod("next").returnType
+        eventType.getMethod("getType")
+        val connectionType = eventType.getMethod("getConnection").returnType
+        connectionType.getMethod("getNetwork")
+        connectionType.getMethod("getOutboundType")
     }
 
     @Test
@@ -55,7 +64,8 @@ class ModernLibboxConfigCheckTest {
             }
         }
         val serverType = Class.forName("io.nekohasekai.libbox.CommandServer")
-        val server = serverType.getConstructor(handlerType, platformType).newInstance(stub(handlerType), stub(platformType))
+        val server = serverType.getConstructor(handlerType, platformType)
+            .newInstance(stub(handlerType), stub(platformType))
         try {
             val check = serverType.getMethod("checkConfig", String::class.java)
             val links = listOf(

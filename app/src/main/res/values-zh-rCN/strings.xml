@@ -96,6 +96,7 @@
     <string name="split_tunnel_short_all">全部</string>
     <string name="split_tunnel_short_bypass_lan">局域网除外</string>
     <string name="split_tunnel_short_allowlist">允许列表</string>
+    <string name="singbox_exclude_countries">排除国家</string>
     <string name="split_tunnel_short_blocklist">阻止列表</string>
 
     <string name="servers_title">服务器 — 双跳</string>

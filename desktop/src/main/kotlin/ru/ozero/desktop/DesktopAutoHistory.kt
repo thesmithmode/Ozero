@@ -31,7 +31,11 @@ internal class DesktopAutoHistory(private val history: EngineAttemptHistory = En
         val network = identity(fingerprint)
         val ids = priority.mapNotNull { name -> EngineId.entries.firstOrNull { it.name == name } }
         val allowed = network?.let { history.candidates(it, ids).map(EngineId::name).toSet() }
-        return Selection(network, priority.filter { it !in ids.map(EngineId::name) || allowed == null || it in allowed }, generation)
+        return Selection(
+            network,
+            priority.filter { it !in ids.map(EngineId::name) || allowed == null || it in allowed },
+            generation,
+        )
     }
 
     private fun identity(fingerprint: List<String>?): List<Byte>? {
@@ -56,9 +60,13 @@ internal class DesktopAutoHistory(private val history: EngineAttemptHistory = En
             val id = EngineId.entries.firstOrNull { it.name == engine } ?: return@synchronized
             when (outcome) {
                 DesktopEngineStartOutcome.Started -> history.succeeded(key, id)
-                is DesktopEngineStartOutcome.Failed -> if (outcome.cleanupComplete && outcome.errorCode == "EGRESS_UNREACHABLE") {
-                    history.failed(key, id)
-                } else Unit
+                is DesktopEngineStartOutcome.Failed -> {
+                    if (outcome.cleanupComplete && outcome.errorCode == "EGRESS_UNREACHABLE") {
+                        history.failed(key, id)
+                    } else {
+                        Unit
+                    }
+                }
                 else -> Unit
             }
         }

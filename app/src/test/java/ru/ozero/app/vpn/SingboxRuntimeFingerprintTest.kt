@@ -27,11 +27,29 @@ class SingboxRuntimeFingerprintTest {
         val second = profile(2, validBlob(2), name = "🇫🇷 France").copy(groupId = 7)
         val other = profile(3, validBlob(3), name = "🇳🇱 Netherlands").copy(groupId = 8)
         val base = mutablePreferencesOf(selected to SingboxEngine.SELECTED_AUTO, group to 7L)
-        val filtered = mutablePreferencesOf(selected to SingboxEngine.SELECTED_AUTO, group to 7L, excluded to setOf("DE"))
+        val filtered = mutablePreferencesOf(
+            selected to SingboxEngine.SELECTED_AUTO, group to 7L, excluded to setOf("DE"),
+        )
         val before = singboxRuntimeFingerprint(base, listOf(first, second, other), emptyList())
         val after = singboxRuntimeFingerprint(filtered, listOf(first, second, other), emptyList())
         assertEquals(listOf(1L, 2L), before.autoSelectProfiles.map { it.id })
         assertEquals(listOf(2L), after.autoSelectProfiles.map { it.id })
+        assertNotEquals(before, after)
+    }
+
+    @Test
+    fun `global auto fingerprints exclusions per group before the scan limit`() {
+        val selected = androidx.datastore.preferences.core.longPreferencesKey("singbox_selected_profile_id")
+        val excluded = stringSetPreferencesKey("singbox_auto_excluded_countries_7")
+        val blocked = (1L..2000L).map { profile(it, validBlob(it), name = "DE-01").copy(groupId = 7) }
+        val allowed = profile(2001, validBlob(2001), name = "DE-02").copy(groupId = 8)
+        val all = blocked + allowed
+        val before = singboxRuntimeFingerprint(mutablePreferencesOf(selected to SingboxEngine.SELECTED_AUTO), all, emptyList())
+        val after = singboxRuntimeFingerprint(
+            mutablePreferencesOf(selected to SingboxEngine.SELECTED_AUTO, excluded to setOf("DE")),
+            all, emptyList(), autoProfiles = blocked,
+        )
+        assertEquals(listOf(2001L), after.autoSelectProfiles.map { it.id })
         assertNotEquals(before, after)
     }
 

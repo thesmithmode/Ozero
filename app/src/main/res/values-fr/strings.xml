@@ -96,6 +96,7 @@
     <string name="split_tunnel_short_all">Toutes</string>
     <string name="split_tunnel_short_bypass_lan">Hors LAN</string>
     <string name="split_tunnel_short_allowlist">Autorisées</string>
+    <string name="singbox_exclude_countries">Exclure des pays</string>
     <string name="split_tunnel_short_blocklist">Bloquées</string>
 
     <string name="servers_title">Serveurs — Double saut</string>

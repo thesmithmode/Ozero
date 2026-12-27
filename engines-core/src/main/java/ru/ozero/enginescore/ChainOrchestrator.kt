@@ -12,12 +12,13 @@ class ChainOrchestrator(
 ) {
     private val started = mutableListOf<EnginePlugin>()
     private val pendingCleanup = mutableListOf<EnginePlugin>()
+    private var retryCleanupRequired = false
     private val mutex = Mutex()
 
     suspend fun start(steps: List<ChainStep>): ChainResult = mutex.withLock {
         require(steps.isNotEmpty()) { "ChainOrchestrator.start: steps empty — single-engine = chain of 1" }
 
-        if (synchronized(started) { started.isNotEmpty() || pendingCleanup.isNotEmpty() }) {
+        if (synchronized(started) { pendingCleanup.isNotEmpty() }) {
             return@withLock ChainResult.Failure(0, "previous chain still requires cleanup", 0)
         }
         var upstream: Upstream = Upstream.None
@@ -64,17 +65,8 @@ class ChainOrchestrator(
                     return@withLock rollback(idx, r.reason)
                 }
                 is StartResult.Success -> {
-                    synchronized(started) {
-                        pendingCleanup.remove(plugin)
-                        started.add(plugin)
-                    }
-                    if (steps.size > 1 && r.socksPort <= 0) {
-                        PersistentLoggers.warn(TAG, "step $idx ${step.engineId} has no local SOCKS port for chain")
-                        return@withLock rollback(
-                            idx,
-                            "engine ${step.engineId} has no local SOCKS port for chain",
-                        )
-                    }
+                    val failure = recordStarted(plugin, steps.size, idx, r.socksPort)
+                    if (failure != null) return@withLock failure
                     lastSocksPort = r.socksPort
                     upstream = Upstream.Socks5(host = LOOPBACK, port = r.socksPort)
                     PersistentLoggers.info(TAG, "step[$idx] ${step.engineId} success socksPort=${r.socksPort}")
@@ -84,14 +76,43 @@ class ChainOrchestrator(
         ChainResult.Success(finalSocksPort = lastSocksPort)
     }
 
+    private suspend fun recordStarted(
+        plugin: EnginePlugin,
+        stepCount: Int,
+        index: Int,
+        socksPort: Int,
+    ): ChainResult.Failure? {
+        synchronized(started) {
+            pendingCleanup.remove(plugin)
+            started.add(plugin)
+        }
+        if (stepCount > 1 && socksPort <= 0) {
+            PersistentLoggers.warn(TAG, "step $index ${plugin.id} has no local SOCKS port for chain")
+            return rollback(index, "engine ${plugin.id} has no local SOCKS port for chain")
+        }
+        return null
+    }
+
     suspend fun stop() {
-        mutex.withLock { stopInternal() }
+        mutex.withLock {
+            if (!retryCleanupRequired) pendingCleanup.clear()
+            try {
+                val stopped = stopInternal()
+                if (retryCleanupRequired && stopped) retryCleanupRequired = false
+            } finally {
+                if (!retryCleanupRequired) pendingCleanup.clear()
+            }
+        }
     }
 
     /** A retry may proceed only when every owned chain element was stopped successfully. */
     suspend fun stopForRetry(): Boolean = mutex.withLock {
-        if (pendingCleanup.isNotEmpty()) return@withLock false
-        stopInternal()
+        if (pendingCleanup.isNotEmpty()) {
+            retryCleanupRequired = true
+            return@withLock false
+        }
+        retryCleanupRequired = true
+        stopInternal().also { retryCleanupRequired = !it }
     }
 
     fun activeEngines(): List<EnginePlugin> = synchronized(started) { started.toList() }

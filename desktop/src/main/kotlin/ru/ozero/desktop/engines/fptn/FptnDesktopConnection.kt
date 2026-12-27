@@ -946,20 +946,11 @@ private fun startFptnCandidates(
 private fun DesktopVpnController.State.isActive(): Boolean =
     this == DesktopVpnController.State.ACTIVE_UNVERIFIED || this == DesktopVpnController.State.VERIFIED
 
-internal fun isValidDesktopFptnSniDomain(domain: String): Boolean =
-    domain.length <= MAX_SNI_LENGTH && SNI_PATTERN.matches(domain)
-
-private val SNI_PATTERN = Regex(
-    "[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?" +
-        "(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*",
-)
-
 private const val CONNECTION_EXITED =
     "Сеанс FPTN завершился неожиданно. Нажмите «Отключить», чтобы очистить маршруты."
 private const val FPTN_EGRESS_TUN_LOST =
     "Исчез интерфейс TUN FPTN. Защищённые маршруты сохраняются до отключения."
 private const val FPTN_TUN_LOST = "Исчез интерфейс TUN FPTN. Маршруты и защищённая аренда маршрутов очищены."
-private const val MAX_SNI_LENGTH = 253
 private const val DEFAULT_MTU = 1420
 private const val ERROR_INTERNAL = 9
 private const val TUN_MONITOR_INITIAL_DELAY_MS = 500L

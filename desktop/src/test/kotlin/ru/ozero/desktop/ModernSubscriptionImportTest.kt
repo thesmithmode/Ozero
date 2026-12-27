@@ -20,8 +20,13 @@ class ModernSubscriptionImportTest {
         )
         val imported = DesktopSingboxShareLinkImporter.parse(links.joinToString("\n")).profiles
         assertEquals(3, imported.size)
-        val profiles = imported.mapIndexed { i, item -> DesktopSubscriptionProfile("id-$i", item.name, item.profile.sourceJson) }
-        val group = DesktopSubscriptionGroup("group", "Source", "https://source.example/list", autoUpdate = false, userOrder = 0, serverCount = 3, profiles = profiles)
+        val profiles = imported.mapIndexed { i, item ->
+            DesktopSubscriptionProfile("id-$i", item.name, item.profile.sourceJson)
+        }
+        val group = DesktopSubscriptionGroup(
+            "group", "Source", "https://source.example/list", autoUpdate = false, userOrder = 0,
+            serverCount = 3, profiles = profiles,
+        )
         val plan = createDesktopSingboxAutomaticPlan(listOf(group), emptyList(), false)
         assertEquals(3, plan.candidateCount)
         val types = (0 until 3).map { cachedAutomaticOutbound(profiles[it], false).getString("type") }

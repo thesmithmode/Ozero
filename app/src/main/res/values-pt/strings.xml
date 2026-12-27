@@ -100,6 +100,7 @@
     <string name="split_tunnel_short_all">Tudo</string>
     <string name="split_tunnel_short_bypass_lan">Sem LAN</string>
     <string name="split_tunnel_short_allowlist">Permitidos</string>
+    <string name="singbox_exclude_countries">Excluir países</string>
     <string name="split_tunnel_short_blocklist">Bloqueados</string>
 
     <string name="servers_title">Servidores — Salto duplo</string>

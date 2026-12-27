@@ -113,6 +113,8 @@ internal fun DesktopSingboxMain(
                 SingboxMainMenuAction("profile", desktopSingboxText("Локальный профиль", "Local profile")),
                 SingboxMainMenuAction("status", desktopSingboxText("Состояние", "Status")),
             ),
+            missingPinnedProfileId = selection.pinnedProfileId?.takeIf { it !in profiles },
+            unpinMissingEnabled = access.canSelectAutomatic,
             autoEnabled = access.canSelectAutomatic,
             chainEnabled = access.canEditSubscriptions,
             byeDpiChainEnabled = selection.byeDpiChainEnabled,
@@ -182,22 +184,20 @@ private fun desktopSingboxActions(
     val selection = inputs.selection
     val access = inputs.access
     val editor = dialogs.editor
-    val canReorder = access.canEditSubscriptions && singboxChainPresentation(
-        profiles.values.toList(), { it.id }, selection.selectedSubscriptionProfileId, selection.chainProfileIds,
-    ).canReorder
+    val canReorder = access.canEditSubscriptions &&
+        singboxChainPresentation(
+            profiles.values.toList(), { it.id }, selection.selectedSubscriptionProfileId, selection.chainProfileIds,
+        ).canReorder
     return SingboxMainActions(
         back = onBack,
         openAdvanced = onOpenAdvanced,
         selectAuto = { if (access.canSelectAutomatic) selection.onSelectAutomatic() },
         selectProfile = { id -> selectDesktopSingboxProfile(id, profiles, groups, access, selection) },
         selectAutoGroup = { id -> if (access.canSelectCached(id)) selection.onSelectAutoGroup(id) },
-        setCountryExcluded = { id, country, excluded ->
-            if (access.canSelectCached(id)) selection.onSetCountryExcluded(id, country, excluded)
+        setExcludedCountries = { id, countries ->
+            if (access.canSelectCached(id)) selection.onSetExcludedCountries(id, countries)
         },
-        pinProfile = { id, pin ->
-            val group = groups.firstOrNull { it.profiles.any { profile -> profile.id == id } }
-            if (group != null && access.canSelectCached(group.id)) profiles[id]?.let { selection.onPinProfile(it, pin) }
-        },
+        pinProfile = { id, pin -> pinDesktopSingboxProfile(id, pin, groups, profiles, access, selection) },
         toggleGroup = toggleGroup,
         refreshGroup = { id -> if (access.canEditSubscriptions) actions.subscriptions.onRefreshSubscription(id) },
         pingGroup = { id -> if (access.canEditSubscriptions) actions.subscriptions.onProbe(id) },
@@ -210,16 +210,7 @@ private fun desktopSingboxActions(
         cancelPing = actions.subscriptions.onStopProbe,
         refreshAll = { if (access.canEditSubscriptions) actions.subscriptions.onRefreshAllSubscriptions() },
         pingAll = { if (access.canEditSubscriptions) actions.subscriptions.onProbe(null) },
-        chainAdd = { id ->
-            if (
-                canToggleChainProfile(
-                    id, selection.selectedSubscriptionProfileId, -1,
-                    chainSize >= MAX_SINGBOX_CHAIN_PROFILES, access.canEditSubscriptions,
-                )
-            ) {
-                selection.onChainProfileToggle(id, true)
-            }
-        },
+        chainAdd = { id -> addDesktopSingboxChainProfile(id, chainSize, access, selection) },
         byeDpiChainChange = { enabled ->
             if (access.sessionIdle && (!enabled || selection.byeDpiChainAvailable)) {
                 selection.onByeDpiChainChange(enabled)
@@ -245,12 +236,7 @@ private fun desktopSingboxActions(
         confirmAddGroup = {},
         showManualLinks = { show ->
             setAddMenu(false)
-            dialogs.manualDialog = show && access.canEditSubscriptions
-            if (!show) {
-                dialogs.manualInput = ""
-                dialogs.manualName = ""
-                actions.subscriptions.onClearManualImportError()
-            }
+            showDesktopManualLinks(show, access, dialogs, actions.subscriptions)
         },
         manualInput = {
             if (access.canEditSubscriptions) {
@@ -259,15 +245,7 @@ private fun desktopSingboxActions(
             }
         },
         manualGroupName = { if (access.canEditSubscriptions) dialogs.manualName = it },
-        confirmManual = {
-            if (access.canEditSubscriptions &&
-                actions.subscriptions.onImportManualLinks(dialogs.manualName, dialogs.manualInput)
-            ) {
-                dialogs.manualDialog = false
-                dialogs.manualInput = ""
-                dialogs.manualName = ""
-            }
-        },
+        confirmManual = { confirmDesktopManualLinks(access, dialogs, actions.subscriptions) },
         importFile = {
             if (access.canImport) {
                 actions.importFile()
@@ -285,6 +263,65 @@ private fun desktopSingboxActions(
             desktopSingboxGroupAction(id, action, groups, access, actions.subscriptions, dialogs)
         },
     )
+}
+
+private fun pinDesktopSingboxProfile(
+    id: String,
+    pin: Boolean,
+    groups: List<DesktopSubscriptionGroup>,
+    profiles: Map<String, DesktopSubscriptionProfile>,
+    access: SingboxSettingsAccess,
+    selection: SingboxSubscriptionSelection,
+) {
+    val group = groups.firstOrNull { it.profiles.any { profile -> profile.id == id } }
+    if (group != null && access.canSelectCached(group.id)) {
+        profiles[id]?.let { selection.onPinProfile(it, pin) }
+    } else if (group == null && !pin && access.canSelectAutomatic) {
+        if (id != selection.pinnedProfileId) return
+        selection.onUnpinMissingProfile(id)
+    }
+}
+
+private fun addDesktopSingboxChainProfile(
+    id: String,
+    chainSize: Int,
+    access: SingboxSettingsAccess,
+    selection: SingboxSubscriptionSelection,
+) {
+    if (
+        canToggleChainProfile(
+            id, selection.selectedSubscriptionProfileId, -1,
+            chainSize >= MAX_SINGBOX_CHAIN_PROFILES, access.canEditSubscriptions,
+        )
+    ) {
+        selection.onChainProfileToggle(id, true)
+    }
+}
+
+private fun showDesktopManualLinks(
+    show: Boolean,
+    access: SingboxSettingsAccess,
+    dialogs: DesktopSingboxDialogsState,
+    actions: SingboxSubscriptionActions,
+) {
+    dialogs.manualDialog = show && access.canEditSubscriptions
+    if (!show) {
+        dialogs.manualInput = ""
+        dialogs.manualName = ""
+        actions.onClearManualImportError()
+    }
+}
+
+private fun confirmDesktopManualLinks(
+    access: SingboxSettingsAccess,
+    dialogs: DesktopSingboxDialogsState,
+    actions: SingboxSubscriptionActions,
+) {
+    if (access.canEditSubscriptions && actions.onImportManualLinks(dialogs.manualName, dialogs.manualInput)) {
+        dialogs.manualDialog = false
+        dialogs.manualInput = ""
+        dialogs.manualName = ""
+    }
 }
 
 private fun desktopSingboxGroupAction(
@@ -396,6 +433,7 @@ private fun desktopSingboxMainLabels(): SingboxMainLabels {
     val languageTag = LocalDesktopLanguageTag.current
     return SingboxMainLabels(
         title = desktopString("settings_singbox_title"),
+        groupSettings = desktopString("settings_title"),
         autoTitle = desktopString("singbox_auto_mode_title"),
         autoDescription = desktopString("singbox_auto_mode_desc"),
         chainTitle = desktopString("singbox_chain_title"),
@@ -430,7 +468,7 @@ private fun desktopSingboxMainLabels(): SingboxMainLabels {
         groupNamePlaceholder = desktopString("singbox_group_name_auto_hint"),
         manualName = desktopString("singbox_manual_links_name_hint"),
         groupAuto = desktopString("engine_chip_auto"),
-        excluded = desktopString("split_tunnel_short_blocklist"),
+        excluded = desktopString("singbox_exclude_countries"),
         pin = desktopString("saved_strategy_pin"),
         unpin = desktopString("saved_strategy_unpin"),
     )

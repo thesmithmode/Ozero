@@ -553,6 +553,19 @@ class SingboxEngineAutoSelectTest {
     }
 
     @Test
+    fun `global auto excludes country only in its group before scan limit`() = kotlinx.coroutines.test.runTest {
+        val blocked = (1L..2000L).map { makeProfile(it, 1L, "blocked$it.example", 443).copy(name = "DE-01") }
+        val allowed = makeProfile(2001L, 2L, "allowed.example", 443).copy(name = "DE-02")
+        val prefs = mutablePreferencesOf(
+            selectedProfileKey to SingboxEngine.SELECTED_AUTO,
+            singboxExcludedCountriesKey(1L) to setOf("DE"),
+        )
+        val engine = buildEngine(prefs, mapOf(1L to blocked, 2L to listOf(allowed)))
+        val config = assertIs<EngineConfig.Singbox>(engine.buildProxyConfigAwaitingStorage(null))
+        assertEquals(listOf(2001L), config.autoSelectProfileIds)
+    }
+
+    @Test
     fun `should aggregate profiles from multiple groups in auto mode`() {
         val profiles1 = listOf(makeProfile(1L, 1L, "s1.example.com", 443))
         val profiles2 = listOf(

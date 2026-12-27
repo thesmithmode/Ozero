@@ -32,7 +32,9 @@ internal object DesktopSingboxShareLinkImporter {
 
         var rejectedModern = 0
         val beans = try {
-            Base64BundleParser.parse(text) { rejectedModern++ }.ifEmpty { RawShareLinksParser.parse(text) { rejectedModern++ } }
+            Base64BundleParser.parse(text) { rejectedModern++ }.ifEmpty {
+                RawShareLinksParser.parse(text) { rejectedModern++ }
+            }
         } catch (failure: Exception) {
             DesktopApplicationExceptionLogging.recordCaught("sing-box", "Parse sing-box share link", failure)
             throw DesktopSingboxShareImportException(ERROR_INVALID, "Не удалось разобрать текст профиля.")

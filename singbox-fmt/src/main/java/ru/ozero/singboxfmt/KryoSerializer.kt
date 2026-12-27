@@ -110,7 +110,10 @@ object KryoSerializer {
     }.getOrNull()
 
     private fun requireAllowedPersistedBean(bean: AbstractBean) =
-        require(bean is VLESSBean || bean is VMessBean || bean is TrojanBean || bean is ShadowsocksBean || bean is Hysteria2Bean || bean is TuicBean || bean is AnyTlsBean)
+        require(
+            bean is VLESSBean || bean is VMessBean || bean is TrojanBean || bean is ShadowsocksBean ||
+                bean is Hysteria2Bean || bean is TuicBean || bean is AnyTlsBean,
+        )
 
     private val semanticFields = ConcurrentHashMap<Class<*>, List<java.lang.reflect.Field>>()
 

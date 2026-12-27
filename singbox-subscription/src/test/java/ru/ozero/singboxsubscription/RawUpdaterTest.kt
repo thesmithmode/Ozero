@@ -86,6 +86,32 @@ class RawUpdaterTest {
     }
 
     @Test
+    fun `existing and newly seeded subscriptions refresh while empty responses preserve prior profiles`() = runBlocking {
+        val existingUrl = server.url("/existing").toString()
+        val newUrl = server.url("/new").toString()
+        groupDao.groups.add(SubscriptionGroup(id = 1, name = "Old", subscriptionUrl = existingUrl, isBuiltin = true))
+        val presets = listOf(
+            GroupSeeder.PresetGroup("Existing", existingUrl),
+            GroupSeeder.PresetGroup("New", newUrl),
+        )
+        val seeder = GroupSeeder(groupDao)
+        seeder.seedPresets(presets)
+        seeder.seedPresets(presets)
+        assertEquals(2, groupDao.groups.size)
+        val existing = groupDao.getByUrl(existingUrl)!!
+        val added = groupDao.getByUrl(newUrl)!!
+        server.enqueue(MockResponse().setBody(vless1))
+        server.enqueue(MockResponse().setBody(vless2))
+        assertEquals(1, rawUpdater.refresh(existing).getOrThrow())
+        assertEquals(1, rawUpdater.refresh(added).getOrThrow())
+        val before = profileDao.profiles.toList()
+        assertEquals(setOf(existing.id, added.id), before.map { it.groupId }.toSet())
+        server.enqueue(MockResponse().setBody(""))
+        assertTrue(rawUpdater.refresh(groupDao.getById(existing.id)!!).isFailure)
+        assertEquals(before, profileDao.profiles)
+    }
+
+    @Test
     fun `should fetch raw links and insert profiles`() = runBlocking {
         server.enqueue(MockResponse().setBody("$vless1\n$vless2"))
         val g = group()

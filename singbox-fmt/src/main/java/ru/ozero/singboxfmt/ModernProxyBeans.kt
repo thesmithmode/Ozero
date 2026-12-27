@@ -37,24 +37,42 @@ class AnyTlsBean : ModernTlsBean() {
 fun ModernTlsBean.hasSupportedModernOptions(): Boolean {
     if (serverAddress.isBlank() || serverPort !in 1..65535 || password.isBlank()) return false
     if (alpn.isNotEmpty() && alpn.split(',').any { it.isBlank() || it != it.trim() }) return false
-    val duration = Regex("(?:[0-9]+(?:\\.[0-9]+)?(?:ns|us|µs|ms|s|m|h))+")
-    fun validDuration(value: String) = value.isEmpty() || duration.matches(value)
-    fun validNetwork(value: String) = value in setOf("", "tcp", "udp")
     return when (this) {
-        is Hysteria2Bean -> {
-            val ports = serverPorts.isEmpty() || serverPorts.split(',').all { part ->
-                val bounds = part.replace('-', ':').split(':')
-                bounds.size in 1..2 && bounds.all { it.toIntOrNull()?.let { port -> port in 1..65535 } == true } &&
-                    (bounds.size == 1 || bounds[0].toInt() <= bounds[1].toInt())
-            }
-            ports && validDuration(hopInterval) && upMbps >= 0 && downMbps >= 0 && validNetwork(network) &&
-                ((obfs.isEmpty() && obfsPassword.isEmpty()) || (obfs == "salamander" && obfsPassword.isNotEmpty()))
-        }
-        is TuicBean -> Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}").matches(uuid) &&
-            congestionControl in setOf("", "cubic", "new_reno", "bbr") &&
-            udpRelayMode in setOf("", "native", "quic") && !(udpOverStream && udpRelayMode.isNotEmpty()) &&
-            validDuration(heartbeat) && validNetwork(network)
-        is AnyTlsBean -> validDuration(idleSessionCheckInterval) && validDuration(idleSessionTimeout) && minIdleSession >= 0
+        is Hysteria2Bean -> hasSupportedHysteriaOptions()
+        is TuicBean -> hasSupportedTuicOptions()
+        is AnyTlsBean -> validDuration(idleSessionCheckInterval) &&
+            validDuration(idleSessionTimeout) &&
+            minIdleSession >= 0
         else -> false
     }
 }
+
+private val modernDuration = Regex("(?:[0-9]+(?:\\.[0-9]+)?(?:ns|us|µs|ms|s|m|h))+")
+private val modernUuid = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+private fun validDuration(value: String) = value.isEmpty() || modernDuration.matches(value)
+
+private fun validNetwork(value: String) = value in setOf("", "tcp", "udp")
+
+private fun Hysteria2Bean.hasSupportedHysteriaOptions(): Boolean {
+    val ports = serverPorts.isEmpty() || serverPorts.split(',').all { part ->
+        val bounds = part.replace('-', ':').split(':')
+        bounds.size in 1..2 &&
+            bounds.all { it.toIntOrNull()?.let { port -> port in 1..65535 } == true } &&
+            (bounds.size == 1 || bounds[0].toInt() <= bounds[1].toInt())
+    }
+    return ports &&
+        validDuration(hopInterval) &&
+        upMbps >= 0 &&
+        downMbps >= 0 &&
+        validNetwork(network) &&
+        ((obfs.isEmpty() && obfsPassword.isEmpty()) || (obfs == "salamander" && obfsPassword.isNotEmpty()))
+}
+
+private fun TuicBean.hasSupportedTuicOptions(): Boolean =
+    modernUuid.matches(uuid) &&
+        congestionControl in setOf("", "cubic", "new_reno", "bbr") &&
+        udpRelayMode in setOf("", "native", "quic") &&
+        !(udpOverStream && udpRelayMode.isNotEmpty()) &&
+        validDuration(heartbeat) &&
+        validNetwork(network)

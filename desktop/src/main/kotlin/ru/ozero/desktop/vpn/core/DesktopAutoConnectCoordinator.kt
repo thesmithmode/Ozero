@@ -106,7 +106,10 @@ internal class DesktopAutoConnectCoordinator(
                     attempt.workerStarted = true
                 }
                 val result = try {
-                    runAttempt(attempt, priority, eligible, allowFallback, noEligibleEngineMessage, start, selectionCurrent, onOutcome)
+                    runAttempt(
+                        attempt, priority, eligible, allowFallback, noEligibleEngineMessage, start,
+                        selectionCurrent, onOutcome,
+                    )
                 } catch (failure: Throwable) {
                     if (isCancellationRequested(attempt)) {
                         Result.Cancelled
@@ -193,9 +196,11 @@ internal class DesktopAutoConnectCoordinator(
         for ((index, engineId) in candidates.withIndex()) {
             if (!selectionCurrent()) return Result.Cancelled
             val isLastCandidate = index == candidates.lastIndex
-            when (val decision = attemptEngine(
-                attempt, engineId, start, allowFallback, isLastCandidate, selectionCurrent, onOutcome,
-            )) {
+            when (
+                val decision = attemptEngine(
+                    attempt, engineId, start, allowFallback, isLastCandidate, selectionCurrent, onOutcome,
+                )
+            ) {
                 is EngineDecision.Finished -> return decision.result
                 is EngineDecision.Retry -> lastFailure = decision.failureMessage
             }
@@ -273,15 +278,20 @@ internal class DesktopAutoConnectCoordinator(
             }
             if (outcome != DesktopEngineStartOutcome.Started &&
                 (outcome !is DesktopEngineStartOutcome.Failed || outcome.cleanupComplete)
-            ) return EngineDecision.Finished(Result.Cancelled)
-        } else if (outcome == DesktopEngineStartOutcome.Started ||
-            (outcome is DesktopEngineStartOutcome.Failed && outcome.cleanupComplete &&
-                outcome.errorCode !in NON_RETRYABLE_START_ERROR_CODES)
+            ) {
+                return EngineDecision.Finished(Result.Cancelled)
+            }
+        } else if (
+            outcome == DesktopEngineStartOutcome.Started || isRetryableFailure(outcome)
         ) {
             onOutcome(engineId, outcome)
         }
         return handleEngineOutcome(attempt, engineId, outcome, allowFallback, isLastCandidate)
     }
+
+    private fun isRetryableFailure(outcome: DesktopEngineStartOutcome): Boolean =
+        outcome is DesktopEngineStartOutcome.Failed &&
+            outcome.cleanupComplete && outcome.errorCode !in NON_RETRYABLE_START_ERROR_CODES
 
     private fun handleEngineOutcome(
         attempt: Attempt,

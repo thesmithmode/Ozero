@@ -50,9 +50,10 @@ internal fun decodeSingboxCountryExclusions(value: String): Map<String, Set<Stri
         val raw = json.get(key)
         require(raw is String)
         val values = if (raw.isEmpty()) emptyList() else raw.split(',')
-        require(values.size <= 250 && values.distinct().size == values.size && values.all {
-            ru.ozero.singboxfmt.normalizeSingboxCountry(it) == it
-        })
+        require(
+            values.size <= 250 && values.distinct().size == values.size &&
+                values.all { ru.ozero.singboxfmt.normalizeSingboxCountry(it) == it },
+        )
         values.toSet()
     }
 }
@@ -119,9 +120,13 @@ data class DesktopUserPreferences(
         require(singboxSelectionId == null || isIdentifier(singboxSelectionId))
         require(singboxAutoGroupId == null || isIdentifier(singboxAutoGroupId))
         require(singboxPinnedProfileId == null || isIdentifier(singboxPinnedProfileId))
-        require(singboxExcludedCountriesByGroup.size <= 1000 && singboxExcludedCountriesByGroup.all { (id, countries) ->
-            isIdentifier(id) && countries.size <= 250 && countries.all { ru.ozero.singboxfmt.normalizeSingboxCountry(it) == it }
-        })
+        require(
+            singboxExcludedCountriesByGroup.size <= 1000 &&
+                singboxExcludedCountriesByGroup.all { (id, countries) ->
+                    isIdentifier(id) && countries.size <= 250 &&
+                        countries.all { ru.ozero.singboxfmt.normalizeSingboxCountry(it) == it }
+                },
+        )
         require(warpTransportId == "WARP" || warpTransportId == "MASQUE")
         require(manualEngineId == null || manualEngineId in DESKTOP_SELECTABLE_ENGINE_IDS) {
             "manualEngineId must match a desktop engine identifier"
@@ -173,9 +178,6 @@ data class DesktopUserPreferences(
 class DesktopPreferencesStore(
     file: Path = DesktopPaths.current.preferences(),
 ) {
-    private fun readSingboxCountryExclusions(properties: Properties): Map<String, Set<String>> =
-        runCatching { decodeSingboxCountryExclusions(properties.getProperty(KEY_SINGBOX_EXCLUDED_COUNTRIES) ?: "{}") }
-            .getOrDefault(emptyMap())
 
     private val settingsFile = file.toAbsolutePath().normalize()
     private val directory = settingsFile.parent
@@ -300,7 +302,9 @@ class DesktopPreferencesStore(
             singboxSelectionId = if (properties.containsKey(KEY_SINGBOX_SELECTION_ID)) {
                 properties.getProperty(KEY_SINGBOX_SELECTION_ID)?.takeIf(::isIdentifier)
             } else {
-                properties.getProperty(KEY_SELECTED_SERVER_ID)?.takeIf { properties.getProperty(KEY_LAST_ENGINE_ID) == "singbox" && isIdentifier(it) }
+                properties.getProperty(KEY_SELECTED_SERVER_ID)?.takeIf {
+                    properties.getProperty(KEY_LAST_ENGINE_ID) == "singbox" && isIdentifier(it)
+                }
             },
             autoConnect = allowAutoConnect && properties.getProperty(KEY_AUTO_CONNECT) == "true",
             splitTunnelMode = properties.getProperty(KEY_SPLIT_TUNNEL_MODE)
@@ -502,24 +506,7 @@ class DesktopPreferencesStore(
         }
 
         val properties = Properties().apply {
-            val hasPolicy = preferences.singboxSelectionId != null || preferences.singboxAutoGroupId != null ||
-                preferences.singboxPinnedProfileId != null || preferences.singboxExcludedCountriesByGroup.isNotEmpty() ||
-                (preferences.lastEngineId == "singbox" && preferences.singboxSelectionId == null)
-            val version = if (hasPolicy) POLICY_BACKUP_SCHEMA_VERSION else if (preferences.singboxAutoSelect) AUTOMATIC_BACKUP_SCHEMA_VERSION else BACKUP_SCHEMA_VERSION
-            setProperty(KEY_BACKUP_SCHEMA_VERSION, version)
-            if (version == POLICY_BACKUP_SCHEMA_VERSION) {
-                setProperty(KEY_SINGBOX_AUTO_SELECT, preferences.singboxAutoSelect.toString())
-                setProperty(KEY_SINGBOX_SELECTION_ID, preferences.singboxSelectionId.orEmpty())
-                preferences.singboxAutoGroupId?.let { setProperty(KEY_SINGBOX_AUTO_GROUP_ID, it) }
-                preferences.singboxPinnedProfileId?.let { setProperty(KEY_SINGBOX_PINNED_PROFILE_ID, it) }
-                if (preferences.singboxExcludedCountriesByGroup.isNotEmpty()) {
-                    val json = JSONObject()
-                    preferences.singboxExcludedCountriesByGroup.toSortedMap().forEach { (id, countries) ->
-                        json.put(id, countries.sorted().joinToString(","))
-                    }
-                    setProperty(KEY_SINGBOX_EXCLUDED_COUNTRIES, json.toString())
-                }
-            } else if (preferences.singboxAutoSelect) setProperty(KEY_SINGBOX_AUTO_SELECT, "true")
+            writeBackupPolicy(preferences)
             preferences.languageTag?.let { setProperty(KEY_LANGUAGE_TAG, it) }
             preferences.lastTabId?.let { setProperty(KEY_LAST_TAB_ID, it) }
             preferences.lastEngineId?.let { setProperty(KEY_LAST_ENGINE_ID, it) }
@@ -584,44 +571,7 @@ class DesktopPreferencesStore(
             throw IOException("Desktop preferences backup is malformed")
         }
 
-        val allowedKeys = setOf(
-            KEY_BACKUP_SCHEMA_VERSION,
-            KEY_LANGUAGE_TAG,
-            KEY_LAST_TAB_ID,
-            KEY_LAST_ENGINE_ID,
-            KEY_SELECTED_SERVER_ID,
-            KEY_AUTO_CONNECT,
-            KEY_IPV6_ENABLED,
-            KEY_DNS_PRESET_ID,
-            KEY_SINGBOX_CHAIN_PROFILE_IDS,
-            KEY_URNETWORK_TERMS_ACCEPTED,
-            KEY_COLOR_MODE,
-            KEY_SINGBOX_AUTO_SELECT,
-            KEY_SINGBOX_SELECTION_ID, KEY_SINGBOX_AUTO_GROUP_ID, KEY_SINGBOX_PINNED_PROFILE_ID, KEY_SINGBOX_EXCLUDED_COUNTRIES,
-            KEY_APP_MODE,
-        )
-        if (properties.stringPropertyNames().any { it !in allowedKeys }) {
-            throw IOException("Desktop preferences backup contains unsupported fields")
-        }
-        val backupVersion = properties.getProperty(KEY_BACKUP_SCHEMA_VERSION)
-        if (backupVersion !in SUPPORTED_BACKUP_SCHEMA_VERSIONS) {
-            throw IOException("Desktop preferences backup version is unsupported")
-        }
-        if (backupVersion == PREVIOUS_BACKUP_SCHEMA_VERSION && !properties.containsKey(KEY_APP_MODE)) {
-            throw IOException("Desktop preferences backup version is unsupported")
-        }
-        if (backupVersion in setOf(BACKUP_SCHEMA_VERSION, AUTOMATIC_BACKUP_SCHEMA_VERSION, POLICY_BACKUP_SCHEMA_VERSION) &&
-            properties.containsKey(KEY_APP_MODE)
-        ) {
-            throw IOException("Desktop preferences backup contains unsupported fields")
-        }
-        val policyKeys = setOf(KEY_SINGBOX_SELECTION_ID, KEY_SINGBOX_AUTO_GROUP_ID, KEY_SINGBOX_PINNED_PROFILE_ID, KEY_SINGBOX_EXCLUDED_COUNTRIES)
-        if (backupVersion != POLICY_BACKUP_SCHEMA_VERSION && policyKeys.any(properties::containsKey)) {
-            throw IOException("Desktop preferences backup contains unsupported fields")
-        }
-        if (backupVersion == POLICY_BACKUP_SCHEMA_VERSION && !properties.containsKey(KEY_SINGBOX_SELECTION_ID)) {
-            throw IOException("Desktop preferences backup has an invalid sing-box selection")
-        }
+        val backupVersion = validateBackupVersion(properties)
         val singboxAutoSelect = readBackupAutomaticSelection(properties, backupVersion)
         val legacyMode = properties.getProperty(KEY_APP_MODE)
         if (legacyMode != null && legacyMode !in setOf("SIMPLE", "EXPERT")) {
@@ -681,10 +631,16 @@ class DesktopPreferencesStore(
                 singboxAutoSelect = singboxAutoSelect,
                 singboxSelectionId = if (backupVersion == POLICY_BACKUP_SCHEMA_VERSION) {
                     properties.getProperty(KEY_SINGBOX_SELECTION_ID).takeUnless { it.isEmpty() }
-                } else properties.getProperty(KEY_SELECTED_SERVER_ID).takeIf { properties.getProperty(KEY_LAST_ENGINE_ID) == "singbox" },
+                } else {
+                    properties.getProperty(KEY_SELECTED_SERVER_ID).takeIf {
+                        properties.getProperty(KEY_LAST_ENGINE_ID) == "singbox"
+                    }
+                },
                 singboxAutoGroupId = properties.getProperty(KEY_SINGBOX_AUTO_GROUP_ID),
                 singboxPinnedProfileId = properties.getProperty(KEY_SINGBOX_PINNED_PROFILE_ID),
-                singboxExcludedCountriesByGroup = decodeSingboxCountryExclusions(properties.getProperty(KEY_SINGBOX_EXCLUDED_COUNTRIES) ?: "{}"),
+                singboxExcludedCountriesByGroup = decodeSingboxCountryExclusions(
+                    properties.getProperty(KEY_SINGBOX_EXCLUDED_COUNTRIES) ?: "{}",
+                ),
             )
         } catch (invalid: Exception) {
             throw IOException("Desktop preferences backup contains invalid values", invalid)
@@ -708,6 +664,92 @@ class DesktopPreferencesStore(
         }
 
     companion object {
+        private fun validateBackupVersion(properties: Properties): String? {
+            val allowedKeys = setOf(
+                KEY_BACKUP_SCHEMA_VERSION,
+                KEY_LANGUAGE_TAG,
+                KEY_LAST_TAB_ID,
+                KEY_LAST_ENGINE_ID,
+                KEY_SELECTED_SERVER_ID,
+                KEY_AUTO_CONNECT,
+                KEY_IPV6_ENABLED,
+                KEY_DNS_PRESET_ID,
+                KEY_SINGBOX_CHAIN_PROFILE_IDS,
+                KEY_URNETWORK_TERMS_ACCEPTED,
+                KEY_COLOR_MODE,
+                KEY_SINGBOX_AUTO_SELECT,
+                KEY_SINGBOX_SELECTION_ID,
+                KEY_SINGBOX_AUTO_GROUP_ID,
+                KEY_SINGBOX_PINNED_PROFILE_ID,
+                KEY_SINGBOX_EXCLUDED_COUNTRIES,
+                KEY_APP_MODE,
+            )
+            if (properties.stringPropertyNames().any { it !in allowedKeys }) {
+                throw IOException("Desktop preferences backup contains unsupported fields")
+            }
+            val backupVersion = properties.getProperty(KEY_BACKUP_SCHEMA_VERSION)
+            if (backupVersion !in SUPPORTED_BACKUP_SCHEMA_VERSIONS) {
+                throw IOException("Desktop preferences backup version is unsupported")
+            }
+            if (backupVersion == PREVIOUS_BACKUP_SCHEMA_VERSION && !properties.containsKey(KEY_APP_MODE)) {
+                throw IOException("Desktop preferences backup version is unsupported")
+            }
+            if (
+                backupVersion in setOf(
+                    BACKUP_SCHEMA_VERSION, AUTOMATIC_BACKUP_SCHEMA_VERSION, POLICY_BACKUP_SCHEMA_VERSION,
+                ) &&
+                    properties.containsKey(KEY_APP_MODE)
+            ) {
+                throw IOException("Desktop preferences backup contains unsupported fields")
+            }
+            val policyKeys = setOf(
+                KEY_SINGBOX_SELECTION_ID, KEY_SINGBOX_AUTO_GROUP_ID,
+                KEY_SINGBOX_PINNED_PROFILE_ID, KEY_SINGBOX_EXCLUDED_COUNTRIES,
+            )
+            if (backupVersion != POLICY_BACKUP_SCHEMA_VERSION && policyKeys.any(properties::containsKey)) {
+                throw IOException("Desktop preferences backup contains unsupported fields")
+            }
+            if (backupVersion == POLICY_BACKUP_SCHEMA_VERSION && !properties.containsKey(KEY_SINGBOX_SELECTION_ID)) {
+                throw IOException("Desktop preferences backup has an invalid sing-box selection")
+            }
+            return backupVersion
+        }
+
+        private fun Properties.writeBackupPolicy(preferences: DesktopUserPreferences) {
+            val hasPolicy = preferences.singboxSelectionId != null ||
+                preferences.singboxAutoGroupId != null ||
+                preferences.singboxPinnedProfileId != null ||
+                preferences.singboxExcludedCountriesByGroup.isNotEmpty() ||
+                (preferences.lastEngineId == "singbox" && preferences.singboxSelectionId == null)
+            val version = when {
+                hasPolicy -> POLICY_BACKUP_SCHEMA_VERSION
+                preferences.singboxAutoSelect -> AUTOMATIC_BACKUP_SCHEMA_VERSION
+                else -> BACKUP_SCHEMA_VERSION
+            }
+            setProperty(KEY_BACKUP_SCHEMA_VERSION, version)
+            if (version == POLICY_BACKUP_SCHEMA_VERSION) {
+                setProperty(KEY_SINGBOX_AUTO_SELECT, preferences.singboxAutoSelect.toString())
+                setProperty(KEY_SINGBOX_SELECTION_ID, preferences.singboxSelectionId.orEmpty())
+                preferences.singboxAutoGroupId?.let { setProperty(KEY_SINGBOX_AUTO_GROUP_ID, it) }
+                preferences.singboxPinnedProfileId?.let { setProperty(KEY_SINGBOX_PINNED_PROFILE_ID, it) }
+                if (preferences.singboxExcludedCountriesByGroup.isNotEmpty()) {
+                    val json = JSONObject()
+                    preferences.singboxExcludedCountriesByGroup.toSortedMap().forEach { (id, countries) ->
+                        json.put(id, countries.sorted().joinToString(","))
+                    }
+                    setProperty(KEY_SINGBOX_EXCLUDED_COUNTRIES, json.toString())
+                }
+            } else if (preferences.singboxAutoSelect) {
+                setProperty(KEY_SINGBOX_AUTO_SELECT, "true")
+            }
+        }
+
+        private fun readSingboxCountryExclusions(properties: Properties): Map<String, Set<String>> =
+            runCatching {
+                decodeSingboxCountryExclusions(properties.getProperty(KEY_SINGBOX_EXCLUDED_COUNTRIES) ?: "{}")
+            }
+                .getOrDefault(emptyMap())
+
         private val changeRevision = AtomicLong()
         private val activeWrites = AtomicInteger()
         private val changeListeners = CopyOnWriteArrayList<() -> Unit>()

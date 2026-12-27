@@ -25,7 +25,7 @@ class GroupSeederPresetSyncTest {
         assertEquals(7L, group.id)
         assertEquals("zeng2", group.name)
         assertEquals(0, group.userOrder)
-        assertTrue(group.autoUpdate)
+        assertEquals(false, group.autoUpdate)
     }
 
     @Test

@@ -222,7 +222,9 @@ internal class MainSubscriptionPersistenceBoundaryTest : MainDesktopActionFixtur
                 assertEquals(before, preferencesStore.load())
                 assertEquals(local.sourceJson, singboxProfileStore.load()?.sourceJson)
 
-                userPreferences = before.copy(singboxSelectionId = local.desktopSelectionId(), singboxAutoSelect = false)
+                userPreferences = before.copy(
+                    singboxSelectionId = local.desktopSelectionId(), singboxAutoSelect = false,
+                )
                 preferencesStore.save(userPreferences)
                 assertFalse(hasSelectedSingboxSubscription)
                 assertTrue(canPreviewSavedSingbox(local))

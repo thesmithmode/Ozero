@@ -54,13 +54,71 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
                 .protocol(Protocol.HTTP_1_1)
                 .code(if (request.url.encodedPath == "/fail") 503 else 200)
                 .message("Offline")
-                .body(responseBody.toResponseBody())
+                .body(
+                    when (request.url.encodedPath) {
+                        "/malformed" -> "not a subscription".toByteArray()
+                        "/large" -> ByteArray(8 * 1024 * 1024 + 1) { 'x'.code.toByte() }
+                        else -> responseBody
+                    }.toResponseBody(),
+                )
                 .build()
         }.build()
         offline = DesktopSubscriptionClient(transport(false), transport(true))
         assertSame(offline, desktop.subscriptionClient)
         desktop.subscriptionGroups = listOf(source, other)
         desktop.subscriptionStore.save(desktop.subscriptionGroups)
+    }
+
+    @Test
+    fun `nine automatic sources isolate failed malformed and oversized responses`() {
+        with(desktop) {
+            val groups = (0 until 9).map { index ->
+                val path = when (index) { 0 -> "fail"; 1 -> "malformed"; 2 -> "large"; else -> "good$index" }
+                cachedSource("Source $index", index).copy(
+                    url = "https://source$index.example/$path", autoUpdate = true, lastUpdated = 0,
+                )
+            }
+            subscriptionGroups = groups
+            subscriptionStore.save(groups)
+            val pinned = groups[0].profiles.first()
+            userPreferences = userPreferences.copy(
+                singboxSelectionId = "sb-${pinned.id}", singboxPinnedProfileId = pinned.id,
+            )
+            preferencesStore.save(userPreferences)
+            SwingUtilities.invokeAndWait { refreshSubscriptionBatch(groups, "auto") }
+            awaitUi { refreshingSubscriptionId == null }
+
+            val saved = subscriptionStore.load()
+            assertEquals(groups.take(3).map { it.profiles }, saved.take(3).map { it.profiles })
+            assertEquals(listOf("http", "no_profiles", "body_too_large"), saved.take(3).map { it.lastRefreshErrorCode })
+            assertTrue(saved.drop(3).all { it.profiles.single().name == "Replacement" })
+            assertEquals("sb-${pinned.id}", preferencesStore.load().singboxSelectionId)
+            assertEquals(pinned.id, preferencesStore.load().singboxPinnedProfileId)
+            assertTrue(ru.ozero.desktop.settings.dueDesktopSubscriptions(saved, System.currentTimeMillis() + 60_000).isEmpty())
+        }
+    }
+
+    @Test
+    fun `missing pinned profile can be unpinned without selecting another profile`() {
+        with(desktop) {
+            userPreferences = userPreferences.copy(singboxPinnedProfileId = "missing", singboxSelectionId = "sb-missing")
+            preferencesStore.save(userPreferences)
+            SwingUtilities.invokeAndWait { unpinSingboxProfile("missing") }
+            assertNull(userPreferences.singboxPinnedProfileId)
+            assertEquals("sb-missing", userPreferences.singboxSelectionId)
+            assertNull(preferencesStore.load().singboxPinnedProfileId)
+        }
+    }
+
+    @Test
+    fun `country selection replaces all exclusions together`() {
+        with(desktop) {
+            userPreferences = userPreferences.copy(singboxExcludedCountriesByGroup = mapOf(source.id to setOf("DE")))
+            preferencesStore.save(userPreferences)
+            SwingUtilities.invokeAndWait { setSingboxExcludedCountries(source.id, setOf("FR", "IT")) }
+            assertEquals(setOf("FR", "IT"), userPreferences.singboxExcludedCountriesByGroup[source.id])
+            assertEquals(setOf("FR", "IT"), preferencesStore.load().singboxExcludedCountriesByGroup[source.id])
+        }
     }
 
     @Test
@@ -294,6 +352,24 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
             saveSingboxProfileSelection()
             assertEquals(draft.desktopSelectionId(), preferencesStore.load().singboxSelectionId)
             assertEquals(draft.sourceJson, singboxProfileStore.load()?.sourceJson)
+        }
+    }
+
+    @Test
+    fun `failed auto refresh store write does not retry on the next timer tick`() {
+        with(desktop) {
+            val due = source.copy(autoUpdate = true, lastUpdated = 0, lastAttemptAt = 0)
+            subscriptionGroups = listOf(due, other)
+            subscriptionStore.save(subscriptionGroups)
+            blockWrites(DesktopPaths.current.subscriptions()) {
+                SwingUtilities.invokeAndWait { refreshDueSubscriptions() }
+                awaitUi { refreshingSubscriptionId == null }
+                assertEquals(listOf(due.url), requests.toList())
+                SwingUtilities.invokeAndWait { refreshDueSubscriptions() }
+                assertNull(refreshingSubscriptionId)
+                assertEquals(listOf(due.url), requests.toList())
+            }
+            assertEquals(listOf(due, other), subscriptionStore.load())
         }
     }
 

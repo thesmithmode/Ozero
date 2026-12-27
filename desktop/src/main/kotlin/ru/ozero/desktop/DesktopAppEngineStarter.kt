@@ -132,19 +132,17 @@ internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String
         }
     DesktopEngineOption.SINGBOX.name -> resolveConfiguredSingbox().exceptionOrNull()?.let {
         it.message ?: SINGBOX_SETUP
-    } ?: if (userPreferences.desktopProxyChainEnabled) {
-        if (!byeDpiCapabilities.availableForFullTunnel) byeDpiCapabilities.reason
-        else runCatching { byeDpiSettings.runtimeConfig() }.exceptionOrNull()?.let { BYEDPI_CONFIG }
-    } else null
-    DesktopEngineOption.BYEDPI.name -> {
-        if (!byeDpiCapabilities.availableForFullTunnel) {
-            byeDpiCapabilities.reason
-        } else {
-            runCatching { byeDpiSettings.runtimeConfig() }.exceptionOrNull()?.let { BYEDPI_CONFIG }
-        }
-    }
+    } ?: if (userPreferences.desktopProxyChainEnabled) byeDpiSetupFailure() else null
+    DesktopEngineOption.BYEDPI.name -> byeDpiSetupFailure()
     else -> null
 }
+
+private fun DesktopAppState.byeDpiSetupFailure(): String? =
+    if (!byeDpiCapabilities.availableForFullTunnel) {
+        byeDpiCapabilities.reason
+    } else {
+        runCatching { byeDpiSettings.runtimeConfig() }.exceptionOrNull()?.let { BYEDPI_CONFIG }
+    }
 
 internal fun DesktopAppState.karingPolicySetupFailure(engineId: String): String? = runCatching {
     val required = requiredPolicyEngineIds(engineId)

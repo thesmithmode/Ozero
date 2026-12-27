@@ -107,6 +107,7 @@ class EngineSettingsWrapperComposeMatrixTest {
     @Config(qualifiers = "w720dp-h1100dp")
     fun `singbox wrapper transitions through empty grouped error and add dialog states`() {
         val viewModel = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
+        val chainModel = singboxChainTestViewModel()
         val state = MutableStateFlow(SingboxSettingsUiState())
         every { viewModel.state } returns state
         val dialogRequests = mutableListOf<Boolean>()
@@ -125,6 +126,7 @@ class EngineSettingsWrapperComposeMatrixTest {
                     onBack = {},
                     onOpenAdvanced = { advancedCalls += 1 },
                     viewModel = viewModel,
+                    chainViewModel = chainModel,
                 )
             }
         }

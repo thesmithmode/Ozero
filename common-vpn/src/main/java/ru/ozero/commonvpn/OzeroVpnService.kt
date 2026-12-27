@@ -111,6 +111,7 @@ class OzeroVpnService : android.net.VpnService() {
             attemptHistory = attemptHistory,
             physicalNetwork = ::physicalNetwork,
             configRevision = AndroidEngineAttemptHistory::revision,
+            vpnPermissionGranted = { VpnService.prepare(this) == null },
         )
     }
     private val engineWatchdog: EngineWatchdogCoordinator by lazy {

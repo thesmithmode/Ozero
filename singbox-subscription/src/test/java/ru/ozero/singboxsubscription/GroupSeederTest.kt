@@ -53,7 +53,7 @@ class GroupSeederTest {
     }
 
     @Test
-    fun `should enable auto update for existing builtin preset`() = runBlocking {
+    fun `should preserve disabled auto update for existing builtin preset`() = runBlocking {
         fakeDao.groups.add(
             SubscriptionGroup(
                 id = 1L,
@@ -67,7 +67,7 @@ class GroupSeederTest {
         seeder.seedPresets(listOf(GroupSeeder.PresetGroup("Preset", "https://preset.example.com/sub")))
 
         assertEquals(1, fakeDao.groups.size)
-        assertTrue(fakeDao.groups.first().autoUpdate)
+        assertEquals(false, fakeDao.groups.first().autoUpdate)
     }
 
     @Test

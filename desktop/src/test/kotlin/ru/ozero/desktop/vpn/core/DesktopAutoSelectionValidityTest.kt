@@ -21,7 +21,11 @@ class DesktopAutoSelectionValidityTest {
                 priority = listOf("WARP", "SINGBOX"), eligible = { true }, allowFallback = true,
                 selectionCurrent = valid::get,
                 onOutcome = { engine, _ -> recorded += engine },
-                start = { engine -> attempted += engine; entered.countDown(); outcome },
+                start = { engine ->
+                    attempted += engine
+                    entered.countDown()
+                    outcome
+                },
             )
             entered.await(2, TimeUnit.SECONDS)
             valid.set(false)
@@ -46,7 +50,10 @@ class DesktopAutoSelectionValidityTest {
                 priority = listOf("WARP", "SINGBOX"), eligible = { true }, allowFallback = true,
                 selectionCurrent = valid::get,
                 onOutcome = { engine, _ -> recorded += engine },
-                start = { entered.countDown(); outcome },
+                start = {
+                    entered.countDown()
+                    outcome
+                },
             )
             entered.await(2, TimeUnit.SECONDS)
             valid.set(false)
@@ -71,10 +78,15 @@ class DesktopAutoSelectionValidityTest {
             val result = coordinator.connect(
                 priority = listOf("WARP", "SINGBOX"), eligible = { true }, allowFallback = true,
                 onOutcome = { engine, outcome -> recorded += engine to outcome },
-                start = { engine -> CompletableFuture.completedFuture(
-                    if (engine == "WARP") DesktopEngineStartOutcome.Failed(true, "offline")
-                    else DesktopEngineStartOutcome.Started,
-                ) },
+                start = { engine ->
+                    CompletableFuture.completedFuture(
+                        if (engine == "WARP") {
+                            DesktopEngineStartOutcome.Failed(true, "offline")
+                        } else {
+                            DesktopEngineStartOutcome.Started
+                        },
+                    )
+                },
             ).get(2, TimeUnit.SECONDS)
             assertEquals(DesktopAutoConnectCoordinator.Result.Connected("SINGBOX"), result)
             assertEquals(listOf("WARP", "SINGBOX"), recorded.map { it.first })

@@ -56,6 +56,39 @@ private suspend fun refreshOne(
     )
 }
 
+/** Admit each result independently, preserving cached groups that would overflow the store. */
+internal fun fitDesktopSubscriptionRefreshes(
+    original: List<DesktopSubscriptionGroup>,
+    candidates: List<DesktopSubscriptionGroup>,
+    fits: (List<DesktopSubscriptionGroup>) -> Boolean,
+): List<DesktopSubscriptionGroup> {
+    if (fits(candidates)) return candidates
+    val byId = candidates.associateBy(DesktopSubscriptionGroup::id)
+    val result = original.toMutableList()
+    val changes = original.indices.filter { index -> byId[original[index].id]?.let { it != original[index] } == true }
+        .sortedBy { index ->
+            profileBytes(byId.getValue(original[index].id)) - profileBytes(original[index])
+        }
+    changes.forEach { index ->
+        val old = original[index]
+        val candidate = byId.getValue(old.id)
+        result[index] = candidate
+        if (!fits(result)) {
+            result[index] = old.copy(
+                lastAttemptAt = candidate.lastAttemptAt,
+                lastRefreshErrorCode = DesktopSubscriptionClient.ERROR_BODY_TOO_LARGE,
+            )
+            // An existing catalogue can already occupy every byte. Keep it intact if even
+            // the failure marker cannot be stored; the caller retains a session retry guard.
+            if (!fits(result)) result[index] = old
+        }
+    }
+    return result
+}
+
+private fun profileBytes(group: DesktopSubscriptionGroup): Long =
+    group.profiles.sumOf { it.profileJson.toByteArray(Charsets.UTF_8).size.toLong() }
+
 /** Select in provider order, reserving the existing cap for the current manual choice and its chain. */
 internal fun DesktopSubscriptionGroup.capSubscriptionProfiles(protectedIds: Set<String>): DesktopSubscriptionGroup {
     val limit = DesktopSubscriptionStore.MAX_PROFILES_PER_GROUP

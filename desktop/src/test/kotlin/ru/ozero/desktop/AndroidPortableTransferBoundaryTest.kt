@@ -196,7 +196,7 @@ internal class AndroidPortableTransferBoundaryTest {
         assertEquals(1, selected.omittedProfiles)
         assertEquals(
             SINGBOX_PROFILE_ID_PREFIX + selected.groups.single().profiles.single().id,
-            selected.preferences(original.preferences).selectedServerId
+            selected.preferences(original.preferences).singboxSelectionId
         )
         assertThrows(IllegalArgumentException::class.java) {
             AndroidSingboxBackup.parse(root.put("chain", JSONArray(listOf(1, 2))))

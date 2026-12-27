@@ -3,9 +3,9 @@ package ru.ozero.app.ui.logs
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
-import android.content.ServiceConnection
 import android.content.Context
 import android.content.Intent
+import android.content.ServiceConnection
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -15,19 +15,23 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import ru.ozero.app.R
-import ru.ozero.app.logging.LogEntry
-import ru.ozero.app.logging.LogLevel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ru.ozero.app.R
+import ru.ozero.app.logging.LogEntry
+import ru.ozero.app.logging.LogLevel
 import ru.ozero.enginescore.LogSanitizer
 import ru.ozero.enginescore.RouteLogEvent
 import ru.ozero.enginescore.decodeRouteLogEvent
@@ -38,10 +42,12 @@ import java.io.File
 @Composable
 fun LogsScreen(onBack: () -> Unit, viewModel: LogsViewModel = hiltViewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val routeEvents by rememberRouteEvents()
+    val (routeEventState, clearRouteEvents) = rememberRouteEvents()
+    val routeEvents by routeEventState
     BackHandler(onBack = onBack)
     LogsScreenContent(
-        state.withRouteEvents(routeEvents), onBack, viewModel::clear, viewModel::copyAll, viewModel::copyFiltered,
+        state.withRouteEvents(routeEvents), onBack,
+        { clearRouteEvents(); viewModel.clear() }, viewModel::copyAll, viewModel::copyFiltered,
         viewModel::createFilteredFile, viewModel::onTagFilter, viewModel::onLevelFilter,
     )
 }
@@ -176,18 +182,24 @@ object LogsScreenTestTags {
 }
 
 @Composable
-private fun rememberRouteEvents(): androidx.compose.runtime.State<List<RouteLogEvent>> {
+private fun rememberRouteEvents(): Pair<androidx.compose.runtime.State<List<RouteLogEvent>>, () -> Unit> {
     val context = LocalContext.current.applicationContext
-    return produceState<List<RouteLogEvent>>(emptyList(), context) {
-        var remote: ISingboxEngineProcess? = null
+    val remote = remember { mutableStateOf<ISingboxEngineProcess?>(null) }
+    val scope = rememberCoroutineScope()
+    val events = produceState<List<RouteLogEvent>>(emptyList(), context) {
         var bound = false
         var bindingDied = false
         val connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-                remote = ISingboxEngineProcess.Stub.asInterface(binder)
+                remote.value = ISingboxEngineProcess.Stub.asInterface(binder)
             }
-            override fun onServiceDisconnected(name: ComponentName?) { remote = null }
-            override fun onBindingDied(name: ComponentName?) { remote = null; bindingDied = true }
+            override fun onServiceDisconnected(name: ComponentName?) {
+                remote.value = null
+            }
+            override fun onBindingDied(name: ComponentName?) {
+                remote.value = null
+                bindingDied = true
+            }
         }
         try {
             while (isActive) {
@@ -199,14 +211,23 @@ private fun rememberRouteEvents(): androidx.compose.runtime.State<List<RouteLogE
                 if (!bound) {
                     bound = context.bindService(Intent(context, SingboxEngineService::class.java), connection, 0)
                 }
-                val current = remote
-                value = if (current == null) emptyList() else withContext(Dispatchers.IO) {
-                    runCatching { current.routeEvents.mapNotNull(::decodeRouteLogEvent) }.getOrDefault(emptyList())
+                val current = remote.value
+                value = if (current == null) {
+                    emptyList()
+                } else {
+                    withContext(Dispatchers.IO) {
+                        runCatching { current.routeEvents.mapNotNull(::decodeRouteLogEvent) }.getOrDefault(emptyList())
+                    }
                 }
                 delay(1_000)
             }
         } finally {
             if (bound) context.unbindService(connection)
+            remote.value = null
         }
+    }
+    return events to {
+        val current = remote.value
+        scope.launch(Dispatchers.IO) { runCatching { current?.clearRouteEvents() } }
     }
 }

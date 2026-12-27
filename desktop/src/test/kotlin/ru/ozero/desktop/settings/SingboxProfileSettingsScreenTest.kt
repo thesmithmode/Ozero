@@ -580,20 +580,54 @@ class SingboxSubscriptionSettingsScreenTest {
     @Test
     fun `group policy controls automatic selection exclusions and pin`() = runComposeUiTest {
         val events = mutableListOf<String>()
-        val source = group("source", "Source", 0, profiles = listOf(
-            DesktopSubscriptionProfile("node", "🇩🇪 Berlin", profileJson("node.example")),
-        ))
-        render(Model(snapshot = stopped, subscriptions = listOf(source)), events)
-        singboxNode(hasTestTag("singbox-group-menu-source")).performClick()
-        onNodeWithText("Авто").performClick()
+        val source = group(
+            "source", "Source", 0, profiles = listOf(
+                DesktopSubscriptionProfile("node", "🇩🇪 Berlin", profileJson("node.example")),
+                DesktopSubscriptionProfile("node2", "🇫🇷 Paris", profileJson("two.example")),
+                DesktopSubscriptionProfile("node3", "🇮🇹 Rome", profileJson("three.example")),
+            ),
+        )
+        val initial = Model(
+            snapshot = stopped, subscriptions = listOf(source), excluded = mapOf("source" to setOf("DE")),
+        )
+        val update = render(initial, events, width = 360)
+        singboxNode(hasTestTag("singbox-group-menu-source") and hasContentDescription("Настройки")).assertIsDisplayed()
+        singboxNode(hasTestTag("singbox-group-auto-source")).performClick()
         assertTrue("groupAuto:source" in events)
+        click("🇫🇷 Paris")
+        assertTrue("select:node2" in events)
         singboxNode(hasTestTag("singbox-group-menu-source")).performClick()
-        onNodeWithText("Исключено").performClick()
+        onNodeWithText("Исключить страны").performClick()
         onNodeWithTag("singbox-country-DE").performClick()
+        onNodeWithTag("singbox-country-FR").performClick()
+        onNodeWithTag("singbox-country-IT").performClick()
         onNodeWithText("Сохранить").performClick()
-        assertTrue("country:source:DE:true" in events)
-        onNodeWithTag("singbox-pin-node").performClick()
+        assertEquals(listOf("countries:source:FR,IT"), events.filter { it.startsWith("countries:") })
+        singboxNode(hasTestTag("singbox-profile-menu-node")).performClick()
+        onNodeWithText("Закрепить").performClick()
         assertTrue("pin:node:true" in events)
+        update(initial.copy(pinned = "node"))
+        singboxNode(hasTestTag("singbox-profile-menu-node")).performClick()
+        onNodeWithText("Открепить").performClick()
+        assertTrue("pin:node:false" in events)
+    }
+
+    @Test
+    fun `missing pinned profile can be unpinned from options at 360 dp`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        render(Model(snapshot = stopped, pinned = "missing"), events, width = 360)
+        onNodeWithTag("singbox_more_button").performClick()
+        onNodeWithText("Открепить").performClick()
+        assertTrue("unpin:missing" in events)
+    }
+
+    @Test
+    fun `missing pin cannot be cleared while another session is active`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        render(Model(snapshot = stopped, pinned = "missing", anotherSession = true), events, width = 360)
+        onNodeWithTag("singbox_more_button").performClick()
+        onNodeWithText("Открепить").assertIsNotEnabled()
+        assertTrue(events.none { it.startsWith("unpin:") })
     }
 
     @Test
@@ -1177,6 +1211,8 @@ private data class Model(
     val probe: SingboxProbePresentation = SingboxProbePresentation(),
     val automaticSelected: Boolean = false,
     val automaticUnavailable: Boolean = false,
+    val excluded: Map<String, Set<String>> = emptyMap(),
+    val pinned: String? = null,
 )
 
 @OptIn(ExperimentalTestApi::class)
@@ -1286,7 +1322,10 @@ private fun ComposeUiTest.render(
                         onSubscriptionProfileSortChanged = { events += "sort:$it" },
                         onSelectSubscriptionProfile = { events += "select:${it.id}" },
                         onSelectAutoGroup = { events += "groupAuto:$it" },
-                        onSetCountryExcluded = { group, code, enabled -> events += "country:$group:$code:$enabled" },
+                        excludedCountriesByGroup = model.excluded,
+                        pinnedProfileId = model.pinned,
+                        onUnpinMissingProfile = { events += "unpin:$it" },
+                        onSetExcludedCountries = { group, codes -> events += "countries:$group:${codes.sorted().joinToString(",")}" },
                         onPinProfile = { profile, enabled -> events += "pin:${profile.id}:$enabled" },
                         automaticSelected = model.automaticSelected,
                         automaticUnavailable = model.automaticUnavailable,

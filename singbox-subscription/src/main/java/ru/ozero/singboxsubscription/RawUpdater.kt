@@ -98,7 +98,9 @@ class RawUpdater(
             var rejectedModern = 0
             val parsedBeans = Base64BundleParser.parse(body) { rejectedModern++ }
                 .ifEmpty { RawShareLinksParser.parse(body) { rejectedModern++ } }
-            if (rejectedModern > 0) Log.w(TAG, "subscription rejected unsupported modern profiles count=$rejectedModern")
+            if (rejectedModern > 0) {
+                Log.w(TAG, "subscription rejected unsupported modern profiles count=$rejectedModern")
+            }
             if (parsedBeans.isEmpty()) throw SubscriptionNoProfilesException()
             val parsedWindow = parsedBeans.take(MAX_PROFILES_PER_GROUP)
             logSupportDiagnostics(group.id, parsedWindow)
@@ -382,8 +384,8 @@ class RawUpdater(
                     ?.rawTransportType
                     ?.ifBlank { standardBean.type }
                     .orEmpty()
-                    .safeTransportLabel()
-                val canonical = normalizeSingboxTransport(raw).safeTransportLabel()
+                    .let(::subscriptionTransportDiagnosticLabel)
+                val canonical = subscriptionTransportDiagnosticLabel(normalizeSingboxTransport(raw))
                 "protocol=${it.bean.protocolLabel()} raw=$raw canonical=$canonical reason=${it.error.name}"
             }
                 .toSortedMap()
@@ -397,9 +399,6 @@ class RawUpdater(
 
         private fun Map<String, Int>.stableDiagnosticString(): String =
             entries.sortedBy { it.key }.joinToString(prefix = "{", postfix = "}") { "${it.key}=${it.value}" }
-
-        private fun String.safeTransportLabel(): String =
-            trim().lowercase().filter { it.isLetterOrDigit() || it in "-_." }.take(48).ifBlank { "none" }
 
         private fun normalizeError(e: Throwable): Throwable = when {
             e.isSubscriptionCertificateFailure() ->
@@ -596,9 +595,14 @@ private fun ProxyProfile.recoveredIdentityBean(): AbstractBean? =
     PersistedProfileRecovery.recoverIdentity(beanBlob, protocolType)
 
 private fun AbstractBean.stableRuntimeKey(): String = when (this) {
-    is ru.ozero.singboxfmt.ModernTlsBean -> ru.ozero.singboxfmt.PortableProfileJson.encode(this).getJSONObject("values").apply {
-        remove("name"); remove("serverAddress"); remove("serverPort"); remove("password"); remove("uuid")
-    }.toString()
+    is ru.ozero.singboxfmt.ModernTlsBean -> ru.ozero.singboxfmt.PortableProfileJson.encode(this)
+        .getJSONObject("values").apply {
+            remove("name")
+            remove("serverAddress")
+            remove("serverPort")
+            remove("password")
+            remove("uuid")
+        }.toString()
     is VLESSBean -> listOf(
         standardV2RayRuntimeKey(),
         "flow=${flow.trim()}",
@@ -660,3 +664,10 @@ private fun StandardV2RayBean.standardV2RayRuntimeKey(): String =
         "realityPublicKey=${realityPublicKey.trim()}",
         "realityShortId=${realityShortId.trim()}",
     ).joinToString("|")
+
+internal fun subscriptionTransportDiagnosticLabel(raw: String): String = when (val label = raw.trim().lowercase()) {
+    "" -> "none"
+    "tcp", "raw", "ws", "websocket", "http", "h2", "grpc", "httpupgrade",
+    "splithttp", "xhttp", "quic", "kcp", "mkcp" -> label
+    else -> "other"
+}

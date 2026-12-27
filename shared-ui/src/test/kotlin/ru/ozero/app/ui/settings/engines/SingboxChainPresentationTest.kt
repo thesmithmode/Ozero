@@ -33,6 +33,7 @@ class SingboxChainPresentationTest {
         )
         assertEquals(true, result.canReorder)
     }
+
     @Test
     fun `visible chain follows saved order and excludes missing and selected profiles`() {
         val result = singboxChainPresentation(

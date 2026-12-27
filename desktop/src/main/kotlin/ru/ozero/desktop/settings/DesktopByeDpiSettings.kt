@@ -39,9 +39,10 @@ data class DesktopByeDpiSettings(
     val dnsServers: List<String> = emptyList(),
 ) {
     init {
-        require(dnsServers.size <= RoutePlan.MAX_DNS_SERVERS && dnsServers.all {
-            SingboxDesktopConfigInspector.parseIpv4(it)?.joinToString(".") == it
-        }) { "Не удалось сохранить DNS-сервер." }
+        require(
+            dnsServers.size <= RoutePlan.MAX_DNS_SERVERS &&
+                dnsServers.all { SingboxDesktopConfigInspector.parseIpv4(it)?.joinToString(".") == it },
+        ) { "Не удалось сохранить DNS-сервер." }
     }
 
     // The policy adapter accepts one primary IPv4. Auto inherits the selected desktop preset.
@@ -216,7 +217,9 @@ internal class DesktopByeDpiSettingsStore(
                 false
             }
             val dns = if (version == 4) DesktopByeDpiSettings.decodeDnsServers(root) else emptyList()
-            DesktopByeDpiSettings(args, mode, DesktopByeDpiSettings.validateHosts(hosts), saved, useUiMode, uiSettings, dns)
+            DesktopByeDpiSettings(
+                args, mode, DesktopByeDpiSettings.validateHosts(hosts), saved, useUiMode, uiSettings, dns,
+            )
                 .also { loaded ->
                     if (version < 3) {
                         loaded.runtimeConfig()

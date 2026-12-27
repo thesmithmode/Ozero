@@ -120,8 +120,11 @@ internal object DesktopBackupArchive {
             AUTOMATIC_SELECTION_VERSION.takeIf { selected.preferences.singboxAutoSelect },
             SINGBOX_POLICY_VERSION.takeIf {
                 val p = selected.preferences
-                p.singboxSelectionId != null || p.singboxAutoGroupId != null || p.singboxPinnedProfileId != null ||
-                    p.singboxExcludedCountriesByGroup.isNotEmpty() || (p.lastEngineId == "singbox" && p.singboxSelectionId == null)
+                p.singboxSelectionId != null ||
+                    p.singboxAutoGroupId != null ||
+                    p.singboxPinnedProfileId != null ||
+                    p.singboxExcludedCountriesByGroup.isNotEmpty() ||
+                    (p.lastEngineId == "singbox" && p.singboxSelectionId == null)
             },
             FPTN_SETTINGS_VERSION.takeIf {
                 val p = selected.preferences
@@ -371,27 +374,7 @@ internal object DesktopBackupArchive {
             }
             .put(
                 "preferences",
-                encodePreferences(data.preferences).apply {
-                    if (version >= SINGBOX_POLICY_VERSION) {
-                        put("singboxSelectionId", data.preferences.singboxSelectionId.orEmpty())
-                        data.preferences.singboxAutoGroupId?.let { put("singboxAutoGroupId", it) }
-                        data.preferences.singboxPinnedProfileId?.let { put("singboxPinnedProfileId", it) }
-                        if (data.preferences.singboxExcludedCountriesByGroup.isNotEmpty()) {
-                            put("singboxExcludedCountries", encodeSingboxCountryExclusions(data.preferences.singboxExcludedCountriesByGroup))
-                        }
-                    }
-                    if (version >= WARP_TRANSPORT_CHOICE_VERSION) {
-                        put("warpTransportId", data.preferences.warpTransportId)
-                    }
-                    if (version >= FPTN_SETTINGS_VERSION) {
-                        put("fptnBypassMethod", data.preferences.fptnBypassMethod.name)
-                        put("fptnReconnectOnNetworkChange", data.preferences.fptnReconnectOnNetworkChange)
-                        put("fptnReconnectOnIpChange", data.preferences.fptnReconnectOnIpChange)
-                        put("fptnMaxReconnectAttempts", data.preferences.fptnMaxReconnectAttempts.toString())
-                        put("fptnReconnectPauseSeconds", data.preferences.fptnReconnectPauseSeconds.toString())
-                        put("fptnResetServerOnDisconnect", data.preferences.fptnResetServerOnDisconnect)
-                    }
-                },
+                encodeVersionedPreferences(data.preferences, version),
             )
             .put("warpProfiles", profiles)
             .put("singboxProfile", data.singboxProfileJson ?: JSONObject.NULL)
@@ -404,6 +387,32 @@ internal object DesktopBackupArchive {
             .toString()
             .toByteArray(Charsets.UTF_8)
     }
+
+    private fun encodeVersionedPreferences(preferences: DesktopUserPreferences, version: Int): JSONObject =
+        encodePreferences(preferences).apply {
+            if (version >= SINGBOX_POLICY_VERSION) {
+                put("singboxSelectionId", preferences.singboxSelectionId.orEmpty())
+                preferences.singboxAutoGroupId?.let { put("singboxAutoGroupId", it) }
+                preferences.singboxPinnedProfileId?.let { put("singboxPinnedProfileId", it) }
+                if (preferences.singboxExcludedCountriesByGroup.isNotEmpty()) {
+                    put(
+                        "singboxExcludedCountries",
+                        encodeSingboxCountryExclusions(preferences.singboxExcludedCountriesByGroup),
+                    )
+                }
+            }
+            if (version >= WARP_TRANSPORT_CHOICE_VERSION) {
+                put("warpTransportId", preferences.warpTransportId)
+            }
+            if (version >= FPTN_SETTINGS_VERSION) {
+                put("fptnBypassMethod", preferences.fptnBypassMethod.name)
+                put("fptnReconnectOnNetworkChange", preferences.fptnReconnectOnNetworkChange)
+                put("fptnReconnectOnIpChange", preferences.fptnReconnectOnIpChange)
+                put("fptnMaxReconnectAttempts", preferences.fptnMaxReconnectAttempts.toString())
+                put("fptnReconnectPauseSeconds", preferences.fptnReconnectPauseSeconds.toString())
+                put("fptnResetServerOnDisconnect", preferences.fptnResetServerOnDisconnect)
+            }
+        }
 
     private fun decode(bytes: ByteArray, archiveVersion: Int): DesktopBackupData {
         val root = try {
@@ -438,9 +447,12 @@ internal object DesktopBackupArchive {
         if (version < URNETWORK_PROVIDE_NETWORK_VERSION && preferencesJson.has("urNetworkProvideNetwork")) {
             throw IOException("Backup preferences contain unsupported fields")
         }
-        val policyFields = setOf("singboxSelectionId", "singboxAutoGroupId", "singboxPinnedProfileId", "singboxExcludedCountries")
-        if ((version < SINGBOX_POLICY_VERSION && policyFields.any(preferencesJson::has)) ||
-            (version >= SINGBOX_POLICY_VERSION && !preferencesJson.has("singboxSelectionId"))) {
+        val policyFields = setOf(
+            "singboxSelectionId", "singboxAutoGroupId", "singboxPinnedProfileId", "singboxExcludedCountries",
+        )
+        val hasUnexpectedPolicyFields = version < SINGBOX_POLICY_VERSION && policyFields.any(preferencesJson::has)
+        val missingPolicySelection = version >= SINGBOX_POLICY_VERSION && !preferencesJson.has("singboxSelectionId")
+        if (hasUnexpectedPolicyFields || missingPolicySelection) {
             throw IOException("Backup preferences contain unsupported fields")
         }
         if (version < AUTOMATIC_SELECTION_VERSION && preferencesJson.has("singboxAutoSelect")) {
@@ -524,12 +536,21 @@ internal object DesktopBackupArchive {
                 singboxAutoSelect = preferencesJson.optBoolean("singboxAutoSelect", false),
                 singboxSelectionId = if (version >= SINGBOX_POLICY_VERSION) {
                     preferencesJson.getString("singboxSelectionId").takeUnless { it.isEmpty() }
-                } else preferencesJson.optString("selectedServerId").takeIf {
-                    preferencesJson.optString("lastEngineId") == "singbox" && preferencesJson.has("selectedServerId")
+                } else {
+                    preferencesJson.optString("selectedServerId").takeIf {
+                        preferencesJson.optString("lastEngineId") == "singbox" &&
+                            preferencesJson.has("selectedServerId")
+                    }
                 },
-                singboxAutoGroupId = preferencesJson.optString("singboxAutoGroupId").takeIf { preferencesJson.has("singboxAutoGroupId") },
-                singboxPinnedProfileId = preferencesJson.optString("singboxPinnedProfileId").takeIf { preferencesJson.has("singboxPinnedProfileId") },
-                singboxExcludedCountriesByGroup = decodeSingboxCountryExclusions(preferencesJson.optString("singboxExcludedCountries", "{}")),
+                singboxAutoGroupId = preferencesJson.optString("singboxAutoGroupId").takeIf {
+                    preferencesJson.has("singboxAutoGroupId")
+                },
+                singboxPinnedProfileId = preferencesJson.optString("singboxPinnedProfileId").takeIf {
+                    preferencesJson.has("singboxPinnedProfileId")
+                },
+                singboxExcludedCountriesByGroup = decodeSingboxCountryExclusions(
+                    preferencesJson.optString("singboxExcludedCountries", "{}"),
+                ),
                 urNetworkTermsAccepted = preferencesJson.optBoolean("urNetworkTermsAccepted", false),
                 urNetworkPerformance = preferencesJson.optString("urNetworkPerformance").takeIf {
                     preferencesJson.has("urNetworkPerformance")

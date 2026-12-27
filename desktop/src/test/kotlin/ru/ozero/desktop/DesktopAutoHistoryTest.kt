@@ -16,9 +16,13 @@ class DesktopAutoHistoryTest {
         val first = history.selection(listOf("link-a"), listOf("WARP", "SINGBOX"))
         first.record("WARP", DesktopEngineStartOutcome.Failed(true, "offline", "EGRESS_UNREACHABLE"))
         assertEquals(listOf("SINGBOX"), history.selection(listOf("link-a"), listOf("WARP", "SINGBOX")).candidates)
-        assertEquals(listOf("WARP", "SINGBOX"), history.selection(listOf("link-b"), listOf("WARP", "SINGBOX")).candidates)
+        assertEquals(
+            listOf("WARP", "SINGBOX"), history.selection(listOf("link-b"), listOf("WARP", "SINGBOX")).candidates,
+        )
         now += 600_000_000_000L
-        assertEquals(listOf("WARP", "SINGBOX"), history.selection(listOf("link-a"), listOf("WARP", "SINGBOX")).candidates)
+        assertEquals(
+            listOf("WARP", "SINGBOX"), history.selection(listOf("link-a"), listOf("WARP", "SINGBOX")).candidates,
+        )
     }
 
     @Test
@@ -40,7 +44,9 @@ class DesktopAutoHistoryTest {
         val original = DesktopUserPreferences()
         assertFalse(desktopAutoConfigurationChanged(original, original.copy(manualEngineId = "WARP")))
         assertFalse(desktopAutoConfigurationChanged(original, original.copy(engineAutoPriority = listOf("WARP"))))
-        assertFalse(desktopAutoConfigurationChanged(original, original.copy(lastTabId = "settings", languageTag = "en")))
+        assertFalse(
+            desktopAutoConfigurationChanged(original, original.copy(lastTabId = "settings", languageTag = "en")),
+        )
         assertTrue(desktopAutoConfigurationChanged(original, original.copy(ipv6Enabled = !original.ipv6Enabled)))
     }
 

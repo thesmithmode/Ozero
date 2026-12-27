@@ -39,7 +39,6 @@ class GroupSeeder(
             } else if (existing.isBuiltin) {
                 val synced = existing.copy(
                     name = preset.name,
-                    autoUpdate = true,
                     userOrder = index,
                 )
                 if (synced != existing) dao.update(synced)

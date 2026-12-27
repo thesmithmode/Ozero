@@ -32,7 +32,8 @@ class ModernProtocolImportTest {
         val links = listOf(
             "hy2://pass%3Aword@hy.example:443?sni=cert.example&obfs=salamander&obfs-password=mask#HY",
             "hysteria2://secret@hy2.example:8443?sni=cert.example#HY2",
-            "tuic://$id:secret@tuic.example:443?congestion_control=bbr&udp_relay_mode=quic&alpn=h3&sni=cert.example#TUIC",
+            "tuic://$id:secret@tuic.example:443?congestion_control=bbr&udp_relay_mode=quic" +
+                "&alpn=h3&sni=cert.example#TUIC",
             "anytls://secret@any.example:443?sni=cert.example&alpn=h2#AnyTLS",
         )
         val beans = RawShareLinksParser.parse(links.joinToString("\n"))
@@ -59,18 +60,26 @@ class ModernProtocolImportTest {
 
     @Test
     fun `sing box JSON and clash YAML preserve modern fields`() {
-        val json = """{"outbounds":[{"type":"hysteria2","server":"hy.example","server_port":443,"password":"secret","up_mbps":12,"tls":{"enabled":true,"server_name":"cert.example"}},{"type":"anytls","server":"any.example","server_port":443,"password":"secret","idle_session_timeout":"45s","tls":{"enabled":true}}]}"""
+        val json = """{"outbounds":[
+          {"type":"hysteria2","server":"hy.example","server_port":443,"password":"secret",
+           "up_mbps":12,"tls":{"enabled":true,"server_name":"cert.example"}},
+          {"type":"anytls","server":"any.example","server_port":443,"password":"secret",
+           "idle_session_timeout":"45s","tls":{"enabled":true}}]}"""
         val yaml = """proxies:
-  - {name: TUIC, type: tuic, server: tuic.example, port: 443, uuid: $id, password: secret, congestion-controller: bbr, udp-relay-mode: native, sni: cert.example}
-  - {name: HY, type: hysteria2, server: hy.example, port: 443, password: secret, sni: cert.example, obfs: salamander, obfs-password: mask}
+  - {name: TUIC, type: tuic, server: tuic.example, port: 443, uuid: $id,
+      password: secret, congestion-controller: bbr, udp-relay-mode: native, sni: cert.example}
+  - {name: HY, type: hysteria2, server: hy.example, port: 443, password: secret,
+      sni: cert.example, obfs: salamander, obfs-password: mask}
 """
         val jsonBeans = RawShareLinksParser.parse(json)
         val yamlBeans = RawShareLinksParser.parse(yaml)
         assertEquals(2, jsonBeans.size)
         assertEquals(2, yamlBeans.size)
-        val first = JSONObject(ConfigBuilder.buildSingboxConfig(jsonBeans[0])).getJSONArray("outbounds").getJSONObject(0)
+        val first = JSONObject(ConfigBuilder.buildSingboxConfig(jsonBeans[0]))
+            .getJSONArray("outbounds").getJSONObject(0)
         assertEquals(12, first.getInt("up_mbps"))
-        val second = JSONObject(ConfigBuilder.buildSingboxConfig(jsonBeans[1])).getJSONArray("outbounds").getJSONObject(0)
+        val second = JSONObject(ConfigBuilder.buildSingboxConfig(jsonBeans[1]))
+            .getJSONArray("outbounds").getJSONObject(0)
         assertEquals("45s", second.getString("idle_session_timeout"))
         val tuic = JSONObject(ConfigBuilder.buildSingboxConfig(yamlBeans[0])).getJSONArray("outbounds").getJSONObject(0)
         assertEquals("bbr", tuic.getString("congestion_control"))
@@ -85,12 +94,15 @@ class ModernProtocolImportTest {
             "anytls://secret@any.example:443?unknown_option=value",
         )
         assertTrue(invalid.all { RawShareLinksParser.parse(it).isEmpty() })
-        val json = """{"outbounds":[{"type":"anytls","server":"example.org","server_port":443,"password":"secret","tls":{"enabled":true,"insecure":true}}]}"""
+        val json = """{"outbounds":[{"type":"anytls","server":"example.org","server_port":443,
+          "password":"secret","tls":{"enabled":true,"insecure":true}}]}"""
         assertTrue(RawShareLinksParser.parse(json).isEmpty())
     }
+
     @Test
     fun `conflicting ports do not silently discard a setting`() {
-        val json = """{"outbounds":[{"type":"hysteria2","server":"hy.example","server_port":443,"server_ports":["8000:9000"],"password":"secret","tls":{"enabled":true}}]}"""
+        val json = """{"outbounds":[{"type":"hysteria2","server":"hy.example","server_port":443,
+          "server_ports":["8000:9000"],"password":"secret","tls":{"enabled":true}}]}"""
         assertTrue(RawShareLinksParser.parse(json).isEmpty())
     }
 
@@ -100,7 +112,9 @@ class ModernProtocolImportTest {
         var rejected = 0
         assertEquals(1, RawShareLinksParser.parse(mixedLinks) { rejected++ }.size)
         assertEquals(1, rejected)
-        val mixedJson = """{"outbounds":[{"type":"vless","server":"valid.example","server_port":443,"uuid":"$id"},{"type":"anytls","server":"bad.example","server_port":443,"password":"secret","tls":{"enabled":true},"unknown":1}]}"""
+        val mixedJson = """{"outbounds":[{"type":"vless","server":"valid.example","server_port":443,"uuid":"$id"},
+          {"type":"anytls","server":"bad.example","server_port":443,"password":"secret",
+           "tls":{"enabled":true},"unknown":1}]}"""
         rejected = 0
         assertEquals(1, RawShareLinksParser.parse(mixedJson) { rejected++ }.size)
         assertEquals(1, rejected)

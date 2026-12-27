@@ -19,6 +19,18 @@ internal fun enableRouteObservation(config: String): String {
     return root.toString()
 }
 
+internal fun validatedObservationConfig(config: String, enabled: Boolean, check: (String) -> Unit): String {
+    val candidate = if (enabled) runCatching { enableRouteObservation(config) }.getOrDefault(config) else config
+    try {
+        check(candidate)
+        return candidate
+    } catch (error: Exception) {
+        if (candidate == config) throw error
+        check(config)
+        return config
+    }
+}
+
 internal fun classifyRoute(network: String, outboundType: String): Pair<RouteNetwork, RoutePath>? {
     val kind = when (network.lowercase()) {
         "tcp" -> RouteNetwork.TCP
@@ -65,7 +77,10 @@ internal class RouteObservation {
                     runCatching { connection.javaClass.getMethod("disconnect").invoke(connection) }
                 }
             }
-        }, "route-observation").apply { isDaemon = true; start() }
+        }, "route-observation").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     fun close() {
@@ -90,7 +105,9 @@ internal class RouteObservation {
                 if ((event.javaClass.getMethod("getType").invoke(event) as Number).toInt() != 0) continue
                 val connection = event.javaClass.getMethod("getConnection").invoke(event) ?: continue
                 val network = connection.javaClass.getMethod("getNetwork").invoke(connection) as? String ?: continue
-                val outbound = connection.javaClass.getMethod("getOutboundType").invoke(connection) as? String ?: continue
+                val outbound =
+                    connection.javaClass.getMethod("getOutboundType").invoke(connection) as? String
+                        ?: continue
                 val (routeNetwork, path) = classifyRoute(network, outbound) ?: continue
                 synchronized(lock) {
                     if (!closed) {

@@ -44,7 +44,11 @@ internal class AndroidSingboxBackup private constructor(
             require(groupsJson.length() <= DesktopSubscriptionStore.MAX_GROUPS)
             val selected = if (root.has("selected")) profileId(root.get("selected")) else null
             require(selected == null || selected == -1L || selected > 0)
-            val pinned = if (root.has("pinnedProfile") && !root.isNull("pinnedProfile")) profileId(root.get("pinnedProfile")) else null
+            val pinned = if (root.has("pinnedProfile") && !root.isNull("pinnedProfile")) {
+                profileId(root.get("pinnedProfile"))
+            } else {
+                null
+            }
             require(pinned == null || pinned > 0 && pinned == selected)
             val chainIds = oldChainIds(root.getJSONArray("chain"))
             val protected = (chainIds + listOfNotNull(selected?.takeIf { it > 0 }, pinned)).toSet()
@@ -85,24 +89,32 @@ internal class AndroidSingboxBackup private constructor(
             val omitted = groups.sumOf { it.serverCount - it.profiles.size }
             val autoGroup = if (root.has("autoGroup") && !root.isNull("autoGroup")) {
                 requireNotNull(groupIds[root.get("autoGroup").toString()]) { "Missing Android Sing-box group" }
-            } else null
-            val excluded = if (root.has("autoExcludedCountries")) {
-                val json = root.getJSONObject("autoExcludedCountries")
-                json.keys().asSequence().associate { oldId ->
-                    val id = requireNotNull(groupIds[oldId]) { "Missing Android Sing-box group" }
-                    val values = json.getJSONArray(oldId)
-                    require(values.length() <= 250)
-                    val codes = (0 until values.length()).map { values.getString(it) }.toSet()
-                    require(codes.size == values.length() && codes.all { ru.ozero.singboxfmt.normalizeSingboxCountry(it) == it })
-                    id to codes
-                }
-            } else emptyMap()
+            } else {
+                null
+            }
+            val excluded = excludedCountries(root, groupIds)
             val pinnedProfile = pinned?.let { requireNotNull(idMap[it]) { "Missing Android pinned profile" }.id }
             val byeDpi = if (root.has("byeDpiUpstream")) root.getBoolean("byeDpiUpstream") else false
             return AndroidSingboxBackup(
                 groups, standalone, active, selectionId, selected == -1L, chain,
                 autoGroup, pinnedProfile, excluded, byeDpi, paused, omitted,
             )
+        }
+
+        private fun excludedCountries(root: JSONObject, groupIds: Map<String, String>): Map<String, Set<String>> {
+            if (!root.has("autoExcludedCountries")) return emptyMap()
+            val json = root.getJSONObject("autoExcludedCountries")
+            return json.keys().asSequence().associate { oldId ->
+                val id = requireNotNull(groupIds[oldId]) { "Missing Android Sing-box group" }
+                val values = json.getJSONArray(oldId)
+                require(values.length() <= 250)
+                val codes = (0 until values.length()).map { values.getString(it) }.toSet()
+                require(
+                    codes.size == values.length() &&
+                        codes.all { ru.ozero.singboxfmt.normalizeSingboxCountry(it) == it },
+                )
+                id to codes
+            }
         }
 
         private fun restoreGroup(

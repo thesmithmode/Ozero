@@ -29,11 +29,6 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopServices
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopWindow
 import ru.ozero.desktop.engines.urnetwork.UrnetworkServiceLoad
 
-internal data class UrnetworkDesktopLocationQuery(
-    val value: String = "",
-    val onChange: (String) -> Unit = {},
-)
-
 @Composable
 internal fun UrnetworkDesktopSettingsScreen(
     connection: UrnetworkDesktopConnection.Snapshot,

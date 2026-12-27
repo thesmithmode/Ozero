@@ -135,6 +135,7 @@
     <string name="split_tunnel_short_all">Все</string>
     <string name="split_tunnel_short_bypass_lan">Без LAN</string>
     <string name="split_tunnel_short_allowlist">Включено</string>
+    <string name="singbox_exclude_countries">Исключить страны</string>
     <string name="split_tunnel_short_blocklist">Исключено</string>
     <string name="split_tunnel_selected_count">Выбрано: %1$d</string>
     <string name="split_tunnel_clear_all">Очистить</string>

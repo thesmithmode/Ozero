@@ -16,5 +16,7 @@ class RouteLogDisplayTest {
         assertEquals(LogLevel.INFO, displayed.filteredEntries.single().level)
         assertEquals("#1 TCP DIRECT", displayed.filteredEntries.single().message)
         assertEquals(0, displayed.copy(levelFilter = "WARN").filteredEntries.size)
+        assertEquals(0, displayed.copy(tagFilter = "vpn").filteredEntries.size)
+        assertEquals(1, displayed.copy(tagFilter = "route").filteredEntries.size)
     }
 }

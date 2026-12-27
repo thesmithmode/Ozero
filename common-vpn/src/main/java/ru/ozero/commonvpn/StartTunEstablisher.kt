@@ -23,6 +23,7 @@ internal class StartTunEstablisher(
         engineId: EngineId,
         splitConfig: SplitTunnelConfig,
         ipv6Enabled: Boolean,
+        notifyFailure: Boolean,
     ): ParcelFileDescriptor? {
         val plugin = deps.enginePlugins.first { it.id == engineId }
         val spec = plugin.tunSpec() ?: return null
@@ -46,7 +47,7 @@ internal class StartTunEstablisher(
         } catch (t: Throwable) {
             terminalFailure = true
             PersistentLoggers.error(TAG, "engine TUN establish threw: ${t.message}")
-            if (!deps.engineWatchdog.handleEngineFailure(engineId, "VPN slot занят — выключите другой VPN")) {
+            if (notifyFailure && !deps.engineWatchdog.handleEngineFailure(engineId, "VPN slot занят — выключите другой VPN")) {
                 stopVpnRequest()
             }
             return null
@@ -57,7 +58,7 @@ internal class StartTunEstablisher(
                 TAG,
                 "engine TUN establish returned null — VPN slot занят другим приложением",
             )
-            if (!deps.engineWatchdog.handleEngineFailure(engineId, "VPN slot занят — выключите другой VPN")) {
+            if (notifyFailure && !deps.engineWatchdog.handleEngineFailure(engineId, "VPN slot занят — выключите другой VPN")) {
                 stopVpnRequest()
             }
             return null

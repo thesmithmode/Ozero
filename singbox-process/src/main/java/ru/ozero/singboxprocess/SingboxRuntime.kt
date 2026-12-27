@@ -200,12 +200,12 @@ internal object SingboxRuntime {
         }
         recordCheckpoint("post-start socket-ready")
 
-        val runtimeConfig = if (runtimeRole == SingboxRuntimeRole.PROBE) singboxJsonConfig else
-            runCatching { enableRouteObservation(singboxJsonConfig) }.getOrDefault(singboxJsonConfig)
-
-        try {
-            server.checkConfig(runtimeConfig)
+        val runtimeConfig = try {
+            val validated = validatedObservationConfig(singboxJsonConfig, runtimeRole != SingboxRuntimeRole.PROBE) {
+                server.checkConfig(it)
+            }
             recordCheckpoint("checkConfig-passed")
+            validated
         } catch (e: Exception) {
             PersistentLoggers.error(
                 TAG,
@@ -235,7 +235,9 @@ internal object SingboxRuntime {
         activeOwnerId = ownerId
         activeRuntimeRole = runtimeRole
         if (runtimeRole != SingboxRuntimeRole.PROBE &&
-            runCatching { org.json.JSONObject(runtimeConfig).has("outbounds") }.getOrDefault(false)
+            runCatching {
+                org.json.JSONObject(runtimeConfig).optJSONObject("experimental")?.optJSONObject("clash_api") != null
+            }.getOrDefault(false)
         ) {
             routeObservation = RouteObservation().also { it.start() }
         }

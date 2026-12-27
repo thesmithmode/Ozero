@@ -424,7 +424,9 @@ internal class AndroidConnectionBackupTest {
         assertFalse(restored.containsSubscriptionSection)
         assertFalse(restored.containsFptnTokenSection)
         assertNull(restored.fptnToken)
-        val otherSelection = original.copy(lastEngineId = "singbox", selectedServerId = "sb-existing")
+        val otherSelection = original.copy(
+            lastEngineId = "singbox", selectedServerId = "sb-existing", singboxSelectionId = "sb-existing",
+        )
         val other = AndroidConnectionBackup.decode(
             bytes, empty.copy(preferences = otherSelection), setOf(BackupCategory.CORE),
         ).data

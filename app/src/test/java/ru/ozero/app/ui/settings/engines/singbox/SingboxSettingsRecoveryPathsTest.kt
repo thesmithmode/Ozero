@@ -81,6 +81,27 @@ class SingboxSettingsRecoveryPathsTest {
     }
 
     @Test
+    fun missingPinnedProfileCanBeUnpinnedWithoutSelectingAnotherProfile() = runTest(dispatcher) {
+        store.edit {
+            it[ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY] = 77L
+            it[SingboxProbeService.SELECTED_PROFILE_KEY] = 77L
+        }
+        vm.onUnpinProfile(77L)
+        advanceUntilIdle()
+        assertNull(store.data.value[ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY])
+        assertEquals(77L, store.data.value[SingboxProbeService.SELECTED_PROFILE_KEY])
+    }
+
+    @Test
+    fun applyingCountrySelectionReplacesTheEntireSet() = runTest(dispatcher) {
+        val key = ru.ozero.enginesingbox.singboxExcludedCountriesKey(group.id)
+        store.edit { it[key] = setOf("DE") }
+        vm.onSetExcludedCountries(group.id, setOf("FR", "IT"))
+        advanceUntilIdle()
+        assertEquals(setOf("FR", "IT"), store.data.value[key])
+    }
+
+    @Test
     fun deletingSelectedGroupClearsBeanAndPreservesUnrelatedChainOrder() = runTest(dispatcher) {
         store.edit {
             it[SingboxProbeService.SELECTED_PROFILE_KEY] = 4L

@@ -24,6 +24,11 @@ class RouteLogBuffer(private val capacity: Int = 100) {
     }
 
     @Synchronized
+    fun clear() {
+        mutableEvents.value = emptyList()
+    }
+
+    @Synchronized
     fun reset() {
         sequence = 0L
         mutableEvents.value = emptyList()
@@ -33,6 +38,9 @@ class RouteLogBuffer(private val capacity: Int = 100) {
 object RouteLogs {
     val buffer = RouteLogBuffer()
 }
+
+fun formatRouteLogEvent(event: RouteLogEvent): String =
+    "#${event.sequence} ${event.network} ${event.path}${event.outbound?.let { " $it" }.orEmpty()}"
 
 fun encodeRouteLogEvent(event: RouteLogEvent): String =
     "${event.sequence}|${event.network.name}|${event.path.name}|${event.timestampMs}|${event.outbound?.name.orEmpty()}"

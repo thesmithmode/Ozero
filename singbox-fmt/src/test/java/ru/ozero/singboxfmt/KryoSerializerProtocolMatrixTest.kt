@@ -32,6 +32,42 @@ class KryoSerializerProtocolMatrixTest {
     }
 
     @Test
+    fun `modern profiles preserve credentials and protocol specific fields in portable and persisted formats`() {
+        val beans = listOf(
+            Hysteria2Bean().apply {
+                password = "hy-password"
+                serverPorts = "443,2000-3000"
+                obfs = "salamander"
+                obfsPassword = "obfs-password"
+            },
+            TuicBean().apply {
+                uuid = "12345678-1234-1234-1234-123456789abc"
+                password = "tuic-password"
+                udpOverStream = true
+                heartbeat = "5s"
+            },
+            AnyTlsBean().apply {
+                password = "any-password"
+                idleSessionTimeout = "1m"
+                minIdleSession = 2
+            },
+        )
+        beans.forEachIndexed { index, bean ->
+            bean.sni = "example.org"
+            bean.alpn = "h2"
+            val bytes = KryoSerializer.serialize(bean)
+            assertEquals(index + 4, bytes[5].toInt())
+            val decoded = KryoSerializer.deserializeWithMigration(bytes).bean
+            val portable = PortableProfileJson.decode(PortableProfileJson.encode(bean))
+            val copy = KryoSerializer.copy(bean)
+            for (result in listOf(decoded, portable, copy)) {
+                assertEquals(PortableProfileJson.encode(bean).toString(), PortableProfileJson.encode(result).toString())
+            }
+            assertEquals(BeanBlobSchema.VERSIONED_V1, KryoSerializer.decodeCandidates(bytes).single().schema)
+        }
+    }
+
+    @Test
     fun `empty or header-only blobs fail with a stable unsupported blob error`() {
         val headerOnly = byteArrayOf(0x4e, 0x42, 0x5a, 0x4f, 1, 0)
         listOf(byteArrayOf(), headerOnly).forEach(::assertUnsupported)

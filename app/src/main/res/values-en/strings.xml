@@ -128,6 +128,7 @@
     <string name="split_tunnel_short_all">All</string>
     <string name="split_tunnel_short_bypass_lan">Bypass LAN</string>
     <string name="split_tunnel_short_allowlist">Included</string>
+    <string name="singbox_exclude_countries">Exclude countries</string>
     <string name="split_tunnel_short_blocklist">Excluded</string>
     <string name="split_tunnel_selected_count">Selected: %1$d</string>
     <string name="split_tunnel_clear_all">Clear</string>
