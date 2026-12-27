@@ -478,9 +478,11 @@ def write_resolvectl_shim(directory, *, expire_removed_links=False):
 # Used only inside a private mount namespace. The fixture never writes through
 # the host's resolv.conf or changes its resolver service.
 RESOLVER_MOUNT_SCRIPT = (
-    'case "$(readlink -f /etc/resolv.conf)" in '
-    '/run/systemd/resolve/stub-resolv.conf|/run/systemd/resolve/resolv.conf) ;; '
-    '*) mount -n -t overlay -o "ro,lowerdir=${3%/*}/resolver-etc:/etc" overlay /etc ;; esac; '
+    'test -d /mnt; '
+    'mount -n -t tmpfs -o mode=0700,uid=0,gid=0,nosuid,nodev,noexec tmpfs /mnt; '
+    'mkdir -m 0755 /mnt/resolver-etc /mnt/etc-upper /mnt/etc-work; '
+    'ln -s /run/systemd/resolve/stub-resolv.conf /mnt/resolver-etc/resolv.conf; '
+    'mount -n -t overlay -o "lowerdir=/mnt/resolver-etc:/etc,upperdir=/mnt/etc-upper,workdir=/mnt/etc-work" overlay /etc; '
     'test -f /etc/resolv.conf; '
     'mount -n --bind "$3" /etc/resolv.conf; '
     'mount -n --bind "$1" /usr/bin/resolvectl; '
