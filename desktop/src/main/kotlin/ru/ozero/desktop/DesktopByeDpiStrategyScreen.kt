@@ -24,13 +24,7 @@ import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyCatalog
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyScan
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyResult
 import ru.ozero.desktop.engines.byedpi.desktopByeDpiStrategyRank
-import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 import ru.ozero.desktop.settings.desktopString
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
-import java.util.Locale
 
 @Composable
 internal fun DesktopByeDpiStrategyScreen(
@@ -42,7 +36,6 @@ internal fun DesktopByeDpiStrategyScreen(
     onStart: (String) -> Unit,
     onStop: () -> Unit,
     onApply: (DesktopByeDpiStrategyResult) -> Unit,
-    onShowPrevious: () -> Unit = {},
     saved: DesktopSavedByeDpiPanel = DesktopSavedByeDpiPanel(),
     loadGroups: () -> List<DesktopByeDpiProbeDomainList> = DesktopByeDpiStrategyCatalog::domainLists,
 ) {
@@ -61,15 +54,11 @@ internal fun DesktopByeDpiStrategyScreen(
     val failure = desktopString("desktop_bye_strategy_library_failed")
     val ranked = remember(state.results) { state.results.sortedWith(desktopByeDpiStrategyRank) }
     val library = remember(saved.entries) { savedStrategies(saved) }
-    val currentIncomplete = state.groupId != null && state.completedAtMillis == null
-    val saveFailed = state.historyWarning == DesktopByeDpiStrategyState.HistoryWarning.SAVE_FAILED
-    val showDetails = desktopString("desktop_bye_strategy_details")
-    val hideDetails = desktopString("desktop_bye_strategy_hide")
     val unsupported = desktopString("desktop_bye_strategy_unsupported")
     val startFailed = desktopString("desktop_bye_strategy_start_failed")
     val results = remember(ranked, unsupported, startFailed) { strategyResults(ranked, unsupported, startFailed) }
-    val presentation = remember(ranked, editable, failedCommand, showDetails, hideDetails, failure) {
-        strategyPresentation(ranked, editable, failedCommand, showDetails, hideDetails, failure)
+    val presentation = remember(ranked, editable, failedCommand, failure) {
+        strategyPresentation(ranked, editable, failedCommand, failure)
     }
 
     SharedStrategyTestScaffold(
@@ -97,13 +86,6 @@ internal fun DesktopByeDpiStrategyScreen(
             }
         },
         resultPresentation = presentation,
-        previousLabel = desktopString("desktop_bye_strategy_previous").takeIf {
-            !busy && (currentIncomplete || saveFailed)
-        },
-        onPrevious = {
-            groupsPicked = false
-            onShowPrevious()
-        },
     )
     if (sheet == SheetTarget.DomainLists && availableGroups != null) {
         SharedStrategyDomainListsSheet(
@@ -142,7 +124,6 @@ internal fun DesktopByeDpiStrategyScreen(
             usageHistory = null,
             currentNetworkId = null,
             activeCommand = saved.activeArgs,
-            activeLabel = desktopString("desktop_bye_strategy_active"),
             editable = editable,
             editorLimits = StrategyEditorLimits(name = 80, command = 16_384),
             onApply = { command ->
@@ -179,6 +160,7 @@ private fun strategyResults(
         currentProgress = result.sites.size,
         isCompleted = true,
         avgDurationMs = result.meanLatencyMillis ?: 0L,
+        lastSite = result.sites.lastOrNull()?.host,
         lastError = when {
             result.candidate.arguments == null -> unsupported
             result.startFailed -> startFailed
@@ -191,8 +173,6 @@ private fun strategyPresentation(
     ranked: List<DesktopByeDpiStrategyResult>,
     editable: Boolean,
     failedCommand: String?,
-    showDetails: String,
-    hideDetails: String,
     failure: String,
 ): Map<String, StrategyResultPresentation> = ranked.associate { result ->
     val command = result.candidate.arguments ?: result.candidate.original
@@ -200,11 +180,6 @@ private fun strategyPresentation(
         actionsAvailable = result.successfulSites > 0 && result.candidate.arguments != null,
         actionsEnabled = editable,
         saveEnabled = editable,
-        details = result.sites.map { site ->
-            "${site.host}: ${site.status?.let { "HTTP $it" } ?: site.failure?.name ?: "—"}"
-        },
-        showDetails = showDetails,
-        hideDetails = hideDetails,
         saveError = failure.takeIf { failedCommand == command },
     )
 }
@@ -227,7 +202,7 @@ private fun strategySummary(
     canStart: Boolean,
 ): String {
     val lines = mutableListOf<String>()
-    val showSelection = state.running || state.cleanupPending || state.groupId != null || state.results.isNotEmpty()
+    val showSelection = state.running
     if (assetsAvailable && showSelection) {
         lines += DesktopByeDpiStrategyCatalog.choices.firstOrNull { selected == setOf(it.first) }?.second
             ?: "${desktopString("domain_lists_title")} (${selected.size})"
@@ -240,12 +215,8 @@ private fun strategySummary(
         else -> ""
     }.takeIf { it.isNotEmpty() }?.let { lines += it }
     if (!state.running && !state.cleanupPending && !canStart) lines += desktopString("strategy_test_vpn_running_error")
-    if (state.total > 0) lines += "${state.groupName.orEmpty()} · ${state.results.size} / ${state.total}"
-    state.completedAtMillis?.let {
-        val date = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
-            .withLocale(Locale.forLanguageTag(LocalDesktopLanguageTag.current))
-            .withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(it))
-        lines += desktopString("desktop_bye_strategy_history", date)
+    if (state.running && state.total > 0) {
+        lines += "${state.groupName.orEmpty()} · ${state.results.size} / ${state.total}"
     }
     state.historyWarning?.let { warning ->
         val key = when (warning) {

@@ -72,7 +72,6 @@ fun SharedSavedStrategiesSheet(
     onAddManual: (String, String) -> Unit,
     editable: Boolean = true,
     activeCommand: String? = null,
-    activeLabel: String? = null,
     editorLimits: StrategyEditorLimits? = null,
     saveError: (() -> String?)? = null,
     actionError: String? = null,
@@ -150,7 +149,7 @@ fun SharedSavedStrategiesSheet(
                         saved = saved,
                         currentNetworkId = currentNetworkId,
                         editable = editable,
-                        activeLabel = activeLabel.takeIf { saved.command == activeCommand },
+                        isActive = saved.command == activeCommand,
                         onApply = { onApply(saved.command) },
                         onDelete = { onDelete(saved.id) },
                         onPin = { onPin(saved.id, !saved.isPinned) },
@@ -283,7 +282,7 @@ private fun SavedStrategyCard(
     labels: StrategySavedLabels,
     saved: SavedStrategy,
     editable: Boolean,
-    activeLabel: String?,
+    isActive: Boolean,
     currentNetworkId: String?,
     onApply: () -> Unit,
     onDelete: () -> Unit,
@@ -356,10 +355,10 @@ private fun SavedStrategyCard(
                 horizontalArrangement = Arrangement.End,
             ) {
                 TextButton(
-                    enabled = editable && activeLabel == null,
+                    enabled = editable && !isActive,
                     onClick = onApply,
                     modifier = Modifier.testTag("saved_apply_${saved.id}"),
-                ) { Text(activeLabel ?: labels.apply) }
+                ) { Text(labels.apply) }
                 TextButton(
                     enabled = editable,
                     onClick = onDelete,

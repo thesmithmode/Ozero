@@ -30,13 +30,8 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -58,9 +53,6 @@ data class StrategyResultPresentation(
     val actionsAvailable: Boolean,
     val actionsEnabled: Boolean,
     val saveEnabled: Boolean,
-    val details: List<String>,
-    val showDetails: String,
-    val hideDetails: String,
     val saveError: String?,
 )
 
@@ -83,8 +75,6 @@ fun SharedStrategyTestScaffold(
     modifier: Modifier = Modifier,
     runEnabled: Boolean = true,
     domainListsEnabled: Boolean = true,
-    previousLabel: String? = null,
-    onPrevious: (() -> Unit)? = null,
     resultPresentation: Map<String, StrategyResultPresentation> = emptyMap(),
 ) {
     val isDeepMode = settings?.evolutionMode == true
@@ -146,12 +136,6 @@ fun SharedStrategyTestScaffold(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    }
-                    if (previousLabel != null && onPrevious != null) {
-                        TextButton(
-                            onClick = onPrevious,
-                            modifier = Modifier.fillMaxWidth().testTag("strategy_previous"),
-                        ) { Text(previousLabel) }
                     }
                     if (isDeepMode) {
                         evolutionState?.let { evo ->
@@ -429,15 +413,6 @@ private fun StrategyRow(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (presentation != null && presentation.details.isNotEmpty()) {
-                var expanded by remember(item.command) { mutableStateOf(false) }
-                TextButton(onClick = { expanded = !expanded }) {
-                    Text(if (expanded) presentation.hideDetails else presentation.showDetails)
-                }
-                if (expanded) {
-                    presentation.details.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-                }
-            }
             presentation?.saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             HorizontalDivider()
             Row(

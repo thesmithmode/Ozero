@@ -435,7 +435,6 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
             onStart = ::startByeDpiStrategyProbe,
             onStop = ::stopByeDpiStrategyProbe,
             onApply = ::applyByeDpiStrategyResult,
-            onShowPrevious = ::showPreviousByeDpiStrategyHistory,
             saved = DesktopSavedByeDpiPanel(
                 entries = byeDpiSettings.savedStrategies,
                 activeArgs = runCatching { byeDpiSettings.effectiveArgs() }.getOrNull().orEmpty(),

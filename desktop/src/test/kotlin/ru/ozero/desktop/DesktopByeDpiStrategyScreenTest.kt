@@ -35,30 +35,28 @@ import ru.ozero.desktop.settings.DesktopSavedByeDpiStrategy
 @OptIn(ExperimentalTestApi::class)
 internal class DesktopByeDpiStrategyScreenTest {
     @Test
-    fun `incomplete scan offers explicit previous results`() = runComposeUiTest {
-        var opened = 0
+    fun `incomplete scan does not offer a previous results button`() = runComposeUiTest {
         setContent {
             OzeroDesktopTheme(languageTag = "en") {
                 Box(Modifier.size(560.dp, 800.dp)) {
                     DesktopByeDpiStrategyScreen(
                         Modifier, DesktopByeDpiStrategyState(groupName = "General", groupId = "general", total = 89),
-                        canStart = true, canApply = true, onBack = {}, onStart = {}, onStop = {},
-                        onApply = {}, onShowPrevious = { opened++ },
+                        canStart = true, canApply = true, onBack = {}, onStart = {}, onStop = {}, onApply = {},
                     )
                 }
             }
         }
-        onNodeWithTag("strategy_previous").assertIsDisplayed().performClick()
-        runOnIdle { assertEquals(1, opened) }
+        onNodeWithTag("strategy_previous").assertDoesNotExist()
+        onNodeWithText(DesktopStrings.get("desktop_bye_strategy_previous", "en")).assertDoesNotExist()
     }
 
     @Test
-    fun `historical scan restores group and warns without auto applying`() = runComposeUiTest {
+    fun `historical scan restores group without extra warnings or auto applying`() = runComposeUiTest {
         val result = DesktopByeDpiStrategyResult(
             DesktopByeDpiStrategyCandidate("-s1", "-s1"),
             listOf(DesktopByeDpiSiteResult("example.com", 24, 206)),
         )
-        var starts = 0
+        val starts = mutableListOf<String>()
         val applied = mutableListOf<DesktopByeDpiStrategyResult>()
         setContent {
             OzeroDesktopTheme(languageTag = "en") {
@@ -69,16 +67,19 @@ internal class DesktopByeDpiStrategyScreenTest {
                             groupName = "Telegram", groupId = "telegram_lite",
                             completedAtMillis = 1_764_000_000_000, total = 1, results = listOf(result),
                         ),
-                        canStart = true, canApply = true, onBack = {}, onStart = { starts++ },
+                        canStart = true, canApply = true, onBack = {}, onStart = starts::add,
                         onStop = {}, onApply = applied::add,
                     )
                 }
             }
         }
-        onNodeWithText("Telegram (основные)", substring = true).assertIsDisplayed()
-        onNodeWithText("The network may have changed", substring = true).assertIsDisplayed()
-        assertEquals(0, starts)
+        onNodeWithText("The network may have changed", substring = true).assertDoesNotExist()
+        onNodeWithText("Telegram · 1 / 1", substring = true).assertDoesNotExist()
+        onNodeWithText(DesktopStrings.get("domain_lists_title", "en"), substring = true).assertDoesNotExist()
+        assertEquals(emptyList<String>(), starts)
         assertEquals(emptyList<DesktopByeDpiStrategyResult>(), applied)
+        onNodeWithTag("strategy_test_start_btn").performClick()
+        runOnIdle { assertEquals(listOf("telegram_lite"), starts) }
         val apply = DesktopStrings.get("strategy_test_apply", "en")
         onNodeWithTag("strategy_results").performScrollToNode(hasText(apply))
         onNodeWithText(apply).performClick()
@@ -86,7 +87,7 @@ internal class DesktopByeDpiStrategyScreenTest {
     }
 
     @Test
-    fun `shared rows preserve details and never offer unsuccessful results`() = runComposeUiTest {
+    fun `shared rows show the last site without extra details or unsuccessful actions`() = runComposeUiTest {
         val added = mutableListOf<String>()
         val success = DesktopByeDpiStrategyResult(
             DesktopByeDpiStrategyCandidate("-s1", "-s1"),
@@ -109,8 +110,10 @@ internal class DesktopByeDpiStrategyScreenTest {
         onNodeWithText("0/0", substring = true).assertDoesNotExist()
         onNodeWithTag("strategy_apply_1").assertDoesNotExist()
         onNodeWithTag("strategy_save_1").assertDoesNotExist()
-        onNodeWithText(DesktopStrings.get("desktop_bye_strategy_details", "en")).performClick()
-        onNodeWithText("example.com: HTTP 206").assertIsDisplayed()
+        onNodeWithText(DesktopStrings.get("desktop_bye_strategy_details", "en")).assertDoesNotExist()
+        onNodeWithTag("strategy_item_0").performScrollTo()
+        onNodeWithText("example.com", substring = true).assertIsDisplayed()
+        onNodeWithText("HTTP 206", substring = true).assertDoesNotExist()
         onNodeWithTag("strategy_save_0").performClick()
         runOnIdle { assertEquals(listOf("-s1"), added) }
     }
@@ -378,7 +381,8 @@ internal class DesktopByeDpiStrategyScreenTest {
         onNodeWithContentDescription(DesktopStrings.get("saved_strategy_unpin", "en")).assertIsDisplayed()
         runOnIdle { assertEquals(true, entries.value.single().pinned) }
         onNodeWithText(DesktopStrings.get("saved_strategy_apply", "en")).performClick()
-        onNodeWithText(DesktopStrings.get("desktop_bye_strategy_active", "en")).assertIsDisplayed()
+        onNodeWithText(DesktopStrings.get("desktop_bye_strategy_active", "en")).assertDoesNotExist()
+        onNodeWithText(DesktopStrings.get("saved_strategy_apply", "en")).assertIsDisplayed()
         onNodeWithTag("saved_apply_$id").assertIsNotEnabled()
         runOnIdle { assertEquals(listOf(id), applied) }
     }
