@@ -81,7 +81,10 @@ class SharedRoutes(unittest.TestCase):
         for route, screen in [('Logs', 'LogsScreen'), ('Backup', 'BackupScreen'),
                               ('WarpEngineSettings', 'WarpMasqueSettingsScreen'),
                               ('MasqueSettings', 'WarpMasqueSettingsScreen'), ('Language', 'LanguageScreen'),
-                              ('About', 'AboutScreen'), ('FptnSettings', 'FptnEngineSettingsScreen')]:
+                              ('About', 'AboutScreen'), ('FptnSettings', 'FptnEngineSettingsScreen'),
+                              ('AutoModeSettings', 'AutoModeSettingsScreen'),
+                              ('GfVpnSettings', 'GfVpnSettingsScreen'),
+                              ('UrnetworkEngineSettings', 'UrnetworkEngineSettingsScreen')]:
             with self.subTest(route=route):
                 require_route(nav, 'RootNavigationScreens', r'TopScreen\.' + route, screen)
         for path, caller, callee in [
@@ -94,6 +97,12 @@ class SharedRoutes(unittest.TestCase):
             ('settings/engines/WarpMasqueSettingsScreen.kt', 'WarpMasqueSettingsScreen', 'WarpEngineSettingsScreen'),
             ('settings/engines/WarpMasqueSettingsScreen.kt', 'WarpMasqueSettingsScreen', 'MasqueSettingsScreen'),
             ('settings/engines/MasqueSettingsScreen.kt', 'MasqueSettingsScreen', 'MasqueScreenContent'),
+            ('settings/AutoModeSettingsScreen.kt', 'AutoModeSettingsScreen', 'SharedAutoModeScreen'),
+            ('settings/engines/WarpEngineSettingsScreen.kt', 'WarpEngineSettingsScreen', 'WarpProfileScreen'),
+            ('settings/engines/GfVpnSettingsScreen.kt', 'GfVpnSettingsScreen', 'GfVpnSettingsContent'),
+            ('settings/engines/GfVpnSettingsScreen.kt', 'GfVpnSettingsScreen', 'gfVpnMainScreen'),
+            ('settings/engines/UrnetworkEngineSettingsScreen.kt', 'UrnetworkEngineSettingsScreen', 'UrnetworkLocationScreen'),
+            ('settings/engines/UrnetworkEngineSettingsScreen.kt', 'LocationListContent', 'UrnetworkLocationScreen'),
             ('settings/LanguageScreen.kt', 'LanguageScreen', 'LanguageScreenContent'),
             ('settings/LanguageScreen.kt', 'LanguageScreenContent', 'SharedLanguageScreen'),
         ]:
@@ -103,7 +112,9 @@ class SharedRoutes(unittest.TestCase):
     def test_desktop_routes_and_adapters(self):
         nav = read(DESKTOP + 'DesktopAppSettingsContent.kt')
         for route, callee in [('Logs', 'AppSettingsLogs'), ('Backup', 'DesktopBackupScreen'), ('Language', 'DesktopLanguageScreen'),
-                              ('About', 'DesktopAboutScreen'), ('Fptn', 'AppSettingsFptn')]:
+                              ('About', 'DesktopAboutScreen'), ('Fptn', 'AppSettingsFptn'),
+                              ('AutoMode', 'AppSettingsAutoMode'), ('GfVpn', 'AppSettingsGfVpn'),
+                              ('Urnetwork', 'AppSettingsUrnetwork')]:
             pattern = r'settingsDestination\s*==\s*SettingsDestination\.' + route + r'\s*\)\s*\{\s*' + callee + r'\s*\('
             self.assertRegex(body(nav, 'AppSettings'), pattern)
         self.assertRegex(body(nav, 'AppSettings'), r'SettingsDestination\.Warp\s*\|\|\s*settingsDestination\s*==\s*SettingsDestination\.Masque\s*\)\s*\{\s*AppSettingsWarpTransports\s*\(')
@@ -121,6 +132,14 @@ class SharedRoutes(unittest.TestCase):
             ('DesktopAppSettingsContent.kt', 'AppSettingsMasque', 'DesktopMasqueSettingsScreen'),
             ('settings/DesktopMasqueSettingsScreen.kt', 'DesktopMasqueSettingsScreen', 'MasqueScreenContent'),
             ('settings/DesktopLanguageScreen.kt', 'DesktopLanguageScreen', 'SharedLanguageScreen'),
+            ('DesktopAppSettingsContent.kt', 'AppSettingsAutoMode', 'DesktopAutoModeSettingsScreen'),
+            ('settings/DesktopAutoModeSettingsScreen.kt', 'DesktopAutoModeSettingsScreen', 'SharedAutoModeScreen'),
+            ('settings/WarpProfileSettingsScreen.kt', 'WarpProfileSettingsScreen', 'WarpProfileScreen'),
+            ('DesktopAppSettingsContent.kt', 'AppSettingsGfVpn', 'DesktopGfVpnSettingsScreen'),
+            ('settings/DesktopGfVpnSettingsScreen.kt', 'DesktopGfVpnSettingsScreen', 'GfVpnSettingsContent'),
+            ('settings/DesktopGfVpnSettingsScreen.kt', 'DesktopGfVpnSettingsScreen', 'gfVpnMainScreen'),
+            ('DesktopAppSettingsContent.kt', 'AppSettingsUrnetwork', 'UrnetworkDesktopSettingsScreen'),
+            ('settings/UrnetworkDesktopSettingsScreen.kt', 'UrnetworkDesktopSettingsScreen', 'UrnetworkLocationScreen'),
         ]:
             with self.subTest(caller=caller, callee=callee):
                 require_call(read(DESKTOP + path), caller, callee)
@@ -133,6 +152,8 @@ class SharedRoutes(unittest.TestCase):
             (DESKTOP + 'DesktopBackupScreen.kt', 'DesktopBackupScreen', 'SharedBackupScreen', ()),
             (ANDROID + 'settings/LanguageScreen.kt', 'LanguageScreenContent', 'SharedLanguageScreen', ()),
             (DESKTOP + 'settings/DesktopLanguageScreen.kt', 'DesktopLanguageScreen', 'SharedLanguageScreen', ()),
+            (ANDROID + 'settings/AutoModeSettingsScreen.kt', 'AutoModeSettingsScreen', 'SharedAutoModeScreen', ('BackHandler',)),
+            (DESKTOP + 'settings/DesktopAutoModeSettingsScreen.kt', 'DesktopAutoModeSettingsScreen', 'SharedAutoModeScreen', ()),
         ]:
             with self.subTest(function=function):
                 require_root_renderer(read(path), function, renderer, allowed)
@@ -145,6 +166,10 @@ class SharedRoutes(unittest.TestCase):
                   'FptnSharedScreen': 'settings/engines/FptnSharedScreen.kt',
                   'AboutContent': 'about/AboutContent.kt',
                   'SharedLanguageScreen': 'settings/LanguageScreenContent.kt',
+                  'SharedAutoModeScreen': 'settings/SharedAutoModeScreen.kt',
+                  'WarpProfileScreen': 'settings/engines/WarpProfileScreen.kt',
+                  'GfVpnSettingsContent': 'settings/engines/GfVpnMainScreen.kt',
+                  'UrnetworkLocationScreen': 'settings/engines/UrnetworkLocationScreen.kt',
                   'WarpMasqueSettingsContent': 'settings/engines/WarpMasqueSettingsContent.kt',
                   'MasqueScreenContent': 'settings/engines/MasqueScreenContent.kt'}
         for symbol, path in owners.items():
@@ -157,8 +182,17 @@ class SharedRoutes(unittest.TestCase):
         require_call(read(SHARED + 'backup/BackupScreenContent.kt'), 'SharedBackupScreen', 'BackupScreenContent')
         require_call(read(SHARED + 'about/AboutContent.kt'), 'SharedAboutScreen', 'AboutContent')
         require_call(read(SHARED + 'settings/engines/FptnSharedScreen.kt'), 'FptnSharedScreen', 'FptnSettingsContent')
+        for callee in ('WarpScreenContent', 'WarpProfileListContent', 'WarpActionRow'):
+            require_call(read(SHARED + 'settings/engines/WarpProfileScreen.kt'), 'WarpProfileScreen', callee)
         for build in ('app/build.gradle.kts', 'desktop/build.gradle.kts'):
             self.assertIn('../shared-ui/src/main/kotlin', read(build))
+
+    def test_theme_entrypoints(self):
+        android = body(read('app/src/main/java/ru/ozero/app/MainActivity.kt'), 'onCreate')
+        self.assertRegex(android, r'\bOzeroTheme\s*\{')
+        require_call(read(DESKTOP + 'DesktopAppContent.kt'), 'DesktopAppContent', 'OzeroDesktopTheme')
+        require_call(read(DESKTOP + 'OzeroDesktopTheme.kt'), 'OzeroDesktopTheme', 'OzeroTheme')
+        self.assertRegex(clean(read(SHARED + 'theme/Theme.kt')), r'\bfun\s+OzeroTheme\s*\(')
 
     def test_route_inventory_is_explicit(self):
         # New destinations require an intentional contract review. Existing
