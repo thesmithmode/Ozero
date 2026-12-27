@@ -11,6 +11,29 @@ import ru.ozero.desktop.vpn.routing.WarpTelegramRoute
 
 class WindowsNetworkBrokerProtocolDecodeMatrixTest {
     @Test
+    fun `direct requests reject each invalid identity and port boundary`() {
+        val valid = WindowsNetworkBrokerProtocol.Request.StartDirect(
+            ID, LEASE, ATTACHMENT, FLOW,
+            WindowsNetworkBrokerProtocol.DirectIdentity(10001, 10002, 10003),
+            WindowsNetworkBrokerProtocol.DirectDestination("8.8.8.8", 53, WindowsDirectTransport.UDP),
+        )
+        val bad = mutableListOf(
+            valid.copy(classifierId = LEASE),
+            valid.copy(flowId = ATTACHMENT),
+            valid.copy(destination = valid.destination.copy(transport = WindowsDirectTransport.TCP)),
+        )
+        for (port in listOf(0, 65_536)) {
+            bad += valid.copy(identity = valid.identity.copy(uiPort = port))
+            bad += valid.copy(identity = valid.identity.copy(classifierPort = port))
+            bad += valid.copy(identity = valid.identity.copy(classifierUdpPort = port))
+            bad += valid.copy(destination = valid.destination.copy(port = port))
+        }
+        bad.forEach { request ->
+            assertThrows(IllegalArgumentException::class.java) { WindowsNetworkBrokerProtocol.encode(request) }
+        }
+        assertEquals(valid, WindowsNetworkBrokerProtocol.decodeRequest(WindowsNetworkBrokerProtocol.encode(valid)))
+    }
+    @Test
     fun `direct requests reject hostname missing UDP identity and reused lease identifiers`() {
         val request = WindowsNetworkBrokerProtocol.Request.StartDirect(
             ID, LEASE, ATTACHMENT, FLOW,

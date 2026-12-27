@@ -153,6 +153,7 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileTestKotlin"
             "../core-backup/src/main/java/ru/ozero/corebackup/BackupSettingsSerializer.kt",
             "../core-backup/src/main/java/ru/ozero/corebackup/BackupStrategySerializer.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/settings/OperaServerAddress.kt",
+            "../engines-core/src/test/java/ru/ozero/enginescore/LegacyEngineMigrationTest.kt",
             "../engine-singbox/src/test/java/ru/ozero/enginesingbox/SingboxHttp204RoutedProbeTest.kt",
             "../engine-singbox/src/test/java/ru/ozero/enginesingbox/SingboxHttp204RoutedProbeBoundaryTest.kt",
             "../engine-singbox/src/test/java/ru/ozero/enginesingbox/RoutedProbeResultMatrixTest.kt",
