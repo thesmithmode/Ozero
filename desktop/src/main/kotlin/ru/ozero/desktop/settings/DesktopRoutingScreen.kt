@@ -67,6 +67,7 @@ import ru.ozero.shared.routing.RoutingRulePreviewCard
 import ru.ozero.shared.routing.RoutingRulePreviewLabels
 import ru.ozero.shared.routing.RoutingTransferDialog
 import ru.ozero.shared.routing.canApplyRoutingImport
+import ru.ozero.shared.routing.routingEditorText
 import ru.ozero.shared.routing.routingGroupSourceSummary
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
@@ -748,13 +749,12 @@ private fun GroupEditor(
         actionText = { routingActionLabel(it, languageTag) },
         languageTag = languageTag,
     ) {
-        RoutingListField("Процессы (имя файла)", draft.processNames) { onDraftChange(draft.copy(processNames = it)) }
-        RoutingListField("Процессы (полный путь)", draft.processPaths) { onDraftChange(draft.copy(processPaths = it)) }
-        RoutingListField("UID пользователей Linux", draft.userIds) { onDraftChange(draft.copy(userIds = it)) }
+        RoutingListField(routingEditorText("process_name", languageTag), draft.processNames) { onDraftChange(draft.copy(processNames = it)) }
+        RoutingListField(routingEditorText("process_path", languageTag), draft.processPaths) { onDraftChange(draft.copy(processPaths = it)) }
+        RoutingListField(routingEditorText("process_uid", languageTag), draft.userIds) { onDraftChange(draft.copy(userIds = it)) }
         ProcessPicker(draft, runningProcesses, onDraftChange)
         Text(
-            "Правила по процессам работают для программ текущего пользователя; службы других пользователей " +
-                "выбирайте по UID.",
+            routingEditorText("process_help", languageTag),
             style = MaterialTheme.typography.bodySmall,
             color = OzeroDesktopPalette.Text2,
         )

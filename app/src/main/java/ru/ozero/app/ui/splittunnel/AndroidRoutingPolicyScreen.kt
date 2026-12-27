@@ -38,7 +38,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import ru.ozero.app.R
 import ru.ozero.shared.routing.RoutingDraftFailure
 import ru.ozero.shared.routing.RoutingGroupDraft
 import ru.ozero.shared.routing.RoutingGroupEditor
@@ -104,7 +106,9 @@ internal fun AndroidRoutingPolicyScreen(
             TopAppBar(
                 title = { Text("Маршрутизация и DNS") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") }
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.settings_back))
+                    }
                 },
             )
         },
@@ -120,7 +124,7 @@ internal fun AndroidRoutingPolicyScreen(
                 "Группы будут удалены. Трафик пойдёт через VPN. DNS сохранится."
             },
             confirm = "Заменить",
-            cancel = "Отмена",
+            cancel = stringResource(R.string.domain_list_cancel),
             onDismiss = { editor.preset = null },
             onConfirm = {
                 if (config != null && enabled) {

@@ -414,7 +414,7 @@ fun RoutingGroupEditor(
                 transports = transports,
             ) { onDraftChange(draft.copy(actionKind = it.kind, engineId = it.engineId)) }
             RoutingGroupDnsSelector(draft, directAllowed) { onDraftChange(draft.copy(dnsMode = it)) }
-            Text("GeoIP / GeoSite и списки правил")
+            Text(routingEditorText("catalog_heading", languageTag))
             OutlinedTextField(
                 value = catalogQuery,
                 onValueChange = { catalogQuery = it },
@@ -495,7 +495,7 @@ private fun RoutingCatalogPicker(
 ) {
     val selected = draft.ruleSets.sorted()
     if (selected.isNotEmpty()) {
-        Text("Выбранные списки", style = MaterialTheme.typography.titleSmall)
+        Text(routingEditorText("catalog_selected", languageTag), style = MaterialTheme.typography.titleSmall)
         selected.forEach { id ->
             CatalogRuleSetRow(id, RuleSetCatalog.find(id), true, tagPrefix, onToggle)
         }
@@ -506,9 +506,9 @@ private fun RoutingCatalogPicker(
         CatalogRuleSetRow(entry.id, entry, false, tagPrefix, onToggle)
     }
     if (matches.size > 12) {
-        Text("Ещё ${matches.size - 12} — уточните поиск", style = MaterialTheme.typography.bodySmall)
+        Text(routingEditorText("catalog_more", languageTag).replace("{count}", (matches.size - 12).toString()), style = MaterialTheme.typography.bodySmall)
     } else if (matches.isEmpty() && query.isNotBlank()) {
-        Text("Других совпадений нет", style = MaterialTheme.typography.bodySmall)
+        Text(routingEditorText("catalog_none", languageTag), style = MaterialTheme.typography.bodySmall)
     }
 }
 

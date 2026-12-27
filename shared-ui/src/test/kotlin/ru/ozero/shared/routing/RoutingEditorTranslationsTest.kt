@@ -22,4 +22,16 @@ class RoutingEditorTranslationsTest {
         assertEquals("Katalog durchsuchen", routingEditorText("search", "de"))
         assertEquals("Search catalog", routingEditorText("search", "unknown"))
     }
+    @Test
+    fun `process and catalog labels are translated for supported languages`() {
+        val keys = listOf("catalog_heading", "catalog_selected", "catalog_more", "catalog_none", "process_name", "process_path", "process_uid", "process_help")
+        for (key in keys) {
+            for (language in listOf("en", "zh-CN", "es", "ar", "fr", "hi", "pt", "de", "ja")) {
+                assertFalse(routingEditorText(key, language) == routingEditorText(key, "ru"), "$key $language")
+            }
+        }
+        assertEquals("Processes (file name)", routingEditorText("process_name", "en"))
+        assertEquals("4 more — refine the search", routingEditorText("catalog_more", "en").replace("{count}", "4"))
+    }
+
 }
