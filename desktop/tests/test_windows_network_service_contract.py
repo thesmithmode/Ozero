@@ -671,6 +671,15 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("scm-config", sanitizer)
         self.assertNotIn("Get-Content -LiteralPath $stagePath -Raw", helper)
 
+    def test_direct_startup_categories_are_all_preserved_by_the_safe_stage_filter(self):
+        smoke = (ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/InstalledWindowsDirectSmoke.kt").read_text()
+        stage_function = smoke.split("private fun stageForMessage", 1)[1].split("private fun verifyDns", 1)[0]
+        categories = set(re.findall(r'-> "([a-z][a-z0-9-]+)"', stage_function))
+        self.assertGreater(len(categories), 15)
+        sanitizer = (ROOT / "desktop/tests/Get-SafeSmokeStages.ps1").read_text()
+        for category in categories:
+            self.assertIn("'direct-failed-" + category + "'", sanitizer)
+
     def test_installed_packet_smoke_requires_both_kinds_and_two_restored_exchanges(self):
         helper = (ROOT / "desktop/tests/Invoke-LimitedTokenProcess.ps1").read_text(encoding="utf-8")
         stages = (ROOT / "desktop/tests/Get-SafeSmokeStages.ps1").read_text(encoding="utf-8")
@@ -788,6 +797,8 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
                         "package:warp-rollback-route-query-launch-failed-createprocess-error-5",
                         "package:warp-rollback-route-query-launch-failed-unknown",
                         "package:warp-installed-cleanup-attempt-1-failed",
+                        "package:direct-failed-config-rejected",
+                        "package:direct-failed-executable-unavailable",
                         "package:failed type=IllegalStateException",
                         r"C:\\Users\\runner\\secret.txt",
                         "https://private.example/profile?token=secret",
@@ -821,6 +832,8 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("health-rpc:wait-pipe-returned", summary)
         self.assertIn("package:warp-client-broker-scm-config-size-win32-5", summary)
         self.assertIn("package:warp-installed-cleanup-attempt-1-failed", summary)
+        self.assertIn("package:direct-failed-config-rejected", summary)
+        self.assertIn("package:direct-failed-executable-unavailable", summary)
         self.assertIn("package:warp-rollback-route-query-launch-failed-createprocess-error-5", summary)
         self.assertIn("package:warp-rollback-route-query-launch-failed-unknown", summary)
         self.assertIn("package:failed type=IllegalStateException", summary)
