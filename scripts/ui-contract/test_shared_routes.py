@@ -43,6 +43,28 @@ def require_call(source, function, callee):
         raise AssertionError(f'{function} must call {callee}')
 
 
+def require_root_renderer(source, function, renderer, allowed=()):
+    """Require one unconditional root renderer and reject extra root UI calls."""
+    code = body(source, function)
+    braces = parens = 0
+    calls = []
+    for match in re.finditer(r'[{}()]|(?<![\w.])([A-Z][A-Za-z0-9_]*)\s*(?=\()', code):
+        token = match.group()
+        if match.group(1):
+            if braces == 0 and parens == 0:
+                calls.append(match.group(1))
+        elif token == '{':
+            braces += 1
+        elif token == '}':
+            braces -= 1
+        elif token == '(':
+            parens += 1
+        elif token == ')':
+            parens -= 1
+    if calls.count(renderer) != 1 or set(calls) - {renderer, *allowed}:
+        raise AssertionError(f'{function}: unexpected root renderers {calls}')
+
+
 def require_route(source, function, route, callee):
     pattern = route + r'\s*->\s*(?:[\w.]+\.)?' + re.escape(callee) + r'\s*\('
     if not re.search(pattern, body(source, function)):
@@ -58,13 +80,16 @@ class SharedRoutes(unittest.TestCase):
         nav = read(ANDROID + 'RootNavigationScreens.kt')
         for route, screen in [('Logs', 'LogsScreen'), ('Backup', 'BackupScreen'),
                               ('WarpEngineSettings', 'WarpMasqueSettingsScreen'),
-                              ('MasqueSettings', 'WarpMasqueSettingsScreen'), ('Language', 'LanguageScreen')]:
+                              ('MasqueSettings', 'WarpMasqueSettingsScreen'), ('Language', 'LanguageScreen'),
+                              ('About', 'AboutScreen'), ('FptnSettings', 'FptnEngineSettingsScreen')]:
             with self.subTest(route=route):
                 require_route(nav, 'RootNavigationScreens', r'TopScreen\.' + route, screen)
         for path, caller, callee in [
             ('logs/LogsScreen.kt', 'LogsScreen', 'LogsScreenContent'),
             ('logs/LogsScreen.kt', 'LogsScreenContent', 'SharedLogsScreen'),
-            ('backup/BackupScreen.kt', 'BackupScreen', 'BackupScreenContent'),
+            ('backup/BackupScreen.kt', 'BackupScreen', 'SharedBackupScreen'),
+            ('about/AboutScreen.kt', 'AboutScreen', 'SharedAboutScreen'),
+            ('settings/engines/FptnEngineSettingsScreen.kt', 'FptnEngineSettingsScreen', 'FptnSharedScreen'),
             ('settings/engines/WarpMasqueSettingsScreen.kt', 'WarpMasqueSettingsScreen', 'WarpMasqueSettingsContent'),
             ('settings/engines/WarpMasqueSettingsScreen.kt', 'WarpMasqueSettingsScreen', 'WarpEngineSettingsScreen'),
             ('settings/engines/WarpMasqueSettingsScreen.kt', 'WarpMasqueSettingsScreen', 'MasqueSettingsScreen'),
@@ -77,14 +102,18 @@ class SharedRoutes(unittest.TestCase):
 
     def test_desktop_routes_and_adapters(self):
         nav = read(DESKTOP + 'DesktopAppSettingsContent.kt')
-        for route, callee in [('Logs', 'AppSettingsLogs'), ('Backup', 'DesktopBackupScreen'), ('Language', 'DesktopLanguageScreen')]:
+        for route, callee in [('Logs', 'AppSettingsLogs'), ('Backup', 'DesktopBackupScreen'), ('Language', 'DesktopLanguageScreen'),
+                              ('About', 'DesktopAboutScreen'), ('Fptn', 'AppSettingsFptn')]:
             pattern = r'settingsDestination\s*==\s*SettingsDestination\.' + route + r'\s*\)\s*\{\s*' + callee + r'\s*\('
             self.assertRegex(body(nav, 'AppSettings'), pattern)
         self.assertRegex(body(nav, 'AppSettings'), r'SettingsDestination\.Warp\s*\|\|\s*settingsDestination\s*==\s*SettingsDestination\.Masque\s*\)\s*\{\s*AppSettingsWarpTransports\s*\(')
         for path, caller, callee in [
             ('DesktopAppSettingsContent.kt', 'AppSettingsLogs', 'DesktopLogsScreen'),
             ('DesktopLogsScreen.kt', 'DesktopLogsScreen', 'SharedLogsScreen'),
-            ('DesktopBackupScreen.kt', 'DesktopBackupScreen', 'BackupScreenContent'),
+            ('DesktopBackupScreen.kt', 'DesktopBackupScreen', 'SharedBackupScreen'),
+            ('settings/DesktopAboutScreen.kt', 'DesktopAboutScreen', 'SharedAboutScreen'),
+            ('DesktopAppSettingsContent.kt', 'AppSettingsFptn', 'FptnDesktopSettingsScreen'),
+            ('settings/FptnDesktopSettingsScreen.kt', 'FptnDesktopSettingsScreen', 'FptnSharedScreen'),
             ('DesktopWarpTransportSettings.kt', 'AppSettingsWarpTransports', 'WarpMasqueSettingsContent'),
             ('DesktopWarpTransportSettings.kt', 'AppSettingsWarpTransports', 'AppSettingsWarp'),
             ('DesktopWarpTransportSettings.kt', 'AppSettingsWarpTransports', 'AppSettingsMasque'),
@@ -96,9 +125,25 @@ class SharedRoutes(unittest.TestCase):
             with self.subTest(caller=caller, callee=callee):
                 require_call(read(DESKTOP + path), caller, callee)
 
+    def test_whole_screen_adapters_render_once_at_root(self):
+        for path, function, renderer, allowed in [
+            (ANDROID + 'about/AboutScreen.kt', 'AboutScreen', 'SharedAboutScreen', ('BackHandler',)),
+            (DESKTOP + 'settings/DesktopAboutScreen.kt', 'DesktopAboutScreen', 'SharedAboutScreen', ()),
+            (ANDROID + 'backup/BackupScreen.kt', 'BackupScreen', 'SharedBackupScreen', ('BackupResultEffects',)),
+            (DESKTOP + 'DesktopBackupScreen.kt', 'DesktopBackupScreen', 'SharedBackupScreen', ()),
+            (ANDROID + 'settings/LanguageScreen.kt', 'LanguageScreenContent', 'SharedLanguageScreen', ()),
+            (DESKTOP + 'settings/DesktopLanguageScreen.kt', 'DesktopLanguageScreen', 'SharedLanguageScreen', ()),
+        ]:
+            with self.subTest(function=function):
+                require_root_renderer(read(path), function, renderer, allowed)
+
     def test_shared_ownership_and_both_builds(self):
         owners = {'SharedLogsScreen': 'logs/SharedLogsScreen.kt',
                   'BackupScreenContent': 'backup/BackupScreenContent.kt',
+                  'SharedBackupScreen': 'backup/BackupScreenContent.kt',
+                  'SharedAboutScreen': 'about/AboutContent.kt',
+                  'FptnSharedScreen': 'settings/engines/FptnSharedScreen.kt',
+                  'AboutContent': 'about/AboutContent.kt',
                   'SharedLanguageScreen': 'settings/LanguageScreenContent.kt',
                   'WarpMasqueSettingsContent': 'settings/engines/WarpMasqueSettingsContent.kt',
                   'MasqueScreenContent': 'settings/engines/MasqueScreenContent.kt'}
@@ -109,6 +154,9 @@ class SharedRoutes(unittest.TestCase):
                     for source in (ROOT / platform).rglob('*.kt'):
                         self.assertNotRegex(clean(source.read_text(encoding='utf-8')),
                                             r'\bfun\s+(?:<[^>]+>\s*)?' + symbol + r'\s*\(')
+        require_call(read(SHARED + 'backup/BackupScreenContent.kt'), 'SharedBackupScreen', 'BackupScreenContent')
+        require_call(read(SHARED + 'about/AboutContent.kt'), 'SharedAboutScreen', 'AboutContent')
+        require_call(read(SHARED + 'settings/engines/FptnSharedScreen.kt'), 'FptnSharedScreen', 'FptnSettingsContent')
         for build in ('app/build.gradle.kts', 'desktop/build.gradle.kts'):
             self.assertIn('../shared-ui/src/main/kotlin', read(build))
 
@@ -135,6 +183,19 @@ class SharedRoutes(unittest.TestCase):
                         nav.replace('LogsScreen()', 'PlatformLogs() /* LogsScreen() */')):
             with self.assertRaises(AssertionError):
                 require_route(changed, 'Routes', r'TopScreen\.Logs', 'LogsScreen')
+        desktop = 'fun Settings() { if (settingsDestination == SettingsDestination.About) { DesktopAboutScreen() } }'
+        pattern = r'settingsDestination\s*==\s*SettingsDestination\.About\s*\)\s*\{\s*DesktopAboutScreen\s*\('
+        self.assertRegex(body(desktop, 'Settings'), pattern)
+        with self.assertRaises(AssertionError):
+            self.assertRegex(body(desktop.replace('DesktopAboutScreen()', 'RenamedLocalAbout()'), 'Settings'), pattern)
+        for shared in ('SharedAboutScreen', 'SharedBackupScreen'):
+            with self.assertRaises(AssertionError):
+                require_call('fun Adapter() { RenamedLocalRenderer() }', 'Adapter', shared)
+        require_root_renderer('fun Adapter() { SharedAboutScreen() }', 'Adapter', 'SharedAboutScreen')
+        for changed in ('fun Adapter() { if (false) { SharedAboutScreen() }; LocalScreen() }',
+                        'fun Adapter() { SharedAboutScreen(); LocalScreen() }'):
+            with self.assertRaises(AssertionError):
+                require_root_renderer(changed, 'Adapter', 'SharedAboutScreen')
         adapter = 'fun Adapter() { SharedLogsScreen() }'
         with self.assertRaises(AssertionError):
             require_call(adapter.replace('SharedLogsScreen()', 'RenamedPlatformRenderer()'), 'Adapter', 'SharedLogsScreen')
