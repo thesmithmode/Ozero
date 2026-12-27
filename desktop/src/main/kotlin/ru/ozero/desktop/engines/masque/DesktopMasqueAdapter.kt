@@ -202,13 +202,12 @@ class DesktopMasqueAdapter internal constructor(
                     val endpoint = if (endpointIpv6) "IPv6" else "IPv4"
                     failures += "${attempt.name}/$endpoint: ${lastLine ?: "no output"}"
                 }
-                if (started != null) {
-                    active = started
-                    if (transport == MasqueTransport.AUTO) {
-                        runtime.transports.verified(profile, attempt, ipv6Enabled, runtime.nanoTime())
-                    }
-                    return MasqueSocksSession(LOOPBACK, started.port, attempt)
+                if (started == null) continue
+                active = started
+                if (transport == MasqueTransport.AUTO) {
+                    runtime.transports.verified(profile, attempt, ipv6Enabled, runtime.nanoTime())
                 }
+                return MasqueSocksSession(LOOPBACK, started.port, attempt)
             }
         }
         throw MasqueException(
