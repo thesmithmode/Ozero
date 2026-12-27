@@ -2,12 +2,43 @@ package ru.ozero.desktop.vpn.windows.service
 
 import java.nio.file.Path
 import java.time.Instant
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class WindowsDirectClassifierIdentityTest {
+    @Test
+    fun `continuing sockets and process shutdown keep ownership checks separate`() {
+        var exited = false
+        var terminated = 0
+        var closed = 0
+        val guard = object : WindowsDirectProcessGuard {
+            override fun hasExited() = exited
+            override fun terminate() {
+                terminated++
+                exited = true
+            }
+            override fun close() {
+                closed++
+            }
+        }
+        val identity = WindowsDirectClassifierIdentity(
+            inspect = { facts }, isPinnedImage = { true }, hold = { _, _, _ -> guard },
+            ownsPair = { _, _, _, _ -> false }, ownsContinuingPair = { _, _, _, _ -> true },
+        )
+        val ticket = identity.register(caller, 222, facts.executable)
+        assertFalse(ticket.authorize(caller, 10001, 10002))
+        assertTrue(ticket.authorize(caller, 10001, 10002, continuing = true))
+        assertThrows(IllegalStateException::class.java) { ticket.close(false) }
+        assertTrue(ticket.authorize(caller, 10001, 10002, continuing = true))
+        ticket.close(true)
+        ticket.close(true)
+        assertFalse(ticket.authorize(caller, 10001, 10002, continuing = true))
+        assertEquals(1, terminated)
+        assertEquals(1, closed)
+    }
     private val hold: (WindowsPipeCaller, Long, Instant) -> WindowsDirectProcessGuard = { _, _, _ ->
         object : WindowsDirectProcessGuard {
             override fun hasExited() = false
