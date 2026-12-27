@@ -15,12 +15,13 @@ import androidx.compose.ui.unit.dp
 import ru.ozero.app.ui.settings.EngineSettingsLink
 import ru.ozero.app.ui.settings.EngineSettingsList
 import ru.ozero.app.ui.settings.NavRow
-import ru.ozero.app.ui.settings.RadioRow
 import ru.ozero.app.ui.settings.SectionDivider
 import ru.ozero.app.ui.settings.SectionHeader
-import ru.ozero.app.ui.settings.SubsectionLabel
 import ru.ozero.app.ui.settings.SwitchRow
 import ru.ozero.app.ui.settings.SettingsOverviewLink
+import ru.ozero.app.ui.settings.SettingsConnectionContent
+import ru.ozero.app.ui.settings.SettingsConnectionContentModel
+import ru.ozero.app.ui.settings.SettingsRadioOption
 import ru.ozero.app.ui.settings.SettingsOverviewLinks
 import ru.ozero.app.ui.settings.SettingsOverviewLinksContent
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
@@ -98,63 +99,28 @@ private fun SettingsConnectionSection(
     preferencesError: String?,
     onNavigate: (SettingsDestination) -> Unit,
 ) {
-    SectionHeader(desktopString("settings_section_connection"))
-    preferencesError?.let { error ->
-        Text(
-            text = error,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
-    }
-    SubsectionLabel(desktopString("settings_traffic_mode_title"))
-    Text(
-        text = desktopString("desktop_proxy_unavailable"),
-        style = MaterialTheme.typography.bodySmall,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-    )
-    RadioRow(
-        selected = true,
-        label = desktopString("settings_traffic_mode_tun"),
-        onClick = {},
-        tag = "desktop-settings-traffic-tun",
-    )
-    RadioRow(
-        selected = false,
-        label = desktopString("settings_traffic_mode_proxy"),
-        enabled = false,
-        onClick = {},
-        tag = "desktop-settings-traffic-proxy",
-    )
-    SubsectionLabel(desktopString("settings_manual_engine_title"))
-    Text(
-        text = desktopString("settings_manual_engine_summary"),
-        style = MaterialTheme.typography.bodySmall,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-    )
-    RadioRow(
-        selected = manualEngineId == null,
-        label = desktopString("settings_manual_engine_auto"),
-        onClick = { onManualEngineSelect(null) },
-        tag = "desktop-settings-engine-auto",
-    )
-    desktopVisibleEngines.forEach { engine ->
-        RadioRow(
-            selected = desktopVisibleEngineId(manualEngineId) == engine.name,
-            label = engine.displayName,
-            enabled = desktopCanSelectEngine(engine.name, gfVpnSupported),
-            onClick = { onManualEngineSelect(desktopEngineForSelection(engine.name, manualEngineId)) },
-            tag = "desktop-settings-engine-${engine.name.lowercase()}",
-        )
-    }
-    NavRow(
-        desktopString("singbox_chain_title"),
-        desktopString("singbox_chain_summary"),
-        onClick = { onNavigate(SettingsDestination.Singbox) },
-    )
-    NavRow(
-        desktopString("settings_auto_mode_open_title"),
-        desktopString("settings_auto_mode_open_summary"),
-        onClick = { onNavigate(SettingsDestination.AutoMode) },
+    SettingsConnectionContent(
+        SettingsConnectionContentModel(
+            heading = desktopString("settings_section_connection"),
+            headingTag = null,
+            error = preferencesError,
+            trafficTitle = desktopString("settings_traffic_mode_title"),
+            trafficSummary = desktopString("desktop_proxy_unavailable"),
+            trafficOptions = listOf(
+                SettingsRadioOption(desktopString("settings_traffic_mode_tun"), true, {}, tag = "desktop-settings-traffic-tun"),
+                SettingsRadioOption(desktopString("settings_traffic_mode_proxy"), false, {}, enabled = false, tag = "desktop-settings-traffic-proxy"),
+            ),
+            engineTitle = desktopString("settings_manual_engine_title"),
+            engineSummary = desktopString("settings_manual_engine_summary"),
+            engineOptions = listOf(SettingsRadioOption(desktopString("settings_manual_engine_auto"), manualEngineId == null, { onManualEngineSelect(null) }, tag = "desktop-settings-engine-auto")) +
+                desktopVisibleEngines.map { engine ->
+                    SettingsRadioOption(engine.displayName, desktopVisibleEngineId(manualEngineId) == engine.name, { onManualEngineSelect(desktopEngineForSelection(engine.name, manualEngineId)) }, enabled = desktopCanSelectEngine(engine.name, gfVpnSupported), tag = "desktop-settings-engine-${engine.name.lowercase()}")
+                },
+            links = listOf(
+                SettingsOverviewLink(desktopString("singbox_chain_title"), desktopString("singbox_chain_summary"), { onNavigate(SettingsDestination.Singbox) }),
+                SettingsOverviewLink(desktopString("settings_auto_mode_open_title"), desktopString("settings_auto_mode_open_summary"), { onNavigate(SettingsDestination.AutoMode) }),
+            ),
+        ),
     )
 }
 

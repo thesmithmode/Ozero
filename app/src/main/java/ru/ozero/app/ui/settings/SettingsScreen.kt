@@ -304,51 +304,25 @@ private fun ConnectionSection(
     onTrafficModeSelect: (TrafficMode) -> Unit,
     onOpenServers: () -> Unit,
 ) {
-    SectionHeader(stringResource(R.string.settings_section_connection), SettingsTestTags.SECTION_CONNECTION)
-    SubsectionLabel(stringResource(R.string.settings_traffic_mode_title))
-    Text(
-        text = stringResource(R.string.settings_traffic_mode_summary),
-        style = MaterialTheme.typography.bodySmall,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-    )
-    RadioRow(
-        selected = trafficMode == TrafficMode.TUN,
-        label = stringResource(R.string.settings_traffic_mode_tun),
-        tag = SettingsTestTags.TRAFFIC_MODE_TUN,
-        onClick = { onTrafficModeSelect(TrafficMode.TUN) },
-    )
-    RadioRow(
-        selected = trafficMode == TrafficMode.PROXY,
-        label = stringResource(R.string.settings_traffic_mode_proxy),
-        tag = SettingsTestTags.TRAFFIC_MODE_PROXY,
-        onClick = { onTrafficModeSelect(TrafficMode.PROXY) },
-    )
-    SubsectionLabel(stringResource(R.string.settings_manual_engine_title))
-    Text(
-        text = stringResource(R.string.settings_manual_engine_summary),
-        style = MaterialTheme.typography.bodySmall,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-    )
-    RadioRow(
-        selected = manualEngine == null,
-        label = stringResource(R.string.settings_manual_engine_auto),
-        tag = SettingsTestTags.MANUAL_ENGINE_AUTO,
-        onClick = { onManualEngineSelect(null) },
-    )
-    visibleTransportOrder(EngineId.entries).forEach { engine ->
-        RadioRow(
-            selected = visibleTransportEngine(manualEngine) == engine,
-            label = engine.displayName,
-            tag = SettingsTestTags.MANUAL_ENGINE_PREFIX + engine.name,
-            onClick = { onManualEngineSelect(selectedTransportEngine(engine, warpTransport)) },
-        )
-    }
-    NavRow(
-        title = stringResource(R.string.settings_servers_title),
-        summary = stringResource(R.string.settings_servers_summary),
-        tag = SettingsTestTags.SERVERS_ROW,
-        onClick = onOpenServers,
-        enabled = true,
+    SettingsConnectionContent(
+        SettingsConnectionContentModel(
+            heading = stringResource(R.string.settings_section_connection),
+            headingTag = SettingsTestTags.SECTION_CONNECTION,
+            error = null,
+            trafficTitle = stringResource(R.string.settings_traffic_mode_title),
+            trafficSummary = stringResource(R.string.settings_traffic_mode_summary),
+            trafficOptions = listOf(
+                SettingsRadioOption(stringResource(R.string.settings_traffic_mode_tun), trafficMode == TrafficMode.TUN, { onTrafficModeSelect(TrafficMode.TUN) }, tag = SettingsTestTags.TRAFFIC_MODE_TUN),
+                SettingsRadioOption(stringResource(R.string.settings_traffic_mode_proxy), trafficMode == TrafficMode.PROXY, { onTrafficModeSelect(TrafficMode.PROXY) }, tag = SettingsTestTags.TRAFFIC_MODE_PROXY),
+            ),
+            engineTitle = stringResource(R.string.settings_manual_engine_title),
+            engineSummary = stringResource(R.string.settings_manual_engine_summary),
+            engineOptions = listOf(SettingsRadioOption(stringResource(R.string.settings_manual_engine_auto), manualEngine == null, { onManualEngineSelect(null) }, tag = SettingsTestTags.MANUAL_ENGINE_AUTO)) +
+                visibleTransportOrder(EngineId.entries).map { engine ->
+                    SettingsRadioOption(engine.displayName, visibleTransportEngine(manualEngine) == engine, { onManualEngineSelect(selectedTransportEngine(engine, warpTransport)) }, tag = SettingsTestTags.MANUAL_ENGINE_PREFIX + engine.name)
+                },
+            links = listOf(SettingsOverviewLink(stringResource(R.string.settings_servers_title), stringResource(R.string.settings_servers_summary), onOpenServers, SettingsTestTags.SERVERS_ROW)),
+        ),
     )
 }
 

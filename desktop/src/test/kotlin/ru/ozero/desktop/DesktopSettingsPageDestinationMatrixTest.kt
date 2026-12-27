@@ -114,6 +114,8 @@ class DesktopSettingsPageDestinationMatrixTest {
             }
         }
 
+        onNodeWithTag("desktop-settings-traffic-tun").assertIsSelected()
+        onNodeWithTag("desktop-settings-traffic-proxy").assertIsNotEnabled()
         onNodeWithTag("desktop-settings-engine-warp").assertIsDisplayed()
         onNodeWithTag("desktop-settings-engine-warp").assertIsSelected()
         onNodeWithTag("desktop-settings-engine-auto").assertIsNotSelected()
