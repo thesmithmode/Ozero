@@ -73,20 +73,7 @@ internal fun SingboxAdvancedScreen(
     var showRestore by remember { mutableStateOf(false) }
     var timeout by remember(state.timeoutSeconds) { mutableIntStateOf(state.timeoutSeconds) }
     if (showRestore) {
-        AlertDialog(
-            onDismissRequest = { showRestore = false },
-            title = { Text(labels.restoreTitle) },
-            text = { Text(labels.restoreConfirm) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showRestore = false
-                    onRestore()
-                }, enabled = state.canRestore) {
-                    Text(labels.restore)
-                }
-            },
-            dismissButton = { TextButton(onClick = { showRestore = false }) { Text(labels.cancel) } },
-        )
+        SingboxRestoreDialog(labels, state.canRestore, onRestore) { showRestore = false }
     }
     extraDialogs()
     Scaffold(
@@ -100,26 +87,7 @@ internal fun SingboxAdvancedScreen(
                     }
                 },
                 actions = {
-                    if (state.menuActions.isNotEmpty()) {
-                        var expanded by remember { mutableStateOf(false) }
-                        Box {
-                            IconButton(
-                                onClick = { expanded = true },
-                                modifier = Modifier.testTag("singbox_advanced_more_button"),
-                            ) { Icon(Icons.Default.MoreVert, contentDescription = labels.actions) }
-                            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                                state.menuActions.forEach { action ->
-                                    DropdownMenuItem(
-                                        text = { Text(action.label) }, enabled = action.enabled,
-                                        onClick = {
-                                            expanded = false
-                                            onMenuAction(action.id)
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    SingboxAdvancedMenu(state.menuActions, labels.actions, onMenuAction)
                 },
             )
         },
@@ -191,4 +159,48 @@ internal fun SingboxAdvancedScreen(
             },
         )
     }
+}
+
+@Composable
+private fun SingboxAdvancedMenu(
+    menuActions: List<SingboxMainMenuAction>, actionsLabel: String, onMenuAction: (String) -> Unit,
+) {
+    if (menuActions.isNotEmpty()) {
+        var expanded by remember { mutableStateOf(false) }
+        Box {
+            IconButton(
+                onClick = { expanded = true },
+                modifier = Modifier.testTag("singbox_advanced_more_button"),
+            ) { Icon(Icons.Default.MoreVert, contentDescription = actionsLabel) }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                menuActions.forEach { action ->
+                    DropdownMenuItem(
+                        text = { Text(action.label) }, enabled = action.enabled,
+                        onClick = {
+                            expanded = false
+                            onMenuAction(action.id)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SingboxRestoreDialog(
+    labels: SingboxAdvancedLabels, canRestore: Boolean, onRestore: () -> Unit, onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(labels.restoreTitle) },
+        text = { Text(labels.restoreConfirm) },
+        confirmButton = {
+            TextButton(onClick = {
+                onDismiss()
+                onRestore()
+            }, enabled = canRestore) { Text(labels.restore) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(labels.cancel) } },
+    )
 }

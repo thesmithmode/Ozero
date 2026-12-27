@@ -41,6 +41,7 @@ data class HevSocksTunnelConfig(
     }
 }
 
+@ConsistentCopyVisibility
 data class SocksEndpoint internal constructor(val host: String, val port: Int) {
     init {
         require(isHevLoopback(host)) {
@@ -50,6 +51,7 @@ data class SocksEndpoint internal constructor(val host: String, val port: Int) {
     }
 }
 
+@ConsistentCopyVisibility
 data class HevPrivilegedStartRequest internal constructor(
     val runtime: HevRuntimeIdentity,
     val proxyEndpoint: SocksEndpoint,

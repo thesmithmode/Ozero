@@ -623,17 +623,19 @@ internal fun DesktopAppState.resolveConfiguredSingbox(
     if (singboxAutomaticSelected) return@runCatching singboxAutomaticPlan.getOrThrow().profile
     val selected = checkNotNull(manualSingboxProfileForStart) { SINGBOX_SETUP }
     if (selected.isLocalProxy) {
-        require(desktopManualProxyAllowed(
-            userPreferences.effectiveManualEngineId(), requireChainConfig,
-            userPreferences.desktopProxyChainEnabled, userPreferences.singboxChainProfileIds.isNotEmpty(),
-        )) { "Выберите sing-box вручную и отключите цепочку для локального прокси." }
+        require(
+            desktopManualProxyAllowed(
+                userPreferences.effectiveManualEngineId(), requireChainConfig,
+                userPreferences.desktopProxyChainEnabled, userPreferences.singboxChainProfileIds.isNotEmpty(),
+            ),
+        ) { "Выберите sing-box вручную и отключите цепочку для локального прокси." }
         return@runCatching selected
     }
     if (selected.isEnterpriseVpn) {
         require(
             userPreferences.effectiveManualEngineId() == DesktopEngineOption.SINGBOX.name &&
                 !requireChainConfig && !userPreferences.desktopProxyChainEnabled &&
-                userPreferences.singboxChainProfileIds.isEmpty()
+                userPreferences.singboxChainProfileIds.isEmpty(),
         ) { "Выберите sing-box вручную и отключите цепочку для подключения к VPN-серверу." }
         return@runCatching selected
     }
@@ -727,6 +729,3 @@ internal val DesktopAppState.activeEngineId get() = when {
     urNetworkSnapshot.state != UrnetworkDesktopConnection.State.STOPPED -> DesktopEngineOption.URNETWORK.name
     else -> null
 }
-
-internal fun desktopManualProxyAllowed(engineId: String?, requireChain: Boolean, chainEnabled: Boolean, hasChain: Boolean): Boolean =
-    engineId == DesktopEngineOption.SINGBOX.name && !requireChain && !chainEnabled && !hasChain

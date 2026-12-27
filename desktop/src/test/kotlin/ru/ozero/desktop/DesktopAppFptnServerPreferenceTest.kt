@@ -84,7 +84,10 @@ class DesktopAppFptnServerPreferenceTest {
                 val overviewScrollState = LazyListState()
                 mainClock.autoAdvance = false
                 setContent {
-                    fixture.Content(settingsScrollState = overviewScrollState, fptnSettingsScrollState = settingsScrollState)
+                    fixture.Content(
+                        settingsScrollState = overviewScrollState,
+                        fptnSettingsScrollState = settingsScrollState,
+                    )
                 }
                 settle()
                 openFptnSettings(overviewScrollState)
@@ -130,7 +133,10 @@ class DesktopAppFptnServerPreferenceTest {
                 val overviewScrollState = LazyListState()
                 mainClock.autoAdvance = false
                 setContent {
-                    fixture.Content(settingsScrollState = overviewScrollState, fptnSettingsScrollState = settingsScrollState)
+                    fixture.Content(
+                        settingsScrollState = overviewScrollState,
+                        fptnSettingsScrollState = settingsScrollState,
+                    )
                 }
                 settle()
                 openFptnSettings(overviewScrollState)
@@ -149,7 +155,10 @@ class DesktopAppFptnServerPreferenceTest {
                 val overviewScrollState = LazyListState()
                 mainClock.autoAdvance = false
                 setContent {
-                    fixture.Content(settingsScrollState = overviewScrollState, fptnSettingsScrollState = settingsScrollState)
+                    fixture.Content(
+                        settingsScrollState = overviewScrollState,
+                        fptnSettingsScrollState = settingsScrollState,
+                    )
                 }
                 settle()
                 openFptnSettings(overviewScrollState)

@@ -108,8 +108,9 @@ class DesktopHomeProxyPanelBranchMatrixTest {
         )
         assertEquals(
             "Локальный SOCKS5 запущен",
-            homeDesktopConnectionStatus(stopped, "Proxy", DesktopVpnController.State.VERIFIED, false,
-                DesktopHomeAccess.Standard),
+            homeDesktopConnectionStatus(
+                stopped, "Proxy", DesktopVpnController.State.VERIFIED, false, DesktopHomeAccess.Standard,
+            ),
         )
     }
 
@@ -123,7 +124,9 @@ class DesktopHomeProxyPanelBranchMatrixTest {
         val verified = DesktopHomePageConnection(stopped, endpoint, null, true, DesktopVpnController.State.VERIFIED)
         assertEquals(endpoint, verified.visibleProxyEndpoint(false))
         assertNull(verified.visibleProxyEndpoint(true))
-        val checking = DesktopHomePageConnection(stopped, endpoint, null, true, DesktopVpnController.State.ACTIVE_UNVERIFIED)
+        val checking = DesktopHomePageConnection(
+            stopped, endpoint, null, true, DesktopVpnController.State.ACTIVE_UNVERIFIED,
+        )
         assertNull(checking.visibleProxyEndpoint(false))
     }
 

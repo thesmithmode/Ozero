@@ -89,3 +89,27 @@ class GitComparison(unittest.TestCase):
         self.assertEqual(gate.event_base({'pull_request': {'base': {'sha': self.base}}}), self.base)
         event = {'before': '0' * 40, 'repository': {'default_branch': 'main'}}
         self.assertEqual(gate.event_base(event), self.base)
+
+    def test_pc_push_checks_previous_push_and_accumulated_branch_changes(self):
+        self.git('update-ref', 'refs/remotes/origin/PC', self.base)
+        self.path.write_text(self.path.read_text() + '    pass\n')
+        self.git('commit', '-qam', 'regression')
+        previous_push = self.git('rev-parse', 'HEAD')
+        self.git('commit', '--allow-empty', '-qm', 'later push')
+        event = {'before': previous_push, 'ref': 'refs/heads/pc/example'}
+        bases = gate.ci_bases(event)
+        self.assertEqual(bases, [previous_push, self.base])
+        self.assertFalse(list(gate.compare(bases[0])))
+        self.assertEqual(list(gate.compare(bases[1])),
+                         [('old name.py', 'run', 1, 'function_lines', 82, 83, 80)])
+
+    def test_pc_push_without_origin_pc_fails_closed(self):
+        event = {'before': self.base, 'ref': 'refs/heads/pc/example'}
+        with self.assertRaises(subprocess.CalledProcessError):
+            gate.ci_bases(event)
+
+    def test_other_events_keep_their_original_base(self):
+        for event in ({'before': self.base, 'ref': 'refs/heads/other'},
+                      {'pull_request': {'base': {'sha': self.base}},
+                       'ref': 'refs/heads/pc/example'}):
+            self.assertEqual(gate.ci_bases(event), [self.base])

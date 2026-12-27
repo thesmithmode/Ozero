@@ -71,7 +71,9 @@ internal class WindowsAutoGuard(private val broker: WindowsAutoGuardBroker) : Au
 
     fun closeHev(id: UUID) {
         if (active != id) return
-        if (preserveOnClose && !stopping) transfer() else {
+        if (preserveOnClose && !stopping) {
+            transfer()
+        } else {
             broker.stopHev(id)
             active = null
         }
@@ -84,10 +86,22 @@ internal class WindowsAutoGuard(private val broker: WindowsAutoGuardBroker) : Au
     override fun close() {
         if (closed) return
         stopping = true
-        pending?.let { broker.stopHev(it); pending = null }
-        active?.let { broker.stopHev(it); active = null }
-        transferPending?.let { broker.stopGuard(it); transferPending = null }
-        token?.let { broker.stopGuard(it); token = null }
+        pending?.let {
+            broker.stopHev(it)
+            pending = null
+        }
+        active?.let {
+            broker.stopHev(it)
+            active = null
+        }
+        transferPending?.let {
+            broker.stopGuard(it)
+            transferPending = null
+        }
+        token?.let {
+            broker.stopGuard(it)
+            token = null
+        }
         closed = true
     }
 }

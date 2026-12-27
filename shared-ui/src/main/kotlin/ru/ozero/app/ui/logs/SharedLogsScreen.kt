@@ -2,6 +2,7 @@ package ru.ozero.app.ui.logs
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -183,10 +184,12 @@ private fun <T> LogsBody(
             state.components, state.selectedComponent, logColors, actions.onComponent,
             Modifier.padding(vertical = 4.dp),
         )
-        SharedLogFilterRow(
-            state.levels, state.selectedLevel, logColors, actions.onLevel,
-            Modifier.padding(bottom = 6.dp),
-        )
+        BoxWithConstraints {
+            SharedLogFilterRow(
+                state.levels, state.selectedLevel, logColors, actions.onLevel,
+                Modifier.padding(bottom = 6.dp), wrap = maxWidth >= 160.dp * LocalDensity.current.fontScale,
+            )
+        }
         LogsPanel(state, key, present, listState, Modifier.weight(1f))
         LogsFooter(labels, actions.onClear, onShare)
     }

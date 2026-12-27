@@ -231,11 +231,14 @@ internal class DesktopManualProxyIntegrationTest {
 
     private class WaitingChild : Process() {
         val written = java.util.concurrent.CountDownLatch(1)
-        @Volatile var running = true
+        @Volatile
+        var running = true
         var blockDestroy: java.util.concurrent.CountDownLatch? = null
         val destroyEntered = java.util.concurrent.CountDownLatch(1)
         private val output = object : java.io.ByteArrayOutputStream() {
-            override fun flush() { written.countDown() }
+            override fun flush() {
+                written.countDown()
+            }
         }
         override fun getOutputStream() = output
         override fun getInputStream() = java.io.ByteArrayInputStream(byteArrayOf())
@@ -247,6 +250,9 @@ internal class DesktopManualProxyIntegrationTest {
             check(blockDestroy?.await(3, java.util.concurrent.TimeUnit.SECONDS) != false)
             running = false
         }
-        override fun destroyForcibly(): Process { destroy(); return this }
+        override fun destroyForcibly(): Process {
+            destroy()
+            return this
+        }
     }
 }

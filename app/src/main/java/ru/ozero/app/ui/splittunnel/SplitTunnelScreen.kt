@@ -38,6 +38,7 @@ import ru.ozero.shared.routingui.RoutingAppRow
 import ru.ozero.shared.routingui.RoutingModeOption
 import ru.ozero.shared.routingui.SplitTunnelContent
 import ru.ozero.shared.routingui.SplitTunnelContentLabels
+import ru.ozero.shared.routingui.SplitTunnelPresentation
 
 @Composable
 fun SplitTunnelScreen(
@@ -192,8 +193,10 @@ private fun ContentBody(
             onQueryChange = onQuery,
             onToggleApp = onToggleApp,
             iconLoader = iconLoader,
-            selectedModeDescription = description,
-            showSelectedModeDescription = description != null,
+            presentation = SplitTunnelPresentation(
+                selectedModeDescription = description,
+                showSelectedModeDescription = description != null,
+            ),
         )
     }
 }

@@ -86,10 +86,12 @@ class SingboxSettingsRecoveryPathsTest {
             it[ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY] = 77L
             it[SingboxProbeService.SELECTED_PROFILE_KEY] = 77L
         }
+        coEvery { profiles.getById(77L) } returns null
         vm.onUnpinProfile(77L)
         advanceUntilIdle()
         assertNull(store.data.value[ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY])
-        assertEquals(77L, store.data.value[SingboxProbeService.SELECTED_PROFILE_KEY])
+        assertNull(store.data.value[SingboxProbeService.SELECTED_PROFILE_KEY])
+        assertNull(store.data.value[SingboxProbeService.BEAN_KEY])
     }
 
     @Test

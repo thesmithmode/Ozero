@@ -206,7 +206,7 @@ class MainScreenIpInfoCardMatrixTest {
             }
         }
         composeRule.onNodeWithText("203.0.113.7").assertIsDisplayed()
-        composeRule.onNodeWithTag(MainScreenTestTags.URNETWORK_PEER_COUNT).assertIsDisplayed()
+        composeRule.onNodeWithTag(MainScreenTestTags.URNETWORK_PEER_COUNT, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag(MainScreenTestTags.IP_CARD).performClick()
         composeRule.onNodeWithText("Copy").performClick()
         composeRule.runOnIdle {

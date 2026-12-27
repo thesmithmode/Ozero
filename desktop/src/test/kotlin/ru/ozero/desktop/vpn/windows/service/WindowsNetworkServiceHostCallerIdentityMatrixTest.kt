@@ -79,8 +79,13 @@ class WindowsNetworkServiceHostCallerIdentityMatrixTest {
 
         val caller = host.authenticateCaller(Pointer(0x44), allowed, pid = 12)
 
-        assertEquals(WindowsPipeCaller(USER_SID, sessionId = 7, processId = 12, local = true,
-            processCreationTime100ns = 123456L), caller)
+        assertEquals(
+            WindowsPipeCaller(
+                USER_SID, sessionId = 7, processId = 12, local = true,
+                processCreationTime100ns = 123456L,
+            ),
+            caller,
+        )
         assertTrue(native.events.indexOf("revert") > native.events.indexOf("open-process"))
         assertEquals(1, native.events.count { it == "close-token" })
         assertEquals(1, native.events.count { it == "close-process" })

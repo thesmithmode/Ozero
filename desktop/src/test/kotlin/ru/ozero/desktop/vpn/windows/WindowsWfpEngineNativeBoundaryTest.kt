@@ -211,13 +211,18 @@ class WindowsWfpEngineNativeBoundaryTest {
     @Test
     fun `replacement leaves all filters untouched when a recorded filter belongs to another sublayer`() {
         val otherFilterId = UUID.randomUUID()
-        val record = WindowsEgressGuard.RecoveryRecord(UUID.randomUUID(), listOf(markerFilterKey, otherFilterId.toString()), emptyList())
+        val record = WindowsEgressGuard.RecoveryRecord(
+            UUID.randomUUID(), listOf(markerFilterKey, otherFilterId.toString()), emptyList(),
+        )
         val description = WindowsEgressGuard.RECOVERY_PREFIX + record.encode()
         val memory = Memory((description.length + 1L) * com.sun.jna.Native.WCHAR_SIZE)
         memory.setWideString(0, description)
         val api = markerApi().also {
             it.markerDescription = memory
-            it.filterRecords[markerFilterKey] = ownedFilter(markerFilterKey).apply { displayData.description = memory; write() }
+            it.filterRecords[markerFilterKey] = ownedFilter(markerFilterKey).apply {
+                displayData.description = memory
+                write()
+            }
             it.filterRecords[otherFilterId.toString()] = ownedFilter(otherFilterId.toString()).apply {
                 subLayerKey = WindowsEgressGuard.Guid.from("b38c8e50-0119-4475-a0ed-df1edfd23734")
                 write()
@@ -416,10 +421,14 @@ class WindowsWfpEngineNativeBoundaryTest {
             memory.setWideString(0, description)
             return FakeApi().also {
                 it.markerDescription = memory
-                it.filterRecords[markerFilterKey] = ownedFilter(markerFilterKey).apply { displayData.description = memory; write() }
+                it.filterRecords[markerFilterKey] = ownedFilter(markerFilterKey).apply {
+                    displayData.description = memory
+                    write()
+                }
                 it.statuses["FwpmFilterDeleteByKey0"] = 0
             }
         }
+
         @JvmStatic
         fun transactionCases() = listOf(false, true).flatMap { dynamic ->
             listOf(false, true).flatMap { scoped ->

@@ -82,6 +82,12 @@ internal class DesktopAppFactories(
     val subscriptionClient: () -> DesktopSubscriptionClient = { DesktopSubscriptionClient() },
 )
 
+internal class DesktopAppSetup(
+    val byeDpiCapabilities: ByeDpiDesktopCapabilities = ByeDpiDesktopSupport.currentCapabilities(),
+    val routingEditor: DesktopRoutingEditorState? = null,
+    val factories: DesktopAppFactories = DesktopAppFactories(),
+)
+
 internal class DesktopAppState(
     val connection: SingboxDesktopConnection,
     val warpConnection: DesktopWarpConnection,
@@ -95,11 +101,12 @@ internal class DesktopAppState(
     val desktopLogStore: DesktopLogStore,
     val navigationState: DesktopAppNavigationState,
     val initialOnboarding: Boolean,
-    val byeDpiCapabilities: ByeDpiDesktopCapabilities = ByeDpiDesktopSupport.currentCapabilities(),
-    val routingEditor: DesktopRoutingEditorState = DesktopRoutingEditorState(routingPolicyStore),
-    factories: DesktopAppFactories = DesktopAppFactories(),
+    setup: DesktopAppSetup = DesktopAppSetup(),
     val manualProxyOwner: DesktopManualProxyOwner = DesktopManualProxyOwner(),
 ) {
+    val byeDpiCapabilities = setup.byeDpiCapabilities
+    val routingEditor = setup.routingEditor ?: DesktopRoutingEditorState(routingPolicyStore)
+    private val factories = setup.factories
     var karingHandover = defaultKaringHandover
     val takeoverBaseline = MutableStateFlow<DesktopTakeoverBaseline?>(null)
     var takeoverRouteSnapshot: () -> Set<DesktopVpnRouteOwner>? = DesktopVpnRoutes::preflightSnapshot
@@ -193,7 +200,9 @@ internal class DesktopAppState(
             } ?: old
             if (desktopAutoConfigurationChanged(expected, value)) {
                 autoHistory.configurationChanged()
-            } else if (old.manualEngineId != value.manualEngineId || old.engineAutoPriority != value.engineAutoPriority) {
+            } else if (
+                old.manualEngineId != value.manualEngineId || old.engineAutoPriority != value.engineAutoPriority
+            ) {
                 autoHistory.selectionChanged()
             }
             if (old.operaAttemptInputs() != value.operaAttemptInputs()) operaAttemptGeneration.incrementAndGet()
@@ -227,11 +236,12 @@ internal class DesktopAppState(
     var subscriptionGroups: List<DesktopSubscriptionGroup> by
         invalidatingConfigState(loadedSubscriptionGroups.getOrDefault(emptyList())) { old, updated ->
             // Refresh timestamps, error codes and traffic counters do not affect the connection plan.
-            old.size != updated.size || old.indices.any { index ->
-                val before = old[index]
-                val after = updated[index]
-                before.id != after.id || before.userOrder != after.userOrder || before.profiles != after.profiles
-            }
+            old.size != updated.size ||
+                old.indices.any { index ->
+                    val before = old[index]
+                    val after = updated[index]
+                    before.id != after.id || before.userOrder != after.userOrder || before.profiles != after.profiles
+                }
         }
     private val initialProfile: SingboxDesktopProfile? = run {
         if (userPreferences.isLocalSingboxSelection()) {
@@ -480,7 +490,10 @@ internal class DesktopAppState(
             "MANUAL_PROXY" to DesktopEngineSwitch.Session(
                 readState = { manualProxyOwner.snapshot().state },
                 cancelStart = { manualProxyOwner.cancelStart() },
-                stop = { withContext(Dispatchers.IO) { manualProxyOwner.stop() }; Unit },
+                stop = {
+                withContext(Dispatchers.IO) { manualProxyOwner.stop() }
+                Unit
+            },
             ),
             "POLICY" to DesktopEngineSwitch.Session(
                 readState = { policyRuntime.snapshot().state },

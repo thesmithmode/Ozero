@@ -1,6 +1,8 @@
 import importlib.util
 import json
+import os
 from pathlib import Path
+import runpy
 import tempfile
 import tarfile
 import unittest
@@ -12,6 +14,75 @@ SPEC.loader.exec_module(staging)
 
 
 class StagingTest(unittest.TestCase):
+    def test_android_direct_source_rejects_unexpected_upstream_changes(self):
+        original = (b'package psiphon\nimport (\n\t"github.com/wlynxg/anet"\n)\n'
+                    b'\tif runtime.GOOS == "android" {\n'
+                    b'\t\tanet.SetAndroidVersion(11)\n'
+                    b'\t\t// Disable the tailscale portmapper\n\t}\n')
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary)
+            (source / 'psiphon').mkdir()
+            utils = source / 'psiphon/utils.go'
+            utils.write_bytes(original)
+            digest = staging.hashlib.sha256(original).hexdigest()
+            with patch.object(staging, 'ANDROID_UTILS_SHA256', digest):
+                staging.prepare_android_direct_source(source)
+                result = utils.read_bytes()
+                self.assertNotIn(b'github.com/wlynxg/anet', result)
+                self.assertNotIn(b'anet.SetAndroidVersion', result)
+                self.assertIn(b'// Disable the tailscale portmapper', result)
+                with self.assertRaises(RuntimeError):
+                    staging.prepare_android_direct_source(source)
+                utils.write_bytes(original.replace(b'\n', b'\r\n'))
+                staging.prepare_android_direct_source(source)
+                self.assertNotIn(b'anet.SetAndroidVersion', utils.read_bytes())
+
+    def test_android_rejects_any_remaining_anet_dependency(self):
+        staging.ensure_android_direct_dependencies([{'Path': 'example.org/safe'}])
+        with self.assertRaises(RuntimeError):
+            staging.ensure_android_direct_dependencies([{'Path': 'github.com/wlynxg/anet'}])
+
+    def test_android_source_rebuild_uses_recorded_target_and_tag(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'sdk').mkdir()
+            (root / 'modules.json').write_text('[]', encoding='utf-8')
+            (root / 'build-target.json').write_text(json.dumps({'GOOS': 'android', 'GOARCH': 'arm64'}))
+            script = root / 'rebuild-from-source.py'
+            script.write_bytes((staging.ROOT / 'scripts/psiphon/rebuild-from-source.py').read_bytes())
+            with patch.dict(os.environ, {'CC': '/ndk/clang', 'GOFLAGS': '-ldflags=-checklinkname=0'}, clear=True), \
+                    patch('subprocess.check_output', return_value='go' + staging.GO_VERSION), \
+                    patch('subprocess.run') as run:
+                runpy.run_path(str(script))
+            args = run.call_args.args[0]
+            env = run.call_args.kwargs['env']
+            self.assertIn('-tags=PSIPHON_DISABLE_INPROXY', args)
+            self.assertIn('-buildmode=pie', args)
+            self.assertEqual((env['GOOS'], env['GOARCH'], env['CC']), ('android', 'arm64', '/ndk/clang'))
+            self.assertEqual(env['GOFLAGS'], '')
+            self.assertNotIn('-checklinkname=0', args)
+
+    def test_source_bundle_records_android_target(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            sdk = root / 'sdk'
+            sdk.mkdir()
+            script = root / 'stage.py'
+            script.write_text('fixture')
+            archive = root / 'source.tar.gz'
+            target = {'GOOS': 'android', 'GOARCH': 'arm64'}
+            staging.create_source_bundle(sdk, [], script, archive, target)
+            with tarfile.open(archive, 'r:gz') as bundle:
+                self.assertEqual(json.load(bundle.extractfile('build-target.json')), target)
+
+    def test_command_decodes_captured_go_output_as_utf8(self):
+        result = unittest.mock.Mock(stdout='{"Dir":"C:/путь/依赖"}')
+        with patch.object(staging.subprocess, 'run', return_value=result) as run:
+            output = staging.command(['go', 'list'], Path('fixture'), capture=True)
+        self.assertEqual(output, '{"Dir":"C:/путь/依赖"}')
+        self.assertEqual(run.call_args.kwargs['encoding'], 'utf-8')
+        self.assertTrue(run.call_args.kwargs['check'])
+
     def test_android_disables_inproxy_for_test_dependency_list_and_build(self):
         for target in ('arm64-v8a', 'x86_64', 'linux-x86_64', 'windows-x86_64'):
             with self.subTest(target=target), tempfile.TemporaryDirectory() as temporary:
@@ -41,8 +112,10 @@ class StagingTest(unittest.TestCase):
                 with patch.object(staging, 'ROOT', root), patch.object(staging, 'target_config', return_value=config), \
                         patch.object(staging, 'command', side_effect=command), \
                         patch.object(staging, 'prepare_dependencies', side_effect=prepare), \
-                        patch.object(staging, 'smoke_native'):
+                        patch.object(staging, 'smoke_native'), \
+                        patch.object(staging, 'prepare_android_direct_source') as adapt:
                     staging.stage(target, None)
+                self.assertEqual(adapt.call_count, int(android))
                 self.assertEqual([args[1] for args, _ in calls], ['test', 'list', 'build'])
                 for args, env in calls:
                     flags = env['GOFLAGS'].split()

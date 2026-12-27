@@ -37,8 +37,11 @@ private class WindowsAutoProtection : DesktopAutoGuard {
 }
 
 private fun desktopAutoGuard(): DesktopAutoGuard =
-    if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) WindowsAutoProtection()
-    else LinuxAutoGuard()
+    if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+        WindowsAutoProtection()
+    } else {
+        LinuxAutoGuard()
+    }
 
 internal class ProtectedAutoStart(
     val previous: PolicySession? = null,
@@ -72,7 +75,9 @@ internal class PolicyAutoProtection {
 
     fun beforeTransfer() = checkNotNull(lease).beforeTransfer()
 
-    fun beforeStop() { lease?.beforeStop() }
+    fun beforeStop() {
+        lease?.beforeStop()
+    }
 
     fun transfer(previous: PolicySession) {
         checkNotNull(lease).requireActive()
@@ -92,11 +97,16 @@ internal fun PolicySession.confirmedLoss(runner: SingboxPolicyTunRunner): AutoPo
     if (runner.primaryTargetExited()) return AutoPolicyLoss.TARGET_EXIT
     if (!autoWatch.allowsLoss()) return null
     val failed = probeResult as? LinuxPolicyProbeResult.Failed ?: return null
-    if (runner.state() != SingboxPolicyTunRunner.State.Active ||
+    if (
+        runner.state() != SingboxPolicyTunRunner.State.Active ||
         networkRecovery != PolicyNetworkRecovery.EXHAUSTED
-    ) return null
+    ) {
+        return null
+    }
     return when (failed.reason) {
-        LinuxPolicyProbeResult.Reason.NETWORK, LinuxPolicyProbeResult.Reason.TIMEOUT -> AutoPolicyLoss.EGRESS_UNREACHABLE
+        LinuxPolicyProbeResult.Reason.NETWORK,
+        LinuxPolicyProbeResult.Reason.TIMEOUT,
+        -> AutoPolicyLoss.EGRESS_UNREACHABLE
         else -> null
     }
 }

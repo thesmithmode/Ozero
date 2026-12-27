@@ -431,7 +431,6 @@ class SingboxEngineAutoSelectTest : SingboxEngineSelectionFixture() {
 
 abstract class SingboxEngineSelectionFixture {
 
-
     protected val beanKey = byteArrayPreferencesKey("singbox_vless_bean")
     protected val selectedProfileKey = longPreferencesKey("singbox_selected_profile_id")
     protected val dnsServersKey = stringSetPreferencesKey("singbox_dns_servers")

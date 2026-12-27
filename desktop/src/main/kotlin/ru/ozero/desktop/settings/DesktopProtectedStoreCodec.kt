@@ -62,7 +62,11 @@ internal class DesktopProtectedStoreCodec(private val protector: UrnetworkDataPr
         const val OVERHEAD = 64 * 1024
 
         fun current(): DesktopProtectedStoreCodec = DesktopProtectedStoreCodec(
-            if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) WindowsUserDataProtector else null,
+            if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+                WindowsUserDataProtector
+            } else {
+                null
+            },
         )
     }
 }

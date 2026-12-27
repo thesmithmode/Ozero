@@ -8,7 +8,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDataProtector
 import ru.ozero.desktop.settings.DesktopPrivateFiles
 import ru.ozero.desktop.settings.DesktopProtectedStoreCodec
@@ -26,7 +25,9 @@ internal class DesktopProtectedStoreJournalTest {
 
     @Test
     fun `legacy snapshots in interrupted transaction are protected and recover without decoding`() {
-        val profileText = """{"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":1080}],"outbounds":[{"type":"shadowsocks","server":"host.example","server_port":443,"password":"profile-secret"}]}"""
+        val profileText = """{"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":1080}],""" +
+            """"outbounds":[{"type":"shadowsocks","server":"host.example","server_port":443,""" +
+            """"password":"profile-secret"}]}"""
         val path = directory.resolve("profile.json")
         Files.writeString(path, profileText)
         DesktopPrivateFiles.secureOwnedFile(path)

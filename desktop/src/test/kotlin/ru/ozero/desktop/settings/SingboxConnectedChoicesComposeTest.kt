@@ -43,7 +43,10 @@ class SingboxConnectedChoicesComposeTest {
                             selectedSubscriptionProfileId = if (automatic.value) "-1" else "1",
                             automaticSelected = automatic.value, chainProfileIds = ids.value,
                             byeDpiChainAvailable = true,
-                            onSelectAutomatic = { events += "auto"; automatic.value = true },
+                            onSelectAutomatic = {
+                                events += "auto"
+                                automatic.value = true
+                            },
                             onChainProfileToggle = { id, add ->
                                 events += "${if (add) "add" else "remove"}:$id"
                                 ids.value = if (add) ids.value + id else ids.value - id

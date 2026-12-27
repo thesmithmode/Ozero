@@ -31,6 +31,10 @@ import ru.ozero.desktop.vpn.routing.UpstreamBypassResolver
 import ru.ozero.desktop.vpn.routing.WindowsRouteConfigurator
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 
+private fun checkStartupInterrupted() {
+    if (Thread.currentThread().isInterrupted) throw InterruptedException("Policy TUN startup cancelled.")
+}
+
 internal fun addSuppressedFailure(primary: Throwable, secondary: Throwable) {
     if (primary !== secondary && primary.suppressed.none { it === secondary }) {
         primary.addSuppressed(secondary)
@@ -280,10 +284,6 @@ internal class SingboxPolicyTunRunner(
             currentState = State.Failed(message, failure)
             currentState
         }
-    }
-
-    private fun checkStartupInterrupted() {
-        if (Thread.currentThread().isInterrupted) throw InterruptedException("Policy TUN startup cancelled.")
     }
 
     /** On process failure, leave routes/guard active. Explicit stop removes process → routes → device. */
@@ -680,7 +680,9 @@ internal class SingboxPolicyTunRunner(
                     WindowsPolicyHevBridge(
                         WindowsHevPrivilegedProvider(WindowsNetworkBrokerClient.shared, windowsAutoGuard),
                     )
-                } else null
+                } else {
+                    null
+                }
                 val policyProcess = processFactory(linux, runtime)
                 val routeFactory = object : PolicyTunRouteLeaseFactory {
                     override fun activate(config: SingboxPolicyTunConfig, consentHandover: Boolean): AutoCloseable =

@@ -76,10 +76,18 @@ class WindowsRouteLeasePartialRemovalRetryTest {
         val backend = StrictRemovalBackend()
         val events = mutableListOf<String>()
         val guard = object : WindowsTransferableEgressGuard {
-            override fun hold() { events += "hold" }
-            override fun stage(request: WindowsEgressGuardRequest) { events += "stage" }
-            override fun resume(request: WindowsEgressGuardRequest) { events += "resume" }
-            override fun close() { events += "close" }
+            override fun hold() {
+                events += "hold"
+            }
+            override fun stage(request: WindowsEgressGuardRequest) {
+                events += "stage"
+            }
+            override fun resume(request: WindowsEgressGuardRequest) {
+                events += "resume"
+            }
+            override fun close() {
+                events += "close"
+            }
         }
         val configurator = WindowsRouteConfigurator(
             isWindows = { true },
@@ -88,7 +96,10 @@ class WindowsRouteLeasePartialRemovalRetryTest {
             acquireEgressGuard = { guard },
         )
         val lease = configurator.activate(
-            RoutePlan(interfaceName = "ozero-test", fwmark = null, tunnelRoutes = listOf("0.0.0.0/0"), bypassRoutes = listOf("203.0.113.8/32")),
+            RoutePlan(
+                interfaceName = "ozero-test", fwmark = null,
+                tunnelRoutes = listOf("0.0.0.0/0"), bypassRoutes = listOf("203.0.113.8/32"),
+            ),
         ) as WindowsTransferableRouteLease
 
         assertThrows(RouteConfigurationException::class.java) { lease.transferGuard() }
@@ -110,16 +121,24 @@ class WindowsRouteLeasePartialRemovalRetryTest {
                 assertEquals(setOf("203.0.113.8/32"), backend.installedPrefixes)
                 events += "hold"
             }
-            override fun stage(request: WindowsEgressGuardRequest) { events += "stage" }
-            override fun resume(request: WindowsEgressGuardRequest) { events += "resume" }
-            override fun close() { events += "close" }
+            override fun stage(request: WindowsEgressGuardRequest) {
+                events += "stage"
+            }
+            override fun resume(request: WindowsEgressGuardRequest) {
+                events += "resume"
+            }
+            override fun close() {
+                events += "close"
+            }
         }
         val configurator = WindowsRouteConfigurator(
             isWindows = { true }, backendFactory = { backend }, recoverOrphanedGuard = {},
             acquireEgressGuard = { error("must reuse the existing guard") },
         )
-        val plan = RoutePlan(interfaceName = "ozero-test", fwmark = null,
-            tunnelRoutes = listOf("0.0.0.0/0"), bypassRoutes = listOf("203.0.113.8/32"))
+        val plan = RoutePlan(
+            interfaceName = "ozero-test", fwmark = null,
+            tunnelRoutes = listOf("0.0.0.0/0"), bypassRoutes = listOf("203.0.113.8/32"),
+        )
 
         assertThrows(RouteConfigurationException::class.java) { configurator.activateUnderGuard(plan, guard) }
         assertEquals(listOf("stage"), events)
@@ -131,32 +150,43 @@ class WindowsRouteLeasePartialRemovalRetryTest {
         val backend = StrictRemovalBackend(failTunnelRouteRemoval = false)
         val events = mutableListOf<String>()
         val guard = object : WindowsTransferableEgressGuard {
-            override fun hold() { events += "hold" }
+            override fun hold() {
+                events += "hold"
+            }
             override fun stage(request: WindowsEgressGuardRequest) {
                 assertTrue(backend.installedPrefixes.isEmpty())
-                assertEquals(setOf("203.0.113.8/32", "0.0.0.0/0"),
-                    request.ownedRoutes.map { it.destinationPrefix }.toSet())
+                assertEquals(
+                    setOf("203.0.113.8/32", "0.0.0.0/0"),
+                    request.ownedRoutes.map { it.destinationPrefix }.toSet(),
+                )
                 events += "stage"
             }
             override fun resume(request: WindowsEgressGuardRequest) {
                 assertEquals(setOf("203.0.113.8/32", "0.0.0.0/0"), backend.installedPrefixes)
                 events += "resume"
             }
-            override fun close() { events += "close" }
+            override fun close() {
+                events += "close"
+            }
         }
         val configurator = WindowsRouteConfigurator(
             isWindows = { true }, backendFactory = { backend }, recoverOrphanedGuard = {},
             acquireEgressGuard = { error("must reuse the existing guard") },
         )
-        val plan = RoutePlan(interfaceName = "ozero-test", fwmark = null,
-            tunnelRoutes = listOf("0.0.0.0/0"), bypassRoutes = listOf("203.0.113.8/32"))
+        val plan = RoutePlan(
+            interfaceName = "ozero-test", fwmark = null,
+            tunnelRoutes = listOf("0.0.0.0/0"), bypassRoutes = listOf("203.0.113.8/32"),
+        )
 
         val lease = configurator.activateUnderGuard(plan, guard)
         assertEquals(listOf("stage", "resume"), events)
         lease.close()
     }
 
-    private class StrictRemovalBackend(private var failTunnelRouteRemoval: Boolean = true, private val failTunnelRouteAdd: Boolean = false) : WindowsRouteBackend {
+    private class StrictRemovalBackend(
+        private var failTunnelRouteRemoval: Boolean = true,
+        private val failTunnelRouteAdd: Boolean = false,
+    ) : WindowsRouteBackend {
         override fun owner(interfaceIndex: Int, expectedName: String) =
             ru.ozero.desktop.vpn.routing.WindowsDnsOwner(
                 interfaceIndex,

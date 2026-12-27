@@ -7,6 +7,7 @@ enum class HevRuntimePlatform {
     WINDOWS_X86_64,
 }
 
+@ConsistentCopyVisibility
 data class HevRuntimeIdentity internal constructor(
     val version: String,
     val platform: HevRuntimePlatform,

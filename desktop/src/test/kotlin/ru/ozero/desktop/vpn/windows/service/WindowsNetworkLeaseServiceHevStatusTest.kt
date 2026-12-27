@@ -292,9 +292,15 @@ class WindowsNetworkLeaseServiceHevStatusTest {
         val exitStarted = CountDownLatch(1)
         private var exited = false
         override fun hasExited() = exited
-        override fun watch(onExit: () -> Unit) { callback = onExit }
+        override fun watch(onExit: () -> Unit) {
+            callback = onExit
+        }
         override fun close() = Unit
-        fun exit() { exited = true; exitStarted.countDown(); callback?.invoke() }
+        fun exit() {
+            exited = true
+            exitStarted.countDown()
+            callback?.invoke()
+        }
     }
 
     private fun protectedService(
@@ -305,14 +311,22 @@ class WindowsNetworkLeaseServiceHevStatusTest {
         var holdFailed = false
         var activationCount = 0
         val guard = object : ru.ozero.desktop.vpn.routing.WindowsTransferableEgressGuard {
-            override fun stage(request: ru.ozero.desktop.vpn.routing.WindowsEgressGuardRequest) { events += "guard-stage" }
+            override fun stage(request: ru.ozero.desktop.vpn.routing.WindowsEgressGuardRequest) {
+                events += "guard-stage"
+            }
             override fun hold() {
                 events += "guard-hold"
                 onHold()
-                if (failFirstHold && !holdFailed) { holdFailed = true; error("hold failed") }
+                if (failFirstHold && !holdFailed) {
+                    holdFailed = true
+                    error("hold failed")
+                }
             }
             override fun resume(request: ru.ozero.desktop.vpn.routing.WindowsEgressGuardRequest) = Unit
-            override fun close() { onGuardClose(); events += "guard-close" }
+            override fun close() {
+                onGuardClose()
+                events += "guard-close"
+            }
         }
         val routes = object : ru.ozero.desktop.vpn.routing.WindowsTransferableRouteLease {
             override fun transferGuard(): ru.ozero.desktop.vpn.routing.WindowsTransferableEgressGuard {
@@ -320,11 +334,17 @@ class WindowsNetworkLeaseServiceHevStatusTest {
                 events += "routes-removed"
                 return guard
             }
-            override fun close() { events += "routes-close"; guard.close() }
+            override fun close() {
+                events += "routes-close"
+                guard.close()
+            }
         }
         return WindowsNetworkLeaseService(
             configurator = object : RouteConfigurator {
-                override fun activate(plan: RoutePlan): AutoCloseable { events += "routes-active"; return routes }
+                override fun activate(plan: RoutePlan): AutoCloseable {
+                    events += "routes-active"
+                    return routes
+                }
             },
             resumeGuardedRoutes = { _, _ ->
                 events += "guard-resume"
@@ -332,22 +352,29 @@ class WindowsNetworkLeaseServiceHevStatusTest {
                 if (unknownResumeLease) AutoCloseable { events += "unknown-close" } else routes
             },
             journal = object : WindowsNetworkLeaseJournal {
-                override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) { events += "journal-pending" }
+                override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) {
+                    events += "journal-pending"
+                }
                 override fun markActive(leaseId: UUID) {
                     events += "journal-active"
                     activationCount++
                     if (failSecondActivation && activationCount == 2) error("journal activation failed")
                 }
-                override fun clear(leaseId: UUID) { events += "journal-clear" }
+                override fun clear(leaseId: UUID) {
+                    events += "journal-clear"
+                }
             },
             hevBackend = object : WindowsHevTunnelBackend {
-                override fun start(request: WindowsNetworkBrokerProtocol.Request.StartHev) = object : WindowsHevServiceProcess {
-                    override fun isAlive() = true
-                    override fun awaitExit(timeoutMillis: Long) = false
-                    override fun exitCodeOrNull(): Int? = null
-                    override fun diagnosticTail() = ""
-                    override fun close() { events += "process-close" }
-                }
+                override fun start(request: WindowsNetworkBrokerProtocol.Request.StartHev) =
+                    object : WindowsHevServiceProcess {
+                        override fun isAlive() = true
+                        override fun awaitExit(timeoutMillis: Long) = false
+                        override fun exitCodeOrNull(): Int? = null
+                        override fun diagnosticTail() = ""
+                        override fun close() {
+                            events += "process-close"
+                        }
+                    }
             },
             autoOwnerFactory = { owner },
         )

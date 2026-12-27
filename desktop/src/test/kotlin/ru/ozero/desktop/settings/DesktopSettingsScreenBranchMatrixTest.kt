@@ -180,8 +180,7 @@ class DesktopSettingsScreenBranchMatrixTest {
             }
         }
 
-        onNodeWithTag("singbox_advanced_settings_button").performClick()
-        onNodeWithTag("singbox_advanced_more_button").performClick()
+        openSingboxAdvancedMenu()
         onNodeWithText("Состояние").performClick()
         singboxText("Обновляются все подписки…").assertExists()
         singboxText(
@@ -191,26 +190,12 @@ class DesktopSettingsScreenBranchMatrixTest {
         onNodeWithText("Отмена").performClick()
         onNodeWithTag("singbox_advanced_back").performClick()
         verifySubscriptionDiagnostics(groups)
-        listOf(
-            "Не удалось проверить TLS-сертификат подписки.",
-            "Истекло время ожидания ответа подписки.",
-            "Не удалось найти сервер подписки.",
-            "Сервер подписки вернул ошибку HTTP.",
-            "В подписке не найдены поддерживаемые серверы.",
-            "Ответ подписки превышает допустимый размер.",
-            "URL подписки некорректен.",
-            "Не удалось обновить подписку.",
-        ).forEach { singboxText(it).assertExists() }
-        onNodeWithText(
-            "Пропущено серверов, не поддерживаемых desktop-версией sing-box:",
-            substring = true,
-        ).assertDoesNotExist()
+        verifySubscriptionErrorMessages()
 
         onNodeWithText("Обновить все").assertDoesNotExist()
         busyGroupId = AUTO_SUBSCRIPTIONS_REFRESH_ID
         waitForIdle()
-        onNodeWithTag("singbox_advanced_settings_button").performClick()
-        onNodeWithTag("singbox_advanced_more_button").performClick()
+        openSingboxAdvancedMenu()
         onNodeWithText("Состояние").performClick()
         singboxText("Выполняется автообновление подписок…").assertExists()
         onNodeWithText("Отмена").performClick()
@@ -221,8 +206,7 @@ class DesktopSettingsScreenBranchMatrixTest {
         waitForIdle()
         singboxText("Main profile").assertIsSelected().assertIsEnabled()
         singboxText("Звено 1").assertExists()
-        onNodeWithTag("singbox_advanced_settings_button").performClick()
-        onNodeWithTag("singbox_advanced_more_button").performClick()
+        openSingboxAdvancedMenu()
         onNodeWithText("Локальный профиль").performClick()
         onNodeWithText("Выбор сохранён").assertDoesNotExist()
         singboxText("Сохранить выбранный профиль").assertIsEnabled()
@@ -247,21 +231,41 @@ class DesktopSettingsScreenBranchMatrixTest {
         waitForIdle()
         assertTrue("insecure:source-tls_certificate" in events, events.toString())
         onNodeWithText("Отмена").performClick()
-        onNodeWithTag("singbox_advanced_settings_button").performClick()
-        onNodeWithTag("singbox_advanced_more_button").performClick()
+        openSingboxAdvancedMenu()
         onNodeWithText("Локальный профиль").performClick()
         singboxText("Import diagnostic").assertExists()
         singboxText("Preferences diagnostic").assertExists()
         onNodeWithText("Отмена").performClick()
         onNodeWithTag("singbox_advanced_back").performClick()
-        onNodeWithTag("singbox_advanced_settings_button").performClick()
-        onNodeWithTag("singbox_advanced_more_button").performClick()
+        openSingboxAdvancedMenu()
         onNodeWithText("Состояние").performClick()
         singboxText("Global subscription diagnostic").assertExists()
         onNodeWithText("Отмена").performClick()
         onNodeWithTag("singbox_advanced_back").performClick()
 
         verifySingboxShareLinkImport()
+    }
+
+    private fun ComposeUiTest.openSingboxAdvancedMenu() {
+        onNodeWithTag("singbox_advanced_settings_button").performClick()
+        onNodeWithTag("singbox_advanced_more_button").performClick()
+    }
+
+    private fun ComposeUiTest.verifySubscriptionErrorMessages() {
+        listOf(
+            "Не удалось проверить TLS-сертификат подписки.",
+            "Истекло время ожидания ответа подписки.",
+            "Не удалось найти сервер подписки.",
+            "Сервер подписки вернул ошибку HTTP.",
+            "В подписке не найдены поддерживаемые серверы.",
+            "Ответ подписки превышает допустимый размер.",
+            "URL подписки некорректен.",
+            "Не удалось обновить подписку.",
+        ).forEach { singboxText(it).assertExists() }
+        onNodeWithText(
+            "Пропущено серверов, не поддерживаемых desktop-версией sing-box:",
+            substring = true,
+        ).assertDoesNotExist()
     }
 
     private fun ComposeUiTest.verifySubscriptionDiagnostics(groups: List<DesktopSubscriptionGroup>) {

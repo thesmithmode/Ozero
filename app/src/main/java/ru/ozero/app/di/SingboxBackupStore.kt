@@ -59,7 +59,10 @@ class SingboxBackupStore @Inject constructor(
         val selected = current[SingboxProbeService.SELECTED_PROFILE_KEY]
         val groups = groupDao.getAll()
         val legacy = current[SingboxProbeService.BEAN_KEY]?.takeIf { selected == null }
-        val autoGroup = current[SINGBOX_AUTO_GROUP_KEY]?.takeIf { id -> groups.any { it.id == id } }
+        val autoGroup = current[SINGBOX_AUTO_GROUP_KEY]
+        require(autoGroup == null || groups.any { it.id == autoGroup }) {
+            "Sing-box automatic group no longer matches the saved groups"
+        }
         val pinned = current[SINGBOX_PINNED_PROFILE_KEY]
         val hasSelection = selected != null || legacy != null
         val hasAutoPolicy = autoGroup != null || pinned != null

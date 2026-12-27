@@ -179,7 +179,6 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
         val preferences = DesktopPreferencesStore()
         preferences.save(DesktopUserPreferences())
         app(SettingsDestination.Singbox) {
-
             click(onNode(hasTestTag("singbox_advanced_settings_button")))
             val sort = onNode(hasTestTag("singbox-sort-name"))
             blockWrites(DesktopPaths.current.preferences()) {

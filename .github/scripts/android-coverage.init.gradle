@@ -10,6 +10,9 @@ gradle.projectsEvaluated {
         if (!(report instanceof JacocoReport)) return
         def tests = tasks.findByName('testDebugUnitTest') ?: tasks.findByName('test')
         if (!(tests instanceof Test)) return
+        if (project.path == ':app' && tests.name == 'testDebugUnitTest') {
+            tests.timeout.set(java.time.Duration.ofMinutes(35))
+        }
 
         def buildDir = project.layout.buildDirectory.get().asFile
         def exec = new File(buildDir, "jacoco/${tests.name}.exec")

@@ -243,29 +243,33 @@ internal object WindowsNetworkBrokerProtocol {
                 writeUuid(out, request.requestId)
                 writeUuid(out, request.leaseId)
             }
-            is Request.AttachWarpPolicy -> {
-                require(request.attachmentId != request.leaseId) { "WARP attachment identity must be distinct" }
-                require(
-                    !request.plan.egressOnly &&
-                        !request.plan.externalTunnel &&
-                        request.plan.warpTelegramRoutes.isNotEmpty(),
-                ) {
-                    "WARP policy attachment must be an ordinary Windows plan with WARP route targets"
-                }
-                out.writeByte(ATTACH_WARP_POLICY)
-                writeUuid(out, request.requestId)
-                writeUuid(out, request.leaseId)
-                writeUuid(out, request.attachmentId)
-                writePlan(out, request.plan)
-            }
-            is Request.DetachWarpPolicy -> {
-                require(request.attachmentId != request.leaseId) { "WARP attachment identity must be distinct" }
-                out.writeByte(DETACH_WARP_POLICY)
-                writeUuid(out, request.requestId)
-                writeUuid(out, request.leaseId)
-                writeUuid(out, request.attachmentId)
-            }
+            is Request.AttachWarpPolicy -> writeAttachWarpPolicy(out, request)
+            is Request.DetachWarpPolicy -> writeDetachWarpPolicy(out, request)
         }
+    }
+
+    private fun writeAttachWarpPolicy(out: DataOutputStream, request: Request.AttachWarpPolicy) {
+        require(request.attachmentId != request.leaseId) { "WARP attachment identity must be distinct" }
+        require(
+            !request.plan.egressOnly &&
+                !request.plan.externalTunnel &&
+                request.plan.warpTelegramRoutes.isNotEmpty(),
+        ) {
+            "WARP policy attachment must be an ordinary Windows plan with WARP route targets"
+        }
+        out.writeByte(ATTACH_WARP_POLICY)
+        writeUuid(out, request.requestId)
+        writeUuid(out, request.leaseId)
+        writeUuid(out, request.attachmentId)
+        writePlan(out, request.plan)
+    }
+
+    private fun writeDetachWarpPolicy(out: DataOutputStream, request: Request.DetachWarpPolicy) {
+        require(request.attachmentId != request.leaseId) { "WARP attachment identity must be distinct" }
+        out.writeByte(DETACH_WARP_POLICY)
+        writeUuid(out, request.requestId)
+        writeUuid(out, request.leaseId)
+        writeUuid(out, request.attachmentId)
     }
 
     private fun writeDirect(out: DataOutputStream, request: Request.StartDirect) {

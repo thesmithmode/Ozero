@@ -54,10 +54,12 @@ internal abstract class MainDesktopActionFixture : MainOrchestrationFixture() {
             DesktopLogStore(),
             DesktopAppNavigationState(),
             initialOnboarding = true,
-            byeDpiCapabilities = capabilities,
-            factories = DesktopAppFactories(
-                gfVpnController = ::createGfVpnController,
-                subscriptionClient = ::createSubscriptionClient,
+            setup = DesktopAppSetup(
+                byeDpiCapabilities = capabilities,
+                factories = DesktopAppFactories(
+                    gfVpnController = ::createGfVpnController,
+                    subscriptionClient = ::createSubscriptionClient,
+                ),
             ),
         ).apply {
             takeoverRouteSnapshot = { emptySet() }

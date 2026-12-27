@@ -98,6 +98,25 @@ class CompactDockAndLogFiltersTest {
     }
 
     @Test
+    fun narrowLogFiltersRemainReachableByScrolling() {
+        val actions = mutableListOf<String>()
+        rule.setContent {
+            OzeroTheme {
+                Box(Modifier.width(120.dp)) {
+                    LogsScreenContent(
+                        state = LogsUiState(),
+                        onBack = {}, onClear = {}, onCopyAll = { "" }, onCopyFiltered = { "" },
+                        onCreateFilteredFile = { _, _ -> }, onTagFilter = {}, onLevelFilter = actions::add,
+                    )
+                }
+            }
+        }
+        rule.onNodeWithTag(LogsScreenTestTags.filterChip("ERROR"))
+            .performScrollTo().assertIsDisplayed().performClick()
+        rule.runOnIdle { assertEquals(listOf("ERROR"), actions) }
+    }
+
+    @Test
     fun errorFilterIsFullyVisibleAndClickableWithoutScrolling() {
         val width = mutableStateOf(320.dp)
         val scale = mutableStateOf(1f)

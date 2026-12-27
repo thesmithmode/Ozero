@@ -174,7 +174,13 @@ class ManualProfileBoundaryTest {
         )
         session.start(14000)
         var checkedPort = 0
-        val result = session.probe(14000, SingboxRoutedProbe { checkedPort = it; 23L })
+        val result = session.probe(
+            14000,
+            SingboxRoutedProbe {
+                checkedPort = it
+                23L
+            },
+        )
         assertIs<RoutedProbeResult.Success>(result)
         assertEquals(14000, checkedPort)
         session.stop()
@@ -197,5 +203,4 @@ class ManualProfileBoundaryTest {
         assertFalse(session.monitor(14000))
         coVerify(exactly = 1) { local.verifyRoute(14000) }
     }
-
 }

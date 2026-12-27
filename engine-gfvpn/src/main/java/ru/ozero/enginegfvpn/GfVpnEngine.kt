@@ -101,6 +101,7 @@ class GfVpnEngine(
         reset()
         val next = GfVpnRuntime(app)
         runtime = next
+        var workerStartRequested = false
         val previouslyStopped = stopConfirmed
         try {
             val prefs = app.getSharedPreferences("gfvpn-local", Context.MODE_PRIVATE)
@@ -111,15 +112,16 @@ class GfVpnEngine(
                 withTimeoutOrNull(2000L) { repository.settings.first().gfVpnOptions }
                     ?: throw IOException("gfVPN settings unavailable")
             } ?: GfVpnOptions.DEFAULT
-            // Settings may fail or be cancelled before the worker owns any resources.
+            workerStartRequested = true
             stopConfirmed = false
             sdkSession = next.start("RU", identifier, options).awaitResult()
             StartResult.Success(0)
         } catch (cancelled: CancellationException) {
+            if (previouslyStopped && !workerStartRequested) stopConfirmed = true
             reset()
             throw cancelled
         } catch (error: Exception) {
-            if (previouslyStopped && next.releasedWithoutStart()) stopConfirmed = true
+            if (previouslyStopped && (!workerStartRequested || next.releasedWithoutStart())) stopConfirmed = true
             reset()
             val detail = diagnosticDetail(error)
             PersistentLoggers.warn("GfVpnEngine", "Startup failed: $detail")

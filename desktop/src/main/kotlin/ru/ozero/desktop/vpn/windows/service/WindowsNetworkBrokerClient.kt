@@ -229,11 +229,10 @@ class WindowsNetworkBrokerClient internal constructor(
         try {
             return action()
         } catch (failure: Throwable) {
-            val samePacket = packet != null && activePacket === packet
             val networkIdle = activeLease == null && !networkStarting
             val classifierIdle = activeClassifier == null
             val cleanupSafe = networkIdle && classifierIdle
-            if (samePacket && packet != null && cleanupSafe) {
+            if (packet != null && activePacket === packet && cleanupSafe) {
                 packet.retire()
                 val pending = rollbackPacketAfterNetworkFailure(packet, failure)
                 if (pending != null) {
@@ -512,40 +511,45 @@ class WindowsNetworkBrokerClient internal constructor(
         }
     }
 
-    internal fun newAutoGuard(): WindowsAutoGuard = WindowsAutoGuard(object : WindowsAutoGuardBroker {
-        override fun transfer(id: UUID) {
-            val lease = synchronized(this@WindowsNetworkBrokerClient) { activeLease?.takeIf { it.leaseId == id } }
-            if (lease != null) lease.transferToGuard() else guardExchange(
-                WindowsNetworkBrokerProtocol.Request.TransferHevToGuard(UUID.randomUUID(), id),
-            )
-        }
-
-        override fun stopHev(id: UUID) {
-            val lease = synchronized(this@WindowsNetworkBrokerClient) { activeLease?.takeIf { it.leaseId == id } }
-            if (lease != null) lease.close() else {
-                val connection = pipeFactory {}
-                try {
-                    check(connection.stop(WindowsNetworkBrokerProtocol.Request.Stop(UUID.randomUUID(), id))) {
-                        "Windows network service rejected the stop request"
-                    }
-                } finally {
-                    connection.close()
-                }
+    internal fun newAutoGuard(): WindowsAutoGuard {
+        fun guardExchange(request: WindowsNetworkBrokerProtocol.Request) {
+            val connection = pipeFactory {}
+            try {
+                connection.exchange(request)
+            } finally {
+                connection.close()
             }
         }
+        return WindowsAutoGuard(object : WindowsAutoGuardBroker {
+            override fun transfer(id: UUID) {
+                val lease = synchronized(this@WindowsNetworkBrokerClient) { activeLease?.takeIf { it.leaseId == id } }
+                if (lease != null) {
+                    lease.transferToGuard()
+                } else {
+                    guardExchange(WindowsNetworkBrokerProtocol.Request.TransferHevToGuard(UUID.randomUUID(), id))
+                }
+            }
 
-        override fun stopGuard(id: UUID) = guardExchange(
-            WindowsNetworkBrokerProtocol.Request.StopHevGuard(UUID.randomUUID(), id),
-        )
-    })
+            override fun stopHev(id: UUID) {
+                val lease = synchronized(this@WindowsNetworkBrokerClient) { activeLease?.takeIf { it.leaseId == id } }
+                if (lease != null) {
+                    lease.close()
+                } else {
+                    val connection = pipeFactory {}
+                    try {
+                        check(connection.stop(WindowsNetworkBrokerProtocol.Request.Stop(UUID.randomUUID(), id))) {
+                            "Windows network service rejected the stop request"
+                        }
+                    } finally {
+                        connection.close()
+                    }
+                }
+            }
 
-    private fun guardExchange(request: WindowsNetworkBrokerProtocol.Request) {
-        val connection = pipeFactory {}
-        try {
-            connection.exchange(request)
-        } finally {
-            connection.close()
-        }
+            override fun stopGuard(id: UUID) = guardExchange(
+                WindowsNetworkBrokerProtocol.Request.StopHevGuard(UUID.randomUUID(), id),
+            )
+        })
     }
 
     internal fun permitWarpTelegramFlow(flow: WindowsEgressGuard.WarpTelegramFlow): AutoCloseable {

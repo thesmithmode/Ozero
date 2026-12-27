@@ -88,7 +88,10 @@ class SingboxSelectionComparisonScreenshotTest {
         val order = mutableStateOf(listOf("Berlin", "Tokyo"))
         setContent { OzeroDesktopTheme(languageTag = "en") { SingboxChainComparisonFixture(order) } }
         onNodeWithTag("singbox_chain_viewport").assertIsDisplayed()
-        onNodeWithText("The first profile is closest to the internet. The selected sing-box server connects through this chain.").assertDoesNotExist()
+        onNodeWithText(
+            "The first profile is closest to the internet. " +
+                "The selected sing-box server connects through this chain.",
+        ).assertDoesNotExist()
         onNodeWithTag("chain-Berlin-down").performClick()
         assertEquals(listOf("Tokyo", "Berlin"), order.value)
     }
@@ -154,7 +157,9 @@ class SingboxSelectionComparisonScreenshotTest {
         }
         val viewport = onNodeWithTag("singbox_desktop_screen").assertIsDisplayed()
         onNodeWithText("Sing-box").assertIsDisplayed()
-        onNodeWithText("Connects to the server with lowest ping, switches automatically when latency degrades").assertDoesNotExist()
+        onNodeWithText(
+            "Connects to the server with lowest ping, switches automatically when latency degrades",
+        ).assertDoesNotExist()
         onNodeWithText("Sing-box → ByeDPI").assertIsDisplayed()
         onNodeWithText("Fixture subscription").assertIsDisplayed()
         onAllNodesWithText("Berlin").assertCountEquals(2)

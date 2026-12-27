@@ -35,7 +35,10 @@ class SingboxEngineBuildManualConfigSentinelTest {
         assertTrue(content.contains("private data class SingboxStorageSnapshot"))
         assertTrue(content.contains("profileDao.getById(it)"))
         assertTrue(content.contains("selectedProfileId == SELECTED_AUTO"))
-        assertTrue(!content.contains("profileDao.getAllFlow().first()"))
+        val manualBranch = content.substringAfter("val profiles = if (selectedProfileId == SELECTED_AUTO)")
+            .substringBefore("val finalChainIds")
+        assertTrue(!manualBranch.contains("profileDao.getAllFlow().first()"))
+        assertTrue(manualBranch.contains("requestedIds.mapNotNull { profileDao.getById(it) }"))
         assertTrue(content.contains("proxyChainDao.getAll()"))
     }
 

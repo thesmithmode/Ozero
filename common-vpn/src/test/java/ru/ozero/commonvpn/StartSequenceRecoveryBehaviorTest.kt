@@ -143,7 +143,6 @@ class StartSequenceRecoveryBehaviorTest : StartSequenceFixture() {
         assertTrue(second.startedConfigs.isEmpty())
     }
 
-
     @Test
     fun `settings becoming unavailable after disconnect prevents retry and reports interruption`() = runTest {
         var settingsAvailable = true
@@ -201,5 +200,4 @@ class StartSequenceRecoveryBehaviorTest : StartSequenceFixture() {
             fixture.engineWatchdog.handleEngineFailure(first.id, "automatic retry interrupted")
         }
     }
-
 }

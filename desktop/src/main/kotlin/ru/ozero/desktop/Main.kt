@@ -478,10 +478,7 @@ internal fun runDesktopApplication(
                         trafficStatsStore.finishRunningSessions(failed = !stopped)
                     },
                 ).stop()
-                val flush = uiOverrides.flushDiagnostics.get()
-                if (stopped && flush != null && !runCatching { flush() }.getOrDefault(false)) {
-                    System.err.println("OZERO_DIAGNOSTIC_FLUSH_INCOMPLETE")
-                }
+                reportDesktopDiagnosticFlush(stopped, uiOverrides.flushDiagnostics.get())
                 stopped
             },
             exit = { exitApplication() },

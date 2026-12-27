@@ -9,6 +9,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -194,7 +195,8 @@ class SingboxAdvancedRouteComposeTest {
         rule.runOnIdle { release.complete(Unit) }
         rule.waitUntil(5_000) { !model.state.value.isRestoringDefaults }
         rule.onNodeWithText("Restore failed").assertExists()
-        button.assertIsEnabled().performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Restore failed").fetchSemanticsNodes().isEmpty() }
+        button.assertIsEnabled().performScrollTo().performClick()
         rule.onNode(confirmation).performClick()
         rule.waitUntil(5_000) { attempts == 2 && !model.state.value.isRestoringDefaults }
         button.assertIsEnabled()

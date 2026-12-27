@@ -41,9 +41,16 @@ internal class WindowsAutoOwnerHandle private constructor(
                 if (state == true) {
                     onExit()
                 }
-                try { Thread.sleep(250) } catch (_: InterruptedException) { return@Thread }
+                try {
+                    Thread.sleep(250)
+                } catch (_: InterruptedException) {
+                    return@Thread
+                }
             }
-        }, "ozero-windows-auto-owner").apply { isDaemon = true; start() }
+        }, "ozero-windows-auto-owner").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     @Synchronized
@@ -82,7 +89,11 @@ internal class WindowsAutoOwnerHandle private constructor(
                 check(!owner.hasExited()) { "Auto owner has exited" }
                 return owner
             } catch (failure: Throwable) {
-                try { owner.close() } catch (closeFailure: Throwable) { failure.addSuppressed(closeFailure) }
+                try {
+                    owner.close()
+                } catch (closeFailure: Throwable) {
+                    failure.addSuppressed(closeFailure)
+                }
                 throw failure
             }
         }

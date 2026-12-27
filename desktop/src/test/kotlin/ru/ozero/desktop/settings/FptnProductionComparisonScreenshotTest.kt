@@ -41,9 +41,14 @@ class FptnProductionComparisonScreenshotTest {
                         state = State.STOPPED, operationPending = false, failure = null,
                         savedToken = "token", onBack = {},
                         tokenActions = FptnTokenActions(autoSelect = automatic.value, selectAuto = {
-                            events += "auto"; automatic.value = true
+                            events += "auto"
+                            automatic.value = true
                         }),
-                        onSelectServer = { events += it.name; selected.value = it; automatic.value = false },
+                        onSelectServer = {
+                            events += it.name
+                            selected.value = it
+                            automatic.value = false
+                        },
                     )
                 }
             }

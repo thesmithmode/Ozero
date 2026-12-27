@@ -80,6 +80,16 @@ data class SplitTunnelContentLabels(
     val unavailableMode: String,
 )
 
+data class SplitTunnelPresentation(
+    val showClearAll: Boolean = false,
+    val clearAllLabel: String = "Clear all",
+    val selectedModeDescription: String? = null,
+    val modePresentation: RoutingModePresentation = RoutingModePresentation.Segmented,
+    val showSelectedModeDescription: Boolean = true,
+    val platformFields: List<RoutingPlatformField> = emptyList(),
+    val loading: Boolean = false,
+)
+
 object SplitTunnelContentTags {
     const val SCREEN = "split_tunnel_screen"
     const val BACK = "split_tunnel_back"
@@ -113,17 +123,11 @@ fun SplitTunnelContent(
     onQueryChange: (String) -> Unit,
     onToggleApp: (String, Boolean) -> Unit,
     onClearAll: () -> Unit = {},
-    showClearAll: Boolean = false,
-    clearAllLabel: String = "Clear all",
     iconLoader: suspend (String) -> ImageBitmap? = { null },
-    selectedModeDescription: String? = null,
-    modePresentation: RoutingModePresentation = RoutingModePresentation.Segmented,
-    showSelectedModeDescription: Boolean = true,
-    platformFields: List<RoutingPlatformField> = emptyList(),
-    loading: Boolean = false,
+    presentation: SplitTunnelPresentation = SplitTunnelPresentation(),
     modifier: Modifier = Modifier,
 ) {
-    if (loading) {
+    if (presentation.loading) {
         Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(modifier = Modifier.testTag(SplitTunnelContentTags.LOADING))
         }
@@ -133,7 +137,7 @@ fun SplitTunnelContent(
     val selectedMode = options.firstOrNull { it.id.equals(selectedModeId, ignoreCase = true) }
     Column(modifier = modifier) {
         if (!editable) DisabledBanner(labels.disabled)
-        if (modePresentation == RoutingModePresentation.Segmented) {
+        if (presentation.modePresentation == RoutingModePresentation.Segmented) {
             SegmentedModes(options, selectedModeId, editable, onModeChange)
         } else {
             ModeCards(options, selectedModeId, editable, labels, onModeChange)
@@ -166,21 +170,21 @@ fun SplitTunnelContent(
                     }
                 }
             }
-        } else if (showSelectedModeDescription) {
+        } else if (presentation.showSelectedModeDescription) {
             Text(
-                text = selectedModeDescription ?: selectedMode?.description.orEmpty(),
+                text = presentation.selectedModeDescription ?: selectedMode?.description.orEmpty(),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 20.dp)
                     .testTag(SplitTunnelContentTags.MODE_DESCRIPTION),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
             )
         }
-        platformFields.forEach { field ->
+        presentation.platformFields.forEach { field ->
             PlatformFieldCard(field, labels.unavailable, editable)
         }
-        if (showClearAll && selectedCount > 0) {
+        if (presentation.showClearAll && selectedCount > 0) {
             TextButton(onClick = onClearAll, enabled = editable, modifier = Modifier.align(Alignment.End)) {
-                Text(clearAllLabel)
+                Text(presentation.clearAllLabel)
             }
         }
     }

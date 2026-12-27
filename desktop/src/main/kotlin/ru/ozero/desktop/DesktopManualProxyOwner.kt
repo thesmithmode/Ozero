@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import ru.ozero.desktop.engines.singbox.DesktopManualProxyRuntime
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 
@@ -47,11 +48,12 @@ internal class DesktopManualProxyOwner(
                     return true
                 }
             }
+        } catch (failure: java.util.concurrent.CancellationException) {
+            stopAfterStart(current)
+            if (synchronized(lock) { cancelled && state == State.STOPPED }) return false
+            throw failure
         } catch (failure: Throwable) {
             stopAfterStart(current)
-            if (failure is java.util.concurrent.CancellationException &&
-                synchronized(lock) { cancelled && state == State.STOPPED }
-            ) return false
             throw failure
         }
         stopAfterStart(current)
@@ -77,7 +79,10 @@ internal class DesktopManualProxyOwner(
         val (current, starting) = synchronized(lock) {
             endpoint = null
             revision++
-            val active = service ?: run { state = State.STOPPED; return true }
+            val active = service ?: run {
+                state = State.STOPPED
+                return true
+            }
             if (state == State.STARTING) {
                 cancelled = true
                 active to true
@@ -132,10 +137,20 @@ internal class DesktopManualProxyOwner(
             if (valid) {
                 endpoint = SocksEndpoint("127.0.0.1", port)
                 state = State.VERIFIED
-            } else state = State.FAILED
+            } else {
+                state = State.FAILED
+            }
             return valid
         }
     }
 
     private var port = 0
 }
+
+internal fun desktopManualProxyAllowed(
+    engineId: String?,
+    requireChain: Boolean,
+    chainEnabled: Boolean,
+    hasChain: Boolean,
+): Boolean =
+    engineId == DesktopEngineOption.SINGBOX.name && !requireChain && !chainEnabled && !hasChain

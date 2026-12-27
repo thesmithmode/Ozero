@@ -8,11 +8,15 @@ class SingboxProfileTestingStateSentinelTest {
 
     @Test
     fun `settings screen renders per profile testing state`() {
-        val root = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
+        val root = generateSequence(File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
             .first { File(it, "settings.gradle.kts").exists() }
         val viewModelSource = File(
             root,
             "app/src/main/java/ru/ozero/app/ui/settings/engines/singbox/SingboxEngineSettingsViewModel.kt",
+        ).readText(Charsets.UTF_8)
+        val probesSource = File(
+            root,
+            "app/src/main/java/ru/ozero/app/ui/settings/engines/singbox/SingboxSettingsProbes.kt",
         ).readText(Charsets.UTF_8)
         val screenSource = File(
             root,
@@ -31,7 +35,8 @@ class SingboxProfileTestingStateSentinelTest {
         val sharedRow = sharedSource.substringAfter("internal fun SingboxProfileSelectionRow(")
         assertTrue(
             viewModelSource.contains("testingProfileIds") &&
-                viewModelSource.contains("onProfileTestingChanged"),
+                viewModelSource.contains("probes.onPing(groupId)") &&
+                probesSource.contains("onProfileTestingChanged(generation, profileId, isTesting)"),
             "ViewModel must expose per-profile testing state, not only group-level ping state",
         )
         assertTrue(

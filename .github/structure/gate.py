@@ -47,6 +47,15 @@ def event_base(event):
     return git('merge-base', 'HEAD', default).decode().strip()
 
 
+def ci_bases(event):
+    bases = [event_base(event)]
+    if 'pull_request' not in event and event.get('ref', '').startswith('refs/heads/pc/'):
+        branch_base = git('merge-base', 'HEAD', 'refs/remotes/origin/PC').decode().strip()
+        if branch_base not in bases:
+            bases.append(branch_base)
+    return bases
+
+
 def changes(base, staged):
     target = ['--cached', base] if staged else [base, 'HEAD']
     output = git('diff', '--raw', '--no-abbrev', '-z', '--find-renames',
@@ -105,13 +114,16 @@ def main():
     mode.add_argument('--staged', action='store_true')
     mode.add_argument('--base', help='report committed changes relative to this Git ref')
     args = parser.parse_args()
-    base = args.base or 'HEAD'
+    bases = [args.base or 'HEAD']
     if args.ci:
         event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_bytes())
-        base = event_base(event)
-    if not args.staged:
-        print(f'Structure: {base} -> HEAD')
-    return report(compare(base, args.staged), args.ci)
+        bases = ci_bases(event)
+    failed = 0
+    for base in bases:
+        if not args.staged:
+            print(f'Structure: {base} -> HEAD')
+        failed |= report(compare(base, args.staged), args.ci)
+    return failed
 
 
 if __name__ == '__main__':

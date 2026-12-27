@@ -40,7 +40,11 @@ internal class PolicyAutoWatch {
         }
         consecutiveFailures = if (reason == LinuxPolicyProbeResult.Reason.NETWORK ||
             reason == LinuxPolicyProbeResult.Reason.TIMEOUT
-        ) consecutiveFailures + 1 else 0
+        ) {
+            consecutiveFailures + 1
+        } else {
+            0
+        }
         return if (consecutiveFailures >= REQUIRED_FAILURES && result is LinuxPolicyProbeResult.Unavailable) {
             LinuxPolicyProbeResult.Failed(result.message, reason)
         } else {
@@ -59,9 +63,14 @@ internal class PolicyAutoWatch {
 /** Admission for a fresh periodic episode, separate from retries already in progress. */
 internal fun DesktopPolicyRuntime.PolicySession.periodicAutoDue(
     enabled: Boolean, protected: Boolean, verified: Boolean, revisions: List<String?>, now: PolicyTime,
-): Boolean = enabled && protected && everVerified && autoWatch.due(now.nano) &&
+): Boolean = enabled &&
+    protected &&
+    everVerified &&
+    autoWatch.due(now.nano) &&
     (verified || networkRecovery == PolicyNetworkRecovery.EXHAUSTED) &&
-    proof.startupCurrent(revisions) && probe?.isCompleted != false && networkProof.hasCapacity(now)
+    proof.startupCurrent(revisions) &&
+    probe?.isCompleted != false &&
+    networkProof.hasCapacity(now)
 
 internal fun DesktopPolicyRuntime.PolicySession.startPeriodicAuto(now: PolicyTime) {
     autoWatch.start(now.nano)

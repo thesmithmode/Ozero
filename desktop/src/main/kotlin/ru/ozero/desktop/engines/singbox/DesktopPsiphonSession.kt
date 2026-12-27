@@ -35,12 +35,14 @@ private fun stagePsiphon(): PsiphonWorkspace {
     val folder = DesktopExecutableWorkspace.create("ozero-psiphon-").toFile()
     try {
         val executable = File(folder, name)
-        val source = checkNotNull(DesktopPsiphonSession::class.java.classLoader.getResourceAsStream("native/psiphon/$target/$name")) {
-            "Psiphon runtime is unavailable"
+        val source = checkNotNull(
+            DesktopPsiphonSession::class.java.classLoader.getResourceAsStream("native/psiphon/$target/$name"),
+        ) { "Psiphon runtime is unavailable" }
+        source.use { input ->
+            executable.outputStream().use { output ->
+                copyPsiphonExecutable(input, output)
+            }
         }
-        source.use { input -> executable.outputStream().use { output ->
-            copyPsiphonExecutable(input, output)
-        } }
         check(windows || executable.setExecutable(true, true)) { "Psiphon runtime is unavailable" }
         return PsiphonWorkspace(folder, executable)
     } catch (failure: Throwable) {

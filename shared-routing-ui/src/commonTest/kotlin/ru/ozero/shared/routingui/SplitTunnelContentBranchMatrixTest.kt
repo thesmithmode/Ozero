@@ -77,11 +77,13 @@ abstract class SplitTunnelContentBranchMatrixTest {
                     onModeChange = {},
                     onQueryChange = {},
                     onToggleApp = { _, _ -> },
-                    selectedModeDescription = "Explicit fallback",
-                    platformFields = listOf(
-                        RoutingPlatformField("path", "Path", "", "Path selector", enabled = false) {
-                            changed = true
-                        },
+                    presentation = SplitTunnelPresentation(
+                        selectedModeDescription = "Explicit fallback",
+                        platformFields = listOf(
+                            RoutingPlatformField("path", "Path", "", "Path selector", enabled = false) {
+                                changed = true
+                            },
+                        ),
                     ),
                 )
             }
@@ -112,7 +114,9 @@ abstract class SplitTunnelContentBranchMatrixTest {
                     onModeChange = { changedMode = it },
                     onQueryChange = {},
                     onToggleApp = { _, _ -> },
-                    modePresentation = RoutingModePresentation.Cards,
+                    presentation = SplitTunnelPresentation(
+                        modePresentation = RoutingModePresentation.Cards,
+                    ),
                 )
             }
         }
@@ -141,7 +145,9 @@ abstract class SplitTunnelContentBranchMatrixTest {
                     onQueryChange = {},
                     onToggleApp = { _, _ -> error("read-only rows cannot toggle") },
                     onClearAll = { cleared = true },
-                    showClearAll = true,
+                    presentation = SplitTunnelPresentation(
+                        showClearAll = true,
+                    ),
                 )
             }
         }
@@ -167,8 +173,10 @@ abstract class SplitTunnelContentBranchMatrixTest {
                     onModeChange = {},
                     onQueryChange = {},
                     onToggleApp = { _, _ -> },
-                    showClearAll = true,
-                    showSelectedModeDescription = false,
+                    presentation = SplitTunnelPresentation(
+                        showClearAll = true,
+                        showSelectedModeDescription = false,
+                    ),
                 )
             }
         }

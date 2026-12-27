@@ -35,7 +35,10 @@ class SingboxSettingsAccessMatrixTest {
                     val choices = state in setOf(
                         DesktopVpnController.State.STOPPED, DesktopVpnController.State.ACTIVE_UNVERIFIED,
                         DesktopVpnController.State.VERIFIED,
-                    ) && !pending && !disconnecting && !other
+                    ) &&
+                        !pending &&
+                        !disconnecting &&
+                        !other
                     assertEquals(choices, access.canEditSubscriptions)
                     assertEquals(choices, access.canSelectCached("a"))
                     assertEquals(idle, access.canProbe)
@@ -55,8 +58,13 @@ class SingboxSettingsAccessMatrixTest {
             assertTrue(access.canSelectCached("a"))
             assertFalse(access.canProbe)
             assertFalse(access.canImport)
-            assertFalse(SingboxSettingsAccess.from(snapshot.copy(operationPending = true), SingboxSubscriptionState()).canEditChain)
-            assertFalse(SingboxSettingsAccess.from(snapshot, SingboxSubscriptionState(profileChoicesBlocked = true)).canSelectAutomatic)
+            assertFalse(
+                SingboxSettingsAccess.from(snapshot.copy(operationPending = true), SingboxSubscriptionState()).canEditChain,
+            )
+            assertFalse(
+                SingboxSettingsAccess.from(snapshot, SingboxSubscriptionState(profileChoicesBlocked = true))
+                    .canSelectAutomatic,
+            )
         }
     }
 

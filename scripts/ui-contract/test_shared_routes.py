@@ -296,6 +296,34 @@ def check_singbox_dialog_code(code, allowed, local_composables):
             raise AssertionError(f'unexpected dialog helper: {match.group(1)}')
 
 
+def mask_singbox_dialog_slot(code, chars, renderer, local_composables):
+    call = re.search(r'(?<![\w.])' + renderer + r'\s*\(', code)
+    if call is None:
+        raise AssertionError('missing shared screen')
+    depth, end = 1, call.end()
+    while end < len(code) and depth:
+        depth += (code[end] == '(') - (code[end] == ')')
+        end += 1
+    if depth:
+        raise AssertionError('unbalanced shared screen call')
+    match = re.search(r'\bextraDialogs\s*=\s*\{', code[call.end():end])
+    if match is None:
+        raise AssertionError('missing desktop extraDialogs slot')
+    start = call.end() + match.start()
+    pos = call.end() + match.end()
+    nesting = 1
+    while pos < end and nesting:
+        nesting += (code[pos] == '{') - (code[pos] == '}')
+        pos += 1
+    if nesting:
+        raise AssertionError('unbalanced extraDialogs slot')
+    slot_code = code[call.end() + match.end():pos - 1]
+    check_singbox_dialog_code(slot_code, {'DesktopSingboxDialogs'}, local_composables)
+    for index in range(start, pos):
+        if chars[index] != '\n':
+            chars[index] = ' '
+
+
 def require_singbox_adapter_layout(source, function):
     """Reject platform screen layouts, allowing only desktop dialogs."""
     code = remove_dead_blocks(body(source, function))
@@ -304,32 +332,8 @@ def require_singbox_adapter_layout(source, function):
         raise AssertionError(f'{function}: obsolete inline screen extension')
     if function == 'SingboxProfileSettingsScreen':
         local_composables = set(re.findall(r'@Composable\s+(?:(?:private|internal|public)\s+)?fun\s+(\w+)\s*\(', clean(source)))
-        call = re.search(r'(?<![\w.])DesktopSingboxMain\s*\(', code)
-        if call is None:
-            raise AssertionError('missing shared screen')
-        depth, end = 1, call.end()
-        while end < len(code) and depth:
-            depth += (code[end] == '(') - (code[end] == ')')
-            end += 1
-        if depth:
-            raise AssertionError('unbalanced shared screen call')
-        for slot in ('extraDialogs',):
-            match = re.search(r'\b' + slot + r'\s*=\s*\{', code[call.end():end])
-            if match is None:
-                raise AssertionError(f'missing desktop {slot} slot')
-            start = call.end() + match.start()
-            pos = call.end() + match.end()
-            nesting = 1
-            while pos < end and nesting:
-                nesting += (code[pos] == '{') - (code[pos] == '}')
-                pos += 1
-            if nesting:
-                raise AssertionError(f'unbalanced {slot} slot')
-            slot_code = code[call.end() + match.end():pos - 1]
-            check_singbox_dialog_code(slot_code, {'DesktopSingboxDialogs'}, local_composables)
-            for index in range(start, pos):
-                if chars[index] != '\n':
-                    chars[index] = ' '
+        for renderer in ('DesktopSingboxMain', 'SingboxAdvancedScreen'):
+            mask_singbox_dialog_slot(code, chars, renderer, local_composables)
         for helper in ('DesktopSingboxDialogs', 'DesktopSingboxProfileDialog', 'DesktopSingboxStatusDialog',
                        'SingboxEditorDialog', 'SubscriptionDialogs'):
             check_singbox_dialog_code(body(source, helper), {
@@ -1071,11 +1075,14 @@ class SharedRoutes(unittest.TestCase):
             self.assertNotEqual(changed, desktop)
             with self.assertRaises(AssertionError):
                 require_singbox_adapter_layout(changed, 'SingboxProfileSettingsScreen')
-        changed = desktop.replace('DesktopSingboxDialogs(dialogs, inputs, actions)',
-                                  'extraPlatformContent()\n    DesktopSingboxDialogs(dialogs, inputs, actions)', 1)
-        changed += '\n@Composable fun extraPlatformContent() { Column {} }\n'
-        with self.assertRaises(AssertionError):
-            require_singbox_adapter_layout(changed, 'SingboxProfileSettingsScreen')
+        anchor = 'DesktopSingboxDialogs(dialogs, inputs, actions)'
+        self.assertEqual(desktop.count(anchor), 2)
+        for occurrence in range(2):
+            position = desktop.find(anchor) if occurrence == 0 else desktop.rfind(anchor)
+            changed = desktop[:position] + 'extraPlatformContent()\n    ' + desktop[position:]
+            changed += '\n@Composable fun extraPlatformContent() { Column {} }\n'
+            with self.subTest(occurrence=occurrence), self.assertRaises(AssertionError):
+                require_singbox_adapter_layout(changed, 'SingboxProfileSettingsScreen')
         for caller, callee in (
             ('SingboxMainScreen', 'SingboxSettingsContent'),
             ('SingboxMainScreen', 'SingboxMainGroupItem'),

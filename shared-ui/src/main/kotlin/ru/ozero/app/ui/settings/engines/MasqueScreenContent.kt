@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 
 internal data class MasqueProfileState(
     val title: String,
@@ -45,7 +46,7 @@ internal fun MasqueScreenContent(state: MasqueProfileState, header: WarpTranspor
             modifier = modifier,
             topBar = {
                 TopAppBar(
-                    title = { Text(title) },
+                    title = { Text(title, modifier = Modifier.testTag("masque_title")) },
                     navigationIcon = {
                         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, backLabel) }
                     },

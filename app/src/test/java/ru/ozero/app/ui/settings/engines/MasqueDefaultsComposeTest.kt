@@ -3,9 +3,9 @@ package ru.ozero.app.ui.settings.engines
 import android.app.Application
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
@@ -61,7 +61,7 @@ class MasqueDefaultsComposeTest {
         repeat(4) { index ->
             rule.runOnIdle { mode.intValue = index }
             val title = if (index < 2) R.string.masque_title else R.string.settings_warp_title
-            rule.onNodeWithText(app.getString(title)).assertIsDisplayed()
+            rule.onNodeWithTag("masque_title").assertIsDisplayed().assertTextEquals(app.getString(title))
             if (index == 1 || index == 3) {
                 rule.onNodeWithTag("warp_transport_apply").assertIsDisplayed()
             } else {

@@ -13,8 +13,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 class WindowsAutoOwnerTest {
-    private val caller = WindowsPipeCaller("S-1-5-21-12-34-56-1001", 3, 812, local = true,
-        processCreationTime100ns = 123456L)
+    private val caller = WindowsPipeCaller(
+        "S-1-5-21-12-34-56-1001", 3, 812, local = true,
+        processCreationTime100ns = 123456L,
+    )
 
     @Test
     fun `process handle stays open while owner is alive and detects exit`() {
@@ -50,7 +52,10 @@ class WindowsAutoOwnerTest {
         val watcher = AtomicReference<Thread>()
         val native = Calls()
         val owner = WindowsAutoOwnerHandle.open(caller, native)
-        native.onWait = { watcher.set(Thread.currentThread()); observed.countDown() }
+        native.onWait = {
+            watcher.set(Thread.currentThread())
+            observed.countDown()
+        }
         owner.watch { error("a live owner must not be reported as exited") }
         assertTrue(observed.await(2, TimeUnit.SECONDS))
         owner.close()
@@ -89,9 +94,18 @@ class WindowsAutoOwnerTest {
             return Pointer.createConstant(42)
         }
         override fun kernelInt(name: String, arguments: Array<out Any?>): Int = when (name) {
-            "WaitForSingleObject" -> { onWait?.invoke(); waitResult }
-            "GetProcessTimes" -> { (arguments[1] as Memory).setLong(0, creationTime); processTimesResult }
-            "CloseHandle" -> { closes++; closeResult }
+            "WaitForSingleObject" -> {
+                onWait?.invoke()
+                waitResult
+            }
+            "GetProcessTimes" -> {
+                (arguments[1] as Memory).setLong(0, creationTime)
+                processTimesResult
+            }
+            "CloseHandle" -> {
+                closes++
+                closeResult
+            }
             else -> error("unexpected native call: $name")
         }
         override fun advapiInt(name: String, arguments: Array<out Any?>): Int = error("not used")

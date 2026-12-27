@@ -26,7 +26,11 @@ internal class DesktopSingboxProfileStore(
         if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return null
         val stored = readStored() ?: return null
         val wasProtected = codec.isProtected(stored)
-        val bytes = try { codec.decode(stored) } finally { stored.fill(0) }
+        val bytes = try {
+            codec.decode(stored)
+        } finally {
+            stored.fill(0)
+        }
         try {
             if (bytes.size > MAX_BYTES) throw IOException("Stored sing-box profile exceeds the size limit")
             val json = Charsets.UTF_8.newDecoder()
@@ -127,7 +131,11 @@ internal class DesktopSingboxProfileStore(
     fun snapshotMatches(snapshot: ByteArray?, expected: ByteArray?): Boolean {
         if (snapshot == null || expected == null) return snapshot == null && expected == null
         val decoded = codec.decode(snapshot)
-        return try { decoded.contentEquals(expected) } finally { decoded.fill(0) }
+        return try {
+            decoded.contentEquals(expected)
+        } finally {
+            decoded.fill(0)
+        }
     }
 
     private fun validateFile() {

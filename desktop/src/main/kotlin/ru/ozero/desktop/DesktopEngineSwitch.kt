@@ -128,8 +128,6 @@ internal class DesktopEngineSwitch(
     fun retryGuard(owner: Cancellation?, sessions: List<Session>): RetryGuard =
         RetryGuard(owner, sessions.filter { it.readState().isActiveForRetry() }.toSet())
 
-    private fun State.isActiveForRetry(): Boolean = this != State.STOPPED && this != State.FAILED
-
     private fun hasNewActiveSession(sessions: List<Session>, guard: RetryGuard?): Boolean =
         sessions.any { it.readState().isActiveForRetry() && (guard == null || it !in guard.activeSessions) }
 
@@ -319,3 +317,5 @@ internal class DesktopEngineSwitch(
         return state
     }
 }
+
+private fun State.isActiveForRetry(): Boolean = this != State.STOPPED && this != State.FAILED

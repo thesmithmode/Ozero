@@ -10,7 +10,8 @@ import ru.ozero.desktop.settings.DesktopSingboxShareLinkImporter
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
 class DesktopManualProxyOwnerTest {
-    private val profile get() = DesktopSingboxShareLinkImporter.parse("""{"type":"tor","port":9050}""").profiles.single().profile
+    private val profile get() =
+        DesktopSingboxShareLinkImporter.parse("""{"type":"tor","port":9050}""").profiles.single().profile
 
     @Test fun `endpoint is published only after verified start and withdrawn on failed recheck`() {
         val runtime = FakeRuntime()
@@ -82,7 +83,10 @@ class DesktopManualProxyOwnerTest {
         assertTrue(owner.start(profile))
         val entered = java.util.concurrent.CountDownLatch(1)
         val release = java.util.concurrent.CountDownLatch(1)
-        runtime.duringRecheck = { entered.countDown(); release.await() }
+        runtime.duringRecheck = {
+            entered.countDown()
+            release.await()
+        }
         val worker = Thread { owner.recheck() }
         worker.start()
         assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
@@ -114,10 +118,21 @@ class DesktopManualProxyOwnerTest {
         var closed = false
         var failClose = false
         var cancellationRequests = 0
-        override fun start(profile: SingboxDesktopProfile): Int { duringStart(); return 10818 }
-        override fun recheck(): Boolean { duringRecheck(); return verified }
-        override fun cancelStart() { cancellationRequests++ }
-        override fun close() { check(!failClose); closed = true }
+        override fun start(profile: SingboxDesktopProfile): Int {
+            duringStart()
+            return 10818
+        }
+        override fun recheck(): Boolean {
+            duringRecheck()
+            return verified
+        }
+        override fun cancelStart() {
+            cancellationRequests++
+        }
+        override fun close() {
+            check(!failClose)
+            closed = true
+        }
     }
 }
 

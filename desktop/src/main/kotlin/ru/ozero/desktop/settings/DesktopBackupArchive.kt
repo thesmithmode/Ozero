@@ -124,7 +124,7 @@ internal object DesktopBackupArchive {
                     p.singboxAutoGroupId != null ||
                     p.singboxPinnedProfileId != null ||
                     p.singboxExcludedCountriesByGroup.isNotEmpty() ||
-                    (p.lastEngineId == "singbox" && p.singboxSelectionId == null)
+                    p.lastEngineId == "singbox"
             },
             FPTN_SETTINGS_VERSION.takeIf {
                 val p = selected.preferences

@@ -54,12 +54,15 @@ class DesktopLogsScreenTest {
             RouteLogs.buffer.reset()
         }
     }
+
     @Test
     fun `route only events are copied and exported at info but excluded at warn`() = runComposeUiTest {
-        val routes = MutableStateFlow(listOf(
-            RouteLogEvent(1, RouteNetwork.TCP, RoutePath.DIRECT, 0),
-            RouteLogEvent(2, RouteNetwork.UDP, RoutePath.PROXY, 1),
-        ))
+        val routes = MutableStateFlow(
+            listOf(
+                RouteLogEvent(1, RouteNetwork.TCP, RoutePath.DIRECT, 0),
+                RouteLogEvent(2, RouteNetwork.UDP, RoutePath.PROXY, 1),
+            ),
+        )
         val copied = mutableListOf<String>()
         val exported = mutableListOf<String>()
         setContent {
@@ -85,6 +88,7 @@ class DesktopLogsScreenTest {
             assertEquals("", copied[1])
         }
     }
+
     @ParameterizedTest
     @ValueSource(ints = [320, 340, 460])
     fun `severity filters remain reachable in narrow windows`(width: Int) = runComposeUiTest {

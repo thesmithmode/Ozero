@@ -66,7 +66,11 @@ class SingboxRefreshErrorSentinelTest {
             "ViewModel обязан содержать метод onPing() — " +
                 "пользователь запросил кнопку ручного пинга всех групп в TopAppBar",
         )
-        val block = text.substringAfter("fun onPing(").substringBefore("\n    fun ")
+        assertTrue(text.contains("fun onPing(groupId: Long? = null) = probes.onPing(groupId)"))
+        val probeSource = locateFile(
+            "app/src/main/java/ru/ozero/app/ui/settings/engines/singbox/SingboxSettingsProbes.kt",
+        ).readText()
+        val block = probeSource.substringAfter("fun onPing(").substringBefore("\n    fun ")
         assertTrue(
             block.contains("groupIds.flatMap") &&
                 block.contains("probeService.probeAndAutoSelect") &&

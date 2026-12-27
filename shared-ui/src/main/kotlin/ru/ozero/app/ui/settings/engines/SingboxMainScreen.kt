@@ -305,40 +305,7 @@ internal fun SingboxMainScreen(
         )
     }
     if (state.showManualLinks) {
-        AlertDialog(
-            onDismissRequest = { actions.showManualLinks(false) }, title = { Text(labels.addManual) },
-            text = {
-                Column {
-                    OutlinedTextField(
-                        value = state.manualGroupName, enabled = !state.savingManual,
-                        onValueChange = actions.manualGroupName, label = { Text(labels.manualName) },
-                        placeholder = { Text(labels.groupNamePlaceholder) },
-                        modifier = Modifier.fillMaxWidth().testTag("singbox_manual_name"), singleLine = true,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = state.manualInput, enabled = !state.savingManual,
-                        onValueChange = actions.manualInput,
-                        modifier = Modifier.fillMaxWidth().testTag("singbox_manual_input"),
-                        placeholder = { Text("vless://, vmess://, trojan://, ss://") },
-                        isError = state.manualError != null,
-                        supportingText = if (state.manualError != null) {
-                            { Text(state.manualError) }
-                        } else {
-                            null
-                        },
-                        singleLine = false, minLines = 3,
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = actions.confirmManual, enabled = !state.savingManual,
-                    modifier = Modifier.testTag("singbox_manual_save"),
-                ) { Text(labels.save) }
-            },
-            dismissButton = { TextButton(onClick = { actions.showManualLinks(false) }) { Text(labels.cancel) } },
-        )
+        SingboxManualLinksDialog(state, labels, actions)
     }
     extraDialogs()
     Scaffold(modifier = modifier, topBar = {
@@ -543,6 +510,46 @@ internal fun SingboxMainScreen(
             }, trailing = { Spacer(Modifier.height(24.dp)) },
         )
     }
+}
+
+@Composable
+private fun SingboxManualLinksDialog(
+    state: SingboxMainState, labels: SingboxMainLabels, actions: SingboxMainActions,
+) {
+    AlertDialog(
+        onDismissRequest = { actions.showManualLinks(false) }, title = { Text(labels.addManual) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = state.manualGroupName, enabled = !state.savingManual,
+                    onValueChange = actions.manualGroupName, label = { Text(labels.manualName) },
+                    placeholder = { Text(labels.groupNamePlaceholder) },
+                    modifier = Modifier.fillMaxWidth().testTag("singbox_manual_name"), singleLine = true,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = state.manualInput, enabled = !state.savingManual,
+                    onValueChange = actions.manualInput,
+                    modifier = Modifier.fillMaxWidth().testTag("singbox_manual_input"),
+                    placeholder = { Text("vless://, vmess://, trojan://, ss://") },
+                    isError = state.manualError != null,
+                    supportingText = if (state.manualError != null) {
+                        { Text(state.manualError) }
+                    } else {
+                        null
+                    },
+                    singleLine = false, minLines = 3,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = actions.confirmManual, enabled = !state.savingManual,
+                modifier = Modifier.testTag("singbox_manual_save"),
+            ) { Text(labels.save) }
+        },
+        dismissButton = { TextButton(onClick = { actions.showManualLinks(false) }) { Text(labels.cancel) } },
+    )
 }
 
 @Suppress("CyclomaticComplexMethod", "CognitiveComplexMethod", "NestedBlockDepth")

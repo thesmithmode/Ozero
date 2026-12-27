@@ -139,10 +139,10 @@ fun <P : Enum<P>, S> SharedTrafficStatsScreen(
             state = listState,
         ) {
             item { StatsPeriods(periodLabels.keys.toList(), period, onPeriod) { periodLabels.getValue(it) } }
-            if (engines.size > 1) {
+            if (engines.size > 1 || selectedEngines.isNotEmpty()) {
                 item {
                     StatsEngineFilterRow(
-                        engines, selectedEngines, onEngine,
+                        engines + selectedEngines.filterNot { it in engines }, selectedEngines, onEngine,
                         onClearEngines, labels.clearFilter, colorForEngine,
                     )
                 }

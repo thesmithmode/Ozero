@@ -1068,12 +1068,16 @@ class SingboxEngine @Inject constructor(
                 return null
             }
         if (isManualProtocol(type)) {
-            if (settings == null || settings.manualEngine != EngineId.SINGBOX ||
-                settings.singboxUseByeDpiUpstream
-            ) return null
-            if (selectedProfile == null || snapshot.chainProfileIds.isNotEmpty() ||
-                settings.routingConfigJson != null
-            ) return null
+            if (settings == null || settings.manualEngine != EngineId.SINGBOX
+                || settings.singboxUseByeDpiUpstream
+            ) {
+                return null
+            }
+            if (selectedProfile == null || snapshot.chainProfileIds.isNotEmpty()
+                || settings.routingConfigJson != null
+            ) {
+                return null
+            }
         }
         val chainProfileIds = snapshot.chainProfileIds.filter { it != snapshot.selectedProfileId }
         val chainProfiles = chainProfileIds.map { id ->
@@ -1267,59 +1271,6 @@ class SingboxEngine @Inject constructor(
             )
         }
         return DecodedProfiles(beans, failures)
-    }
-
-    private fun logRejectedProfile(
-        profileId: Long?,
-        bean: AbstractBean,
-        decision: BeanSupportDecision.Unsupported,
-        source: String,
-    ) {
-        val standard = bean as? ru.ozero.singboxfmt.StandardV2RayBean
-        PersistentLoggers.warn(
-            TAG,
-            "singbox profile rejected source=$source id=${profileId ?: "unknown"} " +
-                "protocol=${bean.protocolLabel()} transport=${standard?.type.orEmpty()} " +
-                "security=${standard?.security.orEmpty()} headerType=${standard?.headerType.orEmpty()} " +
-                "hasSni=${standard?.sni?.isNotBlank() == true} hasHost=${standard?.host?.isNotBlank() == true} " +
-                "reason=${decision.error}",
-        )
-    }
-
-    private fun logConfigException(stage: String, throwable: Throwable) {
-        PersistentLoggers.warn(
-            TAG,
-            "singbox config failure stage=$stage exceptionClass=${throwable.safeExceptionClass()}",
-        )
-    }
-
-    private fun logCanonicalProfileSummary(profileId: Long?, bean: AbstractBean) {
-        val standard = bean as? StandardV2RayBean ?: return
-        val publicKeyLength = standard.realityPublicKey.length
-        val shortIdLength = standard.realityShortId.length
-        val publicKeyValid = runCatching {
-            val padded = standard.realityPublicKey + "=".repeat((4 - publicKeyLength % 4) % 4)
-            java.util.Base64.getUrlDecoder().decode(padded).size == 32
-        }.getOrDefault(false)
-        val shortIdValid = shortIdLength <= 16 &&
-            shortIdLength % 2 == 0 &&
-            standard.realityShortId.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }
-        val serverIsIp = standard.serverAddress.trim('[', ']').let { address ->
-            ':' in address ||
-                address.split('.').let { parts ->
-                    parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }
-                }
-        }
-        val flow = (bean as? VLESSBean)?.flow.orEmpty()
-        PersistentLoggers.info(
-            TAG,
-            "singbox profile summary profileId=${profileId ?: "unknown"} protocol=${bean.protocolLabel()} " +
-                "transport=${standard.type} security=${standard.security} flow=$flow serverIsIp=$serverIsIp " +
-                "hasSni=${standard.sni.isNotBlank()} hasHost=${standard.host.isNotBlank()} " +
-                "publicKeyLength=$publicKeyLength publicKeyValid=$publicKeyValid " +
-                "shortIdLength=$shortIdLength shortIdValid=$shortIdValid fingerprint=${standard.realityFingerprint} " +
-                "packetEncoding=${standard.packetEncoding} allowInsecure=${standard.allowInsecure}",
-        )
     }
 
     private fun autoSelectProfileWindow(profiles: List<ProxyProfile>): List<ProxyProfile> {
@@ -1626,7 +1577,6 @@ class SingboxEngine @Inject constructor(
     companion object {
         private const val TUN_DNS_V4 = "172.19.0.2"
         private const val TUN_DNS_V6 = "fdfe:dcba:9876::2"
-        private const val TAG = "SingboxEngine"
         private const val CONNECT_TIMEOUT_S = 15L
         private const val STATS_POLL_MS = 1_000L
         private const val REMOTE_STOP_TIMEOUT_MS = 3_000L
@@ -1681,4 +1631,59 @@ private fun RoutedProbeResult.Reason.probeFailureMessage(): String = when (this)
         "sing-box connectivity endpoint returned unexpected response"
     RoutedProbeResult.Reason.IO -> "sing-box outbound I/O failed"
     RoutedProbeResult.Reason.SOCKS_NOT_READY -> "sing-box SOCKS5 listener is not ready"
+}
+
+private const val TAG = "SingboxEngine"
+
+private fun logRejectedProfile(
+    profileId: Long?,
+    bean: AbstractBean,
+    decision: BeanSupportDecision.Unsupported,
+    source: String,
+) {
+    val standard = bean as? ru.ozero.singboxfmt.StandardV2RayBean
+    PersistentLoggers.warn(
+        TAG,
+        "singbox profile rejected source=$source id=${profileId ?: "unknown"} " +
+            "protocol=${bean.protocolLabel()} transport=${standard?.type.orEmpty()} " +
+            "security=${standard?.security.orEmpty()} headerType=${standard?.headerType.orEmpty()} " +
+            "hasSni=${standard?.sni?.isNotBlank() == true} hasHost=${standard?.host?.isNotBlank() == true} " +
+            "reason=${decision.error}",
+    )
+}
+
+private fun logConfigException(stage: String, throwable: Throwable) {
+    PersistentLoggers.warn(
+        TAG,
+        "singbox config failure stage=$stage exceptionClass=${throwable.safeExceptionClass()}",
+    )
+}
+
+private fun logCanonicalProfileSummary(profileId: Long?, bean: AbstractBean) {
+    val standard = bean as? StandardV2RayBean ?: return
+    val publicKeyLength = standard.realityPublicKey.length
+    val shortIdLength = standard.realityShortId.length
+    val publicKeyValid = runCatching {
+        val padded = standard.realityPublicKey + "=".repeat((4 - publicKeyLength % 4) % 4)
+        java.util.Base64.getUrlDecoder().decode(padded).size == 32
+    }.getOrDefault(false)
+    val shortIdValid = shortIdLength <= 16 &&
+        shortIdLength % 2 == 0 &&
+        standard.realityShortId.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }
+    val serverIsIp = standard.serverAddress.trim('[', ']').let { address ->
+        ':' in address ||
+            address.split('.').let { parts ->
+                parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }
+            }
+    }
+    val flow = (bean as? VLESSBean)?.flow.orEmpty()
+    PersistentLoggers.info(
+        TAG,
+        "singbox profile summary profileId=${profileId ?: "unknown"} protocol=${bean.protocolLabel()} " +
+            "transport=${standard.type} security=${standard.security} flow=$flow serverIsIp=$serverIsIp " +
+            "hasSni=${standard.sni.isNotBlank()} hasHost=${standard.host.isNotBlank()} " +
+            "publicKeyLength=$publicKeyLength publicKeyValid=$publicKeyValid " +
+            "shortIdLength=$shortIdLength shortIdValid=$shortIdValid fingerprint=${standard.realityFingerprint} " +
+            "packetEncoding=${standard.packetEncoding} allowInsecure=${standard.allowInsecure}",
+    )
 }

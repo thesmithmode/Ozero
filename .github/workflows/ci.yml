@@ -496,7 +496,7 @@ jobs:
   test-app:
     name: Tests — app
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 50
     needs: detect-open-pr-for-same-sha
     if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
     permissions:
@@ -587,6 +587,9 @@ jobs:
             echo "::error::SDK-free mode failed without its expected guard diagnostic"
             exit 1
           fi
+
+      - name: Verify Android coverage contracts
+        run: python3 -m unittest scripts.coverage.test_android_shards
 
       - name: testDebugUnitTest + coverage
         run: bash .github/scripts/gradle-retry.sh ./gradlew --no-configuration-cache --max-workers=3 --console=plain --build-cache --init-script .github/scripts/android-coverage.init.gradle -Pozero.gfvpn.unitTestsOnly=true :app:testDebugUnitTest :app:jacocoTestReport :app:jacocoTestCoverageVerification --stacktrace --continue

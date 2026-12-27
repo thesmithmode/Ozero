@@ -93,7 +93,11 @@ class DesktopSubscriptionStore internal constructor(
     fun load(): List<DesktopSubscriptionGroup> {
         val stored = readStored() ?: return emptyList()
         val wasProtected = codec.isProtected(stored)
-        val bytes = try { codec.decode(stored) } finally { stored.fill(0) }
+        val bytes = try {
+            codec.decode(stored)
+        } finally {
+            stored.fill(0)
+        }
         if (bytes.size > MAX_STORE_BYTES) {
             bytes.fill(0)
             throw IOException("Desktop subscription store exceeds the size limit")
@@ -104,7 +108,9 @@ class DesktopSubscriptionStore internal constructor(
             } catch (_: JSONException) {
                 throw IOException("Desktop subscription store is malformed")
             }
-            if (root.keys().asSequence().toSet() != setOf("version", "groups") || requiredInt(root, "version") != VERSION) {
+            if (root.keys().asSequence().toSet() != setOf("version", "groups") ||
+                requiredInt(root, "version") != VERSION
+            ) {
                 throw IOException("Desktop subscription store format is not supported")
             }
             val groupsJson = root.optJSONArray("groups") ?: throw IOException("Desktop subscription list is invalid")

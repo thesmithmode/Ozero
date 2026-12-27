@@ -39,7 +39,9 @@ class DesktopAutoTransferCancellationTest {
                 entered.countDown()
                 check(proceed.await(5, TimeUnit.SECONDS))
             }
-            override fun close() { events += "release" }
+            override fun close() {
+                events += "release"
+            }
             override fun runner() = desktopPolicyRuntimeFakeRunner(directory, events)
         }
         val target = DesktopPolicyRuntimeTestTarget("singbox", 24001, events)
@@ -48,13 +50,19 @@ class DesktopAutoTransferCancellationTest {
             override fun isExited() = exit.isDone
         }
         DesktopPolicyRuntime(desktopPolicyTestStore(directory.resolve("policy.json"))).use { runtime ->
-            assertEquals(StartOutcome.Started, runtime.startTargets(
-                listOf(watched), false, autoStart = ProtectedAutoStart { guard },
-            ).get(5, TimeUnit.SECONDS))
+            assertEquals(
+                StartOutcome.Started,
+                runtime.startTargets(
+                    listOf(watched), false, autoStart = ProtectedAutoStart { guard },
+                ).get(5, TimeUnit.SECONDS),
+            )
             val session = checkNotNull(runtime.currentPolicySession)
-            assertTrue(runtime.markVerified(session, LinuxPolicyProbeResult.Verified(
-                DesktopIpInfo("192.0.2.1", null, null, null),
-            )))
+            assertTrue(
+                runtime.markVerified(
+                    session,
+                    LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.1", null, null, null)),
+                ),
+            )
             exit.complete(1)
             val pass = DesktopAutoPass(listOf("SINGBOX", "BYEDPI"))
             val previous = DesktopAutoContinuation(
@@ -95,7 +103,9 @@ class DesktopAutoTransferCancellationTest {
                 entered.countDown()
                 check(proceed.await(5, TimeUnit.SECONDS))
             }
-            override fun close() { events += "release" }
+            override fun close() {
+                events += "release"
+            }
             override fun runner() = desktopPolicyRuntimeFakeRunner(directory, events)
         }
         val target = DesktopPolicyRuntimeTestTarget("singbox", 24001, events)
@@ -104,13 +114,19 @@ class DesktopAutoTransferCancellationTest {
             override fun isExited() = exit.isDone
         }
         DesktopPolicyRuntime(desktopPolicyTestStore(directory.resolve("policy.json"))).use { runtime ->
-            assertEquals(StartOutcome.Started, runtime.startTargets(
-                listOf(watched), false, autoStart = ProtectedAutoStart { guard },
-            ).get(5, TimeUnit.SECONDS))
+            assertEquals(
+                StartOutcome.Started,
+                runtime.startTargets(
+                    listOf(watched), false, autoStart = ProtectedAutoStart { guard },
+                ).get(5, TimeUnit.SECONDS),
+            )
             val session = checkNotNull(runtime.currentPolicySession)
-            assertTrue(runtime.markVerified(session, LinuxPolicyProbeResult.Verified(
-                DesktopIpInfo("192.0.2.1", null, null, null),
-            )))
+            assertTrue(
+                runtime.markVerified(
+                    session,
+                    LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.1", null, null, null)),
+                ),
+            )
             exit.complete(1)
             val pass = DesktopAutoPass(listOf("SINGBOX", "BYEDPI"))
             val previous = DesktopAutoContinuation(
@@ -147,7 +163,9 @@ class DesktopAutoTransferCancellationTest {
         val exit = CompletableFuture<Int>()
         val guard = object : DesktopAutoGuard {
             override fun requireActive() = Unit
-            override fun close() { events += "release" }
+            override fun close() {
+                events += "release"
+            }
             override fun runner() = desktopPolicyRuntimeFakeRunner(directory, events)
         }
         val target = DesktopPolicyRuntimeTestTarget("singbox", 24001, events)
@@ -156,24 +174,32 @@ class DesktopAutoTransferCancellationTest {
             override fun isExited() = exit.isDone
         }
         DesktopPolicyRuntime(desktopPolicyTestStore(directory.resolve("policy.json"))).use { runtime ->
-            assertEquals(StartOutcome.Started, runtime.startTargets(
-                listOf(watched), false, autoStart = ProtectedAutoStart { guard },
-            ).get(5, TimeUnit.SECONDS))
+            assertEquals(
+                StartOutcome.Started,
+                runtime.startTargets(
+                    listOf(watched), false, autoStart = ProtectedAutoStart { guard },
+                ).get(5, TimeUnit.SECONDS),
+            )
             val previous = checkNotNull(runtime.currentPolicySession)
-            assertTrue(runtime.markVerified(previous, LinuxPolicyProbeResult.Verified(
-                DesktopIpInfo("192.0.2.1", null, null, null),
-            )))
+            assertTrue(
+                runtime.markVerified(
+                    previous,
+                    LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.1", null, null, null)),
+                ),
+            )
             exit.complete(1)
             assertTrue(runtime.disconnectForAutoLoss(previous).get(5, TimeUnit.SECONDS))
-            assertEquals(StartOutcome.Started, runtime.startTargets(
-                listOf(DesktopPolicyRuntimeTestTarget("byedpi", 24002, events)), false,
-                autoStart = ProtectedAutoStart(previous) { guard },
-            ).get(5, TimeUnit.SECONDS))
+            assertEquals(
+                StartOutcome.Started,
+                runtime.startTargets(
+                    listOf(DesktopPolicyRuntimeTestTarget("byedpi", 24002, events)), false,
+                    autoStart = ProtectedAutoStart(previous) { guard },
+                ).get(5, TimeUnit.SECONDS),
+            )
             val current = checkNotNull(runtime.currentPolicySession)
             assertTrue(runtime.disconnectForAutoLoss(previous, cancelled = true).get(5, TimeUnit.SECONDS))
             assertTrue(current === runtime.currentPolicySession)
             assertFalse("release" in events)
         }
     }
-
 }

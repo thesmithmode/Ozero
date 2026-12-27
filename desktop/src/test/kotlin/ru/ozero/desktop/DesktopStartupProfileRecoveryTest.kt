@@ -23,7 +23,7 @@ internal class DesktopStartupProfileRecoveryTest : MainDesktopActionFixture() {
             desktopLogStore = desktopLogStore,
             navigationState = DesktopAppNavigationState(),
             initialOnboarding = true,
-            byeDpiCapabilities = byeDpiCapabilities,
+            setup = DesktopAppSetup(byeDpiCapabilities = byeDpiCapabilities),
         )
     }
 

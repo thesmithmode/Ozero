@@ -54,10 +54,12 @@ class FakeConnection(
 class FakeClient(val handler: CommandClientHandler) {
     @Volatile var disconnected = false
     @Volatile var disconnectCount = 0
+
     fun connect() {
         Libbox.onConnect?.invoke()
         Libbox.connected.countDown()
     }
+
     fun disconnect() {
         disconnected = true
         disconnectCount += 1
@@ -68,6 +70,7 @@ object Libbox {
     @Volatile var lastCommand = 0
 
     @Volatile var connected = CountDownLatch(1)
+
     @Volatile var onConnect: (() -> Unit)? = null
 
     @Volatile lateinit var client: FakeClient

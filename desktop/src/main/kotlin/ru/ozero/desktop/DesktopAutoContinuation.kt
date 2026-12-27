@@ -32,13 +32,33 @@ internal class DesktopAutoPass(priority: List<String>) {
 
 internal fun DesktopAppState.desktopSelectionAvailable(candidate: String): Boolean =
     desktopEngineAvailable(candidate) &&
-        (candidate != DesktopEngineOption.SINGBOX.name || desktopAutoMayUseSingbox(
-            localProxy = !singboxAutomaticSelected && manualSingboxProfileForStart?.isLocalProxy == true,
-            automaticEngine = userPreferences.effectiveManualEngineId() == null,
-        )) &&
-        !(candidate == DesktopEngineOption.WARP.name &&
-            System.getProperty("os.name").startsWith("Windows", ignoreCase = true) &&
-            !isWindowsStandaloneWarpConfig(routingEditor.config))
+        (
+            candidate != DesktopEngineOption.SINGBOX.name ||
+                desktopAutoMayUseSingbox(
+                    localProxy = !singboxAutomaticSelected && manualSingboxProfileForStart?.isLocalProxy == true,
+                    automaticEngine = userPreferences.effectiveManualEngineId() == null,
+                )
+            ) &&
+        !(
+            candidate == DesktopEngineOption.WARP.name &&
+                System.getProperty("os.name").startsWith("Windows", ignoreCase = true) &&
+                !isWindowsStandaloneWarpConfig(routingEditor.config)
+            )
+
+internal fun DesktopAppState.desktopSelectionCurrent(
+    configurationRevision: Long,
+    recovery: DesktopAutoRecovery?,
+    manualEngineId: String?,
+    expectedPriority: List<String>,
+): Boolean {
+    if (!autoHistory.isCurrent(configurationRevision) || (recovery != null && !recovery.current(this))) return false
+    val currentEngine = userPreferences.effectiveManualEngineId()
+    return if (manualEngineId == null) {
+        currentEngine == null && userPreferences.engineAutoPriority == expectedPriority
+    } else {
+        currentEngine == manualEngineId
+    }
+}
 
 internal fun supportsDesktopAutoGuard(platform: String): Boolean =
     platform.startsWith("Linux", ignoreCase = true) || platform.startsWith("Windows", ignoreCase = true)
@@ -110,9 +130,10 @@ internal fun AtomicReference<DesktopAutoContinuation?>.scheduleAutoLoss(
     val loss = runtime.confirmedAutoLoss(previous.session) ?: return
     val target = runCatching { next(previous) }.getOrNull() ?: return
     val recovery = DesktopAutoRecovery(previous, target, loss)
-    fun valid(): Boolean = get() === previous && previous.history.isCurrent() &&
-        runtime.currentPolicySession === previous.session && runtime.confirmedAutoLoss(previous.session) == loss &&
-        current(recovery)
+    fun valid(): Boolean =
+        get() === previous && previous.history.isCurrent() &&
+            runtime.currentPolicySession === previous.session && runtime.confirmedAutoLoss(previous.session) == loss &&
+            current(recovery)
     dispatch first@{
         if (!valid()) return@first
         background check@{
@@ -137,11 +158,14 @@ internal class DesktopAutoRecovery(
     val next: String,
     val loss: AutoPolicyLoss,
 ) {
-    fun current(state: DesktopAppState): Boolean = previous.history.isCurrent() &&
-        state.userPreferences.effectiveManualEngineId() == null &&
-        !state.desktopBackupRestoring && !state.desktopProbeBlocksConnection &&
-        state.handoverPrompt == null && !state.autoConnectCoordinator.isClosing &&
-        state.switchSessionsByOwner.all { (name, session) -> name == "POLICY" || session.readState() == State.STOPPED }
+    fun current(state: DesktopAppState): Boolean =
+        previous.history.isCurrent() &&
+            state.userPreferences.effectiveManualEngineId() == null &&
+            !state.desktopBackupRestoring && !state.desktopProbeBlocksConnection &&
+            state.handoverPrompt == null && !state.autoConnectCoordinator.isClosing &&
+            state.switchSessionsByOwner.all { (name, session) ->
+                name == "POLICY" || session.readState() == State.STOPPED
+            }
 
     fun eligibleOnCurrentNetwork(state: DesktopAppState): Boolean = next == previous.nextOnCurrentNetwork(state)
 

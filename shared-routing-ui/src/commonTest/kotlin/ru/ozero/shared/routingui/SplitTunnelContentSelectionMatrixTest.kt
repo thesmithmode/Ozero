@@ -50,9 +50,11 @@ abstract class SplitTunnelContentSelectionMatrixTest {
                     onQueryChange = {},
                     onToggleApp = { _, _ -> },
                     onClearAll = { clearCalls++ },
-                    showClearAll = current.show,
-                    clearAllLabel = "Remove all selections",
-                    showSelectedModeDescription = false,
+                    presentation = SplitTunnelPresentation(
+                        showClearAll = current.show,
+                        clearAllLabel = "Remove all selections",
+                        showSelectedModeDescription = false,
+                    ),
                     modifier = Modifier.testTag("external-${current.show}-${current.selectedCount}"),
                 )
             }
@@ -157,9 +159,11 @@ abstract class SplitTunnelContentSelectionMatrixTest {
                     onQueryChange = { query = it },
                     onToggleApp = { id, checked -> selected = if (checked) selected + id else selected - id },
                     onClearAll = { selected = emptySet() },
-                    showClearAll = true,
-                    modePresentation = presentation,
-                    loading = loading,
+                    presentation = SplitTunnelPresentation(
+                        showClearAll = true,
+                        modePresentation = presentation,
+                        loading = loading,
+                    ),
                 )
             }
         }

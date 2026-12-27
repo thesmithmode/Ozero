@@ -1330,10 +1330,14 @@ internal object WindowsEgressGuard {
         @Synchronized
         override fun stage(request: WindowsEgressGuardRequest) = with(request) {
             check(!closed && held && !lifecycleLease.isFiltersRemoved) { "The Windows guard is not held" }
-            validateRequest(tunnelInterfaceIndex, bypassEndpoints, ownedRoutes, protectedNetworks, warpTelegramEndpoints)
-            require(permittedEgressInterfaceIndices.size <= 16 &&
-                permittedEgressInterfaceIndices.distinct().size == permittedEgressInterfaceIndices.size &&
-                permittedEgressInterfaceIndices.all { it > 0 && it != tunnelInterfaceIndex })
+            validateRequest(
+                tunnelInterfaceIndex, bypassEndpoints, ownedRoutes, protectedNetworks, warpTelegramEndpoints,
+            )
+            require(
+                permittedEgressInterfaceIndices.size <= 16 &&
+                    permittedEgressInterfaceIndices.distinct().size == permittedEgressInterfaceIndices.size &&
+                    permittedEgressInterfaceIndices.all { it > 0 && it != tunnelInterfaceIndex },
+            )
             // Persist route ownership while both sides of the transaction still block all non-loopback traffic.
             WfpEngine().use { it.replaceGuardFilters(buildTransferFilters(), ownedRoutes) }
         }
@@ -1341,22 +1345,34 @@ internal object WindowsEgressGuard {
         @Synchronized
         override fun resume(request: WindowsEgressGuardRequest) = with(request) {
             check(!closed && held && !lifecycleLease.isFiltersRemoved) { "The Windows guard is not held" }
-            validateRequest(tunnelInterfaceIndex, bypassEndpoints, ownedRoutes, protectedNetworks, warpTelegramEndpoints)
-            require(permittedEgressInterfaceIndices.size <= 16 &&
-                permittedEgressInterfaceIndices.distinct().size == permittedEgressInterfaceIndices.size &&
-                permittedEgressInterfaceIndices.all { it > 0 && it != tunnelInterfaceIndex })
+            validateRequest(
+                tunnelInterfaceIndex, bypassEndpoints, ownedRoutes, protectedNetworks, warpTelegramEndpoints,
+            )
+            require(
+                permittedEgressInterfaceIndices.size <= 16 &&
+                    permittedEgressInterfaceIndices.distinct().size == permittedEgressInterfaceIndices.size &&
+                    permittedEgressInterfaceIndices.all { it > 0 && it != tunnelInterfaceIndex },
+            )
             val nextUnderlay = ipv4UnderlayIndex(bypassEndpoints)
-            val filters = buildFilters(tunnelInterfaceIndex, permittedEgressInterfaceIndices, bypassEndpoints,
-                protectedNetworks, warpTelegramEndpoints)
+            val filters = buildFilters(
+                tunnelInterfaceIndex, permittedEgressInterfaceIndices, bypassEndpoints,
+                protectedNetworks, warpTelegramEndpoints,
+            )
             // Treat a failed commit as uncertain; keep the guard unavailable until it can be re-held.
             held = false
             try {
                 WfpEngine().use { it.replaceGuardFilters(filters, ownedRoutes) }
                 this@GuardLease.tunnelInterfaceIndex = tunnelInterfaceIndex
                 this@GuardLease.underlayInterfaceIndex = nextUnderlay
-                this@GuardLease.warpTelegramInterfaces = warpTelegramEndpoints.associate { it.address to it.interfaceIndex }
+                this@GuardLease.warpTelegramInterfaces = warpTelegramEndpoints.associate {
+                    it.address to it.interfaceIndex
+                }
             } catch (failure: Throwable) {
-                try { hold() } catch (cleanupFailure: Throwable) { failure.addSuppressed(cleanupFailure) }
+                try {
+                    hold()
+                } catch (cleanupFailure: Throwable) {
+                    failure.addSuppressed(cleanupFailure)
+                }
                 throw failure
             }
         }

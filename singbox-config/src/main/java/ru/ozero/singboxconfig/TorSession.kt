@@ -87,7 +87,9 @@ private fun checkTorExit(port: Int): Boolean {
         if (input.readUnsignedByte() != 5 ||
             input.readUnsignedByte() != 0 ||
             input.readUnsignedByte() != 0
-        ) return false
+        ) {
+            return false
+        }
         val length = when (input.readUnsignedByte()) {
             1 -> 4
             3 -> input.readUnsignedByte()
@@ -102,8 +104,10 @@ private fun checkTorExit(port: Int): Boolean {
             it.sslParameters = it.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
             it.startHandshake()
             it.outputStream.write(
-                ("GET /api/ip HTTP/1.1\r\nHost: $hostname\r\nConnection: close\r\n" +
-                    "Accept: application/json\r\n\r\n").toByteArray(Charsets.US_ASCII),
+                (
+                    "GET /api/ip HTTP/1.1\r\nHost: $hostname\r\nConnection: close\r\n" +
+                        "Accept: application/json\r\n\r\n"
+                ).toByteArray(Charsets.US_ASCII),
             )
             it.outputStream.flush()
             val response = it.inputStream.readNBytesLimited(32768).toString(Charsets.UTF_8)

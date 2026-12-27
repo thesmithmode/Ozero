@@ -16,6 +16,7 @@ import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
 import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
 import org.json.JSONObject
 
+@ConsistentCopyVisibility
 data class FptnStoredToken internal constructor(
     val rawToken: String,
     val token: FptnDesktopToken,

@@ -11,6 +11,7 @@ import ru.ozero.app.ui.settings.engines.SingboxMainActions
 import ru.ozero.app.ui.settings.engines.SingboxMainChainEntry
 import ru.ozero.app.ui.settings.engines.SingboxMainGroup
 import ru.ozero.app.ui.settings.engines.SingboxMainLabels
+import ru.ozero.app.ui.settings.engines.SingboxMainMenuAction
 import ru.ozero.app.ui.settings.engines.SingboxMainProfile
 import ru.ozero.app.ui.settings.engines.SingboxMainScreen
 import ru.ozero.app.ui.settings.engines.SingboxMainState

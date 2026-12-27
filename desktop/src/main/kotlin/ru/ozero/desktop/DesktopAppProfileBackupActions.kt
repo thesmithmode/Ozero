@@ -253,7 +253,9 @@ internal fun DesktopAppState.cachedSingboxSelectionBlocked(includeLive: Boolean)
         backupImportBlocked(includeLive, includeSubscriptionRefresh = false)
 
 internal fun DesktopAppState.singboxChoicesBlocked(includeLive: Boolean): Boolean =
-    desktopBackupRecoveryRequired || desktopBackupRestoring || subscriptionCatalogCommitting ||
+    desktopBackupRecoveryRequired ||
+        desktopBackupRestoring ||
+        subscriptionCatalogCommitting ||
         backupImportBlocked(includeLive, includeSubscriptionRefresh = false, vpnStates = ::stableChoiceStates)
 
 private fun stableChoiceStates(states: Collection<DesktopVpnController.State>): Collection<DesktopVpnController.State> =
@@ -275,6 +277,15 @@ private fun DesktopAppState.observedBackupOperationPending(): Boolean =
         byeDpiOperationPending ||
         fptnSnapshot.operationPending
 
+private fun DesktopAppState.backupSettingsOperationPending(
+    includeLive: Boolean,
+    includeSubscriptionRefresh: Boolean,
+): Boolean =
+    desktopBackupBusy || gfVpnBusy || gfVpnAutoRefreshPending || masqueBusy || autoConnectPending ||
+        (includeLive && autoConnectCoordinator.isClosing) ||
+        (includeSubscriptionRefresh && refreshingSubscriptionId != null) ||
+        warpRegistrationJob?.isActive == true || observedBackupOperationPending()
+
 private fun DesktopAppState.backupImportBlocked(
     includeLive: Boolean,
     includeSubscriptionRefresh: Boolean = true,
@@ -294,22 +305,16 @@ private fun DesktopAppState.backupImportBlocked(
     }
     val liveByeDpi = if (includeLive) byeDpiRuntime.state else byeDpiState
     return desktopBackupImportBlocked(
-        vpnStates = vpnStates(listOf(
-            manualProxySnapshot.state,
-            if (includeLive) manualProxyOwner.snapshot().state else manualProxySnapshot.state,
-            connectionSnapshot.state, liveConnection.state, proxyConnectionSnapshot.state, liveProxy.state,
-            byeDpiState, liveByeDpi, fptnSnapshot.state, liveFptn.state,
-        )),
-        operationPending = desktopBackupBusy ||
-            gfVpnBusy ||
-            gfVpnAutoRefreshPending ||
-            masqueBusy ||
+        vpnStates = vpnStates(
+            listOf(
+                manualProxySnapshot.state,
+                if (includeLive) manualProxyOwner.snapshot().state else manualProxySnapshot.state,
+                connectionSnapshot.state, liveConnection.state, proxyConnectionSnapshot.state, liveProxy.state,
+                byeDpiState, liveByeDpi, fptnSnapshot.state, liveFptn.state,
+            ),
+        ),
+        operationPending = backupSettingsOperationPending(includeLive, includeSubscriptionRefresh) ||
             liveUrnetworkBlocked ||
-            autoConnectPending ||
-            (includeLive && autoConnectCoordinator.isClosing) ||
-            (includeSubscriptionRefresh && refreshingSubscriptionId != null) ||
-            warpRegistrationJob?.isActive == true ||
-            observedBackupOperationPending() ||
             liveConnection.operationPending ||
             liveConnection.disconnecting ||
             liveProxy.operationPending ||

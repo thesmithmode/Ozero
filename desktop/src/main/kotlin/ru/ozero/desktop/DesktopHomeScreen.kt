@@ -366,7 +366,8 @@ internal fun homeDesktopConnectionStatus(
     otherSessionOperationPending -> "Подключение…"
     otherSessionState == DesktopVpnController.State.ACTIVE_UNVERIFIED ->
         if (otherSessionLabel == "WARP") "Подключение к WARP…" else "Подключение…"
-    otherSessionState == DesktopVpnController.State.VERIFIED && otherSessionLabel == "Proxy" -> "Локальный SOCKS5 запущен"
+    otherSessionState == DesktopVpnController.State.VERIFIED && otherSessionLabel == "Proxy" ->
+        "Локальный SOCKS5 запущен"
     otherSessionState == DesktopVpnController.State.VERIFIED -> "Подключено"
     otherSessionState == DesktopVpnController.State.FAILED -> "Ошибка"
     else -> "Подключение…"

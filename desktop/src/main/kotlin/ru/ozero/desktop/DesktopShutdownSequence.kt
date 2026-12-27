@@ -10,6 +10,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 
+internal fun reportDesktopDiagnosticFlush(stopped: Boolean, flush: (() -> Boolean)?) {
+    if (stopped && flush != null && !runCatching { flush() }.getOrDefault(false)) {
+        System.err.println("OZERO_DIAGNOSTIC_FLUSH_INCOMPLETE")
+    }
+}
+
 internal class DesktopShutdownSequence(
     private val stopPolicy: () -> Boolean,
     private val stopEngines: List<() -> Boolean>,

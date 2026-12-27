@@ -26,7 +26,9 @@ class DesktopProtectedProfileStorageTest {
         override fun protect(value: ByteArray): ByteArray = throw IOException("unavailable")
         override fun unprotect(value: ByteArray): ByteArray = throw IOException("unavailable")
     }
-    private val profile = """{"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":1080}],"outbounds":[{"type":"shadowsocks","server":"host.example","server_port":443,"password":"profile-secret"}]}"""
+    private val profile = """{"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":1080}],""" +
+            """"outbounds":[{"type":"shadowsocks","server":"host.example","server_port":443,""" +
+            """"password":"profile-secret"}]}"""
 
     @Test
     fun `legacy local profile migrates and snapshots do not expose credentials`() {
@@ -81,8 +83,12 @@ class DesktopProtectedProfileStorageTest {
         for (text in examples) {
             val parsed = SingboxDesktopProfile.parse(text)
             val id = "manual"
-            val node = DesktopSubscriptionProfile(DesktopSubscriptionStore.profileId(id, parsed.sourceJson), "Node", parsed.sourceJson)
-            val group = DesktopSubscriptionGroup(id = id, name = "Manual", url = "", autoUpdate = false, profiles = listOf(node))
+            val node = DesktopSubscriptionProfile(
+                DesktopSubscriptionStore.profileId(id, parsed.sourceJson), "Node", parsed.sourceJson,
+            )
+            val group = DesktopSubscriptionGroup(
+                id = id, name = "Manual", url = "", autoUpdate = false, profiles = listOf(node),
+            )
             val path = directory.resolve("catalog.json")
             val store = DesktopSubscriptionStore(path, DesktopProtectedStoreCodec(protector))
             store.save(listOf(group))
@@ -94,15 +100,21 @@ class DesktopProtectedProfileStorageTest {
     @Test
     fun `portable backup uses decoded values and can restore into a different protector`() {
         val source = DesktopSingboxProfileStore(directory.resolve("source.json"), DesktopProtectedStoreCodec(protector))
-        val groups = DesktopSubscriptionStore(directory.resolve("source-groups.json"), DesktopProtectedStoreCodec(protector))
+        val groups = DesktopSubscriptionStore(
+            directory.resolve("source-groups.json"), DesktopProtectedStoreCodec(protector),
+        )
         val group = DesktopSubscriptionGroup("sub", "Source", "https://example.org/?token=url-secret")
         source.save(SingboxDesktopProfile.parse(profile))
         groups.save(listOf(group))
-        val data = DesktopBackupData(DesktopUserPreferences(), emptyList(), localSingboxProfileJson = source.load()?.sourceJson,
-            subscriptionGroups = groups.load())
+        val data = DesktopBackupData(
+            DesktopUserPreferences(), emptyList(), localSingboxProfileJson = source.load()?.sourceJson,
+            subscriptionGroups = groups.load(),
+        )
         val password = "portable-password".toCharArray()
         val restored = DesktopBackupArchive.decrypt(DesktopBackupArchive.encrypt(data, password), password)
-        val destination = DesktopSingboxProfileStore(directory.resolve("destination.json"), DesktopProtectedStoreCodec(null))
+        val destination = DesktopSingboxProfileStore(
+            directory.resolve("destination.json"), DesktopProtectedStoreCodec(null),
+        )
         destination.save(SingboxDesktopProfile.parse(checkNotNull(restored.localSingboxProfileJson)))
         assertEquals(profile, destination.load()?.sourceJson)
         assertEquals(listOf(group), restored.subscriptionGroups)
@@ -111,7 +123,8 @@ class DesktopProtectedProfileStorageTest {
     @Test
     fun `unavailable platform cannot downgrade an existing protected file`() {
         val path = directory.resolve("local.json")
-        DesktopSingboxProfileStore(path, DesktopProtectedStoreCodec(protector)).save(SingboxDesktopProfile.parse(profile))
+        DesktopSingboxProfileStore(path, DesktopProtectedStoreCodec(protector))
+            .save(SingboxDesktopProfile.parse(profile))
         val encrypted = Files.readAllBytes(path)
         val noBackend = DesktopSingboxProfileStore(path, DesktopProtectedStoreCodec(null))
         assertThrows(IOException::class.java) { noBackend.load() }

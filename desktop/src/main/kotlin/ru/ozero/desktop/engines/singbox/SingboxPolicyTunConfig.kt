@@ -532,17 +532,19 @@ internal class SingboxPolicyTunConfig private constructor(
             ) { "The policy configuration requires a protected real-DNS resolver." }
             val dnsServerAddress = resolveServer.optString("server")
             val legacyKeys = setOf("type", "tag", "server", "server_port")
-            val dialKey = if (resolveServer.has("bind_interface")) "bind_interface" else "detour"
-            val protectedUdp = resolveServer.keySet() == legacyKeys + dialKey &&
-                resolveServer.optString("type") == "udp"
-            val validEnterpriseDns = target.enterpriseDns && resolveServer.keySet() == legacyKeys + "detour" &&
-                resolveServer.optString("type") == "tcp" && dnsServerAddress == ENTERPRISE_DNS_ADDRESS &&
-                resolveServer.policyInt("server_port") == 53 && resolveServer.optString("detour") == "engine"
-            val validLegacyDns = !target.enterpriseDns && protectedUdp &&
-                isIpv4Literal(dnsServerAddress) &&
-                resolveServer.policyInt("server_port") == 53
-            val validProtectedDoh = !target.enterpriseDns && DnsProvider.entries.any { it.matchesSingboxServer(resolveServer) }
-            require((validEnterpriseDns || validLegacyDns || validProtectedDoh) && dns.optString("final") == realDnsTag) {
+            val validLegacyDns = validLegacyDns(resolveServer, target, dnsServerAddress, legacyKeys)
+            val validEnterpriseDns = target.enterpriseDns &&
+                resolveServer.keySet() == legacyKeys + "detour" &&
+                resolveServer.optString("type") == "tcp" &&
+                dnsServerAddress == ENTERPRISE_DNS_ADDRESS &&
+                resolveServer.policyInt("server_port") == 53 &&
+                resolveServer.optString("detour") == "engine"
+            val validProtectedDoh = !target.enterpriseDns && DnsProvider.entries.any {
+                it.matchesSingboxServer(resolveServer)
+            }
+            require(
+                (validEnterpriseDns || validLegacyDns || validProtectedDoh) && dns.optString("final") == realDnsTag,
+            ) {
                 "The policy DNS resolver configuration is invalid."
             }
             val directDns = serverObjects.singleOrNull { it.optString("tag") == DIRECT_DNS_TAG }
@@ -572,6 +574,20 @@ internal class SingboxPolicyTunConfig private constructor(
                 "Real-DNS resolution must use the active protected engine, never physical direct egress."
             }
             return dnsServerAddress
+        }
+
+        private fun validLegacyDns(
+            resolveServer: JSONObject,
+            target: DesktopPolicyTunOutboundTarget,
+            dnsServerAddress: String,
+            legacyKeys: Set<String>,
+        ): Boolean {
+            val dialKey = if (resolveServer.has("bind_interface")) "bind_interface" else "detour"
+            return !target.enterpriseDns &&
+                resolveServer.keySet() == legacyKeys + dialKey &&
+                resolveServer.optString("type") == "udp" &&
+                isIpv4Literal(dnsServerAddress) &&
+                resolveServer.policyInt("server_port") == 53
         }
 
         private fun validPolicyFakeIp(server: JSONObject): Boolean {
@@ -807,32 +823,7 @@ private fun buildRoutingConfig(
     require(!activeTarget.isBridge || activeTarget.interfaceName != null) {
         "The active bridge must provide its protected DNS interface."
     }
-    val realDns = if (activeTarget.enterpriseDns) {
-        enterpriseDns(realDnsTag)
-    } else if (
-        config.dnsProvider == DnsProvider.ENGINE &&
-        usesOperaEngineDns(activeTarget) &&
-        dnsServerAddress == SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS
-    ) {
-        operaEngineDns(realDnsTag)
-    } else {
-        config.dnsProvider.toSingboxServer(
-            realDnsTag,
-            detour = if (activeTarget.isBridge) null else tagsByEngineId.getValue(activeTarget.engineId),
-            bindInterface = activeTarget.interfaceName.takeIf { activeTarget.isBridge },
-        ) ?: JSONObject()
-            .put("type", "udp")
-            .put("tag", realDnsTag)
-            .put("server", dnsServerAddress)
-            .put("server_port", 53)
-            .apply {
-                if (activeTarget.isBridge) {
-                    put("bind_interface", activeTarget.interfaceName)
-                } else {
-                    put("detour", tagsByEngineId.getValue(activeTarget.engineId))
-                }
-            }
-    }
+    val realDns = buildRealDns(config, activeTarget, dnsServerAddress, realDnsTag, tagsByEngineId)
     val servers = JSONArray()
         .put(
             JSONObject()
@@ -885,6 +876,41 @@ private fun buildRoutingConfig(
         .put("outbounds", outbounds.put(direct).put(JSONObject().put("type", "block").put("tag", "block")))
         .put("route", route)
         .toString()
+}
+
+private fun buildRealDns(
+    config: RoutingConfig,
+    activeTarget: DesktopPolicyTunOutboundTarget,
+    dnsServerAddress: String,
+    realDnsTag: String,
+    tagsByEngineId: Map<String, String>,
+): JSONObject {
+    return if (activeTarget.enterpriseDns) {
+        enterpriseDns(realDnsTag)
+    } else if (
+        config.dnsProvider == DnsProvider.ENGINE &&
+        usesOperaEngineDns(activeTarget) &&
+        dnsServerAddress == SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS
+    ) {
+        operaEngineDns(realDnsTag)
+    } else {
+        config.dnsProvider.toSingboxServer(
+            realDnsTag,
+            detour = if (activeTarget.isBridge) null else tagsByEngineId.getValue(activeTarget.engineId),
+            bindInterface = activeTarget.interfaceName.takeIf { activeTarget.isBridge },
+        ) ?: JSONObject()
+            .put("type", "udp")
+            .put("tag", realDnsTag)
+            .put("server", dnsServerAddress)
+            .put("server_port", 53)
+            .apply {
+                if (activeTarget.isBridge) {
+                    put("bind_interface", activeTarget.interfaceName)
+                } else {
+                    put("detour", tagsByEngineId.getValue(activeTarget.engineId))
+                }
+            }
+    }
 }
 
 private fun requirePolicyTargetUpstreams(target: DesktopPolicyTunOutboundTarget) {

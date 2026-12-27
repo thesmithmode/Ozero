@@ -123,4 +123,50 @@ class TorSessionTest {
         assertFalse(session.isReady())
         assertFalse(session.verifyRoute(9050))
     }
+    @Test
+    fun `SOCKS probe rejects malformed greeting and connection replies`() = runTest {
+        val replies = listOf(
+            byteArrayOf(4, 0),
+            byteArrayOf(5, 1),
+            byteArrayOf(5, 0, 4, 0, 0, 1),
+            byteArrayOf(5, 0, 5, 0, 1, 1),
+            byteArrayOf(5, 0, 5, 0, 0, 9),
+            byteArrayOf(5, 0, 5, 0, 0, 1, 127, 0, 0, 1, 0, 0),
+            byteArrayOf(5, 0, 5, 0, 0, 3, 1, 97, 0, 0),
+            byteArrayOf(5, 0, 5, 0, 0, 4) + ByteArray(18),
+        )
+        for (reply in replies) {
+            ServerSocket(0, 1, java.net.InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))).use { server ->
+                server.soTimeout = 5000
+                val executor = Executors.newSingleThreadExecutor()
+                try {
+                    val request = executor.submit {
+                        server.accept().use { socket ->
+                            socket.soTimeout = 5000
+                            val input = DataInputStream(socket.getInputStream())
+                            input.readFully(ByteArray(3))
+                            socket.getOutputStream().write(reply, 0, 2)
+                            if (reply.size > 2) {
+                                val prefix = ByteArray(5).also(input::readFully)
+                                input.readFully(ByteArray((prefix[4].toInt() and 255) + 2))
+                                socket.getOutputStream().write(reply, 2, reply.size - 2)
+                            }
+                        }
+                    }
+                    val session = TorSession()
+                    val bean = LocalProxyBean().apply {
+                        protocol = "tor"
+                        serverPort = server.localPort
+                    }
+                    session.start(bean)
+                    assertFalse(session.verifyRoute(server.localPort))
+                    request.get(5, TimeUnit.SECONDS)
+                    session.stop()
+                } finally {
+                    executor.shutdownNow()
+                }
+            }
+        }
+    }
+
 }

@@ -572,7 +572,8 @@ class WindowsNetworkBrokerClientActivationMatrixTest {
         handle.close()
         guard.close()
         assertEquals(
-            request.leaseId, (retry.requests.single() as WindowsNetworkBrokerProtocol.Request.TransferHevToGuard).leaseId,
+            request.leaseId,
+            (retry.requests.single() as WindowsNetworkBrokerProtocol.Request.TransferHevToGuard).leaseId,
         )
         assertEquals(
             request.leaseId, (cleanup.requests.single() as WindowsNetworkBrokerProtocol.Request.StopHevGuard).leaseId,

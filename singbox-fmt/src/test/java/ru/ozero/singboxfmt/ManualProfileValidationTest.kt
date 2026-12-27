@@ -79,7 +79,11 @@ class ManualProfileValidationTest {
             assertFailsWith<IllegalArgumentException> { bean.toJson() }
             assertFailsWith<IllegalArgumentException> { PortableProfileJson.encode(bean) }
         }
-        assertTrue(psiphon().apply { targetServerEntry = "AB09".repeat(8); egressRegion = "GB" }.isValid())
+        val valid = psiphon().apply {
+            targetServerEntry = "AB09".repeat(8)
+            egressRegion = "GB"
+        }
+        assertTrue(valid.isValid())
     }
 
     @Test
@@ -96,7 +100,8 @@ class ManualProfileValidationTest {
             """{"type":"tor","port":0}""",
             """{"type":"psiphon","PropagationChannelId":"c","SponsorId":"s"}""",
             """{"type":"psiphon","PropagationChannelId":1,"SponsorId":"s","TargetServerEntry":"${"a".repeat(32)}"}""",
-            """{"type":"psiphon","PropagationChannelId":"c","SponsorId":"s","TargetServerEntry":"${"a".repeat(32)}","EgressRegion":1}""",
+            """{"type":"psiphon","PropagationChannelId":"c","SponsorId":"s",""" +
+                """"TargetServerEntry":"${"a".repeat(32)}","EgressRegion":1}""",
             " ".repeat(128 * 1024 + 1),
         )
         for (json in rejected) assertNull(LocalProxyBean.fromJson(json))
@@ -107,7 +112,10 @@ class ManualProfileValidationTest {
 
     @Test
     fun vpnHealthCheckRequiresBoundedHttpsEndpointAndValidDnsLabels() {
-        for (url in listOf("", "https://check.example.org/generate_204", "https://check.example.org:1/generate_204", "https://check.example.org:65535/generate_204")) {
+        for (url in listOf(
+            "", "https://check.example.org/generate_204", "https://check.example.org:1/generate_204",
+            "https://check.example.org:65535/generate_204",
+        )) {
             assertTrue(vpn().apply { healthCheckUrl = url }.isValid(), url)
         }
         for (url in listOf(
@@ -122,17 +130,28 @@ class ManualProfileValidationTest {
 
     @Test
     fun vpnRejectsExcludedGatewayRangesAndAcceptsTheirBoundaries() {
-        for (address in listOf("100.127.0.1", "169.254.0.1", "172.16.0.1", "172.31.0.1", "192.0.0.1", "192.88.99.1", "198.18.0.1", "198.19.0.1")) {
+        for (address in listOf(
+            "100.127.0.1", "169.254.0.1", "172.16.0.1", "172.31.0.1", "192.0.0.1", "192.88.99.1",
+            "198.18.0.1", "198.19.0.1",
+        )) {
             assertFalse(vpn().apply { serverAddress = address }.isValid(), address)
         }
-        for (address in listOf("100.63.0.1", "100.128.0.1", "169.253.0.1", "172.15.0.1", "172.32.0.1", "192.0.2.1", "192.88.98.1", "198.17.0.1", "198.20.0.1")) {
+        for (address in listOf(
+            "100.63.0.1", "100.128.0.1", "169.253.0.1", "172.15.0.1", "172.32.0.1", "192.0.2.1",
+            "192.88.98.1", "198.17.0.1", "198.20.0.1",
+        )) {
             assertTrue(vpn().apply { serverAddress = address }.isValid(), address)
         }
     }
 
     @Test
     fun vpnEnforcesTextLengthsAndPortableDecodeValidation() {
-        assertTrue(vpn().apply { username = "u".repeat(256); password = "p".repeat(2048); name = "n".repeat(128) }.isValid())
+        val maximum = vpn().apply {
+            username = "u".repeat(256)
+            password = "p".repeat(2048)
+            name = "n".repeat(128)
+        }
+        assertTrue(maximum.isValid())
         assertFalse(vpn().apply { username = "u".repeat(257) }.isValid())
         assertFalse(vpn().apply { password = "p".repeat(2049) }.isValid())
         assertFalse(vpn().apply { name = "n".repeat(129) }.isValid())

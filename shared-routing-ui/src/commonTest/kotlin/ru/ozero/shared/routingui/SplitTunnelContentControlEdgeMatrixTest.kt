@@ -152,7 +152,9 @@ abstract class SplitTunnelContentControlEdgeMatrixTest {
             onQueryChange = {},
             onToggleApp = { _, _ -> },
             iconLoader = iconLoader,
-            platformFields = platformFields,
+            presentation = SplitTunnelPresentation(
+                platformFields = platformFields,
+            ),
         )
     }
 }

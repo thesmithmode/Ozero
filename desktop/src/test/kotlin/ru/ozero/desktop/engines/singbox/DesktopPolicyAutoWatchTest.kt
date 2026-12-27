@@ -29,9 +29,12 @@ class DesktopPolicyAutoWatchTest {
         }
         DesktopPolicyRuntime(desktopPolicyTestStore(directory.resolve("policy.json"))).use { runtime ->
             val target = DesktopPolicyRuntimeTestTarget("singbox", 24001, events)
-            assertEquals(StartOutcome.Started, runtime.startTargets(
-                listOf(target), false, autoStart = ProtectedAutoStart { guard },
-            ).get(5, TimeUnit.SECONDS))
+            assertEquals(
+                StartOutcome.Started,
+                runtime.startTargets(
+                    listOf(target), false, autoStart = ProtectedAutoStart { guard },
+                ).get(5, TimeUnit.SECONDS),
+            )
             val session = checkNotNull(runtime.currentPolicySession)
             val startup = Job()
             assertTrue(runtime.attachProbe(session, startup))
@@ -65,9 +68,12 @@ class DesktopPolicyAutoWatchTest {
         }
         DesktopPolicyRuntime(desktopPolicyTestStore(directory.resolve("policy.json"))).use { runtime ->
             val target = DesktopPolicyRuntimeTestTarget("singbox", 24001, events)
-            assertEquals(StartOutcome.Started, runtime.startTargets(
-                listOf(target), false, autoStart = ProtectedAutoStart { guard },
-            ).get(5, TimeUnit.SECONDS))
+            assertEquals(
+                StartOutcome.Started,
+                runtime.startTargets(
+                    listOf(target), false, autoStart = ProtectedAutoStart { guard },
+                ).get(5, TimeUnit.SECONDS),
+            )
             val session = checkNotNull(runtime.currentPolicySession)
             val startup = Job()
             assertTrue(runtime.attachProbe(session, startup))
@@ -75,8 +81,10 @@ class DesktopPolicyAutoWatchTest {
             startup.complete()
             val first = Job()
             assertTrue(runtime.recheck(session, first, periodicAuto = true, now = time(60)))
-            runtime.completeRecheck(session, first,
-                LinuxPolicyProbeResult.Failed("offline", LinuxPolicyProbeResult.Reason.NETWORK), time(60))
+            runtime.completeRecheck(
+                session, first,
+                LinuxPolicyProbeResult.Failed("offline", LinuxPolicyProbeResult.Reason.NETWORK), time(60),
+            )
             first.complete()
             assertNull(runtime.confirmedAutoLoss(session))
             val second = Job()
@@ -88,7 +96,6 @@ class DesktopPolicyAutoWatchTest {
             assertEquals(session, runtime.currentPolicySession)
         }
     }
-
 
     @Test
     fun `ambiguous probe results never confirm an upstream loss`() {
@@ -106,5 +113,4 @@ class DesktopPolicyAutoWatchTest {
         assertEquals(offline, last)
         assertFalse(watch.allowsLoss())
     }
-
 }

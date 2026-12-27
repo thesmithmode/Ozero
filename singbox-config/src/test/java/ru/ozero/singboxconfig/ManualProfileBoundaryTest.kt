@@ -45,8 +45,12 @@ class ManualProfileBoundaryTest {
         val user = runtime.getJSONArray("inbounds").getJSONObject(0).getJSONArray("users").getJSONObject(0)
         assertEquals(maximum, user.getString("username"))
         for (invalid in listOf("a".repeat(256), "user\nname", "\uD800")) {
-            assertFailsWith<IllegalArgumentException> { EnterpriseVpnConfig.build(enterprise(), 3128, true, invalid, "p") }
-            assertFailsWith<IllegalArgumentException> { EnterpriseVpnConfig.build(enterprise(), 3128, true, "u", invalid) }
+            assertFailsWith<IllegalArgumentException> {
+                EnterpriseVpnConfig.build(enterprise(), 3128, true, invalid, "p")
+            }
+            assertFailsWith<IllegalArgumentException> {
+                EnterpriseVpnConfig.build(enterprise(), 3128, true, "u", invalid)
+            }
         }
     }
 
@@ -69,13 +73,15 @@ class ManualProfileBoundaryTest {
             }
         }
         for ((listen, probe) in listOf(null to 2081, 2080 to null)) {
-            val config = JSONObject(ConfigBuilder.buildEnterpriseSocksBridgeConfig(3128, listen, probe, false, "u", "p"))
+            val config =
+                JSONObject(ConfigBuilder.buildEnterpriseSocksBridgeConfig(3128, listen, probe, false, "u", "p"))
             val dns = config.getJSONObject("dns")
             assertEquals("ipv4_only", dns.getString("strategy"))
             val server = dns.getJSONArray("servers").getJSONObject(0)
             assertEquals("203.0.113.53", server.getString("server"))
             assertEquals("proxy", server.getString("detour"))
-            assertEquals("dns-0", config.getJSONObject("route").getJSONObject("default_domain_resolver").getString("server"))
+            val resolver = config.getJSONObject("route").getJSONObject("default_domain_resolver")
+            assertEquals("dns-0", resolver.getString("server"))
             assertFalse(config.toString().contains("dns-local"))
         }
     }
@@ -94,11 +100,13 @@ class ManualProfileBoundaryTest {
     fun localProfileRecoveryChecksTheExpectedProtocolAndProducesManualJson() {
         val bean = tor()
         val bytes = KryoSerializer.serialize(bean)
-        val recovered = assertIs<RecoveryResult.Success>(PersistedProfileRecovery.recover(bytes, PersistedProtocol.LOCAL_PROXY))
+        val recovered =
+            assertIs<RecoveryResult.Success>(PersistedProfileRecovery.recover(bytes, PersistedProtocol.LOCAL_PROXY))
         val json = JSONObject(recovered.json)
         assertEquals("tor", json.getString("type"))
         assertEquals(9050, json.getInt("port"))
-        val mismatch = assertIs<RecoveryResult.Failure>(PersistedProfileRecovery.recover(bytes, PersistedProtocol.ENTERPRISE_VPN))
+        val mismatch =
+            assertIs<RecoveryResult.Failure>(PersistedProfileRecovery.recover(bytes, PersistedProtocol.ENTERPRISE_VPN))
         assertEquals(RecoveryFailureCategory.PROTOCOL_MISMATCH, mismatch.category)
         assertTrue(PersistedProtocol.LOCAL_PROXY.matches(bean))
         assertFalse(PersistedProtocol.ENTERPRISE_VPN.matches(bean))
@@ -106,12 +114,14 @@ class ManualProfileBoundaryTest {
 
     @Test
     fun authenticatedBridgeAcceptsLiteralResolversAndRejectsFallbacks() {
-        val config = JSONObject(ConfigBuilder.buildLocalSocksBridgeConfig(
-            3128,
-            socksUsername = "u",
-            socksPassword = "p",
-            dnsServers = listOf(" 9.9.9.9 ", "https://[2001:4860:4860::8888]/dns-query", "::ffff:192.0.2.1"),
-        ))
+        val config = JSONObject(
+            ConfigBuilder.buildLocalSocksBridgeConfig(
+                3128,
+                socksUsername = "u",
+                socksPassword = "p",
+                dnsServers = listOf(" 9.9.9.9 ", "https://[2001:4860:4860::8888]/dns-query", "::ffff:192.0.2.1"),
+            ),
+        )
         val dns = config.getJSONObject("dns")
         assertEquals(3, dns.getJSONArray("servers").length())
         assertEquals("9.9.9.9", dns.getJSONArray("servers").getJSONObject(0).getString("server"))
@@ -166,4 +176,18 @@ class ManualProfileBoundaryTest {
         assertFalse(session.verifyRoute(1080))
         assertEquals(listOf(1080), ports)
     }
+    @Test
+    fun malformedIpv6DnsFallsBackToLocalResolver() {
+        val invalid = listOf(
+            ":1:2", "1:2:", "1::2::3", "1:::2", "1:2:3:4:5:6:7:8:9",
+            "::ffff:192.0.2.999", "fe80::1%eth0", "12345::1",
+        )
+        for (address in invalid) {
+            val json = JSONObject("{" + dnsConfig(listOf(address), null, true).removeSuffix(",") + "}")
+            val dns = json.getJSONObject("dns")
+            assertEquals("dns-local", dns.getString("final"), address)
+            assertEquals(1, dns.getJSONArray("servers").length(), address)
+        }
+    }
+
 }

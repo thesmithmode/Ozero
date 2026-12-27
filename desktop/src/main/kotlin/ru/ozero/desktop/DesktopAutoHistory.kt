@@ -69,7 +69,8 @@ internal class DesktopAutoHistory(private val history: EngineAttemptHistory = En
                 if (outcome == DesktopEngineStartOutcome.Started && verified) {
                     history.succeeded(key, id)
                 } else if (outcome is DesktopEngineStartOutcome.Failed &&
-                    outcome.cleanupComplete && outcome.errorCode == "EGRESS_UNREACHABLE"
+                    outcome.cleanupComplete &&
+                    outcome.errorCode == "EGRESS_UNREACHABLE"
                 ) {
                     history.failed(key, id)
                 }

@@ -723,7 +723,7 @@ class DesktopPreferencesStore(
                 preferences.singboxAutoGroupId != null ||
                 preferences.singboxPinnedProfileId != null ||
                 preferences.singboxExcludedCountriesByGroup.isNotEmpty() ||
-                (preferences.lastEngineId == "singbox" && preferences.singboxSelectionId == null)
+                preferences.lastEngineId == "singbox"
             val version = when {
                 hasPolicy -> POLICY_BACKUP_SCHEMA_VERSION
                 preferences.singboxAutoSelect -> AUTOMATIC_BACKUP_SCHEMA_VERSION

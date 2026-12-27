@@ -311,12 +311,14 @@ class SingboxRefreshOverlapTest {
     }
 
     private fun takePendingConfirmation(): () -> Unit {
-        val consume = model.javaClass.getDeclaredMethod("consumePendingInsecureRefresh")
+        val retryField = model.javaClass.getDeclaredField("insecureRetry").apply { isAccessible = true }
+        val retry = retryField.get(model)
+        val consume = retry.javaClass.getDeclaredMethod("consumePendingInsecureRefresh")
         consume.isAccessible = true
-        val consent = checkNotNull(consume.invoke(model))
-        val confirm = model.javaClass.getDeclaredMethod("enqueueConfirmedInsecureRefresh", consent.javaClass)
+        val consent = checkNotNull(consume.invoke(retry))
+        val confirm = retry.javaClass.getDeclaredMethod("enqueueConfirmedInsecureRefresh", consent.javaClass)
         confirm.isAccessible = true
-        return { confirm.invoke(model, consent) }
+        return { confirm.invoke(retry, consent) }
     }
 
     @Test

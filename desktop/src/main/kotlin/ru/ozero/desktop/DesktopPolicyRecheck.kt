@@ -16,8 +16,11 @@ internal fun DesktopAppState.scheduleDesktopPolicyRecheck() {
     val probe = policyProbe ?: return
     val owner = autoContinuation.get()
     fun currentAuto(session: DesktopPolicyRuntime.PolicySession): Boolean = owner != null &&
-        autoContinuation.get() === owner && owner.session === session && owner.history.isCurrent() &&
-        !autoConnectPending && userPreferences.effectiveManualEngineId() == null &&
+        autoContinuation.get() === owner &&
+        owner.session === session &&
+        owner.history.isCurrent() &&
+        !autoConnectPending &&
+        userPreferences.effectiveManualEngineId() == null &&
         engineSwitch.isLatestAttempt(owner.owner)
     policyRuntime.schedulePolicyRecheck(
         probe, coroutineScope, onResult = { recordLinuxProbeReason(it) },
@@ -63,26 +66,24 @@ private suspend fun probePolicyNetwork(
     periodicOwner: (DesktopPolicyRuntime.PolicySession) -> Boolean,
     periodicNetwork: (List<String>?) -> Boolean,
     physicalNetwork: () -> List<String>?,
-): LinuxPolicyProbeResult? = try {
-    val before = physicalNetwork()
-    currentCoroutineContext().ensureActive()
-    if (periodicClaim && (!periodicOwner(session) || !periodicNetwork(before))) {
-        null
-    } else if (before.isNullOrEmpty()) {
-        LinuxPolicyProbeResult.Unavailable("Не удалось определить физическую сеть для повторной проверки.")
-    } else {
+): LinuxPolicyProbeResult? {
+    try {
+        val before = physicalNetwork()
+        currentCoroutineContext().ensureActive()
+        if (periodicClaim && (!periodicOwner(session) || !periodicNetwork(before))) return null
+        if (before.isNullOrEmpty()) {
+            return LinuxPolicyProbeResult.Unavailable("Не удалось определить физическую сеть для повторной проверки.")
+        }
         val evidence = probe.verify(session)
         val after = physicalNetwork()
         currentCoroutineContext().ensureActive()
-        if (periodicClaim && (!periodicOwner(session) || !periodicNetwork(after))) {
-            null
-        } else if (after.isNullOrEmpty() || before != after) {
-            LinuxPolicyProbeResult.Unavailable("Физическая сеть изменилась во время проверки.")
-        } else {
-            evidence
+        if (periodicClaim && (!periodicOwner(session) || !periodicNetwork(after))) return null
+        if (after.isNullOrEmpty() || before != after) {
+            return LinuxPolicyProbeResult.Unavailable("Физическая сеть изменилась во время проверки.")
         }
+        return evidence
+    } catch (_: Exception) {
+        currentCoroutineContext().ensureActive()
+        return LinuxPolicyProbeResult.Unavailable("Не удалось повторно проверить соединение.")
     }
-} catch (_: Exception) {
-    currentCoroutineContext().ensureActive()
-    LinuxPolicyProbeResult.Unavailable("Не удалось повторно проверить соединение.")
 }

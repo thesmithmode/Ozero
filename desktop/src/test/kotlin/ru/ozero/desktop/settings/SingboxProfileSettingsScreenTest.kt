@@ -1311,6 +1311,17 @@ private fun ComposeUiTest.verifyTlsRetryAndEditing(events: List<String>) {
     waitForIdle()
 }
 
+private fun Model.subscriptionState() = SingboxSubscriptionState(
+    subscriptions = subscriptions,
+    subscriptionStoreAvailable = storeAvailable,
+    refreshingSubscriptionId = refreshing,
+    subscriptionError = subscriptionError,
+    manualImportError = manualImportError,
+    anotherSessionActive = anotherSession,
+    tunStatusKey = tunStatusKey,
+    probe = probe,
+)
+
 @OptIn(ExperimentalTestApi::class)
 private fun ComposeUiTest.render(
     initial: Model,
@@ -1336,16 +1347,7 @@ private fun ComposeUiTest.render(
                     ),
                     dns = SingboxDnsSelection(onPresetSelected = { events += "dns:$it" }),
                     connectionSnapshot = model.snapshot,
-                    subscriptionState = SingboxSubscriptionState(
-                        subscriptions = model.subscriptions,
-                        subscriptionStoreAvailable = model.storeAvailable,
-                        refreshingSubscriptionId = model.refreshing,
-                        subscriptionError = model.subscriptionError,
-                        manualImportError = model.manualImportError,
-                        anotherSessionActive = model.anotherSession,
-                        tunStatusKey = model.tunStatusKey,
-                        probe = model.probe,
-                    ),
+                    subscriptionState = model.subscriptionState(),
                     subscriptionActions = SingboxSubscriptionActions(
                         onClearManualImportError = { model = model.copy(manualImportError = null) },
                         onImportManualLinks = { name, links ->

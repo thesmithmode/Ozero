@@ -194,126 +194,13 @@ internal class WindowsNetworkLeaseService(
     private val autoOwnerFactory: (WindowsPipeCaller) -> WindowsAutoOwner = WindowsAutoOwnerHandle::open,
     private val resumeGuardedRoutes: (RoutePlan, WindowsTransferableEgressGuard) -> AutoCloseable = { plan, guard ->
         (configurator as? WindowsRouteConfigurator
-            ?: error("Windows protected route transfer is unavailable")).activateUnderGuard(plan, guard)
+            ?: error("Windows protected route transfer is unavailable")).activateUnderGuard(
+            plan,
+            guard,
+        )
     },
 ) : WindowsNetworkBrokerOperations {
-    private class HevTransferResource(
-        private val process: WindowsHevServiceProcess,
-        private val routes: WindowsTransferableRouteLease,
-    ) : AutoCloseable {
-        private var processClosed = false
-        private var detached: WindowsTransferableEgressGuard? = null
-        private var closed = false
-
-        fun transfer(): WindowsTransferableEgressGuard {
-            check(!closed) { "HEV resource is closed" }
-            val guard = detached ?: routes.transferGuard().also { detached = it }
-            if (!processClosed) { process.close(); processClosed = true }
-            return guard
-        }
-
-        override fun close() {
-            if (closed) return
-            if (!processClosed) { process.close(); processClosed = true }
-            val guard = detached
-            if (guard == null) routes.close() else guard.close()
-            closed = true
-        }
-    }
-
-    private data class HeldGuard(
-        val id: UUID,
-        val owner: WindowsPipeCaller,
-        val ownerHandle: WindowsAutoOwner,
-        val guard: WindowsTransferableEgressGuard,
-        var pendingSuccessor: PendingSuccessor? = null,
-    )
-
-    private class PendingSuccessor(
-        val id: UUID,
-        var process: WindowsHevServiceProcess?,
-        var routes: AutoCloseable?,
-        var journaled: Boolean,
-    )
-
     private var heldGuard: HeldGuard? = null
-
-    private data class FlowLease(val id: UUID, val resource: AutoCloseable)
-    private data class Lease(
-        val id: UUID,
-        val owner: WindowsPipeCaller,
-        val plan: RoutePlan,
-        var resource: AutoCloseable?,
-        val warp: Boolean = false,
-        val warpEgressOnly: Boolean = false,
-        var networkJournaled: Boolean = true,
-        var warpTunnelName: String? = null,
-        var policyAttachment: PolicyAttachment? = null,
-        val hevProcess: WindowsHevServiceProcess? = null,
-        val hevTransfer: HevTransferResource? = null,
-        val autoOwner: WindowsAutoOwner? = null,
-        val consumedGuardId: UUID? = null,
-        val flows: MutableMap<UUID, FlowLease> = mutableMapOf(),
-        var stopping: Boolean = false,
-        val ready: Boolean = true,
-        val directActive: java.util.concurrent.atomic.AtomicBoolean = java.util.concurrent.atomic.AtomicBoolean(true),
-    ) {
-        fun closeResource() {
-            resource?.close()
-            resource = null
-        }
-
-        fun rollbackPolicyAttachment(
-            attachmentId: UUID,
-            plan: RoutePlan,
-            cleanup: AutoCloseable?,
-            journaled: Boolean,
-            journal: WindowsNetworkLeaseJournal,
-            failure: Throwable,
-        ) {
-            if (cleanup != null) {
-                var cleanupClosed = false
-                try {
-                    cleanup.close()
-                    cleanupClosed = true
-                    if (journaled) journal.clear(attachmentId)
-                } catch (cleanupFailure: Throwable) {
-                    failure.addSuppressed(cleanupFailure)
-                    policyAttachment = PolicyAttachment(
-                        attachmentId,
-                        plan,
-                        cleanup.takeUnless { cleanupClosed },
-                        ready = false,
-                    )
-                    networkJournaled = journaled
-                }
-            } else if (journaled) {
-                runCatching { journal.clear(attachmentId) }.onFailure { cleanupFailure ->
-                    failure.addSuppressed(cleanupFailure)
-                    policyAttachment = PolicyAttachment(attachmentId, plan, resource = null, ready = false)
-                    networkJournaled = true
-                }
-            }
-        }
-    }
-    private data class PolicyAttachment(
-        val id: UUID,
-        val plan: RoutePlan,
-        var resource: AutoCloseable?,
-        var ready: Boolean = true,
-    )
-    private data class WarpStartAttempt(
-        val caller: WindowsPipeCaller,
-        val leaseId: UUID,
-        val plan: RoutePlan,
-        val tunnelName: String,
-        val backend: WindowsWarpTunnelBackend,
-        val tunnelJournal: WindowsWarpTunnelJournal,
-        var tunnel: AutoCloseable? = null,
-        var routes: AutoCloseable? = null,
-        var routeJournalWritten: Boolean = false,
-        var warpJournalWritten: Boolean = false,
-    )
 
     private var current: Lease? = null
     private var mutationInProgress = false
@@ -323,10 +210,14 @@ internal class WindowsNetworkLeaseService(
         classifiers = classifierRegistry,
         flows = directRegistry,
         packets = packetRegistry,
-        requireIdle = { check(current == null && heldGuard == null && !mutationInProgress) { "A Windows network lease is active" } },
+        requireIdle = {
+            check(current == null && heldGuard == null && !mutationInProgress) {
+                "A Windows network lease is active"
+            }
+        },
         authorizeRoute = { caller, request ->
             verifyLease(caller, request.leaseId, WindowsVerifiedLeaseKind.HEV)
-            val route = requireOwnedLease(caller, request.leaseId)
+            val route = requireOwnedLease(current, caller, request.leaseId)
             val classifier = checkNotNull(classifierRegistry) { "Windows classifier is unavailable" }
             val authorized: (Boolean) -> Boolean = { continuing ->
                 route.directActive.get() &&
@@ -423,165 +314,17 @@ internal class WindowsNetworkLeaseService(
             runCatching { tunnelJournal.recordWarpStartupStage(stage) }
         }
 
-        report(WindowsWarpStartupStage.PLAN_VALIDATION_STARTED)
-        val plan = try {
-            backend.validateAndBuildPlan(configIni, tunnelName, bypassLan, egressOnly).also { validatedPlan ->
-                require(
-                    validatedPlan.interfaceName == tunnelName &&
-                        validatedPlan.fwmark == null &&
-                        validatedPlan.egressOnly == egressOnly &&
-                        validatedPlan.bypassLan == bypassLan,
-                ) {
-                    "Windows WARP backend returned a plan outside its service-owned tunnel identity"
-                }
-            }
-        } catch (failure: Throwable) {
-            report(WindowsWarpStartupStage.FAILED_PLAN_VALIDATION)
-            throw failure
-        }
-        report(WindowsWarpStartupStage.PLAN_VALIDATED)
+        val plan = validateWarpPlan(backend, configIni, tunnelName, bypassLan, egressOnly, ::report)
 
         mutationInProgress = true
-        val attempt = WarpStartAttempt(caller, leaseId, plan, tunnelName, backend, tunnelJournal)
-        var failureStage = WindowsWarpStartupStage.FAILED_PENDING_JOURNAL
         try {
-            tunnelJournal.persistWarpPending(leaseId, caller.userSid, tunnelName, ::report)
-            attempt.warpJournalWritten = true
-
-            failureStage = WindowsWarpStartupStage.FAILED_TUNNEL_INSTALL
-            report(WindowsWarpStartupStage.TUNNEL_INSTALL_STARTED)
-            val installedAt = System.currentTimeMillis() / 1000
-            attempt.tunnel = backend.install(configIni, tunnelName)
-            report(WindowsWarpStartupStage.TUNNEL_INSTALLED)
-            if (!egressOnly) {
-                failureStage = WindowsWarpStartupStage.FAILED_ROUTE_JOURNAL
-                report(WindowsWarpStartupStage.ROUTE_JOURNAL_STARTED)
-                journal.persistPending(leaseId, caller.userSid, plan)
-                attempt.routeJournalWritten = true
-                report(WindowsWarpStartupStage.ROUTE_JOURNALED)
-
-                failureStage = WindowsWarpStartupStage.FAILED_ROUTE_INSTALL
-                report(WindowsWarpStartupStage.ROUTE_INSTALL_STARTED)
-                attempt.routes = configurator.activate(plan)
-                report(WindowsWarpStartupStage.ROUTE_INSTALLED)
-
-                failureStage = WindowsWarpStartupStage.FAILED_ROUTE_ACTIVATION_JOURNAL
-                report(WindowsWarpStartupStage.ROUTE_ACTIVATION_JOURNAL_STARTED)
-                journal.markActive(leaseId)
-                report(WindowsWarpStartupStage.ROUTE_ACTIVATION_JOURNALED)
-            }
-
-            failureStage = WindowsWarpStartupStage.FAILED_TUNNEL_INSTALL
-            backend.awaitHandshake(tunnelName, installedAt)?.let { confirmed ->
-                report(
-                    if (confirmed) {
-                        WindowsWarpStartupStage.HANDSHAKE_CONFIRMED
-                    } else {
-                        WindowsWarpStartupStage.HANDSHAKE_UNVERIFIED
-                    },
-                )
-            }
-            failureStage = WindowsWarpStartupStage.FAILED_WARP_ACTIVATION_JOURNAL
-            report(WindowsWarpStartupStage.WARP_ACTIVATION_JOURNAL_STARTED)
-            tunnelJournal.markWarpActive(leaseId)
-            report(WindowsWarpStartupStage.WARP_ACTIVATION_JOURNALED)
-
-            failureStage = WindowsWarpStartupStage.FAILED_LEASE_PUBLISH
-            report(WindowsWarpStartupStage.LEASE_PUBLISH_STARTED)
-            val activeTunnel = checkNotNull(attempt.tunnel)
-            val activeRoutes = attempt.routes
-            val resource = closeInOrder(activeTunnel, activeRoutes)
-            current = Lease(
-                leaseId, caller, plan, resource,
-                warp = true,
-                warpEgressOnly = egressOnly,
-                networkJournaled = attempt.routeJournalWritten,
-                warpTunnelName = tunnelName,
-            )
-            attempt.tunnel = null
-            attempt.routes = null
-            report(WindowsWarpStartupStage.LEASE_PUBLISHED)
-            return tunnelName
-        } catch (failure: Throwable) {
-            report(failureStage)
-            report(WindowsWarpStartupStage.FAILURE_CLEANUP_STARTED)
-            val cleanupComplete = cleanupFailedWarpStart(attempt, failure)
-            report(
-                if (cleanupComplete) {
-                    WindowsWarpStartupStage.FAILURE_CLEANUP_COMPLETE
-                } else {
-                    WindowsWarpStartupStage.FAILURE_CLEANUP_INCOMPLETE
-                },
-            )
-            throw failure
+            return startWarpTransaction(
+                caller, leaseId, plan, tunnelName, backend, tunnelJournal, journal, configurator,
+                configIni, egressOnly, ::report,
+            ) { current = it }
         } finally {
             mutationInProgress = false
         }
-    }
-
-    private fun cleanupFailedWarpStart(attempt: WarpStartAttempt, failure: Throwable): Boolean {
-        var cleanupComplete = true
-        val routeResource = attempt.routes ?: (failure as? RouteConfigurationException)?.pendingCleanup
-        val tunnel = attempt.tunnel
-        var tunnelStopped = tunnel == null && !attempt.warpJournalWritten
-        var routesClosed = routeResource == null
-        if (tunnel != null) {
-            runCatching(tunnel::close).onSuccess { tunnelStopped = true }.onFailure {
-                cleanupComplete = false
-                failure.addSuppressed(it)
-            }
-        } else if (attempt.warpJournalWritten) {
-            runCatching { attempt.backend.recover(attempt.tunnelName) }.onSuccess { tunnelStopped = true }.onFailure {
-                cleanupComplete = false
-                failure.addSuppressed(it)
-            }
-        }
-        if (routeResource != null && tunnelStopped) {
-            runCatching(routeResource::close).onSuccess { routesClosed = true }.onFailure {
-                cleanupComplete = false
-                failure.addSuppressed(it)
-            }
-        }
-        if (cleanupComplete && attempt.warpJournalWritten) {
-            runCatching { attempt.tunnelJournal.clearWarp(attempt.leaseId) }.onFailure {
-                cleanupComplete = false
-                failure.addSuppressed(it)
-            }
-        }
-        if (cleanupComplete && attempt.routeJournalWritten) {
-            runCatching { journal.clear(attempt.leaseId) }.onFailure {
-                cleanupComplete = false
-                failure.addSuppressed(it)
-            }
-        }
-        if (!cleanupComplete) {
-            val retainedTunnel = attempt.tunnel
-            current = Lease(
-                attempt.leaseId,
-                attempt.caller,
-                attempt.plan,
-                AutoCloseable {
-                    if (!tunnelStopped) {
-                        if (retainedTunnel != null) {
-                            retainedTunnel.close()
-                        } else {
-                            attempt.backend.recover(attempt.tunnelName)
-                        }
-                        tunnelStopped = true
-                    }
-                    if (!routesClosed) {
-                        routeResource?.close()
-                        routesClosed = true
-                    }
-                },
-                warp = true,
-                warpEgressOnly = attempt.plan.egressOnly,
-                networkJournaled = attempt.routeJournalWritten,
-                warpTunnelName = attempt.tunnelName,
-                ready = false,
-            )
-        }
-        return cleanupComplete
     }
 
     @Synchronized
@@ -592,7 +335,7 @@ internal class WindowsNetworkLeaseService(
         plan: RoutePlan,
     ) {
         caller.requireInteractiveLocal()
-        val lease = requireOwnedLease(caller, leaseId)
+        val lease = requireOwnedLease(current, caller, leaseId)
         check(!lease.stopping) { "Windows network lease cleanup is pending" }
         require(lease.warp && lease.warpEgressOnly) { "Policy routes require an active WARP egress lease" }
         require(lease.warpTunnelName != null && lease.policyAttachment == null) {
@@ -632,14 +375,14 @@ internal class WindowsNetworkLeaseService(
     @Synchronized
     override fun detachWarpPolicy(caller: WindowsPipeCaller, leaseId: UUID, attachmentId: UUID) {
         caller.requireInteractiveLocal()
-        val lease = requireOwnedLease(caller, leaseId)
+        val lease = requireOwnedLease(current, caller, leaseId)
         val attachment = lease.policyAttachment ?: return
         require(attachment.id == attachmentId) { "Unknown WARP policy attachment" }
         check(!mutationInProgress) { "Windows network lease transition is already in progress" }
         mutationInProgress = true
         try {
             closeFlowLeases(lease)
-            clearPolicyAttachment(lease, attachment)
+            clearPolicyAttachment(lease, attachment, journal)
         } finally {
             mutationInProgress = false
         }
@@ -659,8 +402,11 @@ internal class WindowsNetworkLeaseService(
         require(request.routePlan.interfaceName == request.interfaceName && request.routePlan.fwmark == null) {
             "HEV route plan must belong to its typed tunnel identity"
         }
-        require(!request.autoProtected || ru.ozero.desktop.vpn.routing.WindowsRouteSafety.isFullTunnel(request.routePlan) ||
-            request.routePlan.bypassLan) { "Protected Auto requires a Windows egress guard" }
+        require(
+            !request.autoProtected ||
+                ru.ozero.desktop.vpn.routing.WindowsRouteSafety.isFullTunnel(request.routePlan) ||
+                request.routePlan.bypassLan,
+        ) { "Protected Auto requires a Windows egress guard" }
         val backend = checkNotNull(hevBackend) { "Windows HEV service backend is unavailable" }
         mutationInProgress = true
         var process: WindowsHevServiceProcess? = null
@@ -686,9 +432,14 @@ internal class WindowsNetworkLeaseService(
             val activeProcess = checkNotNull(process)
             val activeRoutes = checkNotNull(routes)
             val transfer = if (request.autoProtected) {
-                HevTransferResource(activeProcess, activeRoutes as? WindowsTransferableRouteLease
-                    ?: error("Protected Auto requires a transferable Windows route guard"))
-            } else null
+                HevTransferResource(
+                    activeProcess,
+                    activeRoutes as? WindowsTransferableRouteLease
+                        ?: error("Protected Auto requires a transferable Windows route guard"),
+                )
+            } else {
+                null
+            }
             current = Lease(
                 request.leaseId,
                 caller,
@@ -702,41 +453,9 @@ internal class WindowsNetworkLeaseService(
             routes = null
             ownerHandle = null
         } catch (failure: Throwable) {
-            var failedProcess = process ?: (failure as? WindowsHevStartFailure)?.retainedProcess
-            var processStopped = failedProcess == null
-            failedProcess?.let { started ->
-                runCatching(started::close)
-                    .onSuccess { processStopped = true }
-                    .onFailure(failure::addSuppressed)
+            cleanupFailedHevStart(caller, request, process, routes, ownerHandle, journalWritten, journal, failure) {
+                current = it
             }
-            val routeResource = routes ?: (failure as? RouteConfigurationException)?.pendingCleanup
-            var routesStopped = routeResource == null
-            if (processStopped && routeResource != null) {
-                runCatching(routeResource::close)
-                    .onSuccess { routesStopped = true }
-                    .onFailure(failure::addSuppressed)
-            }
-            if (processStopped && routesStopped && journalWritten) {
-                runCatching { journal.clear(request.leaseId) }.onFailure(failure::addSuppressed)
-            }
-            if (!processStopped || !routesStopped) {
-                val retainedProcess = failedProcess.takeUnless { processStopped }
-                val retainedRoutes = routeResource
-                current = Lease(
-                    request.leaseId,
-                    caller,
-                    request.routePlan,
-                    closeInOrder(retainedProcess, retainedRoutes),
-                    hevProcess = retainedProcess,
-                    autoOwner = ownerHandle,
-                    ready = false,
-                )
-                ownerHandle = null
-                failedProcess = null
-                process = null
-                routes = null
-            }
-            ownerHandle?.let { runCatching(it::close).onFailure(failure::addSuppressed) }
             throw failure
         } finally {
             mutationInProgress = false
@@ -792,26 +511,13 @@ internal class WindowsNetworkLeaseService(
         check(!mutationInProgress) { "Windows network lease transition is already in progress" }
         mutationInProgress = true
         try {
-            cleanupPendingSuccessor(held)
+            cleanupPendingSuccessor(held, journal)
             held.guard.close()
             held.ownerHandle.close()
             heldGuard = null
         } finally {
             mutationInProgress = false
         }
-    }
-
-    private fun cleanupPendingSuccessor(held: HeldGuard) {
-        val pending = held.pendingSuccessor ?: return
-        pending.routes?.let { routes ->
-            val transferable = routes as? WindowsTransferableRouteLease
-                ?: error("Protected route cleanup cannot retain its guard")
-            check(transferable.transferGuard() === held.guard) { "Windows Auto guard identity changed" }
-            pending.routes = null
-        }
-        pending.process?.let { it.close(); pending.process = null }
-        if (pending.journaled) { journal.clear(pending.id); pending.journaled = false }
-        held.pendingSuccessor = null
     }
 
     private fun startHevUnderGuard(caller: WindowsPipeCaller, request: WindowsNetworkBrokerProtocol.Request.StartHev) {
@@ -824,44 +530,19 @@ internal class WindowsNetworkLeaseService(
         require(request.routePlan.interfaceName == request.interfaceName && request.routePlan.fwmark == null) {
             "HEV route plan must belong to its typed tunnel identity"
         }
-        require(ru.ozero.desktop.vpn.routing.WindowsRouteSafety.isFullTunnel(request.routePlan) ||
-            request.routePlan.bypassLan) { "Protected Auto requires a Windows egress guard" }
+        require(
+            ru.ozero.desktop.vpn.routing.WindowsRouteSafety.isFullTunnel(request.routePlan) ||
+                request.routePlan.bypassLan,
+        ) { "Protected Auto requires a Windows egress guard" }
         packetRegistry?.requireCompatibleOwner(caller)
         classifierRegistry?.requireCompatibleOwner(caller)
         val backend = checkNotNull(hevBackend) { "Windows HEV service backend is unavailable" }
         mutationInProgress = true
-        val pending = PendingSuccessor(request.leaseId, null, null, journaled = false)
-        held.pendingSuccessor = pending
         try {
-            pending.journaled = true
-            journal.persistPending(request.leaseId, caller.userSid, request.routePlan)
-            pending.process = backend.start(request)
-            val process = checkNotNull(pending.process)
-            check(!process.awaitExit(request.startupGraceMillis)) {
-                "HEV exited during service startup with code ${process.exitCodeOrNull()}"
+            startHevContinuation(held, caller, request, backend, journal, resumeGuardedRoutes) { lease ->
+                current = lease
             }
-            check(process.isAlive()) { "HEV process did not remain alive after startup" }
-            pending.routes = resumeGuardedRoutes(request.routePlan, held.guard)
-            val routes = pending.routes as? WindowsTransferableRouteLease
-                ?: error("Protected Auto requires a transferable Windows route guard")
-            journal.markActive(request.leaseId)
-            val transfer = HevTransferResource(process, routes)
-            current = Lease(request.leaseId, caller, request.routePlan, transfer, hevProcess = process,
-                hevTransfer = transfer, autoOwner = held.ownerHandle, consumedGuardId = held.id)
-            held.pendingSuccessor = null
             heldGuard = null
-        } catch (failure: Throwable) {
-            if (pending.process == null) pending.process = (failure as? WindowsHevStartFailure)?.retainedProcess
-            if (pending.routes == null) {
-                val cleanup = (failure as? RouteConfigurationException)?.pendingCleanup
-                if (cleanup != null) {
-                    pending.routes = cleanup
-                }
-            }
-            try { cleanupPendingSuccessor(held) } catch (cleanupFailure: Throwable) {
-                failure.addSuppressed(cleanupFailure)
-            }
-            throw failure
         } finally {
             mutationInProgress = false
         }
@@ -887,16 +568,7 @@ internal class WindowsNetworkLeaseService(
         require(lease.owner == caller && lease.id == leaseId) { "HEV status request does not own the active lease" }
         val process = lease.hevProcess ?: return null
         val code = process.exitCodeOrNull()
-        if (code != null) {
-            val output = process.diagnosticTail().takeLast(4_096)
-            (journal as? WindowsFailureJournal)?.recordFailure(
-                "HEV_NATIVE",
-                IllegalStateException(
-                    "Service-owned HEV process exited with code $code" +
-                        if (output.isBlank()) "" else "; native output: $output",
-                ),
-            )
-        }
+        if (code != null) recordHevExit(journal, process, code)
         return code
     }
 
@@ -906,21 +578,7 @@ internal class WindowsNetworkLeaseService(
         val lease = checkNotNull(current) { "No Windows network lease is active" }
         require(lease.owner == caller && lease.id == leaseId) { "Windows network lease ownership mismatch" }
         check(lease.ready && !lease.stopping && lease.resource != null) { "Windows network lease is not active" }
-        return when (kind) {
-            WindowsVerifiedLeaseKind.WARP -> {
-                val fullTunnel = lease.warp && !lease.warpEgressOnly && lease.networkJournaled
-                check(fullTunnel && lease.policyAttachment == null) { "Windows WARP lease is unavailable" }
-                checkNotNull(lease.warpTunnelName) { "Windows WARP interface identity is unavailable" }
-            }
-            WindowsVerifiedLeaseKind.HEV -> {
-                val process = lease.hevProcess
-                val running = process != null && process.isAlive() && process.exitCodeOrNull() == null
-                check(!lease.warp && running) {
-                    "Windows HEV lease is unavailable"
-                }
-                lease.plan.interfaceName
-            }
-        }
+        return lease.verifiedInterfaceName(kind)
     }
 
     @Synchronized
@@ -930,7 +588,7 @@ internal class WindowsNetworkLeaseService(
         if (lease == null) {
             val held = heldGuard ?: return
             require(held.owner == caller) { "Windows Auto guard belongs to another interactive process" }
-            if (held.pendingSuccessor?.id == leaseId) cleanupPendingSuccessor(held)
+            if (held.pendingSuccessor?.id == leaseId) cleanupPendingSuccessor(held, journal)
             return
         }
         require(lease.owner == caller) { "Windows network lease belongs to another interactive process" }
@@ -942,7 +600,9 @@ internal class WindowsNetworkLeaseService(
     override fun startPacket(caller: WindowsPipeCaller, leaseId: UUID, kind: WindowsPacketTunnelKind) {
         caller.requireInteractiveLocal()
         classifierRegistry?.requireNoActiveClassifier()
-        check(current == null && heldGuard == null && !mutationInProgress) { "A Windows network lease is already active" }
+        check(current == null && heldGuard == null && !mutationInProgress) {
+            "A Windows network lease is already active"
+        }
         checkNotNull(packetRegistry) { "Windows packet tunnel backend is unavailable" }.start(caller, leaseId, kind)
     }
 
@@ -950,7 +610,9 @@ internal class WindowsNetworkLeaseService(
     override fun stopPacket(caller: WindowsPipeCaller, leaseId: UUID) {
         caller.requireInteractiveLocal()
         classifierRegistry?.requireNoActiveClassifier()
-        check(current == null && heldGuard == null && !mutationInProgress) { "Stop dependent Windows network routes first" }
+        check(current == null && heldGuard == null && !mutationInProgress) {
+            "Stop dependent Windows network routes first"
+        }
         checkNotNull(packetRegistry) { "Windows packet tunnel backend is unavailable" }.stop(caller, leaseId)
     }
 
@@ -990,7 +652,7 @@ internal class WindowsNetworkLeaseService(
             closeFlowLeases(lease)
             lease.closeResource()
             val attachment = lease.policyAttachment
-            attachment?.let { clearPolicyAttachment(lease, it) }
+            attachment?.let { clearPolicyAttachment(lease, it, journal) }
             if (lease.networkJournaled && attachment == null) {
                 journal.clear(lease.id)
                 lease.networkJournaled = false
@@ -1008,8 +670,9 @@ internal class WindowsNetworkLeaseService(
         packetRegistry?.markDisconnected(caller)
         classifierRegistry?.disconnect(caller)
         val lease = current
-        if (lease != null && lease.owner == caller &&
-            (lease.autoOwner == null || lease.autoOwner.hasExited())) stopNetworkLease()
+        if (lease != null && lease.owner == caller) {
+            if (lease.autoOwner == null || lease.autoOwner.hasExited()) stopNetworkLease()
+        }
         val held = heldGuard
         if (held != null && held.owner == caller && held.ownerHandle.hasExited()) stopHeldGuard(held)
         if (current == null && heldGuard == null) packetRegistry?.retryDisconnected()
@@ -1044,7 +707,7 @@ internal class WindowsNetworkLeaseService(
         remoteAddress: String,
     ) {
         caller.requireInteractiveLocal()
-        val lease = requireOwnedLease(caller, leaseId)
+        val lease = requireOwnedLease(current, caller, leaseId)
         check(!lease.stopping) { "Windows network lease cleanup is pending" }
         val attachment = lease.policyAttachment
         check(attachment == null || attachment.ready) { "WARP policy attachment cleanup is pending" }
@@ -1081,30 +744,495 @@ internal class WindowsNetworkLeaseService(
         flow.resource.close()
         lease.flows.remove(flowId)
     }
+}
 
-    private fun requireOwnedLease(caller: WindowsPipeCaller, leaseId: UUID): Lease {
-        val lease = current ?: throw IllegalStateException("No Windows route lease is active")
-        require(lease.owner == caller && lease.id == leaseId) { "Request does not own the active Windows route lease" }
-        return lease
+private class HevTransferResource(
+    private val process: WindowsHevServiceProcess,
+    private val routes: WindowsTransferableRouteLease,
+) : AutoCloseable {
+    private var processClosed = false
+    private var detached: WindowsTransferableEgressGuard? = null
+    private var closed = false
+
+    fun transfer(): WindowsTransferableEgressGuard {
+        check(!closed) { "HEV resource is closed" }
+        val guard = detached ?: routes.transferGuard().also { detached = it }
+        if (!processClosed) {
+            process.close()
+            processClosed = true
+        }
+        return guard
     }
 
-    private fun closeFlowLeases(lease: Lease) {
-        lease.flows.values.toList().forEach { flow ->
-            flow.resource.close()
-            lease.flows.remove(flow.id)
+    override fun close() {
+        if (closed) return
+        if (!processClosed) {
+            process.close()
+            processClosed = true
+        }
+        val guard = detached
+        if (guard == null) routes.close() else guard.close()
+        closed = true
+    }
+}
+
+private data class HeldGuard(
+    val id: UUID,
+    val owner: WindowsPipeCaller,
+    val ownerHandle: WindowsAutoOwner,
+    val guard: WindowsTransferableEgressGuard,
+    var pendingSuccessor: PendingSuccessor? = null,
+)
+
+private class PendingSuccessor(
+    val id: UUID,
+    var process: WindowsHevServiceProcess?,
+    var routes: AutoCloseable?,
+    var journaled: Boolean,
+)
+
+private data class FlowLease(val id: UUID, val resource: AutoCloseable)
+private data class Lease(
+    val id: UUID,
+    val owner: WindowsPipeCaller,
+    val plan: RoutePlan,
+    var resource: AutoCloseable?,
+    val warp: Boolean = false,
+    val warpEgressOnly: Boolean = false,
+    var networkJournaled: Boolean = true,
+    var warpTunnelName: String? = null,
+    var policyAttachment: PolicyAttachment? = null,
+    val hevProcess: WindowsHevServiceProcess? = null,
+    val hevTransfer: HevTransferResource? = null,
+    val autoOwner: WindowsAutoOwner? = null,
+    val consumedGuardId: UUID? = null,
+    val flows: MutableMap<UUID, FlowLease> = mutableMapOf(),
+    var stopping: Boolean = false,
+    val ready: Boolean = true,
+    val directActive: java.util.concurrent.atomic.AtomicBoolean = java.util.concurrent.atomic.AtomicBoolean(true),
+) {
+    fun verifiedInterfaceName(kind: WindowsVerifiedLeaseKind): String {
+        return when (kind) {
+            WindowsVerifiedLeaseKind.WARP -> {
+                val fullTunnel = warp && !warpEgressOnly && networkJournaled
+                check(fullTunnel && policyAttachment == null) { "Windows WARP lease is unavailable" }
+                checkNotNull(warpTunnelName) { "Windows WARP interface identity is unavailable" }
+            }
+            WindowsVerifiedLeaseKind.HEV -> {
+                val process = hevProcess
+                val running = process != null && process.isAlive() && process.exitCodeOrNull() == null
+                check(!warp && running) {
+                    "Windows HEV lease is unavailable"
+                }
+                plan.interfaceName
+            }
         }
     }
 
-    private fun clearPolicyAttachment(lease: Lease, attachment: PolicyAttachment) {
-        attachment.ready = false
-        attachment.resource?.let { resource ->
-            resource.close()
-            attachment.resource = null
-        }
-        journal.clear(attachment.id)
-        lease.policyAttachment = null
-        lease.networkJournaled = false
+    fun closeResource() {
+        resource?.close()
+        resource = null
     }
+
+    fun rollbackPolicyAttachment(
+        attachmentId: UUID,
+        plan: RoutePlan,
+        cleanup: AutoCloseable?,
+        journaled: Boolean,
+        journal: WindowsNetworkLeaseJournal,
+        failure: Throwable,
+    ) {
+        if (cleanup != null) {
+            var cleanupClosed = false
+            try {
+                cleanup.close()
+                cleanupClosed = true
+                if (journaled) journal.clear(attachmentId)
+            } catch (cleanupFailure: Throwable) {
+                failure.addSuppressed(cleanupFailure)
+                policyAttachment = PolicyAttachment(
+                    attachmentId,
+                    plan,
+                    cleanup.takeUnless { cleanupClosed },
+                    ready = false,
+                )
+                networkJournaled = journaled
+            }
+        } else if (journaled) {
+            runCatching { journal.clear(attachmentId) }.onFailure { cleanupFailure ->
+                failure.addSuppressed(cleanupFailure)
+                policyAttachment = PolicyAttachment(attachmentId, plan, resource = null, ready = false)
+                networkJournaled = true
+            }
+        }
+    }
+}
+private data class PolicyAttachment(
+    val id: UUID,
+    val plan: RoutePlan,
+    var resource: AutoCloseable?,
+    var ready: Boolean = true,
+)
+private data class WarpStartAttempt(
+    val caller: WindowsPipeCaller,
+    val leaseId: UUID,
+    val plan: RoutePlan,
+    val tunnelName: String,
+    val backend: WindowsWarpTunnelBackend,
+    val tunnelJournal: WindowsWarpTunnelJournal,
+    var tunnel: AutoCloseable? = null,
+    var routes: AutoCloseable? = null,
+    var routeJournalWritten: Boolean = false,
+    var warpJournalWritten: Boolean = false,
+)
+
+private fun recordHevExit(journal: WindowsNetworkLeaseJournal, process: WindowsHevServiceProcess, code: Int) {
+    val output = process.diagnosticTail().takeLast(4_096)
+    (journal as? WindowsFailureJournal)?.recordFailure(
+        "HEV_NATIVE",
+        IllegalStateException(
+            "Service-owned HEV process exited with code $code" +
+                if (output.isBlank()) "" else "; native output: $output",
+        ),
+    )
+}
+
+private fun validateWarpPlan(
+    backend: WindowsWarpTunnelBackend,
+    configIni: String,
+    tunnelName: String,
+    bypassLan: Boolean,
+    egressOnly: Boolean,
+    report: (WindowsWarpStartupStage) -> Unit,
+): RoutePlan {
+    report(WindowsWarpStartupStage.PLAN_VALIDATION_STARTED)
+    val plan = try {
+        backend.validateAndBuildPlan(configIni, tunnelName, bypassLan, egressOnly).also { validatedPlan ->
+            require(
+                validatedPlan.interfaceName == tunnelName &&
+                    validatedPlan.fwmark == null &&
+                    validatedPlan.egressOnly == egressOnly &&
+                    validatedPlan.bypassLan == bypassLan,
+            ) {
+                "Windows WARP backend returned a plan outside its service-owned tunnel identity"
+            }
+        }
+    } catch (failure: Throwable) {
+        report(WindowsWarpStartupStage.FAILED_PLAN_VALIDATION)
+        throw failure
+    }
+    report(WindowsWarpStartupStage.PLAN_VALIDATED)
+    return plan
+}
+
+private fun startWarpTransaction(
+    caller: WindowsPipeCaller,
+    leaseId: UUID,
+    plan: RoutePlan,
+    tunnelName: String,
+    backend: WindowsWarpTunnelBackend,
+    tunnelJournal: WindowsWarpTunnelJournal,
+    journal: WindowsNetworkLeaseJournal,
+    configurator: RouteConfigurator,
+    configIni: String,
+    egressOnly: Boolean,
+    report: (WindowsWarpStartupStage) -> Unit,
+    publish: (Lease) -> Unit,
+): String {
+    val attempt = WarpStartAttempt(caller, leaseId, plan, tunnelName, backend, tunnelJournal)
+    var failureStage = WindowsWarpStartupStage.FAILED_PENDING_JOURNAL
+    try {
+        tunnelJournal.persistWarpPending(leaseId, caller.userSid, tunnelName, report)
+        attempt.warpJournalWritten = true
+
+        failureStage = WindowsWarpStartupStage.FAILED_TUNNEL_INSTALL
+        report(WindowsWarpStartupStage.TUNNEL_INSTALL_STARTED)
+        val installedAt = System.currentTimeMillis() / 1000
+        attempt.tunnel = backend.install(configIni, tunnelName)
+        report(WindowsWarpStartupStage.TUNNEL_INSTALLED)
+        if (!egressOnly) {
+            failureStage = WindowsWarpStartupStage.FAILED_ROUTE_JOURNAL
+            report(WindowsWarpStartupStage.ROUTE_JOURNAL_STARTED)
+            journal.persistPending(leaseId, caller.userSid, plan)
+            attempt.routeJournalWritten = true
+            report(WindowsWarpStartupStage.ROUTE_JOURNALED)
+
+            failureStage = WindowsWarpStartupStage.FAILED_ROUTE_INSTALL
+            report(WindowsWarpStartupStage.ROUTE_INSTALL_STARTED)
+            attempt.routes = configurator.activate(plan)
+            report(WindowsWarpStartupStage.ROUTE_INSTALLED)
+
+            failureStage = WindowsWarpStartupStage.FAILED_ROUTE_ACTIVATION_JOURNAL
+            report(WindowsWarpStartupStage.ROUTE_ACTIVATION_JOURNAL_STARTED)
+            journal.markActive(leaseId)
+            report(WindowsWarpStartupStage.ROUTE_ACTIVATION_JOURNALED)
+        }
+
+        failureStage = WindowsWarpStartupStage.FAILED_TUNNEL_INSTALL
+        backend.awaitHandshake(tunnelName, installedAt)?.let { confirmed ->
+            report(
+                if (confirmed) {
+                    WindowsWarpStartupStage.HANDSHAKE_CONFIRMED
+                } else {
+                    WindowsWarpStartupStage.HANDSHAKE_UNVERIFIED
+                },
+            )
+        }
+        failureStage = WindowsWarpStartupStage.FAILED_WARP_ACTIVATION_JOURNAL
+        report(WindowsWarpStartupStage.WARP_ACTIVATION_JOURNAL_STARTED)
+        tunnelJournal.markWarpActive(leaseId)
+        report(WindowsWarpStartupStage.WARP_ACTIVATION_JOURNALED)
+
+        failureStage = WindowsWarpStartupStage.FAILED_LEASE_PUBLISH
+        report(WindowsWarpStartupStage.LEASE_PUBLISH_STARTED)
+        publishWarpLease(attempt, egressOnly, publish)
+        report(WindowsWarpStartupStage.LEASE_PUBLISHED)
+        return tunnelName
+    } catch (failure: Throwable) {
+        report(failureStage)
+        report(WindowsWarpStartupStage.FAILURE_CLEANUP_STARTED)
+        val cleanupComplete = cleanupFailedWarpStart(attempt, failure, journal, publish)
+        report(
+            if (cleanupComplete) {
+                WindowsWarpStartupStage.FAILURE_CLEANUP_COMPLETE
+            } else {
+                WindowsWarpStartupStage.FAILURE_CLEANUP_INCOMPLETE
+            },
+        )
+        throw failure
+    }
+}
+
+private fun publishWarpLease(
+    attempt: WarpStartAttempt,
+    egressOnly: Boolean,
+    publish: (Lease) -> Unit,
+) {
+    val activeTunnel = checkNotNull(attempt.tunnel)
+    val activeRoutes = attempt.routes
+    val resource = closeInOrder(activeTunnel, activeRoutes)
+    publish(
+        Lease(
+            attempt.leaseId, attempt.caller, attempt.plan, resource,
+            warp = true,
+            warpEgressOnly = egressOnly,
+            networkJournaled = attempt.routeJournalWritten,
+            warpTunnelName = attempt.tunnelName,
+        ),
+    )
+    attempt.tunnel = null
+    attempt.routes = null
+}
+
+private fun cleanupFailedWarpStart(
+    attempt: WarpStartAttempt,
+    failure: Throwable,
+    journal: WindowsNetworkLeaseJournal,
+    retain: (Lease) -> Unit,
+): Boolean {
+    var cleanupComplete = true
+    val routeResource = attempt.routes ?: (failure as? RouteConfigurationException)?.pendingCleanup
+    val tunnel = attempt.tunnel
+    var tunnelStopped = tunnel == null && !attempt.warpJournalWritten
+    var routesClosed = routeResource == null
+    if (tunnel != null) {
+        runCatching(tunnel::close).onSuccess { tunnelStopped = true }.onFailure {
+            cleanupComplete = false
+            failure.addSuppressed(it)
+        }
+    } else if (attempt.warpJournalWritten) {
+        runCatching { attempt.backend.recover(attempt.tunnelName) }.onSuccess { tunnelStopped = true }.onFailure {
+            cleanupComplete = false
+            failure.addSuppressed(it)
+        }
+    }
+    if (routeResource != null && tunnelStopped) {
+        runCatching(routeResource::close).onSuccess { routesClosed = true }.onFailure {
+            cleanupComplete = false
+            failure.addSuppressed(it)
+        }
+    }
+    if (cleanupComplete && attempt.warpJournalWritten) {
+        runCatching { attempt.tunnelJournal.clearWarp(attempt.leaseId) }.onFailure {
+            cleanupComplete = false
+            failure.addSuppressed(it)
+        }
+    }
+    if (cleanupComplete && attempt.routeJournalWritten) {
+        runCatching { journal.clear(attempt.leaseId) }.onFailure {
+            cleanupComplete = false
+            failure.addSuppressed(it)
+        }
+    }
+    if (!cleanupComplete) {
+        val retainedTunnel = attempt.tunnel
+        retain(
+            Lease(
+                attempt.leaseId,
+                attempt.caller,
+                attempt.plan,
+                AutoCloseable {
+                    if (!tunnelStopped) {
+                        if (retainedTunnel != null) {
+                            retainedTunnel.close()
+                        } else {
+                            attempt.backend.recover(attempt.tunnelName)
+                        }
+                        tunnelStopped = true
+                    }
+                    if (!routesClosed) {
+                        routeResource?.close()
+                        routesClosed = true
+                    }
+                },
+                warp = true,
+                warpEgressOnly = attempt.plan.egressOnly,
+                networkJournaled = attempt.routeJournalWritten,
+                warpTunnelName = attempt.tunnelName,
+                ready = false,
+            ),
+        )
+    }
+    return cleanupComplete
+}
+
+private fun cleanupFailedHevStart(
+    caller: WindowsPipeCaller,
+    request: WindowsNetworkBrokerProtocol.Request.StartHev,
+    process: WindowsHevServiceProcess?,
+    routes: AutoCloseable?,
+    ownerHandle: WindowsAutoOwner?,
+    journalWritten: Boolean,
+    journal: WindowsNetworkLeaseJournal,
+    failure: Throwable,
+    retain: (Lease) -> Unit,
+) {
+    val failedProcess = process ?: (failure as? WindowsHevStartFailure)?.retainedProcess
+    var processStopped = failedProcess == null
+    failedProcess?.let { started ->
+        runCatching(started::close)
+            .onSuccess { processStopped = true }
+            .onFailure(failure::addSuppressed)
+    }
+    val routeResource = routes ?: (failure as? RouteConfigurationException)?.pendingCleanup
+    var routesStopped = routeResource == null
+    if (processStopped && routeResource != null) {
+        runCatching(routeResource::close)
+            .onSuccess { routesStopped = true }
+            .onFailure(failure::addSuppressed)
+    }
+    if (processStopped && routesStopped && journalWritten) {
+        runCatching { journal.clear(request.leaseId) }.onFailure(failure::addSuppressed)
+    }
+    if (!processStopped || !routesStopped) {
+        val retainedProcess = failedProcess.takeUnless { processStopped }
+        val retainedRoutes = routeResource
+        retain(
+            Lease(
+                request.leaseId,
+                caller,
+                request.routePlan,
+                closeInOrder(retainedProcess, retainedRoutes),
+                hevProcess = retainedProcess,
+                autoOwner = ownerHandle,
+                ready = false,
+            ),
+        )
+    }
+    if (processStopped && routesStopped) {
+        ownerHandle?.let { runCatching(it::close).onFailure(failure::addSuppressed) }
+    }
+}
+
+private fun startHevContinuation(
+    held: HeldGuard,
+    caller: WindowsPipeCaller,
+    request: WindowsNetworkBrokerProtocol.Request.StartHev,
+    backend: WindowsHevTunnelBackend,
+    journal: WindowsNetworkLeaseJournal,
+    resumeGuardedRoutes: (RoutePlan, WindowsTransferableEgressGuard) -> AutoCloseable,
+    publish: (Lease) -> Unit,
+) {
+    val pending = PendingSuccessor(request.leaseId, null, null, journaled = false)
+    held.pendingSuccessor = pending
+    try {
+        pending.journaled = true
+        journal.persistPending(request.leaseId, caller.userSid, request.routePlan)
+        pending.process = backend.start(request)
+        val process = checkNotNull(pending.process)
+        check(!process.awaitExit(request.startupGraceMillis)) {
+            "HEV exited during service startup with code ${process.exitCodeOrNull()}"
+        }
+        check(process.isAlive()) { "HEV process did not remain alive after startup" }
+        pending.routes = resumeGuardedRoutes(request.routePlan, held.guard)
+        val routes = pending.routes as? WindowsTransferableRouteLease
+            ?: error("Protected Auto requires a transferable Windows route guard")
+        journal.markActive(request.leaseId)
+        val transfer = HevTransferResource(process, routes)
+        val lease = Lease(
+            request.leaseId, caller, request.routePlan, transfer, hevProcess = process,
+            hevTransfer = transfer, autoOwner = held.ownerHandle, consumedGuardId = held.id,
+        )
+        publish(lease)
+        held.pendingSuccessor = null
+    } catch (failure: Throwable) {
+        if (pending.process == null) pending.process = (failure as? WindowsHevStartFailure)?.retainedProcess
+        if (pending.routes == null) {
+            val cleanup = (failure as? RouteConfigurationException)?.pendingCleanup
+            if (cleanup != null) {
+                pending.routes = cleanup
+            }
+        }
+        try {
+            cleanupPendingSuccessor(held, journal)
+        } catch (cleanupFailure: Throwable) {
+            failure.addSuppressed(cleanupFailure)
+        }
+        throw failure
+    }
+}
+
+private fun cleanupPendingSuccessor(held: HeldGuard, journal: WindowsNetworkLeaseJournal) {
+    val pending = held.pendingSuccessor ?: return
+    pending.routes?.let { routes ->
+        val transferable = routes as? WindowsTransferableRouteLease
+            ?: error("Protected route cleanup cannot retain its guard")
+        check(transferable.transferGuard() === held.guard) { "Windows Auto guard identity changed" }
+        pending.routes = null
+    }
+    pending.process?.let {
+        it.close()
+        pending.process = null
+    }
+    if (pending.journaled) {
+        journal.clear(pending.id)
+        pending.journaled = false
+    }
+    held.pendingSuccessor = null
+}
+
+private fun requireOwnedLease(current: Lease?, caller: WindowsPipeCaller, leaseId: UUID): Lease {
+    val lease = current ?: throw IllegalStateException("No Windows route lease is active")
+    require(lease.owner == caller && lease.id == leaseId) { "Request does not own the active Windows route lease" }
+    return lease
+}
+
+private fun closeFlowLeases(lease: Lease) {
+    lease.flows.values.toList().forEach { flow ->
+        flow.resource.close()
+        lease.flows.remove(flow.id)
+    }
+}
+
+private fun clearPolicyAttachment(lease: Lease, attachment: PolicyAttachment, journal: WindowsNetworkLeaseJournal) {
+    attachment.ready = false
+    attachment.resource?.let { resource ->
+        resource.close()
+        attachment.resource = null
+    }
+    journal.clear(attachment.id)
+    lease.policyAttachment = null
+    lease.networkJournaled = false
 }
 
 internal fun WindowsNetworkLeaseService.stopForServiceShutdown() = synchronized(this) {

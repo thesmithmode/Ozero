@@ -89,14 +89,7 @@ internal object DesktopSingboxShareLinkImporter {
                         socksPort = DESKTOP_SOCKS_PORT,
                         ipv6Enabled = false,
                     )
-                    val profile = try {
-                        SingboxDesktopProfile.parse(config)
-                    } catch (_: IllegalArgumentException) {
-                        throw DesktopSingboxShareImportException(
-                            ERROR_UNSUPPORTED,
-                            "Этот сервер несовместим с desktop-версией sing-box.",
-                        )
-                    }
+                    val profile = parseDesktopProfile(config)
                     val name = bean.displayName()
                         .filter { it >= ' ' && it.code != 0x7f }
                         .take(MAX_PROFILE_NAME_LENGTH)
@@ -122,6 +115,16 @@ internal object DesktopSingboxShareLinkImporter {
         }
         return DesktopSingboxShareImportResult(profiles, skippedUnsupportedCount)
     }
+
+    private fun parseDesktopProfile(config: String): SingboxDesktopProfile =
+        try {
+            SingboxDesktopProfile.parse(config)
+        } catch (_: IllegalArgumentException) {
+            throw DesktopSingboxShareImportException(
+                ERROR_UNSUPPORTED,
+                "Этот сервер несовместим с desktop-версией sing-box.",
+            )
+        }
 
     private const val MAX_INPUT_BYTES = 256 * 1024
     private const val MAX_PROFILES = 50

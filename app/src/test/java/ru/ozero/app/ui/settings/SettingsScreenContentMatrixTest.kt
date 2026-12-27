@@ -43,10 +43,11 @@ class SettingsScreenContentMatrixTest {
             SettingsModel.LOCALE_FR,
             SettingsModel.LOCALE_HI,
             SettingsModel.LOCALE_PT,
-            SettingsModel.LOCALE_ID,
             SettingsModel.LOCALE_DE,
             SettingsModel.LOCALE_JA,
         )
+
+        assertEquals(locales.map { it.orEmpty() }.toSet(), LocaleApplier.SUPPORTED_TAGS.toSet())
 
         val selectedTag = mutableStateOf<String?>(locales.first())
         composeRule.setContent {

@@ -77,8 +77,11 @@ internal class DesktopManualProxyRuntime(
         val session = upstream ?: return false
         val local = bridge ?: return false
         val verified = runCatching {
-            local.isAlive() && session.isReady() &&
-                runBlocking { session.verifyRoute(local.endpoint.port) } && local.isAlive() && session.isReady()
+            local.isAlive() &&
+                session.isReady() &&
+                runBlocking { session.verifyRoute(local.endpoint.port) } &&
+                local.isAlive() &&
+                session.isReady()
         }.getOrDefault(false)
         published = verified
         return verified
@@ -105,8 +108,11 @@ internal class DesktopManualProxyRuntime(
                 upstream?.let { session -> runBlocking { session.stop() } }
                 upstream = null
             } catch (closeFailure: Throwable) {
-                if (failure == null) failure = closeFailure
-                else if (failure !== closeFailure) failure.addSuppressed(closeFailure)
+                if (failure == null) {
+                    failure = closeFailure
+                } else if (failure !== closeFailure) {
+                    failure.addSuppressed(closeFailure)
+                }
             }
             failure?.let { throw it }
         } finally {

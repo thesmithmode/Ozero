@@ -46,20 +46,17 @@ import ru.ozero.singboxsubscription.SubscriptionRefreshErrorCode
 import java.text.DateFormat
 import java.util.Date
 
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class, qualifiers = "w720dp-h1100dp")
-@GraphicsMode(GraphicsMode.Mode.NATIVE)
-class SingboxProfilesComposeTest {
+abstract class SingboxProfilesComposeFixture {
     @get:Rule
     val compose = createComposeRule()
 
-    private val app get() = ApplicationProvider.getApplicationContext<Application>()
-    private val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
-    private val chainModel = singboxChainTestViewModel()
-    private val group = SubscriptionGroup(id = 8, name = "Routes", subscriptionUrl = "https://example.org/list")
-    private val state = MutableStateFlow(SingboxSettingsUiState(groups = listOf(group)))
+    protected val app get() = ApplicationProvider.getApplicationContext<Application>()
+    protected val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
+    protected val chainModel = singboxChainTestViewModel()
+    protected val group = SubscriptionGroup(id = 8, name = "Routes", subscriptionUrl = "https://example.org/list")
+    protected val state = MutableStateFlow(SingboxSettingsUiState(groups = listOf(group)))
 
-    private fun render(initial: SingboxSettingsUiState = state.value) {
+    protected fun render(initial: SingboxSettingsUiState = state.value) {
         state.value = initial
         every { model.state } returns state
         compose.setContent {
@@ -69,16 +66,21 @@ class SingboxProfilesComposeTest {
         }
     }
 
-    private fun update(change: SingboxSettingsUiState.() -> SingboxSettingsUiState) {
+    protected fun update(change: SingboxSettingsUiState.() -> SingboxSettingsUiState) {
         compose.runOnIdle { state.value = state.value.change() }
         compose.waitForIdle()
     }
 
-    private fun profile(id: Long, name: String, latency: Int = -1, error: String? = null) =
+    protected fun profile(id: Long, name: String, latency: Int = -1, error: String? = null) =
         ProxyProfile(id, group.id, name, byteArrayOf(), 0, latencyMs = latency, probeError = error)
 
-    private fun text(id: Int) = compose.onNodeWithText(app.getString(id))
+    protected fun text(id: Int) = compose.onNodeWithText(app.getString(id))
+}
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w720dp-h1100dp")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class SingboxProfilesComposeTest : SingboxProfilesComposeFixture() {
     @Test
     fun `chain excludes active and missing entries and offers only unused profiles`() {
         val active = profile(1, "Active")
@@ -387,55 +389,6 @@ class SingboxProfilesComposeTest {
     }
 
     @Test
-    fun `manual import routes name and content separately and explains each validation failure`() {
-        render(state.value.copy(showAddManualLinksDialog = true))
-        val fields = compose.onAllNodes(hasSetTextAction())
-        fields.assertCountEquals(2)
-        fields[0].performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString("Manual")) }
-        fields[1].performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString("invalid input")) }
-        verify { model.onManualLinksFieldChanged(groupName = "Manual") }
-        verify { model.onManualLinksFieldChanged(input = "invalid input") }
-        listOf(
-            "empty" to R.string.singbox_manual_links_error_empty,
-            "unsupported" to R.string.singbox_manual_links_error_unsupported,
-            "malformed" to R.string.singbox_manual_links_error_parse,
-            "storage" to R.string.singbox_manual_links_error_storage,
-        ).forEach { (error, resource) ->
-            update { copy(manualLinksError = error) }
-            text(resource).assertExists()
-        }
-        update { copy(savingManualLinks = true, manualLinksError = null, manualLinksInput = "pending input") }
-        text(R.string.singbox_manual_links_name_hint).assertIsNotEnabled()
-        compose.onNodeWithText("pending input").assertIsNotEnabled()
-        text(R.string.singbox_save_button).assertIsNotEnabled()
-        text(R.string.singbox_cancel).assertIsEnabled()
-        verify(exactly = 0) { model.onConfirmManualLinks() }
-        update { copy(savingManualLinks = false) }
-        text(R.string.singbox_save_button).performClick()
-        verify { model.onConfirmManualLinks() }
-        text(R.string.singbox_cancel).performClick()
-        verify { model.onShowAddManualLinksDialog(false) }
-    }
-
-    @Test
-    fun `subscription form distinguishes empty input and forwards field changes to the view model`() {
-        render(state.value.copy(showAddGroupDialog = true, addGroupError = "empty"))
-        text(R.string.singbox_add_error_empty_fields).assertExists()
-        compose.onNodeWithTag("singbox_add_group_name").performSemanticsAction(SemanticsActions.SetText) {
-            it(AnnotatedString("Weekly"))
-        }
-        compose.onNodeWithTag("singbox_add_group_url").performSemanticsAction(SemanticsActions.SetText) {
-            it(AnnotatedString(group.subscriptionUrl))
-        }
-        verify { model.onAddGroupFieldChanged(name = "Weekly") }
-        verify { model.onAddGroupFieldChanged(url = group.subscriptionUrl) }
-        update { copy(addGroupError = null, addGroupName = "Weekly", addGroupUrl = group.subscriptionUrl) }
-        text(R.string.singbox_add_error_empty_fields).assertDoesNotExist()
-        compose.onNodeWithTag("singbox_add_group_confirm").performClick()
-        verify { model.onAddGroupConfirm() }
-    }
-
-    @Test
     fun restoredChainCanBeReorderedBeforeGroupsFinishLoading() {
         val first = profile(11, "First")
         val middle = profile(12, "Middle")
@@ -505,58 +458,6 @@ class SingboxProfilesComposeTest {
         compose.onNodeWithText("0 ms").assertIsDisplayed()
         compose.onNodeWithText(cached.name).performClick()
         verify(exactly = 1) { model.onProfileSelect(cached) }
-    }
-
-    @Test
-    fun manualMenuOpensFormAndRetainsCorrectedTextAfterFailedValidation() {
-        every { model.onShowAddMenu(any()) } answers {
-            state.value = state.value.copy(showAddMenu = firstArg())
-        }
-        every { model.onShowAddManualLinksDialog(any()) } answers {
-            state.value = state.value.copy(showAddMenu = false, showAddManualLinksDialog = firstArg())
-        }
-        render()
-        compose.onNodeWithTag("singbox_add_button").performClick()
-        text(R.string.singbox_add_menu_manual).performClick()
-        val inputs = compose.onAllNodes(hasSetTextAction())
-        inputs.assertCountEquals(2)
-        text(R.string.singbox_save_button).performClick()
-        update { copy(manualLinksError = "empty") }
-        text(R.string.singbox_manual_links_error_empty).assertExists()
-        val corrected = "fixture://example.invalid"
-        inputs[1].performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString(corrected)) }
-        verify { model.onManualLinksFieldChanged(input = corrected) }
-        update { copy(manualLinksError = null, manualLinksInput = corrected) }
-        text(R.string.singbox_manual_links_error_empty).assertDoesNotExist()
-        compose.onNodeWithText(corrected).assertExists()
-        text(R.string.singbox_cancel).performClick()
-        inputs.assertCountEquals(0)
-        verify(exactly = 1) { model.onConfirmManualLinks() }
-        verify(exactly = 0) { model.onAddGroupConfirm() }
-    }
-
-    @Test
-    fun invalidSubscriptionCanBeDismissedWithoutConfirmingOrReopeningTheAddMenu() {
-        every { model.onShowAddMenu(any()) } answers {
-            state.value = state.value.copy(showAddMenu = firstArg())
-        }
-        every { model.onAddGroupDialog(any()) } answers {
-            state.value = state.value.copy(showAddGroupDialog = firstArg())
-        }
-        render()
-        compose.onNodeWithTag("singbox_add_button").performClick()
-        text(R.string.singbox_add_menu_subscription).performClick()
-        text(R.string.singbox_add_group_title).assertExists()
-        text(R.string.singbox_add_menu_file).assertDoesNotExist()
-        update { copy(addGroupName = "Draft", addGroupUrl = "invalid", addGroupError = "invalid_url") }
-        text(R.string.singbox_refresh_error_invalid_url).assertExists()
-        text(R.string.singbox_add_error_empty_fields).assertDoesNotExist()
-        text(R.string.singbox_cancel).performClick()
-        text(R.string.singbox_add_group_title).assertDoesNotExist()
-        text(R.string.singbox_add_menu_file).assertDoesNotExist()
-        verify(exactly = 1) { model.onShowAddMenu(false) }
-        verify(exactly = 1) { model.onAddGroupDialog(false) }
-        verify(exactly = 0) { model.onAddGroupConfirm() }
     }
 
     @Test
@@ -662,4 +563,111 @@ class SingboxProfilesComposeTest {
             org.junit.Assert.assertEquals(1, backs)
         }
     }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w720dp-h1100dp")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class SingboxProfilesFormsComposeTest : SingboxProfilesComposeFixture() {
+    @Test
+    fun `manual import routes name and content separately and explains each validation failure`() {
+        render(state.value.copy(showAddManualLinksDialog = true))
+        val fields = compose.onAllNodes(hasSetTextAction())
+        fields.assertCountEquals(2)
+        fields[0].performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString("Manual")) }
+        fields[1].performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString("invalid input")) }
+        verify { model.onManualLinksFieldChanged(groupName = "Manual") }
+        verify { model.onManualLinksFieldChanged(input = "invalid input") }
+        listOf(
+            "empty" to R.string.singbox_manual_links_error_empty,
+            "unsupported" to R.string.singbox_manual_links_error_unsupported,
+            "malformed" to R.string.singbox_manual_links_error_parse,
+            "storage" to R.string.singbox_manual_links_error_storage,
+        ).forEach { (error, resource) ->
+            update { copy(manualLinksError = error) }
+            text(resource).assertExists()
+        }
+        update { copy(savingManualLinks = true, manualLinksError = null, manualLinksInput = "pending input") }
+        text(R.string.singbox_manual_links_name_hint).assertIsNotEnabled()
+        compose.onNodeWithText("pending input").assertIsNotEnabled()
+        text(R.string.singbox_save_button).assertIsNotEnabled()
+        text(R.string.singbox_cancel).assertIsEnabled()
+        verify(exactly = 0) { model.onConfirmManualLinks() }
+        update { copy(savingManualLinks = false) }
+        text(R.string.singbox_save_button).performClick()
+        verify { model.onConfirmManualLinks() }
+        text(R.string.singbox_cancel).performClick()
+        verify { model.onShowAddManualLinksDialog(false) }
+    }
+
+    @Test
+    fun `subscription form distinguishes empty input and forwards field changes to the view model`() {
+        render(state.value.copy(showAddGroupDialog = true, addGroupError = "empty"))
+        text(R.string.singbox_add_error_empty_fields).assertExists()
+        compose.onNodeWithTag("singbox_add_group_name").performSemanticsAction(SemanticsActions.SetText) {
+            it(AnnotatedString("Weekly"))
+        }
+        compose.onNodeWithTag("singbox_add_group_url").performSemanticsAction(SemanticsActions.SetText) {
+            it(AnnotatedString(group.subscriptionUrl))
+        }
+        verify { model.onAddGroupFieldChanged(name = "Weekly") }
+        verify { model.onAddGroupFieldChanged(url = group.subscriptionUrl) }
+        update { copy(addGroupError = null, addGroupName = "Weekly", addGroupUrl = group.subscriptionUrl) }
+        text(R.string.singbox_add_error_empty_fields).assertDoesNotExist()
+        compose.onNodeWithTag("singbox_add_group_confirm").performClick()
+        verify { model.onAddGroupConfirm() }
+    }
+
+    @Test
+    fun manualMenuOpensFormAndRetainsCorrectedTextAfterFailedValidation() {
+        every { model.onShowAddMenu(any()) } answers {
+            state.value = state.value.copy(showAddMenu = firstArg())
+        }
+        every { model.onShowAddManualLinksDialog(any()) } answers {
+            state.value = state.value.copy(showAddMenu = false, showAddManualLinksDialog = firstArg())
+        }
+        render()
+        compose.onNodeWithTag("singbox_add_button").performClick()
+        text(R.string.singbox_add_menu_manual).performClick()
+        val inputs = compose.onAllNodes(hasSetTextAction())
+        inputs.assertCountEquals(2)
+        text(R.string.singbox_save_button).performClick()
+        update { copy(manualLinksError = "empty") }
+        text(R.string.singbox_manual_links_error_empty).assertExists()
+        val corrected = "fixture://example.invalid"
+        inputs[1].performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString(corrected)) }
+        verify { model.onManualLinksFieldChanged(input = corrected) }
+        update { copy(manualLinksError = null, manualLinksInput = corrected) }
+        text(R.string.singbox_manual_links_error_empty).assertDoesNotExist()
+        compose.onNodeWithText(corrected).assertExists()
+        text(R.string.singbox_cancel).performClick()
+        inputs.assertCountEquals(0)
+        verify(exactly = 1) { model.onConfirmManualLinks() }
+        verify(exactly = 0) { model.onAddGroupConfirm() }
+    }
+
+    @Test
+    fun invalidSubscriptionCanBeDismissedWithoutConfirmingOrReopeningTheAddMenu() {
+        every { model.onShowAddMenu(any()) } answers {
+            state.value = state.value.copy(showAddMenu = firstArg())
+        }
+        every { model.onAddGroupDialog(any()) } answers {
+            state.value = state.value.copy(showAddGroupDialog = firstArg())
+        }
+        render()
+        compose.onNodeWithTag("singbox_add_button").performClick()
+        text(R.string.singbox_add_menu_subscription).performClick()
+        text(R.string.singbox_add_group_title).assertExists()
+        text(R.string.singbox_add_menu_file).assertDoesNotExist()
+        update { copy(addGroupName = "Draft", addGroupUrl = "invalid", addGroupError = "invalid_url") }
+        text(R.string.singbox_refresh_error_invalid_url).assertExists()
+        text(R.string.singbox_add_error_empty_fields).assertDoesNotExist()
+        text(R.string.singbox_cancel).performClick()
+        text(R.string.singbox_add_group_title).assertDoesNotExist()
+        text(R.string.singbox_add_menu_file).assertDoesNotExist()
+        verify(exactly = 1) { model.onShowAddMenu(false) }
+        verify(exactly = 1) { model.onAddGroupDialog(false) }
+        verify(exactly = 0) { model.onAddGroupConfirm() }
+    }
+
 }

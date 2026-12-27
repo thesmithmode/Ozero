@@ -900,14 +900,18 @@ internal object WindowsNetworkServiceHost {
                         val created = Memory(8)
                         requireWin32Success(
                             "get-caller-process-times",
-                            nativeCalls.kernelInt("GetProcessTimes", arrayOf(process, created, Memory(8), Memory(8), Memory(8))),
+                            nativeCalls.kernelInt(
+                                "GetProcessTimes", arrayOf(process, created, Memory(8), Memory(8), Memory(8)),
+                            ),
                         )
                         created.getLong(0)
                     } finally {
                         nativeCalls.kernelInt("CloseHandle", arrayOf(process))
                     }
-                    WindowsPipeCaller(sidText, session.getInt(0), pid, local = true,
-                        processCreationTime100ns = processCreationTime).also {
+                    WindowsPipeCaller(
+                        sidText, session.getInt(0), pid, local = true,
+                        processCreationTime100ns = processCreationTime,
+                    ).also {
                         it.requireInteractiveLocal()
                     }
                 } finally {

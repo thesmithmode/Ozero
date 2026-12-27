@@ -16,10 +16,11 @@ ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = 'https://github.com/Psiphon-Labs/psiphon-tunnel-core.git'
 REVISION = 'f58f61c2c117bb1ae93b23c4330d6a9cb1c2b109'
 GO_VERSION = '1.26.11'
+ANDROID_UTILS_SHA256 = '0b34c4d01486c6f78c0256e359fbc23aa13b7435e92c63da51496ebc39527445'
 
 
 def command(args, cwd, env=None, capture=False):
-    return subprocess.run(args, cwd=cwd, env=env, check=True, text=True,
+    return subprocess.run(args, cwd=cwd, env=env, check=True, text=True, encoding='utf-8',
                           stdout=subprocess.PIPE if capture else None).stdout
 
 
@@ -76,7 +77,7 @@ def copy_notices(modules, destination):
             shutil.copyfile(license_file, output / license_file.name)
 
 
-def create_source_bundle(source, modules, script, destination):
+def create_source_bundle(source, modules, script, destination, target=None):
     """Archive the actual SDK and module sources used for this target."""
     manifest = []
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -106,6 +107,11 @@ def create_source_bundle(source, modules, script, destination):
         entry = tarfile.TarInfo('modules.json')
         entry.size = len(content)
         archive.addfile(entry, io.BytesIO(content))
+        if target is not None:
+            content = (json.dumps(target, sort_keys=True) + '\n').encode()
+            entry = tarfile.TarInfo('build-target.json')
+            entry.size = len(content)
+            archive.addfile(entry, io.BytesIO(content))
 
 
 def target_config(target, ndk):
@@ -146,6 +152,24 @@ def prepare_dependencies(source, env):
         raise RuntimeError('Dependency checksums changed')
 
 
+def prepare_android_direct_source(source):
+    # SetAndroidVersion has no effect when the compiled graph excludes anet.
+    path = source / 'psiphon/utils.go'
+    content = path.read_bytes().replace(b'\r\n', b'\n')
+    if hashlib.sha256(content).hexdigest() != ANDROID_UTILS_SHA256:
+        raise RuntimeError('Unexpected Psiphon Android source')
+    content = content.replace(b'\t"github.com/wlynxg/anet"\n', b'', 1)
+    start = content.index(b'\tif runtime.GOOS == "android" {')
+    end = content.index(b'\t\t// Disable the tailscale portmapper', start)
+    content = content[:start] + b'\tif runtime.GOOS == "android" {\n' + content[end:]
+    path.write_bytes(content)
+
+
+def ensure_android_direct_dependencies(modules):
+    if any(module['Path'] == 'github.com/wlynxg/anet' for module in modules):
+        raise RuntimeError('Android direct build still depends on anet')
+
+
 def stage(target, ndk, source_bundle=None):
     target_env, windows = target_config(target, ndk)
     env = os.environ.copy()
@@ -171,15 +195,19 @@ def stage(target, ndk, source_bundle=None):
         if target_env['GOOS'] == 'android':
             # Android uses direct connections; exclude both sides of in-proxy.
             env['GOFLAGS'] += ' -tags=PSIPHON_DISABLE_INPROXY'
+            prepare_android_direct_source(source)
         # Tests run on the runner before cross compilation.
         test_env = env.copy()
         for key in ('GOOS', 'GOARCH', 'CC'):
             test_env.pop(key, None)
         command(['go', 'test', './OzeroPsiphon'], source, env=test_env)
         dependencies = used_modules(command(['go', 'list', '-deps', '-json', './OzeroPsiphon'], source, env=env, capture=True))
+        if target_env['GOOS'] == 'android':
+            ensure_android_direct_dependencies(dependencies)
         if source_bundle is not None:
             graph = module_graph(command(['go', 'list', '-m', '-json', 'all'], source, env=env, capture=True))
-            create_source_bundle(source, graph, Path(__file__).resolve(), source_bundle)
+            bundle_target = {key: target_env[key] for key in ('GOOS', 'GOARCH')} if target_env['GOOS'] == 'android' else None
+            create_source_bundle(source, graph, Path(__file__).resolve(), source_bundle, bundle_target)
         notices = Path(tmp) / 'notices'
         notices.mkdir()
         shutil.copyfile(source / 'LICENSE', notices / 'LICENSE')

@@ -82,8 +82,16 @@ class WindowsEgressGuardFilterCompositionTest {
             val familyFilters = filters.filter { it.label.endsWith("IPv$family") }
             assertEquals(2, familyFilters.count { it.action == WindowsEgressGuard.FWP_ACTION_PERMIT })
             assertEquals(2, familyFilters.count { it.action == WindowsEgressGuard.FWP_ACTION_BLOCK })
-            assertTrue(familyFilters.all { filter -> filter.conditions.none { it.fieldKey.toString() == INTERFACE_CONDITION } })
-            assertTrue(familyFilters.all { filter -> filter.conditions.none { it.fieldKey.toString() == REMOTE_ADDRESS_CONDITION } })
+            assertTrue(
+                familyFilters.all { filter ->
+                    filter.conditions.none { it.fieldKey.toString() == INTERFACE_CONDITION }
+                },
+            )
+            assertTrue(
+                familyFilters.all { filter ->
+                    filter.conditions.none { it.fieldKey.toString() == REMOTE_ADDRESS_CONDITION }
+                },
+            )
         }
     }
 

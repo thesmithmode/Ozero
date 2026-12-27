@@ -173,6 +173,7 @@ class LogsScreenExportComposeTest {
         assertEquals(app.getString(R.string.logs_copy_empty_toast), ShadowToast.getTextOfLatestToast())
         pick(LogsScreenTestTags.EXPORT_FOOTER, LogLevel.ERROR)
         assertNull(shadowOf(app).nextStartedActivity)
+        assertNull(shadowOf(compose.activity).nextStartedActivity)
         compose.onNodeWithText("event-DEBUG").assertIsDisplayed()
     }
 
@@ -182,7 +183,7 @@ class LogsScreenExportComposeTest {
         compose.onNodeWithTag(LogsScreenTestTags.SHARE_MENU)
             .assertContentDescriptionEquals(app.getString(R.string.logs_share_cd))
         pick(LogsScreenTestTags.SHARE_MENU, LogLevel.WARN)
-        val chooser = checkNotNull(shadowOf(app).nextStartedActivity)
+        val chooser = checkNotNull(shadowOf(compose.activity).nextStartedActivity)
         assertEquals(Intent.ACTION_CHOOSER, chooser.action)
         val send = checkNotNull(chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java))
         assertEquals(Intent.ACTION_SEND, send.action)

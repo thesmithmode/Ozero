@@ -324,7 +324,8 @@ class DesktopPolicyAutoTransferTest {
             val pass = DesktopAutoPass(listOf("WARP", "SINGBOX", "BYEDPI"))
             val history = DesktopAutoHistory()
             val previous = DesktopAutoContinuation(
-                DesktopEngineSwitch.Cancellation("SINGBOX"), session, pass, history.selection(listOf("net"), pass.order),
+                DesktopEngineSwitch.Cancellation("SINGBOX"), session, pass,
+                history.selection(listOf("net"), pass.order),
             )
             val monitor = AtomicReference<DesktopAutoContinuation?>(previous)
             assertTrue(runtime.markVerified(session, proof))

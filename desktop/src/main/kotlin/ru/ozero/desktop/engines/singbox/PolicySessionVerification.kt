@@ -61,7 +61,6 @@ internal fun DesktopPolicyRuntime.PolicySession.claimRecheck(
     return true
 }
 
-
 internal fun DesktopPolicyRuntime.PolicySession.invalidateStaleProof(
     verified: Boolean, revisions: List<String?>, nextGeneration: () -> Long,
 ): Boolean {

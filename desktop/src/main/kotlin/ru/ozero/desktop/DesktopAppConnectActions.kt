@@ -190,8 +190,8 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
         // Do not treat a failed catalogue read as first use and silently replace the user's profiles.
         return@attempt failedBeforeStart(WARP_CATALOG_RECOVERY)
     }
-    if (engineId == DesktopEngineOption.SINGBOX.name && !singboxAutomaticSelected
-        && manualSingboxProfileForStart?.isLocalProxy == true
+    if (engineId == DesktopEngineOption.SINGBOX.name && !singboxAutomaticSelected &&
+        manualSingboxProfileForStart?.isLocalProxy == true
     ) {
         if (selection.autoPriority != null) {
             return@attempt failedBeforeStart("Локальный прокси доступен только при ручном выборе sing-box.")
@@ -222,7 +222,9 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
     val resumed = selection.resumed
     val autoPriority = selection.autoPriority
     // A dialog can outlive the session that raised it. Wait for admission before touching newer metadata.
-    if (!resumed) cancelDesktopIpMetadataLookup()
+    if (!resumed) {
+        cancelDesktopIpMetadataLookup()
+    }
     val initialMetadataGeneration = desktopIpMetadataRequestGeneration.get()
     val initialRoute = AtomicReference<Set<DesktopVpnRouteOwner>?>(null)
     val appState = this
@@ -258,7 +260,9 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
             engineSwitch.connect(
                 engineId, sessions, cancellation, allowReplacement = !resumed, retryGuard = selection.retryGuard,
             ) {
-                if (cancellation.isCancelled) return@connect DesktopEngineStartOutcome.Cancelled
+                if (cancellation.isCancelled) {
+                    return@connect DesktopEngineStartOutcome.Cancelled
+                }
                 if (recovery != null && !recovery.current(appState)) {
                     return@connect DesktopEngineStartOutcome.Cancelled
                 }
@@ -335,7 +339,9 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                                 runInterruptible(Dispatchers.IO) { takeoverRouteSnapshot() }
                             }
                             initialRoute.set(routesBeforeRegistration)
-                            if (cancellation.isCancelled) return@connect DesktopEngineStartOutcome.Cancelled
+                            if (cancellation.isCancelled) {
+                    return@connect DesktopEngineStartOutcome.Cancelled
+                }
                             registrationRequired = consentHandover || selection.allowVerifiedKaring
                         }
                         if (confirmedOriginalRoute != null &&
@@ -343,7 +349,9 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                         ) {
                             return@connect handoverRouteChanged(autoPriority)
                         }
-                        if (cancellation.isCancelled) return@connect DesktopEngineStartOutcome.Cancelled
+                        if (cancellation.isCancelled) {
+                    return@connect DesktopEngineStartOutcome.Cancelled
+                }
                         if (systemVpn) progress.advance(DesktopConnectPhase.PREPARING)
                         withContext(Dispatchers.Main) {
                             beginWarpRegistration()
@@ -407,7 +415,9 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                 } else {
                     null
                 }
-                if (cancellation.isCancelled) return@connect DesktopEngineStartOutcome.Cancelled
+                if (cancellation.isCancelled) {
+                    return@connect DesktopEngineStartOutcome.Cancelled
+                }
                 var handoverCleanupComplete = false
                 var karingReleased = false
                 var takeoverRoutes: Set<DesktopVpnRouteOwner> = emptySet()
@@ -1078,6 +1088,23 @@ private fun DesktopAppState.desktopSelectionProtection(
     return if (target != null) ProtectedAutoStart() else null
 }
 
+private fun DesktopAppState.cancelDesktopSelectionEngine(
+    owner: AtomicReference<DesktopEngineSwitch.Cancellation?>,
+    engineId: String,
+    retryPrompt: DesktopRouteConflictPrompt?,
+    retryControl: DesktopHandoverRetryControl?,
+): Boolean =
+    owner.get()?.takeIf { it.engineId == engineId }?.let { token ->
+        if (retryPrompt != null && retryControl != null) {
+            cancelHandoverOwnedAttempt(token, retryPrompt, retryControl)
+        } else {
+            engineSwitch.cancelAttempt(token) {
+                cancelKaringHandover(engineId)
+                cancelDesktopEngineOwner(engineId)
+            }
+        }
+    } == true
+
 private fun DesktopAppState.startDesktopSelection(
     priority: List<String>,
     manualEngineId: String?,
@@ -1096,12 +1123,7 @@ private fun DesktopAppState.startDesktopSelection(
     val expectedPriority = userPreferences.engineAutoPriority.toList()
     val configurationRevision = autoHistory.revision()
     val selectionCurrent = {
-        autoHistory.isCurrent(configurationRevision) && (recovery == null || recovery.current(this))
-            && if (manualEngineId == null) {
-                userPreferences.effectiveManualEngineId() == null && userPreferences.engineAutoPriority == expectedPriority
-            } else {
-                userPreferences.effectiveManualEngineId() == manualEngineId
-            }
+        desktopSelectionCurrent(configurationRevision, recovery, manualEngineId, expectedPriority)
     }
     val selection = DesktopSelection(
         priority.takeIf { manualEngineId == null }, retryPrompt != null || recovery != null, retryGuard, operaGuard,
@@ -1150,16 +1172,7 @@ private fun DesktopAppState.startDesktopSelection(
             }
         },
         cancelEngine = { engineId ->
-            owner.get()?.takeIf { it.engineId == engineId }?.let { token ->
-                if (retryPrompt != null && retryControl != null) {
-                    cancelHandoverOwnedAttempt(token, retryPrompt, retryControl)
-                } else {
-                    engineSwitch.cancelAttempt(token) {
-                        cancelKaringHandover(engineId)
-                        cancelDesktopEngineOwner(engineId)
-                    }
-                }
-            } == true
+            cancelDesktopSelectionEngine(owner, engineId, retryPrompt, retryControl)
         },
     )
     onCoordinatorAttempt(attempt)

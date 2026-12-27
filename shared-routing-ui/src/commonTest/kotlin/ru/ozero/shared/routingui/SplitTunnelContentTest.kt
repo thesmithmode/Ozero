@@ -84,7 +84,9 @@ abstract class SplitTunnelContentTest {
                     onQueryChange = {},
                     onToggleApp = { id, selected -> toggled = id to selected },
                     onClearAll = { cleared = true },
-                    showClearAll = true,
+                    presentation = SplitTunnelPresentation(
+                        showClearAll = true,
+                    ),
                 )
             }
         }
@@ -115,14 +117,16 @@ abstract class SplitTunnelContentTest {
                     onModeChange = {},
                     onQueryChange = {},
                     onToggleApp = { _, _ -> error("Read-only applications cannot be changed") },
-                    modePresentation = RoutingModePresentation.Cards,
-                    platformFields = listOf(
-                        RoutingPlatformField(
-                            id = "process-path",
-                            label = "Process path",
-                            value = "browser.exe",
-                            description = "Unavailable on this platform",
-                            enabled = true,
+                    presentation = SplitTunnelPresentation(
+                        modePresentation = RoutingModePresentation.Cards,
+                        platformFields = listOf(
+                            RoutingPlatformField(
+                                id = "process-path",
+                                label = "Process path",
+                                value = "browser.exe",
+                                description = "Unavailable on this platform",
+                                enabled = true,
+                            ),
                         ),
                     ),
                 )
@@ -152,7 +156,9 @@ abstract class SplitTunnelContentTest {
                     onModeChange = {},
                     onQueryChange = {},
                     onToggleApp = { _, _ -> },
-                    selectedModeDescription = null,
+                    presentation = SplitTunnelPresentation(
+                        selectedModeDescription = null,
+                    ),
                 )
             }
         }
@@ -248,7 +254,7 @@ abstract class SplitTunnelContentTest {
             onModeChange = {},
             onQueryChange = {},
             onToggleApp = { _, _ -> },
-            loading = loading,
+            presentation = SplitTunnelPresentation(loading = loading),
         )
     }
 }
