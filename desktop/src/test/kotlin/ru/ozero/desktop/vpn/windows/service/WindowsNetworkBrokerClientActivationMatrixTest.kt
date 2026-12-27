@@ -17,6 +17,30 @@ import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 
 class WindowsNetworkBrokerClientActivationMatrixTest {
     @Test
+    fun `a route without a classifier cannot authorize direct traffic`() {
+        val pipe = RecordingTransport()
+        val client = WindowsNetworkBrokerClient { pipe }
+        client.activate(plan()).use {
+            val failure = assertThrows(IllegalStateException::class.java) { client.directBroker }
+            assertEquals("No Windows classifier lease is active", failure.message)
+        }
+        assertEquals(1, pipe.closeCalls)
+    }
+
+    @Test
+    fun `a pipe factory failure does not leave classifier startup reserved`() {
+        val ready = RecordingTransport().apply { classifierState = WindowsDirectClassifierState.READY.wireCode }
+        var attempts = 0
+        val client = WindowsNetworkBrokerClient {
+            if (attempts++ == 0) throw IOException("offline fixture")
+            ready
+        }
+        assertThrows(IOException::class.java) { client.prepareClassifier(Path.of("classifier-test")) }
+        client.prepareClassifier(Path.of("classifier-test")).close()
+        assertEquals(1, ready.closeCalls)
+    }
+
+    @Test
     fun `failed or invalid classifier preparation releases the lease for a fresh retry`() {
         for (status in listOf(WindowsDirectClassifierState.FAILED.wireCode, 999)) {
             val rejected = RecordingTransport().apply { classifierState = status }
